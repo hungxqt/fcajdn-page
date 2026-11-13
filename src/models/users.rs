@@ -152,6 +152,22 @@ impl Model {
             .await?)
     }
 
+    /// `SELECT ... FOR UPDATE` by public id. `None` when the pid is not a UUID or unknown.
+    ///
+    /// # Errors
+    ///
+    /// A DB error, including `55P03` when `lock_timeout` expires.
+    pub async fn find_by_pid_for_update(
+        tx: &DatabaseTransaction,
+        pid: Uuid,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find()
+            .filter(users::Column::Pid.eq(pid))
+            .lock_exclusive()
+            .one(tx)
+            .await?)
+    }
+
     /// `SELECT ... FOR UPDATE` by normalized email.
     ///
     /// # Errors

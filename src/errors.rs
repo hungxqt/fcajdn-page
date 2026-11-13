@@ -28,6 +28,16 @@ pub enum AppError {
     Forbidden,
     /// 404 `not_found`.
     NotFound,
+    /// 409 `already_speaker`.
+    AlreadySpeaker,
+    /// 409 `application_already_pending`.
+    ApplicationAlreadyPending,
+    /// 409 `application_not_pending`.
+    ApplicationNotPending,
+    /// 409 `applicant_not_active`.
+    ApplicantNotActive,
+    /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
+    InvalidStateTransition { from: String, to: String },
     /// 503 `service_unavailable`. The string is an internal detail.
     ServiceUnavailable(String),
     /// 500 `internal_server_error`. The string is logged and never reaches the body.
@@ -46,6 +56,11 @@ impl AppError {
                 StatusCode::FORBIDDEN
             }
             Self::NotFound => StatusCode::NOT_FOUND,
+            Self::AlreadySpeaker
+            | Self::ApplicationAlreadyPending
+            | Self::ApplicationNotPending
+            | Self::ApplicantNotActive
+            | Self::InvalidStateTransition { .. } => StatusCode::CONFLICT,
             Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -63,6 +78,11 @@ impl AppError {
             Self::AccountSuspended => "account_suspended",
             Self::Forbidden => "forbidden",
             Self::NotFound => "not_found",
+            Self::AlreadySpeaker => "already_speaker",
+            Self::ApplicationAlreadyPending => "application_already_pending",
+            Self::ApplicationNotPending => "application_not_pending",
+            Self::ApplicantNotActive => "applicant_not_active",
+            Self::InvalidStateTransition { .. } => "invalid_state_transition",
             Self::ServiceUnavailable(_) => "service_unavailable",
             Self::Internal(_) => "internal_server_error",
         }
@@ -81,6 +101,13 @@ impl AppError {
             Self::AccountSuspended => "Tài khoản đã bị khóa.",
             Self::Forbidden => "Bạn không có quyền thực hiện thao tác này.",
             Self::NotFound => "Resource was not found",
+            Self::AlreadySpeaker => "Bạn đã là diễn giả.",
+            Self::ApplicationAlreadyPending => "Bạn đã có một đơn đăng ký đang chờ duyệt.",
+            Self::ApplicationNotPending => "Đơn đăng ký không còn ở trạng thái chờ duyệt.",
+            Self::ApplicantNotActive => "Người đăng ký không còn đủ điều kiện để được duyệt.",
+            Self::InvalidStateTransition { .. } => {
+                "Trạng thái hiện tại không cho phép thao tác này."
+            }
             Self::ServiceUnavailable(_) => "Dịch vụ tạm thời không khả dụng, vui lòng thử lại.",
             Self::Internal(_) => "Internal Server Error",
         }
@@ -143,6 +170,9 @@ impl From<AppError> for loco_rs::Error {
                 }
                 let errors = match &other {
                     AppError::ValidationFailed(value) => Some(value.clone()),
+                    AppError::InvalidStateTransition { from, to } => {
+                        Some(json!({ "from": from, "to": to }))
+                    }
                     _ => None,
                 };
                 Self::CustomError(
@@ -191,10 +221,13 @@ pub fn db_constraint(err: &DbErr) -> Option<String> {
 /// serialization failure, `40P01` deadlock detected.
 const RETRYABLE_SQLSTATES: &[&str] = &["55P03", "40001", "40P01"];
 
-/// Known constraint names mapped to domain errors. Empty in Phase 1; Phase 2+ adds rows such as
+/// Known constraint names mapped to domain errors. Phase 3+ adds rows such as
 /// `uq_event_registrations_event_user`.
 pub type ConstraintError = (&'static str, fn() -> AppError);
-pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[];
+pub const CONSTRAINT_ERRORS: &[ConstraintError] =
+    &[("uq_speaker_applications_one_pending", || {
+        AppError::ApplicationAlreadyPending
+    })];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
 fn is_connection_problem(err: &DbErr) -> bool {
@@ -373,6 +406,34 @@ mod tests {
             (AppError::Forbidden, StatusCode::FORBIDDEN, "forbidden"),
             (AppError::NotFound, StatusCode::NOT_FOUND, "not_found"),
             (
+                AppError::AlreadySpeaker,
+                StatusCode::CONFLICT,
+                "already_speaker",
+            ),
+            (
+                AppError::ApplicationAlreadyPending,
+                StatusCode::CONFLICT,
+                "application_already_pending",
+            ),
+            (
+                AppError::ApplicationNotPending,
+                StatusCode::CONFLICT,
+                "application_not_pending",
+            ),
+            (
+                AppError::ApplicantNotActive,
+                StatusCode::CONFLICT,
+                "applicant_not_active",
+            ),
+            (
+                AppError::InvalidStateTransition {
+                    from: "user".into(),
+                    to: "user".into(),
+                },
+                StatusCode::CONFLICT,
+                "invalid_state_transition",
+            ),
+            (
                 AppError::ServiceUnavailable("x".into()),
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",
@@ -388,6 +449,21 @@ mod tests {
             assert_eq!(err.code(), code, "{err}");
             assert!(!err.description().is_empty());
         }
+    }
+
+    #[test]
+    fn invalid_state_transition_fills_errors() {
+        let err: loco_rs::Error = AppError::InvalidStateTransition {
+            from: "user".into(),
+            to: "user".into(),
+        }
+        .into();
+        let loco_rs::Error::CustomError(status, detail) = err else {
+            panic!("expected CustomError");
+        };
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(detail.error.as_deref(), Some("invalid_state_transition"));
+        assert_eq!(detail.errors, Some(json!({"from": "user", "to": "user"})));
     }
 
     #[test]

@@ -14,7 +14,10 @@ use migration::Migrator;
 use std::{path::Path, time::Duration};
 
 use crate::{
-    controllers, models::_entities::users, settings::AppSettings, tasks,
+    controllers,
+    models::_entities::{speaker_applications, speaker_profiles, users},
+    settings::AppSettings,
+    tasks,
     workers::auth_email::AuthEmailWorker,
 };
 
@@ -89,6 +92,10 @@ impl Hooks for App {
         tasks.register(tasks::create_admin::CreateAdmin);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
+        // FK order: both speaker tables reference `users` with ON DELETE RESTRICT and the
+        // profile references the application (`delete_many` per table, no CASCADE).
+        truncate_table(&ctx.db, speaker_profiles::Entity).await?;
+        truncate_table(&ctx.db, speaker_applications::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;
         Ok(())
     }

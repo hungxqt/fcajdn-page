@@ -1,5 +1,7 @@
 //! Roles, account status and the authenticated actor. Pure types: no DB, no services (design 5.3).
 
+pub mod policies;
+
 use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
