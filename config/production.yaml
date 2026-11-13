@@ -2,7 +2,8 @@
 #
 # Anything that is a secret or an address takes no default: `get_env(name="X")`
 # without `default` fails at boot when X is unset. Required variables:
-#   DATABASE_URL, QUEUE_URL, JWT_SECRET, HOST, FRONTEND_URL, FRONTEND_ORIGIN,
+#   DATABASE_URL, QUEUE_URL, JWT_SECRET, UNSUBSCRIBE_TOKEN_SECRET, HOST, FRONTEND_URL,
+#   FRONTEND_ORIGIN,
 #   MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN
 # Run with LOCO_ENV=production.
 

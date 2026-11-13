@@ -201,10 +201,17 @@ async fn preference_hooks_and_helpers() {
     assert_eq!(off.created_at, on.created_at);
     assert!(!Preference::is_enabled(db, a.id, t).await.unwrap());
 
-    // Re-enabling moves consented_at forward.
+    // Re-enabling after a disable (false -> true) moves consented_at forward.
     tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     let again = Preference::upsert(db, a.id, t, true).await.unwrap();
-    assert!(again.consented_at.unwrap() > consented);
+    let restamped = again.consented_at.unwrap();
+    assert!(restamped > consented);
+
+    // Enabling an already-enabled preference (true -> true) keeps consented_at.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let same = Preference::upsert(db, a.id, t, true).await.unwrap();
+    assert!(same.email_enabled);
+    assert_eq!(same.consented_at, Some(restamped));
 
     // Disabling when no row exists inserts a disabled row without consent.
     let b = user(ctx, "b@example.test").await;

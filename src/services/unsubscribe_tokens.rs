@@ -64,7 +64,7 @@ pub fn verify(secret: &str, token: &str) -> Result<(Uuid, String), AppError> {
     let payload = String::from_utf8(payload).map_err(|_| AppError::InvalidToken)?;
     let (pid, notification_type) = payload.split_once(':').ok_or(AppError::InvalidToken)?;
     let pid = Uuid::parse_str(pid).map_err(|_| AppError::InvalidToken)?;
-    if notification_type.is_empty() {
+    if notification_type.is_empty() || notification_type.contains(':') {
         return Err(AppError::InvalidToken);
     }
     Ok((pid, notification_type.to_string()))
@@ -199,6 +199,8 @@ mod tests {
             "no-colon",
             "not-a-uuid:event_published",
             &format!("{}:", pid()),
+            &format!("{}:event:published", pid()),
+            &format!("{}:event_published:", pid()),
         ] {
             assert!(
                 matches!(verify(SECRET, &sign(payload)), Err(AppError::InvalidToken)),

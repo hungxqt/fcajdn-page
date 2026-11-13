@@ -58,14 +58,16 @@ impl ActiveModelBehavior for ActiveModel {
     }
 }
 
-/// `INSERT ... ON CONFLICT (user_id, notification_type) DO UPDATE`: enabling sets
-/// `consented_at = now()`; disabling keeps the previous `consented_at` (design 6.8, N9).
+/// `INSERT ... ON CONFLICT (user_id, notification_type) DO UPDATE`: `consented_at` is stamped
+/// only when the preference turns on (no row or disabled -> enabled); re-enabling an enabled row
+/// and disabling keep the previous value (design 6.8: the time it was last turned on).
 const UPSERT_SQL: &str = "INSERT INTO notification_preferences \
      (user_id, notification_type, email_enabled, consented_at) \
      VALUES ($1, $2, $3, CASE WHEN $3 THEN now() ELSE NULL END) \
      ON CONFLICT (user_id, notification_type) DO UPDATE SET \
        email_enabled = EXCLUDED.email_enabled, \
-       consented_at = CASE WHEN EXCLUDED.email_enabled THEN now() \
+       consented_at = CASE WHEN EXCLUDED.email_enabled \
+                           AND NOT notification_preferences.email_enabled THEN now() \
                            ELSE notification_preferences.consented_at END, \
        updated_at = now() \
      RETURNING *";
@@ -84,7 +86,7 @@ impl Model {
             .await?)
     }
 
-    /// Create or update the preference. Enabling stamps `consented_at = now()`; disabling keeps it.
+    /// Create or update the preference. `consented_at` is stamped only on a false-or-absent to true change.
     ///
     /// # Errors
     ///

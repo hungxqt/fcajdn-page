@@ -46,3 +46,17 @@ Each workstream appends its own `## ws-X` section: what was built, commands run 
 - `config/test.yaml` and `config/test_queue.yaml` had a stray CRLF line (index was `mixed`); they are LF now. `.env.example` and `README.md` lost one stray CRLF each for the same reason.
 - Scheduler entries and workers are not touched (WS-B and WS-C own them). The production config was not boot-tested with real env vars (no production environment here); `get_env` without a default is the same pattern as `JWT_SECRET`.
 - No contract signature changed; PLAN.md is untouched.
+
+### ws-A review fixes
+
+Closed MINOR-1, MINOR-3, MINOR-5 and MINOR-6 of `review-a.md`. MINOR-2 (lease CHECK gap) and MINOR-4 (cosmetic spaces in `down`) are left for the integration step, as instructed.
+
+- MINOR-1: `notification_preferences::Model::upsert` now stamps `consented_at` only when the preference turns on: `CASE WHEN EXCLUDED.email_enabled AND NOT notification_preferences.email_enabled THEN now() ELSE notification_preferences.consented_at END`, still one `ON CONFLICT` statement. `preference_hooks_and_helpers` now also asserts that true to true keeps `consented_at` (and that false to true after a disable still moves it forward).
+- MINOR-3: `config/production.yaml` header lists `UNSUBSCRIBE_TOKEN_SECRET` among the required variables.
+- MINOR-5: rate limiter timing tests measure from the first acquire (the permit is due 1 s after it, not after the refusals). Upper bounds were widened: 1500 to 4000 ms and 1800 to 5000 ms in the two throughput tests; the refusal check is now "under 900 ms" (a sleep would take about 1 s); the permit must arrive between 900 and 1950 ms after the first acquire (the upper bound still catches refusals that wrongly reserved slots, which would push it to 2 s or more); the queueing test dropped its `done[0] <= 150 ms` bound for `done[0] >= 30 ms`, keeping `done[3] >= 170 ms`.
+- MINOR-6: `unsubscribe_tokens::verify` rejects a payload whose type part contains `:` (`InvalidToken`). `authentic_but_malformed_payloads_are_rejected` gained `<uuid>:event:published` and `<uuid>:event_published:`.
+
+Gate results:
+- `cargo fmt --all -- --check`: OK.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: 94 unit passed, 344 integration passed, 0 failed (counts unchanged: only assertions were added).

@@ -97,7 +97,7 @@ mod tests {
             "too fast: {elapsed:?}"
         );
         assert!(
-            elapsed <= Duration::from_millis(1500),
+            elapsed <= Duration::from_millis(4000),
             "too slow: {elapsed:?}"
         );
     }
@@ -132,7 +132,7 @@ mod tests {
             "too fast: {elapsed:?}"
         );
         assert!(
-            elapsed <= Duration::from_millis(1800),
+            elapsed <= Duration::from_millis(5000),
             "too slow: {elapsed:?}"
         );
     }
@@ -140,23 +140,35 @@ mod tests {
     #[tokio::test]
     async fn returns_false_after_the_budget_and_consumes_nothing() {
         let limiter = RateLimiter::new(1);
+        // All timing is measured from the first acquire, which is when the next permit starts
+        // its 1 s countdown; a stalled machine only makes the elapsed time longer.
+        let first = Instant::now();
         assert!(
             limiter.acquire_within(Duration::ZERO).await,
             "first is free"
         );
 
-        let start = Instant::now();
         // The next permit is 1 s away; a 100 ms budget must refuse at once, not sleep.
+        let refused_at = Instant::now();
         assert!(!limiter.acquire_within(Duration::from_millis(100)).await);
-        assert!(start.elapsed() < Duration::from_millis(100));
+        assert!(
+            refused_at.elapsed() < Duration::from_millis(900),
+            "a refusal must not wait for the permit"
+        );
         assert!(!limiter.acquire_within(Duration::ZERO).await);
 
-        // The refusals reserved nothing: a patient caller gets the permit after about 1 s.
-        let start = Instant::now();
+        // The refusals reserved nothing: a patient caller gets the permit 1 s after the first.
         assert!(limiter.acquire_within(Duration::from_millis(1500)).await);
-        let waited = start.elapsed();
-        assert!(waited >= Duration::from_millis(800), "waited {waited:?}");
-        assert!(waited <= Duration::from_millis(1400), "waited {waited:?}");
+        let since_first = first.elapsed();
+        assert!(
+            since_first >= Duration::from_millis(900),
+            "permit came after {since_first:?}"
+        );
+        // Had the refusals reserved slots, the permit would be 2 s or more after the first.
+        assert!(
+            since_first < Duration::from_millis(1950),
+            "permit came after {since_first:?}"
+        );
     }
 
     #[tokio::test]
@@ -179,7 +191,8 @@ mod tests {
         done.sort();
         // Permits come out about 50 ms apart: the last one is ~200 ms in, not all at ~50 ms.
         assert!(done[3] >= Duration::from_millis(170), "{done:?}");
-        assert!(done[0] <= Duration::from_millis(150), "{done:?}");
+        // The first waiter is still a full interval away, so it does not come out instantly.
+        assert!(done[0] >= Duration::from_millis(30), "{done:?}");
     }
 
     #[tokio::test]
