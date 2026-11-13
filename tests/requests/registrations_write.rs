@@ -751,15 +751,18 @@ async fn cancel_ignores_any_request_body() {
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
         assert_eq!(json_body(&response.text())["status"], "cancelled");
+        // A non-JSON body on a real own registration: re-register, then cancel with garbage.
+        let id = register(&request, &token, &event).await.body["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let response = request
-            .post(&format!(
-                "/api/v1/me/registrations/{}/cancel",
-                Uuid::new_v4()
-            ))
+            .post(&format!("/api/v1/me/registrations/{id}/cancel"))
             .authorization_bearer(&token)
             .text("{not json")
             .await;
-        assert_eq!(response.status_code(), 404);
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(json_body(&response.text())["status"], "cancelled");
         assert_invariant(&ctx).await;
     })
     .await;

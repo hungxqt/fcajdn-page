@@ -199,11 +199,11 @@ async fn an_ex_speaker_cannot_read_their_own_draft() {
 }
 
 /// TC-AZ-08: the online link is for the owner, admins and registered users (the registered part is
-/// in `registrations_read`); `viewer` is null for a
-/// guest and carries `can_manage` for everyone else.
+/// in `registrations_read`); `viewer` is null for a guest and carries `can_manage` for everyone
+/// else. Here: managers see it, an unregistered user and another speaker do not.
 #[tokio::test]
 #[serial]
-async fn tc_az_08_online_url_is_for_managers_only() {
+async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
     request::<App, _, _>(|request, ctx| async move {
         let (owner, owner_token) = speaker(&request, &ctx, "owner@example.com").await;
         let (_, other_token) = speaker(&request, &ctx, "other@example.com").await;

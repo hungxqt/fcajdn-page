@@ -10,7 +10,6 @@ use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
-    authz::policies,
     extractors::{current_user::CurrentUser, listing::PageParams, valid_json::ValidQuery},
     services::registrations::{self, AttendeeFilter, MyRegistrationFilter},
     views::{
@@ -84,10 +83,7 @@ async fn attendees(
     let filter = AttendeeFilter::parse(query.status.as_deref(), query.sort.as_deref())?;
     let page =
         registrations::list_attendees(&ctx, &current.actor, &event_id, filter, &query.page).await?;
-    let show_email = policies::can_view_attendee_email(current.actor.role);
-    format::json(ListResponse::from_page(page, |(reg, user)| {
-        AttendeeView::new(&reg, &user, show_email)
-    }))
+    format::json(ListResponse::from_page(page, AttendeeView::new))
 }
 
 /// `POST /api/v1/events/{event_id}/registrations` (#32). 201 + `Location`.

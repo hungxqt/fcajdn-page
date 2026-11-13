@@ -6,7 +6,10 @@ use uuid::Uuid;
 
 use crate::{
     authz::policies,
-    models::_entities::{event_registrations, events, speaker_profiles, users},
+    models::{
+        _entities::{event_registrations, events, speaker_profiles, users},
+        event_registrations::RegistrationStatus,
+    },
     views::common::rfc3339,
 };
 
@@ -80,7 +83,8 @@ impl EventView {
         viewer_can_manage: Option<bool>,
         registration: Option<&event_registrations::Model>,
     ) -> Self {
-        let has_registered = registration.is_some_and(|r| r.status == "registered");
+        let has_registered =
+            registration.is_some_and(|r| r.status == RegistrationStatus::Registered.as_str());
         let show_online_url = viewer_can_manage
             .is_some_and(|manage| policies::can_view_online_url(manage, has_registered));
         Self {

@@ -8,7 +8,10 @@ use event_platform::{
         event_registrations::{Model as Registration, RegistrationStatus},
     },
 };
-use loco_rs::{app::Hooks, testing::prelude::*};
+use loco_rs::{
+    app::{AppContext, Hooks},
+    testing::prelude::*,
+};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseConnection, DbErr, EntityTrait,
     IntoActiveModel, TransactionTrait,
@@ -75,7 +78,7 @@ async fn check_constraints_reject_bad_rows() {
         db_constraint(&err).as_deref(),
         Some("ck_event_registrations_status")
     );
-    drop(tx);
+    tx.rollback().await.unwrap();
     // And on the real table a bad status is rejected as a check violation.
     let err = db_error(db, &c(&[("status", "'waitlisted'")])).await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
@@ -399,46 +402,54 @@ async fn lock_helpers_really_lock() {
         .unwrap()
         .unwrap();
 
+    // Each helper locks in its own transaction, and a second transaction probes the row with
+    // FOR UPDATE NOWAIT (55P03 while locked), so neither helper can pass on the other's lock.
     let tx = ctx.db.begin().await.unwrap();
     let by_pair = Registration::find_for_update(&tx, event.id, a.id)
         .await
         .unwrap();
     assert_eq!(by_pair.map(|r| r.id), Some(reg.id));
-    let by_pid = Registration::find_by_pid_for_update(&tx, reg.pid)
-        .await
-        .unwrap();
-    assert_eq!(by_pid.map(|r| r.id), Some(reg.id));
+    assert_eq!(
+        probe(ctx, reg.id).await.as_deref(),
+        Some("55P03"),
+        "find_for_update locks the row"
+    );
     assert!(Registration::find_for_update(&tx, event.id, b.id)
         .await
         .unwrap()
         .is_none());
+    tx.commit().await.unwrap();
+    assert_eq!(probe(ctx, reg.id).await, None, "released after commit");
+
+    let tx = ctx.db.begin().await.unwrap();
+    let by_pid = Registration::find_by_pid_for_update(&tx, reg.pid)
+        .await
+        .unwrap();
+    assert_eq!(by_pid.map(|r| r.id), Some(reg.id));
+    assert_eq!(
+        probe(ctx, reg.id).await.as_deref(),
+        Some("55P03"),
+        "find_by_pid_for_update locks the row"
+    );
     assert!(Registration::find_by_pid_for_update(&tx, Uuid::new_v4())
         .await
         .unwrap()
         .is_none());
-
-    // The row is really locked: FOR UPDATE NOWAIT from another transaction fails (55P03).
-    let other = ctx.db.begin().await.unwrap();
-    let err = other
-        .execute_unprepared(&format!(
-            "SELECT 1 FROM event_registrations WHERE id = {} FOR UPDATE NOWAIT",
-            reg.id
-        ))
-        .await
-        .expect_err("registration row must be locked");
-    assert_eq!(db_sqlstate(&err).as_deref(), Some("55P03"));
-    drop(other);
     tx.commit().await.unwrap();
+    assert_eq!(probe(ctx, reg.id).await, None, "released after commit");
+}
 
-    // After commit the lock is gone.
-    let other = ctx.db.begin().await.unwrap();
-    other
+/// `FOR UPDATE NOWAIT` on a registration row from its own transaction, rolled back explicitly:
+/// the SQLSTATE of the failure, or `None` when the lock was free.
+async fn probe(ctx: &AppContext, id: i64) -> Option<String> {
+    let tx = ctx.db.begin().await.unwrap();
+    let result = tx
         .execute_unprepared(&format!(
-            "SELECT 1 FROM event_registrations WHERE id = {} FOR UPDATE NOWAIT",
-            reg.id
+            "SELECT 1 FROM event_registrations WHERE id = {id} FOR UPDATE NOWAIT"
         ))
-        .await
-        .expect("lock released");
+        .await;
+    tx.rollback().await.unwrap();
+    result.err().and_then(|e| db_sqlstate(&e))
 }
 
 #[tokio::test]

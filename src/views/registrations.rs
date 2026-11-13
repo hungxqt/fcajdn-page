@@ -6,10 +6,11 @@ use uuid::Uuid;
 use crate::{
     errors::AppError,
     models::{
-        _entities::{event_registrations, events, users},
+        _entities::{event_registrations, events},
         event_registrations::{effective_status, RegistrationStatus},
         events::EventStatus,
     },
+    services::registrations::AttendeeRow,
     views::common::rfc3339,
 };
 
@@ -79,19 +80,15 @@ pub struct AttendeeView {
 
 impl AttendeeView {
     #[must_use]
-    pub fn new(
-        registration: &event_registrations::Model,
-        user: &users::Model,
-        show_email: bool,
-    ) -> Self {
+    pub fn new(row: AttendeeRow) -> Self {
         Self {
-            id: registration.pid,
-            status: registration.status.clone(),
-            registered_at: rfc3339(registration.registered_at),
+            id: row.registration.pid,
+            status: row.registration.status,
+            registered_at: rfc3339(row.registration.registered_at),
             attendee: AttendeeBrief {
-                id: user.pid,
-                name: user.name.clone(),
-                email: show_email.then(|| user.email.clone()),
+                id: row.attendee_pid,
+                name: row.name,
+                email: row.email,
             },
         }
     }

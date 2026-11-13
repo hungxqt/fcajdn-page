@@ -692,6 +692,17 @@ async fn attendees_owner_of_a_draft_and_a_demoted_owner() {
         .await;
         let (status, _) = get(&request, Some(&owner_token), &path, &[]).await;
         assert_eq!(status, 404);
+        // On a published event the demoted owner can see it but no longer manage it: 403.
+        let published = event_at(&ctx, &owner, "published", 24, &[]).await;
+        let (status, body) = get(
+            &request,
+            Some(&owner_token),
+            &format!("{EVENTS}/{published}/registrations"),
+            &[],
+        )
+        .await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"], "forbidden");
     })
     .await;
 }

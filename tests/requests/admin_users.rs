@@ -396,6 +396,7 @@ async fn detail_counts_managed_events_in_every_status() {
         let (_, listed) = list(&request, &token, &[]).await;
         for user in listed["data"].as_array().unwrap() {
             assert!(user.get("managed_event_count").is_none());
+            assert!(user.get("registration_count").is_none());
         }
         let (_, suspended) = post(
             &request,
@@ -405,6 +406,7 @@ async fn detail_counts_managed_events_in_every_status() {
         )
         .await;
         assert!(suspended.get("managed_event_count").is_none());
+        assert!(suspended.get("registration_count").is_none());
     })
     .await;
 }

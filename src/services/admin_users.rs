@@ -14,7 +14,10 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::AppError,
     extractors::listing::{ilike_pattern, invalid_sort, PageParams},
-    models::_entities::{event_registrations, events, users},
+    models::{
+        _entities::{event_registrations, events, users},
+        event_registrations::RegistrationStatus,
+    },
     services::{begin_locking_tx, fetch_page, identity},
 };
 
@@ -178,7 +181,7 @@ pub async fn get_detail(
         .await?;
     let registrations = event_registrations::Entity::find()
         .filter(event_registrations::Column::UserId.eq(user.id))
-        .filter(event_registrations::Column::Status.eq("registered"))
+        .filter(event_registrations::Column::Status.eq(RegistrationStatus::Registered.as_str()))
         .count(&ctx.db)
         .await?;
     Ok((user, managed_events, registrations))

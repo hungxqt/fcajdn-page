@@ -112,9 +112,8 @@ pub async fn register(
         });
     }
     // 3. Existing registration of the actor.
-    if let Some(existing) =
-        event_registrations::Model::find_for_update(&tx, event.id, actor.id).await?
-    {
+    let existing = event_registrations::Model::find_for_update(&tx, event.id, actor.id).await?;
+    if let Some(existing) = &existing {
         if existing.status_enum()? == RegistrationStatus::Registered {
             return Err(AppError::AlreadyRegistered {
                 registration_id: Some(existing.pid),
@@ -129,7 +128,7 @@ pub async fn register(
     let registration = event_registrations::Model::upsert_registered(&tx, event.id, actor.id)
         .await?
         .ok_or(AppError::AlreadyRegistered {
-            registration_id: None,
+            registration_id: existing.map(|r| r.pid),
         })?;
     // 6. Counter.
     bump_counter(&tx, event.id).await?;
@@ -400,7 +399,7 @@ pub async fn list_attendees(
     event_pid: &str,
     filter: AttendeeFilter,
     page: &PageParams,
-) -> Result<PageResponse<(event_registrations::Model, users::Model)>, AppError> {
+) -> Result<PageResponse<AttendeeRow>, AppError> {
     let pid = parse_pid(event_pid)?;
     let event = events::Entity::find()
         .filter(events::Column::Pid.eq(pid))
@@ -442,18 +441,34 @@ pub async fn list_attendees(
             .map(|u| (u.id, u))
             .collect()
     };
+    // 7.10: the service decides who sees the email; callers never get it for a non-admin.
+    let show_email = policies::can_view_attendee_email(actor.role);
     let mut rows = Vec::with_capacity(fetched.page.len());
     for reg in fetched.page {
         let user = attendees
             .get(&reg.user_id)
             .cloned()
             .ok_or_else(|| AppError::Internal("registration without user".into()))?;
-        rows.push((reg, user));
+        rows.push(AttendeeRow {
+            registration: reg,
+            attendee_pid: user.pid,
+            name: user.name,
+            email: show_email.then_some(user.email),
+        });
     }
     Ok(PageResponse {
         page: rows,
         meta: fetched.meta,
     })
+}
+
+/// One attendee of #31. `email` is `Some` only when the actor may see it (`can_view_attendee_email`).
+#[derive(Debug, Clone)]
+pub struct AttendeeRow {
+    pub registration: event_registrations::Model,
+    pub attendee_pid: Uuid,
+    pub name: String,
+    pub email: Option<String>,
 }
 
 /// The viewer's own registration for an event, any status (R8).
