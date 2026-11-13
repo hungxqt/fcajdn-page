@@ -1,0 +1,48 @@
+{
+  "verdict": "APPROVED_AFTER_FIXES",
+  "findings": [
+    {
+      "severity": "MAJOR",
+      "file": ".agents/tasks/phase2/verification-notes.md",
+      "line": 30,
+      "summary": "The documented lock order 'users first, then speaker_applications / speaker_profiles' contradicts design 5.6/9.3 (speaker_applications -> users -> speaker_profiles). WS-B would lock in the wrong order in approve/reject. Also add a lock-order note to speaker_applications::find_by_pid_for_update (src/models/speaker_applications.rs:73) and fix the speaker_profiles comment (src/models/speaker_profiles.rs:39)."
+    },
+    {
+      "severity": "MAJOR",
+      "file": "src/errors.rs",
+      "line": 127,
+      "summary": "from_validation_errors iterates only field_errors(), so the #[validate(nested)] PageParams errors (ValidationErrorsKind::Struct) are dropped: ?page_size=101 with the PLAN 1.3 flatten pattern returns validation_failed with errors {}. Recurse into Struct (and List) kinds and merge them under the leaf field names. The test at src/extractors/listing.rs:176 checks only is_err()."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/models/users.rs",
+      "line": 1,
+      "summary": "LF->CRLF conversion of src/models/users.rs and src/authz/mod.rs turns 18 added lines into a ~500-line diff. The new listing.rs and tests/models/speakers.rs are also CRLF. Restore LF (or add .gitattributes eol=lf)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/models/users.rs",
+      "line": 155,
+      "summary": "The doc comment says None when the pid 'is not a UUID', but the parameter is already a Uuid; parsing (malformed -> NotFound) is the caller's job."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/models/speakers.rs",
+      "line": 436,
+      "summary": "The lock-helper test only checks that rows are found and does not prove FOR UPDATE is taken (e.g. a second connection's FOR UPDATE NOWAIT -> 55P03)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/extractors/listing.rs",
+      "line": 191,
+      "summary": "lenient_u64 behaves correctly, but -1, 1.5, the empty value and overflow under flatten/urlencoded are not tested. page=-1 gives invalid_request while page=0 gives validation_failed; document this or use i64 + range(min=1)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/errors.rs",
+      "line": 292,
+      "summary": "The CONSTRAINT_ERRORS match ignores the SQLSTATE; consider (sqlstate, name, builder) rows before Phase 3 adds 23514 entries. Optional."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase2/review-a.md"
+}

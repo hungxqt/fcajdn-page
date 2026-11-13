@@ -1,0 +1,36 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/admin_users.rs",
+      "line": 208,
+      "summary": "No test combines q + role + status + sort + page>=2 or checks total_items under q. The hand-written ILIKE relies on sea-query renumbering CustomWithExpr's local $1. The reviewer verified this works in 1.0.2 (rendered SQL $3/$4, scratch test returned the right rows), but nothing pins it. Add the combined test (q=zed&role=speaker&status=active&sort=email&page=2&page_size=2 -> [zed2,zed3], total_items 4, total_pages 2)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/admin_users.rs",
+      "line": 108,
+      "summary": "Enum filter errors assert only that errors.role/errors.status is an array, not code invalid_role/invalid_status. The page bound cases (line 266) assert only validation_failed, not the field key/code. Pin the exact codes."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/admin_users.rs",
+      "line": 374,
+      "summary": "The suspend endpoint test does not seed a reset_token and assert it is cleared (FR-ADM-02). The helper is covered in tests/requests/jwt.rs, so this is coverage only. Seed reset_token/reset_sent_at and assert both are None after the call."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/services/admin_users.rs",
+      "line": 188,
+      "summary": "The log lines user_suspended/user_reactivated/speaker_revoked are correct (pids and reason_len only), but no test asserts their content (11.13). Capture tracing output and assert there is no reason text and no email."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/views/admin.rs",
+      "line": 9,
+      "summary": "AdminUserView duplicates UserView's 7 fields and the RFC 3339 helper instead of reusing them (PLAN 1.6), so it can drift if UserView grows. Use #[serde(flatten)] user: UserView (same JSON) or share the helper and add a superset-keys test."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase2/review-c.md"
+}

@@ -1,0 +1,36 @@
+{
+  "verdict": "APPROVED_AFTER_FIXES",
+  "findings": [
+    {
+      "severity": "MAJOR",
+      "file": "src/controllers/admin_speaker_applications.rs",
+      "line": 72,
+      "summary": "Admin list always renders reviewed_by: null (view built with None), so status=approved/rejected rows report a reviewed application as having no reviewer. Batch-load reviewers in admin_list_applications (src/services/speakers.rs:307) together with applicants, return (app, applicant, Option<reviewer>), and assert reviewed_by in the status=rejected test."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/controllers/admin_speaker_applications.rs",
+      "line": 98,
+      "summary": "Approve takes raw Bytes: an oversize body gives axum's plain-text 413 instead of ErrorDetail, and any Content-Type (text/plain, form) is accepted. Both break the Phase-1 ValidJson conventions (design 8.1 V12). Take Result<Bytes, BytesRejection> and map it like json_rejection, and require a JSON content type when the body is non-empty (or implement OptionalFromRequest for ValidJson)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/admin_speaker_applications.rs",
+      "line": 388,
+      "summary": "Judgement call: reject with a missing or null note returning 400 invalid_request is acceptable (Phase-1 app-wide convention, 12.2 wording). But the test must pin exact codes per case (missing/null give invalid_request; empty, whitespace or 1001 chars give validation_failed with code length), and the integration step should record the clarification in 8.5.3/12.2."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/speakers.rs",
+      "line": 139,
+      "summary": "Test gaps: the invalid PATCH and malformed-approve-JSON cases (admin_speaker_applications.rs:202) assert status only, not the error code. There is no test that a speaker without a profile gets 404 on GET/PATCH /me/speaker-profile, and none for reviewed_by in non-pending list rows."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/services/speakers.rs",
+      "line": 127,
+      "summary": "Documentation: submit (users FOR SHARE then INSERT speaker_applications) and profile update (users FOR SHARE then profile FOR UPDATE) depart from the 5.6 global lock order. They are verified deadlock-free with the current code but should be recorded in design 5.6 and in the service doc comment."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase2/review-b.md"
+}

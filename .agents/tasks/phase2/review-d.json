@@ -1,0 +1,36 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "MINOR",
+      "file": "tests/services/speaker_concurrency.rs",
+      "line": 348,
+      "summary": "Approve-vs-suspend race cannot detect a missing applicant FOR UPDATE: the bug's end state equals the legit approve-first state; add assert reviewed_at < status_changed_at in the approve-200 branch (verified to hold on correct code)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/services/speaker_concurrency.rs",
+      "line": 411,
+      "summary": "TC-SPK-CON-01(b) proves revoke is unfinished at 500 ms, not that it is blocked on the lock; poll pg_stat_activity/pg_blocking_pids(holder) until a waiter exists before the 500 ms check."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/security/speakers.rs",
+      "line": 503,
+      "summary": "Secret scan: secret values only from the speaker row (applicant/reviewer not), 'admin applications (approved)' is empty (vacuous), approve/revoke/reactivate/submit/PATCH results not scanned."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/services/speaker_concurrency.rs",
+      "line": 565,
+      "summary": "D3: suspend 503 body not checked for SQLSTATE/db message; approve only checks '55P03' and not reviewed_by/profile count before rollback."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/security/speakers.rs",
+      "line": 250,
+      "summary": "Forbidden-fields-only PATCH claims 'nothing changes at all' but asserts two columns; compare the whole row snapshot."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase2/review-d.md"
+}

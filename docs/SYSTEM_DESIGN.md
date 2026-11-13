@@ -108,6 +108,22 @@ Các mục dưới đây được xác minh bằng mã nguồn `loco-rs` 1.3.1 (
 | `mailer::template` | `loco_rs::mailer::template` là `pub(crate)`; `Template::new_with_shared` (5.8, 10.6) không gọi được từ ứng dụng. | `src/mailers/auth.rs` tự render `subject.t`/`text.t`/`html.t` bằng `tera` 2.x (cùng major với `loco-rs`) và gửi bằng `deliver_now`. Không có lời gọi `Mailer::mail*` nào trong `src/`. |
 | Khác | `loco-rs` 1.3.1 tự cài JWT (HMAC trên `hmac` + `sha2`, không có `jsonwebtoken`); claim `tv` nằm trong `claims.claims`. Giới hạn độ dài mật khẩu (12–128) và tên (2–100) là hằng số trong `src/models/users.rs`, không phải `settings` (khác 13.4). `subscribe_event_announcements` được nhận và kiểm tra nhưng chưa lưu (bảng `notification_preferences` thuộc Phase 5). `register` băm mật khẩu trước khi tra email nên email mới và email đã tồn tại tốn thời gian như nhau. | — |
 
+### 0.5. Kết quả Phase 2 (2026-11-13)
+
+Bằng chứng chi tiết: `.agents/tasks/phase2/verification-notes.md`, `.agents/tasks/phase2/review-{a,b,c,d}.md` và `.agents/tasks/phase2/REPORT.md`.
+
+| Mục | Kết quả | Sai khác so với thiết kế và cách xử lý |
+|---|---|---|
+| Kiểu cột mảng | `text[]` cần feature `postgres-array` của SeaORM 2.0.4 (loco-rs chỉ bật `macros` + `runtime-tokio-rustls`). Entity sinh ra: `expertise: Vec<String>`, `links: Json`. | Thêm `postgres-array` vào `sea-orm` trong `Cargo.toml`. |
+| Ràng buộc | Vi phạm partial unique index `uq_speaker_applications_one_pending` trả SQLSTATE `23505` với tên constraint là tên index; `CONSTRAINT_ERRORS` ánh xạ sang `409 application_already_pending`. | — |
+| `truncate_table` | Loco 1.3.1 cài bằng `delete_many()`, nên `App::truncate` xóa theo thứ tự FK: `speaker_profiles` → `speaker_applications` → `users`. | — |
+| Query string | `#[serde(flatten)]` + `serde_urlencoded` không parse được số (`invalid type: string "2", expected u64`). `PageParams` dùng deserializer `lenient_u64` (nhận số hoặc chuỗi số, số âm thành 0 để trả `validation_failed`). | Lỗi `#[validate(nested)]` được gom về tên trường lá (`page_size`), lỗi phần tử list về tên trường cha (`links`, `expertise`). |
+| ILIKE | `Expr::col(..).ilike(LikeExpr::new(p).escape('\\'))` của sea-query 1.0.2 sinh `ILIKE ('%ab%' ESCAPE E'\\')`, PostgreSQL từ chối (`42601`). | Dùng SQL hằng `"users"."email" ILIKE $1 ESCAPE chr(92)` qua `Expr::cust_with_values`, giá trị luôn bind; đã kiểm tra số thứ tự placeholder khi kết hợp `role`, `status`, phân trang. |
+| Body tùy chọn | `ValidJson` từ chối body rỗng, nên `approve` dùng `OptionalValidJson<T>` mới: body rỗng → giá trị mặc định; body khác rỗng phải là JSON; lỗi 413 giữ shape `ErrorDetail`. | — |
+| Thứ tự khóa | Duyệt/từ chối: đơn `FOR UPDATE` → user `FOR UPDATE` → upsert `speaker_profiles`. Gửi đơn và sửa hồ sơ Speaker: user `FOR SHARE` → ghi `speaker_applications` / `speaker_profiles` (bổ sung ở 5.6). | Không có deadlock (TC-SPK-02, approve vs suspend, revoke vs suspend chạy song song nhiều vòng, không có `40P01`). |
+| Test | 49 unit + 173 integration pass (3 lần liên tiếp, không flaky), gồm TC-SPK-01, TC-SPK-02, TC-AZ-09, TC-SPK-CON-01 (b), lock timeout → `503` + `Retry-After: 1`. Smoke test end-to-end trên server thật + Mailpit pass. | Phần event của TC-SPK-CON-01 (a), (c) thuộc Phase 3. |
+| Phạm vi hoãn | Lý do thu hồi Speaker không được lưu (chưa có cột; chỉ log `reason_len`), xem Q30. `GET /admin/users/{id}` chưa có số đăng ký và số event phụ trách (Phase 3/4). `GET /speakers/{user_id}` chỉ trả `200` khi user hiện là speaker; điều kiện "từng là speaker của event không ở `draft`" thêm ở Phase 3. | Thêm trường vào response sau này không phá tương thích (8.1). |
+
 ---
 
 ## 1. System Overview
@@ -735,6 +751,8 @@ Quy tắc:
 **Thứ tự khóa toàn cục** (mọi transaction lấy khóa theo thứ tự này, bỏ qua bậc không cần):
 
 `speaker_applications` → `events` → `users` (nhiều dòng thì theo `id` tăng dần) → `event_registrations`.
+
+`speaker_profiles` luôn khóa **sau** `users`. Hai use case của Phase 2 khóa `users` trước rồi mới ghi bảng speaker: gửi đơn (`users` `FOR SHARE` → `INSERT speaker_applications`, partial unique index bảo đảm một đơn `pending`) và sửa hồ sơ Speaker (`users` `FOR SHARE` → `speaker_profiles` `FOR UPDATE`). Không deadlock với duyệt/từ chối/thu hồi/khóa tài khoản: `INSERT` chỉ chờ một transaction chưa commit đang ghi dòng `pending` xung đột, mà duyệt chỉ ghi dòng đó sau khi đã giữ user `FOR UPDATE` (xung đột với `FOR SHARE` của ta); từ chối không khóa user; thu hồi và khóa tài khoản chỉ khóa `users`; `KEY SHARE` của kiểm tra FK tương thích với `FOR SHARE`. Transaction mới (Phase 3+) không được giữ khóa `speaker_applications` trong khi chờ khóa `users` theo kiểu giống gửi đơn.
 
 `outbox_events` và `email_notifications` chỉ bị khóa trong transaction riêng của worker, không cùng transaction với các bảng trên, nên không tham gia chu trình chờ. Không transaction nào khóa `users` rồi mới khóa `events`, nên publish/sửa event (events → users) và thu hồi Speaker (chỉ users) không thể deadlock.
 
@@ -1757,6 +1775,8 @@ Không body. `204`. Tăng `token_version`.
 | `GET /admin/speaker-applications/{id}` | — | Chi tiết + `applicant` + `reviewed_by {id, name}` | `404` |
 | `POST /admin/speaker-applications/{id}/approve` | `{"note": "..."}` tùy chọn (≤ 1000) | `200` đơn sau duyệt | `409 application_not_pending`, `409 applicant_not_active` |
 | `POST /admin/speaker-applications/{id}/reject` | `{"note": "..."}` bắt buộc (1–1000) | `200` đơn sau từ chối | `409 application_not_pending`, `400 validation_failed` |
+
+Quy tắc chung của mọi endpoint (đã áp dụng từ Phase 1): thiếu trường bắt buộc hoặc trường bắt buộc là `null` trả `400 invalid_request` (lỗi parse của serde); giá trị có nhưng vi phạm quy tắc (rỗng, quá dài, sai định dạng) trả `400 validation_failed` kèm `errors`. Ví dụ với `reject`: `{}` → `invalid_request`; `{"note": ""}` → `validation_failed`, `errors.note[0].code = "length"`. `approve` chấp nhận body rỗng.
 
 ### 8.6. Event API
 
@@ -3951,6 +3971,7 @@ Mục tiêu coverage không đặt bằng con số; tiêu chí là mọi mục t
 | Dependencies | Phase 1 |
 | Deliverables | API đơn, duyệt, thu hồi, hồ sơ speaker; policy có unit test |
 | Acceptance criteria | TC-SPK-01..02, TC-AZ-09 pass; duyệt đơn đổi role trong một transaction; user không thể có 2 đơn `pending` |
+| Trạng thái | **Hoàn thành 2026-11-13** (commit `01de81d`..`ff8662e` và commit `phase2 verify`). Kết quả và phạm vi hoãn: 0.5 |
 
 ### Phase 3: Event Management
 
@@ -4226,6 +4247,7 @@ Các giả định dưới đây là phương án mặc định để thiết k�
 | Q27 | Đồng ý nhận email thông báo event được thu thập thế nào: checkbox khi đăng ký (mặc định bỏ chọn), trang cài đặt, hay coi mọi tài khoản đã xác minh là đồng ý? | Product, Legal | **Đã xác nhận**: opt-in tường minh, checkbox không chọn sẵn + trang cài đặt (A4, 18.0) |
 | Q28 | User bật nhận email **sau** khi event được publish có nhận thông báo của event đó không? User đăng ký tài khoản sau khi publish thì sao? | Product | Nhận nếu bật trước khi fan-out xét tới mình; user có `id > fanout_upper_bound` không nhận (A16) |
 | Q29 | Có yêu cầu nghiệp vụ (pháp lý, hợp đồng) bắt buộc tập người nhận phải đúng bằng snapshot tại thời điểm publish không? | Product, Legal | Không; dùng phương án A (giới hạn ID, đánh giá động) ở 10.5.1 |
+| Q30 | Lý do thu hồi quyền Speaker (`reason` của #41) có cần lưu và hiển thị (cột trên `users`, bảng audit riêng) không? | Product | Chỉ kiểm tra 1–1000 ký tự và log `speaker_revoked` với pid và `reason_len`, không lưu nội dung (0.5) |
 
 ### 18.3. Điểm cần xác minh kỹ thuật ([Verify])
 
