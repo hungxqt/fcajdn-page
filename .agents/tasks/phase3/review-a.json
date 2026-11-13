@@ -1,0 +1,10 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"severity": "MINOR", "file": "src/errors.rs", "line": 456, "summary": "status_and_code_per_variant not extended with CapacityBelowRegistrations (409 capacity_below_registrations); add the case row."},
+    {"severity": "MINOR", "file": "tests/models/events.rs", "line": 358, "summary": "Users lock probe (FOR UPDATE NOWAIT / FOR SHARE NOWAIT) cannot tell FOR SHARE from FOR KEY SHARE; add a FOR NO KEY UPDATE NOWAIT probe expecting 55P03."},
+    {"severity": "MINOR", "file": "src/models/events.rs", "line": 146, "summary": "complete_past SQL literal contains 18 stray embedded spaces (lost line continuation); tidy to a single space or a backslash continuation."},
+    {"severity": "MINOR", "file": "tests/tasks/complete_past_events.rs", "line": 37, "summary": "No running-published case (starts_at < now < ends_at) asserting it stays published; add one to pin ends_at vs starts_at."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase3/review-a.md"
+}

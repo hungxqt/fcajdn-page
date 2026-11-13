@@ -1,0 +1,42 @@
+{
+  "verdict": "APPROVED_AFTER_FIXES",
+  "findings": [
+    {
+      "severity": "MAJOR",
+      "file": "tests/services/event_concurrency.rs",
+      "line": 547,
+      "summary": "The publish-vs-revoke sweep (0-49 ms in 1 ms steps) makes TC-SPK-CON-01 (c) almost all sequential: publish commits in about 1 ms, so 47-50 of 50 rounds have no overlap. Splits were 48/2 and 50/0, so the revoke-first branch never occurred in one run. Update and reassign (:637, :812) have the same shape. Fix: a sub-ms busy-wait sweep across the overlap window, alternating which side is delayed, and an assertion that at least N rounds have overlapping job intervals. Also correct the :556 message and the :104-106 comment."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/services/event_concurrency.rs",
+      "line": 588,
+      "summary": "TC-PUB-CON-01 and the capacity race (:747) pass with the event FOR UPDATE removed (verified). Say in their doc comments that they are not lock proofs."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/security/events.rs",
+      "line": 120,
+      "summary": "BOLA compares foreign vs unknown id per route and actor only. Assert one shared 404 body across all routes and actors (and one 403 body at :162), as the :149 doc comment claims."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/security/events.rs",
+      "line": 378,
+      "summary": "The no-echo path probes for publish and cancel use GET on POST-only routes (405), so the pid parser is never exercised. Send them as POST."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/security/events.rs",
+      "line": 587,
+      "summary": "The online_url list scan never asserts that the lists contain the seeded online/hybrid events, so it would pass on empty lists. Assert non-empty data (or the exact count) per list and status."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/security/mod.rs",
+      "line": 1,
+      "summary": "Mixed line endings: the new line is LF, the existing lines are CRLF (pre-existing). Normalise to LF."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase3/review-d.md"
+}

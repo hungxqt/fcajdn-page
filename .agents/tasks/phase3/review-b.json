@@ -1,0 +1,15 @@
+{
+  "verdict": "APPROVED_AFTER_FIXES",
+  "findings": [
+    {"severity": "MAJOR", "file": "src/controllers/events.rs", "line": 61, "summary": "Unknown location.type is reported as errors.kind (validator ignores serde rename), a key matching no request field; pinned by tests/requests/events_write.rs:389. Report under 'type' (leaf convention) from LocationParams::into_input and update the test; add a PATCH case."},
+    {"severity": "MINOR", "file": "src/controllers/events.rs", "line": 64, "summary": "Location fields that don't apply to the type are still validated (https/url/length) before being discarded; design 8.6.3 says they are ignored. Normalize before validating, or record the decision."},
+    {"severity": "MINOR", "file": "src/controllers/events.rs", "line": 106, "summary": "Malformed RFC 3339 gives invalid_request (E5) while design line 1779 says wrong format gives validation_failed; record the decision at integration or add an invalid_datetime validator."},
+    {"severity": "MINOR", "file": "src/services/events.rs", "line": 249, "summary": "Ex-speaker on own draft gets 403 (correct per 8.6.6/7.10.1/TC-SPK-CON-01a, no leak), but design 7.10 BOLA rule states no exception and GET will return 404; document it."},
+    {"severity": "MINOR", "file": "src/extractors/valid_json.rs", "line": 137, "summary": "New helpers inserted between normalized_email's doc comment and its fn: trimmed_nonempty_opt inherits the email doc, normalized_email (line 171) is undocumented; move the doc block back and give the new pub helpers # Errors sections."},
+    {"severity": "MINOR", "file": "src/controllers/speaker_applications.rs", "line": 74, "summary": "Duplicate private trimmed_nonempty_opt; also private rfc3339 copies in src/views/admin.rs:8 and src/views/speakers.rs:11 now that views::common::rfc3339 exists."},
+    {"severity": "MINOR", "file": "src/controllers/events.rs", "line": 154, "summary": "PATCH speaker_id is not trimmed (plain double_option) while create trims; ' <pid> ' gives speaker_not_eligible on PATCH only."},
+    {"severity": "MINOR", "file": "src/services/events.rs", "line": 459, "summary": "PATCH that resends an unchanged starts_at on a running event fails with starts_in_past; full-form clients cannot edit the description. Only enforce starts_in_past when the value changes."},
+    {"severity": "MINOR", "file": "tests/requests/events_write.rs", "line": 1522, "summary": "Test gaps: PATCH invalid_location_type; deviation 2 (400 body identical for a foreign draft and an unknown id) unpinned; admin edit/cancel/reassign of a published event whose speaker was revoked; ex-speaker publish of an already-published event and ex-speaker cancel; timezone longer than 64 characters."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase3/review-b.md"
+}

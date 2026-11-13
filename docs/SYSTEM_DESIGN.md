@@ -122,7 +122,27 @@ Bằng chứng chi tiết: `.agents/tasks/phase2/verification-notes.md`, `.agent
 | Body tùy chọn | `ValidJson` từ chối body rỗng, nên `approve` dùng `OptionalValidJson<T>` mới: body rỗng → giá trị mặc định; body khác rỗng phải là JSON; lỗi 413 giữ shape `ErrorDetail`. | — |
 | Thứ tự khóa | Duyệt/từ chối: đơn `FOR UPDATE` → user `FOR UPDATE` → upsert `speaker_profiles`. Gửi đơn và sửa hồ sơ Speaker: user `FOR SHARE` → ghi `speaker_applications` / `speaker_profiles` (bổ sung ở 5.6). | Không có deadlock (TC-SPK-02, approve vs suspend, revoke vs suspend chạy song song nhiều vòng, không có `40P01`). |
 | Test | 49 unit + 173 integration pass (3 lần liên tiếp, không flaky), gồm TC-SPK-01, TC-SPK-02, TC-AZ-09, TC-SPK-CON-01 (b), lock timeout → `503` + `Retry-After: 1`. Smoke test end-to-end trên server thật + Mailpit pass. | Phần event của TC-SPK-CON-01 (a), (c) thuộc Phase 3. |
-| Phạm vi hoãn | Lý do thu hồi Speaker không được lưu (chưa có cột; chỉ log `reason_len`), xem Q30. `GET /admin/users/{id}` chưa có số đăng ký và số event phụ trách (Phase 3/4). `GET /speakers/{user_id}` chỉ trả `200` khi user hiện là speaker; điều kiện "từng là speaker của event không ở `draft`" thêm ở Phase 3. | Thêm trường vào response sau này không phá tương thích (8.1). |
+| Phạm vi hoãn | Lý do thu hồi Speaker không được lưu (chưa có cột; chỉ log `reason_len`), xem Q30. `GET /admin/users/{id}` chưa có số đăng ký và số event phụ trách (Phase 3/4). `GET /speakers/{user_id}` chỉ trả `200` khi user hiện là speaker; điều kiện "từng là speaker của event không ở `draft`" thêm ở Phase 3. | Thêm trường vào response sau này không phá tương thích (8.1). Đã bổ sung ở Phase 3 (0.6): `managed_event_count`, điều kiện event không ở `draft`. |
+
+### 0.6. Kết quả Phase 3 (2026-11-13)
+
+Bằng chứng chi tiết: `.agents/tasks/phase3/verification-notes.md`, `.agents/tasks/phase3/review-{a,b,c,d}.md` và `.agents/tasks/phase3/REPORT.md`.
+
+| Mục | Kết quả | Sai khác so với thiết kế và cách xử lý |
+|---|---|---|
+| Schema | Migration `m20261220_000001_events` đúng DDL 19.2 (9 CHECK, `uq_events_pid`, 2 FK RESTRICT, 4 index kể cả partial index). Mọi CHECK được test bằng insert trực tiếp (SQLSTATE `23514` + tên constraint). | — |
+| Publish | `events::publish_in_tx` + `after_publish_commit` (không làm gì, chỗ để Phase 5 enqueue `OutboxDispatchWorker`). Chưa có `outbox_events`. | Theo roadmap 16. |
+| Khóa | Ghi event: event `FOR UPDATE` → `users` `FOR SHARE` theo `id` tăng dần (actor, speaker hiện tại, speaker mới). Tạo event chỉ khóa `users`. `FOR SHARE` được chứng minh không phải `FOR KEY SHARE` (`FOR NO KEY UPDATE NOWAIT` từ connection khác trả `55P03`). | Test bỏ khóa thủ công: bỏ `FOR UPDATE` của event làm hỏng 2 test, bỏ `FOR SHARE` của users làm hỏng 4 test. |
+| TC-SPK-CON-01 | (a) publish bị chặn (chứng minh bằng `pg_blocking_pids`) rồi trả `403`, event vẫn `draft`. (c) 50 vòng publish vs revoke chạy chồng lấn thật, cả hai thứ tự đều xảy ra (khoảng 17/33), luôn là trạng thái tuần tự hợp lệ, không có `40P01`. | Phần "không có outbox" kiểm tra ở Phase 5. |
+| TC-PUB-CON-01 | 10 publish đồng thời: mọi response `200`, cùng `published_at`. | Phần outbox/email ở Phase 5. |
+| Speaker bị thu hồi trên draft của mình | Thao tác ghi (sửa, xóa, publish, hủy) trả `403`, không phải `404`, khi `events.speaker_id` vẫn là actor (8.6.6, TC-SPK-CON-01 (a)). `GET` trả `404` vì người đó không còn là Owner (2.4, 7.10). | Bổ sung vào 7.10. |
+| Lỗi validation | Giá trị không parse được theo kiểu của trường (RFC 3339 sai, `capacity` là số thực hoặc chuỗi, thiếu `location.type`) trả `invalid_request`. `location.type` lạ trả `validation_failed`, `errors.type[0].code = "invalid_location_type"`. Trường location không áp dụng cho `type` bị bỏ qua, không kiểm tra, lưu NULL (8.6.3). | Làm rõ quy tắc chung ở 8.5.3. |
+| PATCH | Thiếu trường = giữ nguyên; `null` tường minh = xóa trường có thể NULL. `location` thay cả object. `starts_at > now` chỉ kiểm tra khi `starts_at` thực sự đổi giá trị. | — |
+| Danh sách | Sắp xếp `published_at` dùng `NULLS LAST` ở cả hai chiều (draft ở cuối trong `/me/events`, `/admin/events`). `/me/events` trả `403` cho người không phải speaker, kể cả Admin (FR-EVT-09). Tìm `q` dùng SQL hằng `ILIKE $1 ESCAPE chr(92)` như Phase 2. | — |
+| Hồ sơ Speaker công khai | `200` khi có hồ sơ **và** (hiện là speaker **hoặc** là `speaker_id` của ít nhất một event không ở `draft`). `is_active_speaker = role = speaker AND status = active`. | Bổ sung vào 8.5.2. |
+| Admin | `GET /admin/users/{id}` có thêm `managed_event_count` (mọi trạng thái). Số đăng ký thêm ở Phase 4. | — |
+| `complete_past_events` | Một câu `UPDATE`, idempotent; chạy trên dev DB: event `published` đã kết thúc → `completed` (1, rồi 0 ở lần chạy lại). `cargo loco scheduler --list` liệt kê job với `run every 10 minutes`. Scheduler chạy bằng `cargo loco scheduler` hoặc `start --all` (không chạy với `--server-and-worker`). | V8: cú pháp scheduler được chấp nhận; chưa quan sát một lần chạy theo lịch. |
+| Test | 58 unit + 266 integration pass. CI GitHub Actions (lần đầu, Linux) pass: format, clippy, audit, test. Smoke test end-to-end trên server thật pass. | — |
 
 ---
 
@@ -1399,6 +1419,8 @@ Policy chính trong `authz/policies.rs` (hàm thuần):
 
 Chống BOLA: khi actor không có quyền **xem** tài nguyên, trả `404 not_found` thay vì `403` để không xác nhận tài nguyên tồn tại (event `draft` của người khác, registration của người khác). Khi actor xem được nhưng không được **sửa**, trả `403 forbidden`.
 
+Ngoại lệ (Phase 3): thao tác **ghi** trên event `draft` mà `events.speaker_id` vẫn là actor nhưng actor đã mất quyền Speaker trả `403 forbidden`, không phải `404` (8.6.6, TC-SPK-CON-01 (a)); người đó đã biết event tồn tại nên không lộ thông tin. `GET` cùng event trả `404` vì người đó không còn là Owner. Kiểm tra quyền (`404`/`403`) chạy sau khi khóa và trước mọi kiểm tra trạng thái (`409`) và nghiệp vụ (`400`); riêng lỗi validation của body request (`400`) xảy ra ở extractor, trước khi tra event, và không phụ thuộc vào event nên không lộ sự tồn tại.
+
 #### 7.10.1. Kiểm tra quyền trong transaction và race khi thu hồi Speaker
 
 **Vấn đề.** `Actor.role` được extractor đọc **trước** khi service mở transaction. Nếu service dựa vào giá trị đó, chuỗi sau là có thể: (1) Speaker gọi publish, extractor đọc `role = speaker`; (2) Admin thu hồi quyền và commit; (3) transaction publish commit dựa trên role cũ. Event được publish bởi người đã mất quyền.
@@ -1765,7 +1787,7 @@ Không body. `204`. Tăng `token_version`.
 
 - `GET /me/speaker-applications`: phân trang, sắp xếp `-created_at`. `GET /me/speaker-applications/{id}`: `404` nếu không phải của mình.
 - `GET /me/speaker-profile`, `PATCH /me/speaker-profile` (body như đơn, trừ `motivation`): chỉ khi `role=speaker`, nếu không `403 forbidden`.
-- `GET /speakers/{user_id}`: `{"id", "name", "headline", "bio", "expertise", "links", "is_active_speaker"}`. `404` nếu user chưa từng có hồ sơ hoặc không có event công khai nào và hiện không là speaker.
+- `GET /speakers/{user_id}`: `{"id", "name", "headline", "bio", "expertise", "links", "is_active_speaker"}`. `404` nếu user chưa từng có hồ sơ hoặc không có event công khai nào và hiện không là speaker. `is_active_speaker` là `true` khi `role = speaker` và `status = active` (speaker bị khóa vẫn có hồ sơ công khai, `is_active_speaker = false`).
 
 #### 8.5.3. Admin duyệt đơn
 
@@ -1776,7 +1798,7 @@ Không body. `204`. Tăng `token_version`.
 | `POST /admin/speaker-applications/{id}/approve` | `{"note": "..."}` tùy chọn (≤ 1000) | `200` đơn sau duyệt | `409 application_not_pending`, `409 applicant_not_active` |
 | `POST /admin/speaker-applications/{id}/reject` | `{"note": "..."}` bắt buộc (1–1000) | `200` đơn sau từ chối | `409 application_not_pending`, `400 validation_failed` |
 
-Quy tắc chung của mọi endpoint (đã áp dụng từ Phase 1): thiếu trường bắt buộc hoặc trường bắt buộc là `null` trả `400 invalid_request` (lỗi parse của serde); giá trị có nhưng vi phạm quy tắc (rỗng, quá dài, sai định dạng) trả `400 validation_failed` kèm `errors`. Ví dụ với `reject`: `{}` → `invalid_request`; `{"note": ""}` → `validation_failed`, `errors.note[0].code = "length"`. `approve` chấp nhận body rỗng.
+Quy tắc chung của mọi endpoint (đã áp dụng từ Phase 1): thiếu trường bắt buộc hoặc trường bắt buộc là `null` trả `400 invalid_request` (lỗi parse của serde); giá trị có nhưng vi phạm quy tắc (rỗng, quá dài, sai định dạng như email, URL không phải `https`, tên timezone lạ, giá trị enum lạ) trả `400 validation_failed` kèm `errors`. Giá trị không parse được theo kiểu của trường (chuỗi thời gian không phải RFC 3339, số thực hoặc chuỗi ở trường số nguyên) là lỗi kiểu nên trả `400 invalid_request`. Lỗi của object lồng nhau báo theo tên trường lá (`type`, `page_size`), lỗi phần tử list báo theo tên trường cha (`links`, `expertise`). Ví dụ với `reject`: `{}` → `invalid_request`; `{"note": ""}` → `validation_failed`, `errors.note[0].code = "length"`. `approve` chấp nhận body rỗng.
 
 ### 8.6. Event API
 
@@ -1830,7 +1852,7 @@ Quy tắc chung của mọi endpoint (đã áp dụng từ Phase 1): thiếu tr�
 
 Lỗi: `400 validation_failed`.
 
-`GET /api/v1/me/events` (Speaker) và `GET /api/v1/admin/events` (Admin) nhận cùng tham số, `status` chấp nhận thêm `draft`, mặc định không lọc trạng thái và không đặt `from`.
+`GET /api/v1/me/events` (Speaker) và `GET /api/v1/admin/events` (Admin) nhận cùng tham số, `status` chấp nhận thêm `draft`, mặc định không lọc trạng thái và không đặt `from`. `/me/events` yêu cầu `role = speaker` (người khác, kể cả Admin, nhận `403`). Sắp xếp theo `published_at` dùng `NULLS LAST` ở cả hai chiều. Mã lỗi tham số: `invalid_status`, `invalid_datetime`, `invalid_location_type`, `invalid_speaker_id`, `invalid_sort`, `length` (`q`), `range` (phân trang).
 
 #### 8.6.2. `GET /api/v1/events/{event_id}`
 
@@ -3982,6 +4004,7 @@ Mục tiêu coverage không đặt bằng con số; tiêu chí là mọi mục t
 | Dependencies | Phase 2 (speaker eligibility, policy) |
 | Deliverables | API event; tài liệu tham số lọc cho frontend |
 | Acceptance criteria | TC-AZ-01, 02, 03, 04, 05, 06, 08, TC-PUB-01, 03, TC-SPK-CON-01 (phần trạng thái event/role), TC-PUB-CON-01 (phần trạng thái event) pass; CHECK constraint của `events` từ chối dữ liệu sai khi insert trực tiếp |
+| Trạng thái | **Hoàn thành 2026-11-13** (commit `cc10832`..`c9481bf` và commit `phase3 verify`). Kết quả: 0.6 |
 
 ### Phase 4: Event Registration
 
@@ -4260,7 +4283,7 @@ Các giả định dưới đây là phương án mặc định để thiết k�
 | V5 | Autoescape Tera với file `html.t` trong mailer | 10.6 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `html.t` không autoescape, dùng `escape_html`; 10.6, 0.4 |
 | V6 | Phân loại lỗi `lettre` 0.11 (`is_transient`, `is_permanent`) và variant lỗi Loco tương ứng | 10.8 | Phase 5 | **Đã xác minh sớm (Phase 1)**: predicates có sẵn; Loco tự log lỗi gửi; 0.4 |
 | V7 | Quyền DB tối thiểu cho role kết nối queue | 11.15 | Phase 6 | Chưa (Phase 6) |
-| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 | **Một phần (Phase 1)**: `get_env` trong list YAML đã xác minh; cú pháp scheduler chưa (Phase 5); 0.4 |
+| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 | **Một phần (Phase 1, 3)**: `get_env` trong list YAML đã xác minh; cú pháp `run every 10 minutes` được `cargo loco scheduler --list` chấp nhận (Phase 3); chưa quan sát lần chạy theo lịch (Phase 5); 0.4, 0.6 |
 | V9 | Preset `secure_headers` không cản CORS | 11.7 | Phase 1 | **Đã xác minh (Phase 1)**: CORS + secure headers cùng hoạt động; 0.4 |
 | V10 | Thay `mailer` trong `AppContext` cho test fake SMTP | 15.4 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `into_builder().mailer(..)`; 0.4 |
 | V11 | Tham số Argon2 mặc định và thời gian băm trên phần cứng production | 7.6 | Phase 6 | Chưa (Phase 6) |

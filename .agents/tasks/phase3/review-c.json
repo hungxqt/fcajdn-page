@@ -1,0 +1,10 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"severity": "MINOR", "file": "src/services/speakers.rs", "line": 300, "summary": "Suspended user with role=speaker keeps a public profile with is_active_speaker=true; design (FR-SPK-08/E12) is silent on status. Record the decision at integration or tie is_active_speaker to active status."},
+    {"severity": "MINOR", "file": "src/services/events.rs", "line": 887, "summary": "published_at sort on /me and /admin includes drafts with NULL published_at; Postgres puts NULLs first on DESC. Document or use explicit NULLS LAST."},
+    {"severity": "MINOR", "file": "src/services/speakers.rs", "line": 268, "summary": "has_non_draft_event loads a full events row just to test existence; select only id / use EXISTS."},
+    {"severity": "MINOR", "file": "tests/requests/events_read.rs", "line": 1, "summary": "No-N+1 is guaranteed by construction but no test asserts the query count (optional WS-D hardening)."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase3/review-c.md"
+}
