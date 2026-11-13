@@ -2,6 +2,7 @@
 
 pub mod auth_email;
 pub mod identity;
+pub mod speakers;
 pub mod tokens;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
@@ -18,4 +19,36 @@ pub async fn begin_locking_tx(db: &DatabaseConnection) -> Result<DatabaseTransac
     tx.execute_unprepared("SET LOCAL lock_timeout = '3s'")
         .await?;
     Ok(tx)
+}
+
+/// Run an ordered select as one page. Unlike `loco_rs::model::query::paginate` the error stays a
+/// `DbErr`, so `55P03` and connection problems still map to `503` through `AppError::from`.
+///
+/// # Errors
+/// A database error.
+pub async fn fetch_page<E, C>(
+    db: &C,
+    select: sea_orm::Select<E>,
+    page: &crate::extractors::listing::PageParams,
+) -> Result<loco_rs::model::query::PageResponse<E::Model>, AppError>
+where
+    E: sea_orm::EntityTrait,
+    E::Model: Sync,
+    C: ConnectionTrait,
+{
+    use loco_rs::controller::views::pagination::PagerMeta;
+    use sea_orm::PaginatorTrait;
+
+    let paginator = select.paginate(db, page.page_size);
+    let counts = paginator.num_items_and_pages().await?;
+    let rows = paginator.fetch_page(page.page.saturating_sub(1)).await?;
+    Ok(loco_rs::model::query::PageResponse {
+        page: rows,
+        meta: PagerMeta {
+            page: page.page,
+            page_size: page.page_size,
+            total_pages: counts.number_of_pages,
+            total_items: counts.number_of_items,
+        },
+    })
 }

@@ -1,0 +1,198 @@
+//! Endpoints #21 to #23 (design 8.5.2).
+
+use event_platform::{app::App, models::_entities::speaker_profiles};
+use loco_rs::{app::AppContext, testing::prelude::*};
+use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use serde_json::{json, Value};
+use serial_test::serial;
+
+use crate::support::{create_speaker, create_user, execute, login, reload, TEST_PASSWORD};
+
+fn json_body(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
+}
+
+async fn profile_of(ctx: &AppContext, user_id: i64) -> speaker_profiles::Model {
+    speaker_profiles::Entity::find()
+        .filter(speaker_profiles::Column::UserId.eq(user_id))
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .expect("profile")
+}
+
+#[tokio::test]
+#[serial]
+async fn own_profile_is_for_speakers_only() {
+    request::<App, _, _>(|request, ctx| async move {
+        create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
+        let token = login(&request, "plain@example.com", TEST_PASSWORD).await;
+        let response = request
+            .get("/api/v1/me/speaker-profile")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 403);
+        assert_eq!(json_body(&response.text())["error"], "forbidden");
+        let response = request
+            .patch("/api/v1/me/speaker-profile")
+            .authorization_bearer(&token)
+            .json(&json!({"headline": "Valid headline"}))
+            .await;
+        assert_eq!(response.status_code(), 403);
+
+        // No token.
+        assert_eq!(
+            request
+                .get("/api/v1/me/speaker-profile")
+                .await
+                .status_code(),
+            401
+        );
+        assert_eq!(
+            request
+                .patch("/api/v1/me/speaker-profile")
+                .json(&json!({}))
+                .await
+                .status_code(),
+            401
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn speaker_reads_and_patches_the_own_profile() {
+    request::<App, _, _>(|request, ctx| async move {
+        let speaker = create_speaker(&ctx, "voice@example.com").await;
+        let token = login(&request, "voice@example.com", TEST_PASSWORD).await;
+        let before = profile_of(&ctx, speaker.id).await;
+
+        let response = request
+            .get("/api/v1/me/speaker-profile")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        let body = json_body(&response.text());
+        assert_eq!(body["headline"], "Seeded speaker");
+        assert_eq!(body["expertise"], json!(["Rust"]));
+        assert_eq!(body["links"], json!([]));
+        assert!(body["created_at"].as_str().unwrap().ends_with('Z'));
+        assert!(body["updated_at"].as_str().unwrap().ends_with('Z'));
+        for hidden in ["user_id", "id", "source_application_id"] {
+            assert!(body.get(hidden).is_none(), "{hidden} leaked");
+        }
+
+        // Partial patch; mass-assignment attempts are ignored.
+        let response = request
+            .patch("/api/v1/me/speaker-profile")
+            .authorization_bearer(&token)
+            .json(&json!({
+                "headline": "  A better headline  ",
+                "expertise": [" Go ", "Rust"],
+                "links": [{"label": "Site", "url": "https://x.dev"}],
+                "user_id": 999,
+                "source_application_id": 999,
+                "id": 999
+            }))
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        let body = json_body(&response.text());
+        assert_eq!(body["headline"], "A better headline");
+        assert_eq!(body["expertise"], json!(["Go", "Rust"]));
+        let after = profile_of(&ctx, speaker.id).await;
+        assert_eq!(after.id, before.id);
+        assert_eq!(after.user_id, speaker.id);
+        assert_eq!(after.source_application_id, before.source_application_id);
+        assert_eq!(after.headline, "A better headline");
+        assert_eq!(after.bio, before.bio);
+        assert_eq!(
+            after.links,
+            json!([{"label": "Site", "url": "https://x.dev"}])
+        );
+        assert!(after.updated_at > before.updated_at);
+
+        // Empty body: 200, nothing changes.
+        let response = request
+            .patch("/api/v1/me/speaker-profile")
+            .authorization_bearer(&token)
+            .json(&json!({}))
+            .await;
+        assert_eq!(response.status_code(), 200);
+        assert_eq!(profile_of(&ctx, speaker.id).await, after);
+
+        // Same rules as an application.
+        for body in [
+            json!({"headline": "abcd"}),
+            json!({"bio": "short"}),
+            json!({"expertise": []}),
+            json!({"expertise": ["x"]}),
+            json!({"links": [{"label": "l", "url": "http://x.dev"}]}),
+            json!({"links": [{"label": "", "url": "https://x.dev"}]}),
+            json!({"headline": null, "bio": 5}),
+        ] {
+            let response = request
+                .patch("/api/v1/me/speaker-profile")
+                .authorization_bearer(&token)
+                .json(&body)
+                .await;
+            assert_eq!(response.status_code(), 400, "{body}: {}", response.text());
+        }
+        assert_eq!(profile_of(&ctx, speaker.id).await, after);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn public_profile_is_visible_for_current_speakers_only() {
+    request::<App, _, _>(|request, ctx| async move {
+        let speaker = create_speaker(&ctx, "stage@example.com").await;
+        let plain = create_user(&ctx, "audience@example.com", TEST_PASSWORD, true).await;
+
+        // No token needed.
+        let response = request
+            .get(&format!("/api/v1/speakers/{}", speaker.pid))
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        let body = json_body(&response.text());
+        assert_eq!(body["id"], speaker.pid.to_string());
+        assert_eq!(body["name"], "Test User");
+        assert_eq!(body["headline"], "Seeded speaker");
+        assert_eq!(body["expertise"], json!(["Rust"]));
+        assert_eq!(body["links"], json!([]));
+        assert_eq!(body["is_active_speaker"], true);
+        let text = response.text();
+        assert!(!text.contains("stage@example.com"), "email leaked");
+        let keys: Vec<&String> = body.as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 7, "unexpected fields: {keys:?}");
+
+        // A user without a profile.
+        let response = request
+            .get(&format!("/api/v1/speakers/{}", plain.pid))
+            .await;
+        assert_eq!(response.status_code(), 404);
+        assert_eq!(json_body(&response.text())["error"], "not_found");
+
+        // Revoked (role back to user by SQL): profile kept, but not public in Phase 2.
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'user' WHERE id = $1",
+            vec![speaker.id.into()],
+        )
+        .await;
+        assert_eq!(reload(&ctx, speaker.id).await.role, "user");
+        let response = request
+            .get(&format!("/api/v1/speakers/{}", speaker.pid))
+            .await;
+        assert_eq!(response.status_code(), 404);
+
+        // Unknown and malformed ids.
+        for id in ["00000000-0000-0000-0000-000000000000", "nope", "1"] {
+            let response = request.get(&format!("/api/v1/speakers/{id}")).await;
+            assert_eq!(response.status_code(), 404, "{id}");
+            assert_eq!(json_body(&response.text())["error"], "not_found");
+        }
+    })
+    .await;
+}

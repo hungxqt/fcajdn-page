@@ -152,6 +152,19 @@ impl Model {
             .await?)
     }
 
+    /// `SELECT ... FOR SHARE` on the user row: blocks a concurrent role/status change until this
+    /// transaction ends, without blocking other `FOR SHARE` readers (design 7.10.1).
+    ///
+    /// # Errors
+    ///
+    /// A DB error, including `55P03` when `lock_timeout` expires.
+    pub async fn find_by_id_for_share(
+        tx: &DatabaseTransaction,
+        id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find_by_id(id).lock_shared().one(tx).await?)
+    }
+
     /// `SELECT ... FOR UPDATE` by public id. `None` when no user has this pid. Parsing a path id
     /// into a `Uuid` (malformed -> `NotFound`) is the caller's job.
     ///

@@ -59,6 +59,9 @@ impl Hooks for App {
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::admin_speaker_applications::routes())
+            .add_route(controllers::speakers::routes())
+            .add_route(controllers::speaker_applications::routes())
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
     }

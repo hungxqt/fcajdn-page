@@ -110,3 +110,44 @@ pub async fn plant_reset_token(
     am.update(&ctx.db).await.expect("plant reset token");
     raw.expose().to_string()
 }
+
+/// Insert a verified user and set its role by SQL (`"speaker"` or `"admin"`). A speaker gets no
+/// profile row; use [`create_speaker`] for that.
+pub async fn create_with_role(ctx: &AppContext, email: &str, role: &str) -> users::Model {
+    let user = create_user(ctx, email, TEST_PASSWORD, true).await;
+    execute(
+        ctx,
+        "UPDATE users SET role = $1 WHERE id = $2",
+        vec![role.into(), user.id.into()],
+    )
+    .await;
+    reload(ctx, user.id).await
+}
+
+pub async fn create_admin(ctx: &AppContext, email: &str) -> users::Model {
+    create_with_role(ctx, email, "admin").await
+}
+
+/// A speaker with a profile row (as approval would have written it).
+pub async fn create_speaker(ctx: &AppContext, email: &str) -> users::Model {
+    let user = create_with_role(ctx, email, "speaker").await;
+    execute(
+        ctx,
+        "INSERT INTO speaker_profiles (user_id, headline, bio, expertise, links) \
+         VALUES ($1, 'Seeded speaker', $2, ARRAY['Rust'], '[]'::jsonb)",
+        vec![user.id.into(), "b".repeat(60).into()],
+    )
+    .await;
+    user
+}
+
+/// A body that passes every rule of `POST /me/speaker-applications`.
+pub fn valid_application() -> serde_json::Value {
+    serde_json::json!({
+        "headline": "Backend engineer, 8 years of Rust",
+        "bio": "I build payment systems and I like to talk about running Rust in production.",
+        "expertise": ["Rust", "PostgreSQL"],
+        "links": [{"label": "Blog", "url": "https://lan.dev"}],
+        "motivation": "Share what I learned."
+    })
+}

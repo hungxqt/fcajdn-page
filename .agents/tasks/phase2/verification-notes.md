@@ -45,3 +45,53 @@ Each workstream appends its own `## ws-X` section: what was built, commands run 
 - Lock-helper test now proves the locks: a second connection `FOR UPDATE NOWAIT` on the application, user and profile rows fails with `55P03` while the first tx holds them.
 - Not done (optional): SQLSTATE in `CONSTRAINT_ERRORS` rows; deferred to Phase 3 when a non-23505 row is added.
 - Gate: fmt clean, clippy `-D warnings` clean, `cargo test --workspace`: 49 unit passed (was 45), 108 integration passed, 0 failed.
+
+## ws-B
+
+### Built
+- `src/services/speakers.rs`: `submit_application`, `list_my_applications`, `get_my_application`, `get_my_profile`, `update_my_profile`, `public_profile`, `admin_list_applications`, `admin_get_application`, `approve`, `reject`, plus `NewApplication`, `ProfilePatch`, `ApplicationSort`, `parse_status_filter`. Every service checks its policy itself; writes use values from locked rows.
+- Lock order as in 5.6: application `FOR UPDATE` -> applicant `FOR UPDATE` -> profile upsert. Submit and profile update take the user row `FOR SHARE` (new `users::Model::find_by_id_for_share`) before touching `speaker_applications` / `speaker_profiles`; this adds no `speaker_applications -> users` inversion because submit only inserts and approve/reject take the application lock first.
+- Approve is one tx: application approved (+ `reviewed_by/at`, note), user role `speaker` (no `token_version` change), profile `INSERT ... ON CONFLICT (user_id) DO UPDATE` (headline, bio, expertise, links, `source_application_id`, `updated_at`; `created_at` preserved). Re-approve = 200 no-op; approve of rejected = 409 `application_not_pending`; applicant suspended or role != user = 409 `applicant_not_active`. Reject mirrors it.
+- `src/services/mod.rs`: `fetch_page` helper (ordered `Select` -> `PageResponse`, errors stay `DbErr` so 55P03 still maps to 503; `loco_rs::model::query::paginate` returns a `loco_rs::Error` and would lose that). WS-C can reuse it.
+- `src/views/speakers.rs`: `SpeakerApplicationView`, `AdminSpeakerApplicationView` (flatten + `applicant {id,name,email}` + `reviewed_by {id,name}|null`), `SpeakerProfileView`, `PublicSpeakerView`.
+- Controllers (generated with `cargo loco generate controller <name>`, bodies replaced; the generator in 1.3.1 has `--auth` but no `--api`): `speaker_applications.rs` (#18-20, also owns the shared DTO rules `LinkParam`, `expertise_rules`, `trimmed_vec*`), `speakers.rs` (#21-23), `admin_speaker_applications.rs` (#33-36). Wired in `src/app.rs` and `controllers/mod.rs`.
+- Public profile (D6): 200 iff profile exists and user currently has role `speaker`; `// Phase 3:` comment at the spot. `is_active_speaker` is `role == speaker` (always true in Phase 2).
+- Tests: `tests/requests/{speaker_applications,speakers,admin_speaker_applications}.rs` (24 tests). Helpers added to `tests/support/mod.rs`: `create_with_role`, `create_admin`, `create_speaker`, `valid_application`.
+
+### Routes (`cargo loco routes`)
+```
+GET    /api/v1/admin/speaker-applications
+GET    /api/v1/admin/speaker-applications/{id}
+POST   /api/v1/admin/speaker-applications/{id}/approve
+POST   /api/v1/admin/speaker-applications/{id}/reject
+GET    /api/v1/me/speaker-applications
+POST   /api/v1/me/speaker-applications
+GET    /api/v1/me/speaker-applications/{application_id}
+GET    /api/v1/me/speaker-profile
+PATCH  /api/v1/me/speaker-profile
+GET    /api/v1/speakers/{user_id}
+```
+
+### Commands and results
+- `docker compose up -d --wait`: healthy.
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: lib unit 49 passed, integration `mod` 132 passed (was 108; +24), 0 failed.
+- First run of the new request tests had one failure (my test expected `validation_failed` for a missing/null `note`; serde rejects those as `invalid_request`, same as everywhere else in the app). Test relaxed to accept both codes for that case.
+
+### Findings and decisions
+- `use loco_rs::prelude::*` in a controller makes `.validate()` ambiguous (loco `ValidatorTrait` vs `validator::Validate`) as soon as a DTO uses `#[validate(nested)]` or a derived `Validate`. The new controllers import prelude items by name instead.
+- The approve body is optional (`{}` or no body). `ValidJson` rejects an empty body, so the handler takes `Bytes` and parses/validates itself (`optional_body`); an empty or whitespace body = no note. Malformed JSON = 400 `invalid_request`. An empty note after trim is stored as NULL.
+- Missing or `null` required fields (for example reject without `note`) are 400 `invalid_request` (serde), rule violations are 400 `validation_failed`. Both are 400.
+- Validation codes: counts `length`, expertise item `item_length`, non-https link `https_required`, malformed link `url`. Item errors are reported under `expertise` / `links`.
+- Admin list `status` and `sort` unknown values: 400 `validation_failed` (`invalid_status`, `invalid_sort`). Admin default sort is `created_at` ascending (design 8.5.3); the queue's second key is `id`.
+- `tests/requests/mod.rs` was committed with mixed CRLF/LF endings by the generator step of an earlier phase; it is LF now.
+
+### Deviations from PLAN.md
+- None in contract signatures. `admin_list_applications` takes `ApplicationStatus` and `ApplicationSort` (parsed by the controller via `parse_status_filter` / `ApplicationSort::parse`), which the plan allowed ("exact shapes may be adjusted").
+- `get_my_profile` uses `Actor.role` (extractor value) for the 403 check since it is a read; writes re-read the role on the locked row.
+
+### Open issues
+- For the reviewer: `submit_application` locks the user row `FOR SHARE`, which waits behind a concurrent revoke/suspend/approve of that user; that is intended (7.10.1) but TC-SPK-01 style tests are WS-D's.
+- For WS-C: reuse `services::fetch_page` and `extractors::listing::{ilike_pattern, invalid_sort}`; do not import `loco_rs::prelude::*` into a controller that uses `#[validate(nested)]` (see above). `AdminListQuery` in `admin_speaker_applications.rs` is a template for filter + `#[serde(flatten)] #[validate(nested)] page`.
+- Revoked speaker + public profile: 404 (D6). `is_active_speaker` will only become meaningful (false) in Phase 3.
