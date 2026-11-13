@@ -389,9 +389,10 @@ impl World {
             event_pid.to_string(),
         );
         Box::pin(async move {
+            // The `registered_count` the cancel saw under its event lock rides in the output.
             events::cancel(&ctx, &admin, &pid, "Venue closed.".to_string())
                 .await
-                .map(|_| None)
+                .map(|event| Some(event.registered_count.to_string()))
         })
     }
 
@@ -507,6 +508,22 @@ async fn tc_con_03_same_user_twenty_registrations() {
     assert_codes_in(&run.outs, &["ok", "already_registered"], "TC-CON-03");
     assert_eq!(count_code(&run.outs, "ok"), 1, "{:?}", run.outs);
     assert_eq!(count_code(&run.outs, "already_registered"), 19);
+    // Every loser names the winner's registration (step 3 under the event lock). Without that
+    // lock they would reach the step-5 fallback, which cannot know it.
+    let winner = run
+        .outs
+        .iter()
+        .find_map(|o| o.as_ref().ok().cloned().flatten())
+        .expect("one winner with a registration pid");
+    for out in &run.outs {
+        if let Err(e) = out {
+            assert!(
+                matches!(e, AppError::AlreadyRegistered { registration_id: Some(p) }
+                    if p.to_string() == winner),
+                "loser must carry the winner's registration id: {e:?}"
+            );
+        }
+    }
     assert!(run.peak >= 2, "the calls did not overlap");
     assert_eq!(w.counts(id).await, (1, 1, 1));
     w.assert_invariant().await;
@@ -647,13 +664,23 @@ async fn register_races_event_cancel() {
 
         assert_eq!(code(&outs[1]), "ok", "event cancel: {:?}", outs[1]);
         assert_eq!(row(&w.ctx, &pid).await.status, "cancelled");
+        // What the cancel saw under the event lock tells the two serialisable orders apart.
+        let seen_by_cancel = outs[1].as_ref().unwrap().clone().unwrap();
         match (&outs[0], w.counts(id).await) {
             (Ok(_), counts) => {
                 registered_first += 1;
+                assert_eq!(
+                    seen_by_cancel, "1",
+                    "registered, so the cancel must have seen it"
+                );
                 assert_eq!(counts, (1, 1, 1));
             }
             (Err(_), counts) => {
                 refused += 1;
+                assert_eq!(
+                    seen_by_cancel, "0",
+                    "refused, so the cancel saw no registration"
+                );
                 assert_eq!(code(&outs[0]), "event_not_open_for_registration");
                 assert_eq!(reason(&outs[0]), Some("cancelled"));
                 assert_eq!(counts, (0, 0, 0));

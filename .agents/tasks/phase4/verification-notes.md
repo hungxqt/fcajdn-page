@@ -193,3 +193,15 @@ None observed in 20 runs of the concurrency file or 3 full runs.
 - A timing variant of register vs `complete_past_events` (an event whose `ends_at` passes during the call) is not tested: it would race the clock, not a lock, and the sweep only applies after `ends_at`, i.e. after registration closed.
 - Register vs capacity PATCH goes through the service (`events::update`), not over HTTP.
 - No separate smoke test that #31 does not block on a held event row (optional in review-c; reads take no locks).
+
+### ws-D review fixes
+review-d (APPROVED, 3 MINOR) closed; all three are test-only, no production change.
+- MINOR-1 (TC-CON-03): the winner's registration pid is taken from the single success, and every `already_registered` must be `AlreadyRegistered { registration_id: Some(winner) }`. Without the event lock the losers reach the step-5 fallback, which cannot know the pid, so this is a second detector of a lost event lock.
+- MINOR-2 (`register_races_event_cancel`): the `cancel_event` job now returns the `registered_count` of the event returned by `events::cancel` (read under its event lock). A successful registration requires the cancel to have seen 1; a refused one requires 0. This tells "registered before the cancel" from "registered after the cancel committed".
+- MINOR-3: the comment in `list_attendees_applies_the_email_policy_itself` now says an owner demoted to user can no longer list attendees. I did not add the optional admin-not-the-speaker case.
+
+Results:
+- `cargo fmt --all -- --check`: clean. `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --test mod registration_concurrency` x5: all pass, 12 passed each (test time 16.65, 16.13, 16.29, 16.27, 16.20 s; wall 38 s for the first run including the rebuild, 18-19 s for the others).
+- `cargo test --workspace` x1: 66 unit + 332 integration passed, 0 failed (integration 236.79 s, wall 241 s).
+- I did not re-run the lock-removal experiment, so the new assertions' sensitivity is as argued by the reviewer, not demonstrated by me.

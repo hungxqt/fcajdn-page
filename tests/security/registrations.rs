@@ -322,7 +322,8 @@ async fn list_attendees_applies_the_email_policy_itself() {
                 .unwrap();
         assert_eq!(as_admin.page[0].email.as_deref(), Some(ATTENDEE_EMAIL));
 
-        // An owner whose role is admin is an admin: the decision is the actor's role.
+        // An owner demoted to user can no longer list attendees: `can_manage` uses the actor's
+        // current role.
         let owner_as_user = Actor {
             role: Role::User,
             status: AccountStatus::Active,
