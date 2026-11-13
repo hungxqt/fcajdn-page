@@ -1,0 +1,10 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"severity": "MINOR", "file": "src/errors.rs", "line": 296, "summary": "ck_events_registered_count_range maps any 23514 (incl. decrement below 0 and capacity PATCH below count) to event_full; keep the row as the increment safety net, but WS-B should re-map a negative-delta counter update to Internal so drift is logged at error level, not shown as a misleading 409."},
+    {"severity": "MINOR", "file": "tests/models/event_registrations.rs", "line": 402, "summary": "lock_helpers_really_lock calls both lock helpers in one tx on the same row, so it does not prove find_by_pid_for_update locks on its own; probe each in a separate tx."},
+    {"severity": "MINOR", "file": "tests/models/event_registrations.rs", "line": 78, "summary": "The tx holding ALTER TABLE DROP CONSTRAINT is released with drop(tx), a deferred rollback; use tx.rollback().await to release the ACCESS EXCLUSIVE lock deterministically."},
+    {"severity": "MINOR", "file": "src/models/event_registrations.rs", "line": 116, "summary": "find_by_pid_for_update is not owner-scoped (per contract); document that callers must establish ownership first via find_own_by_pid, or have WS-B lock by the pre-read id."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase4/review-a.md"
+}

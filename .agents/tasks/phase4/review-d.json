@@ -1,0 +1,24 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "MINOR",
+      "file": "tests/services/registration_concurrency.rs",
+      "line": 507,
+      "summary": "TC-CON-03 counts already_registered by code only. Without the register event lock, the losers come from the step-5 fallback with registration_id None and the test still passes. Assert that every loser carries registration_id == the winner's pid (8.7.1); this also adds a second detector of a lost lock."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/services/registration_concurrency.rs",
+      "line": 645,
+      "summary": "register_races_event_cancel cannot tell 'registered before the cancel' from 'registered after the cancel committed'. With the lock removed, 38-39 of 40 rounds took the Ok branch and it passed. Return registered_count from events::cancel's Model and assert 1 in the Ok branch and 0 in the refused branch."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/security/registrations.rs",
+      "line": 325,
+      "summary": "The comment says 'An owner whose role is admin is an admin', but the code builds the owner as Role::User and asserts denial. Reword it (optionally add a non-owner admin actor case)."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase4/review-d.md"
+}

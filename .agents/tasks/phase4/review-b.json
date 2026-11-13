@@ -1,0 +1,24 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/registrations_write.rs",
+      "line": 679,
+      "summary": "Mixed-sequence re-register asserts only status 409; pin (409, \"event_full\") so an already_registered regression on a cancelled row is caught."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/registrations_write.rs",
+      "line": 535,
+      "summary": "Cancel coverage gaps: R2 step-3 precedence (already-cancelled on cancelled/completed/window-closed event -> 200 unchanged) untested; no body-ignored test for #16; already_registered_wins_over_event_full (line 328) does not assert errors.registration_id."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/services/registrations.rs",
+      "line": 127,
+      "summary": "Unreachable step-5 safety net returns AlreadyRegistered{registration_id: None}; 8.7.1 specifies registration_id. Optionally pass the step-3 pid or re-select."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase4/review-b.md"
+}

@@ -1,0 +1,30 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "MINOR",
+      "file": "src/controllers/registrations.rs",
+      "line": 87,
+      "summary": "Attendee-email policy is applied in the controller; list_attendees returns full users::Model with email. Move can_view_attendee_email into the service (7.10: the service is the deciding layer)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/controllers/events.rs",
+      "line": 301,
+      "summary": "manager_view passes None, so write responses #26/#27/#29/#30 show viewer.registration_* null for a manager who is registered (GET #25 shows it). Allowed by R8; optionally load find_for_viewer."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/events_read.rs",
+      "line": 206,
+      "summary": "Test gaps: stale test name tc_az_08_online_url_is_for_managers_only and a broken doc-comment wrap; registration_count absence from the admin list/suspend responses not asserted (admin_users.rs:395-407); demoted owner on a published event (403) on #31 not covered (registrations_read.rs:679); cancel garbage-body case uses an unknown id (registrations_write.rs:760)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/views/events.rs",
+      "line": 83,
+      "summary": "'registered' string literals (also services/admin_users.rs:181) instead of RegistrationStatus::Registered.as_str()."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase4/review-c.md"
+}

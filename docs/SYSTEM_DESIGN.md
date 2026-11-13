@@ -144,6 +144,22 @@ Bằng chứng chi tiết: `.agents/tasks/phase3/verification-notes.md`, `.agent
 | `complete_past_events` | Một câu `UPDATE`, idempotent; chạy trên dev DB: event `published` đã kết thúc → `completed` (1, rồi 0 ở lần chạy lại). `cargo loco scheduler --list` liệt kê job với `run every 10 minutes`. Scheduler chạy bằng `cargo loco scheduler` hoặc `start --all` (không chạy với `--server-and-worker`). | V8: cú pháp scheduler được chấp nhận; chưa quan sát một lần chạy theo lịch. |
 | Test | 58 unit + 266 integration pass. CI GitHub Actions (lần đầu, Linux) pass: format, clippy, audit, test. Smoke test end-to-end trên server thật pass. | — |
 
+### 0.7. Kết quả Phase 4 (2026-11-14)
+
+Bằng chứng chi tiết: `.agents/tasks/phase4/verification-notes.md`, `.agents/tasks/phase4/review-{a,b,c,d}.md` và `.agents/tasks/phase4/REPORT.md`.
+
+| Mục | Kết quả | Sai khác so với thiết kế và cách xử lý |
+|---|---|---|
+| Schema | Migration `m20261225_000001_event_registrations` đúng DDL 19.2. Mọi CHECK, unique, khóa được test. | — |
+| V4 | `OnConflict::action_and_where` của sea-query 1.0.2 biểu diễn được `ON CONFLICT (event_id, user_id) DO UPDATE SET ... WHERE event_registrations.status = 'cancelled'`; không cần SQL thô. Đăng ký kích hoạt lại giữ nguyên `pid`. | Điều kiện `WHERE` viết bằng `Expr::cust` với tên bảng đầy đủ (tránh nhập nhằng với `EXCLUDED`); `Insert` không chạy `before_save` nên app tự đặt `pid`. |
+| Đăng ký / hủy | Đúng trình tự 6.11, 9.6, 9.7: khóa event `FOR UPDATE` → kiểm tra trạng thái và hạn → khóa registration → `already_registered` (kèm `registration_id`) → `event_full` → upsert → `registered_count + 1` bằng biểu thức SQL. Hủy: đọc trước theo `pid` **và** `user_id`, rồi khóa event, registration, kiểm tra lại chủ sở hữu. | Trạng thái event được kiểm tra trước hạn đăng ký (event đã hủy trả `reason = cancelled` kể cả khi hạn đã qua). Hủy đăng ký đã hủy trả `200` trước mọi kiểm tra khác. |
+| Bộ đếm | Giảm bằng `UPDATE ... WHERE registered_count > 0`; 0 dòng → `500` (log `error`), không ghi gì, để lộ lệch bộ đếm thay vì trả `event_full` sai. Vi phạm `ck_events_registered_count_range` khi tăng vẫn là `event_full` (lưới an toàn). Task `check_registration_counters` chạy truy vấn 19.3, in pid và số lượng, trả lỗi (exit khác 0) khi có lệch. | `CONSTRAINT_ERRORS` giờ so khớp cả SQLSTATE và tên constraint. |
+| Đọc | #14 lọc `status`, `time`, sắp xếp có `id` phụ; #15 chỉ của mình (404 dùng chung); #31 Owner/Admin, `attendee.email` chỉ Admin, quyết định nằm trong service (7.10). `effective_status` có trong mọi response đăng ký. | — |
+| Chỗ chờ Phase 4 | `viewer.registration_id/status` ở `GET /events/{id}`; người có đăng ký `registered` thấy `online_url` (TC-AZ-08 đầy đủ); `GET /admin/users/{id}` có `registration_count` (đăng ký `registered`). Response ghi event (#26–30) vẫn để `viewer.registration_*` là `null`. | — |
+| Concurrency | TC-CON-01 (1 thành công, 49 `event_full`), TC-CON-02 (đúng 100/200), TC-CON-03 (1 thành công, 19 `already_registered` cùng `registration_id` của người thắng), TC-CON-04, TC-CON-05, đăng ký/hủy so với hủy event, đăng ký so với `complete_past_events`. Không có `40P01`; bất biến 19.3 sau mọi kịch bản. Chứng minh khóa bằng `pg_blocking_pids`; bỏ khóa event thủ công làm test `blocked_then` và TC-CON-03 thất bại. | TC-CON-02 giới hạn 20 request đang chạy (dưới pool 25) để kết quả không phụ thuộc tốc độ máy; vẫn tranh chấp thật trên khóa event. Event mà `complete_past_events` hoàn tất luôn đã đóng đăng ký (CHECK `registration_closes_at <= starts_at < ends_at`). |
+| Ổn định | File concurrency chạy 20 lần liên tiếp không flaky; TC-AZ-07 20/20; toàn bộ suite 66 unit + 332 integration pass nhiều lần (~240 s). | — |
+| Smoke test | Đăng ký, đăng ký trùng, đầy chỗ, `online_url` sau đăng ký, danh sách người tham dự (Owner không thấy email, Admin thấy, user `403`), hủy, hủy của người khác `404`, đăng ký lại, hủy sau khi event hủy `409 reason=cancelled`, `effective_status = event_cancelled`, `registration_count`; bộ đếm khớp. | — |
+
 ---
 
 ## 1. System Overview
@@ -4015,6 +4031,7 @@ Mục tiêu coverage không đặt bằng con số; tiêu chí là mọi mục t
 | Dependencies | Phase 3 |
 | Deliverables | API đăng ký; bộ test concurrency |
 | Acceptance criteria | TC-CON-01..05, TC-AZ-07 pass ổn định (chạy lặp 20 lần không flake); không có deadlock |
+| Trạng thái | **Hoàn thành 2026-11-14** (commit `7ab4203`..`6df00ce` và commit `phase4 verify`). Kết quả: 0.7 |
 
 ### Phase 5: Notifications
 
@@ -4279,7 +4296,7 @@ Các giả định dưới đây là phương án mặc định để thiết k�
 | V1 | Retry tự động của Postgres queue chạy đúng như mã nguồn `v1.3.1` (đã đọc `handle_failure`, `retry_job`; tài liệu CLI mâu thuẫn). Chỉ `AuthEmailWorker` phụ thuộc | 0.3, 10.4.6 | Phase 1, TC-QUEUE-RETRY-01 | **Đã xác minh (Phase 1)**: 4 lần chạy, backoff 1/2/4 s đo được; 0.4 |
 | V2 | Wizard `loco new` với đủ cờ vẫn cho chọn template "Rest API"; `Cargo.toml` dùng `loco-rs` 1.3 | 16 Phase 1 | Phase 1 | **Đã xác minh (Phase 1)**: đủ 3 cờ bỏ qua wizard; Cargo `"1.3"` → ghim `=1.3.1`; 0.4 |
 | V3 | `updated_at` có được Loco/SeaORM tự cập nhật | 6.1 | Phase 1 | **Đã xác minh (Phase 1)**: không tự cập nhật, app đặt trong `before_save`; 6.1, 0.4 |
-| V4 | `OnConflict` của SeaORM 2.0 biểu diễn được `DO UPDATE ... WHERE` | 6.11 | Phase 4 | Chưa (Phase 4) |
+| V4 | `OnConflict` của SeaORM 2.0 biểu diễn được `DO UPDATE ... WHERE` | 6.11 | Phase 4 | **Đã xác minh (Phase 4)**: `OnConflict::action_and_where`, có unit test so khớp SQL; 0.7 |
 | V5 | Autoescape Tera với file `html.t` trong mailer | 10.6 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `html.t` không autoescape, dùng `escape_html`; 10.6, 0.4 |
 | V6 | Phân loại lỗi `lettre` 0.11 (`is_transient`, `is_permanent`) và variant lỗi Loco tương ứng | 10.8 | Phase 5 | **Đã xác minh sớm (Phase 1)**: predicates có sẵn; Loco tự log lỗi gửi; 0.4 |
 | V7 | Quyền DB tối thiểu cho role kết nối queue | 11.15 | Phase 6 | Chưa (Phase 6) |

@@ -1,6 +1,6 @@
 # Handoff: Event Management Platform
 
-Last updated: 2026-11-13 (after Phase 3). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
+Last updated: 2026-11-14 (after Phase 4). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
 
 ## 1. What the project is
 
@@ -11,8 +11,8 @@ A backend for an event platform. Users register and log in, apply to become spea
 | Repo | `C:\cmd-folder\fcaj-sharing\web-source`, branch `main`, remote `origin` = https://github.com/hungxqt/fcajdn-page.git (HTTPS; `main` tracks `origin/main`). GitHub Actions CI runs on every push to `main` (first run on `27da3c5` passed). Push only when the user asks |
 | Stack | Rust 1.95.0 (`x86_64-pc-windows-msvc`), Loco `loco-rs = "=1.3.1"`, SeaORM 2.0.4 (+ `postgres-array`), PostgreSQL 17, Loco Postgres-backed job queue, Mailpit for local mail, Docker Compose |
 | Architecture | Modular monolith; one binary `event_platform-cli` run as API + worker (`start --server-and-worker` in dev) |
-| Source of truth | `docs/SYSTEM_DESIGN.md` (Vietnamese, v1.2, about 4,600 lines). Every design decision, schema, API, SQL, test case and the phase roadmap is there. Phase results: 0.4 (Phase 1), 0.5 (Phase 2), 0.6 (Phase 3) |
-| Frontend | None yet. **Decided:** Vite SPA served by Loco's static middleware (same origin, no CORS needed in production). Not started |
+| Source of truth | `docs/SYSTEM_DESIGN.md` (Vietnamese, v1.2, about 4,600 lines). Every design decision, schema, API, SQL, test case and the phase roadmap is there. Phase results: 0.4 (Phase 1), 0.5 (Phase 2), 0.6 (Phase 3), 0.7 (Phase 4) |
+| Frontend | None yet. **Decided:** Vite SPA served by Loco's static middleware (same origin, no CORS needed in production). **Visual style:** `docs/UI_DESIGN/` (`DESIGN.md`, `theme.css`, `tokens.json`, `variables.css`). It is a monochrome light theme in the shadcn/ui style, with the Geist font and one red accent. Use these tokens; don't invent a palette. Not started |
 
 ## 2. What has been done
 
@@ -86,14 +86,33 @@ Full details: `.agents/tasks/phase3/REPORT.md`, `PLAN.md` (decisions E1–E15), 
     - Never assert that both branches occur (flaky).
     - Prove each lock with a deterministic blocked test.
 
-### 2.5 Environment state right now
+### 2.5 Phase 4: Event Registration (commits `7ab4203`..`6df00ce` + `phase4 verify`)
+
+Full details: `.agents/tasks/phase4/REPORT.md`, `PLAN.md` (decisions R1–R11), `verification-notes.md`, `review-{a,b,c,d}.md`.
+
+- **Migration** `m20261225_000001_event_registrations`. Task `check_registration_counters` runs the 19.3 reconciliation and exits non-zero if any counter is off.
+- **Endpoints** #14, #15, #16, #31, #32. The Phase 3 placeholders are filled:
+  - `viewer.registration_*` on `GET /events/{id}`;
+  - `online_url` shown to registered viewers;
+  - `registration_count` on admin user detail.
+- **Code:**
+  - `src/services/registrations.rs`: `register` and `cancel` (locks event, then registration), `list_mine`, `get_mine`, `list_attendees` (decides the admin-only email in the service).
+  - `src/models/event_registrations.rs`: `upsert_registered` via `OnConflict::action_and_where` (V4), `effective_status`.
+  - `src/views/registrations.rs`, `src/controllers/registrations.rs` (`event_routes`, `me_routes`).
+  - `CONSTRAINT_ERRORS` rows are now `(sqlstate, constraint, builder)`.
+- **Tests:** 66 unit + 332 integration. TC-CON-01..05 and TC-AZ-07 pass, and the concurrency file passed 20 runs in a row.
+- **New conventions:**
+  - Change counters only with SQL expressions. A decrement is guarded with `WHERE count > 0`, and 0 rows updated means `Internal` (drift becomes visible).
+  - For bulk users in tests, insert by SQL with one precomputed password hash. Bound in-flight concurrent calls below the pool size (25).
+
+### 2.6 Environment state right now
 
 - **Docker Compose:** running `postgres:17` on host port **55432** and `axllent/mailpit:v1.33.1` on 1025 (SMTP) / 8025 (UI/API).
-- **API + worker:** restarted on the Phase 3 build, detached, bound to `0.0.0.0:5150`.
+- **API + worker:** restarted on the Phase 4 build, detached, bound to `0.0.0.0:5150`.
   - Logs: `target\run\server.out.log` / `server.err.log`. PID: `target\run\server.pid`.
   - **Stop it before `cargo build`/`cargo test`**: Windows locks the running exe and linking fails. Restart it afterwards with `Start-Process target\debug\event_platform-cli.exe start --server-and-worker --binding 0.0.0.0` (redirect output to `target\run\`).
 - **Firewall:** rule `Event Platform API 5150 (dev)` (TCP 5150 inbound, Private profile). Reachable at `http://100.104.145.74:5150` (Tailscale) and `http://192.168.1.11:5150` (Wi-Fi).
-- **Dev DB smoke data:** the dev DB has throwaway smoke-test users (`smoke-*@example.com`, `smoke3-*@example.com`; the `*-admin-*` ones are admins) and a few `Smoke …` events. Make your own with register → Mailpit link → `task create_admin email:<addr>`.
+- **Dev DB smoke data:** the dev DB has throwaway smoke-test users (`smoke-*`, `smoke3-*`, `smoke4-*@example.com`; the `*-admin-*` ones are admins), plus a few `Smoke…` events and registrations. Make your own with register → Mailpit link → `task create_admin email:<addr>`.
 
 ## 3. Known caveats
 
@@ -108,19 +127,16 @@ Full details: `.agents/tasks/phase3/REPORT.md`, `PLAN.md` (decisions E1–E15), 
 
 ## 4. What to do next
 
-Phases 4 and 5 both depend only on Phase 3. The design allows them in parallel, but run them one after the other in this repo, because they share one test DB.
+**Phase 5: Notifications** (design 6.8–6.10, 10.x, 16 Phase 5) is the last backend feature phase:
+- **Tables:** `notification_preferences`, `outbox_events`, `email_notifications`.
+- **Publish:** write the outbox row in `publish_in_tx` with `fanout_upper_bound`, and enqueue via the `after_publish_commit` hook.
+- **Workers:** `OutboxDispatchWorker` (keyset fan-out with lease + fencing) and `SendEmailNotificationWorker` (rate limiter before claim, lease revalidation before SMTP).
+- **Tasks:** `outbox_sweep`, `email_notification_sweep`, `purge_history`.
+- **Endpoints:** #11–13 and #43–45. Store `subscribe_event_announcements` at signup.
+- **Acceptance:** design 16 lists the full TC set.
+- **Size:** this is the largest and riskiest phase, so plan it with more workstreams.
 
-**Phase 4: Event Registration** (design 16, 6.7, 6.11, 8.7, 9.6, 9.7):
-- migration `event_registrations`;
-- `registrations` service (register/cancel with event `FOR UPDATE` → registration, `registered_count` + CHECK, ADR-011);
-- endpoints #14–16, #31, #32;
-- fill the `// Phase 4` spots:
-  - `viewer.registration_*`;
-  - `can_view_online_url` for registered users;
-  - the registration count on admin user detail;
-- tests TC-CON-01..05 and TC-AZ-07.
-
-**Phase 5: Notifications:** outbox written in `publish_in_tx` (hook `after_publish_commit`), the workers, the sweeps and the scheduler (design 10).
+Phase 6 (production readiness) comes after it.
 
 **Frontend:** a Vite SPA served by Loco. It can start any time; auth, profile, speaker and event flows are available today.
 
@@ -131,10 +147,10 @@ docker compose up -d --wait
 cargo loco start --server-and-worker          # http://localhost:5150 (add --binding 0.0.0.0 for LAN/Tailscale)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                        # needs the Compose stack; ~195 s integration binary
+cargo test --workspace                        # needs the Compose stack; ~240 s integration binary
 ```
 
-**Workflow used for Phases 1–3:**
+**Workflow used for Phases 1–4.** Opus reviewers can hit the 5-hour usage limit. If a review stops, resume it with SendMessage after the reset.
 - Opus writes `.agents/tasks/phaseN/PLAN.md` (contract, decisions, file ownership).
 - Sonnet workers implement sequential workstreams and commit `phaseN ws-X: …`.
 - A fresh Opus reviewer writes `review-X.md/json` after each workstream; findings are fixed in follow-up commits.
