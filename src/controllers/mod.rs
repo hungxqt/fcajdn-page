@@ -5,5 +5,6 @@ pub mod auth;
 pub mod events;
 pub mod me;
 pub mod me_events;
+pub mod registrations;
 pub mod speaker_applications;
 pub mod speakers;

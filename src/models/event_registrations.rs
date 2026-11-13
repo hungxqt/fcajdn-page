@@ -110,6 +110,9 @@ impl Model {
 
     /// `SELECT ... FOR UPDATE` by public id. Lock order: after the event row.
     ///
+    /// Does not check ownership: callers must first prove the pid belongs to the actor (for
+    /// example with [`Model::find_own_by_pid`]) and pass the pid of that row.
+    ///
     /// # Errors
     ///
     /// A DB error, including `55P03` when `lock_timeout` expires.

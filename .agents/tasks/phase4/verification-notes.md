@@ -31,3 +31,36 @@ Loco tasks cannot set an exit code directly. The task prints the count and each 
 - `ck_event_registrations_status` cannot be reached by name on the real table: any bad status also fails `ck_event_registrations_cancel`, and Postgres evaluates CHECKs in name order, so `cancel` wins. The test proves the status CHECK inside a transaction that drops the cancel CHECK and is rolled back, and asserts on the real table only the 23514 SQLSTATE.
 - `ck_events_registered_count_range` maps to `EventFull` for any 23514, including a decrement below 0 (tested). WS-B must only decrement with the row lock held, so this cannot occur.
 - No contract signature changed; PLAN.md is untouched.
+
+## ws-B
+
+### Built
+- `src/services/registrations.rs`: `register` (R1 step order, one `begin_locking_tx`) and `cancel` (R2). Both return `(registration, event)`; the event copy has `registered_count` adjusted locally after commit. The counter changes by SQL expression (`update_many` with `Expr::col(..).add(1)` / `.sub(1)`, `updated_at = now()`).
+- `src/views/registrations.rs`: `RegistrationView` (R5) with `effective_status` in every response.
+- `src/controllers/registrations.rs`: #32 under the `/api/v1/events` prefix (`event_routes`), #16 under `/api/v1/me/registrations` (`me_routes`); both registered in `src/app.rs`. Neither reads a body. 201 carries `Location: /api/v1/me/registrations/{id}`. Written by hand rather than with the generator (the generator would only have added stubs to delete).
+- `tests/requests/registrations_write.rs` (19 tests), registered in `tests/requests/mod.rs`. Each scenario ends with `registration_counter_mismatches` empty (except the deliberate drift test, which checks the DB is unchanged instead).
+
+### review-a items closed
+- MINOR-1: cancel decrements with a guarded `UPDATE ... SET registered_count = registered_count - 1 WHERE id = $1 AND registered_count > 0`; 0 rows affected returns `AppError::Internal` (error-level log, 500). Test `counter_drift_on_cancel_is_a_500_not_event_full` inserts a registered row by SQL with counter 0, expects 500 `internal_server_error`, and asserts the registration and event rows are byte-equal afterwards. The register increment keeps the `event_full` mapping of the CHECK.
+- MINOR-4: cancel pre-reads with `find_own_by_pid`, locks the event by the pre-read row's `event_id`, then locks the registration by the pre-read row's pid and re-checks `user_id == actor.id`. `find_by_pid_for_update` now documents that callers must check ownership first.
+- MINOR-2 and MINOR-3 are WS-A test items; not touched.
+
+### `cargo loco routes` (registration lines)
+```
+      │     └─ /registrations POST                 /api/v1/events/{event_id}/registrations
+      │  │  └─ /{registration_id}/cancel POST      /api/v1/me/registrations/{registration_id}/cancel
+```
+No route conflicts (the app boots and all 296 integration tests pass).
+
+### Commands and results
+- `cargo fmt --all -- --check`: OK.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: 66 unit passed, 296 integration passed (baseline 277, +19), 0 failed.
+
+### Deviations / notes for later workstreams
+- No contract signature changed; PLAN.md is untouched.
+- Registration window check: `registration_closes_at` if set, else `starts_at`, compared with the app clock (`Utc::now()`); event status is always checked first, so a cancelled event reports `cancelled` even when its window has passed. The `reason` for a published-but-closed event is `registration_closed`.
+- Register on a draft event is 404 for every actor, including the owner.
+- Cancel of an already-cancelled registration returns 200 even if the event is cancelled/completed or the window has passed (R2 step 3 before 4/5).
+- WS-D: the `already_registered` safety net at step 5 (upsert returns `None`) carries `registration_id: None`; it is unreachable under the event lock. Lock order in cancel is event (by id) then registration, same as register.
+- WS-C: `RegistrationView::new(&registration, &event)` is reusable for #14/#15.

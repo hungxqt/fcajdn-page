@@ -6,5 +6,6 @@ mod events_read;
 mod events_write;
 mod jwt;
 mod me;
+mod registrations_write;
 mod speaker_applications;
 mod speakers;
