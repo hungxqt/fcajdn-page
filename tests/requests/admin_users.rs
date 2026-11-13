@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, create_with_role, execute, login, reload,
-    valid_application, TEST_PASSWORD,
+    create_admin, create_speaker, create_user, create_with_role, execute, log_capture, login,
+    plant_reset_token, reload, valid_application, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/users";
@@ -885,6 +885,209 @@ async fn non_admins_get_403_and_anonymous_gets_401() {
         assert_eq!(after.role, "speaker");
         assert_eq!(after.status, "active");
         assert_eq!(after.token_version, victim.token_version);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// WS-D hardening of the list and the write actions
+// ---------------------------------------------------------------------------------------------
+
+/// `q` + `role` + `status` + `sort` + paging together. The search condition is hand-written SQL
+/// with a `$1` placeholder inside `Expr::cust_with_values`; this guards its numbering against the
+/// binds of the other filters and of LIMIT/OFFSET.
+#[tokio::test]
+#[serial]
+async fn list_combines_search_filters_sort_and_paging() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "boss@example.com").await;
+        for email in [
+            "d-zed@example.com",
+            "a-zed@example.com",
+            "c-zed@example.com",
+            "b-zed@example.com",
+        ] {
+            create_user(&ctx, email, TEST_PASSWORD, true).await;
+        }
+        // Matches by name only.
+        let by_name = create_user(&ctx, "e-person@example.com", TEST_PASSWORD, true).await;
+        set_name(&ctx, by_name.id, "Zed Person").await;
+        // Each of these misses exactly one filter.
+        let frozen = create_user(&ctx, "f-zed@example.com", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'seeded' WHERE id = $1",
+            vec![frozen.id.into()],
+        )
+        .await;
+        create_with_role(&ctx, "g-zed@example.com", "speaker").await;
+        create_user(&ctx, "h-other@example.com", TEST_PASSWORD, true).await;
+
+        let query = |page: &'static str| {
+            [
+                ("q", "ZED"),
+                ("role", "user"),
+                ("status", "active"),
+                ("sort", "email"),
+                ("page", page),
+                ("page_size", "2"),
+            ]
+        };
+        let (status, body) = list(&request, &token, &query("2")).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(emails(&body), ["c-zed@example.com", "d-zed@example.com"]);
+        assert_eq!(body["meta"]["page"], 2);
+        assert_eq!(body["meta"]["page_size"], 2);
+        assert_eq!(body["meta"]["total_items"], 5);
+        assert_eq!(body["meta"]["total_pages"], 3);
+
+        let (_, body) = list(&request, &token, &query("1")).await;
+        assert_eq!(emails(&body), ["a-zed@example.com", "b-zed@example.com"]);
+        let (_, body) = list(&request, &token, &query("3")).await;
+        assert_eq!(emails(&body), ["e-person@example.com"]);
+        assert_eq!(body["meta"]["total_items"], 5);
+        // Past the end: empty page, same totals.
+        let (status, body) = list(&request, &token, &query("4")).await;
+        assert_eq!(status, 200);
+        assert!(emails(&body).is_empty());
+        assert_eq!(body["meta"]["total_items"], 5);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn list_validation_errors_carry_pinned_codes() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "boss@example.com").await;
+        let cases: [(&str, &str, &str, &str); 8] = [
+            ("role", "root", "role", "invalid_role"),
+            ("status", "banned", "status", "invalid_status"),
+            ("sort", "name", "sort", "invalid_sort"),
+            ("q", "a", "q", "length"),
+            ("page_size", "0", "page_size", "range"),
+            ("page_size", "101", "page_size", "range"),
+            ("page", "0", "page", "range"),
+            ("page", "-1", "page", "range"),
+        ];
+        for (param, value, field, code) in cases {
+            let (status, body) = list(&request, &token, &[(param, value)]).await;
+            assert_eq!(status, 400, "{param}={value}");
+            assert_eq!(
+                body["error"], "validation_failed",
+                "{param}={value}: {body}"
+            );
+            assert_eq!(
+                body["errors"][field][0]["code"], code,
+                "{param}={value}: {body}"
+            );
+        }
+        // Not numbers at all: the app-wide `invalid_request`.
+        for (param, value) in [("page", "abc"), ("page_size", "1.5")] {
+            let (status, body) = list(&request, &token, &[(param, value)]).await;
+            assert_eq!(status, 400, "{param}={value}");
+            assert_eq!(body["error"], "invalid_request", "{param}={value}: {body}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn suspend_clears_the_pending_reset_token_and_bumps_the_generation() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "boss@example.com").await;
+        let target = create_user(&ctx, "target@example.com", TEST_PASSWORD, true).await;
+        let raw = plant_reset_token(&ctx, &target, 1).await;
+        let before = reload(&ctx, target.id).await;
+        assert!(before.reset_token.is_some() && before.reset_sent_at.is_some());
+
+        let (status, body) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/suspend", target.pid),
+            &json!({"reason": "Compromised."}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let after = reload(&ctx, target.id).await;
+        assert!(after.reset_token.is_none(), "reset token cleared");
+        assert!(after.reset_sent_at.is_none());
+        assert_eq!(
+            after.password_reset_generation,
+            before.password_reset_generation + 1
+        );
+
+        // The link that was already sent is dead.
+        let response = request
+            .post("/api/v1/auth/reset-password")
+            .json(&json!({"token": raw, "password": "a brand new passphrase 7"}))
+            .await;
+        assert_eq!(response.status_code(), 400);
+        assert_eq!(json_body(&response.text())["error"], "invalid_token");
+        assert_eq!(
+            reload(&ctx, target.id).await.password,
+            before.password,
+            "password not changed"
+        );
+    })
+    .await;
+}
+
+/// The log lines name the actor and the target by pid and give the reason's length, never its
+/// text (design 11.13).
+#[tokio::test]
+#[serial]
+async fn suspend_and_revoke_log_pids_and_reason_length_but_not_the_reason() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let target = create_user(&ctx, "target@example.com", TEST_PASSWORD, true).await;
+        let speaker = create_speaker(&ctx, "talker@example.com").await;
+        let suspend_reason = "Distinctive suspension wording 4711.";
+        let revoke_reason = "Distinctive revocation wording 4712.";
+
+        log_capture::start();
+        let (s1, _) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/suspend", target.pid),
+            &json!({"reason": suspend_reason}),
+        )
+        .await;
+        let (s2, _) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/revoke-speaker", speaker.pid),
+            &json!({"reason": revoke_reason}),
+        )
+        .await;
+        let logs = log_capture::stop();
+        assert_eq!((s1, s2), (200, 200));
+
+        let line = |message: &str| {
+            logs.lines()
+                .find(|l| l.contains(message) && l.contains("event_platform"))
+                .unwrap_or_else(|| panic!("no `{message}` log line"))
+                .to_string()
+        };
+        let suspended = line("user_suspended");
+        assert!(suspended.contains(&target.pid.to_string()), "{suspended}");
+        assert!(suspended.contains(&boss.pid.to_string()), "{suspended}");
+        assert!(
+            suspended.contains(&format!("reason_len={}", suspend_reason.len())),
+            "{suspended}"
+        );
+        let revoked = line("speaker_revoked");
+        assert!(revoked.contains(&speaker.pid.to_string()), "{revoked}");
+        assert!(revoked.contains(&boss.pid.to_string()), "{revoked}");
+        assert!(
+            revoked.contains(&format!("reason_len={}", revoke_reason.len())),
+            "{revoked}"
+        );
+        // Not even at TRACE level (sqlx statements included) does the free text appear.
+        for text in [suspend_reason, revoke_reason, "Distinctive"] {
+            assert!(!logs.contains(text), "reason text in the logs: {text}");
+        }
     })
     .await;
 }

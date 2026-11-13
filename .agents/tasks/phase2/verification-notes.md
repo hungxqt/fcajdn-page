@@ -151,3 +151,35 @@ None from the PLAN contract. (PLAN 1.8 says `--api`; this Loco has `--auth`, as 
 ### Open issues
 - No test for log content of the three new log lines.
 - WS-D: suspend vs revoke vs approve concurrency all go through `find_by_pid_for_update` / `suspend_in_tx` (which re-locks the same row in the same tx); `suspend` and `reactivate` lock the target only, and the admin row is never locked.
+
+## ws-D
+
+Concurrency, security and hardening tests. No production bug was found; one small refactor (AdminUserView) in `src/`.
+
+### Test inventory (+18 integration tests: 155 -> 173)
+`tests/services/speaker_concurrency.rs` (10 tests, ~15 s; own connection per request, `Barrier` + `LocalSet`, every reply must be < 500, every round asserts DB state):
+- `two_concurrent_submissions_create_one_pending_application`, `ten_concurrent_submissions_...` (TC-SPK-01): exactly one 201, the rest 409 `application_already_pending`, one `pending` row, winner id = stored pid.
+- `approve_and_reject_race_has_one_winner_per_round` (TC-SPK-02, 20 rounds, two admins): exactly one 200 and one 409 `application_not_pending`; final state (approved + role speaker + profile) or (rejected + role user + no profile + note). Both outcomes occurred (10/10 in a sample run).
+- `approve_and_suspend_applicant_race_ends_in_a_serialisable_state` (20 rounds): suspend always 200, `token_version`+1; either approve 200 (approved, speaker, profile, suspended) or approve 409 `applicant_not_active` (pending, role user, no profile). Sample run: 3 approve-first / 17 suspend-first.
+- `revoke_waits_for_a_for_share_lock_on_the_speaker_then_succeeds` (TC-SPK-CON-01 b): test tx holds `FOR SHARE`; revoke unfinished after 500 ms with nothing written; after commit 200, role user, `token_version`+1, profile kept.
+- `revoke_and_suspend_race_both_succeed_and_bump_the_token_version_twice` (10 rounds): both 200, `token_version` = original + 2, role user, suspended.
+- D3 `approve_on_a_locked_application_is_503_with_retry_after` and `suspend_on_a_locked_user_is_503_with_retry_after`: row held `FOR UPDATE` by a test tx; 503 `service_unavailable`, `Retry-After: 1`, waited >= 2.5 s, no SQLSTATE in body, nothing changed, the same call succeeds after rollback.
+
+`tests/security/speakers.rs` (5 tests): BOLA on #20 (foreign id and unknown id give identical 404 bodies, not in the other user's list); mass assignment on submit (`status`, `user_id`, `reviewed_by`, `reviewed_at`, `id`, `pid`, `review_note`, `role` ignored; one pending row owned by the caller, victim and role untouched); PATCH profile with `user_id`/`source_application_id`/`id`/`created_at` changes neither (also for a body with only those fields; other speaker's profile unchanged); oversize bio (5001) gives 400 `validation_failed`/`length` with no echo; `error_bodies_never_contain_submitted_free_text` (about 35 bad requests: submit, profile PATCH, approve/reject/suspend/revoke bodies, query strings, path ids, malformed JSON, wrong JSON types; a marker string never appears); `views_carry_no_secrets_and_no_numeric_ids` (public, own, admin-application, admin-user views and write results: no forbidden keys at any depth, no numeric `id`/`*_id`/`reviewed_by`, `id`s are UUIDs, no secret values, public view has no email).
+
+`tests/requests/admin_users.rs` (+4, review-c follow-ups): `list_combines_search_filters_sort_and_paging` (q+role+status+sort+page=2&page_size=2, exact rows and meta, pages 1, 3, 4; guards the hand-written `$1`), `list_validation_errors_carry_pinned_codes` (`invalid_role`, `invalid_status`, `invalid_sort`, `length`, `range` on `page`/`page_size`, `invalid_request` for non-numbers), `suspend_clears_the_pending_reset_token_and_bumps_the_generation` (also: the old reset link then fails with `invalid_token`), `suspend_and_revoke_log_pids_and_reason_length_but_not_the_reason` (uses `log_capture` at TRACE: actor/target pid and `reason_len` present, reason text absent from all logs).
+
+Optional follow-up 5 done: `AdminUserView` is now `#[serde(flatten)] base: UserView` + 4 extra fields (`src/views/admin.rs`); field order and wire shape are unchanged, existing tests pass untouched.
+
+### Gate (real results)
+- `docker compose up -d --wait`: healthy.
+- `cargo fmt --all -- --check`: clean. `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace` x3 consecutively: run 1 unit 49 + integration 173 passed, 0 failed (136.8 s); run 2 49 + 173, 0 failed (136.6 s); run 3 49 + 173, 0 failed (137.9 s). No flake observed.
+
+### Bugs found
+None in production code. Probes that could have exposed bugs and passed: no deadlock or 5xx in 20+20+20+10 contended rounds; serde type errors and malformed JSON do not echo input; the suspend/approve and revoke/suspend interleavings serialise; FOR SHARE blocks revoke as designed.
+
+### Not done / notes
+- Concurrency tests assert the invariants of every possible interleaving, not a forced order, so which order wins varies by run (both orders were observed for approve-vs-suspend and approve-vs-reject).
+- `tests/security/mod.rs` keeps its CRLF endings (new line appended as CRLF) to avoid churn; all new files are LF.
+- The revoke reason is still not persisted (PLAN D4, design gap for the integration step).
