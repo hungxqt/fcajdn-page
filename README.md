@@ -1,0 +1,69 @@
+# Event Platform backend
+
+Rust backend on [Loco](https://loco.rs) 1.3.1 (pinned `=1.3.1`), PostgreSQL 17 and a PostgreSQL-backed job queue.
+The design is in [`docs/SYSTEM_DESIGN.md`](docs/SYSTEM_DESIGN.md) (v1.2).
+
+## Prerequisites
+
+- Rust 1.95.0 (`rust-toolchain.toml`; verified on host `x86_64-pc-windows-msvc`, CI uses Linux)
+- Docker with Compose
+- `sea-orm-cli` 2.0.x for `cargo loco db entities`: `cargo install sea-orm-cli --version "~2.0" --locked --no-default-features --features "codegen,sqlx-postgres,runtime-tokio-rustls"`
+
+## Local startup
+
+```powershell
+docker compose up -d --wait        # PostgreSQL 17 and Mailpit
+cargo loco db migrate              # also runs automatically on boot in development
+cargo loco start --server-and-worker
+```
+
+Check it is up:
+
+```powershell
+Invoke-WebRequest http://localhost:5150/_ping
+Invoke-WebRequest http://localhost:5150/_health
+Invoke-WebRequest http://localhost:5150/_readiness
+```
+
+`cargo loco doctor` reports the queue as failed until the first boot has created the `pg_loco_queue` table.
+
+## Ports and services
+
+| Service | Address | Notes |
+|---|---|---|
+| API | http://localhost:5150 | `PORT` overrides |
+| PostgreSQL | `localhost:55432` | user/password `loco`/`loco` (local only). Host port 55432 avoids a clash with a native PostgreSQL on 5432 |
+| Mailpit SMTP | `localhost:1025` | |
+| Mailpit UI and API | http://localhost:8025 | `/api/v1/messages` |
+
+Databases (created by Compose on first start): `event_platform_development`, `event_platform_test`, `event_platform_test_queue`.
+Reset everything with `docker compose down -v`.
+
+## Tests
+
+```powershell
+docker compose up -d --wait
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+- `config/test.yaml`: `ForegroundBlocking` workers, stub mailer, database `event_platform_test` (recreated on every test boot, so tests run serially).
+- `config/test_queue.yaml`: real `BackgroundQueue` on `event_platform_test_queue` with SMTP to a fake server on `127.0.0.1:2526` (queue and security tests).
+- `TEST_QUEUE_DATABASE_URL`, `DATABASE_URL` and `MAILPIT_API_URL` override the defaults (see `.env.example`).
+
+## Configuration
+
+`config/{development,test,test_queue,production}.yaml`. Development and test values are fake and local only.
+Production has no defaults for secrets or addresses (`DATABASE_URL`, `QUEUE_URL`, `JWT_SECRET`, `HOST`, `FRONTEND_URL`,
+`FRONTEND_ORIGIN`, `MAILER_HOST`, `MAILER_USER`, `MAILER_PASSWORD`, `MAIL_FROM`, `MAIL_DOMAIN`) and refuses to boot when one is unset.
+Run production with `LOCO_ENV=production`. `.env.example` lists every variable with placeholders; never commit a real `.env`.
+
+## Dependency checks
+
+`cargo audit` and `cargo deny check` (config in `deny.toml` and `.cargo/audit.toml`; install with `cargo install --locked cargo-audit cargo-deny`).
+On Windows with MSYS2 on PATH, install them with `cargo +stable-x86_64-pc-windows-gnu install ...` from outside the repo.
+
+## CI
+
+`.github/workflows/ci.yaml`: fmt, clippy (`-D warnings`), test (PostgreSQL 17 and Mailpit service containers), cargo audit and cargo deny.

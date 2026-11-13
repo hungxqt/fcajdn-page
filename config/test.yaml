@@ -1,0 +1,63 @@
+# Test environment (cargo test): ForegroundBlocking workers, stub mailer.
+# Fake, test-only secret.
+
+logger:
+  enable: false
+  pretty_backtrace: true
+  level: debug
+  format: compact
+
+server:
+  port: 5150
+  host: http://localhost
+  middlewares:
+
+workers:
+  mode: ForegroundBlocking
+
+queue:
+  kind: Postgres
+  uri: <%= get_env(name="DATABASE_URL", default="postgres://loco:loco@localhost:55432/event_platform_test") %>
+  dangerously_flush: false
+
+mailer:
+  stub: true
+
+database:
+  uri: <%= get_env(name="DATABASE_URL", default="postgres://loco:loco@localhost:55432/event_platform_test") %>
+  enable_logging: false
+  connect_timeout: 5000
+  idle_timeout: 600000
+  acquire_timeout: 10000
+  min_connections: 1
+  max_connections: 25
+  auto_migrate: true
+  dangerously_truncate: true
+  dangerously_recreate: true
+
+auth:
+  jwt:
+    # Fake, test-only secret (base64 of an ASCII placeholder).
+    secret: dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1kby1ub3QtdXNlLWluLXByb2R1Y3Rpb24tMDEyMzQ1Njc4OS1hYmNkZWZnaGlqa2xtbg==
+    expiration: 86400
+
+# Application settings (deserialized into src/settings.rs::AppSettings).
+settings:
+  frontend_url: http://localhost:3000
+  mail:
+    from: <%= get_env(name="MAIL_FROM", default="Event Platform <no-reply@localhost>") %>
+    domain: <%= get_env(name="MAIL_DOMAIN", default="localhost") %>
+  auth:
+    login_max_failed_attempts: 5
+    login_lockout_minutes: 15
+    email_verification_ttl_hours: 24
+    password_reset_ttl_minutes: 30
+    email_resend_cooldown_seconds: 60   # compared with *_requested_at, not *_sent_at
+    auth_request_max_age_minutes: 60    # older auth jobs end without sending
+  auth_email:
+    # AuthEmailWorker uses Loco retry (register_with_retry_policy)
+    max_retries: 3              # at most 4 runs in total
+    retry_backoff_seconds: 30   # Loco: 30 s, 60 s, 120 s (doubling, capped at 1 hour)
+    priority: 100
+  notifications:
+    send_timeout_seconds: 2

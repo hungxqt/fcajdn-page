@@ -1,0 +1,42 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: loco
+      POSTGRES_PASSWORD: loco # local development only
+      POSTGRES_DB: event_platform_development
+    # 55432 on the host avoids a clash with a native PostgreSQL on 5432.
+    ports: ["55432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # Inline config instead of a bind mount: Docker Desktop on Windows only bind-mounts shared paths.
+    configs:
+      - source: create_databases
+        target: /docker-entrypoint-initdb.d/01-create-databases.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U loco -d event_platform_development"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    ports:
+      - "1025:1025" # SMTP
+      - "8025:8025" # web UI and HTTP API
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+configs:
+  # Runs once, when the pgdata volume is first created (event_platform_development comes from POSTGRES_DB).
+  create_databases:
+    content: |
+      CREATE DATABASE event_platform_test;
+      CREATE DATABASE event_platform_test_queue;
+
+volumes:
+  pgdata: {}
+

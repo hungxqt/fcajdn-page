@@ -1,0 +1,7 @@
+[toolchain]
+channel = "1.95.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"
+# Verified locally: 1.95.0 on host x86_64-pc-windows-msvc (cargo build/test pass, 2026-11-12). rustup resolves the bare channel to the msvc host here; linker is rust-lld via .cargo/config.toml.
+# CI: 1.95.0-x86_64-unknown-linux-gnu. The host triple is recorded as a comment
+# because a host triple in channel would break the Linux CI runner.

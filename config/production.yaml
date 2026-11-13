@@ -1,0 +1,108 @@
+# Production environment (Phase 1 subset of design section 13.4).
+#
+# Anything that is a secret or an address takes no default: `get_env(name="X")`
+# without `default` fails at boot when X is unset. Required variables:
+#   DATABASE_URL, QUEUE_URL, JWT_SECRET, HOST, FRONTEND_URL, FRONTEND_ORIGIN,
+#   MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN
+# Run with LOCO_ENV=production.
+
+logger:
+  enable: true
+  pretty_backtrace: false
+  level: <%= get_env(name="LOG_LEVEL", default="info") %>
+  format: json
+
+server:
+  port: <%= get_env(name="PORT", default="5150") %>
+  binding: <%= get_env(name="BINDING", default="0.0.0.0") %>
+  host: <%= get_env(name="HOST") %>
+  ident: ""
+  middlewares:
+    limit_payload:
+      body_limit: 1mb
+    timeout_request:
+      enable: true
+      timeout: 10000
+    secure_headers:
+      enable: true
+      preset: github
+    cors:
+      enable: true
+      allow_origins: ["<%= get_env(name="FRONTEND_ORIGIN") %>"]
+      allow_methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+      allow_headers: ["authorization", "content-type", "x-request-id"]
+      expose_headers: ["x-request-id", "retry-after", "location"]
+      allow_credentials: false
+      max_age: 600
+    # A middleware key that is present needs an explicit `enable: true`.
+    catch_panic:
+      enable: true
+    request_id:
+      enable: true
+    logger:
+      enable: true
+
+workers:
+  mode: BackgroundQueue
+
+queue:
+  kind: Postgres
+  uri: <%= get_env(name="QUEUE_URL") %>
+  dangerously_flush: false
+  max_connections: <%= get_env(name="QUEUE_MAX_CONNECTIONS", default="5") %>
+  num_workers: <%= get_env(name="QUEUE_NUM_WORKERS", default="2") %>
+  poll_interval_sec: 1
+  reaper:
+    age_minutes: 10
+  retention:
+    completed_days: 7
+    cancelled_days: 7
+    failed_days: 30
+
+mailer:
+  smtp:
+    enable: true
+    host: <%= get_env(name="MAILER_HOST") %>
+    port: <%= get_env(name="MAILER_PORT", default="587") %>
+    secure: true
+    tls: starttls
+    auth:
+      user: <%= get_env(name="MAILER_USER") %>
+      password: <%= get_env(name="MAILER_PASSWORD") %>
+
+database:
+  uri: <%= get_env(name="DATABASE_URL") %>
+  enable_logging: false
+  connect_timeout: 2000
+  idle_timeout: 600000
+  acquire_timeout: 3000
+  min_connections: 1
+  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="10") %>
+  auto_migrate: <%= get_env(name="DB_AUTO_MIGRATE", default="false") %>
+  dangerously_truncate: false
+  dangerously_recreate: false
+
+auth:
+  jwt:
+    secret: <%= get_env(name="JWT_SECRET") %>
+    expiration: 86400
+
+settings:
+  frontend_url: <%= get_env(name="FRONTEND_URL") %>
+  mail:
+    from: <%= get_env(name="MAIL_FROM") %>
+    domain: <%= get_env(name="MAIL_DOMAIN") %>
+  auth:
+    login_max_failed_attempts: 5
+    login_lockout_minutes: 15
+    email_verification_ttl_hours: 24
+    password_reset_ttl_minutes: 30
+    email_resend_cooldown_seconds: 60
+    auth_request_max_age_minutes: 60
+  auth_email:
+    max_retries: 3
+    retry_backoff_seconds: 30
+    priority: 100
+  notifications:
+    # Phase 5 adds the remaining notification keys of design section 13.4.
+    send_timeout_seconds: 30

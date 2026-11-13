@@ -1,0 +1,104 @@
+# Development environment. Local infrastructure comes from docker-compose.yml.
+# Secrets below are fake, development-only values.
+
+logger:
+  enable: true
+  pretty_backtrace: true
+  level: <%= get_env(name="LOG_LEVEL", default="debug") %>
+  format: compact
+
+server:
+  # Override without editing this file: `PORT=5151 cargo loco start`.
+  port: <%= get_env(name="PORT", default="5150") %>
+  binding: <%= get_env(name="BINDING", default="localhost") %>
+  host: http://localhost
+  middlewares:
+    limit_payload:
+      body_limit: 1mb
+    timeout_request:
+      enable: true
+      timeout: 10000
+    secure_headers:
+      enable: true
+      preset: github
+    cors:
+      enable: true
+      allow_origins: ["http://localhost:3000"]
+      allow_methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+      allow_headers: ["authorization", "content-type", "x-request-id"]
+      expose_headers: ["x-request-id", "retry-after", "location"]
+      allow_credentials: false
+      max_age: 600
+    # A middleware key that is present needs an explicit `enable: true`.
+    catch_panic:
+      enable: true
+    request_id:
+      enable: true
+    logger:
+      enable: true
+
+workers:
+  # Run with `cargo loco start --server-and-worker` so jobs are consumed.
+  mode: BackgroundQueue
+
+queue:
+  kind: Postgres
+  uri: <%= get_env(name="DATABASE_URL", default="postgres://loco:loco@localhost:55432/event_platform_development") %>
+  dangerously_flush: false
+  max_connections: 5
+  num_workers: 2
+  poll_interval_sec: 1
+  reaper:
+    age_minutes: 10
+  retention:
+    completed_days: 7
+    cancelled_days: 7
+    failed_days: 30
+
+mailer:
+  # Mailpit: SMTP 1025, web UI http://localhost:8025
+  smtp:
+    enable: true
+    host: <%= get_env(name="MAILER_HOST", default="localhost") %>
+    port: <%= get_env(name="MAILER_PORT", default="1025") %>
+    secure: false
+    tls: none
+
+database:
+  uri: <%= get_env(name="DATABASE_URL", default="postgres://loco:loco@localhost:55432/event_platform_development") %>
+  enable_logging: <%= get_env(name="DB_LOGGING", default="false") %>
+  connect_timeout: 2000
+  idle_timeout: 600000
+  acquire_timeout: 3000
+  min_connections: 1
+  max_connections: <%= get_env(name="DB_MAX_CONNECTIONS", default="5") %>
+  auto_migrate: true
+  dangerously_truncate: false
+  dangerously_recreate: false
+
+auth:
+  jwt:
+    # Fake, development-only secret (base64 of an ASCII placeholder, 77 bytes). Never use in production.
+    secret: <%= get_env(name="JWT_SECRET", default="ZGV2LW9ubHktZmFrZS1qd3Qtc2VjcmV0LWRvLW5vdC11c2UtaW4tcHJvZHVjdGlvbi0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3A=") %>
+    expiration: 86400
+
+# Application settings (deserialized into src/settings.rs::AppSettings).
+settings:
+  frontend_url: <%= get_env(name="FRONTEND_URL", default="http://localhost:3000") %>
+  mail:
+    from: <%= get_env(name="MAIL_FROM", default="Event Platform <no-reply@localhost>") %>
+    domain: <%= get_env(name="MAIL_DOMAIN", default="localhost") %>
+  auth:
+    login_max_failed_attempts: 5
+    login_lockout_minutes: 15
+    email_verification_ttl_hours: 24
+    password_reset_ttl_minutes: 30
+    email_resend_cooldown_seconds: 60   # compared with *_requested_at, not *_sent_at
+    auth_request_max_age_minutes: 60    # older auth jobs end without sending
+  auth_email:
+    # AuthEmailWorker uses Loco retry (register_with_retry_policy)
+    max_retries: 3              # at most 4 runs in total
+    retry_backoff_seconds: 30   # Loco: 30 s, 60 s, 120 s (doubling, capped at 1 hour)
+    priority: 100
+  notifications:
+    send_timeout_seconds: 30

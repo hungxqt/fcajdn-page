@@ -1,0 +1,138 @@
+//! Roles, account status and the authenticated actor. Pure types: no DB, no services (design 5.3).
+
+use std::str::FromStr;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::errors::AppError;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Role {
+    User,
+    Speaker,
+    Admin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountStatus {
+    Active,
+    Suspended,
+}
+
+impl Role {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Speaker => "speaker",
+            Self::Admin => "admin",
+        }
+    }
+}
+
+impl AccountStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Suspended => "suspended",
+        }
+    }
+}
+
+impl FromStr for Role {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "user" => Ok(Self::User),
+            "speaker" => Ok(Self::Speaker),
+            "admin" => Ok(Self::Admin),
+            other => Err(AppError::Internal(format!(
+                "unknown role in database: {other}"
+            ))),
+        }
+    }
+}
+
+impl FromStr for AccountStatus {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "active" => Ok(Self::Active),
+            "suspended" => Ok(Self::Suspended),
+            other => Err(AppError::Internal(format!(
+                "unknown account status in database: {other}"
+            ))),
+        }
+    }
+}
+
+/// The authenticated caller, built by the `CurrentUser` extractor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    pub id: i64,
+    pub pid: Uuid,
+    pub role: Role,
+    pub status: AccountStatus,
+}
+
+impl Actor {
+    #[must_use]
+    pub fn is_admin(&self) -> bool {
+        self.role == Role::Admin
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn role_round_trips_through_strings() {
+        for role in [Role::User, Role::Speaker, Role::Admin] {
+            assert_eq!(role.as_str().parse::<Role>().unwrap(), role);
+        }
+        assert!(matches!("root".parse::<Role>(), Err(AppError::Internal(_))));
+    }
+
+    #[test]
+    fn status_round_trips_through_strings() {
+        for status in [AccountStatus::Active, AccountStatus::Suspended] {
+            assert_eq!(status.as_str().parse::<AccountStatus>().unwrap(), status);
+        }
+        assert!(matches!(
+            "gone".parse::<AccountStatus>(),
+            Err(AppError::Internal(_))
+        ));
+    }
+
+    #[test]
+    fn serde_uses_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&Role::Speaker).unwrap(),
+            "\"speaker\""
+        );
+        assert_eq!(
+            serde_json::to_string(&AccountStatus::Suspended).unwrap(),
+            "\"suspended\""
+        );
+    }
+
+    #[test]
+    fn only_admin_is_admin() {
+        let mut actor = Actor {
+            id: 1,
+            pid: Uuid::nil(),
+            role: Role::User,
+            status: AccountStatus::Active,
+        };
+        assert!(!actor.is_admin());
+        actor.role = Role::Admin;
+        assert!(actor.is_admin());
+    }
+}
