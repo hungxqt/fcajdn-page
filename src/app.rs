@@ -59,6 +59,14 @@ impl Hooks for App {
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
     }
+
+    async fn after_routes(router: axum::Router, _ctx: &AppContext) -> Result<axum::Router> {
+        // Every 503 gets `Retry-After: 1` (design 5.6): Loco's `CustomError` cannot carry headers.
+        Ok(router.layer(axum::middleware::map_response(
+            crate::errors::retry_after_on_503,
+        )))
+    }
+
     async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
         // Retry policy comes from settings.auth_email (design 10.4.6): Loco re-runs a failed
         // job max_retries times with ackoff * 2^(n-1).

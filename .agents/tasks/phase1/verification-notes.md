@@ -144,3 +144,74 @@ Evidence (development environment, Compose Postgres + Mailpit v1.33.1, `cargo lo
 - `Cargo.toml`: `tera = "2"` (plan said "same major as loco-rs": 2.x, matching the ws-A note); dev-dependencies `tokio` (net/io-util/time/macros/sync features, for the fake SMTP server), `mailparse` 0.16 (decode quoted-printable/base64 bodies when extracting the token in tests), `reqwest` 0.12 with `rustls-tls` (Mailpit HTTP API).
 - Fake SMTP binds `127.0.0.1:0` in worker tests (ephemeral port, no clash with the fixed `127.0.0.1:2526` that ws-D's queue tests use through `test_queue.yaml`).
 - No change was needed to `config/*.yaml`.
+
+## V1 — Loco queue retry semantics on the PostgreSQL queue (ws-D)
+Status: Resolved
+Evidence:
+- Source (loco-rs 1.3.1): `src/bgworker/sql.rs:217` `handle_failure` calls `record_attempt` (`pg.rs:53`, `UPDATE pg_loco_queue SET attempts = attempts + 1 ... RETURNING attempts`); while `attempts <= policy.max_retries` it calls `retry_job` (`pg.rs:63`, `requeue_unless_twin` from `processing`, on twin -> `cancelled`) with `run_at = now + RetryPolicy::delay(attempts)` (`bgworker/mod.rs:124`, `backoff * 2^(attempts-1)`, capped at 1 h); otherwise `fail_job` (`pg.rs:675`) sets `failed` and merges `{"error": <text>}` into `task_data`. `register_with_retry_policy` (`mod.rs:640`) stores the policy per class name.
+- Test `queue::retry::tc_queue_retry_01_always_451_runs_four_times_then_fails` (real `BackgroundQueue`, `config/test_queue.yaml`: `max_retries 3`, `retry_backoff_seconds 1`, fake SMTP always `451`; poller every 20 ms). Snapshots printed by the test (`cargo test tc_queue_retry_01 -- --nocapture`):
+  `attempts=1 status=queued run_at-in=0.99s`, `attempts=2 status=queued run_at-in=1.90s`, `attempts=3 status=queued run_at-in=3.88s`, `attempts=4 status=failed`. Expected delays 1 s, 2 s, 4 s (+-0.5 s): met. SMTP: 4 messages on 4 connections; no fifth run after 2.5 s more. Final row: `status=failed`, `attempts=4`, `task_data = {user_id, kind, generation, error: "auth_email_retry:smtp_transient"}` (the error text is a code: no address, no token).
+- Test `queue::retry::tc_authmail_01_third_run_delivers_and_only_the_last_token_works` (script `451, 451, 250`): row `completed`, `attempts = 2`, `priority = 100`, `task_data` keys exactly `generation, kind, user_id`; three distinct tokens were mailed; `email_verification_token = sha256(third token)`; the first two tokens -> 400 `invalid_token`; the third -> 200; `email_verification_generation` stays 1.
+- Test `queue::reaper::tc_auth_stale_04_reaped_job_finishes_as_stale`: the reaper requeue does not count an attempt (`attempts = 0` after requeue and completion), confirming F5.
+Conclusion: Retry behaves as designed: 4 runs in total, delays `backoff * 2^(n-1)`, `attempts` counts failed runs, final state `failed`. A failed row keeps its payload and gains an `error` key; the app's error text is a fixed code.
+Design-doc impact: 18.3 V1 -> Resolved (add the snapshot numbers); 15.4.1 TC-QUEUE-RETRY-01 / TC-AUTHMAIL-01: note that a failed row also carries `error` in `task_data` (only the success path has exactly the three payload keys).
+
+## V12 — Loco JSON rejection paths vs the `ValidJson` body shape (ws-D)
+Status: Resolved with discrepancy
+Evidence: `tests/requests/errors.rs` (`valid_json_reports_every_rejection_as_invalid_request`, `valid_json_body_over_the_default_limit_is_413_invalid_request`, `v12_rejection_paths_table`; print the table with `cargo test v12_rejection_paths_table -- --nocapture`). Loco 1.3.1 maps `Error::JsonRejection` to `{"error":"Bad Request"}` (no `description`) and `Error::BadRequest` to `{"error":"Bad Request","description":...}`, but no route of this app can produce them because `ValidJson`/`ValidQuery` convert every rejection first.
+
+| Request | Status | Body |
+|---|---|---|
+| malformed JSON, wrong types, missing field, empty body, `text/plain`, form content type (all through `ValidJson` on `/api/v1/auth/login`) | 400 | `{"error":"invalid_request","description":"Yêu cầu không hợp lệ."}` (never echoes the input) |
+| invalid values (validator) | 400 | `{"error":"validation_failed","description":...,"errors":{"<field>":[{"code","message"}]}}` (no `value`/`params`) |
+| body over the 2 MB default (test config) and over 1 MB (`limit_payload 1mb`, `DefaultBodyLimit`) | 413 | `{"error":"invalid_request","description":...}` |
+| `ValidQuery`: bad type, missing field | 400 | `invalid_request`; out of range -> `validation_failed` |
+| unknown route `GET /api/v1/does-not-exist` | 404 | **not ErrorDetail**: Loco's fallback middleware HTML page (`text/html`), enabled by default |
+| wrong method (`GET /auth/login`, `POST /me`) | 405 | **not ErrorDetail**: empty body (axum router) |
+| `timeout_request` (Loco `TimeOut` layer, 200 ms vs a 2 s handler) | 408 | **not ErrorDetail**: empty body |
+| handler panic with `catch_panic` | 500 | `{"error":"internal_server_error","description":"Internal Server Error"}` |
+| JWT problems (missing/garbage/expired/forged/revoked) | 401 | Loco `{"error":"unauthorized","description":"You do not have permission to access this resource"}` |
+| lock timeout (real `55P03`) | 503 | `{"error":"service_unavailable",...}` + `Retry-After: 1` |
+
+Additional observations: (a) the Axum `Json` extractor reports data errors as 422 and a wrong content type as 415; `ValidJson` folds both into 400 `invalid_request` as in 8.1. (b) Over real HTTP an over-limit body makes the server answer 413 and close the socket while the client is still uploading; on Windows loopback the client occasionally sees a connection reset instead of the response (1 flaky run in 4 full runs). The tests send over-limit bodies through axum-test's mock transport (`support::mock_server`) to avoid it. (c) The test config has no `limit_payload`; Loco applies a 2 MB default (`middleware/limit_payload.rs`), development.yaml sets 1 MB.
+Conclusion: Every JSON, query and validation rejection reaches the client in the `ErrorDetail` shape. The paths that still bypass it are 404 (HTML fallback), 405 (empty), 408 (empty) and transport-level resets for oversized uploads. 12.2 already says clients branch on status for 408; the same applies to 404-on-unknown-route and 405.
+Design-doc impact: 8.1/12.2: state that unknown routes (HTML fallback page, configurable via `fallback`) and wrong methods (405, empty body) are not in `ErrorDetail` shape; 18.3 V12 -> Resolved with discrepancy.
+
+## V13 — `Queue::enqueue_unique` via `ctx.queue_provider` (ws-D, completes the ws-B/ws-C notes)
+Status: Resolved
+Evidence: test `queue::unique::v13_enqueue_auth_email_writes_class_priority_and_unique_key`:
+- Two identical `enqueue_auth_email` calls -> one row: `name = AuthEmailWorker` (`AuthEmailWorker::class_name()`), `priority = 100`, `status = queued`, `unique_key = auth:verification:<id>:1`, `task_data = {"user_id":<id>,"kind":"verification","generation":1}`. Calling `Queue::enqueue_unique` directly with the same key returns `Some(<same row id>)`; generation 2 creates a second row with key `...:2`, priority 100.
+- `AuthEmailWorker::perform_later_unique(ctx, args, key)` (Loco's own helper) stores `priority = 0`: `bgworker/mod.rs:964` passes `None` for the priority. This is why `enqueue_auth_email` calls `Queue::enqueue_unique` itself.
+- After `start_worker`, the registered worker consumes all three jobs (`completed`).
+Conclusion: As designed.
+Design-doc impact: 18.3 V13 -> Resolved; 10.4.6 note that `perform_later_unique` cannot set a priority in 1.3.1.
+
+## V16 — `requeue_unless_twin` with generation keys, retry and reaper (ws-D)
+Status: Resolved
+Evidence (source: `pg.rs:392` `QUEUED_TWIN`, `pg.rs:401` `requeue_unless_twin`, `pg.rs:835` `requeue`; unique index `pg_loco_queue_unique_queued ON (name, unique_key) WHERE status='queued' AND unique_key IS NOT NULL`, `pg.rs:388`):
+- `queue::unique::tc_auth_stale_02b_two_reset_requests_become_two_jobs_and_only_the_newer_sends`: two reset requests 61 s apart (before the worker ran) -> two queued rows with keys `auth:password_reset:<id>:1` and `:2`; both `completed`; one mail (generation 2).
+- `queue::reaper::tc_auth_stale_04_reaped_job_finishes_as_stale` (TC-AUTH-STALE-04): stuck `processing` row (`updated_at` 2 min old), password changed meanwhile -> reaper requeues it (same row id), the worker ends it `completed`, no token, no mail, `attempts = 0`.
+- `queue::unique::v16_retry_cancels_a_job_whose_twin_is_queued_but_not_other_generations`: a job whose retry finds a queued twin with the same key becomes `cancelled` (`attempts = 1`); the twin is not cancelled; a job with another generation key (`...:2`) is untouched (`completed`).
+- `queue::reaper::v16_reaper_cancels_a_stuck_job_when_its_twin_is_queued`: reaper -> stuck job `cancelled`, twin stays `queued`.
+- `queue::reaper::v16_reaper_does_not_cancel_a_stuck_job_because_of_another_generation`: stuck generation-1 job with a queued generation-2 job of the same user and kind -> the stuck job is requeued and completes (no `cancelled` row).
+Conclusion: Cancellation happens only for identical keys, i.e. identical generation; different generations never cancel each other. The generation in the key is what makes this safe.
+Design-doc impact: 18.3 V16 -> Resolved; 10.4.6 text is correct as written.
+
+## Error mapping, 503 and validation details (ws-D)
+Status: Resolved
+Evidence:
+- `src/errors.rs` `From<DbErr>`: SQLSTATE `55P03`, `40001`, `40P01` and connection problems (`ConnectionAcquire`, `Conn`, sqlx `Io`/`Tls`/`PoolTimedOut`/`PoolClosed`/`WorkerCrashed`) -> `ServiceUnavailable`; `CONSTRAINT_ERRORS` consulted for constraint violations (empty in Phase 1); `DbErr::Custom(<json>)` written by model hooks (`before_save` validation) is unpacked into `validation_failed`; everything else -> `Internal`. For database-reported errors only the SQLSTATE and constraint name are kept in the internal detail, because the driver text contains row values (unique violation text includes the email). Unit tests per branch (`errors::tests::*`) and real PostgreSQL errors in `tests/services/db_errors.rs` (`23505`, `23514`, `55P03`).
+- `ModelError::Validation` is converted to the `{field: [{code, message}]}` shape and drops validator `params` (the starter converted to `{field: <raw ModelValidationErrors>}` with `params.value`).
+- `Retry-After: 1` on every 503: `Hooks::after_routes` adds `axum::middleware::map_response(errors::retry_after_on_503)`. Test `requests::errors::lock_timeout_is_503_service_unavailable_with_retry_after`: another transaction holds `FOR UPDATE` on the user row, `POST /api/v1/auth/forgot-password` waits the 3 s `lock_timeout` -> 503, body `service_unavailable`, header `Retry-After: 1`; after the lock is released the same call is 202 without the header.
+Design-doc impact: 5.7: note the `DbErr::Custom` unpacking and the redaction of database error text in logs.
+
+## Other findings during testing (ws-D)
+- `TestServer` over Loco's router uses a real HTTP transport (`into_make_service_with_connect_info`); its futures are not `Send`, so concurrency tests use `tokio::task::LocalSet` + `spawn_local`. DB work is still concurrent (own pooled connection per request, Argon2 on the blocking pool).
+- A global `tracing` subscriber with a reloadable filter (`tests/support/log_capture.rs`) captures TRACE logs of all targets for `security::payload`. Neither lettre nor sqlx logged any token, link, address or password.
+- `Error::into_response` logs every error at `error` level, including 4xx (known, see plan section 5); not worked around.
+- Mailer swap (`into_builder().mailer(..)`) works for the stale tests (V10 reuse): `workers::auth_email::with_smtp`.
+
+## ws-D test inventory and results
+Command: `cargo fmt --all -- --check` (exit 0); `cargo clippy --workspace --all-targets -- -D warnings` (exit 0); `cargo test --workspace` three consecutive times, Compose Postgres 17 + Mailpit up: each run `30 passed` (lib) + `99 passed` (integration binary `mod`), 0 failed, about 86 s for the integration binary. One earlier run failed (over-limit upload reset on Windows, fixed by `mock_server`; see V12 observation (b)).
+New in ws-D (43 tests): `requests::errors` 7, `requests::jwt` 9, `workers::stale` 9, `queue::retry` 2, `queue::unique` 3, `queue::reaper` 3, `services::concurrency` 7, `services::db_errors` 2, `security::payload` 1, plus 6 new unit tests in `errors::tests`.
+Test-case coverage: TC-AUTHMAIL-01 (`queue::retry`), TC-AUTHMAIL-02 + variant (`workers::stale`), TC-AUTH-STALE-01, 02 (a) both orders, 03, 05 (a), 05 (b) (`workers::stale`), TC-AUTH-STALE-02 (b) (`queue::unique`), TC-AUTH-STALE-04 (`queue::reaper`), TC-QUEUE-RETRY-01 (`queue::retry`).

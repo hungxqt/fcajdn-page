@@ -158,31 +158,122 @@ impl From<AppError> for loco_rs::Error {
     }
 }
 
-/// SQLSTATE of a database error, if the driver reported one.
-#[must_use]
-pub fn db_sqlstate(err: &DbErr) -> Option<String> {
-    use sea_orm::{RuntimeErr, SqlxError};
-    let sqlx_err = match err {
-        DbErr::Conn(RuntimeErr::SqlxError(e)) | DbErr::Exec(RuntimeErr::SqlxError(e)) => e,
-        DbErr::Query(RuntimeErr::SqlxError(e)) => e,
-        _ => return None,
-    };
-    match sqlx_err.as_ref() {
-        SqlxError::Database(db) => db.code().map(|c| c.to_string()),
+/// The sqlx error behind a `DbErr`, if any.
+fn sqlx_error(err: &DbErr) -> Option<&sea_orm::SqlxError> {
+    use sea_orm::RuntimeErr;
+    match err {
+        DbErr::Conn(RuntimeErr::SqlxError(e))
+        | DbErr::Exec(RuntimeErr::SqlxError(e))
+        | DbErr::Query(RuntimeErr::SqlxError(e)) => Some(e.as_ref()),
         _ => None,
     }
 }
+
+/// SQLSTATE of a database error, if the driver reported one.
+#[must_use]
+pub fn db_sqlstate(err: &DbErr) -> Option<String> {
+    match sqlx_error(err)? {
+        sea_orm::SqlxError::Database(db) => db.code().map(|c| c.to_string()),
+        _ => None,
+    }
+}
+
+/// Name of the violated constraint (`23xxx` errors), if the driver reported one.
+#[must_use]
+pub fn db_constraint(err: &DbErr) -> Option<String> {
+    match sqlx_error(err)? {
+        sea_orm::SqlxError::Database(db) => db.constraint().map(ToString::to_string),
+        _ => None,
+    }
+}
+
+/// SQLSTATEs that mean "try again": `55P03` lock not available (our `lock_timeout`), `40001`
+/// serialization failure, `40P01` deadlock detected.
+const RETRYABLE_SQLSTATES: &[&str] = &["55P03", "40001", "40P01"];
 
 /// Known constraint names mapped to domain errors. Empty in Phase 1; Phase 2+ adds rows such as
 /// `uq_event_registrations_event_user`.
 pub type ConstraintError = (&'static str, fn() -> AppError);
 pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[];
 
+/// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
+fn is_connection_problem(err: &DbErr) -> bool {
+    use sea_orm::SqlxError;
+    match err {
+        DbErr::ConnectionAcquire(_) | DbErr::Conn(_) => true,
+        _ => matches!(
+            sqlx_error(err),
+            Some(
+                SqlxError::Io(_)
+                    | SqlxError::Tls(_)
+                    | SqlxError::PoolTimedOut
+                    | SqlxError::PoolClosed
+                    | SqlxError::WorkerCrashed
+            )
+        ),
+    }
+}
+
+/// Model hooks (`before_save`) report validation failures as `DbErr::Custom(<json>)`; Loco's own
+/// error handler unpacks them, and so does this function. The `{field: [{code, message}]}` shape
+/// matches [`AppError::from_validation_errors`].
+fn model_validation_from_custom(text: &str) -> Option<AppError> {
+    #[derive(serde::Deserialize)]
+    struct Message {
+        code: String,
+        message: Option<String>,
+    }
+    let parsed: std::collections::BTreeMap<String, Vec<Message>> =
+        serde_json::from_str(text).ok()?;
+    if parsed.is_empty() {
+        return None;
+    }
+    let fields = parsed
+        .into_iter()
+        .map(|(field, list)| {
+            let items: Vec<Value> = list
+                .into_iter()
+                .map(|m| {
+                    let message = m.message.unwrap_or_else(|| m.code.clone());
+                    json!({ "code": m.code, "message": message })
+                })
+                .collect();
+            (field, Value::Array(items))
+        })
+        .collect();
+    Some(AppError::ValidationFailed(Value::Object(fields)))
+}
+
 impl From<DbErr> for AppError {
     fn from(err: DbErr) -> Self {
-        // WS-D: classify SQLSTATE 55P03 / 40001 / 40P01 and connection errors as
-        // ServiceUnavailable, and consult CONSTRAINT_ERRORS.
-        Self::Internal(format!("database error: {err}"))
+        if let DbErr::Custom(text) = &err {
+            if let Some(validation) = model_validation_from_custom(text) {
+                return validation;
+            }
+        }
+        let sqlstate = db_sqlstate(&err);
+        if let Some(code) = sqlstate.as_deref() {
+            if RETRYABLE_SQLSTATES.contains(&code) {
+                return Self::ServiceUnavailable(format!("database sqlstate {code}"));
+            }
+            if let Some(name) = db_constraint(&err) {
+                if let Some((_, build)) = CONSTRAINT_ERRORS.iter().find(|(n, _)| *n == name) {
+                    return build();
+                }
+            }
+        }
+        if is_connection_problem(&err) {
+            return Self::ServiceUnavailable(format!("database connection problem: {err}"));
+        }
+        // A database-reported error carries row values in its text (for example the email in a
+        // unique violation), so only the SQLSTATE and the constraint name are kept.
+        match sqlstate {
+            Some(code) => Self::Internal(format!(
+                "database error sqlstate {code} constraint {}",
+                db_constraint(&err).unwrap_or_default()
+            )),
+            None => Self::Internal(format!("database error: {err}")),
+        }
     }
 }
 
@@ -190,13 +281,45 @@ impl From<ModelError> for AppError {
     fn from(err: ModelError) -> Self {
         match err {
             ModelError::EntityNotFound => Self::NotFound,
-            ModelError::Validation(errors) => Self::ValidationFailed(
-                serde_json::to_value(&errors.errors).unwrap_or_else(|_| json!({})),
-            ),
+            ModelError::Validation(errors) => {
+                let fields = errors
+                    .errors
+                    .into_iter()
+                    .map(|(field, list)| {
+                        let items: Vec<Value> = list
+                            .into_iter()
+                            .map(|e| {
+                                let message = e.message.unwrap_or_else(|| e.code.clone());
+                                json!({ "code": e.code, "message": message })
+                            })
+                            .collect();
+                        (field, Value::Array(items))
+                    })
+                    .collect();
+                Self::ValidationFailed(Value::Object(fields))
+            }
             ModelError::DbErr(db) => db.into(),
             other => Self::Internal(format!("model error: {other}")),
         }
     }
+}
+
+/// Response layer for `Hooks::after_routes`: every `503` carries `Retry-After: 1` (design 5.6,
+/// 12.3). Loco's `CustomError` cannot carry headers, so the header is added here.
+pub async fn retry_after_on_503(
+    mut response: axum::response::Response,
+) -> axum::response::Response {
+    if response.status() == StatusCode::SERVICE_UNAVAILABLE
+        && !response
+            .headers()
+            .contains_key(axum::http::header::RETRY_AFTER)
+    {
+        response.headers_mut().insert(
+            axum::http::header::RETRY_AFTER,
+            axum::http::HeaderValue::from_static("1"),
+        );
+    }
+    response
 }
 
 impl From<loco_rs::Error> for AppError {
@@ -344,5 +467,121 @@ mod tests {
             AppError::from(DbErr::Custom("boom".into())),
             AppError::Internal(_)
         ));
+    }
+
+    fn sqlx_db_err(error: sea_orm::SqlxError) -> DbErr {
+        DbErr::Exec(sea_orm::RuntimeErr::SqlxError(std::sync::Arc::new(error)))
+    }
+
+    #[test]
+    fn connection_problems_map_to_service_unavailable() {
+        use sea_orm::{ConnAcquireErr, RuntimeErr, SqlxError};
+        let cases = vec![
+            DbErr::ConnectionAcquire(ConnAcquireErr::Timeout),
+            DbErr::ConnectionAcquire(ConnAcquireErr::ConnectionClosed),
+            DbErr::Conn(RuntimeErr::Internal("refused".into())),
+            sqlx_db_err(SqlxError::PoolTimedOut),
+            sqlx_db_err(SqlxError::PoolClosed),
+            sqlx_db_err(SqlxError::WorkerCrashed),
+            sqlx_db_err(SqlxError::Io(std::io::Error::other("connection reset"))),
+        ];
+        for err in cases {
+            let text = err.to_string();
+            let mapped = AppError::from(err);
+            assert!(
+                matches!(mapped, AppError::ServiceUnavailable(_)),
+                "{text} -> {mapped}"
+            );
+            assert_eq!(mapped.status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+    }
+
+    #[test]
+    fn other_database_errors_stay_internal() {
+        use sea_orm::SqlxError;
+        for err in [
+            sqlx_db_err(SqlxError::RowNotFound),
+            DbErr::RecordNotFound("x".into()),
+            DbErr::Type("x".into()),
+            DbErr::Custom("not json".into()),
+            DbErr::Custom("{}".into()),
+        ] {
+            let text = err.to_string();
+            let mapped = AppError::from(err);
+            assert!(
+                matches!(mapped, AppError::Internal(_)),
+                "{text} -> {mapped}"
+            );
+        }
+    }
+
+    #[test]
+    fn model_hook_validation_in_db_err_custom_becomes_validation_failed() {
+        // The shape loco_rs::validation::into_db_error writes into DbErr::Custom.
+        let custom =
+            r#"{"name":[{"code":"length","message":"too short"},{"code":"x","message":null}]}"#;
+        let AppError::ValidationFailed(v) = AppError::from(DbErr::Custom(custom.into())) else {
+            panic!("expected ValidationFailed");
+        };
+        assert_eq!(
+            v,
+            json!({"name": [
+                {"code": "length", "message": "too short"},
+                {"code": "x", "message": "x"}
+            ]})
+        );
+    }
+
+    #[test]
+    fn model_validation_error_uses_the_error_detail_shape_without_params() {
+        use loco_rs::validation::{ModelValidationErrors, ValidationError};
+        let mut errors = std::collections::BTreeMap::new();
+        errors.insert(
+            "email".to_string(),
+            vec![ValidationError {
+                code: "email".into(),
+                message: Some("bad email".into()),
+                params: std::collections::HashMap::from([("value".to_string(), json!("a@b"))]),
+            }],
+        );
+        let AppError::ValidationFailed(v) =
+            AppError::from(ModelError::Validation(ModelValidationErrors { errors }))
+        else {
+            panic!("expected ValidationFailed");
+        };
+        assert_eq!(
+            v,
+            json!({"email": [{"code": "email", "message": "bad email"}]})
+        );
+    }
+
+    #[test]
+    fn model_db_err_goes_through_the_db_classification() {
+        let mapped = AppError::from(ModelError::DbErr(DbErr::ConnectionAcquire(
+            sea_orm::ConnAcquireErr::Timeout,
+        )));
+        assert!(matches!(mapped, AppError::ServiceUnavailable(_)));
+    }
+
+    #[tokio::test]
+    async fn retry_after_layer_marks_only_503_responses() {
+        use axum::response::IntoResponse;
+        let unavailable = retry_after_on_503(StatusCode::SERVICE_UNAVAILABLE.into_response()).await;
+        assert_eq!(unavailable.headers()["retry-after"], "1");
+
+        let kept = {
+            let mut r = StatusCode::SERVICE_UNAVAILABLE.into_response();
+            r.headers_mut().insert(
+                axum::http::header::RETRY_AFTER,
+                axum::http::HeaderValue::from_static("30"),
+            );
+            retry_after_on_503(r).await
+        };
+        assert_eq!(kept.headers()["retry-after"], "30");
+
+        let ok = retry_after_on_503(StatusCode::OK.into_response()).await;
+        assert!(!ok.headers().contains_key("retry-after"));
+        let bad = retry_after_on_503(StatusCode::BAD_REQUEST.into_response()).await;
+        assert!(!bad.headers().contains_key("retry-after"));
     }
 }
