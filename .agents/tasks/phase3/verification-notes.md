@@ -92,3 +92,20 @@ Event write API, endpoints #26-30. No read endpoints.
 ### Notes for WS-C / WS-D
 - WS-C: reuse `EventView::new(event, speaker_brief, viewer_can_manage)`: pass `None` for a guest (no `viewer`, no `online_url`). Add the summary view next to it. Use `services::events::speaker_of` or batch-load. Add the GET routes to `controllers::events::routes()` (same prefix, `""` get and `"/{event_id}"` get; the path already has patch/delete). `views::common::rfc3339` is public now. Test helpers `insert_event(...)` in `tests/requests/events_write.rs` are local; consider moving them to `tests/support` if you need them.
 - WS-D: the lock steps are in `lock_and_guard` (event, then the `users` rows through one `find_by_ids_for_share` call) and in `create` (users only). `publish_in_tx` is the pub entry for the TC-SPK-CON-01 tests. The publish of an already-published event still takes the locks (it returns the row unchanged).
+
+### ws-B review fixes
+
+Response to `review-b.md` (CHANGES_REQUESTED on `42a3a8e`).
+
+- **MAJOR-1 (fixed).** An unknown `location.type` is now `400 validation_failed` under `errors.type` (code `invalid_location_type`), on create and PATCH. The `kind` validator is gone; `LocationParams::into_input` returns `AppError::validation("type", ...)`. Tests: the create case pinned at `type`, a new PATCH case, and a check that no `kind` key appears.
+- **MINOR-2 (fixed, per coordinator).** Fields that don't apply to the type are ignored without validation, then stored NULL. `LocationParams` now implements `Validate` by hand through a private `ApplicableLocation` struct that only carries the applicable fields. Test: `in_person` with `online_url: "http://x"` gives 201 and NULL; online with a 500-char venue name gives 201; PATCH with `ftp://x` gives 200.
+- **MINOR-3 (no code change).** `invalid_request` stays for values that can't be parsed into the field type. Already pinned by `create_missing_null_or_malformed_fields_are_invalid_request` (malformed RFC 3339, `1.5`, `"10"`).
+- **MINOR-4 (doc only).** The `lock_and_guard` doc comment now states the ex-speaker 403 exception and that GET returns 404 (E2). Design 7.10 update is left to integration.
+- **MINOR-5 (fixed).** `normalized_email` has its doc comment back; the new helpers have their own docs with `# Errors`.
+- **MINOR-6 (fixed).** `speaker_applications.rs` uses the shared `trimmed_nonempty_opt`; `views/admin.rs` and `views/speakers.rs` use `views::common::rfc3339`. No existing test changed.
+- **MINOR-7 (fixed).** PATCH `speaker_id` goes through the new `trimmed_double_option` (absent / null / trimmed value). Test: a padded pid is accepted.
+- **MINOR-8 (fixed).** `starts_at > now` on PATCH only applies when the value differs from the stored one. Test: resending the stored `starts_at` with a description edit on a running published event gives 200.
+- **MINOR-9 (tests added, all in `tests/requests/events_write.rs`).** (a) PATCH `invalid_location_type`; (b) an invalid body on someone else's draft is the same 400 as for an unknown id (also cancel with an empty reason); (c) admin edits, reassigns and cancels published events whose speaker was revoked, all 200; (d) the ex-speaker gets 403 for publish and cancel of an already-published event; (e) timezone longer than 64 characters gives `validation_failed` / `invalid_timezone` on create and PATCH.
+- Not done: the nit about skipping the UPDATE on an empty PATCH.
+
+Gate (real results): `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace`: unit 58 passed, integration 218 passed (212 + 6 new), 0 failed.

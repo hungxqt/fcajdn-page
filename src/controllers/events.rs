@@ -17,10 +17,12 @@ use validator::{Validate, ValidationError};
 
 use crate::{
     controllers::speaker_applications::https_required,
+    errors::AppError,
     extractors::{
         current_user::CurrentUser,
         valid_json::{
-            double_option, present, trimmed, trimmed_nonempty_opt, trimmed_present, ValidJson,
+            double_option, present, trimmed, trimmed_double_option, trimmed_nonempty_opt,
+            trimmed_present, ValidJson,
         },
     },
     models::_entities::events as event_entity,
@@ -45,41 +47,63 @@ fn timezone_rule(tz: &str) -> std::result::Result<(), ValidationError> {
     }
 }
 
-fn location_type_rule(kind: &str) -> std::result::Result<(), ValidationError> {
-    if LocationType::from_str(kind).is_ok() {
-        Ok(())
-    } else {
-        let mut e = ValidationError::new("invalid_location_type");
-        e.message = Some("Loại địa điểm phải là in_person, online hoặc hybrid.".into());
-        Err(e)
-    }
-}
-
 /// `location` of a create body, and the whole replacement `location` of a PATCH body.
-#[derive(Debug, Deserialize, Validate)]
+///
+/// Validation is by hand: a field that does not apply to the `type` is ignored, not validated
+/// (design 8.6.3), so `online_url` of an `in_person` event may be anything.
+#[derive(Debug, Deserialize)]
 pub struct LocationParams {
     #[serde(rename = "type")]
-    #[validate(custom(function = "location_type_rule"))]
     pub kind: String,
     #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
-    #[validate(length(max = 200, message = "Tên địa điểm tối đa 200 ký tự."))]
     pub venue_name: Option<String>,
     #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
-    #[validate(length(max = 500, message = "Địa chỉ tối đa 500 ký tự."))]
     pub venue_address: Option<String>,
     #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
+    pub online_url: Option<String>,
+}
+
+/// The rules of the fields that apply to the location type (see [`LocationParams`]).
+#[derive(Validate)]
+struct ApplicableLocation {
+    #[validate(length(max = 200, message = "Tên địa điểm tối đa 200 ký tự."))]
+    venue_name: Option<String>,
+    #[validate(length(max = 500, message = "Địa chỉ tối đa 500 ký tự."))]
+    venue_address: Option<String>,
     #[validate(
         length(max = 2048, message = "URL tối đa 2048 ký tự."),
         url(message = "URL không hợp lệ."),
         custom(function = "https_required")
     )]
-    pub online_url: Option<String>,
+    online_url: Option<String>,
+}
+
+impl Validate for LocationParams {
+    fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
+        // An unknown type is reported by `into_input`; here every field counts.
+        let kind = LocationType::from_str(&self.kind).ok();
+        let uses_venue = kind != Some(LocationType::Online);
+        let uses_url = kind != Some(LocationType::InPerson);
+        ApplicableLocation {
+            venue_name: self.venue_name.clone().filter(|_| uses_venue),
+            venue_address: self.venue_address.clone().filter(|_| uses_venue),
+            online_url: self.online_url.clone().filter(|_| uses_url),
+        }
+        .validate()
+    }
 }
 
 impl LocationParams {
-    /// Only call after `validate()`: the type is known to parse.
-    fn into_input(self) -> Result<LocationInput> {
-        let kind = LocationType::from_str(&self.kind)?;
+    /// Only call after `validate()`. An unknown type is `validation_failed` under `type`, the
+    /// name the client sent.
+    fn into_input(self) -> std::result::Result<LocationInput, AppError> {
+        let kind = LocationType::from_str(&self.kind).map_err(|_| {
+            AppError::validation(
+                "type",
+                "invalid_location_type",
+                "Loại địa điểm phải là in_person, online hoặc hybrid.",
+            )
+        })?;
         Ok(LocationInput {
             kind,
             venue_name: self.venue_name,
@@ -151,7 +175,7 @@ pub struct UpdateEventParams {
     pub registration_closes_at: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default, deserialize_with = "double_option")]
     pub cancellation_deadline: Option<Option<DateTime<FixedOffset>>>,
-    #[serde(default, deserialize_with = "double_option")]
+    #[serde(default, deserialize_with = "trimmed_double_option")]
     pub speaker_id: Option<Option<String>>,
 }
 

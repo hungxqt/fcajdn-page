@@ -1,16 +1,14 @@
 //! Speaker application and profile views (design 8.5, PLAN 1.6). Ids are `pid` UUIDs, times are
 //! RFC 3339 UTC with a `Z` suffix, absent values are `null` (never omitted).
 
-use chrono::{DateTime, FixedOffset, SecondsFormat};
 use serde::Serialize;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::models::_entities::{speaker_applications, speaker_profiles, users};
-
-fn rfc3339(t: DateTime<FixedOffset>) -> String {
-    t.to_utc().to_rfc3339_opts(SecondsFormat::Secs, true)
-}
+use crate::{
+    models::_entities::{speaker_applications, speaker_profiles, users},
+    views::common::rfc3339,
+};
 
 #[derive(Debug, Serialize)]
 pub struct SpeakerApplicationView {

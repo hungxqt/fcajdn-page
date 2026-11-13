@@ -214,9 +214,11 @@ struct Guarded {
 /// Lock the event, then the actor, the event speaker and the `extra` speaker (ascending by id),
 /// and decide 404 (not viewable) / 403 (viewable, not manageable) from the locked rows (E10).
 ///
-/// An ex-speaker (the event still names them, but they no longer manage it) gets 403 rather than
-/// 404 on a draft: they already know it exists, and 7.10.1 wants 403 when their role was revoked
-/// concurrently.
+/// Exception to "not viewable means 404": an ex-speaker (the event still names them as
+/// `speaker_id`, but they no longer manage it) gets 403 rather than 404 on a draft. They already
+/// know it exists, so nothing leaks, and design 8.6.6 / 7.10.1 / TC-SPK-CON-01(a) want 403 when
+/// the speaker role was revoked before the write. Everyone else who cannot view it gets 404.
+/// `GET` is different: there an ex-speaker is not an owner (E2) and gets 404.
 async fn lock_and_guard(
     tx: &DatabaseTransaction,
     actor: &Actor,
@@ -456,7 +458,13 @@ pub async fn update(
         },
     };
     let mut errs = FieldErrors::default();
-    if patch.starts_at.is_some_and(|s| s <= Utc::now()) {
+    // Only a start that actually moves must be in the future: resending the stored value of a
+    // running event is a no-op, not an error.
+    let stored_start = g.event.starts_at.to_utc();
+    if patch
+        .starts_at
+        .is_some_and(|s| s != stored_start && s <= Utc::now())
+    {
         errs.push(
             "starts_at",
             "starts_in_past",

@@ -12,7 +12,7 @@ use crate::{
     extractors::{
         current_user::CurrentUser,
         listing::PageParams,
-        valid_json::{trimmed, trimmed_opt, ValidJson, ValidQuery},
+        valid_json::{trimmed, trimmed_nonempty_opt, ValidJson, ValidQuery},
     },
     services::speakers::{self, NewApplication},
     views::{common::ListResponse, speakers::SpeakerApplicationView},
@@ -68,11 +68,6 @@ pub fn trimmed_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Er
 pub fn trimmed_vec_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
     Ok(Option::<Vec<String>>::deserialize(d)?
         .map(|v| v.into_iter().map(|s| s.trim().to_string()).collect()))
-}
-
-/// serde `deserialize_with`: trim; an empty result becomes `None`.
-fn trimmed_nonempty_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
-    Ok(trimmed_opt(d)?.filter(|s| !s.is_empty()))
 }
 
 /// 1 to 10 items of 2 to 50 characters each.

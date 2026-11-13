@@ -134,17 +134,19 @@ pub fn trimmed_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D:
     Ok(Option::<String>::deserialize(d)?.map(|s| s.trim().to_string()))
 }
 
-/// serde `deserialize_with`: trim and lowercase an email address.
+/// serde `deserialize_with` for a trimmed optional string where an empty result is `None`.
 ///
 /// # Errors
-/// Fails when the value is not a string.
-/// serde `deserialize_with` for a trimmed optional string where an empty result is `None`.
+/// Fails when the value is neither null nor a string.
 pub fn trimmed_nonempty_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(trimmed_opt(d)?.filter(|s| !s.is_empty()))
 }
 
 /// serde `deserialize_with` for PATCH fields that cannot be cleared: the key may be absent (use
 /// `#[serde(default)]`), but an explicit `null` is a deserialization error (`invalid_request`).
+///
+/// # Errors
+/// Fails on `null` or a value of the wrong type.
 pub fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -154,12 +156,18 @@ where
 }
 
 /// Like [`present`] for strings: trims; `null` is an error.
+///
+/// # Errors
+/// Fails on `null` or a non-string.
 pub fn trimmed_present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     Ok(Some(String::deserialize(d)?.trim().to_string()))
 }
 
 /// serde `deserialize_with` for PATCH fields that may be cleared: absent (with
 /// `#[serde(default)]`) is `None`, `null` is `Some(None)`, a value is `Some(Some(v))`.
+///
+/// # Errors
+/// Fails when a present value has the wrong type.
 pub fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
 where
     D: Deserializer<'de>,
@@ -168,6 +176,22 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
+/// [`double_option`] for strings: a present value is trimmed (an empty result stays `Some("")`).
+///
+/// # Errors
+/// Fails when a present value is neither null nor a string.
+pub fn trimmed_double_option<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    Ok(Some(
+        Option::<String>::deserialize(d)?.map(|s| s.trim().to_string()),
+    ))
+}
+
+/// serde `deserialize_with`: trim and lowercase an email address.
+///
+/// # Errors
+/// Fails when the value is not a string.
 pub fn normalized_email<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(String::deserialize(d)?.trim().to_lowercase())
 }

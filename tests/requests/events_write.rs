@@ -386,7 +386,7 @@ async fn create_validation_rules() {
             ),
             (
                 json!({"location": {"type": "outdoor", "venue_name": "V"}}),
-                "kind",
+                "type",
                 "invalid_location_type",
             ),
         ];
@@ -1633,6 +1633,229 @@ async fn a_suspended_account_cannot_write() {
         assert_eq!((status, code(&resp)), (403, "account_suspended"));
         assert_eq!(row(&ctx, &id).await.title, "Rust meetup");
         assert_eq!(event_count(&ctx).await, 1);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// review fixes
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn unknown_location_type_is_reported_under_type_on_create_and_patch() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (lan, token) = speaker(&request, &ctx, "lan@example.com").await;
+        let mut body = valid_event_body();
+        body["location"] = json!({"type": "outdoor", "venue_name": "V"});
+        let (status, resp) = post(&request, &token, BASE, &body).await;
+        assert_eq!((status, code(&resp)), (400, "validation_failed"), "{resp}");
+        assert_eq!(field_code(&resp, "type"), "invalid_location_type");
+        assert!(resp["errors"].get("kind").is_none());
+
+        let id = insert_event(&ctx, lan.id, Some(lan.id), "draft", &[]).await;
+        let (status, resp) = patch(
+            &request,
+            &token,
+            &id,
+            &json!({"location": {"type": "outdoor", "venue_name": "V"}}),
+        )
+        .await;
+        assert_eq!((status, code(&resp)), (400, "validation_failed"), "{resp}");
+        assert_eq!(field_code(&resp, "type"), "invalid_location_type");
+        assert_eq!(row(&ctx, &id).await.location_type, "in_person");
+        assert_eq!(event_count(&ctx).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn non_applicable_location_fields_are_ignored_not_validated() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (lan, token) = speaker(&request, &ctx, "lan@example.com").await;
+        let mut body = valid_event_body();
+        body["location"] = json!({
+            "type": "in_person",
+            "venue_name": "V",
+            "online_url": "http://x"
+        });
+        let (status, resp) = post(&request, &token, BASE, &body).await;
+        assert_eq!(status, 201, "{resp}");
+        let event = row(&ctx, resp["id"].as_str().unwrap()).await;
+        assert_eq!(event.online_url, None);
+
+        // Online with an overlong venue name: ignored too.
+        let mut body = valid_event_body();
+        body["location"] = json!({
+            "type": "online",
+            "venue_name": "v".repeat(500),
+            "online_url": "https://meet.example.com/x"
+        });
+        let (status, resp) = post(&request, &token, BASE, &body).await;
+        assert_eq!(status, 201, "{resp}");
+        assert_eq!(
+            row(&ctx, resp["id"].as_str().unwrap()).await.venue_name,
+            None
+        );
+
+        // Same on PATCH.
+        let id = insert_event(&ctx, lan.id, Some(lan.id), "draft", &[]).await;
+        let (status, resp) = patch(
+            &request,
+            &token,
+            &id,
+            &json!({"location": {"type": "in_person", "venue_name": "W", "online_url": "ftp://x"}}),
+        )
+        .await;
+        assert_eq!(status, 200, "{resp}");
+        assert_eq!(row(&ctx, &id).await.online_url, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn resending_the_stored_starts_at_of_a_running_event_succeeds() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (lan, token) = speaker(&request, &ctx, "lan@example.com").await;
+        let id = insert_event(
+            &ctx,
+            lan.id,
+            Some(lan.id),
+            "published",
+            &[
+                (
+                    "starts_at",
+                    "date_trunc('second', now() - interval '1 hour')",
+                ),
+                ("ends_at", "now() + interval '1 hour'"),
+            ],
+        )
+        .await;
+        let stored = row(&ctx, &id).await.starts_at.to_utc();
+        let (status, resp) = patch(
+            &request,
+            &token,
+            &id,
+            &json!({
+                "starts_at": stored.to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+                "description": "Whole form resent"
+            }),
+        )
+        .await;
+        assert_eq!(status, 200, "{resp}");
+        let event = row(&ctx, &id).await;
+        assert_eq!(event.description, "Whole form resent");
+        assert_eq!(event.starts_at.to_utc(), stored);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn patch_speaker_id_is_trimmed_and_timezone_is_length_limited() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let minh = create_speaker(&ctx, "minh@example.com").await;
+        let id = insert_event(&ctx, boss.id, None, "draft", &[]).await;
+        let (status, resp) = patch(
+            &request,
+            &token,
+            &id,
+            &json!({"speaker_id": format!("  {}  ", minh.pid)}),
+        )
+        .await;
+        assert_eq!(status, 200, "{resp}");
+        assert_eq!(row(&ctx, &id).await.speaker_id, Some(minh.id));
+
+        for tz in ["A".repeat(65), format!("Europe/{}", "a".repeat(80))] {
+            let (status, resp) = patch(&request, &token, &id, &json!({"timezone": tz})).await;
+            assert_eq!((status, code(&resp)), (400, "validation_failed"));
+            assert_eq!(field_code(&resp, "timezone"), "invalid_timezone");
+            let mut body = valid_event_body();
+            body["timezone"] = json!(tz);
+            let (status, resp) = post(&request, &token, BASE, &body).await;
+            assert_eq!((status, code(&resp)), (400, "validation_failed"));
+            assert_eq!(field_code(&resp, "timezone"), "invalid_timezone");
+        }
+        assert_eq!(event_count(&ctx).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_invalid_body_on_someone_elses_draft_is_400_like_for_any_event() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, a_token) = speaker(&request, &ctx, "a@example.com").await;
+        let (b, _) = speaker(&request, &ctx, "b@example.com").await;
+        let draft = insert_event(&ctx, b.id, Some(b.id), "draft", &[]).await;
+        let unknown = uuid::Uuid::new_v4().to_string();
+        let bad = json!({"title": "ab"});
+        let (s1, r1) = patch(&request, &a_token, &draft, &bad).await;
+        let (s2, r2) = patch(&request, &a_token, &unknown, &bad).await;
+        assert_eq!((s1, code(&r1)), (400, "validation_failed"));
+        assert_eq!(s1, s2);
+        assert_eq!(r1, r2, "no existence oracle");
+        let (s, r) = cancel(&request, &a_token, &draft, &json!({"reason": ""})).await;
+        assert_eq!((s, code(&r)), (400, "validation_failed"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn admin_still_manages_a_published_event_whose_speaker_was_revoked() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, admin_token) = admin(&request, &ctx, "boss@example.com").await;
+        let (lan, lan_token) = speaker(&request, &ctx, "lan@example.com").await;
+        let minh = create_speaker(&ctx, "minh@example.com").await;
+        let published = insert_event(&ctx, boss.id, Some(lan.id), "published", &[]).await;
+        let to_cancel = insert_event(&ctx, boss.id, Some(lan.id), "published", &[]).await;
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'user' WHERE id = $1",
+            vec![lan.id.into()],
+        )
+        .await;
+
+        // The ex-speaker is refused on a published event: idempotent publish and cancel too.
+        let (status, resp) = publish(&request, &lan_token, &published).await;
+        assert_eq!((status, code(&resp)), (403, "forbidden"), "{resp}");
+        let (status, resp) =
+            cancel(&request, &lan_token, &published, &json!({"reason": "x"})).await;
+        assert_eq!((status, code(&resp)), (403, "forbidden"), "{resp}");
+        assert_eq!(row(&ctx, &published).await.status, "published");
+
+        // The admin edits, reassigns and cancels.
+        let (status, resp) = patch(
+            &request,
+            &admin_token,
+            &published,
+            &json!({"title": "Admin edit"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{resp}");
+        let (status, resp) = patch(
+            &request,
+            &admin_token,
+            &published,
+            &json!({"speaker_id": minh.pid.to_string()}),
+        )
+        .await;
+        assert_eq!(status, 200, "{resp}");
+        assert_eq!(row(&ctx, &published).await.speaker_id, Some(minh.id));
+        let (status, resp) = cancel(
+            &request,
+            &admin_token,
+            &to_cancel,
+            &json!({"reason": "speaker left"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{resp}");
+        assert_eq!(row(&ctx, &to_cancel).await.status, "cancelled");
+        assert_eq!(row(&ctx, &published).await.title, "Admin edit");
     })
     .await;
 }
