@@ -82,6 +82,13 @@ auth:
     secret: <%= get_env(name="JWT_SECRET", default="ZGV2LW9ubHktZmFrZS1qd3Qtc2VjcmV0LWRvLW5vdC11c2UtaW4tcHJvZHVjdGlvbi0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3A=") %>
     expiration: 86400
 
+scheduler:
+  output: stdout
+  jobs:
+    complete_past_events:
+      run: "complete_past_events"
+      schedule: "run every 10 minutes"
+
 # Application settings (deserialized into src/settings.rs::AppSettings).
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL", default="http://localhost:3000") %>

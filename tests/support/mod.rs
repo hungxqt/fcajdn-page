@@ -151,3 +151,50 @@ pub fn valid_application() -> serde_json::Value {
         "motivation": "Share what I learned."
     })
 }
+
+/// Build an `INSERT INTO events` statement from sensible defaults (draft, in person, starts
+/// tomorrow, no speaker). `overrides` replaces a column's SQL literal or adds a column, so a test
+/// states only what it cares about. Raw SQL on purpose: it bypasses model hooks and API rules.
+pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
+    let created = created_by.to_string();
+    let mut cols: Vec<(String, String)> = [
+        ("pid", "gen_random_uuid()"),
+        ("title", "'Rust meetup'"),
+        ("description", "'Description'"),
+        ("starts_at", "now() + interval '1 day'"),
+        ("ends_at", "now() + interval '1 day 2 hours'"),
+        ("location_type", "'in_person'"),
+        ("venue_name", "'Venue'"),
+        ("capacity", "10"),
+        ("created_by", created.as_str()),
+        ("status", "'draft'"),
+    ]
+    .iter()
+    .map(|(c, v)| ((*c).to_string(), (*v).to_string()))
+    .collect();
+    for (col, value) in overrides {
+        if let Some(entry) = cols.iter_mut().find(|(c, _)| c == col) {
+            entry.1 = (*value).to_string();
+        } else {
+            cols.push(((*col).to_string(), (*value).to_string()));
+        }
+    }
+    let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
+    let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();
+    format!(
+        "INSERT INTO events ({}) VALUES ({})",
+        names.join(", "),
+        values.join(", ")
+    )
+}
+
+/// Make an existing user a speaker (SQL, no application flow).
+pub async fn make_speaker(ctx: &AppContext, user_id: i64) {
+    use sea_orm::ConnectionTrait;
+    ctx.db
+        .execute_unprepared(&format!(
+            "UPDATE users SET role = 'speaker' WHERE id = {user_id}"
+        ))
+        .await
+        .expect("make speaker");
+}

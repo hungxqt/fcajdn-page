@@ -87,6 +87,13 @@ auth:
     secret: <%= get_env(name="JWT_SECRET") %>
     expiration: 86400
 
+scheduler:
+  output: stdout
+  jobs:
+    complete_past_events:
+      run: "complete_past_events"
+      schedule: "run every 10 minutes"
+
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL") %>
   mail:

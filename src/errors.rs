@@ -36,6 +36,8 @@ pub enum AppError {
     ApplicationNotPending,
     /// 409 `applicant_not_active`.
     ApplicantNotActive,
+    /// 409 `capacity_below_registrations`.
+    CapacityBelowRegistrations,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
     InvalidStateTransition { from: String, to: String },
     /// 503 `service_unavailable`. The string is an internal detail.
@@ -60,6 +62,7 @@ impl AppError {
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
             | Self::ApplicantNotActive
+            | Self::CapacityBelowRegistrations
             | Self::InvalidStateTransition { .. } => StatusCode::CONFLICT,
             Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -82,6 +85,7 @@ impl AppError {
             Self::ApplicationAlreadyPending => "application_already_pending",
             Self::ApplicationNotPending => "application_not_pending",
             Self::ApplicantNotActive => "applicant_not_active",
+            Self::CapacityBelowRegistrations => "capacity_below_registrations",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
             Self::ServiceUnavailable(_) => "service_unavailable",
             Self::Internal(_) => "internal_server_error",
@@ -105,6 +109,9 @@ impl AppError {
             Self::ApplicationAlreadyPending => "Bạn đã có một đơn đăng ký đang chờ duyệt.",
             Self::ApplicationNotPending => "Đơn đăng ký không còn ở trạng thái chờ duyệt.",
             Self::ApplicantNotActive => "Người đăng ký không còn đủ điều kiện để được duyệt.",
+            Self::CapacityBelowRegistrations => {
+                "Sức chứa không được nhỏ hơn số lượt đăng ký hiện có."
+            }
             Self::InvalidStateTransition { .. } => {
                 "Trạng thái hiện tại không cho phép thao tác này."
             }

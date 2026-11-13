@@ -165,6 +165,31 @@ impl Model {
         Ok(users::Entity::find_by_id(id).lock_shared().one(tx).await?)
     }
 
+    /// `SELECT ... FOR SHARE` on several user rows: ids are de-duplicated and locked in ascending
+    /// id order (design 5.6), so two transactions never take them in opposite order. Missing ids
+    /// are simply absent from the result.
+    ///
+    /// # Errors
+    ///
+    /// A DB error, including `55P03` when `lock_timeout` expires.
+    pub async fn find_by_ids_for_share(
+        tx: &DatabaseTransaction,
+        ids: &[i64],
+    ) -> ModelResult<Vec<Self>> {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(users::Entity::find()
+            .filter(users::Column::Id.is_in(ids))
+            .order_by_asc(users::Column::Id)
+            .lock_shared()
+            .all(tx)
+            .await?)
+    }
+
     /// `SELECT ... FOR UPDATE` by public id. `None` when no user has this pid. Parsing a path id
     /// into a `Uuid` (malformed -> `NotFound`) is the caller's job.
     ///
