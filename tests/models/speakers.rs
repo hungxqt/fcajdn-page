@@ -474,6 +474,30 @@ async fn lock_helpers_find_rows_by_pid_and_owner() {
         .await
         .unwrap();
     assert_eq!(profile.map(|p| p.user_id), Some(user.id));
+
+    // The rows are really locked: a second connection cannot take them with NOWAIT (55P03).
+    for sql in [
+        format!(
+            "SELECT 1 FROM speaker_applications WHERE id = {} FOR UPDATE NOWAIT",
+            application.id
+        ),
+        format!(
+            "SELECT 1 FROM users WHERE id = {} FOR UPDATE NOWAIT",
+            user.id
+        ),
+        format!(
+            "SELECT 1 FROM speaker_profiles WHERE user_id = {} FOR UPDATE NOWAIT",
+            user.id
+        ),
+    ] {
+        // A failed statement aborts its transaction, so each probe gets a fresh one.
+        let other = ctx.db.begin().await.unwrap();
+        let err = other
+            .execute_unprepared(&sql)
+            .await
+            .expect_err("row must be locked");
+        assert_eq!(db_sqlstate(&err).as_deref(), Some("55P03"), "{sql}");
+    }
     tx.commit().await.unwrap();
 }
 

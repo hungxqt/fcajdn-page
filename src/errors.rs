@@ -121,23 +121,48 @@ impl AppError {
 
     /// Convert `validator` errors. The `value` param that validator attaches is dropped on
     /// purpose: it would echo submitted passwords into the response and into Loco's error log.
+    ///
+    /// Nested errors are flattened: a `Struct` child (`#[validate(nested)]`, usually behind
+    /// `#[serde(flatten)]`) reports under its own leaf field names; a `List` child (per-item
+    /// errors) reports under the parent field name. Codes of the same field are merged.
     #[must_use]
     pub fn from_validation_errors(errors: &validator::ValidationErrors) -> Self {
         let mut fields = serde_json::Map::new();
-        for (field, errs) in errors.field_errors() {
-            let items: Vec<Value> = errs
-                .iter()
-                .map(|e| {
-                    let message = e
-                        .message
-                        .as_ref()
-                        .map_or_else(|| e.code.to_string(), ToString::to_string);
-                    json!({ "code": e.code, "message": message })
-                })
-                .collect();
-            fields.insert(field.to_string(), Value::Array(items));
-        }
+        collect_validation_errors(errors, None, &mut fields);
         Self::ValidationFailed(Value::Object(fields))
+    }
+}
+
+fn collect_validation_errors(
+    errors: &validator::ValidationErrors,
+    parent: Option<&str>,
+    out: &mut serde_json::Map<String, Value>,
+) {
+    use validator::ValidationErrorsKind;
+    for (field, kind) in errors.errors() {
+        match kind {
+            ValidationErrorsKind::Field(errs) => {
+                let key = parent.unwrap_or(field).to_string();
+                let entry = out.entry(key).or_insert_with(|| Value::Array(Vec::new()));
+                if let Value::Array(items) = entry {
+                    items.extend(errs.iter().map(|e| {
+                        let message = e
+                            .message
+                            .as_ref()
+                            .map_or_else(|| e.code.to_string(), ToString::to_string);
+                        json!({ "code": e.code, "message": message })
+                    }));
+                }
+            }
+            ValidationErrorsKind::Struct(inner) => {
+                collect_validation_errors(inner, parent, out);
+            }
+            ValidationErrorsKind::List(items) => {
+                for inner in items.values() {
+                    collect_validation_errors(inner, Some(parent.unwrap_or(field)), out);
+                }
+            }
+        }
     }
 }
 
@@ -464,6 +489,41 @@ mod tests {
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(detail.error.as_deref(), Some("invalid_state_transition"));
         assert_eq!(detail.errors, Some(json!({"from": "user", "to": "user"})));
+    }
+
+    #[test]
+    fn list_item_errors_land_under_the_parent_field() {
+        use validator::Validate;
+
+        #[derive(Validate)]
+        struct Item {
+            #[validate(length(min = 2, code = "item_length"))]
+            label: String,
+        }
+        #[derive(Validate)]
+        struct Dto {
+            #[validate(nested)]
+            links: Vec<Item>,
+            #[validate(length(min = 5))]
+            title: String,
+        }
+        let dto = Dto {
+            links: vec![
+                Item { label: "ok".into() },
+                Item { label: "x".into() },
+                Item { label: "y".into() },
+            ],
+            title: "abc".into(),
+        };
+        let AppError::ValidationFailed(v) =
+            AppError::from_validation_errors(&dto.validate().unwrap_err())
+        else {
+            panic!("expected ValidationFailed");
+        };
+        assert_eq!(v["links"].as_array().unwrap().len(), 2);
+        assert_eq!(v["links"][0]["code"], "item_length");
+        assert_eq!(v["title"][0]["code"], "length");
+        assert!(v.get("label").is_none());
     }
 
     #[test]

@@ -27,7 +27,7 @@ Each workstream appends its own `## ws-X` section: what was built, commands run 
 - **Constraint name for the partial unique index**: Postgres reports `uq_speaker_applications_one_pending` as the constraint name (`db_constraint`), and `AppError::from(DbErr)` maps it to `ApplicationAlreadyPending` both for raw SQL and for `ActiveModel::insert` (tests prove it).
 - Postgres evaluates CHECKs in name order, so a row violating several checks reports `ck_..._review` before `ck_..._status`; the status test sets review columns to isolate the check.
 - `truncate_table` FK order verified by a test that fills both tables plus a profile referencing an application, then calls `App::truncate`.
-- Lock order to document for WS-B: `users` first, then `speaker_applications` / `speaker_profiles` (speaker_profiles is not in design 5.6's list; treat it as "after users").
+- Lock order (design 5.6/9.3): `speaker_applications` -> `users` -> `speaker_profiles`. Approve/reject lock the application `FOR UPDATE` before the applicant. `speaker_profiles` is not in 5.6; it always comes after `users` (and so after `speaker_applications`).
 
 ### Deviations from PLAN.md
 - None in the contract. Only the PLAN 1.3 sentence about flatten was rewritten with the verified result (the "repeat the fields" fallback was not needed).
@@ -35,3 +35,13 @@ Each workstream appends its own `## ws-X` section: what was built, commands run 
 
 ### Open issues
 - `ilike_pattern` is unit-tested only for escaping; the actual `ILIKE ... ESCAPE '\'` bind-parameter query is WS-C's (needs a query test against Postgres).
+
+### ws-A review fixes
+- Lock order note corrected above (`speaker_applications` -> `users` -> `speaker_profiles`); doc comments on `speaker_applications::find_by_pid_for_update` and `speaker_profiles::find_by_user_id_for_update` state it.
+- `AppError::from_validation_errors` now recurses: `Struct` children report under their leaf names (`page`, `page_size`), `List` children under the parent field (`links`, `expertise`), same-field codes merged, `value` param still dropped. Tests: `?page_size=101&page=0` through flatten + nested gives `errors.page_size[0].code == "range"` and `errors.page[0].code == "range"` (and no echo of the value); list-item case in `errors.rs`.
+- `lenient_u64`: negative integers saturate to 0, so `page=-1` and `page=0` both give `validation_failed` / `range`. `1.5`, empty, overflow, `1e3` remain type errors (`400 invalid_request`), tested under flatten.
+- Line endings: `src/models/users.rs`, `src/authz/mod.rs` restored to LF (as in Phase 1); new files `listing.rs`, `tests/models/speakers.rs` are LF too. Note: `git diff HEAD~1` for those two files shows whole-file churn because 01de81d committed them as CRLF; diff against 6cb175d shows only the real additions. Other Phase 1 CRLF files (`src/data/mod.rs`, `src/initializers/mod.rs`, `tests/security/mod.rs`) were left untouched. git config unchanged.
+- `users::find_by_pid_for_update` doc comment fixed.
+- Lock-helper test now proves the locks: a second connection `FOR UPDATE NOWAIT` on the application, user and profile rows fails with `55P03` while the first tx holds them.
+- Not done (optional): SQLSTATE in `CONSTRAINT_ERRORS` rows; deferred to Phase 3 when a non-23505 row is added.
+- Gate: fmt clean, clippy `-D warnings` clean, `cargo test --workspace`: 49 unit passed (was 45), 108 integration passed, 0 failed.

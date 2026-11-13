@@ -152,7 +152,8 @@ impl Model {
             .await?)
     }
 
-    /// `SELECT ... FOR UPDATE` by public id. `None` when the pid is not a UUID or unknown.
+    /// `SELECT ... FOR UPDATE` by public id. `None` when no user has this pid. Parsing a path id
+    /// into a `Uuid` (malformed -> `NotFound`) is the caller's job.
     ///
     /// # Errors
     ///

@@ -72,6 +72,9 @@ impl Model {
 
     /// `SELECT ... FOR UPDATE` by public id. `None` when no such application exists.
     ///
+    /// Lock order (design 5.6/9.3): `speaker_applications` -> `users` -> `speaker_profiles`.
+    /// Take this lock before any `users` row lock.
+    ///
     /// # Errors
     ///
     /// A DB error, including `55P03` when `lock_timeout` expires.

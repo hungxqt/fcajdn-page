@@ -34,11 +34,16 @@ fn lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
         }
 
         fn visit_i64<E: de::Error>(self, v: i64) -> Result<u64, E> {
-            u64::try_from(v).map_err(E::custom)
+            // Negative saturates to 0, so the `range(min = 1)` rule reports `range` (same as 0).
+            Ok(u64::try_from(v).unwrap_or(0))
         }
 
         fn visit_str<E: de::Error>(self, v: &str) -> Result<u64, E> {
-            v.parse().map_err(E::custom)
+            match v.parse::<u64>() {
+                Ok(n) => Ok(n),
+                Err(_) if v.parse::<i64>().is_ok() => Ok(0),
+                Err(e) => Err(E::custom(e)),
+            }
         }
     }
     d.deserialize_any(V)
@@ -182,10 +187,60 @@ mod tests {
     fn json_numbers_and_plain_query_structs_work_too() {
         let p: PageParams = serde_json::from_str(r#"{"page":2,"page_size":10}"#).unwrap();
         assert_eq!((p.page, p.page_size), (2, 10));
-        assert!(serde_json::from_str::<PageParams>(r#"{"page":-1}"#).is_err());
+        assert_eq!(
+            serde_json::from_str::<PageParams>(r#"{"page":-1}"#)
+                .unwrap()
+                .page,
+            0
+        );
         let uri: axum::http::Uri = "/x?page=4&page_size=5".parse().unwrap();
         let q = axum::extract::Query::<PageParams>::try_from_uri(&uri).unwrap();
         assert_eq!((q.0.page, q.0.page_size), (4, 5));
+    }
+
+    fn error_json(err: &AppError) -> serde_json::Value {
+        let AppError::ValidationFailed(v) = err else {
+            panic!("expected ValidationFailed");
+        };
+        v.clone()
+    }
+
+    #[test]
+    fn nested_errors_reach_the_body_under_leaf_names() {
+        let errs = parse("page_size=101&page=0")
+            .unwrap()
+            .validate()
+            .unwrap_err();
+        let body = error_json(&AppError::from_validation_errors(&errs));
+        assert_eq!(body["page_size"][0]["code"], "range");
+        assert_eq!(body["page"][0]["code"], "range");
+        assert!(body.get("value").is_none());
+        assert!(
+            !body.to_string().contains("101"),
+            "submitted value must not be echoed"
+        );
+    }
+
+    #[test]
+    fn negative_and_zero_page_report_the_same_code() {
+        for qs in ["page=-1", "page=0"] {
+            let errs = parse(qs).unwrap().validate().unwrap_err();
+            let body = error_json(&AppError::from_validation_errors(&errs));
+            assert_eq!(body["page"][0]["code"], "range", "{qs}");
+        }
+    }
+
+    #[test]
+    fn lenient_u64_rejects_non_integers_under_flatten() {
+        for qs in [
+            "page=1.5",
+            "page=",
+            "page=99999999999999999999",
+            "page=1e3",
+            "page=-1.5",
+        ] {
+            assert!(parse(qs).is_err(), "{qs} must be a type error");
+        }
     }
 
     #[test]

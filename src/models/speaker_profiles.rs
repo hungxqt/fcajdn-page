@@ -36,7 +36,10 @@ impl Model {
             .await?)
     }
 
-    /// `SELECT ... FOR UPDATE` by owner. Lock order: the `users` row first (design 5.6).
+    /// `SELECT ... FOR UPDATE` by owner.
+    ///
+    /// Lock order: after `users` (and after `speaker_applications`). `speaker_profiles` is not in
+    /// design 5.6's list; this is the position this codebase gives it.
     ///
     /// # Errors
     ///
