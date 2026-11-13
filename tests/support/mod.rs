@@ -310,3 +310,75 @@ pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, 
         values.join(", ")
     )
 }
+
+/// Build an `INSERT` for `table` from `defaults`, with `overrides` replacing a column's SQL
+/// literal or adding a column. Raw SQL on purpose: it bypasses model hooks and services.
+fn insert_sql(table: &str, defaults: &[(&str, &str)], overrides: &[(&str, &str)]) -> String {
+    let mut cols: Vec<(String, String)> = defaults
+        .iter()
+        .map(|(c, v)| ((*c).to_string(), (*v).to_string()))
+        .collect();
+    for (col, value) in overrides {
+        if let Some(entry) = cols.iter_mut().find(|(c, _)| c == col) {
+            entry.1 = (*value).to_string();
+        } else {
+            cols.push(((*col).to_string(), (*value).to_string()));
+        }
+    }
+    let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
+    let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();
+    format!(
+        "INSERT INTO {table} ({}) VALUES ({})",
+        names.join(", "),
+        values.join(", ")
+    )
+}
+
+/// `INSERT INTO notification_preferences` (type `event_published`, enabled).
+pub fn preference_insert_sql(user_id: i64, overrides: &[(&str, &str)]) -> String {
+    let user = user_id.to_string();
+    insert_sql(
+        "notification_preferences",
+        &[
+            ("user_id", user.as_str()),
+            ("notification_type", "'event_published'"),
+            ("email_enabled", "true"),
+            ("consented_at", "now()"),
+        ],
+        overrides,
+    )
+}
+
+/// `INSERT INTO outbox_events` (a `pending` `event.published` row with a random dedupe key and
+/// `fanout_upper_bound` 1000).
+pub fn outbox_insert_sql(aggregate_id: i64, overrides: &[(&str, &str)]) -> String {
+    let aggregate = aggregate_id.to_string();
+    insert_sql(
+        "outbox_events",
+        &[
+            ("event_type", "'event.published'"),
+            ("aggregate_type", "'event'"),
+            ("aggregate_id", aggregate.as_str()),
+            ("dedupe_key", "gen_random_uuid()::text"),
+            ("fanout_upper_bound", "1000"),
+        ],
+        overrides,
+    )
+}
+
+/// `INSERT INTO email_notifications` (a `pending` `event_published` row with a random pid and
+/// dedupe key). `event_id` is left NULL unless overridden.
+pub fn email_notification_insert_sql(user_id: i64, overrides: &[(&str, &str)]) -> String {
+    let user = user_id.to_string();
+    insert_sql(
+        "email_notifications",
+        &[
+            ("pid", "gen_random_uuid()"),
+            ("notification_type", "'event_published'"),
+            ("user_id", user.as_str()),
+            ("recipient_email", "'recipient@example.test'"),
+            ("dedupe_key", "gen_random_uuid()::text"),
+        ],
+        overrides,
+    )
+}

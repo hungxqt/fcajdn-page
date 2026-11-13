@@ -43,8 +43,12 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::email_notifications::Entity")]
+    EmailNotifications,
     #[sea_orm(has_many = "super::event_registrations::Entity")]
     EventRegistrations,
+    #[sea_orm(has_many = "super::notification_preferences::Entity")]
+    NotificationPreferences,
     #[sea_orm(has_one = "super::speaker_profiles::Entity")]
     SpeakerProfiles,
     #[sea_orm(
@@ -57,9 +61,21 @@ pub enum Relation {
     SelfRef,
 }
 
+impl Related<super::email_notifications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EmailNotifications.def()
+    }
+}
+
 impl Related<super::event_registrations::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventRegistrations.def()
+    }
+}
+
+impl Related<super::notification_preferences::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::NotificationPreferences.def()
     }
 }
 

@@ -4,9 +4,11 @@ pub mod admin_users;
 pub mod auth_email;
 pub mod events;
 pub mod identity;
+pub mod rate_limiter;
 pub mod registrations;
 pub mod speakers;
 pub mod tokens;
+pub mod unsubscribe_tokens;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 

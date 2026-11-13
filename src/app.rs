@@ -16,8 +16,10 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        event_registrations, events, speaker_applications, speaker_profiles, users,
+        email_notifications, event_registrations, events, notification_preferences, outbox_events,
+        speaker_applications, speaker_profiles, users,
     },
+    services::rate_limiter::RateLimiter,
     settings::AppSettings,
     tasks,
     workers::auth_email::AuthEmailWorker,
@@ -49,8 +51,13 @@ impl Hooks for App {
     }
 
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
-        // Fail the boot on invalid or missing settings: and share the parsed value.
+        // Fail the boot on invalid or missing settings (13.4 constraints included): and share
+        // the parsed value and the process-wide notification rate limiter (design 10.11).
         let settings = AppSettings::from_config(&ctx.config)?;
+        ctx.shared_store
+            .insert(std::sync::Arc::new(RateLimiter::new(
+                settings.notifications.max_sends_per_second,
+            )));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
         Ok(ctx)
     }
@@ -105,10 +112,15 @@ impl Hooks for App {
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
-        // FK order: registrations reference `events` and `users` (RESTRICT), so they go first;
+        // FK order: email notifications reference `outbox_events`, `events` and `users`;
+        // preferences reference `users` (CASCADE, cleared explicitly first); registrations
+        // reference `events` and `users` (RESTRICT), so they go next;
         // events reference `users` (speaker_id, created_by) with ON DELETE RESTRICT;
         // both speaker tables reference `users` with ON DELETE RESTRICT and the
         // profile references the application (`delete_many` per table, no CASCADE).
+        truncate_table(&ctx.db, email_notifications::Entity).await?;
+        truncate_table(&ctx.db, outbox_events::Entity).await?;
+        truncate_table(&ctx.db, notification_preferences::Entity).await?;
         truncate_table(&ctx.db, event_registrations::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;

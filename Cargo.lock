@@ -1277,6 +1277,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "hex",
+ "hmac 0.12.1",
  "include_dir",
  "insta",
  "loco-rs",

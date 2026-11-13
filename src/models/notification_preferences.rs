@@ -1,0 +1,145 @@
+//! Per-user notification preferences (design 6.8). One row per (user, type); the absence of a row
+//! means "not opted in". Recipients of a fan-out are selected in SQL by the outbox service, not
+//! through these helpers.
+
+use std::str::FromStr;
+
+use loco_rs::prelude::*;
+use sea_orm::{DbBackend, FromQueryResult, Statement};
+
+pub use super::_entities::notification_preferences::{self, ActiveModel, Column, Entity, Model};
+use crate::errors::AppError;
+
+/// The catalogue of notification types (`ck_notification_preferences_type`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotificationType {
+    EventPublished,
+}
+
+impl NotificationType {
+    /// Every type in the catalogue, in a stable order.
+    pub const ALL: [Self; 1] = [Self::EventPublished];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EventPublished => "event_published",
+        }
+    }
+}
+
+impl FromStr for NotificationType {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "event_published" => Ok(Self::EventPublished),
+            _ => Err(AppError::validation(
+                "type",
+                "unknown_type",
+                "Unknown notification type.",
+            )),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ActiveModelBehavior for ActiveModel {
+    async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
+    where
+        C: ConnectionTrait,
+    {
+        let mut this = self;
+        if !insert {
+            // V3: nothing else maintains `updated_at`.
+            this.updated_at = ActiveValue::Set(chrono::Utc::now().into());
+        }
+        Ok(this)
+    }
+}
+
+/// `INSERT ... ON CONFLICT (user_id, notification_type) DO UPDATE`: enabling sets
+/// `consented_at = now()`; disabling keeps the previous `consented_at` (design 6.8, N9).
+const UPSERT_SQL: &str = "INSERT INTO notification_preferences \
+     (user_id, notification_type, email_enabled, consented_at) \
+     VALUES ($1, $2, $3, CASE WHEN $3 THEN now() ELSE NULL END) \
+     ON CONFLICT (user_id, notification_type) DO UPDATE SET \
+       email_enabled = EXCLUDED.email_enabled, \
+       consented_at = CASE WHEN EXCLUDED.email_enabled THEN now() \
+                           ELSE notification_preferences.consented_at END, \
+       updated_at = now() \
+     RETURNING *";
+
+impl Model {
+    /// All stored preference rows of a user, ordered by type.
+    ///
+    /// # Errors
+    ///
+    /// A DB error.
+    pub async fn find_for_user<C: ConnectionTrait>(db: &C, user_id: i64) -> ModelResult<Vec<Self>> {
+        Ok(Entity::find()
+            .filter(Column::UserId.eq(user_id))
+            .order_by_asc(Column::NotificationType)
+            .all(db)
+            .await?)
+    }
+
+    /// Create or update the preference. Enabling stamps `consented_at = now()`; disabling keeps it.
+    ///
+    /// # Errors
+    ///
+    /// A DB error.
+    pub async fn upsert<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        notification_type: NotificationType,
+        email_enabled: bool,
+    ) -> ModelResult<Self> {
+        let stmt = Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            UPSERT_SQL,
+            [
+                user_id.into(),
+                notification_type.as_str().into(),
+                email_enabled.into(),
+            ],
+        );
+        Self::find_by_statement(stmt)
+            .one(db)
+            .await?
+            .ok_or_else(|| ModelError::msg("upsert returned no row"))
+    }
+
+    /// True only when a row exists with `email_enabled = true`.
+    ///
+    /// # Errors
+    ///
+    /// A DB error.
+    pub async fn is_enabled<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        notification_type: NotificationType,
+    ) -> ModelResult<bool> {
+        Ok(Entity::find()
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::NotificationType.eq(notification_type.as_str()))
+            .filter(Column::EmailEnabled.eq(true))
+            .one(db)
+            .await?
+            .is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn type_round_trips_and_rejects_unknown() {
+        for t in NotificationType::ALL {
+            assert_eq!(t.as_str().parse::<NotificationType>().unwrap(), t);
+        }
+        assert!("newsletter".parse::<NotificationType>().is_err());
+        assert!("".parse::<NotificationType>().is_err());
+    }
+}

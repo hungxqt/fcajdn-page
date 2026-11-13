@@ -111,5 +111,25 @@ settings:
     retry_backoff_seconds: 30
     priority: 100
   notifications:
-    # Phase 5 adds the remaining notification keys of design section 13.4.
+    unsubscribe_token_secret: <%= get_env(name="UNSUBSCRIBE_TOKEN_SECRET") %>
+    # Outbox and email notifications: the DB manages retries, Loco max_retries = 0 (design 10.4)
+    outbox_max_attempts: 6
+    outbox_retry_base_seconds: 60
+    outbox_retry_max_seconds: 1800
+    outbox_lease_seconds: 300         # > 2 x fanout_statement_timeout_seconds
+    fanout_batch_size: 1000
+    fanout_statement_timeout_seconds: 60
+    email_max_attempts: 5
+    email_retry_base_seconds: 60
+    email_retry_max_seconds: 3600
+    email_claim_lease_seconds: 60     # >= email_prepare_timeout_seconds + 10
+    email_prepare_timeout_seconds: 10 # recheck + render
     send_timeout_seconds: 30
+    email_persist_margin_seconds: 30  # revalidate extends the lease to send_timeout + margin
+    rate_limit_max_wait_seconds: 5    # wait for quota BEFORE claiming; <= 10
+    rate_limit_defer_seconds: 30      # defer the row when no quota (costs no attempt)
+    requeue_after_seconds: 300        # sweep skips rows enqueued more recently than this
+    sweep_batch_size: 500
+    max_sends_per_second: 10
+    outbox_retention_days: 30
+    email_retention_days: 180

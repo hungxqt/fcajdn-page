@@ -38,6 +38,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::email_notifications::Entity")]
+    EmailNotifications,
     #[sea_orm(has_many = "super::event_registrations::Entity")]
     EventRegistrations,
     #[sea_orm(
@@ -56,6 +58,12 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Users1,
+}
+
+impl Related<super::email_notifications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EmailNotifications.def()
+    }
 }
 
 impl Related<super::event_registrations::Entity> for Entity {
