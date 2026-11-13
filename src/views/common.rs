@@ -3,6 +3,13 @@
 use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
 use serde::Serialize;
 
+/// RFC 3339 in UTC with a `Z` suffix and whole seconds (design 8.1).
+#[must_use]
+pub fn rfc3339(t: chrono::DateTime<chrono::FixedOffset>) -> String {
+    t.to_utc()
+        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+}
+
 #[derive(Debug, Serialize)]
 pub struct ListResponse<T> {
     pub data: Vec<T>,

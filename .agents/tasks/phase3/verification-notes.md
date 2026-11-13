@@ -51,3 +51,44 @@ Postgres reports the first failing CHECK in constraint-name order, so a row buil
 - `complete_past` lives on the model (`events::Model::complete_past`) and the task calls it, so tests and WS-D can reuse it. Still one UPDATE.
 - The `scheduler.output` is `stdout` (as in design 13.4), not `silent`.
 - `cargo loco db entities` also created a stub `src/models/events.rs` and appended `pub mod events;` to `src/models/mod.rs`; both were replaced by hand-written code.
+
+## ws-B
+
+Event write API, endpoints #26-30. No read endpoints.
+
+### Built
+- `src/services/events.rs` (write side): `create`, `update`, `delete`, `publish` (= `publish_in_tx` + no-op `after_publish_commit` with the Phase 5 comment, E1), `cancel`, plus `speaker_of` (speaker user + profile for the view). All use `begin_locking_tx`. Create locks only `users` (actor + requested speaker, ascending). The others lock the event `FOR UPDATE`, then `users` `FOR SHARE` ascending (actor, event speaker, new speaker) through `lock_and_guard`, which runs the policy (E10: not viewable 404, viewable but not manageable 403) on the locked rows before any state or validation rule. Several field errors are reported together (`FieldErrors`).
+- `src/views/events.rs`: `EventView` (8.6 key set, nested `location`, `seats_remaining`, `speaker {id,name,headline}|null`, `viewer {registration_id:null, registration_status:null, can_manage}|null` with Phase 4 comments, RFC 3339 `Z`, `online_url` only when `can_view_online_url`), `SpeakerBrief`. `rfc3339` added (pub) to `src/views/common.rs`.
+- `src/controllers/events.rs` (generated with `cargo loco generate controller events --auth`, stubs and the generated test file removed): DTOs `CreateEventParams`, `UpdateEventParams`, `LocationParams`, `CancelParams`; handlers #26-30. `201` has `Location: /api/v1/events/{id}`; DELETE is `204` with an empty body. Timezone via `chrono_tz::Tz::from_str` (code `invalid_timezone`).
+- `src/extractors/valid_json.rs`: `double_option` (absent / null / value), `present` and `trimmed_present` (absent allowed, explicit `null` is a serde error, so `invalid_request`), `trimmed_nonempty_opt` (moved up from the applications controller's private copy, which is left alone); 3 unit tests, including that `validator` runs on the inner value of `Option<Option<String>>` only when present.
+- `src/controllers/speaker_applications.rs`: `https_required` made `pub` (reused for `online_url`; one word changed).
+- `tests/support/mod.rs`: added `valid_event_body()` (additive). `tests/requests/events_write.rs`: 32 tests.
+
+### `cargo loco routes` (events part)
+```
+├─ /events
+│  ├─ POST                                   /api/v1/events
+│     ├─ PATCH                               /api/v1/events/{event_id}
+│     ├─ DELETE                              /api/v1/events/{event_id}
+│     ├─ /cancel POST                        /api/v1/events/{event_id}/cancel
+│     └─ /publish POST                       /api/v1/events/{event_id}/publish
+```
+
+### Gate (real results)
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: unit 58 passed (55 + 3 new), integration 212 passed (180 + 32 new), 0 failed.
+- Coverage of PLAN B3: create (speaker, admin with/without speaker, every rule, missing/null/malformed fields, normalisation: UTC offsets, trimming, NULL for non-applicable location fields, default `UTC`, `speaker_not_eligible` for unknown/malformed/user/suspended/admin); TC-AZ-01, 02, 03, 04, 06; PATCH (draft all fields, published content/time/location/capacity/deadlines, speaker key by a speaker 403 for string/own/null, admin reassign/ineligible/null on published/null on draft, capacity below `registered_count`, cancelled/completed 409, merged time validation, absent vs null, location replaced whole, description-only edit of a running published event); DELETE; publish (TC-PUB-01, TC-PUB-03, no speaker, speaker revoked by SQL: admin 400 / speaker 403, `starts_in_past`, `registration_closes_in_past`); cancel; non-UUID/unknown id 404 on every route; no token 401; suspended 403; plain user 403. DB state is asserted after every write; rejected requests are compared against the untouched row.
+
+### Deviations and decisions
+- **404 vs 403 for an ex-speaker on their own draft.** E10 taken literally gives 404 (a revoked speaker cannot view a draft), but PLAN B3 and design 8.6.6/7.10.1 require 403 for "speaker revoked, then publishes". `lock_and_guard` treats "the event still names me as speaker" as knowing the event exists: 404 only when the actor can't view it and is not its recorded speaker. WS-C's read path should decide separately (E2: owner = speaker_id AND currently an active speaker; an ex-speaker is not an owner for GET). No contract signature changed; PLAN.md unchanged.
+- Request-DTO validation (title, capacity, timezone, location shape, https) runs in the extractor, before the service. So an invalid body on someone else's event is `400`, not `404/403`. The 404/403/409 order from E10 holds for everything the service decides (time rules, state, speaker rules, capacity).
+- A malformed RFC 3339 value, a fractional/string capacity and a missing `location.type` are serde errors: `400 invalid_request` (the app-wide rule). `location.type` with an unknown string is `validation_failed` (`invalid_location_type`, reported under `kind`, the DTO field name).
+- `online_url` is validated (https, length) even when the type is `in_person` (then it is discarded, not stored).
+- `speaker_id` is a user pid. A malformed pid is treated like an unknown one (`speaker_not_eligible`) and is never echoed. PATCH `speaker_id` by a non-admin is 403 even when it equals their own pid or is `null`.
+- Write responses read the speaker and profile after commit (`speaker_of`), so the speaker card can in theory lag a concurrent profile edit; the event row itself is the committed one.
+- `capacity` is parsed as `i64` so 0 and 100001 are `validation_failed` (`range`), and only non-integers are `invalid_request`.
+
+### Notes for WS-C / WS-D
+- WS-C: reuse `EventView::new(event, speaker_brief, viewer_can_manage)`: pass `None` for a guest (no `viewer`, no `online_url`). Add the summary view next to it. Use `services::events::speaker_of` or batch-load. Add the GET routes to `controllers::events::routes()` (same prefix, `""` get and `"/{event_id}"` get; the path already has patch/delete). `views::common::rfc3339` is public now. Test helpers `insert_event(...)` in `tests/requests/events_write.rs` are local; consider moving them to `tests/support` if you need them.
+- WS-D: the lock steps are in `lock_and_guard` (event, then the `users` rows through one `find_by_ids_for_share` call) and in `create` (users only). `publish_in_tx` is the pub entry for the TC-SPK-CON-01 tests. The publish of an already-published event still takes the locks (it returns the row unchanged).

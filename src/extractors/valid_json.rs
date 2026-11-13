@@ -138,6 +138,36 @@ pub fn trimmed_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D:
 ///
 /// # Errors
 /// Fails when the value is not a string.
+/// serde `deserialize_with` for a trimmed optional string where an empty result is `None`.
+pub fn trimmed_nonempty_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(trimmed_opt(d)?.filter(|s| !s.is_empty()))
+}
+
+/// serde `deserialize_with` for PATCH fields that cannot be cleared: the key may be absent (use
+/// `#[serde(default)]`), but an explicit `null` is a deserialization error (`invalid_request`).
+pub fn present<'de, D, T>(d: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(d).map(Some)
+}
+
+/// Like [`present`] for strings: trims; `null` is an error.
+pub fn trimmed_present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(Some(String::deserialize(d)?.trim().to_string()))
+}
+
+/// serde `deserialize_with` for PATCH fields that may be cleared: absent (with
+/// `#[serde(default)]`) is `None`, `null` is `Some(None)`, a value is `Some(Some(v))`.
+pub fn double_option<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
 pub fn normalized_email<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(String::deserialize(d)?.trim().to_lowercase())
 }
@@ -174,6 +204,49 @@ mod tests {
         let dto: Dto =
             serde_json::from_str(r#"{"email":"a@b.c","name":"x","nickname":null}"#).unwrap();
         assert!(dto.nickname.is_none());
+    }
+
+    #[derive(Debug, Deserialize, Validate)]
+    struct Patch {
+        #[serde(default, deserialize_with = "trimmed_present")]
+        #[validate(length(min = 3, message = "short"))]
+        title: Option<String>,
+        #[serde(default, deserialize_with = "double_option")]
+        #[validate(length(min = 3, message = "short"))]
+        note: Option<Option<String>>,
+        #[serde(default, deserialize_with = "present")]
+        count: Option<i64>,
+    }
+
+    #[test]
+    fn double_option_tells_absent_from_null() {
+        let p: Patch = serde_json::from_str("{}").unwrap();
+        assert!(p.note.is_none() && p.title.is_none() && p.count.is_none());
+        let p: Patch = serde_json::from_str(r#"{"note":null}"#).unwrap();
+        assert_eq!(p.note, Some(None));
+        let p: Patch = serde_json::from_str(r#"{"note":"abc"}"#).unwrap();
+        assert_eq!(p.note, Some(Some("abc".to_string())));
+    }
+
+    #[test]
+    fn present_rejects_null_and_trims() {
+        assert!(serde_json::from_str::<Patch>(r#"{"title":null}"#).is_err());
+        assert!(serde_json::from_str::<Patch>(r#"{"count":null}"#).is_err());
+        let p: Patch = serde_json::from_str(r#"{"title":"  abc  ","count":3}"#).unwrap();
+        assert_eq!(p.title.as_deref(), Some("abc"));
+        assert_eq!(p.count, Some(3));
+    }
+
+    #[test]
+    fn validator_runs_on_the_inner_value_only_when_present() {
+        let ok: Patch = serde_json::from_str(r#"{"note":null}"#).unwrap();
+        assert!(ok.validate().is_ok());
+        let ok: Patch = serde_json::from_str("{}").unwrap();
+        assert!(ok.validate().is_ok());
+        let bad: Patch = serde_json::from_str(r#"{"note":"ab"}"#).unwrap();
+        assert!(bad.validate().is_err());
+        let bad: Patch = serde_json::from_str(r#"{"title":"ab"}"#).unwrap();
+        assert!(bad.validate().is_err());
     }
 
     #[test]

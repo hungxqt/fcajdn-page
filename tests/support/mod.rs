@@ -198,3 +198,24 @@ pub async fn make_speaker(ctx: &AppContext, user_id: i64) {
         .await
         .expect("make speaker");
 }
+
+/// A body that passes every rule of `POST /events`: an in-person draft a week from now, 2 hours
+/// long, capacity 50. Tests change the keys they care about.
+pub fn valid_event_body() -> serde_json::Value {
+    let starts = Utc::now() + chrono::Duration::days(7);
+    let ends = starts + chrono::Duration::hours(2);
+    let fmt = |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    serde_json::json!({
+        "title": "Rust in production",
+        "description": "Lessons from three years of running Rust services.",
+        "starts_at": fmt(starts),
+        "ends_at": fmt(ends),
+        "timezone": "Asia/Ho_Chi_Minh",
+        "location": {
+            "type": "in_person",
+            "venue_name": "Room 301",
+            "venue_address": "123 Main Street"
+        },
+        "capacity": 50
+    })
+}

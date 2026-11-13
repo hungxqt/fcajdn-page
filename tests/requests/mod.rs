@@ -2,6 +2,7 @@ mod admin_speaker_applications;
 mod admin_users;
 mod auth;
 mod errors;
+mod events_write;
 mod jwt;
 mod me;
 mod speaker_applications;

@@ -43,7 +43,7 @@ pub struct LinkParam {
     pub url: String,
 }
 
-fn https_required(url: &str) -> Result<(), ValidationError> {
+pub fn https_required(url: &str) -> Result<(), ValidationError> {
     if url
         .get(..8)
         .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
