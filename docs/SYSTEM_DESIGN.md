@@ -84,8 +84,29 @@ Workspace `web-source` đang trống, chưa có source code, `Cargo.toml` hay mi
 
 ### 0.3. Mâu thuẫn trong tài liệu chính thức
 
-- `docs/reference/cli.md` (mục `jobs retry`) vẫn ghi "There is no automatic retry or backoff in any queue driver". Điều này mâu thuẫn với CHANGELOG 1.3.0 và mã nguồn tag `v1.3.1` (`handle_failure` trong `src/bgworker/sql.rs`). Thiết kế tin theo **mã nguồn**. Hành vi đã được xác minh bằng đọc mã nguồn, **chưa** bằng integration test; test TC-AUTHMAIL-01 (mục 15.3) chạy ở `BackgroundQueue` để xác nhận. Từ v1.1 của tài liệu, chỉ `AuthEmailWorker` phụ thuộc vào cơ chế này.
-- `docs/reference/cli.md` ghi `loco new` sinh `version = "1.1"`. Thiết kế yêu cầu **`loco-rs >= 1.3.0, < 1.4`** vì cần retry (cho `AuthEmailWorker`), unique job và heartbeat/reaper như mô tả ở F3–F5. Sau khi `loco new`, phải kiểm tra và sửa `Cargo.toml`.
+- `docs/reference/cli.md` (mục `jobs retry`) vẫn ghi "There is no automatic retry or backoff in any queue driver". Điều này mâu thuẫn với CHANGELOG 1.3.0 và mã nguồn tag `v1.3.1` (`handle_failure` trong `src/bgworker/sql.rs`). Thiết kế tin theo **mã nguồn**. Hành vi đã được xác minh bằng đọc mã nguồn **và** (từ Phase 1, 2026-11-13) bằng integration test trên `BackgroundQueue` thật với PostgreSQL 17: `queue::retry::tc_queue_retry_01_*` và `tc_authmail_01_*` (V1, mục 0.4). Từ v1.1 của tài liệu, chỉ `AuthEmailWorker` phụ thuộc vào cơ chế này.
+- `docs/reference/cli.md` ghi `loco new` sinh `version = "1.1"`. Thiết kế yêu cầu **`loco-rs >= 1.3.0, < 1.4`** vì cần retry (cho `AuthEmailWorker`), unique job và heartbeat/reaper như mô tả ở F3–F5. Sau khi `loco new`, phải kiểm tra và sửa `Cargo.toml`. **Đã xác minh ở Phase 1 (V2):** `loco new` 1.3.1 sinh `loco-rs = { version = "1.3", ... }`; dự án ghim `=1.3.1` (mục 0.4).
+
+### 0.4. Kết quả xác minh Phase 1 (2026-11-13)
+
+Các mục dưới đây được xác minh bằng mã nguồn `loco-rs` 1.3.1 (tag `v1.3.1`), bằng test tích hợp chạy trên PostgreSQL 17 + Mailpit thật, hoặc bằng chạy server thật. Bằng chứng chi tiết: `.agents/tasks/phase1/verification-notes.md` và `.agents/tasks/phase1/REPORT.md`.
+
+| Mục | Kết quả | Sai khác so với thiết kế và cách xử lý |
+|---|---|---|
+| Toolchain | Rust 1.95.0, host `x86_64-pc-windows-msvc` build và test được với `loco-rs` 1.3.1 (MSRV 1.94). | `rust-toolchain.toml` chỉ ghi `channel = "1.95.0"`; host triple ghi trong comment để CI Linux dùng được. |
+| V2 | `loco new --db postgres --bg queue-postgres --assets none` bỏ qua wizard hoàn toàn: `wizard::start` trả về `Selections` ngay khi đủ 3 cờ, trước câu hỏi template. 3 lựa chọn này chính là template "Rest API (with DB and user auth)". | Wizard **không** hỏi template khi đủ cờ (thiết kế 16 giả định có thể hỏi). `Cargo.toml` sinh ra có `loco-rs` `"1.3"`, không phải `"1.3.1"`; đã sửa thành `=1.3.1`. Generator chỉ ghi vào `<path>/<name>` mới nên kết quả được copy vào repo. |
+| V1 | Retry đúng như F3: 4 lần chạy (`max_retries 3`), độ trễ `backoff · 2^(n−1)`, `attempts` đếm lần lỗi, trạng thái cuối `failed`. Đo với backoff 1 s: `run_at` còn 0,99 s / 1,90 s / 3,88 s (kỳ vọng 1 / 2 / 4 s ±0,5 s). | Dòng `failed` còn có khóa `error` trong `task_data` (do Loco gộp vào); chỉ đường thành công có đúng 3 khóa `user_id`, `kind`, `generation`. Giá trị `error` của app là mã cố định (`auth_email_retry:smtp_transient`), không chứa địa chỉ hay token. |
+| V3 | Loco và SeaORM **không** tự cập nhật `updated_at`: `timestamps_tz` chỉ đặt `DEFAULT CURRENT_TIMESTAMP`, không có trigger. | App đặt `updated_at` trong `ActiveModelBehavior::before_save` (chỉ khi update) và trong mọi câu SQL thô trên `users`. `update_many` và SQL thô phải tự đặt `updated_at`. |
+| V12 | Mọi lỗi JSON, query và validation đi qua `ValidJson`/`ValidQuery` đều trả shape `ErrorDetail` (`invalid_request` 400, `validation_failed` 400, quá cỡ body 413). | Các đường vẫn **không** ở shape `ErrorDetail`: route không tồn tại (404, trang HTML của middleware `fallback`), sai method (405, body rỗng), `timeout_request` (408, body rỗng), JWT hỏng/hết hạn (401, body của Loco `{"error":"unauthorized","description":"You do not have permission to access this resource"}`, vẫn đúng shape `error` + `description`). Axum `Json` mặc định trả 422/415; `ValidJson` gộp về 400 `invalid_request`. Client phân nhánh theo status với 404/405/408. |
+| V13 | `Queue::enqueue_unique` gọi qua `ctx.queue_provider` với `AuthEmailWorker::class_name()` được worker đã đăng ký nhận; dòng queue có `name = AuthEmailWorker`, `priority = 100`, `unique_key = auth:<kind>:<user_id>:<generation>`. | `BackgroundWorker::perform_later_unique` truyền priority `None` (lưu `0`), nên `enqueue_auth_email` gọi `Queue::enqueue_unique` trực tiếp (đúng F4). |
+| V16 | Retry và reaper dùng `requeue_unless_twin`: chỉ huỷ job khi có job `queued` cùng `name` và cùng `unique_key`. Job của hai thế hệ khác nhau không huỷ lẫn nhau. Requeue của reaper không tăng `attempts`. | Không có sai khác. |
+| V5 | `Tera::default()` chỉ autoescape tên file `.html/.htm/.xml`; `html.t` **không** được autoescape. | Mọi giá trị do người dùng nhập trong `html.t` phải dùng `\| escape_html` tường minh (đã làm và có unit test). |
+| V6 | `lettre` 0.11.23 có `is_transient`, `is_permanent`, `is_timeout`, `is_tls`; Loco gói lỗi SMTP thành `Error::Smtp`. `Mailer::deliver_now` tự log mọi lỗi gửi ở mức `error` kèm nội dung lỗi (dòng trả lời của server SMTP). | Ứng dụng không chặn được dòng log này; log của chính `AuthEmailWorker` không chứa địa chỉ, link hay token. Server SMTP thật có thể lặp lại địa chỉ người nhận trong dòng trả lời. |
+| V8 | `get_env` trong phần tử list YAML hoạt động (CORS `allow_origins` trong `production.yaml`); thiếu biến bắt buộc dừng khởi động và nêu tên biến. Cú pháp scheduler `run every 1 minute` chưa kiểm tra (Phase 5). | — |
+| V9 | `secure_headers` (preset `github`) và CORS cùng hoạt động, kể cả preflight `OPTIONS /api/v1/auth/login`. | Ở development, route không tồn tại trả HTML 404 không có header CORS. |
+| V10 | `AppContext::into_builder().mailer(EmailSender::smtp(..))` thay mailer cho test được. | `AppContext` là `#[non_exhaustive]`, không dùng được struct-update syntax. |
+| `mailer::template` | `loco_rs::mailer::template` là `pub(crate)`; `Template::new_with_shared` (5.8, 10.6) không gọi được từ ứng dụng. | `src/mailers/auth.rs` tự render `subject.t`/`text.t`/`html.t` bằng `tera` 2.x (cùng major với `loco-rs`) và gửi bằng `deliver_now`. Không có lời gọi `Mailer::mail*` nào trong `src/`. |
+| Khác | `loco-rs` 1.3.1 tự cài JWT (HMAC trên `hmac` + `sha2`, không có `jsonwebtoken`); claim `tv` nằm trong `claims.claims`. Giới hạn độ dài mật khẩu (12–128) và tên (2–100) là hằng số trong `src/models/users.rs`, không phải `settings` (khác 13.4). `subscribe_event_announcements` được nhận và kiểm tra nhưng chưa lưu (bảng `notification_preferences` thuộc Phase 5). `register` băm mật khẩu trước khi tra email nên email mới và email đã tồn tại tốn thời gian như nhau. | — |
 
 ---
 
@@ -741,6 +762,7 @@ Validation errors ─────┘                                (controllers
   - `55P03` lock not available, `40001` serialization failure, `40P01` deadlock → `service_unavailable` (`503`, có `Retry-After`).
   - Còn lại → `internal_server_error` (`500`), log đầy đủ ở mức `error`, body không chứa chi tiết.
 - Worker có bảng trạng thái (`OutboxDispatchWorker`, `SendEmailNotificationWorker`) ghi kết quả và lịch retry vào DB rồi trả `Ok(())`; chỉ trả `Err` khi không ghi được trạng thái vào DB (10.4). `AuthEmailWorker` trả `Err` cho lỗi tạm thời để retry của Loco xử lý (10.4.6).
+- Đã hiện thực ở Phase 1 (`src/errors.rs`): `From<DbErr>` ánh xạ SQLSTATE `55P03`, `40001`, `40P01` và lỗi kết nối sang `503 service_unavailable` (kèm `Retry-After: 1` qua `map_response` trong `after_routes`); giải `DbErr::Custom(<json>)` do hook `before_save` ghi thành `validation_failed`; với lỗi do database báo chỉ giữ SQLSTATE và tên constraint trong log vì nội dung lỗi của driver chứa giá trị dòng (ví dụ email).
 
 ### 5.8. Dùng thành phần Loco mà không phá convention
 
@@ -752,7 +774,7 @@ Validation errors ─────┘                                (controllers
 | Phân trang | Dùng `query::PaginationQuery`, `query::fetch_page`, `PagerMeta`; app tự kẹp `page_size` ≤ 100. |
 | Job | `BackgroundWorker` đăng ký trong `Hooks::connect_workers`. `queue.register(...)` (không retry) cho `OutboxDispatchWorker`, `SendEmailNotificationWorker`; `queue.register_with_retry_policy(...)` cho `AuthEmailWorker`. |
 | Task | `Task` trait, đăng ký trong `Hooks::register_tasks`, chạy bởi scheduler hoặc `cargo loco task <name>`. |
-| Email | `Mailer` trait, template trong `src/mailers/<mailer>/<email>/`. App chỉ gửi bằng `deliver_now` bên trong worker; không dùng `Mailer::mail*` (F6). |
+| Email | `Mailer` trait, template trong `src/mailers/<mailer>/<email>/`. App chỉ gửi bằng `deliver_now` bên trong worker; không dùng `Mailer::mail*` (F6). Vì `loco_rs::mailer::template` là `pub(crate)` (0.4), app tự render `subject.t`/`text.t`/`html.t` bằng `tera` 2.x rồi dựng `Email` và gọi `deliver_now`. |
 | Config ứng dụng | Khối `settings:` trong YAML, deserialize vào `AppSettings` một lần (ví dụ trong `after_context` lưu vào `shared_store`). |
 | Health check | Dùng `/_ping`, `/_readiness` có sẵn. |
 | Sinh code | `cargo loco generate` với `model`, `migration`, `controller`, `worker`, `mailer`, `task` để có khung, sau đó chỉnh. Không dùng `scaffold` vì handler sinh ra không có phân quyền theo tài nguyên. |
@@ -768,7 +790,7 @@ Validation errors ─────┘                                (controllers
 |---|---|
 | Khóa chính | `id BIGINT` auto-increment (`ColType::PkAuto`), chỉ dùng nội bộ và cho FK. |
 | ID công khai | `pid UUID` unique, sinh trong `before_save` (giống starter `users`). API chỉ lộ `pid`, dưới tên trường `id`. |
-| Timestamp | `timestamptz`, ghi UTC. `created_at`, `updated_at` do `create_table` tạo [Loco]; `updated_at` được app cập nhật trong `before_save` khi update. **[Verify]** Loco/SeaORM 1.3 có tự cập nhật `updated_at` hay không. |
+| Timestamp | `timestamptz`, ghi UTC. `created_at`, `updated_at` do `create_table` tạo [Loco]; `updated_at` được app cập nhật trong `before_save` khi update. **Đã xác minh (V3, Phase 1):** Loco và SeaORM không tự cập nhật `updated_at` và không có trigger; `update_many` và SQL thô phải tự đặt `updated_at = now()`. |
 | Enum | `VARCHAR(n)` + `CHECK (col IN (...))` thay vì Postgres native enum. Lý do: thêm giá trị chỉ cần sửa CHECK trong migration, không vướng giới hạn `ALTER TYPE`. Phía Rust dùng enum `DeriveActiveEnum` dạng string. |
 | Tên constraint | `uq_<table>_<cols>`, `ck_<table>_<rule>`, `fk_<table>_<col>`, `ix_<table>_<cols>`. Tên ổn định vì `AppError` ánh xạ theo tên constraint. |
 | FK | Mặc định `ON DELETE RESTRICT`. Ngoại lệ ghi rõ ở từng bảng. |
@@ -1454,6 +1476,7 @@ Toàn bộ route dưới đây là **thiết kế đề xuất** của ứng d�
 | Request id | Response luôn có header `x-request-id` [Loco]. Client nên gửi kèm khi báo lỗi. |
 | Body tối đa | 1 MB (`limit_payload`) |
 | Timeout | 10 giây (`timeout_request`), quá hạn trả `408` [Loco] |
+| Lỗi ngoài `ErrorDetail` | Đã xác minh ở Phase 1 (V12): JSON, query và validation luôn trả `ErrorDetail` qua `ValidJson`/`ValidQuery`. Ba đường không qua ứng dụng nên không có shape này: route không tồn tại (`404`, trang HTML của middleware `fallback`), sai method (`405`, body rỗng), `408` (body rỗng). Client phân nhánh theo status. |
 | Null | Trường không có giá trị trả `null`, không bỏ trường. |
 
 #### Pagination
@@ -3016,10 +3039,10 @@ Không có checkpoint, chạy lại từ `cursor = 0` vẫn **đúng** (nhờ `d
 
 ### 10.6. Email templating
 
-- Thư mục `src/mailers/event_notifications/event_published/` gồm `subject.t`, `html.t`, `text.t` [Loco: bắt buộc đủ 3 file]. Layout chung trong `src/mailers/shared/`, dùng `Template::new_with_shared` [Loco].
+- Thư mục `src/mailers/event_notifications/event_published/` gồm `subject.t`, `html.t`, `text.t` [Loco: bắt buộc đủ 3 file]. Layout chung trong `src/mailers/shared/`. `Template::new_with_shared` không gọi được từ ứng dụng (`pub(crate)` trong `loco-rs` 1.3.1, mục 0.4), nên app tự render bằng `tera` 2.x (đã làm cho `AuthEmailWorker` trong `src/mailers/auth.rs`).
 - Locals: `recipient_name`, `event.title`, `event.starts_at_local` (định dạng sẵn theo `event.timezone` trong Rust), `event.location_type`, `event.venue_name`, `speaker.name`, `event_url = ${FRONTEND_URL}/events/<pid>`, `preferences_url`, `unsubscribe_url = ${FRONTEND_URL}/unsubscribe?token=<token>`.
 - **Không** đưa `online_url` vào email thông báo (chỉ người đã đăng ký mới được thấy).
-- Escaping: Loco dựng Tera bằng `Tera::default()`, và tên file mẫu là `html.t`. Autoescape của Tera dựa trên phần mở rộng tên file, nên **có thể không áp dụng**. **[Verify]** bằng test render với `title = "<script>"`. Cho đến khi xác minh, mọi giá trị do người dùng nhập trong `html.t` dùng filter `| escape` tường minh.
+- Escaping: Loco dựng Tera bằng `Tera::default()`, và tên file mẫu là `html.t`. Autoescape của Tera dựa trên phần mở rộng tên file, nên **không áp dụng** cho `html.t`. **Đã xác minh (V5, Phase 1):** test `mailers::auth::tests::user_supplied_name_is_escaped_in_html_only` render tên `<script>`. Mọi giá trị do người dùng nhập trong `html.t` phải dùng filter `| escape_html` tường minh (filter của Tera 2.x).
 - Unsubscribe token: `base64url(user_pid ":" notification_type) "." base64url(HMAC-SHA256(UNSUBSCRIBE_TOKEN_SECRET, payload))`. Không hết hạn (link hủy nhận phải dùng được lâu dài); vô hiệu hóa hàng loạt bằng cách xoay secret.
 - `Message-ID: <en-<email_notification_pid>@<MAIL_DOMAIN>>` qua `EmailHeaders.message_id` [Loco], giữ nguyên qua mọi lần thử.
 - Header `List-Unsubscribe` không đặt được qua `EmailHeaders` của Loco (F8). Nếu cần cho yêu cầu bulk sender của nhà cung cấp hộp thư, phải gửi qua `lettre` trực tiếp (Q15).
@@ -3913,10 +3936,11 @@ Mục tiêu coverage không đặt bằng con số; tiêu chí là mọi mục t
 | Mục | Nội dung |
 |---|---|
 | Mục tiêu | Dự án Loco chạy được với PostgreSQL, auth hoàn chỉnh theo mục 7, khung lỗi và config |
-| Công việc | `cargo install loco`; `loco new` chọn "Rest API (with DB and user auth)", `--db postgres --bg queue-postgres --assets none` (**[Verify]** wizard vẫn hỏi template khi đã truyền đủ 3 cờ; chọn "Rest API"). Kiểm tra `loco-rs >= 1.3` trong `Cargo.toml`. Docker Compose (Postgres, Mailpit). Migration `extend_users`. Sửa auth controller: prefix `/api/v1/auth`, `POST verify-email`, hash token, hạn token, chặn login khi chưa xác minh, khóa tạm, `token_version`, gỡ magic link. `AuthEmailWorker` + helper `enqueue_auth_email` (request generation, phát hành token khi gửi, retry của Loco qua `register_with_retry_policy`); 4 cột thế hệ/thời điểm yêu cầu trong migration `extend_users`; config `test_queue` chạy `BackgroundQueue` cho TC-AUTHMAIL-01. `CurrentUser`, `RequireAdmin`, `ValidJson`. `AppError` + mã lỗi. `AppSettings`. Middleware (CORS, payload, timeout, secure headers). Task `create_admin`. `GET/PATCH /me`, đổi mật khẩu, logout-all. CI. |
+| Công việc | `cargo install loco`; `loco new` chọn "Rest API (with DB and user auth)", `--db postgres --bg queue-postgres --assets none` (**Đã xác minh, V2:** với đủ 3 cờ wizard không hỏi gì và không có bước chọn template; 3 lựa chọn chính là "Rest API (with DB and user auth)". Chi tiết ở 0.4). Đặt `loco-rs = "=1.3.1"` trong `Cargo.toml` (`loco new` sinh `"1.3"`). Docker Compose (Postgres, Mailpit). Migration `extend_users`. Sửa auth controller: prefix `/api/v1/auth`, `POST verify-email`, hash token, hạn token, chặn login khi chưa xác minh, khóa tạm, `token_version`, gỡ magic link. `AuthEmailWorker` + helper `enqueue_auth_email` (request generation, phát hành token khi gửi, retry của Loco qua `register_with_retry_policy`); 4 cột thế hệ/thời điểm yêu cầu trong migration `extend_users`; config `test_queue` chạy `BackgroundQueue` cho TC-AUTHMAIL-01. `CurrentUser`, `RequireAdmin`, `ValidJson`. `AppError` + mã lỗi. `AppSettings`. Middleware (CORS, payload, timeout, secure headers). Task `create_admin`. `GET/PATCH /me`, đổi mật khẩu, logout-all. CI. |
 | Dependencies | Không |
 | Deliverables | Repo backend, config 3 môi trường, migration users, API auth + me, CI xanh |
 | Acceptance criteria | TC-AUTH-01..05, TC-AUTHMAIL-01..02, TC-AUTH-STALE-01..05, TC-QUEUE-RETRY-01 pass; `pg_loco_queue.task_data` của job email xác thực không chứa token; `cargo loco doctor` sạch ở dev; `401`/`403` theo đúng shape `ErrorDetail`; secret không có trong repo |
+| Trạng thái (2026-11-13) | **Hoàn thành, đã kiểm chứng cục bộ.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` sạch; `cargo test --workspace` với PostgreSQL 17 và Mailpit thật: 30 unit + 99 integration pass, 0 fail. `cargo loco doctor` sạch ở dev. Bằng chứng theo từng tiêu chí: `.agents/tasks/phase1/REPORT.md`. Chưa chạy được workflow CI trên GitHub (chỉ có file `.github/workflows/ci.yaml`). Kết quả [Verify] ở 0.4 và 18.3. |
 
 ### Phase 2: Speaker Management
 
@@ -4205,25 +4229,25 @@ Các giả định dưới đây là phương án mặc định để thiết k�
 
 ### 18.3. Điểm cần xác minh kỹ thuật ([Verify])
 
-| ID | Nội dung | Mục | Thời điểm |
-|---|---|---|---|
-| V1 | Retry tự động của Postgres queue chạy đúng như mã nguồn `v1.3.1` (đã đọc `handle_failure`, `retry_job`; tài liệu CLI mâu thuẫn). Chỉ `AuthEmailWorker` phụ thuộc | 0.3, 10.4.6 | Phase 1, TC-QUEUE-RETRY-01 |
-| V2 | Wizard `loco new` với đủ cờ vẫn cho chọn template "Rest API"; `Cargo.toml` dùng `loco-rs` 1.3 | 16 Phase 1 | Phase 1 |
-| V3 | `updated_at` có được Loco/SeaORM tự cập nhật | 6.1 | Phase 1 |
-| V4 | `OnConflict` của SeaORM 2.0 biểu diễn được `DO UPDATE ... WHERE` | 6.11 | Phase 4 |
-| V5 | Autoescape Tera với file `html.t` trong mailer | 10.6 | Phase 5 |
-| V6 | Phân loại lỗi `lettre` 0.11 (`is_transient`, `is_permanent`) và variant lỗi Loco tương ứng | 10.8 | Phase 5 |
-| V7 | Quyền DB tối thiểu cho role kết nối queue | 11.15 | Phase 6 |
-| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 |
-| V9 | Preset `secure_headers` không cản CORS | 11.7 | Phase 1 |
-| V10 | Thay `mailer` trong `AppContext` cho test fake SMTP | 15.4 | Phase 5 |
-| V11 | Tham số Argon2 mặc định và thời gian băm trên phần cứng production | 7.6 | Phase 6 |
-| V12 | Các đường rejection JSON của Loco còn lọt khỏi `ValidJson` | 8.1 | Phase 1 |
-| V13 | `Queue::enqueue_unique` gọi qua `ctx.queue_provider` với `AuthEmailWorker::class_name()` được worker đã đăng ký nhận (tên class khớp), và `perform_later_unique` dùng priority 0 như mã nguồn | 10.1 | Phase 1 |
-| V14 | `make_interval(secs => ...)` với tham số `double precision`, `power()` và `ANY($ids)` bind đúng kiểu qua `Statement::from_sql_and_values` của SeaORM | 10.4.4, 10.5.2 | Phase 5 |
-| V15 | Data-modifying CTE (`WITH batch AS (...), ins AS (INSERT ...) SELECT ...`) chạy được qua SeaORM `query_one` và trả đúng `array_agg` | 10.5.2 | Phase 5 |
-| V16 | Retry/reaper của Loco đưa job về `queued` qua `requeue_unless_twin`, chỉ huỷ job khi có job `queued` cùng `unique_key` (đã đọc `pg.rs`); với key chứa thế hệ, job của hai thế hệ không gộp và không huỷ lẫn nhau | 10.4.6 | Phase 1, TC-AUTH-STALE-02 (b), TC-AUTH-STALE-04 |
-| V17 | Bộ giới hạn hạn mức trong process có `acquire_within(timeout)` (tự viết trên `tokio::time` hoặc crate nhỏ); chọn implementation và đo độ chính xác | 10.4.5, 10.11 | Phase 5, TC-EMAIL-LEASE-01 |
+| ID | Nội dung | Mục | Thời điểm | Trạng thái |
+|---|---|---|---|---|
+| V1 | Retry tự động của Postgres queue chạy đúng như mã nguồn `v1.3.1` (đã đọc `handle_failure`, `retry_job`; tài liệu CLI mâu thuẫn). Chỉ `AuthEmailWorker` phụ thuộc | 0.3, 10.4.6 | Phase 1, TC-QUEUE-RETRY-01 | **Đã xác minh (Phase 1)**: 4 lần chạy, backoff 1/2/4 s đo được; 0.4 |
+| V2 | Wizard `loco new` với đủ cờ vẫn cho chọn template "Rest API"; `Cargo.toml` dùng `loco-rs` 1.3 | 16 Phase 1 | Phase 1 | **Đã xác minh (Phase 1)**: đủ 3 cờ bỏ qua wizard; Cargo `"1.3"` → ghim `=1.3.1`; 0.4 |
+| V3 | `updated_at` có được Loco/SeaORM tự cập nhật | 6.1 | Phase 1 | **Đã xác minh (Phase 1)**: không tự cập nhật, app đặt trong `before_save`; 6.1, 0.4 |
+| V4 | `OnConflict` của SeaORM 2.0 biểu diễn được `DO UPDATE ... WHERE` | 6.11 | Phase 4 | Chưa (Phase 4) |
+| V5 | Autoescape Tera với file `html.t` trong mailer | 10.6 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `html.t` không autoescape, dùng `escape_html`; 10.6, 0.4 |
+| V6 | Phân loại lỗi `lettre` 0.11 (`is_transient`, `is_permanent`) và variant lỗi Loco tương ứng | 10.8 | Phase 5 | **Đã xác minh sớm (Phase 1)**: predicates có sẵn; Loco tự log lỗi gửi; 0.4 |
+| V7 | Quyền DB tối thiểu cho role kết nối queue | 11.15 | Phase 6 | Chưa (Phase 6) |
+| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 | **Một phần (Phase 1)**: `get_env` trong list YAML đã xác minh; cú pháp scheduler chưa (Phase 5); 0.4 |
+| V9 | Preset `secure_headers` không cản CORS | 11.7 | Phase 1 | **Đã xác minh (Phase 1)**: CORS + secure headers cùng hoạt động; 0.4 |
+| V10 | Thay `mailer` trong `AppContext` cho test fake SMTP | 15.4 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `into_builder().mailer(..)`; 0.4 |
+| V11 | Tham số Argon2 mặc định và thời gian băm trên phần cứng production | 7.6 | Phase 6 | Chưa (Phase 6) |
+| V12 | Các đường rejection JSON của Loco còn lọt khỏi `ValidJson` | 8.1 | Phase 1 | **Đã xác minh (Phase 1), có sai khác**: 404/405/408 ngoài `ErrorDetail`; 8.1, 0.4 |
+| V13 | `Queue::enqueue_unique` gọi qua `ctx.queue_provider` với `AuthEmailWorker::class_name()` được worker đã đăng ký nhận (tên class khớp), và `perform_later_unique` dùng priority 0 như mã nguồn | 10.1 | Phase 1 | **Đã xác minh (Phase 1)**: priority 100 chỉ qua `Queue::enqueue_unique`; 0.4 |
+| V14 | `make_interval(secs => ...)` với tham số `double precision`, `power()` và `ANY($ids)` bind đúng kiểu qua `Statement::from_sql_and_values` của SeaORM | 10.4.4, 10.5.2 | Phase 5 | Chưa (Phase 5) |
+| V15 | Data-modifying CTE (`WITH batch AS (...), ins AS (INSERT ...) SELECT ...`) chạy được qua SeaORM `query_one` và trả đúng `array_agg` | 10.5.2 | Phase 5 | Chưa (Phase 5) |
+| V16 | Retry/reaper của Loco đưa job về `queued` qua `requeue_unless_twin`, chỉ huỷ job khi có job `queued` cùng `unique_key` (đã đọc `pg.rs`); với key chứa thế hệ, job của hai thế hệ không gộp và không huỷ lẫn nhau | 10.4.6 | Phase 1, TC-AUTH-STALE-02 (b), TC-AUTH-STALE-04 | **Đã xác minh (Phase 1)**: chỉ huỷ khi trùng `unique_key`; 0.4 |
+| V17 | Bộ giới hạn hạn mức trong process có `acquire_within(timeout)` (tự viết trên `tokio::time` hoặc crate nhỏ); chọn implementation và đo độ chính xác | 10.4.5, 10.11 | Phase 5, TC-EMAIL-LEASE-01 | Chưa (Phase 5) |
 
 
 ---
