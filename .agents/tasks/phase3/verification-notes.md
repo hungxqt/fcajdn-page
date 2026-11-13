@@ -109,3 +109,38 @@ Response to `review-b.md` (CHANGES_REQUESTED on `42a3a8e`).
 - Not done: the nit about skipping the UPDATE on an empty PATCH.
 
 Gate (real results): `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace`: unit 58 passed, integration 218 passed (212 + 6 new), 0 failed.
+
+## ws-C
+
+Event read API (#24, #25, #17, #42), E12 and E13. No write-side behaviour changed.
+
+### Built
+- `src/services/events.rs` (read side appended): `EventFilter::parse(ListScope, RawEventFilter)` (E11 rules; `ListScope::Public` rejects `status=draft`, defaults status to published and `from` to now only for published; `Own` has no defaults), `EventSort`, `list_public`, `list_mine` (role != speaker gives 403), `list_admin`, `get_for_viewer(ctx, Option<&Actor>, pid) -> EventWithContext { event, speaker, viewer_can_manage: Option<bool> }`. No locks. Lists use `fetch_page`, constant-SQL ILIKE on `title`, `speaker_id` as an `IN (SELECT id FROM users WHERE pid = $)` subquery (unknown pid gives an empty list, one query), `id` tiebreak in the sort direction. Speakers and profiles of a page load in two queries (users, profiles), no N+1.
+- `src/views/events.rs`: `EventSummaryView` (no `description`, no `viewer`, `online_url` always null).
+- Controllers: `#24`/`#25` added to `controllers::events::routes()`; shared `EventListQuery` (`#[validate(nested)]` page, q 2-100) and `summary_list`; `src/controllers/me_events.rs` (#17, `CurrentUser`) and `src/controllers/admin_events.rs` (#42, `RequireAdmin`), generated with `cargo loco generate controller ... --auth`, stubs and generated test files removed.
+- E12: `speakers::public_profile` now 200 when profile exists and (role speaker or speaker of a non-draft event). E13: `admin_users::get_detail` + `AdminUserDetailView { #[serde(flatten)] base, managed_event_count }`, used by `GET /admin/users/{id}` only.
+- Tests: `tests/requests/events_read.rs` (23 tests), one new test each in `speakers.rs` (E12) and `admin_users.rs` (E13). `insert_event` and `row` moved from `events_write.rs` to `tests/support/mod.rs` (signatures unchanged; `events_write.rs` imports them).
+
+### `cargo loco routes`
+```
+/api/v1/admin/events GET        /api/v1/events GET, POST
+/api/v1/events/{event_id} GET, PATCH, DELETE   (+ /cancel POST, /publish POST)
+/api/v1/me/events GET           /api/v1/speakers/{user_id} GET
+```
+
+### Gate (real results)
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: unit 58 passed, integration 242 passed (218 + 24 new), 0 failed. The first run caught a real bug (a speaker with several events in one page lost the card after the first, because the batch map used `remove`); fixed with `get().cloned()` and covered by `public_list_loads_speaker_cards_for_the_whole_page`.
+
+### Decisions and deviations
+- GET of an ex-speaker's own draft is 404 (E2); published events show `can_manage: false` for them. Tested.
+- `/me/events` is 403 for admins too (role must be speaker). A role changed by SQL without a token bump gives 403, not an empty list.
+- Invalid list values are `validation_failed` with codes `invalid_status`, `invalid_datetime` (from/to, RFC 3339 required, `+` offsets must be percent-encoded), `invalid_location_type`, `invalid_speaker_id`, `invalid_sort`, `length` (q), `range` (paging). `q` is trimmed, so a single character plus spaces is a 400.
+- `get_for_viewer` returns `viewer_can_manage: Option<bool>` instead of `bool` (None = guest). PLAN 1.5 text said "can_manage"; no other signature change, PLAN.md not edited.
+- N+1 is guaranteed by construction (two batch queries), not asserted by a query-count test.
+
+### Notes for WS-D
+- Test helpers now in `tests/support`: `insert_event(ctx, created_by, speaker_id, status, extra)`, `row(ctx, pid)`.
+- Read paths take no locks, so concurrency tests there are about consistency only. A bad `Authorization` header on #25 is 401 (OptionalUser), covered.
+- Security checks already in events_read: draft 404 body identical to unknown id; no `speaker_id`/`created_by`/email in views; `online_url` null in every list for owner and admin.

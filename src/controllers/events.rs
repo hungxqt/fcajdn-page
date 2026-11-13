@@ -1,5 +1,5 @@
-//! Event write endpoints #26 to #30 (design 8.6.3 to 8.6.7). The read endpoints (#24, #25) are
-//! added next to these.
+//! Event endpoints #24 to #30 (design 8.6.1 to 8.6.7). The owner and admin lists (#17, #42) live
+//! in `me_events` and `admin_events` and share [`EventListQuery`] and [`summary_list`].
 //!
 //! No `loco_rs::prelude::*` here: the DTOs use `#[validate(nested)]`, which makes `.validate()`
 //! ambiguous with the prelude.
@@ -10,7 +10,8 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::prelude::{
-    debug_handler, delete, format, patch, post, AppContext, Path, Response, Result, Routes, State,
+    debug_handler, delete, format, get, patch, post, AppContext, Path, Response, Result, Routes,
+    State,
 };
 use serde::Deserialize;
 use validator::{Validate, ValidationError};
@@ -19,16 +20,23 @@ use crate::{
     controllers::speaker_applications::https_required,
     errors::AppError,
     extractors::{
-        current_user::CurrentUser,
+        current_user::{CurrentUser, OptionalUser},
+        listing::PageParams,
         valid_json::{
             double_option, present, trimmed, trimmed_double_option, trimmed_nonempty_opt,
-            trimmed_present, ValidJson,
+            trimmed_opt, trimmed_present, ValidJson, ValidQuery,
         },
     },
     models::_entities::events as event_entity,
     models::events::LocationType,
-    services::events::{self, EventPatch, LocationInput, NewEvent},
-    views::events::{EventView, SpeakerBrief},
+    services::events::{
+        self, EventFilter, EventPatch, EventSummaryRow, ListScope, LocationInput, NewEvent,
+        RawEventFilter,
+    },
+    views::{
+        common::ListResponse,
+        events::{EventSummaryView, EventView, SpeakerBrief},
+    },
 };
 
 pub const TITLE_MIN: u64 = 3;
@@ -195,6 +203,94 @@ fn capacity_i32(value: i64) -> Result<i32> {
     i32::try_from(value).map_err(|_| loco_rs::Error::BadRequest("capacity out of range".into()))
 }
 
+/// Query of the three event lists (#24, #17, #42). Values stay strings here and are parsed by
+/// [`EventFilter::parse`], so every bad value is a `validation_failed` on its own field.
+#[derive(Debug, Deserialize, Validate)]
+pub struct EventListQuery {
+    pub status: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub location_type: Option<String>,
+    pub speaker_id: Option<String>,
+    #[serde(default, deserialize_with = "trimmed_opt")]
+    #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
+    pub q: Option<String>,
+    pub sort: Option<String>,
+    #[serde(flatten)]
+    #[validate(nested)]
+    pub page: PageParams,
+}
+
+impl EventListQuery {
+    /// Split into the parsed filter and the page parameters.
+    ///
+    /// # Errors
+    /// `validation_failed` for a bad filter value.
+    pub fn into_filter(
+        self,
+        scope: ListScope,
+    ) -> std::result::Result<(EventFilter, PageParams), AppError> {
+        let filter = EventFilter::parse(
+            scope,
+            RawEventFilter {
+                status: self.status,
+                from: self.from,
+                to: self.to,
+                location_type: self.location_type,
+                speaker_id: self.speaker_id,
+                q: self.q,
+                sort: self.sort,
+            },
+        )?;
+        Ok((filter, self.page))
+    }
+}
+
+/// A page of rows as `{data: [EventSummaryView], meta}`.
+#[must_use]
+pub fn summary_list(
+    page: loco_rs::model::query::PageResponse<EventSummaryRow>,
+) -> ListResponse<EventSummaryView> {
+    ListResponse::from_page(page, |row| {
+        let speaker = row
+            .speaker
+            .as_ref()
+            .map(|(user, profile)| SpeakerBrief::new(user, profile.as_ref()));
+        EventSummaryView::new(&row.event, speaker)
+    })
+}
+
+/// `GET /api/v1/events` (#24), public.
+#[debug_handler]
+async fn index(
+    State(ctx): State<AppContext>,
+    ValidQuery(query): ValidQuery<EventListQuery>,
+) -> Result<Response> {
+    let (filter, page) = query.into_filter(ListScope::Public)?;
+    let rows = events::list_public(&ctx, filter, &page).await?;
+    format::json(summary_list(rows))
+}
+
+/// `GET /api/v1/events/{event_id}` (#25). Guests and signed-in users alike; a draft is only
+/// visible to whoever manages it.
+#[debug_handler]
+async fn show(
+    State(ctx): State<AppContext>,
+    OptionalUser(viewer): OptionalUser,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let found = events::get_for_viewer(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
+    let speaker = found
+        .speaker
+        .as_ref()
+        .map(|(user, profile)| SpeakerBrief::new(user, profile.as_ref()));
+    format::json(EventView::new(
+        &found.event,
+        speaker,
+        found.viewer_can_manage,
+    ))
+}
+
 /// The write response: the event as its manager sees it (`viewer.can_manage = true`, the online
 /// URL included). The write succeeded, so the actor is a manager.
 async fn manager_view(ctx: &AppContext, event: &event_entity::Model) -> Result<EventView> {
@@ -299,7 +395,9 @@ async fn cancel(
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/events")
+        .add("", get(index))
         .add("", post(create))
+        .add("/{event_id}", get(show))
         .add("/{event_id}", patch(update))
         .add("/{event_id}", delete(remove))
         .add("/{event_id}/publish", post(publish))

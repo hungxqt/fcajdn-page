@@ -7,11 +7,16 @@
 //! Phase 5: publish gets an outbox row in the same transaction; until then `after_publish_commit`
 //! is a no-op.
 
+use std::{collections::HashMap, str::FromStr};
+
 use chrono::{DateTime, Utc};
-use loco_rs::app::AppContext;
+use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
-    EntityTrait, IntoActiveModel, QueryFilter,
+    sea_query::{Expr, Query},
+    ActiveModelTrait,
+    ActiveValue::Set,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
+    QueryOrder,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -19,11 +24,12 @@ use uuid::Uuid;
 use crate::{
     authz::{policies, Actor, Role},
     errors::AppError,
+    extractors::listing::{ilike_pattern, invalid_sort, PageParams},
     models::{
         _entities::{speaker_profiles, users},
-        events::{ActiveModel, Entity, EventStatus, LocationType, Model},
+        events::{ActiveModel, Column as EventColumn, Entity, EventStatus, LocationType, Model},
     },
-    services::begin_locking_tx,
+    services::{begin_locking_tx, fetch_page},
 };
 
 /// `location` of a request after validation. Fields that do not apply to `kind` are dropped by
@@ -637,4 +643,342 @@ pub async fn cancel(
     tx.commit().await?;
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event cancelled");
     Ok(event)
+}
+
+// ---------------------------------------------------------------------------------------------
+// read side (design 8.6.1, 8.6.2): no locks, no writes
+// ---------------------------------------------------------------------------------------------
+
+/// An event with what `EventView` needs besides the row.
+#[derive(Debug)]
+pub struct EventWithContext {
+    pub event: Model,
+    pub speaker: Option<(users::Model, Option<speaker_profiles::Model>)>,
+    /// `None` for a guest (`viewer: null`); otherwise whether the viewer manages this event.
+    pub viewer_can_manage: Option<bool>,
+}
+
+/// A list row: the event and its speaker card.
+#[derive(Debug)]
+pub struct EventSummaryRow {
+    pub event: Model,
+    pub speaker: Option<(users::Model, Option<speaker_profiles::Model>)>,
+}
+
+/// Which list a filter is for (E11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListScope {
+    /// `GET /events`: no drafts, defaults to upcoming published events.
+    Public,
+    /// `GET /me/events` and `GET /admin/events`: every status, no defaults.
+    Own,
+}
+
+/// `sort` of the event lists. `id` is always the tiebreak, in the same direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EventSort {
+    #[default]
+    StartsAtAsc,
+    StartsAtDesc,
+    PublishedAtAsc,
+    PublishedAtDesc,
+}
+
+impl EventSort {
+    /// `starts_at` (default), `-starts_at`, `published_at` or `-published_at`.
+    ///
+    /// # Errors
+    /// `validation_failed` on `sort` for any other value.
+    pub fn parse(value: Option<&str>) -> Result<Self, AppError> {
+        match value {
+            None | Some("starts_at") => Ok(Self::StartsAtAsc),
+            Some("-starts_at") => Ok(Self::StartsAtDesc),
+            Some("published_at") => Ok(Self::PublishedAtAsc),
+            Some("-published_at") => Ok(Self::PublishedAtDesc),
+            Some(_) => Err(invalid_sort()),
+        }
+    }
+}
+
+/// Query parameters as received (strings), before parsing.
+#[derive(Debug, Default)]
+pub struct RawEventFilter {
+    pub status: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub location_type: Option<String>,
+    pub speaker_id: Option<String>,
+    pub q: Option<String>,
+    pub sort: Option<String>,
+}
+
+/// Parsed filters of an event list.
+#[derive(Debug, Default)]
+pub struct EventFilter {
+    pub status: Option<EventStatus>,
+    pub from: Option<DateTime<Utc>>,
+    pub to: Option<DateTime<Utc>>,
+    pub location_type: Option<LocationType>,
+    /// A user pid; a pid nobody has matches nothing.
+    pub speaker_pid: Option<Uuid>,
+    /// Raw search text (2-100 chars); escaped when the query is built.
+    pub q: Option<String>,
+    pub sort: EventSort,
+}
+
+fn invalid_status() -> AppError {
+    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+}
+
+fn parse_time(field: &str, raw: Option<&str>) -> Result<Option<DateTime<Utc>>, AppError> {
+    raw.map(|v| {
+        DateTime::parse_from_rfc3339(v)
+            .map(|t| t.to_utc())
+            .map_err(|_| {
+                AppError::validation(
+                    field,
+                    "invalid_datetime",
+                    "Giá trị phải theo định dạng RFC 3339.",
+                )
+            })
+    })
+    .transpose()
+}
+
+impl EventFilter {
+    /// Parse and apply the E11 rules for `scope`.
+    ///
+    /// # Errors
+    /// `validation_failed` on `status` (unknown, or `draft` on the public list), `from`, `to`,
+    /// `location_type`, `speaker_id` (malformed) or `sort`.
+    pub fn parse(scope: ListScope, raw: RawEventFilter) -> Result<Self, AppError> {
+        let mut status = raw
+            .status
+            .as_deref()
+            .map(|v| EventStatus::from_str(v).map_err(|_| invalid_status()))
+            .transpose()?;
+        if scope == ListScope::Public {
+            match status {
+                Some(EventStatus::Draft) => return Err(invalid_status()),
+                None => status = Some(EventStatus::Published),
+                Some(_) => {}
+            }
+        }
+        let mut from = parse_time("from", raw.from.as_deref())?;
+        if scope == ListScope::Public && from.is_none() && status == Some(EventStatus::Published) {
+            from = Some(Utc::now());
+        }
+        let location_type = raw
+            .location_type
+            .as_deref()
+            .map(|v| {
+                LocationType::from_str(v).map_err(|_| {
+                    AppError::validation(
+                        "location_type",
+                        "invalid_location_type",
+                        "Giá trị location_type không hợp lệ.",
+                    )
+                })
+            })
+            .transpose()?;
+        let speaker_pid = raw
+            .speaker_id
+            .as_deref()
+            .map(|v| {
+                Uuid::parse_str(v).map_err(|_| {
+                    AppError::validation(
+                        "speaker_id",
+                        "invalid_speaker_id",
+                        "speaker_id không hợp lệ.",
+                    )
+                })
+            })
+            .transpose()?;
+        Ok(Self {
+            status,
+            from,
+            to: parse_time("to", raw.to.as_deref())?,
+            location_type,
+            speaker_pid,
+            q: raw.q,
+            sort: EventSort::parse(raw.sort.as_deref())?,
+        })
+    }
+}
+
+type SpeakerCard = (users::Model, Option<speaker_profiles::Model>);
+
+/// Speaker users and profiles of a page, two queries in total (no N+1).
+async fn load_speakers<C: ConnectionTrait>(
+    db: &C,
+    events: &[Model],
+) -> Result<HashMap<i64, SpeakerCard>, AppError> {
+    let mut ids: Vec<i64> = events.iter().filter_map(|e| e.speaker_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = users::Entity::find()
+        .filter(users::Column::Id.is_in(ids.clone()))
+        .all(db)
+        .await?;
+    let mut profiles: HashMap<i64, speaker_profiles::Model> = speaker_profiles::Entity::find()
+        .filter(speaker_profiles::Column::UserId.is_in(ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|p| (p.user_id, p))
+        .collect();
+    Ok(rows
+        .into_iter()
+        .map(|u| {
+            let profile = profiles.remove(&u.id);
+            (u.id, (u, profile))
+        })
+        .collect())
+}
+
+async fn list_rows(
+    ctx: &AppContext,
+    filter: EventFilter,
+    only_speaker: Option<i64>,
+    page: &PageParams,
+) -> Result<PageResponse<EventSummaryRow>, AppError> {
+    let mut select = Entity::find();
+    if let Some(id) = only_speaker {
+        select = select.filter(EventColumn::SpeakerId.eq(id));
+    }
+    if let Some(status) = filter.status {
+        select = select.filter(EventColumn::Status.eq(status.as_str()));
+    }
+    if let Some(from) = filter.from {
+        select = select.filter(EventColumn::StartsAt.gte(from.fixed_offset()));
+    }
+    if let Some(to) = filter.to {
+        select = select.filter(EventColumn::StartsAt.lt(to.fixed_offset()));
+    }
+    if let Some(kind) = filter.location_type {
+        select = select.filter(EventColumn::LocationType.eq(kind.as_str()));
+    }
+    if let Some(pid) = filter.speaker_pid {
+        let speaker_ids = Query::select()
+            .column(users::Column::Id)
+            .from(users::Entity)
+            .and_where(users::Column::Pid.eq(pid))
+            .to_owned();
+        select = select.filter(EventColumn::SpeakerId.in_subquery(speaker_ids));
+    }
+    if let Some(q) = filter.q.as_deref() {
+        // Constant SQL text, `q` only as a bind value; `\`, `%` and `_` are literal (see
+        // `admin_users::list` for why the escape is `chr(92)` and not `ilike().escape()`).
+        select = select.filter(Expr::cust_with_values(
+            r#""events"."title" ILIKE $1 ESCAPE chr(92)"#,
+            [ilike_pattern(q)],
+        ));
+    }
+    let select = match filter.sort {
+        EventSort::StartsAtAsc => select
+            .order_by_asc(EventColumn::StartsAt)
+            .order_by_asc(EventColumn::Id),
+        EventSort::StartsAtDesc => select
+            .order_by_desc(EventColumn::StartsAt)
+            .order_by_desc(EventColumn::Id),
+        EventSort::PublishedAtAsc => select
+            .order_by_asc(EventColumn::PublishedAt)
+            .order_by_asc(EventColumn::Id),
+        EventSort::PublishedAtDesc => select
+            .order_by_desc(EventColumn::PublishedAt)
+            .order_by_desc(EventColumn::Id),
+    };
+    let fetched = fetch_page(&ctx.db, select, page).await?;
+    let speakers = load_speakers(&ctx.db, &fetched.page).await?;
+    Ok(PageResponse {
+        meta: fetched.meta,
+        page: fetched
+            .page
+            .into_iter()
+            .map(|event| {
+                let speaker = event.speaker_id.and_then(|id| speakers.get(&id).cloned());
+                EventSummaryRow { event, speaker }
+            })
+            .collect(),
+    })
+}
+
+/// `GET /events` (#24). Drafts never appear.
+///
+/// # Errors
+/// `validation_failed` when the filter asks for drafts or has no status, database errors.
+pub async fn list_public(
+    ctx: &AppContext,
+    filter: EventFilter,
+    page: &PageParams,
+) -> Result<PageResponse<EventSummaryRow>, AppError> {
+    // Belt and braces: even a hand-built filter cannot list drafts here.
+    if matches!(filter.status, None | Some(EventStatus::Draft)) {
+        return Err(invalid_status());
+    }
+    list_rows(ctx, filter, None, page).await
+}
+
+/// `GET /me/events` (#17): the caller's events in every status.
+///
+/// # Errors
+/// `forbidden` unless the caller is currently a speaker, database errors.
+pub async fn list_mine(
+    ctx: &AppContext,
+    actor: &Actor,
+    filter: EventFilter,
+    page: &PageParams,
+) -> Result<PageResponse<EventSummaryRow>, AppError> {
+    if actor.role != Role::Speaker {
+        return Err(AppError::Forbidden);
+    }
+    list_rows(ctx, filter, Some(actor.id), page).await
+}
+
+/// `GET /admin/events` (#42): every event.
+///
+/// # Errors
+/// `forbidden` for a non-admin, database errors.
+pub async fn list_admin(
+    ctx: &AppContext,
+    actor: &Actor,
+    filter: EventFilter,
+    page: &PageParams,
+) -> Result<PageResponse<EventSummaryRow>, AppError> {
+    if !actor.is_admin() {
+        return Err(AppError::Forbidden);
+    }
+    list_rows(ctx, filter, None, page).await
+}
+
+/// `GET /events/{id}` (#25). A draft the viewer cannot manage is `404`, like an unknown or
+/// malformed id. An ex-speaker is not an owner (E2), so their own draft is `404` here.
+///
+/// # Errors
+/// `not_found`, database errors.
+pub async fn get_for_viewer(
+    ctx: &AppContext,
+    viewer: Option<&Actor>,
+    pid: &str,
+) -> Result<EventWithContext, AppError> {
+    let pid = parse_pid(pid)?;
+    let event = Entity::find()
+        .filter(EventColumn::Pid.eq(pid))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let viewer_can_manage =
+        viewer.map(|a| policies::can_manage_event(a.id, a.role, a.status, event.speaker_id));
+    if !policies::can_view_event(event.status_enum()?, viewer_can_manage.unwrap_or(false)) {
+        return Err(AppError::NotFound);
+    }
+    let speaker = speaker_of(&ctx.db, &event).await?;
+    Ok(EventWithContext {
+        event,
+        speaker,
+        viewer_can_manage,
+    })
 }

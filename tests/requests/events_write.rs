@@ -5,15 +5,13 @@ use event_platform::{
     models::_entities::{events, users},
 };
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
-use sea_orm::{
-    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement,
-};
+use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, event_insert_sql, execute, login, valid_application,
-    valid_event_body, TEST_PASSWORD,
+    create_admin, create_speaker, create_user, execute, insert_event, login, row,
+    valid_application, valid_event_body, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/events";
@@ -82,10 +80,6 @@ fn field_code(body: &Value, field: &str) -> String {
         .to_string()
 }
 
-async fn row(ctx: &AppContext, pid: &str) -> events::Model {
-    maybe_row(ctx, pid).await.expect("event exists")
-}
-
 async fn maybe_row(ctx: &AppContext, pid: &str) -> Option<events::Model> {
     events::Entity::find()
         .filter(events::Column::Pid.eq(uuid::Uuid::parse_str(pid).unwrap()))
@@ -109,50 +103,6 @@ async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::M
     let user = create_admin(ctx, email).await;
     let token = login(request, email, TEST_PASSWORD).await;
     (user, token)
-}
-
-/// Insert an event by SQL and return its pid. `status` is one of the four states; the columns the
-/// state needs are filled in. `extra` overrides or adds columns (SQL literals).
-async fn insert_event(
-    ctx: &AppContext,
-    created_by: i64,
-    speaker_id: Option<i64>,
-    status: &str,
-    extra: &[(&str, &str)],
-) -> String {
-    let speaker_literal = speaker_id.map_or_else(|| "NULL".to_string(), |s| s.to_string());
-    let status_literal = format!("'{status}'");
-    let mut overrides: Vec<(&str, &str)> = vec![
-        ("status", status_literal.as_str()),
-        ("speaker_id", speaker_literal.as_str()),
-    ];
-    match status {
-        "published" => overrides.push(("published_at", "now()")),
-        "cancelled" => overrides.extend([
-            ("published_at", "now()"),
-            ("cancelled_at", "now()"),
-            ("cancellation_reason", "'was cancelled'"),
-        ]),
-        "completed" => overrides.extend([
-            ("published_at", "now() - interval '4 days'"),
-            ("completed_at", "now()"),
-            ("starts_at", "now() - interval '3 days'"),
-            ("ends_at", "now() - interval '3 days' + interval '2 hours'"),
-        ]),
-        _ => {}
-    }
-    overrides.extend_from_slice(extra);
-    let sql = format!(
-        "{} RETURNING pid::text AS pid",
-        event_insert_sql(created_by, &overrides)
-    );
-    let row = ctx
-        .db
-        .query_one_raw(Statement::from_string(DbBackend::Postgres, sql))
-        .await
-        .expect("insert event")
-        .expect("returning row");
-    row.try_get::<String>("", "pid").unwrap()
 }
 
 /// Create a draft through the API as `token` and return its id.

@@ -265,10 +265,24 @@ pub async fn update_my_profile(
     Ok(updated)
 }
 
+async fn has_non_draft_event<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    user_id: i64,
+) -> Result<bool, AppError> {
+    use crate::models::events::{Column, Entity, EventStatus};
+    Ok(Entity::find()
+        .filter(Column::SpeakerId.eq(user_id))
+        .filter(Column::Status.ne(EventStatus::Draft.as_str()))
+        .one(db)
+        .await?
+        .is_some())
+}
+
 /// Public profile of a speaker.
 ///
 /// # Errors
-/// `not_found` unless the user has a profile and currently has role `speaker`.
+/// `not_found` unless the user has a profile and either currently has role `speaker` or is the
+/// speaker of at least one event that is not a draft (E12).
 pub async fn public_profile(
     ctx: &AppContext,
     user_pid: &str,
@@ -282,9 +296,8 @@ pub async fn public_profile(
     let profile = speaker_profiles::Model::find_by_user_id(&ctx.db, user.id)
         .await?
         .ok_or(AppError::NotFound)?;
-    // Phase 3: also visible when the user was the speaker of a non-draft event (design 8.5.2);
-    // `events` does not exist yet, so Phase 2 only shows current speakers (PLAN D6).
-    if user.role()? != Role::Speaker {
+    // E12 / FR-SPK-08: a current speaker, or anyone who is the speaker of a non-draft event.
+    if user.role()? != Role::Speaker && !has_non_draft_event(&ctx.db, user.id).await? {
         return Err(AppError::NotFound);
     }
     Ok((user, profile))

@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, create_with_role, execute, log_capture, login,
-    plant_reset_token, reload, valid_application, TEST_PASSWORD,
+    create_admin, create_speaker, create_user, create_with_role, execute, insert_event,
+    log_capture, login, plant_reset_token, reload, valid_application, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/users";
@@ -347,6 +347,63 @@ async fn detail_returns_the_admin_view() {
         assert!(body["last_login_at"].is_null());
         assert!(body.as_object().unwrap().contains_key("status_reason"));
         assert!(body.as_object().unwrap().contains_key("last_login_at"));
+    })
+    .await;
+}
+
+/// E13: the detail carries `managed_event_count` (speaker_id = user, any status); the list does not.
+#[tokio::test]
+#[serial]
+async fn detail_counts_managed_events_in_every_status() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let lan = create_speaker(&ctx, "lan@example.com").await;
+        let other = create_speaker(&ctx, "other@example.com").await;
+        let plain = create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
+        let path = |u: &users::Model| format!("{BASE}/{}", u.pid);
+
+        let (_, body) = get(&request, &token, &path(&lan)).await;
+        assert_eq!(body["managed_event_count"], 0);
+
+        for status in ["draft", "published", "cancelled", "completed"] {
+            insert_event(&ctx, boss.id, Some(lan.id), status, &[]).await;
+        }
+        // Created by Lan for someone else, and one with no speaker: not counted for Lan.
+        insert_event(&ctx, lan.id, Some(other.id), "published", &[]).await;
+        insert_event(&ctx, boss.id, None, "draft", &[]).await;
+
+        let (status, body) = get(&request, &token, &path(&lan)).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["managed_event_count"], 4);
+        assert_eq!(body["email"], "lan@example.com");
+        let (_, body) = get(&request, &token, &path(&other)).await;
+        assert_eq!(body["managed_event_count"], 1);
+        let (_, body) = get(&request, &token, &path(&plain)).await;
+        assert_eq!(body["managed_event_count"], 0);
+
+        // The count stays after the speaker is revoked.
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'user' WHERE id = $1",
+            vec![lan.id.into()],
+        )
+        .await;
+        let (_, body) = get(&request, &token, &path(&lan)).await;
+        assert_eq!(body["managed_event_count"], 4);
+
+        // Detail only: neither the list nor the action responses have it.
+        let (_, listed) = list(&request, &token, &[]).await;
+        for user in listed["data"].as_array().unwrap() {
+            assert!(user.get("managed_event_count").is_none());
+        }
+        let (_, suspended) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/suspend", plain.pid),
+            &json!({"reason": "r"}),
+        )
+        .await;
+        assert!(suspended.get("managed_event_count").is_none());
     })
     .await;
 }

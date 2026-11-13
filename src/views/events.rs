@@ -113,3 +113,58 @@ impl EventView {
         }
     }
 }
+
+/// A list item: `EventView` without `description` and `viewer`; `location.online_url` is always
+/// `null` (design 8.6.1), the link only travels in the detail view.
+#[derive(Debug, Serialize)]
+pub struct EventSummaryView {
+    pub id: Uuid,
+    pub title: String,
+    pub status: String,
+    pub starts_at: String,
+    pub ends_at: String,
+    pub timezone: String,
+    pub location: LocationView,
+    pub capacity: i32,
+    pub registered_count: i32,
+    pub seats_remaining: i32,
+    pub registration_closes_at: Option<String>,
+    pub cancellation_deadline: Option<String>,
+    pub speaker: Option<SpeakerBrief>,
+    pub published_at: Option<String>,
+    pub cancelled_at: Option<String>,
+    pub cancellation_reason: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+impl EventSummaryView {
+    #[must_use]
+    pub fn new(event: &events::Model, speaker: Option<SpeakerBrief>) -> Self {
+        Self {
+            id: event.pid,
+            title: event.title.clone(),
+            status: event.status.clone(),
+            starts_at: rfc3339(event.starts_at),
+            ends_at: rfc3339(event.ends_at),
+            timezone: event.timezone.clone(),
+            location: LocationView {
+                kind: event.location_type.clone(),
+                venue_name: event.venue_name.clone(),
+                venue_address: event.venue_address.clone(),
+                online_url: None,
+            },
+            capacity: event.capacity,
+            registered_count: event.registered_count,
+            seats_remaining: event.capacity - event.registered_count,
+            registration_closes_at: event.registration_closes_at.map(rfc3339),
+            cancellation_deadline: event.cancellation_deadline.map(rfc3339),
+            speaker,
+            published_at: event.published_at.map(rfc3339),
+            cancelled_at: event.cancelled_at.map(rfc3339),
+            cancellation_reason: event.cancellation_reason.clone(),
+            created_at: rfc3339(event.created_at),
+            updated_at: rfc3339(event.updated_at),
+        }
+    }
+}

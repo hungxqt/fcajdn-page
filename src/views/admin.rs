@@ -9,7 +9,7 @@ use crate::{
 
 /// A user as an admin sees it: every `UserView` field plus the status audit fields. Never carries
 /// the numeric id, password hash, api key, tokens, `token_version` or lockout counters.
-/// Registration and managed-event counts arrive with Phases 3/4 (adding fields is non-breaking).
+/// Counts live on [`AdminUserDetailView`] (detail only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminUserView {
     #[serde(flatten)]
@@ -29,6 +29,26 @@ impl AdminUserView {
             status_changed_at: user.status_changed_at.map(rfc3339),
             last_login_at: user.last_login_at.map(rfc3339),
             email_verified_at: user.email_verified_at.map(rfc3339),
+        }
+    }
+}
+
+/// `GET /admin/users/{id}`: the admin view plus `managed_event_count` (events the user is the
+/// speaker of, any status). Detail only; the list does not carry it. Phase 4 adds the
+/// registration count here.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminUserDetailView {
+    #[serde(flatten)]
+    pub base: AdminUserView,
+    pub managed_event_count: u64,
+}
+
+impl AdminUserDetailView {
+    #[must_use]
+    pub fn new(user: &users::Model, managed_event_count: u64) -> Self {
+        Self {
+            base: AdminUserView::new(user),
+            managed_event_count,
         }
     }
 }

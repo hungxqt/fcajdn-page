@@ -13,7 +13,10 @@ use crate::{
         valid_json::{trimmed, trimmed_opt, ValidJson, ValidQuery},
     },
     services::admin_users::{self, UserFilter, UserSort},
-    views::{admin::AdminUserView, common::ListResponse},
+    views::{
+        admin::{AdminUserDetailView, AdminUserView},
+        common::ListResponse,
+    },
 };
 
 #[derive(Debug, Deserialize, Validate)]
@@ -67,8 +70,8 @@ async fn show(
     RequireAdmin(admin): RequireAdmin,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let user = admin_users::get(&ctx, &admin.actor, &id).await?;
-    format::json(AdminUserView::new(&user))
+    let (user, managed_events) = admin_users::get_detail(&ctx, &admin.actor, &id).await?;
+    format::json(AdminUserDetailView::new(&user, managed_events))
 }
 
 /// `POST /api/v1/admin/users/{id}/suspend` (#39).

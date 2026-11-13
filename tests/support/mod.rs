@@ -17,7 +17,7 @@ use event_platform::{
     views::auth::LoginResponse,
 };
 use loco_rs::{app::AppContext, hash, TestServer};
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, IntoActiveModel};
 
 pub const TEST_PASSWORD: &str = "correct horse battery staple";
 
@@ -190,7 +190,6 @@ pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
 
 /// Make an existing user a speaker (SQL, no application flow).
 pub async fn make_speaker(ctx: &AppContext, user_id: i64) {
-    use sea_orm::ConnectionTrait;
     ctx.db
         .execute_unprepared(&format!(
             "UPDATE users SET role = 'speaker' WHERE id = {user_id}"
@@ -218,4 +217,65 @@ pub fn valid_event_body() -> serde_json::Value {
         },
         "capacity": 50
     })
+}
+
+/// An event row by pid (panics when it does not exist).
+pub async fn row(ctx: &AppContext, pid: &str) -> event_platform::models::_entities::events::Model {
+    use sea_orm::{ColumnTrait, QueryFilter};
+    event_platform::models::_entities::events::Entity::find()
+        .filter(
+            event_platform::models::_entities::events::Column::Pid
+                .eq(uuid::Uuid::parse_str(pid).unwrap()),
+        )
+        .one(&ctx.db)
+        .await
+        .unwrap()
+        .expect("event exists")
+}
+
+/// Insert an event by SQL and return its pid. `status` is one of the four states; the columns the
+/// state needs are filled in. `extra` overrides or adds columns (SQL literals).
+pub async fn insert_event(
+    ctx: &AppContext,
+    created_by: i64,
+    speaker_id: Option<i64>,
+    status: &str,
+    extra: &[(&str, &str)],
+) -> String {
+    let speaker_literal = speaker_id.map_or_else(|| "NULL".to_string(), |s| s.to_string());
+    let status_literal = format!("'{status}'");
+    let mut overrides: Vec<(&str, &str)> = vec![
+        ("status", status_literal.as_str()),
+        ("speaker_id", speaker_literal.as_str()),
+    ];
+    match status {
+        "published" => overrides.push(("published_at", "now()")),
+        "cancelled" => overrides.extend([
+            ("published_at", "now()"),
+            ("cancelled_at", "now()"),
+            ("cancellation_reason", "'was cancelled'"),
+        ]),
+        "completed" => overrides.extend([
+            ("published_at", "now() - interval '4 days'"),
+            ("completed_at", "now()"),
+            ("starts_at", "now() - interval '3 days'"),
+            ("ends_at", "now() - interval '3 days' + interval '2 hours'"),
+        ]),
+        _ => {}
+    }
+    overrides.extend_from_slice(extra);
+    let sql = format!(
+        "{} RETURNING pid::text AS pid",
+        event_insert_sql(created_by, &overrides)
+    );
+    let row = ctx
+        .db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            sql,
+        ))
+        .await
+        .expect("insert event")
+        .expect("returning row");
+    row.try_get::<String>("", "pid").unwrap()
 }

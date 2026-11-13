@@ -6,7 +6,9 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 
-use crate::support::{create_speaker, create_user, execute, login, reload, TEST_PASSWORD};
+use crate::support::{
+    create_speaker, create_user, execute, insert_event, login, reload, TEST_PASSWORD,
+};
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
@@ -191,7 +193,7 @@ async fn public_profile_is_visible_for_current_speakers_only() {
         assert_eq!(response.status_code(), 404);
         assert_eq!(json_body(&response.text())["error"], "not_found");
 
-        // Revoked (role back to user by SQL): profile kept, but not public in Phase 2.
+        // Revoked (role back to user by SQL), no events: profile kept, but not public (E12).
         execute(
             &ctx,
             "UPDATE users SET role = 'user' WHERE id = $1",
@@ -234,6 +236,74 @@ async fn a_speaker_without_a_profile_row_gets_404() {
             .await;
         assert_eq!(response.status_code(), 404);
         assert_eq!(json_body(&response.text())["error"], "not_found");
+    })
+    .await;
+}
+
+/// E12 / FR-SPK-08: a revoked speaker stays public while they are the speaker of an event that is
+/// not a draft; `is_active_speaker` follows the current role.
+#[tokio::test]
+#[serial]
+async fn public_profile_of_a_revoked_speaker_follows_their_events() {
+    request::<App, _, _>(|request, ctx| async move {
+        let ex = create_speaker(&ctx, "ex@example.com").await;
+        let path = format!("/api/v1/speakers/{}", ex.pid);
+        let get = || async {
+            let response = request.get(&path).await;
+            (response.status_code().as_u16(), json_body(&response.text()))
+        };
+
+        // An active speaker without any event is public.
+        let (status, body) = get().await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["is_active_speaker"], true);
+
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'user' WHERE id = $1",
+            vec![ex.id.into()],
+        )
+        .await;
+        // Revoked, no events: hidden.
+        assert_eq!(get().await.0, 404);
+
+        // Revoked, only a draft: hidden.
+        insert_event(&ctx, ex.id, Some(ex.id), "draft", &[]).await;
+        let (status, body) = get().await;
+        assert_eq!(status, 404, "{body}");
+        assert_eq!(body["error"], "not_found");
+
+        // Revoked with a published event: public, no longer active.
+        insert_event(&ctx, ex.id, Some(ex.id), "published", &[]).await;
+        let (status, body) = get().await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["is_active_speaker"], false);
+        assert_eq!(body["headline"], "Seeded speaker");
+        assert!(!body.to_string().contains("ex@example.com"));
+
+        // Any non-draft status counts.
+        for status_name in ["cancelled", "completed"] {
+            execute(&ctx, "DELETE FROM events", vec![]).await;
+            assert_eq!(get().await.0, 404, "after deleting events");
+            insert_event(&ctx, ex.id, Some(ex.id), status_name, &[]).await;
+            let (status, body) = get().await;
+            assert_eq!(status, 200, "{status_name}: {body}");
+            assert_eq!(body["is_active_speaker"], false);
+        }
+
+        // Created by them but assigned to someone else: does not count.
+        execute(&ctx, "DELETE FROM events", vec![]).await;
+        let other = create_speaker(&ctx, "other@example.com").await;
+        insert_event(&ctx, ex.id, Some(other.id), "published", &[]).await;
+        assert_eq!(get().await.0, 404);
+
+        // A user without a profile stays hidden whatever their events.
+        let plain_user = create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
+        insert_event(&ctx, plain_user.id, Some(plain_user.id), "published", &[]).await;
+        let response = request
+            .get(&format!("/api/v1/speakers/{}", plain_user.pid))
+            .await;
+        assert_eq!(response.status_code(), 404);
     })
     .await;
 }
