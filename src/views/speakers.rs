@@ -133,7 +133,7 @@ impl PublicSpeakerView {
             bio: profile.bio.clone(),
             expertise: profile.expertise.clone(),
             links: profile.links.clone(),
-            is_active_speaker: user.role == "speaker",
+            is_active_speaker: user.role == "speaker" && user.status == "active",
         }
     }
 }

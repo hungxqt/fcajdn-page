@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
     sea_query::OnConflict, ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait,
-    IntoActiveModel, QueryFilter, QueryOrder,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -270,9 +270,13 @@ async fn has_non_draft_event<C: sea_orm::ConnectionTrait>(
     user_id: i64,
 ) -> Result<bool, AppError> {
     use crate::models::events::{Column, Entity, EventStatus};
+    // Existence only: select the id, not the whole row (description is up to 20 000 chars).
     Ok(Entity::find()
+        .select_only()
+        .column(Column::Id)
         .filter(Column::SpeakerId.eq(user_id))
         .filter(Column::Status.ne(EventStatus::Draft.as_str()))
+        .into_tuple::<i64>()
         .one(db)
         .await?
         .is_some())

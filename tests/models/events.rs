@@ -373,6 +373,18 @@ async fn lock_helpers_lock_rows_in_order() {
             .expect_err("row must be locked");
         assert_eq!(db_sqlstate(&err).as_deref(), Some("55P03"), "{sql}");
     }
+    // FOR SHARE (not FOR KEY SHARE, design 7.10.1): FOR NO KEY UPDATE, the lock that the
+    // revoke-speaker UPDATE of `role` takes, conflicts with FOR SHARE but not with FOR KEY SHARE.
+    for id in [a.id, b.id] {
+        let other = ctx.db.begin().await.unwrap();
+        let err = other
+            .execute_unprepared(&format!(
+                "SELECT 1 FROM users WHERE id = {id} FOR NO KEY UPDATE NOWAIT"
+            ))
+            .await
+            .expect_err("FOR SHARE must block FOR NO KEY UPDATE");
+        assert_eq!(db_sqlstate(&err).as_deref(), Some("55P03"), "user {id}");
+    }
     let other = ctx.db.begin().await.unwrap();
     other
         .execute_unprepared(&format!(

@@ -307,3 +307,30 @@ async fn public_profile_of_a_revoked_speaker_follows_their_events() {
     })
     .await;
 }
+
+/// A suspended speaker keeps a public profile, but `is_active_speaker` is false (role speaker and
+/// status active).
+#[tokio::test]
+#[serial]
+async fn public_profile_of_a_suspended_speaker_is_shown_as_not_active() {
+    request::<App, _, _>(|request, ctx| async move {
+        let speaker = create_speaker(&ctx, "suspended@example.com").await;
+        let path = format!("/api/v1/speakers/{}", speaker.pid);
+        let response = request.get(&path).await;
+        assert_eq!(response.status_code(), 200);
+        assert_eq!(json_body(&response.text())["is_active_speaker"], true);
+
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'r' WHERE id = $1",
+            vec![speaker.id.into()],
+        )
+        .await;
+        let response = request.get(&path).await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        let body = json_body(&response.text());
+        assert_eq!(body["is_active_speaker"], false);
+        assert_eq!(body["headline"], "Seeded speaker");
+    })
+    .await;
+}

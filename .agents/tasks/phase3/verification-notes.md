@@ -144,3 +144,72 @@ Event read API (#24, #25, #17, #42), E12 and E13. No write-side behaviour change
 - Test helpers now in `tests/support`: `insert_event(ctx, created_by, speaker_id, status, extra)`, `row(ctx, pid)`.
 - Read paths take no locks, so concurrency tests there are about consistency only. A bad `Authorization` header on #25 is 401 (OptionalUser), covered.
 - Security checks already in events_read: draft 404 body identical to unknown id; no `speaker_id`/`created_by`/email in views; `online_url` null in every list for owner and admin.
+
+## ws-D
+
+Concurrency, security and hardening tests for events, plus the small fixes from the A and C reviews. No production bug was found by the new tests.
+
+### Test inventory
+- `tests/services/event_concurrency.rs` (14 tests; services called directly with an `Actor`, so a revoked speaker's stale token cannot intervene).
+  - Deterministic, via `blocked_then`: a test transaction holds a row `FOR UPDATE` on its own connection, the call is proven blocked with `pg_blocking_pids`, the holder applies the mutation and commits, and the call must act on the committed row.
+    - TC-SPK-CON-01 (a): publish waits on the speaker's `users` row, the holder revokes (`role='user'`, `token_version + 1`), publish gives 403 `forbidden`, the event is still draft, `published_at` is NULL.
+    - Update and cancel of a published event, same shape: 403, row unchanged.
+    - Create by a speaker: 403 and no event. Create by an admin naming the revoked speaker: 400 `speaker_not_eligible`, no event.
+    - Admin reassign to a speaker who is revoked while it waits: 400 `speaker_not_eligible`, the event keeps the old speaker.
+    - Cancel waits on the event row while the holder publishes the draft: cancel then answers 200 and the event is cancelled.
+    - Capacity patch to 8 waits on the event row while the holder raises `registered_count` to 9 (capacity 10): 409 `capacity_below_registrations`, row unchanged.
+  - Randomised (Barrier, one pool connection per call; the revoke is offset by a sweep of 0..N ms so both orders occur):
+    - TC-SPK-CON-01 (c): 50 rounds of publish vs revoke.
+    - TC-PUB-CON-01 (event part): 10 concurrent publishes (5 speaker, 5 admin), all 200 with the same `published_at`, status published.
+    - Update vs revoke (20), create vs revoke (20), cancel vs publish (20), two capacity updates (20), reassign vs revoke of the new speaker (20).
+  - Lock timeout, over HTTP: event held `FOR UPDATE`, publish gives 503 with `Retry-After: 1` after at least 2.5 s, an `ErrorDetail` body with no SQLSTATE/SQL/table names, the row unchanged, then publish gives 200 after the release.
+- `tests/security/events.rs` (7 tests).
+  - A foreign draft gives the same status and body as an unknown id for GET, PATCH, DELETE, publish and cancel, for a different speaker and a plain user (and a guest on GET), with an owner positive control and an unchanged row.
+  - A foreign published event gives 403 on the four write routes.
+  - `status`, `registered_count`, `published_at`, `cancelled_at`, `completed_at`, `cancellation_reason`, `created_by`, `id` and `pid` are ignored in create and in PATCH (draft and published), checked in the DB.
+  - A marker string is never echoed by 10 kinds of rejected value on create and PATCH, cancel, a truncated JSON body, malformed ids and every list filter.
+  - `EventView`, the create response, the summary lists and the admin user detail contain no secret-looking key, no numeric id (ids are UUID strings), no `created_by`, no other user's email, no password hash.
+  - `online_url` never appears in any list (public, speaker, admin, `/me`, every status), nor in the detail for a guest or plain user, and does for the owner and admin.
+- D3 additions: `tests/requests/speakers.rs` (suspended speaker), `tests/requests/events_read.rs` (NULLS LAST), `tests/tasks/complete_past_events.rs` (running event), `tests/models/events.rs` (FOR SHARE probe, extends the existing test, no new count).
+
+Counts: integration 242 -> 266 (14 + 7 + 3 new).
+
+### Lock mutation check
+I removed each lock by hand, confirmed the deterministic tests fail, then restored the code (no diff in `src/models`):
+- no `lock_exclusive()` in `events::find_by_pid_for_update`: `cancel_waits_for_the_event_row_and_sees_the_publish` and `capacity_change_is_judged_against_...` FAILED.
+- no `lock_shared()` in `users::find_by_ids_for_share`: the four users-lock tests (`publish_waits_...`, `update_and_cancel_wait_...`, `create_waits_...`, `reassign_waits_...`) FAILED.
+
+The randomised rounds alone cannot prove the locks: without a lock the stale read is just another valid-looking order. That is why each lock has a deterministic test. The randomised rounds prove "no 5xx, no 40P01, every round ends in a serialisable state".
+
+### Race outcome splits (three full runs)
+| Race | Run 1 | Run 2 | Run 3 |
+|---|---|---|---|
+| publish vs revoke (50): published first / refused 403 | 48 / 2 | 48 / 2 | 48 / 2 |
+| update vs revoke (20): updated / refused 403 | 18 / 2 | 18 / 2 | 19 / 1 |
+| create vs revoke (20): created / refused 403 | 10 / 10 | 14 / 6 | 7 / 13 |
+| cancel vs publish (20): publish first (cancel 200) / cancel first (cancel 409) | 9 / 11 | 11 / 9 | 7 / 13 |
+| reassign vs revoke (20): assigned / refused 400 | 18 / 2 | 17 / 3 | 18 / 2 |
+| capacity 20 vs 8 (10 valid-pair rounds): final 20 / final 8 | 5 / 5 | 8 / 2 | 9 / 1 |
+
+The other 10 capacity rounds (20 vs 3): the 3 is always 409 `capacity_below_registrations`, the final capacity is always 20. The revoke is offset by 0 to 49 ms (publish) or 0 to 19 ms (update, reassign); without the offset the revoke won every round because it is one cheap statement.
+
+### D3 fixes (all small, each with a test)
+- review-c MINOR-1: `is_active_speaker = role == speaker && status == active` (`src/views/speakers.rs`). A suspended speaker's profile is still 200. Test `public_profile_of_a_suspended_speaker_is_shown_as_not_active`.
+- review-c MINOR-2: `published_at` and `-published_at` use `order_by_with_nulls(..., NullOrdering::Last)` (`src/services/events.rs`). Test `published_at_sorts_put_drafts_last_in_both_directions` (`/me/events` and `/admin/events`, both directions).
+- review-c MINOR-3: `has_non_draft_event` selects only `id` (`select_only().column(Id).into_tuple::<i64>().one()`), no row load.
+- review-a MINOR-1: `CapacityBelowRegistrations` row in `status_and_code_per_variant` (`src/errors.rs`).
+- review-a MINOR-2: `FOR NO KEY UPDATE NOWAIT` on both locked users gives `55P03` in `tests/models/events.rs` (it would pass with `FOR KEY SHARE`, so FOR SHARE is now pinned).
+- review-a MINOR-4: `a_running_published_event_is_left_alone` in `tests/tasks/complete_past_events.rs`.
+- Not done: review-a MINOR-3 (whitespace in the task SQL, not in the WS-D list), review-c MINOR-4 (query-count test for N+1; it holds by construction).
+
+### Production bugs found by the WS-D tests
+None. Every deterministic and randomised test passed against the existing code on the first run. The only failure was a test-side error (the users CHECK `ck_users_status_reason` needs a `status_reason` when a test suspends a user).
+
+### Gate (real results)
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`, three consecutive runs, all green:
+  - run 1: unit 58 passed; integration 266 passed, 0 failed (205.4 s)
+  - run 2: unit 58 passed; integration 266 passed, 0 failed (207.6 s)
+  - run 3: unit 58 passed; integration 266 passed, 0 failed (209.8 s)
+- No flaky test seen. The `panicked at tests\requests\errors.rs:318` line in the output is the deliberate `boom()` panic of `v12_rejection_paths_table`; the test passes.

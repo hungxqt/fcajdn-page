@@ -12,11 +12,11 @@ use std::{collections::HashMap, str::FromStr};
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::{Expr, Query},
+    sea_query::{Expr, NullOrdering, Query},
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
-    QueryOrder,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, Order,
+    QueryFilter, QueryOrder,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -885,10 +885,10 @@ async fn list_rows(
             .order_by_desc(EventColumn::StartsAt)
             .order_by_desc(EventColumn::Id),
         EventSort::PublishedAtAsc => select
-            .order_by_asc(EventColumn::PublishedAt)
+            .order_by_with_nulls(EventColumn::PublishedAt, Order::Asc, NullOrdering::Last)
             .order_by_asc(EventColumn::Id),
         EventSort::PublishedAtDesc => select
-            .order_by_desc(EventColumn::PublishedAt)
+            .order_by_with_nulls(EventColumn::PublishedAt, Order::Desc, NullOrdering::Last)
             .order_by_desc(EventColumn::Id),
     };
     let fetched = fetch_page(&ctx.db, select, page).await?;

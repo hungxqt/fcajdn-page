@@ -1087,3 +1087,53 @@ async fn search(request: &TestServer, q: &str) -> Vec<String> {
     assert_eq!(status, 200, "{q}: {body}");
     titles(&body)
 }
+
+/// Drafts have no `published_at`: they sort last in both directions (`NULLS LAST`), in
+/// `/me/events` and `/admin/events`.
+#[tokio::test]
+#[serial]
+async fn published_at_sorts_put_drafts_last_in_both_directions() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.com").await;
+        let (_, admin_token) = admin(&request, &ctx, "boss@example.com").await;
+        event_at(&ctx, &owner, "draft", "draft-1", 10, &[]).await;
+        event_at(
+            &ctx,
+            &owner,
+            "published",
+            "old",
+            11,
+            &[("published_at", "now() - interval '3 days'")],
+        )
+        .await;
+        event_at(
+            &ctx,
+            &owner,
+            "published",
+            "new",
+            12,
+            &[("published_at", "now() - interval '1 days'")],
+        )
+        .await;
+        event_at(&ctx, &owner, "draft", "draft-2", 13, &[]).await;
+
+        for (path, token) in [(ME, &owner_token), (ADMIN, &admin_token)] {
+            let (status, asc) = get(&request, Some(token), path, &[("sort", "published_at")]).await;
+            assert_eq!(status, 200, "{path}: {asc}");
+            assert_eq!(
+                titles(&asc),
+                ["old", "new", "draft-1", "draft-2"],
+                "{path} ascending"
+            );
+            let (status, desc) =
+                get(&request, Some(token), path, &[("sort", "-published_at")]).await;
+            assert_eq!(status, 200, "{path}: {desc}");
+            assert_eq!(
+                titles(&desc),
+                ["new", "old", "draft-2", "draft-1"],
+                "{path} descending"
+            );
+        }
+    })
+    .await;
+}

@@ -112,3 +112,36 @@ async fn completes_only_published_events_that_have_ended() {
         Some(completed_at)
     );
 }
+
+/// A running event (`starts_at < now < ends_at`) stays published: the task tests `ends_at`, not
+/// `starts_at`.
+#[tokio::test]
+#[serial]
+async fn a_running_published_event_is_left_alone() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let speaker = create_user(ctx, "speaker@example.test", TEST_PASSWORD, true).await;
+    make_speaker(ctx, speaker.id).await;
+    let sid = speaker.id.to_string();
+    ctx.db
+        .execute_unprepared(&event_insert_sql(
+            speaker.id,
+            &[
+                ("speaker_id", sid.as_str()),
+                ("status", "'published'"),
+                ("published_at", "now() - interval '1 day'"),
+                ("starts_at", "now() - interval '1 hour'"),
+                ("ends_at", "now() + interval '1 hour'"),
+            ],
+        ))
+        .await
+        .unwrap();
+    let before = events::Entity::find().all(&ctx.db).await.unwrap();
+
+    run(ctx).await;
+
+    let after = events::Entity::find().all(&ctx.db).await.unwrap();
+    assert_eq!(after, before, "a running event must not change");
+    assert_eq!(after[0].status, "published");
+    assert!(after[0].completed_at.is_none());
+}

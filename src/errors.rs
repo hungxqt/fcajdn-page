@@ -458,6 +458,11 @@ mod tests {
                 "applicant_not_active",
             ),
             (
+                AppError::CapacityBelowRegistrations,
+                StatusCode::CONFLICT,
+                "capacity_below_registrations",
+            ),
+            (
                 AppError::InvalidStateTransition {
                     from: "user".into(),
                     to: "user".into(),
