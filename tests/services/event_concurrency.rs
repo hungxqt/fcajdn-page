@@ -17,7 +17,12 @@
 //! The services are called directly with an `Actor`, so a revoked speaker's stale token (the
 //! `token_version` check) cannot intervene before the locks are reached.
 
-use std::{future::Future, pin::Pin, sync::Arc, time::Duration};
+use std::{
+    future::Future,
+    pin::Pin,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use chrono::Utc;
 use event_platform::{
@@ -81,7 +86,7 @@ fn assert_no_server_errors(outs: &[Out]) {
     }
 }
 
-/// Run the jobs at the same moment, each on its own task.
+/// Run the jobs at the same moment, each on its own task, with no offset.
 async fn together(jobs: Vec<Job>) -> Vec<Out> {
     let barrier = Arc::new(Barrier::new(jobs.len()));
     let handles: Vec<_> = jobs
@@ -101,19 +106,86 @@ async fn together(jobs: Vec<Job>) -> Vec<Out> {
     outs
 }
 
-/// Start `job` a little after the barrier releases. Revoke is one cheap statement while the
-/// event writes take several locks first, so without a sweep of delays the revoke would always
-/// win. Sweeping the offset over the rounds covers both orders.
-fn after(delay: Duration, job: Job) -> Job {
-    Box::pin(async move {
-        tokio::time::sleep(delay).await;
-        job.await
-    })
+/// Busy-wait without blocking the runtime. `tokio::time::sleep` has about 1 ms granularity (more
+/// on Windows), far coarser than the roughly 1 ms a request takes, so the offsets between the two
+/// sides are spun instead.
+async fn spin(delay: Duration) {
+    let until = Instant::now() + delay;
+    while Instant::now() < until {
+        tokio::task::yield_now().await;
+    }
 }
 
-/// Offset for round `round`: 0, `step_us`, 2 * `step_us`, ...
-fn sweep(round: u64, step_us: u64) -> Duration {
-    Duration::from_micros(round * step_us)
+/// Start offsets of the two sides in round `round`. Even rounds delay the second side, odd rounds
+/// the first, by 0 to about 2.9 ms in 120 us steps, so the order is decided by contention and
+/// neither side always starts first. `false` means both start at the barrier.
+fn stagger(round: u64, enabled: bool) -> [Duration; 2] {
+    if !enabled {
+        return [Duration::ZERO; 2];
+    }
+    let delay = Duration::from_micros(round / 2 % 25 * 120);
+    if round.is_multiple_of(2) {
+        [Duration::ZERO, delay]
+    } else {
+        [delay, Duration::ZERO]
+    }
+}
+
+/// Release two jobs from one `Barrier`, each on its own task and pool connection, optionally
+/// offset by [`stagger`]. Returns their results and whether their request intervals (from the
+/// moment each job starts to the moment it answers) overlapped in time.
+async fn race(round: u64, a: Job, b: Job, staggered: bool) -> (Vec<Out>, bool) {
+    let barrier = Arc::new(Barrier::new(2));
+    let handles: Vec<_> = [a, b]
+        .into_iter()
+        .zip(stagger(round, staggered))
+        .map(|(job, delay)| {
+            let barrier = barrier.clone();
+            tokio::spawn(async move {
+                barrier.wait().await;
+                spin(delay).await;
+                let started = Instant::now();
+                let out = job.await;
+                (out, started, Instant::now())
+            })
+        })
+        .collect();
+    let mut outs = Vec::new();
+    let (mut latest_start, mut earliest_end) = (None::<Instant>, None::<Instant>);
+    for handle in handles {
+        let (out, started, ended) = handle.await.expect("job task");
+        latest_start = Some(latest_start.map_or(started, |t| t.max(started)));
+        earliest_end = Some(earliest_end.map_or(ended, |t| t.min(ended)));
+        outs.push(out);
+    }
+    (outs, latest_start.unwrap() < earliest_end.unwrap())
+}
+
+/// Counts the rounds whose two requests really overlapped. The floor keeps a randomised race
+/// from drifting back into a sequential one; the outcome split is only logged, never asserted
+/// (both branches occurring is likely but not guaranteed).
+#[derive(Default)]
+struct Overlap(u32);
+
+/// Share of rounds that must overlap, in percent.
+const MIN_OVERLAP_PERCENT: u32 = 40;
+
+impl Overlap {
+    fn record(&mut self, overlapped: bool) {
+        self.0 += u32::from(overlapped);
+    }
+
+    fn finish(&self, name: &str, rounds: u32, split: &str) {
+        eprintln!(
+            "{name} ({rounds} rounds): {split}; overlapping rounds {}",
+            self.0
+        );
+        assert!(
+            self.0 * 100 >= rounds * MIN_OVERLAP_PERCENT,
+            "{name}: only {} of {rounds} rounds overlapped, the race is not concurrent",
+            self.0
+        );
+    }
 }
 
 fn actor_of(user: &users::Model) -> Actor {
@@ -538,22 +610,26 @@ async fn publish_vs_revoke_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
     let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
     let (mut published, mut refused) = (0, 0);
+    let mut overlap = Overlap::default();
 
     for round in 0..50_u64 {
         reinstate(&w.ctx, w.speaker.id).await;
         let pid = w.draft().await;
-        let outs = together(vec![
+        let (outs, overlapped) = race(
+            round,
             publish(&w.ctx, &speaker, &pid),
-            after(sweep(round, 1_000), revoke(&w.ctx, &admin, &w.speaker)),
-        ])
+            revoke(&w.ctx, &admin, &w.speaker),
+            true,
+        )
         .await;
+        overlap.record(overlapped);
 
         assert_no_server_errors(&outs);
         let s = summary(&outs);
         assert_eq!(
             status(&outs[1]),
             200,
-            "round {round}: revoke always wins: {s:?}"
+            "round {round}: revoke always succeeds: {s:?}"
         );
         let event = row(&w.ctx, &pid).await;
         assert_eq!(
@@ -576,13 +652,19 @@ async fn publish_vs_revoke_ends_in_a_serialisable_state_every_round() {
             other => panic!("round {round}: publish answered {other}: {s:?}"),
         }
     }
-    eprintln!("publish vs revoke (50 rounds): {published} published first, {refused} refused");
+    overlap.finish(
+        "publish vs revoke",
+        50,
+        &format!("{published} published first, {refused} refused"),
+    );
 }
 
 // ---------------------------------------------------------------------------------------------
 // TC-PUB-CON-01 (event part)
 // ---------------------------------------------------------------------------------------------
 
+/// End-state invariants of ten simultaneous publishes. It would also pass without the event
+/// `FOR UPDATE` (publish is idempotent per row); the lock is proven by the `blocked_then` tests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn ten_concurrent_publishes_all_succeed_with_one_published_at() {
@@ -627,16 +709,20 @@ async fn update_vs_revoke_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
     let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
     let (mut updated, mut refused) = (0, 0);
+    let mut overlap = Overlap::default();
 
-    for round in 0..20_u64 {
+    for round in 0..50_u64 {
         reinstate(&w.ctx, w.speaker.id).await;
         let pid = w.published(&[]).await;
         let before = row(&w.ctx, &pid).await;
-        let outs = together(vec![
+        let (outs, overlapped) = race(
+            round,
             update(&w.ctx, &speaker, &pid, title_patch("Edited")),
-            after(sweep(round, 1_000), revoke(&w.ctx, &admin, &w.speaker)),
-        ])
+            revoke(&w.ctx, &admin, &w.speaker),
+            true,
+        )
         .await;
+        overlap.record(overlapped);
 
         assert_no_server_errors(&outs);
         let s = summary(&outs);
@@ -654,7 +740,11 @@ async fn update_vs_revoke_ends_in_a_serialisable_state_every_round() {
             other => panic!("round {round}: update answered {other}: {s:?}"),
         }
     }
-    eprintln!("update vs revoke (20 rounds): {updated} updated first, {refused} refused");
+    overlap.finish(
+        "update vs revoke",
+        50,
+        &format!("{updated} updated first, {refused} refused"),
+    );
 }
 
 /// Create vs revoke, for a speaker creating their own event. Either 201 and exactly one event
@@ -665,15 +755,19 @@ async fn create_vs_revoke_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
     let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
     let (mut created, mut refused) = (0, 0);
+    let mut overlap = Overlap::default();
 
-    for round in 0..20 {
+    for round in 0..20_u64 {
         reinstate(&w.ctx, w.speaker.id).await;
         exec(&w.ctx, "DELETE FROM events").await;
-        let outs = together(vec![
+        let (outs, overlapped) = race(
+            round,
             create(&w.ctx, &speaker, None),
             revoke(&w.ctx, &admin, &w.speaker),
-        ])
+            false,
+        )
         .await;
+        overlap.record(overlapped);
 
         assert_no_server_errors(&outs);
         let s = summary(&outs);
@@ -691,7 +785,11 @@ async fn create_vs_revoke_ends_in_a_serialisable_state_every_round() {
             other => panic!("round {round}: create answered {other}: {s:?}"),
         }
     }
-    eprintln!("create vs revoke (20 rounds): {created} created first, {refused} refused");
+    overlap.finish(
+        "create vs revoke",
+        20,
+        &format!("{created} created first, {refused} refused"),
+    );
 }
 
 /// Cancel vs publish of a draft. Publish always succeeds. Either publish ran first and the cancel
@@ -704,14 +802,18 @@ async fn cancel_vs_publish_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
     let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
     let (mut publish_first, mut cancel_first) = (0, 0);
+    let mut overlap = Overlap::default();
 
-    for round in 0..20 {
+    for round in 0..20_u64 {
         let pid = w.draft().await;
-        let outs = together(vec![
+        let (outs, overlapped) = race(
+            round,
             publish(&w.ctx, &speaker, &pid),
             cancel(&w.ctx, &admin, &pid),
-        ])
+            false,
+        )
         .await;
+        overlap.record(overlapped);
 
         assert_no_server_errors(&outs);
         let s = summary(&outs);
@@ -732,8 +834,10 @@ async fn cancel_vs_publish_ends_in_a_serialisable_state_every_round() {
             other => panic!("round {round}: cancel answered {other}: {s:?}"),
         }
     }
-    eprintln!(
-        "cancel vs publish (20 rounds): {publish_first} publish first, {cancel_first} cancel first"
+    overlap.finish(
+        "cancel vs publish",
+        20,
+        &format!("{publish_first} publish first, {cancel_first} cancel first"),
     );
 }
 
@@ -742,23 +846,31 @@ async fn cancel_vs_publish_ends_in_a_serialisable_state_every_round() {
 /// of the two). Odd rounds send 20 and 3 (3 is below the 5 registrations): the 3 is always 409
 /// `capacity_below_registrations`, the 20 is 200 and the final capacity is 20. The CHECK
 /// `registered_count <= capacity` is never what refuses a request.
+///
+/// This checks end-state invariants only. It passes even without the event `FOR UPDATE`; the
+/// lock itself is proven by `capacity_change_is_judged_against_the_registrations_committed_...`
+/// (`blocked_then`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
 async fn concurrent_capacity_updates_keep_the_capacity_invariant() {
     let w = world().await;
     let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
     let (mut wins_20, mut wins_8) = (0, 0);
+    let mut overlap = Overlap::default();
 
-    for round in 0..20 {
+    for round in 0..20_u64 {
         let low = if round % 2 == 0 { 8 } else { 3 };
         let pid = w
             .published(&[("capacity", "10"), ("registered_count", "5")])
             .await;
-        let outs = together(vec![
+        let (outs, overlapped) = race(
+            round,
             update(&w.ctx, &speaker, &pid, capacity_patch(20)),
             update(&w.ctx, &admin, &pid, capacity_patch(low)),
-        ])
+            false,
+        )
         .await;
+        overlap.record(overlapped);
 
         assert_no_server_errors(&outs);
         let s = summary(&outs);
@@ -786,7 +898,11 @@ async fn concurrent_capacity_updates_keep_the_capacity_invariant() {
             assert_eq!(after.capacity, 20, "round {round}: {s:?}");
         }
     }
-    eprintln!("capacity updates (10 valid-pair rounds): 20 won {wins_20}, 8 won {wins_8}");
+    overlap.finish(
+        "capacity updates",
+        20,
+        &format!("valid pair: 20 won {wins_20}, 8 won {wins_8}"),
+    );
 }
 
 /// Admin reassigns a draft to B while another admin revokes B. Either the PATCH committed first
@@ -799,19 +915,23 @@ async fn reassign_vs_revoke_of_the_new_speaker_ends_in_a_serialisable_state_ever
     let other = create_speaker(&w.ctx, "other@example.test").await;
     let admin = actor_of(&w.admin);
     let (mut assigned, mut refused) = (0, 0);
+    let mut overlap = Overlap::default();
 
-    for round in 0..20_u64 {
+    for round in 0..50_u64 {
         reinstate(&w.ctx, other.id).await;
         let pid = w.draft().await;
         let patch = EventPatch {
             speaker_id: Some(Some(other.pid.to_string())),
             ..EventPatch::default()
         };
-        let outs = together(vec![
+        let (outs, overlapped) = race(
+            round,
             update(&w.ctx, &admin, &pid, patch),
-            after(sweep(round, 1_000), revoke(&w.ctx, &admin, &other)),
-        ])
+            revoke(&w.ctx, &admin, &other),
+            true,
+        )
         .await;
+        overlap.record(overlapped);
 
         assert_no_server_errors(&outs);
         let s = summary(&outs);
@@ -829,7 +949,11 @@ async fn reassign_vs_revoke_of_the_new_speaker_ends_in_a_serialisable_state_ever
             other => panic!("round {round}: reassign answered {other}: {s:?}"),
         }
     }
-    eprintln!("reassign vs revoke (20 rounds): {assigned} assigned first, {refused} refused");
+    overlap.finish(
+        "reassign vs revoke",
+        50,
+        &format!("{assigned} assigned first, {refused} refused"),
+    );
 }
 
 // ---------------------------------------------------------------------------------------------

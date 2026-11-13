@@ -213,3 +213,37 @@ None. Every deterministic and randomised test passed against the existing code o
   - run 2: unit 58 passed; integration 266 passed, 0 failed (207.6 s)
   - run 3: unit 58 passed; integration 266 passed, 0 failed (209.8 s)
 - No flaky test seen. The `panicked at tests\requests\errors.rs:318` line in the output is the deliberate `boom()` panic of `v12_rejection_paths_table`; the test passes.
+
+### ws-D review fixes
+
+Response to `review-d.md` (CHANGES_REQUESTED on `27da3c5`: 1 MAJOR, 5 MINOR). Test-only changes; no production code touched.
+
+- **MAJOR-1 (fixed).** The 0-49 ms `tokio::time::sleep` offset made the races sequential (publish commits in about 1 ms). Replaced by `race(round, a, b, staggered)` in `tests/services/event_concurrency.rs`:
+  - both jobs are released by one `Barrier`; the offset is a busy-wait (`yield_now` loop on `Instant`), 0 to 2.9 ms in 120 us steps, applied to alternate sides (even rounds delay the second job, odd rounds the first);
+  - the stagger is used for the three races where the revoke would otherwise always win (publish, update, reassign vs revoke); create vs revoke, cancel vs publish and the capacity race start at the barrier with no offset;
+  - each job records `Instant` start (after its own offset) and end; a round "overlaps" when the latest start is before the earliest end. `Overlap::finish` logs the split and the overlap count and asserts at least 40% of rounds overlap. It never asserts that both outcome branches occur. Only serialisable end states are asserted, as before;
+  - update vs revoke and reassign vs revoke now run 50 rounds (the offset range needs them); publish vs revoke stays at 50; the others stay at 20;
+  - the `:556` assertion message now says "revoke always succeeds", and the `:104-106` comment no longer calls revoke a cheap statement.
+- **MINOR-1 (fixed).** The doc comments of the 10-concurrent-publish test and the capacity race say they check end-state invariants and pass without the event lock; `blocked_then` tests prove the lock.
+- **MINOR-2 (fixed).** BOLA collects every 404 body (all routes, speaker and plain user, unknown ids, guest GET) into a `BTreeSet` and asserts one distinct body; the foreign-published test does the same for the 403 body.
+- **MINOR-3 (fixed).** The two no-echo probes `.../SECRETTEXT/publish` and `/cancel` are now POSTs (400 or 404, marker absent); the GET probes assert 404.
+- **MINOR-4 (fixed).** The `online_url` list scan asserts the lists hold the seeded events (2 published, 1 each completed/cancelled/draft; public `status=draft` is asserted to be 400).
+- **MINOR-5 (fixed).** `tests/security/mod.rs` normalised to LF.
+
+Real results (overlap = rounds whose two requests overlapped in time; split = first outcome / second outcome).
+
+| Race | Rounds | Standalone run A | Standalone run B | Full run 1 | Full run 2 |
+|---|---|---|---|---|---|
+| publish vs revoke: published first / refused | 50 | 15/35, overlap 50 | 18/32, overlap 50 | 17/33, 50 | 18/32, 50 |
+| update vs revoke: updated / refused | 50 | 16/34, 50 | 18/32, 50 | 17/33, 50 | 18/32, 50 |
+| reassign vs revoke: assigned / refused | 50 | 13/37, 50 | 11/39, 50 | 14/36, 50 | 10/40, 50 |
+| create vs revoke: created / refused | 20 | 11/9, 20 | 8/12, 20 | 9/11, 20 | 7/13, 20 |
+| cancel vs publish: publish first / cancel first | 20 | 12/8, 20 | 10/10, 20 | 6/14, 20 | 6/14, 20 |
+| capacity (valid pair): 20 won / 8 won | 20 | 5/5, 20 | 6/4, 20 | 8/2, 20 | 4/6, 20 |
+
+The overlap counter measures request-interval overlap (start to answer), which is a weak definition for the race with the stagger; the real evidence that the order is contended is the split, where both orders now occur in every run of publish, update and reassign (earlier the split was 48/2 or 50/0).
+
+Gate (real results):
+- `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean (it asked for `is_multiple_of`).
+- `cargo test --test mod -- event_concurrency` twice on its own: 14 passed each time (13.8 s, 13.6 s).
+- `cargo test --workspace` twice: run 1 unit 58, integration 266 passed (194.4 s); run 2 unit 58, integration 266 passed (195.2 s); 0 failures.

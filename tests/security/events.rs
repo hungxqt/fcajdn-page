@@ -4,6 +4,8 @@
 
 use event_platform::{app::App, models::_entities::users};
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
+use std::collections::BTreeSet;
+
 use serde_json::{json, Value};
 use serial_test::serial;
 
@@ -117,6 +119,8 @@ async fn a_foreign_draft_is_indistinguishable_from_a_missing_event() {
         .await;
         assert_eq!(own.status, 200, "{}", own.text);
 
+        // Every 404 body, over all routes, actors and unknown ids, must be one and the same.
+        let mut bodies = BTreeSet::new();
         for (method, path, body) in &routes {
             let missing_path = path.replace(&pid, UNKNOWN);
             for (who, token) in [("speaker", &intruder_token), ("user", &plain_token)] {
@@ -133,21 +137,25 @@ async fn a_foreign_draft_is_indistinguishable_from_a_missing_event() {
                     "{who} {method} {path}: same body as an unknown id"
                 );
                 assert_eq!(foreign.json()["error"], "not_found");
+                bodies.insert(foreign.text.clone());
+                bodies.insert(missing.text.clone());
             }
             // A guest cannot see a draft either (GET only; writes need a token).
             if *method == "GET" {
                 let foreign = send(&request, method, path, None, None).await;
                 let missing = send(&request, method, &missing_path, None, None).await;
                 assert_eq!((foreign.status, &foreign.text), (404, &missing.text));
+                bodies.insert(foreign.text.clone());
             }
         }
+        assert_eq!(bodies.len(), 1, "one shared 404 body: {bodies:?}");
         assert_eq!(row(&ctx, &pid).await, before, "no write got through");
     })
     .await;
 }
 
 /// A published event of someone else is visible, so writes on it are 403 (never 404 and never a
-/// change), with the same body as for any forbidden write.
+/// change), with one shared body for every forbidden write.
 #[tokio::test]
 #[serial]
 async fn a_foreign_published_event_is_forbidden_not_hidden() {
@@ -159,6 +167,7 @@ async fn a_foreign_published_event_is_forbidden_not_hidden() {
 
         let patch_body = json!({"title": "Hijacked title"});
         let cancel_body = json!({"reason": "Hijacked"});
+        let mut bodies = BTreeSet::new();
         for (method, path, body) in [
             ("PATCH", format!("{BASE}/{pid}"), Some(&patch_body)),
             ("DELETE", format!("{BASE}/{pid}"), None),
@@ -168,7 +177,9 @@ async fn a_foreign_published_event_is_forbidden_not_hidden() {
             let answer = send(&request, method, &path, Some(&intruder_token), body).await;
             assert_eq!(answer.status, 403, "{method} {path}: {}", answer.text);
             assert_eq!(answer.json()["error"], "forbidden");
+            bodies.insert(answer.text.clone());
         }
+        assert_eq!(bodies.len(), 1, "one shared 403 body: {bodies:?}");
         assert_eq!(row(&ctx, &pid).await, before);
     })
     .await;
@@ -377,11 +388,23 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
         assert!(!broken.text().contains(MARKER), "{}", broken.text());
         for path in [
             format!("{BASE}/{MARKER}"),
-            format!("{BASE}/{MARKER}/publish"),
-            format!("{BASE}/{MARKER}/cancel"),
             format!("{ADMIN_USERS}/{MARKER}"),
         ] {
             let answer = send(&request, "GET", &path, Some(&admin_token), None).await;
+            assert_eq!(answer.status, 404, "{path}");
+            assert_marker_absent(&answer, &path);
+        }
+        // Publish and cancel are POST routes: a malformed pid must reach the handler.
+        for (path, body) in [
+            (format!("{BASE}/{MARKER}/publish"), json!({})),
+            (format!("{BASE}/{MARKER}/cancel"), json!({"reason": "x"})),
+        ] {
+            let answer = send(&request, "POST", &path, Some(&admin_token), Some(&body)).await;
+            assert!(
+                answer.status == 400 || answer.status == 404,
+                "{path}: {}",
+                answer.status
+            );
             assert_marker_absent(&answer, &path);
         }
 
@@ -609,8 +632,24 @@ async fn online_url_never_leaks_in_a_list() {
                     "{list}?status={status}: online_url leaked: {}",
                     answer.text
                 );
-                if answer.status == 200 {
-                    for item in answer.json()["data"].as_array().unwrap() {
+                // The scan must really see the seeded events: 2 published, and 1 each of the
+                // others. The public list refuses `status=draft` (400, nothing to scan).
+                if list == BASE && status == "draft" {
+                    assert_eq!(answer.status, 400, "{}", answer.text);
+                } else {
+                    assert_eq!(
+                        answer.status, 200,
+                        "{list}?status={status}: {}",
+                        answer.text
+                    );
+                    let data = answer.json()["data"].as_array().unwrap().clone();
+                    let expected = if status == "published" { 2 } else { 1 };
+                    assert_eq!(
+                        data.len(),
+                        expected,
+                        "{list}?status={status}: seeded events"
+                    );
+                    for item in &data {
                         assert!(item.get("online_url").is_none_or(Value::is_null));
                         assert!(item
                             .get("location")
