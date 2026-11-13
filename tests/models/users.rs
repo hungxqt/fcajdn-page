@@ -1,369 +1,282 @@
-use chrono::{offset::Local, Duration};
 use event_platform::{
     app::App,
-    models::users::{self, Model, RegisterParams},
+    authz::{AccountStatus, Role},
+    models::{_entities::users, users::Model},
 };
-use insta::assert_debug_snapshot;
-use loco_rs::testing::prelude::*;
-use sea_orm::{ActiveModelTrait, ActiveValue, IntoActiveModel};
+use loco_rs::{auth::jwt::JWT, model::ModelError, testing::prelude::*};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, IntoActiveModel};
 use serial_test::serial;
 
-macro_rules! configure_insta {
-    ($($expr:expr),*) => {
-        let mut settings = insta::Settings::clone_current();
-        settings.set_prepend_module_to_snapshot(false);
-        settings.set_snapshot_suffix("users");
-        let _guard = settings.bind_to_scope();
-    };
+use crate::support::{create_user, reload, TEST_PASSWORD};
+
+const INSERT_PREFIX: &str = "INSERT INTO users (pid, email, password, api_key, name";
+
+/// Run raw SQL and return the error text (panics when the statement succeeds).
+async fn expect_db_error(db: &sea_orm::DatabaseConnection, sql: &str) -> String {
+    db.execute_unprepared(sql)
+        .await
+        .expect_err(&format!("statement should be rejected: {sql}"))
+        .to_string()
 }
 
 #[tokio::test]
 #[serial]
-async fn test_can_validate_model() {
-    configure_insta!();
+async fn check_constraints_reject_bad_rows() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
 
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-
-    let invalid_user = users::ActiveModel {
-        name: ActiveValue::set("1".to_string()),
-        email: ActiveValue::set("invalid-email".to_string()),
-        ..Default::default()
-    };
-
-    let res = invalid_user.insert(&boot.app_context.db).await;
-
-    assert_debug_snapshot!(res);
-}
-
-#[tokio::test]
-#[serial]
-async fn can_create_with_password() {
-    configure_insta!();
-
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-
-    let params = RegisterParams {
-        email: "test@framework.com".to_string(),
-        password: "1234".to_string(),
-        name: "framework".to_string(),
-    };
-
-    let user = Model::create_with_password(&boot.app_context.db, &params)
-        .await
-        .expect("a user should be created");
-
-    // Snapshot only the fields this test is about, never the whole `Model`.
-    // A whole-model snapshot encodes every column, so adding one field to
-    // `users` — the first thing most apps do — fails every such test at once
-    // and buries the one real change in a pile of mechanical re-blessing.
-    // Anything the snapshot does not cover, assert directly:
-    assert_ne!(
-        user.password, params.password,
-        "the password must be stored hashed, never in the clear"
-    );
-    assert_debug_snapshot!((user.email, user.name));
-}
-#[tokio::test]
-#[serial]
-async fn handle_create_with_password_with_duplicate() {
-    configure_insta!();
-
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-    seed::<App>(&boot.app_context)
-        .await
-        .expect("Failed to seed database");
-
-    let new_user = Model::create_with_password(
-        &boot.app_context.db,
-        &RegisterParams {
-            email: "user1@example.com".to_string(),
-            password: "1234".to_string(),
-            name: "framework".to_string(),
-        },
+    // ck_users_email_lowercase
+    let err = expect_db_error(
+        db,
+        &format!(
+            "{INSERT_PREFIX}) VALUES (gen_random_uuid(), 'Upper@Example.com', 'h', 'k1', 'n')"
+        ),
     )
     .await;
+    assert!(err.contains("ck_users_email_lowercase"), "{err}");
 
-    assert_debug_snapshot!(new_user);
-}
+    // ck_users_role
+    let err = expect_db_error(
+        db,
+        &format!("{INSERT_PREFIX}, role) VALUES (gen_random_uuid(), 'a@example.com', 'h', 'k2', 'n', 'root')"),
+    )
+    .await;
+    assert!(err.contains("ck_users_role"), "{err}");
 
-#[tokio::test]
-#[serial]
-async fn can_find_by_email() {
-    configure_insta!();
+    // ck_users_status
+    let err = expect_db_error(
+        db,
+        &format!("{INSERT_PREFIX}, status) VALUES (gen_random_uuid(), 'b@example.com', 'h', 'k3', 'n', 'gone')"),
+    )
+    .await;
+    assert!(err.contains("ck_users_status"), "{err}");
 
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-    seed::<App>(&boot.app_context)
-        .await
-        .expect("Failed to seed database");
+    // ck_users_status_reason: suspended requires a reason
+    let err = expect_db_error(
+        db,
+        &format!("{INSERT_PREFIX}, status) VALUES (gen_random_uuid(), 'c@example.com', 'h', 'k4', 'n', 'suspended')"),
+    )
+    .await;
+    assert!(err.contains("ck_users_status_reason"), "{err}");
 
-    let existing_user = Model::find_by_email(&boot.app_context.db, "user1@example.com").await;
-    let non_existing_user_results =
-        Model::find_by_email(&boot.app_context.db, "un@existing-email.com").await;
-
-    // Narrowed on purpose — see `can_create_with_password` above.
-    assert_debug_snapshot!(existing_user.map(|user| (user.email, user.name)));
-    assert_debug_snapshot!(non_existing_user_results.map(|user| (user.email, user.name)));
-}
-
-#[tokio::test]
-#[serial]
-async fn can_find_by_pid() {
-    configure_insta!();
-
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-    seed::<App>(&boot.app_context)
-        .await
-        .expect("Failed to seed database");
-
-    let existing_user =
-        Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111").await;
-    let non_existing_user_results =
-        Model::find_by_pid(&boot.app_context.db, "23232323-2323-2323-2323-232323232323").await;
-
-    // Narrowed on purpose — see `can_create_with_password` above.
-    assert_debug_snapshot!(existing_user.map(|user| (user.pid, user.email)));
-    assert_debug_snapshot!(non_existing_user_results.map(|user| (user.pid, user.email)));
-}
-
-#[tokio::test]
-#[serial]
-async fn can_verification_token() {
-    configure_insta!();
-
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-    seed::<App>(&boot.app_context)
-        .await
-        .expect("Failed to seed database");
-
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID");
-
-    assert!(
-        user.email_verification_sent_at.is_none(),
-        "Expected no email verification sent timestamp"
-    );
-    assert!(
-        user.email_verification_token.is_none(),
-        "Expected no email verification token"
-    );
-
-    let result = user
-        .into_active_model()
-        .set_email_verification_sent(&boot.app_context.db)
+    // ck_users_counters: every counter must be >= 0
+    for column in [
+        "token_version",
+        "failed_login_attempts",
+        "email_verification_generation",
+        "password_reset_generation",
+    ] {
+        let err = expect_db_error(
+            db,
+            &format!("{INSERT_PREFIX}, {column}) VALUES (gen_random_uuid(), 'd@example.com', 'h', 'k5', 'n', -1)"),
+        )
         .await;
+        assert!(err.contains("ck_users_counters"), "{column}: {err}");
+    }
 
-    assert!(result.is_ok(), "Failed to set email verification sent");
+    // an UPDATE is checked too
+    let user = create_user(&boot.app_context, "e@example.com", TEST_PASSWORD, true).await;
+    let err = expect_db_error(
+        db,
+        &format!("UPDATE users SET role = 'root' WHERE id = {}", user.id),
+    )
+    .await;
+    assert!(err.contains("ck_users_role"), "{err}");
 
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID after setting verification sent");
-
-    assert!(
-        user.email_verification_sent_at.is_some(),
-        "Expected email verification sent timestamp to be present"
-    );
-    assert!(
-        user.email_verification_token.is_some(),
-        "Expected email verification token to be present"
-    );
+    // a valid suspended row is accepted
+    db.execute_unprepared(&format!(
+        "UPDATE users SET status = 'suspended', status_reason = 'abuse' WHERE id = {}",
+        user.id
+    ))
+    .await
+    .expect("suspended with a reason is valid");
 }
 
 #[tokio::test]
 #[serial]
-async fn can_set_forgot_password_sent() {
-    configure_insta!();
-
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-    seed::<App>(&boot.app_context)
-        .await
-        .expect("Failed to seed database");
-
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID");
-
-    assert!(
-        user.reset_sent_at.is_none(),
-        "Expected no reset sent timestamp"
-    );
-    assert!(user.reset_token.is_none(), "Expected no reset token");
-
-    let result = user
-        .into_active_model()
-        .set_forgot_password_sent(&boot.app_context.db)
-        .await;
-
-    assert!(result.is_ok(), "Failed to set forgot password sent");
-
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID after setting forgot password sent");
-
-    assert!(
-        user.reset_sent_at.is_some(),
-        "Expected reset sent timestamp to be present"
-    );
-    assert!(
-        user.reset_token.is_some(),
-        "Expected reset token to be present"
-    );
-}
-
-#[tokio::test]
-#[serial]
-async fn can_verified() {
-    configure_insta!();
-
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-    seed::<App>(&boot.app_context)
-        .await
-        .expect("Failed to seed database");
-
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID");
-
-    assert!(
-        user.email_verified_at.is_none(),
-        "Expected email to be unverified"
-    );
-
-    let result = user
-        .into_active_model()
-        .verified(&boot.app_context.db)
-        .await;
-
-    assert!(result.is_ok(), "Failed to mark email as verified");
-
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID after verification");
-
-    assert!(
-        user.email_verified_at.is_some(),
-        "Expected email to be verified"
-    );
-}
-
-#[tokio::test]
-#[serial]
-async fn can_reset_password() {
-    configure_insta!();
-
-    let boot = boot_test::<App>()
-        .await
-        .expect("Failed to boot test application");
-    seed::<App>(&boot.app_context)
-        .await
-        .expect("Failed to seed database");
-
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID");
-
-    assert!(
-        user.verify_password("12341234"),
-        "Password verification failed for original password"
-    );
-
-    let result = user
-        .clone()
-        .into_active_model()
-        .reset_password(&boot.app_context.db, "new-password")
-        .await;
-
-    assert!(result.is_ok(), "Failed to reset password");
-
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-        .await
-        .expect("Failed to find user by PID after password reset");
-
-    assert!(
-        user.verify_password("new-password"),
-        "Password verification failed for new password"
-    );
-}
-
-#[tokio::test]
-#[serial]
-async fn magic_link() {
+async fn pid_is_unique() {
     let boot = boot_test::<App>().await.unwrap();
-    seed::<App>(&boot.app_context).await.unwrap();
+    let db = &boot.app_context.db;
+    db.execute_unprepared(&format!(
+        "{INSERT_PREFIX}) VALUES ('11111111-1111-1111-1111-111111111111', 'p1@example.com', 'h', 'ka', 'n')"
+    ))
+    .await
+    .unwrap();
+    let err = expect_db_error(
+        db,
+        &format!("{INSERT_PREFIX}) VALUES ('11111111-1111-1111-1111-111111111111', 'p2@example.com', 'h', 'kb', 'n')"),
+    )
+    .await;
+    assert!(err.contains("uq_users_pid"), "{err}");
+}
 
-    let user = Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
+#[tokio::test]
+#[serial]
+async fn status_changed_by_is_set_null_when_the_admin_is_deleted() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let admin = create_user(ctx, "admin@example.com", TEST_PASSWORD, true).await;
+    let target = create_user(ctx, "target@example.com", TEST_PASSWORD, true).await;
+    ctx.db
+        .execute_unprepared(&format!(
+            "UPDATE users SET status = 'suspended', status_reason = 'x', status_changed_by = {} WHERE id = {}",
+            admin.id, target.id
+        ))
         .await
         .unwrap();
+    ctx.db
+        .execute_unprepared(&format!("DELETE FROM users WHERE id = {}", admin.id))
+        .await
+        .unwrap();
+    assert_eq!(reload(ctx, target.id).await.status_changed_by, None);
+}
 
+#[tokio::test]
+#[serial]
+async fn new_columns_have_the_documented_defaults() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "defaults@example.com", TEST_PASSWORD, false).await;
+    assert_eq!(user.role, "user");
+    assert_eq!(user.status, "active");
+    assert_eq!(user.token_version, 0);
+    assert_eq!(user.failed_login_attempts, 0);
+    assert_eq!(user.email_verification_generation, 0);
+    assert_eq!(user.password_reset_generation, 0);
+    assert!(user.locked_until.is_none());
+    assert!(user.email_verified_at.is_none());
+    assert_eq!(user.role().unwrap(), Role::User);
+    assert_eq!(user.account_status().unwrap(), AccountStatus::Active);
+    let actor = user.to_actor().unwrap();
+    assert_eq!((actor.id, actor.pid), (user.id, user.pid));
+}
+
+/// V3: nothing in the stack maintains `updated_at` on UPDATE. The model's `before_save` does it
+/// for ActiveModel updates; raw SQL leaves it alone (so every raw `UPDATE users` in the code
+/// base sets it explicitly).
+#[tokio::test]
+#[serial]
+async fn v3_updated_at_is_maintained_by_before_save_only() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "v3@example.com", TEST_PASSWORD, true).await;
+
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    let mut am = user.clone().into_active_model();
+    am.name = Set("Renamed".to_string());
+    let updated = am.update(&ctx.db).await.unwrap();
     assert!(
-        user.magic_link_token.is_none(),
-        "Magic link token should be initially unset"
+        updated.updated_at > user.updated_at,
+        "ActiveModel update must advance updated_at"
     );
-    assert!(
-        user.magic_link_expiration.is_none(),
-        "Magic link expiration should be initially unset"
-    );
+    assert_eq!(updated.created_at, user.created_at);
 
-    let create_result = user
-        .into_active_model()
-        .create_magic_link(&boot.app_context.db)
-        .await;
-
-    assert!(
-        create_result.is_ok(),
-        "Failed to create magic link: {:?}",
-        create_result.unwrap_err()
-    );
-
-    let updated_user =
-        Model::find_by_pid(&boot.app_context.db, "11111111-1111-1111-1111-111111111111")
-            .await
-            .expect("Failed to refetch user after magic link creation");
-
-    assert!(
-        updated_user.magic_link_token.is_some(),
-        "Magic link token should be set after creation"
-    );
-
-    let magic_link_token = updated_user.magic_link_token.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    ctx.db
+        .execute_unprepared(&format!(
+            "UPDATE users SET name = 'Raw' WHERE id = {}",
+            user.id
+        ))
+        .await
+        .unwrap();
     assert_eq!(
-        magic_link_token.len(),
-        users::MAGIC_LINK_LENGTH as usize,
-        "Magic link token length does not match expected length"
+        reload(ctx, user.id).await.updated_at,
+        updated.updated_at,
+        "no trigger: a raw UPDATE does not touch updated_at"
     );
+}
 
+#[tokio::test]
+#[serial]
+async fn model_validation_rejects_short_names_and_bad_emails_on_insert() {
+    let boot = boot_test::<App>().await.unwrap();
+    let invalid = users::ActiveModel {
+        name: Set("1".to_string()),
+        email: Set("invalid-email".to_string()),
+        ..Default::default()
+    };
+    assert!(invalid.insert(&boot.app_context.db).await.is_err());
+}
+
+#[tokio::test]
+#[serial]
+async fn partial_active_model_update_does_not_panic_validation() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "partial@example.com", TEST_PASSWORD, true).await;
+    // Only `token_version` is set: name and email are NotSet.
+    let am = users::ActiveModel {
+        id: sea_orm::ActiveValue::Unchanged(user.id),
+        token_version: Set(7),
+        ..Default::default()
+    };
+    let updated = am.update(&ctx.db).await.unwrap();
+    assert_eq!(updated.token_version, 7);
+}
+
+#[tokio::test]
+#[serial]
+async fn can_find_by_email_and_pid() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "find@example.com", TEST_PASSWORD, true).await;
+
+    let found = Model::find_by_email(&ctx.db, "find@example.com")
+        .await
+        .unwrap();
+    assert_eq!(found.id, user.id);
+    let found = Model::find_by_pid(&ctx.db, &user.pid.to_string())
+        .await
+        .unwrap();
+    assert_eq!(found.id, user.id);
+
+    assert!(matches!(
+        Model::find_by_email(&ctx.db, "nobody@example.com").await,
+        Err(ModelError::EntityNotFound)
+    ));
+    assert!(matches!(
+        Model::find_by_pid(&ctx.db, "not-a-uuid").await,
+        Err(ModelError::EntityNotFound)
+    ));
+    assert!(matches!(
+        Model::find_by_pid(&ctx.db, "23232323-2323-2323-2323-232323232323").await,
+        Err(ModelError::EntityNotFound)
+    ));
+}
+
+#[tokio::test]
+#[serial]
+async fn password_is_stored_hashed_and_verifies() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user = create_user(&boot.app_context, "pw@example.com", TEST_PASSWORD, true).await;
+    assert_ne!(user.password, TEST_PASSWORD);
+    assert!(user.password.starts_with("$argon2id$"));
+    assert!(user.verify_password(TEST_PASSWORD));
+    assert!(!user.verify_password("wrong password value"));
+}
+
+#[tokio::test]
+#[serial]
+async fn generated_jwt_carries_pid_and_token_version() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "jwt@example.com", TEST_PASSWORD, true).await;
+    let mut am = user.into_active_model();
+    am.token_version = Set(3);
+    let user = am.update(&ctx.db).await.unwrap();
+
+    let jwt_config = ctx.config.get_jwt_config().unwrap();
+    let token = user
+        .generate_jwt(&jwt_config.secret, jwt_config.expiration)
+        .unwrap();
+    let claims = JWT::new(&jwt_config.secret)
+        .validate(&token)
+        .unwrap()
+        .claims;
+    assert_eq!(claims.pid, user.pid.to_string());
+    assert_eq!(claims.claims.get("tv").and_then(|v| v.as_i64()), Some(3));
     assert!(
-        updated_user.magic_link_expiration.is_some(),
-        "Magic link expiration should be set after creation"
-    );
-
-    let now = Local::now();
-    let should_expired_at = now + Duration::minutes(users::MAGIC_LINK_EXPIRATION_MIN.into());
-    let actual_expiration = updated_user.magic_link_expiration.unwrap();
-
-    assert!(
-        actual_expiration >= now,
-        "Magic link expiration should be in the future or now"
-    );
-
-    assert!(
-        actual_expiration <= should_expired_at,
-        "Magic link expiration exceeds expected maximum expiration time"
+        !claims.claims.contains_key("role") && !claims.claims.contains_key("email"),
+        "role and email must not be in the token"
     );
 }

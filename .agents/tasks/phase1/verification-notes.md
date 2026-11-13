@@ -51,3 +51,41 @@ Design-doc impact: none; optional note under the middleware configuration that a
 - `config/test.yaml` sets `database.max_connections: 25`, `connect_timeout: 5000`, `acquire_timeout: 10000` (the starter's 500 ms connect timeout is too tight for 25-way concurrency tests).
 - `cargo audit`: `libsqlite3-sys 0.37.0` (RUSTSEC-2026-0459) appears only as a `Cargo.lock` entry (optional sqlx-sqlite dependency); `cargo tree -i libsqlite3-sys` prints "nothing to print", so it is not compiled. It is ignored in `.cargo/audit.toml`. `unsafe-libyaml` (RUSTSEC-2024-0449, unmaintained notice) is transitive via loco-gen 1.3.1 and is reported as an allowed warning; it is listed in `deny.toml` `[advisories] ignore` with the reason.
 - The generated `AGENTS.md` and `.claude/` are kept as generated. `AGENTS.md` suggests "fat model, slim controller"; the design (section 5) puts business logic in `services/`, which is the rule for this project.
+
+## V3 — `updated_at` auto-maintenance (ws-B)
+Status: Resolved
+Evidence:
+- Source, loco-rs 1.3.1 `src/schema.rs` lines 34-37 (`timestamps_tz`): `created_at` and `updated_at` are created with `DEFAULT CURRENT_TIMESTAMP` only. No trigger is created anywhere in `loco-rs` or the starter migration (`grep TRIGGER` finds only unrelated code in `controller/monitoring.rs` and `notifications/mod.rs`).
+- Source, sea-orm 2.0.4 `src/entity/active_model.rs` line 1058: the documented way to maintain `updated_at` is `self.updated_at = Set(...)` inside `ActiveModelBehavior::before_save`. SeaORM does not do it on its own.
+- Implementation: `src/models/users.rs` `before_save` sets `updated_at = now` when `insert == false`. Every raw SQL statement on `users` (`identity::record_failed_login`, `identity::logout_all`) sets `updated_at = now()` explicitly. Tests that plant state with raw SQL do not rely on `updated_at`.
+- Test `models::users::v3_updated_at_is_maintained_by_before_save_only`: an ActiveModel update advances `updated_at` (passes); a raw `UPDATE users SET name = ...` leaves it unchanged (passes), which proves there is no trigger. `requests::me::patch_me_updates_and_trims_the_name` and `requests::auth::reset_password_updates_counters_clears_state_and_is_single_use` assert it through the API.
+Conclusion: Neither Loco nor SeaORM maintains `updated_at` on update. The app does it in `before_save` and in raw SQL. Updates that bypass `before_save` (`update_many`, raw SQL) must set it themselves.
+Design-doc impact: 6.1 row "Timestamp": replace the **[Verify]** with the result above; 18.3 V3 -> Resolved.
+
+## V9 follow-up — preflight on an existing API route (ws-B)
+Status: Resolved
+Evidence: development server, `OPTIONS /api/v1/auth/login` with `Origin: http://localhost:3000`, `Access-Control-Request-Method: POST`, `Access-Control-Request-Headers: content-type,authorization` -> 200 with `Access-Control-Allow-Origin: http://localhost:3000`, `Access-Control-Allow-Methods: GET,POST,PUT,PATCH,DELETE,OPTIONS`, `Access-Control-Allow-Headers: authorization,content-type,x-request-id`, `Access-Control-Max-Age: 600`, plus the `github` secure headers (`Content-Security-Policy`, `Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, ...), `X-Request-ID`.
+Conclusion: The open point from ws-A is closed: CORS and secure headers work together on a real API route.
+Design-doc impact: none.
+
+## V13 — first observation of the enqueue helper (ws-B; ws-D owns the test evidence)
+Status: Open (ws-D completes)
+Evidence: dev server (`LOCO_ENV=development`, `workers.mode: BackgroundQueue`), `POST /api/v1/auth/register` with a new email returned 202, then
+`select name, priority, unique_key, status, task_data from pg_loco_queue` ->
+`AuthEmailWorker | 100 | auth:verification:1:1 | queued | {"kind": "verification", "user_id": 1, "generation": 1}`. A second register with the same email returned the same 202 and enqueued nothing. The row was deleted afterwards; the worker is not registered until ws-C.
+Conclusion: `Queue::enqueue_unique` through `ctx.queue_provider` stores class name `AuthEmailWorker`, priority 100 and the generation-bearing unique key. The payload holds exactly `user_id`, `kind`, `generation`.
+Design-doc impact: none yet.
+
+## Implementation notes and deviations (ws-B)
+- Entity regeneration: `cargo loco db entities` worked with the installed `sea-orm-cli 2.0.4` and produced the 13 new columns plus a self-referencing `Relation::SelfRef` for `fk_users_status_changed_by`. The generator also adds `#[sea_orm(unique)]` to `pid` (from `uq_users_pid`).
+- Migration `m20261201_000001_extend_users`: `cargo loco db migrate`, `cargo loco db down`, `cargo loco db migrate` round-trip on the dev database (down restores the 15 starter columns). The FK is named `fk_users_status_changed_by` (the 19.2 DDL declares it inline, unnamed).
+- Loco 1.3.1 implements JWT itself (`src/auth/jwt.rs`, HMAC on `hmac` + `sha2`, no `jsonwebtoken`). `validate` rejects `exp < now`, an `aud` claim, a wrong `alg`, and a bad signature. `UserClaims { pid, exp, #[serde(flatten)] claims }`, so `tv` is read from `claims.claims`.
+- `rand` 0.9: `OsRng` implements `TryRngCore`, so `tokens::generate` uses `OsRng.try_fill_bytes` and panics if the OS RNG is unavailable (no fallback to a weaker source).
+- Password bounds (12 to 128) and name bounds (2 to 100) are constants in `src/models/users.rs` (`validator` attributes need literals or consts), not settings. Discrepancy against 13.4 `password_min_length`/`password_max_length`.
+- `subscribe_event_announcements` is accepted and validated but not stored; `notification_preferences` is a Phase 5 table. A comment in `register_in_tx` marks the place.
+- `register_in_tx` hashes the password before it looks the email up, so a new and an existing address cost the same time (design 7.2 hashes only for new emails; this removes a timing side channel). Argon2 runs in `spawn_blocking`.
+- `RegisterParams` lives in `src/models/users.rs` (as in the starter) and not in `identity.rs`, so the service does not need to import controller types.
+- `Validatable` for `users::ActiveModel` now validates only values that are `Set` (the starter version called `as_ref()` on every field, which panics for a partial ActiveModel).
+- `From<DbErr> for AppError` is still ws-A's `Internal` mapping: a `lock_timeout` (`55P03`) currently returns 500 instead of 503 until ws-D completes the classification.
+- Request DTOs for login/reset/me do not derive `Debug` because they hold passwords.
+- Every Phase 1 TC owned by this workstream passes: TC-AUTH-01 (`tc_auth_01_*`), TC-AUTH-02, TC-AUTH-03, TC-AUTH-04, TC-AUTH-05 (register, forgot, resend variants). Concurrency, stale-job and queue tests are ws-C/ws-D.

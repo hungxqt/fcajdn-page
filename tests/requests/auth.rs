@@ -1,518 +1,865 @@
-use event_platform::{app::App, models::users};
-use insta::{assert_debug_snapshot, with_settings};
-use loco_rs::testing::prelude::*;
+//! Endpoints #1 to #7 (design 8.3) and TC-AUTH-01..05.
+
+use chrono::Utc;
+use event_platform::app::App;
+use loco_rs::{testing::prelude::*, TestServer};
+use sea_orm::ConnectionTrait;
+use serde_json::{json, Value};
 use serial_test::serial;
 
-use super::prepare_data;
+use crate::support::{
+    by_email, create_user, login, plant_reset_token, plant_verification_token, reload,
+    TEST_PASSWORD,
+};
 
-// TODO: see how to dedup / extract this to app-local test utils
-// not to framework, because that would require a runtime dep on insta
-macro_rules! configure_insta {
-    ($($expr:expr),*) => {
-        let mut settings = insta::Settings::clone_current();
-        settings.set_prepend_module_to_snapshot(false);
-        settings.set_snapshot_suffix("auth_request");
-        let _guard = settings.bind_to_scope();
-    };
+fn json_body(text: &str) -> Value {
+    serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
 }
+
+async fn post(request: &TestServer, path: &str, body: Value) -> (u16, String) {
+    let response = request.post(path).json(&body).await;
+    (response.status_code().as_u16(), response.text())
+}
+
+fn assert_error(status_body: &(u16, String), status: u16, error: &str) {
+    assert_eq!(status_body.0, status, "body: {}", status_body.1);
+    let body = json_body(&status_body.1);
+    assert_eq!(body["error"], error, "body: {}", status_body.1);
+    assert!(
+        body["description"].is_string(),
+        "ErrorDetail needs a description: {}",
+        status_body.1
+    );
+}
+
+// ---- #1 register -------------------------------------------------------------------------
 
 #[tokio::test]
 #[serial]
-async fn can_register() {
-    configure_insta!();
-
+async fn register_creates_an_unverified_user_and_returns_202() {
     request::<App, _, _>(|request, ctx| async move {
-        let email = "test@loco.com";
-        let payload = serde_json::json!({
-            "name": "loco",
-            "email": email,
-            "password": "12341234"
-        });
+        let (status, text) = post(
+            &request,
+            "/api/v1/auth/register",
+            json!({
+                "email": "  Lan.Nguyen@Example.COM ",
+                "password": TEST_PASSWORD,
+                "name": "  Nguyễn Lan  ",
+                "subscribe_event_announcements": true
+            }),
+        )
+        .await;
+        assert_eq!(status, 202, "{text}");
+        assert!(json_body(&text)["message"].is_string());
 
-        let response = request.post("/api/auth/register").json(&payload).await;
-        assert_eq!(
-            response.status_code(),
-            200,
-            "Register request should succeed"
-        );
-        let saved_user = users::Model::find_by_email(&ctx.db, email)
-            .await
-            .expect("registration should have persisted a user");
-
-        // Snapshot only the fields this test is about, never the whole
-        // `Model` — see the note in `tests/models/users.rs`. Anything the
-        // snapshot does not cover, assert directly:
+        let user = by_email(&ctx, "lan.nguyen@example.com").await;
+        assert_eq!(user.name, "Nguyễn Lan");
+        assert_eq!(user.role, "user");
+        assert_eq!(user.status, "active");
+        assert!(user.email_verified_at.is_none());
+        assert_eq!(user.email_verification_generation, 1);
+        assert!(user.email_verification_requested_at.is_some());
         assert!(
-            saved_user.email_verification_token.is_some(),
-            "registration should issue an email verification token"
+            user.email_verification_token.is_none(),
+            "registration must not issue a token (the worker does)"
         );
-        assert!(
-            saved_user.email_verified_at.is_none(),
-            "a freshly registered user is not verified yet"
-        );
-        assert_debug_snapshot!((saved_user.email, saved_user.name));
-
-        let deliveries = ctx.mailer.unwrap().deliveries();
-        assert_eq!(deliveries.count, 1, "Exactly one email should be sent");
-
-        // with_settings!({
-        //     filters => cleanup_email()
-        // }, {
-        //     assert_debug_snapshot!(ctx.mailer.unwrap().deliveries());
-        // });
+        assert!(user.password.starts_with("$argon2id$"));
+        assert_ne!(user.password, TEST_PASSWORD);
+        assert!(user.api_key.starts_with("lo-"));
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn can_login_with_verify_valid_password() {
-    can_login_with_verify("login_with_valid_password", "12341234").await;
-}
-
-#[tokio::test]
-#[serial]
-async fn can_login_with_verify_invalid_password() {
-    can_login_with_verify("login_with_invalid_password", "invalid-password").await;
-}
-
-async fn can_login_with_verify(test_name: &str, password: &str) {
-    configure_insta!();
-
+async fn register_validation_failures_use_the_error_detail_shape() {
     request::<App, _, _>(|request, ctx| async move {
-        let email = "test@loco.com";
-        let register_payload = serde_json::json!({
-            "name": "loco",
-            "email": email,
-            "password": "12341234"
-        });
-
-        //Creating a new user
-        let register_response = request
-            .post("/api/auth/register")
-            .json(&register_payload)
-            .await;
-
-        assert_eq!(
-            register_response.status_code(),
-            200,
-            "Register request should succeed"
-        );
-
-        let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
-        let email_verification_token = user
-            .email_verification_token
-            .expect("Email verification token should be generated");
-        request
-            .get(&format!("/api/auth/verify/{email_verification_token}"))
-            .await;
-
-        //verify user request
-        let response = request
-            .post("/api/auth/login")
-            .json(&serde_json::json!({
-                "email": email,
-                "password": password
-            }))
-            .await;
-
-        // Make sure email_verified_at is set
-        let user = users::Model::find_by_email(&ctx.db, email)
-            .await
-            .expect("Failed to find user by email");
-
+        let short = "short-pw";
+        let result = post(
+            &request,
+            "/api/v1/auth/register",
+            json!({"email": "a@example.com", "password": short, "name": "A"}),
+        )
+        .await;
+        assert_error(&result, 400, "validation_failed");
+        let body = json_body(&result.1);
+        let errors = body["errors"].as_object().expect("errors object");
+        assert_eq!(errors["password"][0]["code"], "length");
+        assert!(errors["password"][0]["message"].is_string());
+        assert_eq!(errors["name"][0]["code"], "length");
         assert!(
-            user.email_verified_at.is_some(),
-            "Expected the email to be verified, but it was not. User: {:?}",
-            user
+            !result.1.contains(short),
+            "the submitted password must not be echoed: {}",
+            result.1
+        );
+        assert!(
+            errors["password"][0].get("params").is_none()
+                && errors["password"][0].get("value").is_none()
         );
 
-        with_settings!({
-            filters => cleanup_user_model()
-        }, {
-            assert_debug_snapshot!(test_name, (response.status_code(), response.text()));
-        });
+        let result = post(
+            &request,
+            "/api/v1/auth/register",
+            json!({"email": "not-an-email", "password": TEST_PASSWORD, "name": "Valid Name"}),
+        )
+        .await;
+        assert_error(&result, 400, "validation_failed");
+        assert_eq!(json_body(&result.1)["errors"]["email"][0]["code"], "email");
+
+        let result = post(
+            &request,
+            "/api/v1/auth/register",
+            json!({"email": "ok@example.com", "password": "x".repeat(129), "name": "Valid Name"}),
+        )
+        .await;
+        assert_error(&result, 400, "validation_failed");
+
+        // A missing field is a malformed request, not a validation failure.
+        let result = post(
+            &request,
+            "/api/v1/auth/register",
+            json!({"email": "ok@example.com", "password": TEST_PASSWORD}),
+        )
+        .await;
+        assert_error(&result, 400, "invalid_request");
+
+        let count = users_count(&ctx).await;
+        assert_eq!(count, 0, "nothing may be persisted by rejected requests");
     })
     .await;
 }
 
-#[tokio::test]
-#[serial]
-async fn login_with_un_existing_email() {
-    configure_insta!();
-
-    request::<App, _, _>(|request, _ctx| async move {
-
-        let login_response = request
-            .post("/api/auth/login")
-            .json(&serde_json::json!({
-                "email": "un_existing@loco.rs",
-                "password":  "1234"
-            }))
-            .await;
-
-        assert_eq!(login_response.status_code(), 401, "Login request should return 401");
-        login_response.assert_json(&serde_json::json!({"error": "unauthorized", "description": "You do not have permission to access this resource"}));
-    })
-    .await;
+async fn users_count(ctx: &loco_rs::app::AppContext) -> i64 {
+    use sea_orm::{EntityTrait, PaginatorTrait};
+    i64::try_from(
+        event_platform::models::_entities::users::Entity::find()
+            .count(&ctx.db)
+            .await
+            .unwrap(),
+    )
+    .unwrap()
 }
 
+/// TC-AUTH-05 (register): an existing email gets the same status and body as a new one.
 #[tokio::test]
 #[serial]
-async fn can_login_without_verify() {
-    configure_insta!();
-
-    request::<App, _, _>(|request, _ctx| async move {
-        let email = "test@loco.com";
-        let password = "12341234";
-        let register_payload = serde_json::json!({
-            "name": "loco",
-            "email": email,
-            "password": password
-        });
-
-        //Creating a new user
-        let register_response = request
-            .post("/api/auth/register")
-            .json(&register_payload)
-            .await;
-
-        assert_eq!(
-            register_response.status_code(),
-            200,
-            "Register request should succeed"
-        );
-
-        //verify user request
-        let login_response = request
-            .post("/api/auth/login")
-            .json(&serde_json::json!({
-                "email": email,
-                "password": password
-            }))
-            .await;
-
-        assert_eq!(
-            login_response.status_code(),
-            200,
-            "Login request should succeed"
-        );
-
-        with_settings!({
-            filters => cleanup_user_model()
-        }, {
-            assert_debug_snapshot!(login_response.text());
-        });
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn invalid_verification_token() {
-    configure_insta!();
-
-    request::<App, _, _>(|request, _ctx| async move {
-        let response = request.get("/api/auth/verify/invalid-token").await;
-
-        assert_eq!(response.status_code(), 401, "Verify request should reject");
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn can_reset_password() {
-    configure_insta!();
-
+async fn tc_auth_05_register_response_is_identical_for_existing_email() {
     request::<App, _, _>(|request, ctx| async move {
-        let login_data = prepare_data::init_user_login(&request, &ctx).await;
+        let body =
+            json!({"email": "same@example.com", "password": TEST_PASSWORD, "name": "Same Person"});
+        let first = post(&request, "/api/v1/auth/register", body.clone()).await;
+        let before = by_email(&ctx, "same@example.com").await;
 
-        let forgot_payload = serde_json::json!({
-            "email": login_data.user.email,
-        });
-        let forget_response = request.post("/api/auth/forgot").json(&forgot_payload).await;
+        let second = post(&request, "/api/v1/auth/register", body).await;
+        assert_eq!(first, second, "status and body bytes must match");
+        assert_eq!(first.0, 202);
+
+        assert_eq!(users_count(&ctx).await, 1);
+        let after = by_email(&ctx, "same@example.com").await;
         assert_eq!(
-            forget_response.status_code(),
-            200,
-            "Forget request should succeed"
+            after.email_verification_generation, 1,
+            "no new request accepted"
         );
-
-        let user = users::Model::find_by_email(&ctx.db, &login_data.user.email)
-            .await
-            .expect("Failed to find user by email");
-
-        assert!(
-            user.reset_token.is_some(),
-            "Expected reset_token to be set, but it was None. User: {user:?}"
-        );
-        assert!(
-            user.reset_sent_at.is_some(),
-            "Expected reset_sent_at to be set, but it was None. User: {user:?}"
-        );
-
-        let new_password = "new-password";
-        let reset_payload = serde_json::json!({
-            "token": user.reset_token,
-            "password": new_password,
-        });
-
-        let reset_response = request.post("/api/auth/reset").json(&reset_payload).await;
         assert_eq!(
-            reset_response.status_code(),
-            200,
-            "Reset password request should succeed"
+            after.password, before.password,
+            "existing password untouched"
+        );
+    })
+    .await;
+}
+
+// ---- #2 verify-email, TC-AUTH-04 -------------------------------------------------------------
+
+/// TC-AUTH-04: a verification token issued 25 hours ago is expired.
+#[tokio::test]
+#[serial]
+async fn tc_auth_04_expired_verification_token_is_rejected() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "late@example.com", TEST_PASSWORD, false).await;
+        let raw = plant_verification_token(&ctx, &user, 25).await;
+
+        let result = post(&request, "/api/v1/auth/verify-email", json!({"token": raw})).await;
+        assert_error(&result, 400, "invalid_token");
+        assert!(reload(&ctx, user.id).await.email_verified_at.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn verify_email_succeeds_once_and_clears_the_token() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "verify@example.com", TEST_PASSWORD, false).await;
+        let raw = plant_verification_token(&ctx, &user, 23).await;
+
+        let result = post(&request, "/api/v1/auth/verify-email", json!({"token": raw})).await;
+        assert_eq!(result.0, 200, "{}", result.1);
+        assert_eq!(json_body(&result.1)["message"], "email_verified");
+
+        let after = reload(&ctx, user.id).await;
+        assert!(after.email_verified_at.is_some());
+        assert!(
+            after.email_verification_token.is_none(),
+            "token is single use"
         );
 
-        let user = users::Model::find_by_email(&ctx.db, &user.email)
+        let again = post(&request, "/api/v1/auth/verify-email", json!({"token": raw})).await;
+        assert_error(&again, 400, "invalid_token");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn verify_email_rejects_unknown_and_replaced_tokens() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "replaced@example.com", TEST_PASSWORD, false).await;
+        let old = plant_verification_token(&ctx, &user, 0).await;
+        // A newer token replaces the old one.
+        let newer = plant_verification_token(&ctx, &user, 0).await;
+
+        let unknown = post(
+            &request,
+            "/api/v1/auth/verify-email",
+            json!({"token": "not-a-real-token"}),
+        )
+        .await;
+        assert_error(&unknown, 400, "invalid_token");
+
+        let stale = post(&request, "/api/v1/auth/verify-email", json!({"token": old})).await;
+        assert_error(&stale, 400, "invalid_token");
+
+        let ok = post(
+            &request,
+            "/api/v1/auth/verify-email",
+            json!({"token": newer}),
+        )
+        .await;
+        assert_eq!(ok.0, 200);
+
+        let empty = post(&request, "/api/v1/auth/verify-email", json!({"token": ""})).await;
+        assert_error(&empty, 400, "validation_failed");
+    })
+    .await;
+}
+
+// ---- #3 / #5 resend and forgot, TC-AUTH-05 -----------------------------------------------------
+
+/// TC-AUTH-05 (forgot-password and resend-verification): unknown, known, verified and
+/// suspended accounts all get the same status and body.
+#[tokio::test]
+#[serial]
+async fn tc_auth_05_forgot_and_resend_responses_are_identical() {
+    request::<App, _, _>(|request, ctx| async move {
+        create_user(&ctx, "unverified@example.com", TEST_PASSWORD, false).await;
+        create_user(&ctx, "verified@example.com", TEST_PASSWORD, true).await;
+
+        for path in [
+            "/api/v1/auth/forgot-password",
+            "/api/v1/auth/resend-verification",
+        ] {
+            let unknown = post(&request, path, json!({"email": "ghost@example.com"})).await;
+            let unverified = post(&request, path, json!({"email": "unverified@example.com"})).await;
+            let verified = post(&request, path, json!({"email": "VERIFIED@example.com "})).await;
+            assert_eq!(unknown.0, 202, "{path}: {}", unknown.1);
+            assert_eq!(unknown, unverified, "{path}");
+            assert_eq!(unknown, verified, "{path}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn forgot_password_bumps_generation_clears_token_and_honours_cooldown() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "forgot@example.com", TEST_PASSWORD, true).await;
+        plant_reset_token(&ctx, &user, 1).await;
+
+        let first = post(
+            &request,
+            "/api/v1/auth/forgot-password",
+            json!({"email": "forgot@example.com"}),
+        )
+        .await;
+        assert_eq!(first.0, 202);
+        let after = reload(&ctx, user.id).await;
+        assert_eq!(after.password_reset_generation, 1);
+        assert!(
+            after.reset_token.is_none(),
+            "a new request revokes the old link"
+        );
+        assert!(after.reset_sent_at.is_none());
+        assert!(after.reset_requested_at.is_some());
+
+        // Inside the 60 s cooldown: same 202, nothing changes.
+        let second = post(
+            &request,
+            "/api/v1/auth/forgot-password",
+            json!({"email": "forgot@example.com"}),
+        )
+        .await;
+        assert_eq!(second, first);
+        assert_eq!(reload(&ctx, user.id).await.password_reset_generation, 1);
+
+        // After the cooldown a new generation is accepted.
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET reset_requested_at = now() - interval '61 seconds' WHERE id = {}",
+                user.id
+            ))
             .await
             .unwrap();
-
-        assert!(user.reset_token.is_none());
-        assert!(user.reset_sent_at.is_none());
-
-        assert_debug_snapshot!(reset_response.text());
-
-        let login_response = request
-            .post("/api/auth/login")
-            .json(&serde_json::json!({
-                "email": user.email,
-                "password": new_password
-            }))
-            .await;
-
-        assert_eq!(
-            login_response.status_code(),
-            200,
-            "Login request should succeed"
-        );
-
-        let deliveries = ctx.mailer.unwrap().deliveries();
-        assert_eq!(deliveries.count, 2, "Exactly one email should be sent");
-        // with_settings!({
-        //     filters => cleanup_email()
-        // }, {
-        //     assert_debug_snapshot!(deliveries.messages);
-        // });
+        post(
+            &request,
+            "/api/v1/auth/forgot-password",
+            json!({"email": "forgot@example.com"}),
+        )
+        .await;
+        assert_eq!(reload(&ctx, user.id).await.password_reset_generation, 2);
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn can_get_current_user() {
-    configure_insta!();
-
+async fn forgot_password_ignores_suspended_accounts() {
     request::<App, _, _>(|request, ctx| async move {
-        let user = prepare_data::init_user_login(&request, &ctx).await;
-
-        let (auth_key, auth_value) = prepare_data::auth_header(&user.token);
-        let response = request
-            .get("/api/auth/current")
-            .add_header(auth_key, auth_value)
-            .await;
-
-        assert_eq!(
-            response.status_code(),
-            200,
-            "Current request should succeed"
-        );
-
-        with_settings!({
-            filters => cleanup_user_model()
-        }, {
-            assert_debug_snapshot!((response.status_code(), response.text()));
-        });
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn can_auth_with_magic_link() {
-    configure_insta!();
-    request::<App, _, _>(|request, ctx| async move {
-        seed::<App>(&ctx).await.unwrap();
-
-        let payload = serde_json::json!({
-            "email": "user1@example.com",
-        });
-        let response = request.post("/api/auth/magic-link").json(&payload).await;
-        assert_eq!(
-            response.status_code(),
-            200,
-            "Magic link request should succeed"
-        );
-
-        let deliveries = ctx.mailer.unwrap().deliveries();
-        assert_eq!(deliveries.count, 1, "Exactly one email should be sent");
-
-        // let redact_token = format!("[a-zA-Z0-9]{{{}}}", users::MAGIC_LINK_LENGTH);
-        // with_settings!({
-        //      filters => {
-        //          let mut combined_filters = cleanup_email().clone();
-        //         combined_filters.extend(vec![(r"(\\r\\n|=\\r\\n)", ""), (redact_token.as_str(), "[REDACT_TOKEN]") ]);
-        //         combined_filters
-        //     }
-        // }, {
-        //     assert_debug_snapshot!(deliveries.messages);
-        // });
-
-        let user = users::Model::find_by_email(&ctx.db, "user1@example.com")
+        let user = create_user(&ctx, "banned@example.com", TEST_PASSWORD, true).await;
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET status = 'suspended', status_reason = 'abuse' WHERE id = {}",
+                user.id
+            ))
             .await
-            .expect("User should be found");
-
-        let magic_link_token = user
-            .magic_link_token
-            .expect("Magic link token should be generated");
-        let magic_link_response = request
-            .get(&format!("/api/auth/magic-link/{magic_link_token}"))
-            .await;
-        assert_eq!(
-            magic_link_response.status_code(),
-            200,
-            "Magic link authentication should succeed"
-        );
-
-        with_settings!({
-            filters => cleanup_user_model()
-        }, {
-            assert_debug_snapshot!(magic_link_response.text());
-        });
+            .unwrap();
+        let result = post(
+            &request,
+            "/api/v1/auth/forgot-password",
+            json!({"email": "banned@example.com"}),
+        )
+        .await;
+        assert_eq!(result.0, 202);
+        let after = reload(&ctx, user.id).await;
+        assert_eq!(after.password_reset_generation, 0);
+        assert!(after.reset_requested_at.is_none());
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn can_reject_invalid_email() {
-    configure_insta!();
-    request::<App, _, _>(|request, _ctx| async move {
-        let invalid_email = "user1@temp-mail.com";
-        let payload = serde_json::json!({
-            "email": invalid_email,
-        });
-        let response = request.post("/api/auth/magic-link").json(&payload).await;
-        assert_eq!(
-            response.status_code(),
-            400,
-            "Expected request with invalid email '{invalid_email}' to be blocked, but it was allowed."
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn can_reject_invalid_magic_link_token() {
-    configure_insta!();
+async fn resend_verification_bumps_generation_clears_token_and_honours_cooldown() {
     request::<App, _, _>(|request, ctx| async move {
-        seed::<App>(&ctx).await.unwrap();
+        let user = create_user(&ctx, "resend@example.com", TEST_PASSWORD, false).await;
+        plant_verification_token(&ctx, &user, 1).await;
 
-        let magic_link_response = request.get("/api/auth/magic-link/invalid-token").await;
+        let path = "/api/v1/auth/resend-verification";
+        post(&request, path, json!({"email": "resend@example.com"})).await;
+        let after = reload(&ctx, user.id).await;
+        assert_eq!(after.email_verification_generation, 1);
+        assert!(after.email_verification_token.is_none());
+        assert!(after.email_verification_sent_at.is_none());
+        assert!(after.email_verification_requested_at.is_some());
+
+        post(&request, path, json!({"email": "resend@example.com"})).await;
         assert_eq!(
-            magic_link_response.status_code(),
-            401,
-            "Magic link authentication should be rejected"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn can_resend_verification_email() {
-    configure_insta!();
-
-    request::<App, _, _>(|request, ctx| async move {
-        let email = "test@loco.com";
-        let payload = serde_json::json!({
-            "name": "loco",
-            "email": email,
-            "password": "12341234"
-        });
-
-        let response = request.post("/api/auth/register").json(&payload).await;
-        assert_eq!(
-            response.status_code(),
-            200,
-            "Register request should succeed"
+            reload(&ctx, user.id).await.email_verification_generation,
+            1,
+            "cooldown: no new generation"
         );
 
-        let resend_payload = serde_json::json!({ "email": email });
-
-        let resend_response = request
-            .post("/api/auth/resend-verification-mail")
-            .json(&resend_payload)
-            .await;
-
-        assert_eq!(
-            resend_response.status_code(),
-            200,
-            "Resend verification email should succeed"
-        );
-
-        let deliveries = ctx.mailer.unwrap().deliveries();
-
-        assert_eq!(
-            deliveries.count, 2,
-            "Two emails should have been sent: welcome and re-verification"
-        );
-
-        let user = users::Model::find_by_email(&ctx.db, email)
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET email_verification_requested_at = now() - interval '61 seconds' WHERE id = {}",
+                user.id
+            ))
             .await
-            .expect("User should exist");
-
-        // Narrowed on purpose — see the note in `tests/models/users.rs`.
-        assert!(
-            user.email_verification_token.is_some(),
-            "resending should leave a verification token on the user"
-        );
-        assert_debug_snapshot!("resend_verification_user", (user.email, user.name));
+            .unwrap();
+        post(&request, path, json!({"email": "resend@example.com"})).await;
+        assert_eq!(reload(&ctx, user.id).await.email_verification_generation, 2);
     })
     .await;
 }
 
 #[tokio::test]
 #[serial]
-async fn cannot_resend_email_if_already_verified() {
-    configure_insta!();
-
+async fn resend_verification_is_a_no_op_for_verified_users() {
     request::<App, _, _>(|request, ctx| async move {
-        let email = "verified@loco.com";
-        let payload = serde_json::json!({
-            "name": "verified",
-            "email": email,
-            "password": "12341234"
-        });
+        let user = create_user(&ctx, "done@example.com", TEST_PASSWORD, true).await;
+        post(
+            &request,
+            "/api/v1/auth/resend-verification",
+            json!({"email": "done@example.com"}),
+        )
+        .await;
+        let after = reload(&ctx, user.id).await;
+        assert_eq!(after.email_verification_generation, 0);
+        assert!(after.email_verification_requested_at.is_none());
+    })
+    .await;
+}
 
-        request.post("/api/auth/register").json(&payload).await;
+// ---- #4 login, TC-AUTH-01, TC-AUTH-02 -------------------------------------------------------
 
-        // Verify user
-        let user = users::Model::find_by_email(&ctx.db, email).await.unwrap();
-        if let Some(token) = user.email_verification_token.clone() {
-            request.get(&format!("/api/auth/verify/{token}")).await;
+/// TC-AUTH-01: correct password but unverified email.
+#[tokio::test]
+#[serial]
+async fn tc_auth_01_login_with_unverified_email_is_403() {
+    request::<App, _, _>(|request, ctx| async move {
+        create_user(&ctx, "new@example.com", TEST_PASSWORD, false).await;
+        let result = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "new@example.com", "password": TEST_PASSWORD}),
+        )
+        .await;
+        assert_error(&result, 403, "email_not_verified");
+
+        // A wrong password on the same account stays a 401: it must not reveal the status.
+        let wrong = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "new@example.com", "password": "definitely the wrong one"}),
+        )
+        .await;
+        assert_error(&wrong, 401, "invalid_credentials");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn login_returns_token_and_public_user_view() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "ok@example.com", TEST_PASSWORD, true).await;
+        let result = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": " OK@example.com", "password": TEST_PASSWORD}),
+        )
+        .await;
+        assert_eq!(result.0, 200, "{}", result.1);
+        let body = json_body(&result.1);
+        assert!(body["access_token"].as_str().unwrap().split('.').count() == 3);
+        assert_eq!(body["token_type"], "Bearer");
+        assert_eq!(body["expires_in"], 86400);
+        let view = body["user"].as_object().unwrap();
+        assert_eq!(view["id"], user.pid.to_string());
+        assert_eq!(view["email"], "ok@example.com");
+        assert_eq!(view["role"], "user");
+        assert_eq!(view["status"], "active");
+        assert_eq!(view["email_verified"], true);
+        let created = view["created_at"].as_str().unwrap();
+        assert!(created.ends_with('Z') && created.len() == 20, "{created}");
+        let mut keys: Vec<&str> = view.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "created_at",
+                "email",
+                "email_verified",
+                "id",
+                "name",
+                "role",
+                "status"
+            ],
+            "no password, api_key, numeric id or counters in the view"
+        );
+        assert!(reload(&ctx, user.id).await.last_login_at.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn login_failures_are_indistinguishable() {
+    request::<App, _, _>(|request, ctx| async move {
+        create_user(&ctx, "known@example.com", TEST_PASSWORD, true).await;
+        let wrong_password = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "known@example.com", "password": "not the right password"}),
+        )
+        .await;
+        let unknown_email = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "ghost@example.com", "password": "not the right password"}),
+        )
+        .await;
+        assert_error(&wrong_password, 401, "invalid_credentials");
+        assert_eq!(wrong_password, unknown_email);
+    })
+    .await;
+}
+
+/// TC-AUTH-02: five wrong passwords lock the account for 15 minutes.
+#[tokio::test]
+#[serial]
+async fn tc_auth_02_five_failures_lock_the_account() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "lock@example.com", TEST_PASSWORD, true).await;
+        let bad = json!({"email": "lock@example.com", "password": "wrong password here"});
+        let good = json!({"email": "lock@example.com", "password": TEST_PASSWORD});
+
+        for attempt in 1..=4 {
+            let result = post(&request, "/api/v1/auth/login", bad.clone()).await;
+            assert_error(&result, 401, "invalid_credentials");
+            assert_eq!(reload(&ctx, user.id).await.failed_login_attempts, attempt);
         }
+        let fifth = post(&request, "/api/v1/auth/login", bad).await;
+        assert_error(&fifth, 401, "invalid_credentials");
+        let locked = reload(&ctx, user.id).await;
+        assert_eq!(
+            locked.failed_login_attempts, 0,
+            "counter resets when the lock engages"
+        );
+        let until = locked.locked_until.expect("locked_until set");
+        let remaining = until.signed_duration_since(Utc::now());
+        assert!(
+            remaining > chrono::Duration::minutes(14) && remaining <= chrono::Duration::minutes(15),
+            "lock lasts about 15 minutes, got {remaining}"
+        );
 
-        // Try resending verification email
-        let resend_payload = serde_json::json!({ "email": email });
+        // The correct password is refused while locked, with the same error.
+        let while_locked = post(&request, "/api/v1/auth/login", good.clone()).await;
+        assert_error(&while_locked, 401, "invalid_credentials");
 
-        let resend_response = request
-            .post("/api/auth/resend-verification-mail")
-            .json(&resend_payload)
+        // Once locked_until is in the past, login works and clears the state.
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET locked_until = now() - interval '1 minute' WHERE id = {}",
+                user.id
+            ))
+            .await
+            .unwrap();
+        let after = post(&request, "/api/v1/auth/login", good).await;
+        assert_eq!(after.0, 200, "{}", after.1);
+        let cleared = reload(&ctx, user.id).await;
+        assert!(cleared.locked_until.is_none());
+        assert_eq!(cleared.failed_login_attempts, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn successful_login_resets_the_failure_counter() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "reset-counter@example.com", TEST_PASSWORD, true).await;
+        for _ in 0..3 {
+            post(
+                &request,
+                "/api/v1/auth/login",
+                json!({"email": "reset-counter@example.com", "password": "wrong password here"}),
+            )
             .await;
+        }
+        assert_eq!(reload(&ctx, user.id).await.failed_login_attempts, 3);
+        login(&request, "reset-counter@example.com", TEST_PASSWORD).await;
+        assert_eq!(reload(&ctx, user.id).await.failed_login_attempts, 0);
+    })
+    .await;
+}
 
+#[tokio::test]
+#[serial]
+async fn login_of_a_suspended_user_is_403() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "suspended@example.com", TEST_PASSWORD, true).await;
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET status = 'suspended', status_reason = 'abuse' WHERE id = {}",
+                user.id
+            ))
+            .await
+            .unwrap();
+        let result = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "suspended@example.com", "password": TEST_PASSWORD}),
+        )
+        .await;
+        assert_error(&result, 403, "account_suspended");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn login_validation_rejects_missing_and_oversized_fields() {
+    request::<App, _, _>(|request, _ctx| async move {
+        let missing = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "a@example.com"}),
+        )
+        .await;
+        assert_error(&missing, 400, "invalid_request");
+        let empty = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "a@example.com", "password": ""}),
+        )
+        .await;
+        assert_error(&empty, 400, "validation_failed");
+        let huge = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "a@example.com", "password": "x".repeat(129)}),
+        )
+        .await;
+        assert_error(&huge, 400, "validation_failed");
+    })
+    .await;
+}
+
+// ---- #6 reset-password, TC-AUTH-03 --------------------------------------------------------
+
+/// TC-AUTH-03: a token issued before a password reset stops working.
+#[tokio::test]
+#[serial]
+async fn tc_auth_03_old_token_is_revoked_by_password_reset() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "victim@example.com", TEST_PASSWORD, true).await;
+        let old_token = login(&request, "victim@example.com", TEST_PASSWORD).await;
+        let me = request
+            .get("/api/v1/me")
+            .authorization_bearer(&old_token)
+            .await;
+        assert_eq!(me.status_code(), 200);
+
+        let raw = plant_reset_token(&ctx, &user, 5).await;
+        let new_password = "a brand new passphrase";
+        let result = post(
+            &request,
+            "/api/v1/auth/reset-password",
+            json!({"token": raw, "password": new_password}),
+        )
+        .await;
+        assert_eq!(result.0, 200, "{}", result.1);
+        assert_eq!(json_body(&result.1)["message"], "password_reset");
+
+        let me = request
+            .get("/api/v1/me")
+            .authorization_bearer(&old_token)
+            .await;
+        assert_eq!(me.status_code(), 401);
+        assert_eq!(json_body(&me.text())["error"], "unauthorized");
+
+        login(&request, "victim@example.com", new_password).await;
+        let old_password = post(
+            &request,
+            "/api/v1/auth/login",
+            json!({"email": "victim@example.com", "password": TEST_PASSWORD}),
+        )
+        .await;
+        assert_error(&old_password, 401, "invalid_credentials");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn reset_password_updates_counters_clears_state_and_is_single_use() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "state@example.com", TEST_PASSWORD, false).await;
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET failed_login_attempts = 3, locked_until = now() + interval '10 minutes' WHERE id = {}",
+                user.id
+            ))
+            .await
+            .unwrap();
+        let raw = plant_reset_token(&ctx, &user, 10).await;
+
+        let result = post(
+            &request,
+            "/api/v1/auth/reset-password",
+            json!({"token": raw, "password": "another long passphrase"}),
+        )
+        .await;
+        assert_eq!(result.0, 200, "{}", result.1);
+
+        let after = reload(&ctx, user.id).await;
+        assert_eq!(after.token_version, user.token_version + 1);
+        assert_eq!(after.password_reset_generation, user.password_reset_generation + 1);
+        assert!(after.reset_token.is_none() && after.reset_sent_at.is_none());
+        assert_eq!(after.failed_login_attempts, 0);
+        assert!(after.locked_until.is_none());
+        assert!(
+            after.email_verified_at.is_some(),
+            "a reset proves control of the mailbox"
+        );
+        assert!(after.updated_at > user.updated_at);
+
+        let again = post(
+            &request,
+            "/api/v1/auth/reset-password",
+            json!({"token": raw, "password": "yet another long passphrase"}),
+        )
+        .await;
+        assert_error(&again, 400, "invalid_token");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn reset_password_rejects_expired_unknown_and_weak_requests() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "expired@example.com", TEST_PASSWORD, true).await;
+        let expired = plant_reset_token(&ctx, &user, 31).await;
+        let result = post(
+            &request,
+            "/api/v1/auth/reset-password",
+            json!({"token": expired, "password": "a long enough passphrase"}),
+        )
+        .await;
+        assert_error(&result, 400, "invalid_token");
+
+        let unknown = post(
+            &request,
+            "/api/v1/auth/reset-password",
+            json!({"token": "nope", "password": "a long enough passphrase"}),
+        )
+        .await;
+        assert_error(&unknown, 400, "invalid_token");
+
+        let fresh = plant_reset_token(&ctx, &user, 1).await;
+        let weak = post(
+            &request,
+            "/api/v1/auth/reset-password",
+            json!({"token": fresh, "password": "short"}),
+        )
+        .await;
+        assert_error(&weak, 400, "validation_failed");
+        // A rejected request must not burn the token.
+        let ok = post(
+            &request,
+            "/api/v1/auth/reset-password",
+            json!({"token": fresh, "password": "a long enough passphrase"}),
+        )
+        .await;
+        assert_eq!(ok.0, 200);
+    })
+    .await;
+}
+
+// ---- #7 logout-all -----------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn logout_all_revokes_every_token() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "everywhere@example.com", TEST_PASSWORD, true).await;
+        let first = login(&request, "everywhere@example.com", TEST_PASSWORD).await;
+        let second = login(&request, "everywhere@example.com", TEST_PASSWORD).await;
+
+        let response = request
+            .post("/api/v1/auth/logout-all")
+            .authorization_bearer(&first)
+            .await;
+        assert_eq!(response.status_code(), 204);
+        assert!(response.text().is_empty());
         assert_eq!(
-            resend_response.status_code(),
-            200,
-            "Should return 200 even if already verified"
+            reload(&ctx, user.id).await.token_version,
+            user.token_version + 1
         );
 
-        let deliveries = ctx.mailer.unwrap().deliveries();
-        assert_eq!(
-            deliveries.count, 1,
-            "Only the original welcome email should be sent"
-        );
+        for token in [&first, &second] {
+            let me = request.get("/api/v1/me").authorization_bearer(token).await;
+            assert_eq!(me.status_code(), 401);
+        }
+        let fresh = login(&request, "everywhere@example.com", TEST_PASSWORD).await;
+        let me = request.get("/api/v1/me").authorization_bearer(&fresh).await;
+        assert_eq!(me.status_code(), 200);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn logout_all_requires_authentication() {
+    request::<App, _, _>(|request, _ctx| async move {
+        let response = request.post("/api/v1/auth/logout-all").await;
+        assert_eq!(response.status_code(), 401);
+        assert_eq!(json_body(&response.text())["error"], "unauthorized");
+    })
+    .await;
+}
+
+// ---- starter routes are gone ----------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn starter_and_magic_link_routes_are_removed() {
+    request::<App, _, _>(|request, _ctx| async move {
+        for (method, path) in [
+            ("POST", "/api/auth/register"),
+            ("POST", "/api/auth/login"),
+            ("GET", "/api/auth/current"),
+            ("GET", "/api/auth/verify/sometoken"),
+            ("POST", "/api/auth/magic-link"),
+            ("GET", "/api/auth/magic-link/sometoken"),
+            ("POST", "/api/v1/auth/magic-link"),
+            ("GET", "/api/v1/auth/magic-link/sometoken"),
+            ("POST", "/api/auth/resend-verification-mail"),
+        ] {
+            let response = if method == "GET" {
+                request.get(path).await
+            } else {
+                request.post(path).json(&json!({})).await
+            };
+            assert_eq!(response.status_code(), 404, "{method} {path}");
+        }
+    })
+    .await;
+}
+
+// ---- 401 shapes ---------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn invalid_tokens_get_the_error_detail_shape() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "shape@example.com", TEST_PASSWORD, true).await;
+
+        let missing = request.get("/api/v1/me").await;
+        assert_eq!(missing.status_code(), 401);
+        let body = json_body(&missing.text());
+        assert_eq!(body["error"], "unauthorized");
+        assert!(body["description"].is_string());
+
+        let garbage = request
+            .get("/api/v1/me")
+            .authorization_bearer("not.a.jwt")
+            .await;
+        assert_eq!(garbage.status_code(), 401);
+        assert_eq!(json_body(&garbage.text())["error"], "unauthorized");
+
+        // A well-signed token without the `tv` claim is not accepted.
+        let jwt_config = ctx.config.get_jwt_config().unwrap();
+        let no_tv = loco_rs::auth::jwt::JWT::new(&jwt_config.secret)
+            .generate_token(3600, user.pid.to_string(), serde_json::Map::new())
+            .unwrap();
+        let response = request.get("/api/v1/me").authorization_bearer(&no_tv).await;
+        assert_eq!(response.status_code(), 401);
+        assert_eq!(json_body(&response.text())["error"], "unauthorized");
+
+        // `tv` of the wrong type is not accepted either.
+        let mut claims = serde_json::Map::new();
+        claims.insert("tv".to_string(), json!("0"));
+        let wrong_type = loco_rs::auth::jwt::JWT::new(&jwt_config.secret)
+            .generate_token(3600, user.pid.to_string(), claims)
+            .unwrap();
+        let response = request
+            .get("/api/v1/me")
+            .authorization_bearer(&wrong_type)
+            .await;
+        assert_eq!(response.status_code(), 401);
     })
     .await;
 }

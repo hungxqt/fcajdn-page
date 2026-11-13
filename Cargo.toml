@@ -38,6 +38,11 @@ uuid = { version = "1.6", features = ["v4"] }
 # and a headless app can still emit them for external consumers.
 ts-rs = { version = "12", features = ["chrono-impl", "serde-compat"] }
 include_dir = { version = "0.7" }
+# Auth tokens (design 7.5): OS CSPRNG, SHA-256 at rest, base64url in links.
+rand = { version = "0.9" }
+sha2 = { version = "0.10" }
+base64 = { version = "0.22" }
+hex = { version = "0.4" }
 
 [[bin]]
 name = "event_platform-cli"
