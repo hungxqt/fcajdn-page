@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use loco_rs::{
     app::{AppContext, Hooks, Initializer},
-    bgworker::Queue,
+    bgworker::{BackgroundWorker, Queue, RetryPolicy},
     boot::{create_app, BootResult, StartMode},
     config::Config,
     controller::AppRoutes,
@@ -11,9 +11,12 @@ use loco_rs::{
     Result,
 };
 use migration::Migrator;
-use std::path::Path;
+use std::{path::Path, time::Duration};
 
-use crate::{controllers, models::_entities::users, settings::AppSettings, tasks};
+use crate::{
+    controllers, models::_entities::users, settings::AppSettings, tasks,
+    workers::auth_email::AuthEmailWorker,
+};
 
 pub struct App;
 #[async_trait]
@@ -56,7 +59,19 @@ impl Hooks for App {
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
     }
-    async fn connect_workers(_ctx: &AppContext, _queue: &Queue) -> Result<()> {
+    async fn connect_workers(ctx: &AppContext, queue: &Queue) -> Result<()> {
+        // Retry policy comes from settings.auth_email (design 10.4.6): Loco re-runs a failed
+        // job max_retries times with ackoff * 2^(n-1).
+        let settings = AppSettings::get(ctx)?;
+        queue
+            .register_with_retry_policy(
+                AuthEmailWorker::build(ctx),
+                RetryPolicy {
+                    max_retries: settings.auth_email.max_retries,
+                    backoff: Duration::from_secs(settings.auth_email.retry_backoff_seconds),
+                },
+            )
+            .await?;
         Ok(())
     }
 

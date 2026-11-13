@@ -2,6 +2,8 @@
 // Not every test file uses every helper.
 #![allow(dead_code)]
 
+pub mod fake_smtp;
+
 use axum::http::{HeaderName, HeaderValue};
 use chrono::Utc;
 use event_platform::{

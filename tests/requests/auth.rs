@@ -1,7 +1,7 @@
 //! Endpoints #1 to #7 (design 8.3) and TC-AUTH-01..05.
 
 use chrono::Utc;
-use event_platform::app::App;
+use event_platform::{app::App, services::tokens};
 use loco_rs::{testing::prelude::*, TestServer};
 use sea_orm::ConnectionTrait;
 use serde_json::{json, Value};
@@ -59,9 +59,10 @@ async fn register_creates_an_unverified_user_and_returns_202() {
         assert!(user.email_verified_at.is_none());
         assert_eq!(user.email_verification_generation, 1);
         assert!(user.email_verification_requested_at.is_some());
-        assert!(
-            user.email_verification_token.is_none(),
-            "registration must not issue a token (the worker does)"
+        // ForegroundBlocking runs the worker inline: it has issued the first token (hash only).
+        assert_eq!(
+            user.email_verification_token.as_deref().map(str::len),
+            Some(64)
         );
         assert!(user.password.starts_with("$argon2id$"));
         assert_ne!(user.password, TEST_PASSWORD);
@@ -274,7 +275,7 @@ async fn tc_auth_05_forgot_and_resend_responses_are_identical() {
 async fn forgot_password_bumps_generation_clears_token_and_honours_cooldown() {
     request::<App, _, _>(|request, ctx| async move {
         let user = create_user(&ctx, "forgot@example.com", TEST_PASSWORD, true).await;
-        plant_reset_token(&ctx, &user, 1).await;
+        let planted = tokens::hash(&plant_reset_token(&ctx, &user, 1).await);
 
         let first = post(
             &request,
@@ -285,11 +286,12 @@ async fn forgot_password_bumps_generation_clears_token_and_honours_cooldown() {
         assert_eq!(first.0, 202);
         let after = reload(&ctx, user.id).await;
         assert_eq!(after.password_reset_generation, 1);
-        assert!(
-            after.reset_token.is_none(),
+        // The request revoked the planted link; the inline worker then issued a new token.
+        assert_ne!(
+            after.reset_token.as_deref(),
+            Some(planted.as_str()),
             "a new request revokes the old link"
         );
-        assert!(after.reset_sent_at.is_none());
         assert!(after.reset_requested_at.is_some());
 
         // Inside the 60 s cooldown: same 202, nothing changes.
@@ -352,14 +354,14 @@ async fn forgot_password_ignores_suspended_accounts() {
 async fn resend_verification_bumps_generation_clears_token_and_honours_cooldown() {
     request::<App, _, _>(|request, ctx| async move {
         let user = create_user(&ctx, "resend@example.com", TEST_PASSWORD, false).await;
-        plant_verification_token(&ctx, &user, 1).await;
+        let planted = tokens::hash(&plant_verification_token(&ctx, &user, 1).await);
 
         let path = "/api/v1/auth/resend-verification";
         post(&request, path, json!({"email": "resend@example.com"})).await;
         let after = reload(&ctx, user.id).await;
         assert_eq!(after.email_verification_generation, 1);
-        assert!(after.email_verification_token.is_none());
-        assert!(after.email_verification_sent_at.is_none());
+        // The request revoked the planted link; the inline worker then issued a new token.
+        assert_ne!(after.email_verification_token.as_deref(), Some(planted.as_str()));
         assert!(after.email_verification_requested_at.is_some());
 
         post(&request, path, json!({"email": "resend@example.com"})).await;

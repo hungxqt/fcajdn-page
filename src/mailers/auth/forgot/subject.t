@@ -1,1 +1,1 @@
-Your reset password link
+Đặt lại mật khẩu của bạn

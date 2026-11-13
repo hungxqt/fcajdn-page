@@ -1,0 +1,369 @@
+//! `AuthEmailWorker::perform` in `ForegroundBlocking` mode (design 10.4.6, 10.8).
+//!
+//! Mails go either to the stub mailer of the test config or, where SMTP behaviour matters, to the
+//! scripted fake SMTP server (V10: the mailer is swapped with `AppContext::into_builder`).
+
+use std::time::{Duration, Instant};
+
+use chrono::Utc;
+use event_platform::{
+    app::App,
+    models::_entities::users,
+    services::tokens,
+    workers::auth_email::{AuthEmailArgs, AuthEmailKind, AuthEmailWorker},
+};
+use loco_rs::{
+    bgworker::BackgroundWorker,
+    config::{MailerTls, SmtpMailer},
+    mailer::EmailSender,
+    prelude::AppContext,
+    testing::prelude::*,
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, IntoActiveModel};
+use serde_json::json;
+use serial_test::serial;
+
+use crate::support::{
+    by_email, create_user,
+    fake_smtp::{FakeSmtp, ReceivedMessage, Reply},
+    reload, TEST_PASSWORD,
+};
+
+/// Replace the context's mailer with an SMTP sender pointing at `host:port`.
+pub fn with_smtp(ctx: &AppContext, host: &str, port: u16) -> AppContext {
+    let sender = EmailSender::smtp(&SmtpMailer {
+        enable: true,
+        host: host.to_string(),
+        port,
+        secure: false,
+        tls: Some(MailerTls::None),
+        auth: None,
+        hello_name: None,
+    })
+    .expect("smtp sender");
+    ctx.clone().into_builder().mailer(sender).build()
+}
+
+/// Put the user in the state "a request of `kind` with `generation` was accepted
+/// `minutes_ago` minutes ago".
+pub async fn open_request(
+    ctx: &AppContext,
+    user: &users::Model,
+    kind: AuthEmailKind,
+    generation: i32,
+    minutes_ago: i64,
+) -> users::Model {
+    let requested = (Utc::now() - chrono::Duration::minutes(minutes_ago)).fixed_offset();
+    let mut am = reload(ctx, user.id).await.into_active_model();
+    match kind {
+        AuthEmailKind::Verification => {
+            am.email_verification_generation = Set(generation);
+            am.email_verification_requested_at = Set(Some(requested));
+        }
+        AuthEmailKind::PasswordReset => {
+            am.password_reset_generation = Set(generation);
+            am.reset_requested_at = Set(Some(requested));
+        }
+    }
+    am.update(&ctx.db).await.expect("open request")
+}
+
+pub fn args(user: &users::Model, kind: AuthEmailKind, generation: i32) -> AuthEmailArgs {
+    AuthEmailArgs {
+        user_id: user.id,
+        kind,
+        generation,
+    }
+}
+
+fn stored_hash(user: &users::Model, kind: AuthEmailKind) -> Option<String> {
+    match kind {
+        AuthEmailKind::Verification => user.email_verification_token.clone(),
+        AuthEmailKind::PasswordReset => user.reset_token.clone(),
+    }
+}
+
+fn stub_deliveries(ctx: &AppContext) -> Vec<String> {
+    ctx.mailer.as_ref().expect("mailer").deliveries().messages
+}
+
+#[tokio::test]
+#[serial]
+async fn current_verification_request_sends_one_mail_whose_token_hashes_to_the_stored_hash() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user = create_user(&boot.app_context, "v1@example.test", TEST_PASSWORD, false).await;
+    open_request(&boot.app_context, &user, AuthEmailKind::Verification, 1, 0).await;
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Accept250]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+
+    AuthEmailWorker::build(&ctx)
+        .perform(args(&user, AuthEmailKind::Verification, 1))
+        .await
+        .expect("perform");
+
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].rcpt, vec!["v1@example.test".to_string()]);
+    let after = reload(&ctx, user.id).await;
+    let token = messages[0].token();
+    assert_eq!(
+        after.email_verification_token.as_deref(),
+        Some(tokens::hash(&token).as_str())
+    );
+    assert!(after.email_verification_sent_at.is_some());
+    assert_eq!(after.email_verification_generation, 1);
+    assert!(after.reset_token.is_none());
+    // The link points at the frontend and not at the API.
+    assert!(messages[0]
+        .decoded_text()
+        .contains("http://localhost:3000/verify-email?token="));
+}
+
+#[tokio::test]
+#[serial]
+async fn current_reset_request_sends_one_mail_whose_token_hashes_to_the_stored_hash() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user = create_user(&boot.app_context, "r1@example.test", TEST_PASSWORD, true).await;
+    open_request(&boot.app_context, &user, AuthEmailKind::PasswordReset, 4, 1).await;
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Accept250]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+
+    AuthEmailWorker::build(&ctx)
+        .perform(args(&user, AuthEmailKind::PasswordReset, 4))
+        .await
+        .expect("perform");
+
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1);
+    let after = reload(&ctx, user.id).await;
+    assert_eq!(
+        after.reset_token.as_deref(),
+        Some(tokens::hash(&messages[0].token()).as_str())
+    );
+    assert!(after.reset_sent_at.is_some());
+    assert_eq!(after.password_reset_generation, 4);
+    assert!(after.email_verification_token.is_none());
+    assert!(messages[0]
+        .decoded_text()
+        .contains("http://localhost:3000/reset-password?token="));
+}
+
+/// Assert a job ended without a mail and without touching either token column.
+async fn assert_no_send(ctx: &AppContext, user: &users::Model, kind: AuthEmailKind, gen: i32) {
+    AuthEmailWorker::build(ctx)
+        .perform(args(user, kind, gen))
+        .await
+        .expect("stale job ends Ok");
+    assert!(stub_deliveries(ctx).is_empty(), "no mail expected");
+    let after = reload(ctx, user.id).await;
+    assert_eq!(stored_hash(&after, kind), stored_hash(user, kind));
+}
+
+#[tokio::test]
+#[serial]
+async fn verified_user_gets_no_verification_mail() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "ver@example.test", TEST_PASSWORD, true).await;
+    open_request(ctx, &user, AuthEmailKind::Verification, 1, 0).await;
+    assert_no_send(ctx, &user, AuthEmailKind::Verification, 1).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn suspended_user_gets_no_mail() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "sus@example.test", TEST_PASSWORD, true).await;
+    open_request(ctx, &user, AuthEmailKind::PasswordReset, 1, 0).await;
+    let mut am = reload(ctx, user.id).await.into_active_model();
+    am.status = Set("suspended".to_string());
+    am.status_reason = Set(Some("test".to_string()));
+    am.status_changed_at = Set(Some(Utc::now().fixed_offset()));
+    am.update(&ctx.db).await.expect("suspend");
+    assert_no_send(ctx, &user, AuthEmailKind::PasswordReset, 1).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn request_older_than_auth_request_max_age_gets_no_mail() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "old@example.test", TEST_PASSWORD, false).await;
+    // auth_request_max_age_minutes is 60 in the test config.
+    open_request(ctx, &user, AuthEmailKind::Verification, 1, 61).await;
+    assert_no_send(ctx, &user, AuthEmailKind::Verification, 1).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn job_with_a_superseded_generation_gets_no_mail() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "gen@example.test", TEST_PASSWORD, true).await;
+    open_request(ctx, &user, AuthEmailKind::PasswordReset, 2, 0).await;
+    assert_no_send(ctx, &user, AuthEmailKind::PasswordReset, 1).await;
+    // A job from the future is just as stale.
+    assert_no_send(ctx, &user, AuthEmailKind::PasswordReset, 3).await;
+}
+
+#[tokio::test]
+#[serial]
+async fn job_for_a_missing_user_ends_ok() {
+    let boot = boot_test::<App>().await.unwrap();
+    AuthEmailWorker::build(&boot.app_context)
+        .perform(AuthEmailArgs {
+            user_id: 987_654,
+            kind: AuthEmailKind::Verification,
+            generation: 1,
+        })
+        .await
+        .expect("missing user is not an error");
+    assert!(stub_deliveries(&boot.app_context).is_empty());
+}
+
+#[tokio::test]
+#[serial]
+async fn smtp_451_makes_perform_return_err_so_loco_retries() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user = create_user(&boot.app_context, "t451@example.test", TEST_PASSWORD, false).await;
+    open_request(&boot.app_context, &user, AuthEmailKind::Verification, 1, 0).await;
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Transient451]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+
+    let err = AuthEmailWorker::build(&ctx)
+        .perform(args(&user, AuthEmailKind::Verification, 1))
+        .await
+        .expect_err("transient failure must surface");
+    assert_eq!(err.to_string(), "auth_email_retry:smtp_transient");
+    assert_eq!(smtp.messages().len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn smtp_550_ends_ok_without_retry() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user = create_user(&boot.app_context, "p550@example.test", TEST_PASSWORD, false).await;
+    open_request(&boot.app_context, &user, AuthEmailKind::Verification, 1, 0).await;
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Permanent550]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+
+    AuthEmailWorker::build(&ctx)
+        .perform(args(&user, AuthEmailKind::Verification, 1))
+        .await
+        .expect("permanent failure is not retried");
+    assert_eq!(smtp.messages().len(), 1);
+    // The token was issued before the send; nothing else changed.
+    let after = reload(&ctx, user.id).await;
+    assert!(after.email_verification_token.is_some());
+    assert_eq!(after.email_verification_generation, 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn smtp_that_never_answers_times_out_after_send_timeout() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user = create_user(&boot.app_context, "hang@example.test", TEST_PASSWORD, false).await;
+    open_request(&boot.app_context, &user, AuthEmailKind::Verification, 1, 0).await;
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::AcceptThenHang]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+
+    // notifications.send_timeout_seconds is 2 in the test config.
+    let started = Instant::now();
+    let err = AuthEmailWorker::build(&ctx)
+        .perform(args(&user, AuthEmailKind::Verification, 1))
+        .await
+        .expect_err("a hung send is a transient failure");
+    let elapsed = started.elapsed();
+    assert_eq!(err.to_string(), "auth_email_retry:timeout");
+    assert!(
+        elapsed >= Duration::from_secs(2),
+        "returned after {elapsed:?}"
+    );
+    assert!(
+        elapsed < Duration::from_secs(8),
+        "returned after {elapsed:?}"
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn a_retry_issues_a_new_token_and_invalidates_the_previous_one() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user = create_user(
+        &boot.app_context,
+        "retry@example.test",
+        TEST_PASSWORD,
+        false,
+    )
+    .await;
+    open_request(&boot.app_context, &user, AuthEmailKind::Verification, 1, 0).await;
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Transient451, Reply::Accept250]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+    let worker = AuthEmailWorker::build(&ctx);
+
+    worker
+        .perform(args(&user, AuthEmailKind::Verification, 1))
+        .await
+        .expect_err("first run fails");
+    worker
+        .perform(args(&user, AuthEmailKind::Verification, 1))
+        .await
+        .expect("second run sends");
+
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 2);
+    let (first, second) = (messages[0].token(), messages[1].token());
+    assert_ne!(first, second);
+    let after = reload(&ctx, user.id).await;
+    assert_eq!(
+        after.email_verification_token.as_deref(),
+        Some(tokens::hash(&second).as_str())
+    );
+    assert_ne!(
+        after.email_verification_token.as_deref(),
+        Some(tokens::hash(&first).as_str())
+    );
+    assert_eq!(after.email_verification_generation, 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn register_through_the_api_sends_a_mail_and_its_token_verifies_the_email() {
+    request::<App, _, _>(|request, ctx| async move {
+        let response = request
+            .post("/api/v1/auth/register")
+            .json(&json!({
+                "email": "flow@example.test",
+                "password": TEST_PASSWORD,
+                "name": "Flow User"
+            }))
+            .await;
+        assert_eq!(response.status_code(), 202, "{}", response.text());
+
+        let deliveries = stub_deliveries(&ctx);
+        assert_eq!(deliveries.len(), 1, "register sends exactly one mail");
+        let token = ReceivedMessage {
+            rcpt: vec![],
+            data: deliveries[0].clone(),
+        }
+        .token();
+
+        let user = by_email(&ctx, "flow@example.test").await;
+        assert_eq!(
+            user.email_verification_token.as_deref(),
+            Some(tokens::hash(&token).as_str())
+        );
+        assert!(user.email_verified_at.is_none());
+
+        let verify = request
+            .post("/api/v1/auth/verify-email")
+            .json(&json!({ "token": token }))
+            .await;
+        assert_eq!(verify.status_code(), 200, "{}", verify.text());
+        let user = reload(&ctx, user.id).await;
+        assert!(user.email_verified_at.is_some());
+        assert!(user.email_verification_token.is_none());
+    })
+    .await;
+}

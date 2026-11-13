@@ -3,11 +3,19 @@
 //! The payload carries no secret: only `user_id`, `kind` and the request `generation`. The
 //! token is issued by the worker right before sending and never persisted in the queue.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
-use loco_rs::{app::AppContext, bgworker::BackgroundWorker, config::WorkerMode, Error, Result};
+use loco_rs::{
+    app::AppContext, bgworker::BackgroundWorker, config::WorkerMode, mailer::Mailer, Error, Result,
+};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::AppSettings;
+use crate::{
+    mailers::auth::AuthMailer,
+    services::auth_email::{self, IssueOutcome},
+    settings::AppSettings,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,15 +68,145 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
     // Retry policy is applied from settings at registration (`register_with_retry_policy`),
     // so `max_retries()` / `retry_backoff()` are deliberately not overridden.
 
-    // Workstream C replaces this stub with the real issue-and-send logic.
+    /// Issue a token if this job is still the current request, then send it (design 10.4.6).
+    ///
+    /// Returns `Err` only for transient failures, so Loco retries (30 s, 60 s, 120 s); a retry
+    /// re-checks the generation under the row lock and issues a fresh token. Stale jobs and
+    /// permanent failures return `Ok`. Nothing here logs the token, the link or the address.
     async fn perform(&self, args: AuthEmailArgs) -> Result<()> {
-        tracing::info!(
-            user_id = args.user_id,
-            kind = args.kind.as_str(),
-            generation = args.generation,
-            "auth email worker stub"
-        );
-        Ok(())
+        let settings = AppSettings::get(&self.ctx)?;
+        let kind = args.kind.as_str();
+
+        let issued = match auth_email::issue_token(&self.ctx, &args).await {
+            Ok(IssueOutcome::Issued(issued)) => issued,
+            Ok(IssueOutcome::Stale { user_pid, reason }) => {
+                tracing::info!(
+                    worker = "AuthEmailWorker",
+                    user_pid = user_pid.map(|p| p.to_string()).as_deref().unwrap_or("none"),
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "stale_or_ineligible",
+                    reason = reason.as_str(),
+                    "auth email job finished"
+                );
+                return Ok(());
+            }
+            Err(err) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason = err.code(),
+                    "auth email job failed before sending"
+                );
+                return Err(Error::Message(format!("auth_email_retry:{}", err.code())));
+            }
+        };
+        let user_pid = issued.user_pid.to_string();
+
+        let email = match AuthMailer::build_email(
+            &settings,
+            issued.kind,
+            &issued.email,
+            &issued.name,
+            issued.raw_token.expose(),
+        ) {
+            Ok(email) => email,
+            Err(err) => {
+                tracing::error!(
+                    worker = "AuthEmailWorker",
+                    user_pid,
+                    kind,
+                    generation = args.generation,
+                    outcome = "permanent_failure",
+                    reason = err.code(),
+                    "auth email render failed"
+                );
+                return Ok(());
+            }
+        };
+        // The raw token now lives only inside `email`.
+        drop(issued);
+
+        let timeout = Duration::from_secs(settings.notifications.send_timeout_seconds);
+        let result =
+            tokio::time::timeout(timeout, AuthMailer::deliver_now(&self.ctx, &email)).await;
+        drop(email);
+
+        match classify_send(result) {
+            SendOutcome::Sent => {
+                tracing::info!(
+                    worker = "AuthEmailWorker",
+                    user_pid,
+                    kind,
+                    generation = args.generation,
+                    outcome = "sent",
+                    "auth email job finished"
+                );
+                Ok(())
+            }
+            SendOutcome::Transient(reason) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_pid,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason,
+                    "auth email send failed, will retry"
+                );
+                Err(Error::Message(format!("auth_email_retry:{reason}")))
+            }
+            SendOutcome::Permanent(reason) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_pid,
+                    kind,
+                    generation = args.generation,
+                    outcome = "permanent_failure",
+                    reason,
+                    "auth email send failed permanently"
+                );
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Result of one send attempt (design 10.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SendOutcome {
+    Sent,
+    /// Worth retrying: SMTP 4xx, connection, TLS, timeout, unknown.
+    Transient(&'static str),
+    /// Retrying cannot help: SMTP 5xx, bad address, message build error, no mailer.
+    Permanent(&'static str),
+}
+
+/// Loco 1.3.1 wraps lettre's SMTP failure as `Error::Smtp(lettre::transport::smtp::Error)`,
+/// which exposes `is_permanent`, `is_transient`, `is_timeout` and `is_tls`.
+fn classify_send(
+    result: std::result::Result<Result<()>, tokio::time::error::Elapsed>,
+) -> SendOutcome {
+    match result {
+        Err(_elapsed) => SendOutcome::Transient("timeout"),
+        Ok(Ok(())) => SendOutcome::Sent,
+        Ok(Err(err)) => match err {
+            Error::Smtp(e) if e.is_permanent() => SendOutcome::Permanent("smtp_permanent"),
+            Error::Smtp(e) if e.is_transient() => SendOutcome::Transient("smtp_transient"),
+            Error::Smtp(e) if e.is_timeout() => SendOutcome::Transient("smtp_timeout"),
+            Error::Smtp(e) if e.is_tls() => SendOutcome::Transient("smtp_tls"),
+            Error::Smtp(_) => SendOutcome::Transient("smtp_connection"),
+            Error::ParseAddress(_) => SendOutcome::Permanent("invalid_address"),
+            Error::EmailSender(_) => SendOutcome::Permanent("message_build_error"),
+            Error::Message(m) if m.contains("no email sender configured") => {
+                SendOutcome::Permanent("mailer_not_configured")
+            }
+            _ => SendOutcome::Transient("mailer_error"),
+        },
     }
 }
 

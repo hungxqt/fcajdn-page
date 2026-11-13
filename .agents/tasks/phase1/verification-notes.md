@@ -89,3 +89,58 @@ Design-doc impact: none yet.
 - `From<DbErr> for AppError` is still ws-A's `Internal` mapping: a `lock_timeout` (`55P03`) currently returns 500 instead of 503 until ws-D completes the classification.
 - Request DTOs for login/reset/me do not derive `Debug` because they hold passwords.
 - Every Phase 1 TC owned by this workstream passes: TC-AUTH-01 (`tc_auth_01_*`), TC-AUTH-02, TC-AUTH-03, TC-AUTH-04, TC-AUTH-05 (register, forgot, resend variants). Concurrency, stale-job and queue tests are ws-C/ws-D.
+
+## V6 — lettre error classification used by AuthEmailWorker (ws-C)
+Status: Resolved
+Evidence:
+- Loco 1.3.1 `src/errors.rs:129`: `Smtp(#[from] lettre::transport::smtp::Error)` (also `EmailSender(lettre::error::Error)` and `ParseAddress(AddressError)`). `EmailSender::send` (`src/mailer/email_sender.rs:225`) does `xp.send(msg).await?`, so an SMTP reply or connection failure arrives as `Error::Smtp`.
+- lettre 0.11.23 `src/transport/smtp/error.rs` has `is_transient()` (line 46), `is_permanent()` (51), `is_timeout()` (56), `is_tls()` (76), `is_response()`, `is_client()`, `status()`. The design names `is_transient`/`is_permanent` are correct. The error `Kind` enum is crate-private, so classification uses these predicates only.
+- `src/workers/auth_email.rs::classify_send`: `is_permanent` -> permanent; `is_transient`, `is_timeout`, `is_tls`, other `Smtp` (connection, network, client, response) -> transient; `ParseAddress`, `EmailSender` (message build) and "no email sender configured" -> permanent; `tokio::time::timeout` elapsed -> transient `timeout`; anything else -> transient.
+- Tests (fake SMTP, `tests/workers/auth_email.rs`): `smtp_451_makes_perform_return_err_so_loco_retries` (`Err("auth_email_retry:smtp_transient")`), `smtp_550_ends_ok_without_retry` (`Ok`), `smtp_that_never_answers_times_out_after_send_timeout` (`Err("auth_email_retry:timeout")` after 2 s, `send_timeout_seconds: 2`). All pass.
+Conclusion: The design's classification works as written against Loco 1.3.1 and lettre 0.11.23.
+Residual: `Mailer::deliver_now` -> `send_now` logs every failure itself at `error` level (`err = <error text>`, "mailer error"). For SMTP failures the text is the server reply line. The app's own fake server does not echo addresses; a real server could echo the recipient into that Loco log line. The app cannot suppress it. The AuthEmailWorker's own log lines never contain the address, link or token.
+Design-doc impact: 10.8 first `[Verify]` -> Resolved (predicates exist, wrapped as `Error::Smtp`); add a sentence that Loco logs the SMTP error text at `error` level.
+
+## V10 — swapping the mailer in an `AppContext` for tests (ws-C)
+Status: Resolved
+Evidence: `AppContext::into_builder` (loco-rs 1.3.1 `src/app.rs:358`) carries every component over; `AppContextBuilder::mailer(EmailSender)` replaces the mailer; `EmailSender::smtp(&SmtpMailer{ .. })` builds a transport. `tests/workers/auth_email.rs::with_smtp` uses it; the worker is then built with `AuthEmailWorker::build(&ctx2)`. Used by 6 worker tests and by the Mailpit test (`localhost:1025`). All pass.
+Conclusion: The plan's approach works without touching framework internals. `AppContext` is `#[non_exhaustive]`, so struct-update syntax does not compile; the builder is the supported route.
+Design-doc impact: 15.x test notes: mention `into_builder().mailer(..)`.
+
+## `mailer::template` is `pub(crate)` (ws-C)
+Status: Resolved with discrepancy
+Evidence: loco-rs 1.3.1 `src/mailer/mod.rs:6` is `pub(crate) mod template;`; only `Mailer::mail_template*` methods use it, and those send (`mail_template` enqueues `MailerWorker` with the rendered mail; `mail_template_now` is a `Mailer::mail*` method). `Template::new_with_shared`, named in design 5.8/10.6, is not callable from the app.
+Resolution: `src/mailers/auth.rs` renders `subject.t`/`text.t`/`html.t` itself with `tera` 2.x (`Cargo.toml`: `tera = "2"`, same major as loco-rs, lock resolves 2.4.0, no extra features) from `include_dir!` directories, builds `loco_rs::mailer::Email` and sends with `AuthMailer::deliver_now`. No `Mailer::mail*` call exists in `src/` (`Get-ChildItem src -Recurse -Filter *.rs | Select-String 'mail_template|::mail\(|Mailer::mail|\.mail\('` finds only the `mailer::Mailer` import).
+Escaping: `Tera::default()` autoescapes only `.html/.htm/.xml` template names; ours are `html.t`, so there is no autoescape. Every user-supplied value in `html.t` uses `| escape_html` explicitly. Unit test `mailers::auth::tests::user_supplied_name_is_escaped_in_html_only` renders a `<script>` name and asserts `&lt;script&gt;` in HTML and the verbatim text in the plain-text part (passes). This resolves the `[Verify]` in 10.6.
+Design-doc impact: 5.8 and 10.6: replace `Template::new_with_shared` with "app renders with tera"; 10.6 `[Verify]` (escaping) -> Resolved: no autoescape for `.t` files, explicit `| escape_html` required.
+
+## V13 — source notes for `enqueue_auth_email` (ws-C; ws-D owns the automated test)
+Status: Open (ws-D completes)
+Evidence:
+- loco-rs 1.3.1 `src/bgworker/mod.rs:964` `BackgroundWorker::perform_later_unique` calls `p.enqueue_unique(Self::class_name(), Self::queue(), args, tags_option, None, key)`: priority is hard-wired to `None`. `Queue::enqueue_unique` (line 680) accepts a priority, so `enqueue_auth_email` calls the queue directly.
+- Dev run (BackgroundQueue, worker registered, `cargo loco start --server-and-worker`): register -> `select name, priority, unique_key, status, attempts, task_data::text from pg_loco_queue` ->
+  `AuthEmailWorker | 100 | auth:verification:2:1 | completed | 0 | {"kind": "verification", "user_id": 2, "generation": 1}`; forgot-password -> `AuthEmailWorker | 100 | auth:password_reset:2:1 | completed | 0 | {"kind": "password_reset", "user_id": 2, "generation": 1}`. Boot log: `Registering background worker worker="AuthEmailWorker"`.
+Design-doc impact: none yet.
+
+## Worker registration, reaper and retention (ws-C)
+Status: Resolved
+Evidence: `App::connect_workers` calls `queue.register_with_retry_policy(AuthEmailWorker::build(ctx), RetryPolicy { max_retries: settings.auth_email.max_retries, backoff: Duration::from_secs(settings.auth_email.retry_backoff_seconds) })` (`src/app.rs`). loco-rs 1.3.1 `register_with_retry_policy` (`src/bgworker/mod.rs:640`) is best effort: on a provider without retries it only logs a warning. The Postgres provider accepts the policy. The development config (`queue.reaper`, `queue.retention`) boots without error with the Postgres queue (`environment: development`, `modes: server, worker`, `worker is online`). Retry timing assertions (V1) are ws-D's TC-QUEUE-RETRY-01.
+Design-doc impact: none.
+
+## Dev end-to-end with Mailpit (ws-C, C5)
+Status: Resolved
+Evidence (development environment, Compose Postgres + Mailpit v1.33.1, `cargo loco start --server-and-worker`):
+- `POST /api/v1/auth/register` -> 202 with the generic message. Mailpit search `to:<email>` found 1 message, subject `Xác minh địa chỉ email của bạn`; the text part contains `http://localhost:3000/verify-email?token=<43 chars>`.
+- Worker log: `auth email job finished worker="AuthEmailWorker" user_pid="6431fcb3-..." kind="verification" generation=1 outcome="sent"`.
+- The complete server log (debug level, `target/dev-server.log`) contains neither the raw token, nor the recipient address, nor the string `verify-email?token`.
+- `POST /api/v1/auth/verify-email` with the token from the mail -> 200 `email_verified`; `POST /api/v1/auth/login` -> 200 `expires_in=86400`; `GET /api/v1/me` -> 200 `UserView`.
+- `POST /api/v1/auth/forgot-password` -> 202; Mailpit received `Đặt lại mật khẩu của bạn` with a `http://localhost:3000/reset-password?token=` link; queue rows as in V13.
+- The test data (user, queue rows, Mailpit messages) was deleted afterwards.
+
+## Implementation notes and deviations (ws-C)
+- `issue_token_if_current` keeps the contract signature; the worker uses the richer `issue_token` -> `IssueOutcome::{Issued, Stale{user_pid, reason}}` so the stale log line can carry `user_pid` and a `reason` (`generation_mismatch`, `not_active`, `already_verified`, `request_too_old`, `user_missing`). Stale reasons are logged at `info`.
+- A missing `requested_at` (NULL) counts as "request too old": a job without an accepted request must not send.
+- Tests of ws-B changed (3 assertions in `tests/requests/auth.rs`): with `ForegroundBlocking` the worker now runs inline inside the API call and issues a token, so "token is NULL after register/forgot/resend" became "token is present / differs from the planted one". No behaviour of ws-B was changed. In `ForegroundBlocking` an inline `perform` error would surface through `enqueue_auth_email`, but `enqueue_after_commit` swallows and logs it, so the API answer is unchanged.
+- `Cargo.toml`: `tera = "2"` (plan said "same major as loco-rs": 2.x, matching the ws-A note); dev-dependencies `tokio` (net/io-util/time/macros/sync features, for the fake SMTP server), `mailparse` 0.16 (decode quoted-printable/base64 bodies when extracting the token in tests), `reqwest` 0.12 with `rustls-tls` (Mailpit HTTP API).
+- Fake SMTP binds `127.0.0.1:0` in worker tests (ephemeral port, no clash with the fixed `127.0.0.1:2526` that ws-D's queue tests use through `test_queue.yaml`).
+- No change was needed to `config/*.yaml`.

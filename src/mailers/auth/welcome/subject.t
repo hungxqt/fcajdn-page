@@ -1,1 +1,1 @@
-Welcome {{name}}
+Xác minh địa chỉ email của bạn

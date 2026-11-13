@@ -38,6 +38,9 @@ uuid = { version = "1.6", features = ["v4"] }
 # and a headless app can still emit them for external consumers.
 ts-rs = { version = "12", features = ["chrono-impl", "serde-compat"] }
 include_dir = { version = "0.7" }
+# Mail templates are rendered by the app: `loco_rs::mailer::template` is crate-private in 1.3.1.
+# Same major as loco-rs (tera 2.x).
+tera = { version = "2" }
 # Auth tokens (design 7.5): OS CSPRNG, SHA-256 at rest, base64url in links.
 rand = { version = "0.9" }
 sha2 = { version = "0.10" }
@@ -59,6 +62,10 @@ required-features = []
 loco-rs = { workspace = true, features = ["testing-core"] }
 serial_test = { version = "3.1.1" }
 insta = { version = "1.34", features = ["filters"] }
+# Fake SMTP server and Mailpit API client for the mail tests.
+tokio = { version = "1.45", features = ["net", "io-util", "time", "macros", "sync", "rt-multi-thread"] }
+mailparse = { version = "0.16" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 
 # Dependencies build without debug info. Your own crates keep it, so
 # breakpoints and backtraces in app code work as before; this roughly halves
