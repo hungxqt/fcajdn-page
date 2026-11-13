@@ -1,5 +1,6 @@
 // Application services (identity, auth_email, ...). Transaction boundaries live here (design 5.5, 5.6).
 
+pub mod admin_users;
 pub mod auth_email;
 pub mod identity;
 pub mod speakers;

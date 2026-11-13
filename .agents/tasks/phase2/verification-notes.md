@@ -103,3 +103,51 @@ GET    /api/v1/speakers/{user_id}
 - MINOR-4: invalid-PATCH loop asserts error code and field per case; new test `a_speaker_without_a_profile_row_gets_404` (GET and PATCH `/me/speaker-profile`, set up by SQL).
 - MINOR-5 (lock order, for design 5.6): doc comments added on `submit_application` and `update_my_profile`. Text for the design: "submit: `users` FOR SHARE, then INSERT `speaker_applications` (guarded by the partial unique index); profile update: `users` FOR SHARE, then `speaker_profiles` FOR UPDATE". No deadlock because the INSERT can only wait on an uncommitted writer of a conflicting pending row; approve writes that row only after holding the user FOR UPDATE (incompatible with our FOR SHARE), reject takes no user lock, revoke/suspend lock only `users`; the FK check's KEY SHARE is compatible with FOR SHARE. Future transactions (Phase 3 events) must not hold a `speaker_applications` lock while waiting for a `users` lock in a submit-like path.
 - Gate: `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace`: 49 unit passed, 135 integration passed (was 132; +3), 0 failed.
+
+## ws-C
+
+Admin user management, endpoints #37-41.
+
+### Built
+- `src/services/admin_users.rs`: `list` (filters role/status/q, sort `UserSort`, `fetch_page`), `get`, `suspend` (reuses `identity::suspend_in_tx`), `reactivate`, `revoke_speaker`. Every function calls the policy itself on the locked target row (`find_by_pid_for_update`); only the target row is locked (D7).
+- `src/views/admin.rs`: `AdminUserView` (UserView fields + `status_reason`, `status_changed_at`, `last_login_at`, `email_verified_at`; times RFC 3339 `Z`, absent = `null`).
+- `src/controllers/admin_users.rs` (generated with `cargo loco generate controller admin_users --auth`, body replaced, stub test replaced): `UserListQuery` (`q` trimmed, 2-100, `#[serde(flatten)] #[validate(nested)] PageParams`), `SuspendParams`, `RevokeSpeakerParams` (`reason` trimmed 1-1000). Imports are by name (no prelude glob).
+- Wiring: `controllers/mod.rs`, `services/mod.rs`, `views/mod.rs`, `app.rs` routes, `tests/requests/mod.rs` (generator appended `pub mod admin_users;` at the end of both mod files; re-sorted into the existing list).
+- `tests/requests/admin_users.rs`: 20 tests.
+
+### Routes (`cargo loco routes`)
+```
+GET                                 /api/v1/admin/users
+GET                              /api/v1/admin/users/{id}
+/reactivate POST                 /api/v1/admin/users/{id}/reactivate
+/revoke-speaker POST             /api/v1/admin/users/{id}/revoke-speaker
+/suspend POST                    /api/v1/admin/users/{id}/suspend
+```
+
+### Finding: sea-query `ilike(LikeExpr)` is unusable on Postgres
+`Expr::col(c).ilike(LikeExpr::new(p).escape('\'))` renders `"email" ILIKE ('%ab%' ESCAPE E'\')`, which Postgres rejects (42601), giving a 500. Fix: constant SQL text through `Expr::cust_with_values("\"users\".\"email\" ILIKE $1 ESCAPE chr(92)", [pattern])`. `q` is still a bind value, the SQL text contains no user input. Two more traps found on the way: the custom-SQL tokenizer drops a literal `\` (hence `chr(92)` instead of `'\'`), and its placeholder on Postgres is `$1`, not `?`.
+
+### Behaviour notes
+- `reactivate` takes no body (an empty POST works; a `{}` body is ignored).
+- `suspend` on an already suspended user keeps the first `status_reason`, `status_changed_at` and `token_version` (test pins this).
+- `revoke-speaker` on an admin target returns `409 invalid_state_transition` with `from: "admin"` (it is a state error, not a 403; the policy used is `can_review_application` as in PLAN 1.7).
+- Blank `q` (`?q=` or whitespace) is `400 validation_failed` (`errors.q[0].code = length`).
+- The `reason` is not stored for revoke (D4); the log lines `user_suspended`, `user_reactivated`, `speaker_revoked` carry actor pid, target pid and `reason_len` only. No test asserts the log content (not covered; open for WS-D / reviewer).
+
+### Commands run
+| Command | Result |
+|---|---|
+| `cargo loco generate controller admin_users --auth` | added controller, test stub, injected 3 mod/route lines |
+| `cargo test --test mod admin_users` (first run) | 15 passed, 5 failed: 2 test-data problems (`ck_users_status_reason`, `ck_users_email_lowercase`) and the ILIKE 500 above |
+| `cargo test --test mod admin_users` (after fixes) | 20 passed, 0 failed |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo loco routes` | the 5 lines above present |
+| `cargo test --workspace` | unit 49 passed; integration `mod` 155 passed, 0 failed (114.7 s); other binaries 0 tests |
+
+### Deviations
+None from the PLAN contract. (PLAN 1.8 says `--api`; this Loco has `--auth`, as the task instructions said. No PLAN signature changed.)
+
+### Open issues
+- No test for log content of the three new log lines.
+- WS-D: suspend vs revoke vs approve concurrency all go through `find_by_pid_for_update` / `suspend_in_tx` (which re-locks the same row in the same tx); `suspend` and `reactivate` lock the target only, and the admin row is never locked.
