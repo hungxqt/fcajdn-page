@@ -117,6 +117,14 @@ fn require_reviewer(actor: &Actor) -> Result<(), AppError> {
 /// application per user"; a violation maps to `application_already_pending` through
 /// `CONSTRAINT_ERRORS`.
 ///
+/// Lock order note: this takes `users` `FOR SHARE` *before* inserting into
+/// `speaker_applications`, the reverse of 5.6's `speaker_applications -> users`. That cannot
+/// deadlock: the INSERT can only wait on an uncommitted writer of a conflicting `pending` row;
+/// `approve` writes that row only after it holds the user `FOR UPDATE` (incompatible with our
+/// `FOR SHARE`, so both cannot be in flight), `reject` takes no user lock, and revoke/suspend lock
+/// only `users`. Future transactions must keep to this: never hold a `speaker_applications` row
+/// lock while waiting for a `users` lock in a submit-like path.
+///
 /// # Errors
 /// `already_speaker`, `application_already_pending`, `account_suspended`, database errors.
 pub async fn submit_application(
@@ -212,6 +220,10 @@ pub async fn get_my_profile(
 
 /// Update the caller's profile. Lock order: user (`FOR SHARE`) then profile (`FOR UPDATE`).
 ///
+/// `speaker_profiles` is not in 5.6's list and is always taken after `users`. No other path locks
+/// a profile before a user (approve upserts the profile after locking application and user;
+/// revoke/suspend lock only `users`), so there is no cycle.
+///
 /// # Errors
 /// `forbidden`, `account_suspended`, `not_found`, database errors.
 pub async fn update_my_profile(
@@ -292,7 +304,7 @@ pub async fn admin_list_applications(
     status: ApplicationStatus,
     sort: ApplicationSort,
     page: &PageParams,
-) -> Result<PageResponse<(speaker_applications::Model, users::Model)>, AppError> {
+) -> Result<PageResponse<ApplicationDetail>, AppError> {
     require_reviewer(actor)?;
     let select = speaker_applications::Entity::find().filter(AppColumn::Status.eq(status.as_str()));
     let select = match sort {
@@ -304,8 +316,13 @@ pub async fn admin_list_applications(
             .order_by_desc(AppColumn::Id),
     };
     let rows = fetch_page(&ctx.db, select, page).await?;
-    let ids: Vec<i64> = rows.page.iter().map(|a| a.user_id).collect();
-    let applicants: HashMap<i64, users::Model> = users::Entity::find()
+    // Applicants and reviewers in one batched query.
+    let ids: Vec<i64> = rows
+        .page
+        .iter()
+        .flat_map(|a| std::iter::once(a.user_id).chain(a.reviewed_by))
+        .collect();
+    let people: HashMap<i64, users::Model> = users::Entity::find()
         .filter(users::Column::Id.is_in(ids))
         .all(&ctx.db)
         .await?
@@ -314,11 +331,12 @@ pub async fn admin_list_applications(
         .collect();
     let mut data = Vec::with_capacity(rows.page.len());
     for app in rows.page {
-        let applicant = applicants
+        let applicant = people
             .get(&app.user_id)
             .cloned()
             .ok_or_else(|| AppError::Internal("application without applicant".to_string()))?;
-        data.push((app, applicant));
+        let reviewer = app.reviewed_by.and_then(|id| people.get(&id).cloned());
+        data.push((app, applicant, reviewer));
     }
     Ok(PageResponse {
         page: data,

@@ -122,14 +122,26 @@ async fn speaker_reads_and_patches_the_own_profile() {
         assert_eq!(profile_of(&ctx, speaker.id).await, after);
 
         // Same rules as an application.
-        for body in [
-            json!({"headline": "abcd"}),
-            json!({"bio": "short"}),
-            json!({"expertise": []}),
-            json!({"expertise": ["x"]}),
-            json!({"links": [{"label": "l", "url": "http://x.dev"}]}),
-            json!({"links": [{"label": "", "url": "https://x.dev"}]}),
-            json!({"headline": null, "bio": 5}),
+        for (body, error, field) in [
+            (json!({"headline": "abcd"}), "validation_failed", "headline"),
+            (json!({"bio": "short"}), "validation_failed", "bio"),
+            (json!({"expertise": []}), "validation_failed", "expertise"),
+            (
+                json!({"expertise": ["x"]}),
+                "validation_failed",
+                "expertise",
+            ),
+            (
+                json!({"links": [{"label": "l", "url": "http://x.dev"}]}),
+                "validation_failed",
+                "links",
+            ),
+            (
+                json!({"links": [{"label": "", "url": "https://x.dev"}]}),
+                "validation_failed",
+                "links",
+            ),
+            (json!({"bio": 5}), "invalid_request", ""),
         ] {
             let response = request
                 .patch("/api/v1/me/speaker-profile")
@@ -137,6 +149,11 @@ async fn speaker_reads_and_patches_the_own_profile() {
                 .json(&body)
                 .await;
             assert_eq!(response.status_code(), 400, "{body}: {}", response.text());
+            let out = json_body(&response.text());
+            assert_eq!(out["error"], error, "{body}: {out}");
+            if !field.is_empty() {
+                assert!(out["errors"][field].is_array(), "{body}: {out}");
+            }
         }
         assert_eq!(profile_of(&ctx, speaker.id).await, after);
     })
@@ -193,6 +210,30 @@ async fn public_profile_is_visible_for_current_speakers_only() {
             assert_eq!(response.status_code(), 404, "{id}");
             assert_eq!(json_body(&response.text())["error"], "not_found");
         }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_speaker_without_a_profile_row_gets_404() {
+    request::<App, _, _>(|request, ctx| async move {
+        // Role set by SQL, no `speaker_profiles` row (the 19.3 invariant is broken on purpose).
+        crate::support::create_with_role(&ctx, "ghost@example.com", "speaker").await;
+        let token = login(&request, "ghost@example.com", TEST_PASSWORD).await;
+        let response = request
+            .get("/api/v1/me/speaker-profile")
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 404);
+        assert_eq!(json_body(&response.text())["error"], "not_found");
+        let response = request
+            .patch("/api/v1/me/speaker-profile")
+            .authorization_bearer(&token)
+            .json(&json!({"headline": "Valid headline"}))
+            .await;
+        assert_eq!(response.status_code(), 404);
+        assert_eq!(json_body(&response.text())["error"], "not_found");
     })
     .await;
 }

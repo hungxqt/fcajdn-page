@@ -12,8 +12,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, execute, login, reload, valid_application,
-    TEST_PASSWORD,
+    create_admin, create_speaker, create_user, execute, login, mock_server, reload,
+    valid_application, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -200,6 +200,9 @@ async fn approve_validates_the_note() {
             .content_type("application/json")
             .await;
         assert_eq!(response.status_code(), 400);
+        let out = json_body(&response.text());
+        assert_eq!(out["error"], "invalid_request");
+        assert!(!response.text().contains("not json"));
         assert_eq!(application(&ctx, &id).await.status, "pending");
         assert_eq!(reload(&ctx, user.id).await.role, "user");
         // 1000 characters is fine.
@@ -372,22 +375,21 @@ async fn reject_requires_a_note_and_leaves_users_alone() {
         let (admin, admin_token) = admin(&request, &ctx, "boss8@example.com").await;
         let path = format!("{BASE}/{id}/reject");
 
-        for body in [
-            json!({}),
-            json!({"note": ""}),
-            json!({"note": "   "}),
-            json!({"note": "n".repeat(1001)}),
-            json!({"note": null}),
+        // A missing or null note fails to deserialize (`invalid_request`, app-wide rule);
+        // rule violations are `validation_failed`.
+        for (body, code) in [
+            (json!({}), "invalid_request"),
+            (json!({"note": null}), "invalid_request"),
+            (json!({"note": ""}), "validation_failed"),
+            (json!({"note": "   "}), "validation_failed"),
+            (json!({"note": "n".repeat(1001)}), "validation_failed"),
         ] {
             let (status, out) = post(&request, &admin_token, &path, &body).await;
             assert_eq!(status, 400, "{body}: {out}");
-            // A missing or null note fails to deserialize (`invalid_request`); the rest are
-            // rule violations.
-            let code = out["error"].as_str().unwrap();
-            assert!(
-                code == "validation_failed" || code == "invalid_request",
-                "{body}: {out}"
-            );
+            assert_eq!(out["error"], code, "{body}: {out}");
+            if code == "validation_failed" {
+                assert_eq!(out["errors"]["note"][0]["code"], "length", "{body}");
+            }
         }
         assert_eq!(application(&ctx, &id).await.status, "pending");
 
@@ -499,7 +501,7 @@ async fn unknown_and_malformed_ids_are_404_for_admin_actions() {
 #[serial]
 async fn admin_list_filters_sorts_and_embeds_the_applicant() {
     request::<App, _, _>(|request, ctx| async move {
-        let (_, admin_token) = admin(&request, &ctx, "boss11@example.com").await;
+        let (admin_row, admin_token) = admin(&request, &ctx, "boss11@example.com").await;
         let (first, _, first_id) = applicant(&request, &ctx, "first@example.com").await;
         let (_, _, second_id) = applicant(&request, &ctx, "second@example.com").await;
         let (_, _, third_id) = applicant(&request, &ctx, "third@example.com").await;
@@ -559,6 +561,12 @@ async fn admin_list_filters_sorts_and_embeds_the_applicant() {
 
         let (_, body) = list("?status=rejected").await;
         assert_eq!(ids(&body), vec![third_id.clone()]);
+        assert_eq!(
+            body["data"][0]["reviewed_by"]["id"],
+            admin_row.pid.to_string()
+        );
+        assert_eq!(body["data"][0]["reviewed_by"]["name"], "Test User");
+        assert!(body["data"][0]["reviewed_by"].get("email").is_none());
         let (_, body) = list("?status=approved").await;
         assert!(ids(&body).is_empty());
         assert_eq!(body["meta"]["total_items"], 0);
@@ -579,6 +587,24 @@ async fn admin_list_filters_sorts_and_embeds_the_applicant() {
         }
         let (_, body) = list("?sort=email").await;
         assert_eq!(body["errors"]["sort"][0]["code"], "invalid_sort");
+
+        let (status, _) = post(
+            &request,
+            &admin_token,
+            &format!("{BASE}/{second_id}/approve"),
+            &json!({}),
+        )
+        .await;
+        assert_eq!(status, 200);
+        let (_, body) = list("?status=approved").await;
+        assert_eq!(ids(&body), vec![second_id.clone()]);
+        assert_eq!(
+            body["data"][0]["reviewed_by"]["id"],
+            admin_row.pid.to_string()
+        );
+        // `second` left the pending queue.
+        let (_, body) = list("").await;
+        assert_eq!(ids(&body), vec![first_id.clone()]);
     })
     .await;
 }
@@ -657,4 +683,79 @@ async fn only_admins_can_use_the_review_endpoints() {
         assert_eq!(application(&ctx, &id).await.status, "pending");
     })
     .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn approve_body_follows_the_json_conventions() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, _, id) = applicant(&request, &ctx, "conv@example.com").await;
+        let (_, admin_token) = admin(&request, &ctx, "boss13@example.com").await;
+        let path = format!("{BASE}/{id}/approve");
+
+        // Non-JSON content types are rejected like everywhere else.
+        for (label, call) in [
+            (
+                "text/plain",
+                request
+                    .post(&path)
+                    .authorization_bearer(&admin_token)
+                    .text(r#"{"note":"x"}"#),
+            ),
+            (
+                "form",
+                request
+                    .post(&path)
+                    .authorization_bearer(&admin_token)
+                    .content_type("application/x-www-form-urlencoded")
+                    .bytes("note=x".into()),
+            ),
+        ] {
+            let response = call.await;
+            assert_eq!(response.status_code(), 400, "{label}");
+            assert_eq!(json_body(&response.text())["error"], "invalid_request");
+        }
+        assert_eq!(application(&ctx, &id).await.status, "pending");
+
+        // Empty body with a JSON content type: no note, approved.
+        let response = request
+            .post(&path)
+            .authorization_bearer(&admin_token)
+            .content_type("application/json")
+            .bytes("".into())
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(application(&ctx, &id).await.status, "approved");
+
+        // `{}` and a note on the (idempotent) approved application are accepted too.
+        for body in [json!({}), json!({"note": "again"})] {
+            let (status, _) = post(&request, &admin_token, &path, &body).await;
+            assert_eq!(status, 200);
+        }
+        assert!(application(&ctx, &id).await.review_note.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn approve_body_over_the_limit_is_413_invalid_request() {
+    let boot = boot_test::<App>().await.unwrap();
+    {
+        let ctx = &boot.app_context;
+        let request = mock_server(&boot);
+        create_admin(ctx, "big-boss@example.com").await;
+        let token = login(&request, "big-boss@example.com", TEST_PASSWORD).await;
+        let big = format!(r#"{{"note":"{}"}}"#, "x".repeat(2_500_000));
+        let response = request
+            .post(&format!(
+                "{BASE}/00000000-0000-0000-0000-000000000000/approve"
+            ))
+            .authorization_bearer(&token)
+            .content_type("application/json")
+            .bytes(big.into())
+            .await;
+        assert_eq!(response.status_code(), 413);
+        assert_eq!(json_body(&response.text())["error"], "invalid_request");
+    }
 }

@@ -1,18 +1,16 @@
 //! Admin review endpoints #33 to #36 (design 8.5.3).
 
-use axum::body::Bytes;
 use loco_rs::prelude::{
     debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
 };
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
-    errors::AppError,
     extractors::{
         current_user::RequireAdmin,
         listing::PageParams,
-        valid_json::{trimmed, trimmed_opt, ValidJson, ValidQuery},
+        valid_json::{trimmed, trimmed_opt, OptionalValidJson, ValidJson, ValidQuery},
     },
     services::speakers::{self, ApplicationSort},
     views::{
@@ -44,19 +42,6 @@ pub struct RejectParams {
     pub note: String,
 }
 
-/// The approve body is optional: an empty body means "no note".
-fn optional_body<T: DeserializeOwned + Validate + Default>(body: &Bytes) -> Result<T> {
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(T::default());
-    }
-    let value: T = serde_json::from_slice(body)
-        .map_err(|e| AppError::InvalidRequest(format!("invalid JSON body: {e}")))?;
-    value
-        .validate()
-        .map_err(|e| AppError::from_validation_errors(&e))?;
-    Ok(value)
-}
-
 /// `GET /api/v1/admin/speaker-applications` (#33).
 #[debug_handler]
 async fn index(
@@ -68,9 +53,12 @@ async fn index(
     let sort = ApplicationSort::parse(query.sort.as_deref())?;
     let page =
         speakers::admin_list_applications(&ctx, &admin.actor, status, sort, &query.page).await?;
-    format::json(ListResponse::from_page(page, |(app, applicant)| {
-        AdminSpeakerApplicationView::new(&app, &applicant, None)
-    }))
+    format::json(ListResponse::from_page(
+        page,
+        |(app, applicant, reviewer)| {
+            AdminSpeakerApplicationView::new(&app, &applicant, reviewer.as_ref())
+        },
+    ))
 }
 
 /// `GET /api/v1/admin/speaker-applications/{id}` (#34).
@@ -95,9 +83,8 @@ async fn approve(
     State(ctx): State<AppContext>,
     RequireAdmin(admin): RequireAdmin,
     Path(id): Path<String>,
-    body: Bytes,
+    OptionalValidJson(params): OptionalValidJson<ApproveParams>,
 ) -> Result<Response> {
-    let params: ApproveParams = optional_body(&body)?;
     let note = params.note.filter(|n| !n.is_empty());
     let app = speakers::approve(&ctx, &admin.actor, &id, note).await?;
     format::json(SpeakerApplicationView::new(&app))

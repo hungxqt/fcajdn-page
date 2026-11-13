@@ -16,6 +16,11 @@ pub struct ValidJson<T>(pub T);
 
 pub struct ValidQuery<T>(pub T);
 
+/// Like [`ValidJson`], but an empty (or whitespace-only) body yields `T::default()`. A non-empty
+/// body must carry a JSON content type (`400 invalid_request` otherwise); body-read failures such
+/// as `413` keep their status and use the `ErrorDetail` shape.
+pub struct OptionalValidJson<T>(pub T);
+
 fn json_rejection(rejection: &JsonRejection) -> Error {
     let status = rejection.status();
     let err = AppError::InvalidRequest(rejection.body_text());
@@ -40,6 +45,53 @@ where
         let Json(value) = Json::<T>::from_request(req, state)
             .await
             .map_err(|r| json_rejection(&r))?;
+        value
+            .validate()
+            .map_err(|e| AppError::from_validation_errors(&e))?;
+        Ok(Self(value))
+    }
+}
+
+fn is_json_content_type(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|v| {
+            v.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase()
+        })
+        .is_some_and(|m| {
+            m == "application/json" || (m.starts_with("application/") && m.ends_with("+json"))
+        })
+}
+
+impl<S, T> FromRequest<S> for OptionalValidJson<T>
+where
+    T: DeserializeOwned + Validate + Default,
+    S: Send + Sync,
+{
+    type Rejection = Error;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let json_type = is_json_content_type(req.headers());
+        let bytes = axum::body::Bytes::from_request(req, state)
+            .await
+            .map_err(|r| {
+                let status = r.status();
+                let err = AppError::InvalidRequest(r.body_text());
+                Error::CustomError(status, ErrorDetail::new(err.code(), err.description()))
+            })?;
+        if bytes.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Self(T::default()));
+        }
+        if !json_type {
+            return Err(AppError::InvalidRequest("expected a JSON content type".into()).into());
+        }
+        let value: T = serde_json::from_slice(&bytes)
+            .map_err(|e| AppError::InvalidRequest(format!("invalid JSON body: {e}")))?;
         value
             .validate()
             .map_err(|e| AppError::from_validation_errors(&e))?;
