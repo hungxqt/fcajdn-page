@@ -7,6 +7,7 @@ use axum::http::StatusCode;
 use loco_rs::{controller::ErrorDetail, model::ModelError};
 use sea_orm::DbErr;
 use serde_json::{json, Value};
+use uuid::Uuid;
 
 #[derive(Debug)]
 pub enum AppError {
@@ -38,6 +39,15 @@ pub enum AppError {
     ApplicantNotActive,
     /// 409 `capacity_below_registrations`.
     CapacityBelowRegistrations,
+    /// 409 `already_registered`. `registration_id` becomes `errors.registration_id` when known.
+    AlreadyRegistered { registration_id: Option<Uuid> },
+    /// 409 `event_full`.
+    EventFull,
+    /// 409 `event_not_open_for_registration`. `reason` becomes `errors.reason`
+    /// (`cancelled`, `completed` or `registration_closed`).
+    EventNotOpenForRegistration { reason: &'static str },
+    /// 409 `cancellation_window_closed`.
+    CancellationWindowClosed,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
     InvalidStateTransition { from: String, to: String },
     /// 503 `service_unavailable`. The string is an internal detail.
@@ -63,6 +73,10 @@ impl AppError {
             | Self::ApplicationNotPending
             | Self::ApplicantNotActive
             | Self::CapacityBelowRegistrations
+            | Self::AlreadyRegistered { .. }
+            | Self::EventFull
+            | Self::EventNotOpenForRegistration { .. }
+            | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. } => StatusCode::CONFLICT,
             Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
@@ -86,6 +100,10 @@ impl AppError {
             Self::ApplicationNotPending => "application_not_pending",
             Self::ApplicantNotActive => "applicant_not_active",
             Self::CapacityBelowRegistrations => "capacity_below_registrations",
+            Self::AlreadyRegistered { .. } => "already_registered",
+            Self::EventFull => "event_full",
+            Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
+            Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
             Self::ServiceUnavailable(_) => "service_unavailable",
             Self::Internal(_) => "internal_server_error",
@@ -112,6 +130,10 @@ impl AppError {
             Self::CapacityBelowRegistrations => {
                 "Sức chứa không được nhỏ hơn số lượt đăng ký hiện có."
             }
+            Self::AlreadyRegistered { .. } => "Bạn đã đăng ký sự kiện này.",
+            Self::EventFull => "Sự kiện đã hết chỗ.",
+            Self::EventNotOpenForRegistration { .. } => "Sự kiện hiện không nhận đăng ký.",
+            Self::CancellationWindowClosed => "Đã quá thời hạn hủy đăng ký.",
             Self::InvalidStateTransition { .. } => {
                 "Trạng thái hiện tại không cho phép thao tác này."
             }
@@ -205,6 +227,12 @@ impl From<AppError> for loco_rs::Error {
                     AppError::InvalidStateTransition { from, to } => {
                         Some(json!({ "from": from, "to": to }))
                     }
+                    AppError::AlreadyRegistered {
+                        registration_id: Some(id),
+                    } => Some(json!({ "registration_id": id })),
+                    AppError::EventNotOpenForRegistration { reason } => {
+                        Some(json!({ "reason": reason }))
+                    }
                     _ => None,
                 };
                 Self::CustomError(
@@ -253,13 +281,22 @@ pub fn db_constraint(err: &DbErr) -> Option<String> {
 /// serialization failure, `40P01` deadlock detected.
 const RETRYABLE_SQLSTATES: &[&str] = &["55P03", "40001", "40P01"];
 
-/// Known constraint names mapped to domain errors. Phase 3+ adds rows such as
-/// `uq_event_registrations_event_user`.
-pub type ConstraintError = (&'static str, fn() -> AppError);
-pub const CONSTRAINT_ERRORS: &[ConstraintError] =
-    &[("uq_speaker_applications_one_pending", || {
+/// A known constraint violation: `(sqlstate, constraint name, domain error)`. The SQLSTATE is
+/// part of the key so a check violation and a unique violation can never be confused.
+pub type ConstraintError = (&'static str, &'static str, fn() -> AppError);
+pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
+    ("23505", "uq_speaker_applications_one_pending", || {
         AppError::ApplicationAlreadyPending
-    })];
+    }),
+    ("23505", "uq_event_registrations_event_user", || {
+        AppError::AlreadyRegistered {
+            registration_id: None,
+        }
+    }),
+    ("23514", "ck_events_registered_count_range", || {
+        AppError::EventFull
+    }),
+];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
 fn is_connection_problem(err: &DbErr) -> bool {
@@ -322,7 +359,10 @@ impl From<DbErr> for AppError {
                 return Self::ServiceUnavailable(format!("database sqlstate {code}"));
             }
             if let Some(name) = db_constraint(&err) {
-                if let Some((_, build)) = CONSTRAINT_ERRORS.iter().find(|(n, _)| *n == name) {
+                if let Some((_, _, build)) = CONSTRAINT_ERRORS
+                    .iter()
+                    .find(|(state, n, _)| *state == code && *n == name)
+                {
                     return build();
                 }
             }
@@ -471,6 +511,26 @@ mod tests {
                 "invalid_state_transition",
             ),
             (
+                AppError::AlreadyRegistered {
+                    registration_id: None,
+                },
+                StatusCode::CONFLICT,
+                "already_registered",
+            ),
+            (AppError::EventFull, StatusCode::CONFLICT, "event_full"),
+            (
+                AppError::EventNotOpenForRegistration {
+                    reason: "cancelled",
+                },
+                StatusCode::CONFLICT,
+                "event_not_open_for_registration",
+            ),
+            (
+                AppError::CancellationWindowClosed,
+                StatusCode::CONFLICT,
+                "cancellation_window_closed",
+            ),
+            (
                 AppError::ServiceUnavailable("x".into()),
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",
@@ -501,6 +561,69 @@ mod tests {
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(detail.error.as_deref(), Some("invalid_state_transition"));
         assert_eq!(detail.errors, Some(json!({"from": "user", "to": "user"})));
+    }
+
+    #[test]
+    fn registration_errors_fill_errors() {
+        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
+            let loco_rs::Error::CustomError(status, detail) = loco_rs::Error::from(err) else {
+                panic!("expected CustomError");
+            };
+            assert_eq!(status, StatusCode::CONFLICT);
+            detail
+        }
+        let id = Uuid::new_v4();
+        let d = detail(AppError::AlreadyRegistered {
+            registration_id: Some(id),
+        });
+        assert_eq!(d.error.as_deref(), Some("already_registered"));
+        assert_eq!(d.errors, Some(json!({ "registration_id": id })));
+        let d = detail(AppError::AlreadyRegistered {
+            registration_id: None,
+        });
+        assert!(d.errors.is_none());
+        let d = detail(AppError::EventNotOpenForRegistration {
+            reason: "registration_closed",
+        });
+        assert_eq!(d.error.as_deref(), Some("event_not_open_for_registration"));
+        assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
+        assert!(detail(AppError::EventFull).errors.is_none());
+        assert!(detail(AppError::CancellationWindowClosed).errors.is_none());
+    }
+
+    #[test]
+    fn constraint_rows_are_keyed_by_sqlstate_and_name() {
+        for (state, name, build) in CONSTRAINT_ERRORS {
+            assert!(["23505", "23514"].contains(state), "{name}");
+            assert_eq!(build().status(), StatusCode::CONFLICT, "{name}");
+        }
+        let mut keys: Vec<_> = CONSTRAINT_ERRORS.iter().map(|(s, n, _)| (*s, *n)).collect();
+        keys.sort_unstable();
+        keys.dedup();
+        assert_eq!(keys.len(), CONSTRAINT_ERRORS.len());
+        let find = |state: &str, name: &str| {
+            CONSTRAINT_ERRORS
+                .iter()
+                .find(|(s, n, _)| *s == state && *n == name)
+                .map(|(_, _, b)| b())
+        };
+        assert!(matches!(
+            find("23505", "uq_speaker_applications_one_pending"),
+            Some(AppError::ApplicationAlreadyPending)
+        ));
+        assert!(matches!(
+            find("23505", "uq_event_registrations_event_user"),
+            Some(AppError::AlreadyRegistered {
+                registration_id: None
+            })
+        ));
+        assert!(matches!(
+            find("23514", "ck_events_registered_count_range"),
+            Some(AppError::EventFull)
+        ));
+        // A known name under the wrong SQLSTATE does not match.
+        assert!(find("23514", "uq_event_registrations_event_user").is_none());
+        assert!(find("23505", "ck_events_registered_count_range").is_none());
     }
 
     #[test]

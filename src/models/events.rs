@@ -134,6 +134,40 @@ impl Model {
             .await?)
     }
 
+    /// Counter reconciliation (design 19.3): events whose `registered_count` differs from the
+    /// number of `registered` rows. Returns `(event pid, registered_count, actual)`; an empty
+    /// result means the invariant holds. Reads only, no locks.
+    ///
+    /// # Errors
+    ///
+    /// A DB error.
+    pub async fn registration_counter_mismatches<C: ConnectionTrait>(
+        db: &C,
+    ) -> ModelResult<Vec<(Uuid, i32, i64)>> {
+        let rows = db
+            .query_all_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT e.pid, e.registered_count, \
+                        COUNT(r.id) FILTER (WHERE r.status = 'registered') AS actual \
+                 FROM events e \
+                 LEFT JOIN event_registrations r ON r.event_id = e.id \
+                 GROUP BY e.id \
+                 HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.status = 'registered') \
+                 ORDER BY e.id",
+            ))
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get::<Uuid>("", "pid")?,
+                    row.try_get::<i32>("", "registered_count")?,
+                    row.try_get::<i64>("", "actual")?,
+                ))
+            })
+            .collect::<Result<Vec<_>, DbErr>>()
+            .map_err(Into::into)
+    }
+
     /// Mark every published event that has ended as completed (design 10.1). One statement,
     /// idempotent; returns the number of events completed.
     ///

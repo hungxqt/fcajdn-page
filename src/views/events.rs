@@ -78,8 +78,9 @@ impl EventView {
         speaker: Option<SpeakerBrief>,
         viewer_can_manage: Option<bool>,
     ) -> Self {
-        // Phase 4: also true for a viewer with a registered registration.
-        let show_online_url = viewer_can_manage.is_some_and(policies::can_view_online_url);
+        // Phase 4 (WS-C) passes the viewer's real registration state here; false for now.
+        let show_online_url =
+            viewer_can_manage.is_some_and(|manage| policies::can_view_online_url(manage, false));
         Self {
             id: event.pid,
             title: event.title.clone(),

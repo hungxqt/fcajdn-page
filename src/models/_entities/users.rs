@@ -43,6 +43,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::event_registrations::Entity")]
+    EventRegistrations,
     #[sea_orm(has_one = "super::speaker_profiles::Entity")]
     SpeakerProfiles,
     #[sea_orm(
@@ -53,6 +55,12 @@ pub enum Relation {
         on_delete = "SetNull"
     )]
     SelfRef,
+}
+
+impl Related<super::event_registrations::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventRegistrations.def()
+    }
 }
 
 impl Related<super::speaker_profiles::Entity> for Entity {

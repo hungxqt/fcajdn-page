@@ -55,11 +55,29 @@ pub fn can_view_event(event_status: EventStatus, can_manage: bool) -> bool {
     event_status != EventStatus::Draft || can_manage
 }
 
-/// The online URL is shown to whoever manages the event.
-// Phase 4: also a viewer with a `registered` registration.
+/// The online URL is shown to whoever manages the event and to a viewer whose registration for
+/// it is `registered` (design 7.10).
 #[must_use]
-pub fn can_view_online_url(can_manage: bool) -> bool {
+pub const fn can_view_online_url(can_manage: bool, has_registered_registration: bool) -> bool {
+    can_manage || has_registered_registration
+}
+
+/// A registration is visible to its owner and to an admin.
+#[must_use]
+pub fn can_view_registration(actor_id: i64, actor_role: Role, reg_user_id: i64) -> bool {
+    actor_role == Role::Admin || actor_id == reg_user_id
+}
+
+/// The attendee list is visible to whoever manages the event.
+#[must_use]
+pub const fn can_view_attendees(can_manage: bool) -> bool {
     can_manage
+}
+
+/// Attendee emails are visible to an admin only (an owner speaker sees `email: null`).
+#[must_use]
+pub fn can_view_attendee_email(role: Role) -> bool {
+    role == Role::Admin
 }
 
 /// Only an admin picks the speaker of an event.
@@ -185,9 +203,43 @@ mod tests {
     }
 
     #[test]
-    fn online_url_follows_manage() {
-        assert!(can_view_online_url(true));
-        assert!(!can_view_online_url(false));
+    fn online_url_every_combination() {
+        for manage in [false, true] {
+            for registered in [false, true] {
+                assert_eq!(
+                    can_view_online_url(manage, registered),
+                    manage || registered,
+                    "{manage} {registered}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn view_registration_every_combination() {
+        for role in ROLES {
+            for own in [false, true] {
+                let reg_user = if own { 7 } else { 8 };
+                assert_eq!(
+                    can_view_registration(7, role, reg_user),
+                    own || role == Role::Admin,
+                    "{role:?} own {own}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn attendees_follow_manage() {
+        assert!(can_view_attendees(true));
+        assert!(!can_view_attendees(false));
+    }
+
+    #[test]
+    fn attendee_email_only_for_admin() {
+        for role in ROLES {
+            assert_eq!(can_view_attendee_email(role), role == Role::Admin);
+        }
     }
 
     #[test]

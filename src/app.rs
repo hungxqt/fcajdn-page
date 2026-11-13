@@ -15,7 +15,9 @@ use std::{path::Path, time::Duration};
 
 use crate::{
     controllers,
-    models::_entities::{events, speaker_applications, speaker_profiles, users},
+    models::_entities::{
+        event_registrations, events, speaker_applications, speaker_profiles, users,
+    },
     settings::AppSettings,
     tasks,
     workers::auth_email::AuthEmailWorker,
@@ -98,11 +100,14 @@ impl Hooks for App {
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
+        tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
-        // FK order: events reference `users` (speaker_id, created_by) with ON DELETE RESTRICT;
+        // FK order: registrations reference `events` and `users` (RESTRICT), so they go first;
+        // events reference `users` (speaker_id, created_by) with ON DELETE RESTRICT;
         // both speaker tables reference `users` with ON DELETE RESTRICT and the
         // profile references the application (`delete_many` per table, no CASCADE).
+        truncate_table(&ctx.db, event_registrations::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;

@@ -279,3 +279,34 @@ pub async fn insert_event(
         .expect("returning row");
     row.try_get::<String>("", "pid").unwrap()
 }
+
+/// Build an `INSERT INTO event_registrations` statement (status `registered`). `overrides`
+/// replaces a column's SQL literal or adds a column. Raw SQL on purpose: it bypasses model hooks,
+/// the service rules and the `events.registered_count` bump.
+pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, &str)]) -> String {
+    let event = event_id.to_string();
+    let user = user_id.to_string();
+    let mut cols: Vec<(String, String)> = [
+        ("pid", "gen_random_uuid()"),
+        ("event_id", event.as_str()),
+        ("user_id", user.as_str()),
+        ("status", "'registered'"),
+    ]
+    .iter()
+    .map(|(c, v)| ((*c).to_string(), (*v).to_string()))
+    .collect();
+    for (col, value) in overrides {
+        if let Some(entry) = cols.iter_mut().find(|(c, _)| c == col) {
+            entry.1 = (*value).to_string();
+        } else {
+            cols.push(((*col).to_string(), (*value).to_string()));
+        }
+    }
+    let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
+    let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();
+    format!(
+        "INSERT INTO event_registrations ({}) VALUES ({})",
+        names.join(", "),
+        values.join(", ")
+    )
+}
