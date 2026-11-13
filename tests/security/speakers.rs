@@ -247,7 +247,12 @@ async fn profile_patch_cannot_move_the_profile_or_its_source() {
             .unwrap();
         assert_eq!(other_after, other_before);
 
-        // Only forbidden fields: nothing changes at all.
+        // Only forbidden fields: the whole row stays as it was (all columns).
+        let snapshot = speaker_profiles::Entity::find_by_id(before.id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
         let only = json!({"user_id": other.id, "source_application_id": foreign_application.id});
         let answer = send(&request, "PATCH", ME_PROFILE, &token, Some(&only)).await;
         assert_eq!(answer.status, 200, "{}", answer.text);
@@ -256,8 +261,7 @@ async fn profile_patch_cannot_move_the_profile_or_its_source() {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(again.user_id, speaker.id);
-        assert_eq!(again.source_application_id, before.source_application_id);
+        assert_eq!(again, snapshot, "no column changed, updated_at included");
     })
     .await;
 }
@@ -496,102 +500,190 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "boss@example.test").await;
         let admin_token = login(&request, "boss@example.test", TEST_PASSWORD).await;
-
-        // A speaker whose row has every secret column filled.
         let speaker = create_speaker(&ctx, "talker@example.test").await;
         let speaker_token = login(&request, "talker@example.test", TEST_PASSWORD).await;
-        execute(
-            &ctx,
-            "UPDATE users SET failed_login_attempts = 3, locked_until = now() + interval '1 hour', \
-             reset_token = 'secret-reset-digest', email_verification_token = 'secret-verify-digest', \
-             reset_sent_at = now(), email_verification_sent_at = now() WHERE id = $1",
-            vec![speaker.id.into()],
-        )
-        .await;
-        let row = reload(&ctx, speaker.id).await;
-        let secrets = vec![
-            row.password.clone(),
-            row.api_key.clone(),
-            "secret-reset-digest".to_string(),
-            "secret-verify-digest".to_string(),
-            TEST_PASSWORD.to_string(),
-        ];
-
-        // Applications in every state, one reviewed by the admin.
+        let revokee = create_speaker(&ctx, "revokee@example.test").await;
         let applicant = create_user(&ctx, "applicant@example.test", TEST_PASSWORD, true).await;
         let applicant_token = login(&request, "applicant@example.test", TEST_PASSWORD).await;
+        let approvee = create_user(&ctx, "approvee@example.test", TEST_PASSWORD, true).await;
+        let submitter = create_user(&ctx, "submitter@example.test", TEST_PASSWORD, true).await;
+        let submitter_token = login(&request, "submitter@example.test", TEST_PASSWORD).await;
+        let suspendee = create_user(&ctx, "suspendee@example.test", TEST_PASSWORD, true).await;
+
+        // Every user row gets secret-looking values (after the logins, which a lockout would stop).
+        let everyone = [
+            &admin, &speaker, &revokee, &applicant, &approvee, &submitter, &suspendee,
+        ];
+        let mut secrets = vec![TEST_PASSWORD.to_string()];
+        for user in everyone {
+            execute(
+                &ctx,
+                "UPDATE users SET failed_login_attempts = 3, locked_until = now() + interval '1 hour', \
+                 reset_token = $2, email_verification_token = $3, api_key = $4, \
+                 reset_sent_at = now(), email_verification_sent_at = now() WHERE id = $1",
+                vec![
+                    user.id.into(),
+                    format!("secret-reset-digest-{}", user.id).into(),
+                    format!("secret-verify-digest-{}", user.id).into(),
+                    format!("secret-api-key-{}", user.id).into(),
+                ],
+            )
+            .await;
+            let row = reload(&ctx, user.id).await;
+            secrets.extend([
+                row.password,
+                row.api_key,
+                row.reset_token.expect("reset token"),
+                row.email_verification_token.expect("verification token"),
+            ]);
+        }
+
         let rejected = insert_application(&ctx, applicant.id, "rejected").await;
         let pending = insert_application(&ctx, applicant.id, "pending").await;
+        let to_approve = insert_application(&ctx, approvee.id, "pending").await;
 
         let mut views: Vec<(String, Answer)> = Vec::new();
-        let get = |path: String, token: String| {
-            let request = &request;
-            async move { send(request, "GET", &path, &token, None).await }
-        };
-        views.push((
-            "public speaker".into(),
-            get(format!("/api/v1/speakers/{}", speaker.pid), String::new()).await,
-        ));
-        views.push(("my profile".into(), get(ME_PROFILE.into(), speaker_token.clone()).await));
-        views.push((
-            "my applications".into(),
-            get(ME_APPLICATIONS.into(), applicant_token.clone()).await,
-        ));
-        views.push((
-            "my application".into(),
-            get(format!("{ME_APPLICATIONS}/{}", pending.pid), applicant_token.clone()).await,
-        ));
-        for status in ["pending", "rejected", "approved"] {
+        // Results of every write action are views too.
+        let (a, b) = (admin_token.as_str(), submitter_token.as_str());
+        let writes = [
+            (
+                "submit result",
+                "POST",
+                ME_APPLICATIONS.to_string(),
+                b,
+                Some(valid_application()),
+            ),
+            (
+                "patch profile result",
+                "PATCH",
+                ME_PROFILE.to_string(),
+                speaker_token.as_str(),
+                Some(json!({"headline": "A fresh headline"})),
+            ),
+            (
+                "approve result",
+                "POST",
+                format!("{ADMIN_APPLICATIONS}/{}/approve", to_approve.pid),
+                a,
+                Some(json!({"note": "Welcome."})),
+            ),
+            (
+                "reject result",
+                "POST",
+                format!("{ADMIN_APPLICATIONS}/{}/reject", pending.pid),
+                a,
+                Some(json!({"note": "Not now."})),
+            ),
+            (
+                "suspend result",
+                "POST",
+                format!("{ADMIN_USERS}/{}/suspend", suspendee.pid),
+                a,
+                Some(json!({"reason": "Checking the response."})),
+            ),
+            (
+                "reactivate result",
+                "POST",
+                format!("{ADMIN_USERS}/{}/reactivate", suspendee.pid),
+                a,
+                None,
+            ),
+            (
+                "revoke result",
+                "POST",
+                format!("{ADMIN_USERS}/{}/revoke-speaker", revokee.pid),
+                a,
+                Some(json!({"reason": "Checking the response."})),
+            ),
+        ];
+        for (label, method, path, token, body) in writes {
+            let answer = send(&request, method, &path, token, body.as_ref()).await;
+            views.push((label.to_string(), answer));
+        }
+
+        let reads = [
+            (
+                "public speaker",
+                format!("/api/v1/speakers/{}", speaker.pid),
+                "",
+            ),
+            ("my profile", ME_PROFILE.to_string(), speaker_token.as_str()),
+            (
+                "my applications",
+                ME_APPLICATIONS.to_string(),
+                applicant_token.as_str(),
+            ),
+            (
+                "my application",
+                format!("{ME_APPLICATIONS}/{}", pending.pid),
+                applicant_token.as_str(),
+            ),
+            (
+                "admin applications (pending)",
+                format!("{ADMIN_APPLICATIONS}?status=pending"),
+                a,
+            ),
+            (
+                "admin applications (rejected)",
+                format!("{ADMIN_APPLICATIONS}?status=rejected"),
+                a,
+            ),
+            (
+                "admin applications (approved)",
+                format!("{ADMIN_APPLICATIONS}?status=approved"),
+                a,
+            ),
+            (
+                "admin application",
+                format!("{ADMIN_APPLICATIONS}/{}", rejected.pid),
+                a,
+            ),
+            (
+                "admin application (approved)",
+                format!("{ADMIN_APPLICATIONS}/{}", to_approve.pid),
+                a,
+            ),
+            ("admin users", ADMIN_USERS.to_string(), a),
+        ];
+        for (label, path, token) in reads {
             views.push((
-                format!("admin applications ({status})"),
-                get(format!("{ADMIN_APPLICATIONS}?status={status}"), admin_token.clone()).await,
+                label.to_string(),
+                send(&request, "GET", &path, token, None).await,
             ));
         }
-        views.push((
-            "admin application".into(),
-            get(format!("{ADMIN_APPLICATIONS}/{}", rejected.pid), admin_token.clone()).await,
-        ));
-        views.push(("admin users".into(), get(ADMIN_USERS.into(), admin_token.clone()).await));
-        for user in [&speaker, &admin, &applicant] {
+        for user in everyone {
             views.push((
                 format!("admin user {}", user.email),
-                get(format!("{ADMIN_USERS}/{}", user.pid), admin_token.clone()).await,
+                send(&request, "GET", &format!("{ADMIN_USERS}/{}", user.pid), a, None).await,
             ));
         }
-        // Results of the write actions are views too.
-        let suspended = send(
-            &request,
-            "POST",
-            &format!("{ADMIN_USERS}/{}/suspend", speaker.pid),
-            &admin_token,
-            Some(&json!({"reason": "Checking the response."})),
-        )
-        .await;
-        views.push(("suspend result".into(), suspended));
-        let approved = send(
-            &request,
-            "POST",
-            &format!("{ADMIN_APPLICATIONS}/{}/reject", pending.pid),
-            &admin_token,
-            Some(&json!({"note": "Not now."})),
-        )
-        .await;
-        views.push(("reject result".into(), approved));
 
         for (label, answer) in &views {
-            assert_eq!(answer.status, 200, "{label}: {}", answer.text);
+            assert!(
+                matches!(answer.status, 200 | 201),
+                "{label}: {} {}",
+                answer.status,
+                answer.text
+            );
             assert_clean(label, &answer.text, &secrets);
         }
+        let view = |label: &str| {
+            &views
+                .iter()
+                .find(|(l, _)| l == label)
+                .unwrap_or_else(|| panic!("no view {label}"))
+                .1
+        };
+        assert_eq!(view("submit result").status, 201);
+        let approved = view("admin applications (approved)").json();
+        assert_eq!(approved["meta"]["total_items"], 1, "approved list is not empty");
+        assert_eq!(approved["data"].as_array().unwrap().len(), 1);
 
         // The public view also hides the email, and admin views expose it only where intended.
-        let public = &views[0].1.text;
+        let public = &view("public speaker").text;
         assert!(!public.contains("talker@example.test"));
         assert!(!public.contains("created_at") && !public.contains("role"));
-        let admin_app = views
-            .iter()
-            .find(|(label, _)| label == "admin application")
-            .unwrap();
-        let body = admin_app.1.json();
+        let body = view("admin application").json();
         assert_eq!(body["applicant"]["email"], "applicant@example.test");
         assert!(body["reviewed_by"]["id"].is_string());
         assert!(body["reviewed_by"].get("email").is_none());

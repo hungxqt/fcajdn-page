@@ -351,6 +351,12 @@ async fn approve_and_suspend_applicant_race_ends_in_a_serialisable_state() {
             assert_eq!(app.status, "approved", "round {round}");
             assert_eq!(user.role, "speaker", "round {round}");
             assert_eq!(profile_count(&ctx, applicant.id).await, 1, "round {round}");
+            // The approval committed before the suspension began: it held the applicant row
+            // FOR UPDATE, so the suspension (which also needs that row) came strictly later.
+            assert!(
+                app.reviewed_at.expect("reviewed_at") < user.status_changed_at.expect("changed_at"),
+                "round {round}: approval must precede the suspension"
+            );
         } else {
             // Suspended first: the approval is refused and nothing else changed.
             suspend_first += 1;
@@ -394,6 +400,17 @@ async fn revoke_waits_for_a_for_share_lock_on_the_speaker_then_succeeds() {
         .await
         .unwrap();
 
+    let holder_pid: i32 = holder
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "pid")
+        .unwrap();
+
     let local = tokio::task::LocalSet::new();
     let (status, body) = local
         .run_until(async {
@@ -407,6 +424,33 @@ async fn revoke_waits_for_a_for_share_lock_on_the_speaker_then_succeeds() {
                     .await;
                 (response.status_code().as_u16(), response.text())
             });
+
+            // Prove that revoke is blocked on the holder's lock (not just slow): poll
+            // pg_stat_activity until a backend waits on the holder's pid.
+            let mut blocked = 0_i64;
+            for _ in 0..100 {
+                blocked = ctx
+                    .db
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT count(*)::bigint AS n FROM pg_stat_activity \
+                         WHERE wait_event_type = 'Lock' AND $1 = ANY(pg_blocking_pids(pid))",
+                        [holder_pid.into()],
+                    ))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .try_get("", "n")
+                    .unwrap();
+                if blocked > 0 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            assert!(
+                blocked > 0,
+                "no backend waits on the holder's FOR SHARE lock"
+            );
 
             // Still waiting after 500 ms (well below the 3 s lock_timeout).
             let early = tokio::time::timeout(Duration::from_millis(500), &mut revoke).await;
@@ -496,6 +540,34 @@ async fn hold_for_update(ctx: &AppContext, table: &str, id: i64) -> sea_orm::Dat
     holder
 }
 
+/// A 503 body is the app's `ErrorDetail` and says nothing about the database.
+fn assert_service_unavailable_body(text: &str) {
+    let body: Value = serde_json::from_str(text).expect("JSON body");
+    assert_eq!(body["error"], "service_unavailable", "{text}");
+    assert!(body["description"].is_string(), "{text}");
+    for key in body.as_object().expect("object").keys() {
+        assert!(
+            ["error", "description", "errors"].contains(&key.as_str()),
+            "unexpected key {key}: {text}"
+        );
+    }
+    let lower = text.to_lowercase();
+    for leak in [
+        "55p03",
+        "sqlstate",
+        "lock_timeout",
+        "lock timeout",
+        "canceling",
+        "postgres",
+        "sqlx",
+        "select ",
+        "speaker_applications",
+        "users",
+    ] {
+        assert!(!lower.contains(leak), "`{leak}` leaked: {text}");
+    }
+}
+
 #[tokio::test]
 #[serial]
 async fn approve_on_a_locked_application_is_503_with_retry_after() {
@@ -515,8 +587,7 @@ async fn approve_on_a_locked_application_is_503_with_retry_after() {
             .await;
         let waited = started.elapsed();
         assert_eq!(response.status_code(), 503, "{}", response.text());
-        let body: Value = serde_json::from_str(&response.text()).unwrap();
-        assert_eq!(body["error"], "service_unavailable");
+        assert_service_unavailable_body(&response.text());
         assert_eq!(
             response
                 .maybe_header("retry-after")
@@ -524,13 +595,13 @@ async fn approve_on_a_locked_application_is_503_with_retry_after() {
             Some("1".to_string())
         );
         assert!(waited >= Duration::from_millis(2500), "waited {waited:?}");
-        assert!(!response.text().contains("55P03"));
 
         // Nothing changed, and once the lock is gone the same call succeeds.
-        assert_eq!(
-            reload_application(&ctx, application.id).await.status,
-            "pending"
-        );
+        let untouched = reload_application(&ctx, application.id).await;
+        assert_eq!(untouched.status, "pending");
+        assert!(untouched.reviewed_by.is_none() && untouched.reviewed_at.is_none());
+        assert!(untouched.review_note.is_none());
+        assert_eq!(profile_count(&ctx, applicant.id).await, 0);
         assert_eq!(reload(&ctx, applicant.id).await.role, "user");
         holder.rollback().await.unwrap();
         let retry = request
@@ -563,8 +634,7 @@ async fn suspend_on_a_locked_user_is_503_with_retry_after() {
             .await;
         let waited = started.elapsed();
         assert_eq!(response.status_code(), 503, "{}", response.text());
-        let body: Value = serde_json::from_str(&response.text()).unwrap();
-        assert_eq!(body["error"], "service_unavailable");
+        assert_service_unavailable_body(&response.text());
         assert_eq!(
             response
                 .maybe_header("retry-after")
@@ -577,6 +647,11 @@ async fn suspend_on_a_locked_user_is_503_with_retry_after() {
         let after = reload(&ctx, target.id).await;
         assert_eq!(after.status, "active", "the timed-out call changed nothing");
         assert_eq!(after.token_version, target.token_version);
+        assert_eq!(
+            after.password_reset_generation,
+            target.password_reset_generation
+        );
+        assert!(after.status_reason.is_none() && after.status_changed_at.is_none());
         let retry = request
             .post(&path)
             .authorization_bearer(&token)

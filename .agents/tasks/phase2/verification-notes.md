@@ -183,3 +183,13 @@ None in production code. Probes that could have exposed bugs and passed: no dead
 - Concurrency tests assert the invariants of every possible interleaving, not a forced order, so which order wins varies by run (both orders were observed for approve-vs-suspend and approve-vs-reject).
 - `tests/security/mod.rs` keeps its CRLF endings (new line appended as CRLF) to avoid churn; all new files are LF.
 - The revoke reason is still not persisted (PLAN D4, design gap for the integration step).
+
+### ws-D review fixes
+All five MINOR findings of review-d closed (tests only, no `src/` change):
+1. Approve vs suspend: the approve-200 branch asserts `reviewed_at < status_changed_at`, so a missing applicant `FOR UPDATE` (which yields the same end state otherwise) is detectable.
+2. TC-SPK-CON-01(b): before the 500 ms check the test polls `pg_stat_activity` / `pg_blocking_pids` (up to 5 s) until a backend waits on the holder's pid, proving revoke is blocked on the lock; the post-commit 200 assertion is kept.
+3. Secret scan: every involved user (admin, two speakers, applicant, approvee, submitter, suspendee) gets `reset_token`, `email_verification_token`, an `api_key` marker, `failed_login_attempts = 3` and `locked_until`; the approved list is non-empty (asserted); submit, PATCH profile, approve, reject, suspend, reactivate and revoke responses are scanned as well as all reads.
+4. Lock-timeout tests: new `assert_service_unavailable_body` (ErrorDetail keys only, `error = service_unavailable`, no SQLSTATE or database wording). After the approve timeout: `reviewed_by`, `reviewed_at`, `review_note` NULL and 0 profiles. After the suspend timeout: status, `token_version`, `password_reset_generation`, `status_reason`, `status_changed_at` unchanged.
+5. PATCH with only forbidden fields compares the whole profile row (all columns, `updated_at` included) before and after.
+
+Gate: fmt clean, clippy `-D warnings` clean, `cargo test --workspace` x2: 49 unit + 173 integration passed, 0 failed, both runs (135.2 s, 135.1 s). The 14 speaker_concurrency + security::speakers tests passed in 19 s on their own. No flake.
