@@ -26,10 +26,10 @@ use crate::{
     errors::AppError,
     extractors::listing::{ilike_pattern, invalid_sort, PageParams},
     models::{
-        _entities::{speaker_profiles, users},
+        _entities::{event_registrations, speaker_profiles, users},
         events::{ActiveModel, Column as EventColumn, Entity, EventStatus, LocationType, Model},
     },
-    services::{begin_locking_tx, fetch_page},
+    services::{begin_locking_tx, fetch_page, registrations},
 };
 
 /// `location` of a request after validation. Fields that do not apply to `kind` are dropped by
@@ -656,6 +656,8 @@ pub struct EventWithContext {
     pub speaker: Option<(users::Model, Option<speaker_profiles::Model>)>,
     /// `None` for a guest (`viewer: null`); otherwise whether the viewer manages this event.
     pub viewer_can_manage: Option<bool>,
+    /// The viewer's own registration for this event, any status (R8); `None` for a guest.
+    pub viewer_registration: Option<event_registrations::Model>,
 }
 
 /// A list row: the event and its speaker card.
@@ -976,9 +978,14 @@ pub async fn get_for_viewer(
         return Err(AppError::NotFound);
     }
     let speaker = speaker_of(&ctx.db, &event).await?;
+    let viewer_registration = match viewer {
+        Some(a) => registrations::find_for_viewer(&ctx.db, event.id, a.id).await?,
+        None => None,
+    };
     Ok(EventWithContext {
         event,
         speaker,
         viewer_can_manage,
+        viewer_registration,
     })
 }

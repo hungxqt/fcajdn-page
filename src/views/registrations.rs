@@ -6,7 +6,7 @@ use uuid::Uuid;
 use crate::{
     errors::AppError,
     models::{
-        _entities::{event_registrations, events},
+        _entities::{event_registrations, events, users},
         event_registrations::{effective_status, RegistrationStatus},
         events::EventStatus,
     },
@@ -57,5 +57,42 @@ impl RegistrationView {
             },
             effective_status: effective_status(reg_status, event_status).to_string(),
         })
+    }
+}
+
+/// `attendee {id, name, email}` of #31; `email` is `null` unless the viewer may see it.
+#[derive(Debug, Serialize)]
+pub struct AttendeeBrief {
+    pub id: Uuid,
+    pub name: String,
+    pub email: Option<String>,
+}
+
+/// An item of `GET /events/{id}/registrations` (design 8.6.8).
+#[derive(Debug, Serialize)]
+pub struct AttendeeView {
+    pub id: Uuid,
+    pub status: String,
+    pub registered_at: String,
+    pub attendee: AttendeeBrief,
+}
+
+impl AttendeeView {
+    #[must_use]
+    pub fn new(
+        registration: &event_registrations::Model,
+        user: &users::Model,
+        show_email: bool,
+    ) -> Self {
+        Self {
+            id: registration.pid,
+            status: registration.status.clone(),
+            registered_at: rfc3339(registration.registered_at),
+            attendee: AttendeeBrief {
+                id: user.pid,
+                name: user.name.clone(),
+                email: show_email.then(|| user.email.clone()),
+            },
+        }
     }
 }

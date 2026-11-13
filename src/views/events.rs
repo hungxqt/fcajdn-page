@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     authz::policies,
-    models::_entities::{events, speaker_profiles, users},
+    models::_entities::{event_registrations, events, speaker_profiles, users},
     views::common::rfc3339,
 };
 
@@ -40,7 +40,6 @@ pub struct LocationView {
 
 #[derive(Debug, Serialize)]
 pub struct ViewerView {
-    // Phase 4: fill from the viewer's registration (null until registrations exist).
     pub registration_id: Option<Uuid>,
     pub registration_status: Option<String>,
     pub can_manage: bool,
@@ -72,15 +71,18 @@ pub struct EventView {
 
 impl EventView {
     /// `viewer_can_manage` is `None` for a guest (`viewer: null`, no `online_url`).
+    /// `registration` is the viewer's own registration for this event in any status (R8); a
+    /// `registered` one reveals `online_url`.
     #[must_use]
     pub fn new(
         event: &events::Model,
         speaker: Option<SpeakerBrief>,
         viewer_can_manage: Option<bool>,
+        registration: Option<&event_registrations::Model>,
     ) -> Self {
-        // Phase 4 (WS-C) passes the viewer's real registration state here; false for now.
-        let show_online_url =
-            viewer_can_manage.is_some_and(|manage| policies::can_view_online_url(manage, false));
+        let has_registered = registration.is_some_and(|r| r.status == "registered");
+        let show_online_url = viewer_can_manage
+            .is_some_and(|manage| policies::can_view_online_url(manage, has_registered));
         Self {
             id: event.pid,
             title: event.title.clone(),
@@ -107,8 +109,8 @@ impl EventView {
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
             viewer: viewer_can_manage.map(|can_manage| ViewerView {
-                registration_id: None,
-                registration_status: None,
+                registration_id: registration.map(|r| r.pid),
+                registration_status: registration.map(|r| r.status.clone()),
                 can_manage,
             }),
         }

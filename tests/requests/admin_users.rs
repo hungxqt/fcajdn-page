@@ -364,6 +364,7 @@ async fn detail_counts_managed_events_in_every_status() {
 
         let (_, body) = get(&request, &token, &path(&lan)).await;
         assert_eq!(body["managed_event_count"], 0);
+        assert_eq!(body["registration_count"], 0);
 
         for status in ["draft", "published", "cancelled", "completed"] {
             insert_event(&ctx, boss.id, Some(lan.id), status, &[]).await;

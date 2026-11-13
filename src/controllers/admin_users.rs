@@ -70,8 +70,13 @@ async fn show(
     RequireAdmin(admin): RequireAdmin,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (user, managed_events) = admin_users::get_detail(&ctx, &admin.actor, &id).await?;
-    format::json(AdminUserDetailView::new(&user, managed_events))
+    let (user, managed_events, registrations) =
+        admin_users::get_detail(&ctx, &admin.actor, &id).await?;
+    format::json(AdminUserDetailView::new(
+        &user,
+        managed_events,
+        registrations,
+    ))
 }
 
 /// `POST /api/v1/admin/users/{id}/suspend` (#39).

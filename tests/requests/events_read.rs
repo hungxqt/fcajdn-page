@@ -198,7 +198,8 @@ async fn an_ex_speaker_cannot_read_their_own_draft() {
     .await;
 }
 
-/// TC-AZ-08: the online link is for the owner and admins only (Phase 3); `viewer` is null for a
+/// TC-AZ-08: the online link is for the owner, admins and registered users (the registered part is
+/// in `registrations_read`); `viewer` is null for a
 /// guest and carries `can_manage` for everyone else.
 #[tokio::test]
 #[serial]

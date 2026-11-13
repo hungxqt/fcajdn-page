@@ -323,9 +323,11 @@ async fn already_registered_wins_over_event_full() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
         let event = published(&ctx, &[("capacity", "1")]).await;
-        assert_eq!(register(&request, &token, &event).await.status, 201);
+        let first = register(&request, &token, &event).await;
+        assert_eq!(first.status, 201);
         let reply = register(&request, &token, &event).await;
         assert_eq!((reply.status, code(&reply)), (409, "already_registered"));
+        assert_eq!(reply.body["errors"]["registration_id"], first.body["id"]);
         assert_invariant(&ctx).await;
     })
     .await;
@@ -676,9 +678,88 @@ async fn counter_follows_a_mixed_sequence() {
         assert_eq!(count_of(&ctx, &event).await, 2);
         assert_eq!(cancel(&request, &a, &ra).await.status, 200);
         assert_eq!(register(&request, &c, &event).await.status, 201);
-        assert_eq!(register(&request, &a, &event).await.status, 409);
+        let again = register(&request, &a, &event).await;
+        assert_eq!((again.status, code(&again)), (409, "event_full"));
         assert_eq!(count_of(&ctx, &event).await, 2);
         assert_eq!(registrations_of(&ctx, &event).await.len(), 3);
+        assert_invariant(&ctx).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn an_already_cancelled_registration_cancels_to_200_whatever_the_event_state() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (uid, token) = user(&request, &ctx, "an@example.com").await;
+        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let cases: [(&str, &[(&str, &str)]); 4] = [
+            ("cancelled", &[]),
+            ("completed", &[]),
+            (
+                "published",
+                &[("cancellation_deadline", "now() - interval '1 hour'")],
+            ),
+            (
+                "published",
+                &[
+                    ("starts_at", "now() - interval '1 hour'"),
+                    ("ends_at", "now() + interval '1 hour'"),
+                ],
+            ),
+        ];
+        for (status, extra) in cases {
+            let event = insert_event(&ctx, owner.id, Some(owner.id), status, extra).await;
+            let e = row(&ctx, &event).await;
+            execute(
+                &ctx,
+                &registration_insert_sql(
+                    e.id,
+                    uid,
+                    &[("status", "'cancelled'"), ("cancelled_at", "now()")],
+                ),
+                vec![],
+            )
+            .await;
+            let id = registrations_of(&ctx, &event).await[0].pid.to_string();
+            let before = registration(&ctx, &id).await;
+            let reply = cancel(&request, &token, &id).await;
+            assert_eq!(reply.status, 200, "{status}: {}", reply.body);
+            assert_eq!(reply.body["status"], "cancelled");
+            assert_eq!(registration(&ctx, &id).await, before);
+            assert_eq!(count_of(&ctx, &event).await, 0);
+        }
+        assert_invariant(&ctx).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn cancel_ignores_any_request_body() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = user(&request, &ctx, "an@example.com").await;
+        let event = published(&ctx, &[]).await;
+        let id = register(&request, &token, &event).await.body["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let response = request
+            .post(&format!("/api/v1/me/registrations/{id}/cancel"))
+            .authorization_bearer(&token)
+            .json(&json!({"status": "registered", "user_id": 1, "garbage": [1, 2]}))
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(json_body(&response.text())["status"], "cancelled");
+        let response = request
+            .post(&format!(
+                "/api/v1/me/registrations/{}/cancel",
+                Uuid::new_v4()
+            ))
+            .authorization_bearer(&token)
+            .text("{not json")
+            .await;
+        assert_eq!(response.status_code(), 404);
         assert_invariant(&ctx).await;
     })
     .await;

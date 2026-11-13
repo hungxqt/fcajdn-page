@@ -64,3 +64,35 @@ No route conflicts (the app boots and all 296 integration tests pass).
 - Cancel of an already-cancelled registration returns 200 even if the event is cancelled/completed or the window has passed (R2 step 3 before 4/5).
 - WS-D: the `already_registered` safety net at step 5 (upsert returns `None`) carries `registration_id: None`; it is unreachable under the event lock. Lock order in cancel is event (by id) then registration, same as register.
 - WS-C: `RegistrationView::new(&registration, &event)` is reusable for #14/#15.
+
+## ws-C
+
+### Built
+- `src/services/registrations.rs` (read part appended): `list_mine` (#14; inner join to events for the `time` filter and the `event_starts_at` sorts, `id` tiebreak, events of the page batch-loaded), `get_mine` (#15, `find_own_by_pid`, shared `NotFound`), `list_attendees` (#31; no locks, `can_manage` from the viewer's current row, 404 if not viewable, 403 if not manageable, attendees batch-loaded), `find_for_viewer` (own registration of an event, any status). Parsed filters: `MyRegistrationFilter` (`invalid_status`, `invalid_time`, `invalid_sort`), `AttendeeFilter`.
+- `src/views/registrations.rs`: `AttendeeView` / `AttendeeBrief` (`email` only when `can_view_attendee_email`).
+- `src/controllers/registrations.rs`: #31 added to `event_routes()`, #14 and #15 to `me_routes()`. Query structs use `#[serde(flatten)] #[validate(nested)] PageParams`, so bad paging gives `range`.
+- R8: `EventView::new(event, speaker, viewer_can_manage, registration: Option<&event_registrations::Model>)` fills `viewer.registration_id/registration_status` and passes the real `has_registered` to `can_view_online_url`. `EventWithContext.viewer_registration` is loaded in `get_for_viewer` (#25). `GET /admin/users/{id}` gains `registration_count` (`get_detail` returns `(user, managed, registrations)`; `AdminUserDetailView::new` has a third argument). All `// Phase 4` markers are gone.
+- Tests: `tests/requests/registrations_read.rs` (14 tests; registered in `mod.rs`). Existing event tests still pass unchanged (their viewers have no registration); `admin_users.rs` detail test asserts `registration_count` 0.
+- review-b MINORs closed in `registrations_write.rs`: `event_full` code pinned; `errors.registration_id` asserted; already-cancelled cancel returns 200 for cancelled, completed, deadline-passed and started events with the row unchanged; cancel ignores any body (+2 tests).
+
+### `cargo loco routes`
+```
+      │     └─ /registrations
+      │        ├─ GET                              /api/v1/events/{event_id}/registrations
+      │        └─ POST                             /api/v1/events/{event_id}/registrations
+      │  ├─ /registrations
+      │  │  ├─ GET                                 /api/v1/me/registrations
+      │  │     ├─ GET                              /api/v1/me/registrations/{registration_id}
+      │  │     └─ /cancel POST                     /api/v1/me/registrations/{registration_id}/cancel
+```
+
+### Commands and results
+- `cargo fmt --all -- --check`: OK.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: 66 unit passed, 312 integration passed (296 + 16 new: the read file plus 2 write tests), 0 failed.
+
+### Deviations / notes
+- No contract signature in PLAN.md section 1 changed (`EventView::new` and `get_detail` are not in the contract).
+- Write responses #26-30 keep `registration_id/registration_status` null (`manager_view` passes `None`); the actor is a manager there, so `online_url` is unaffected.
+- The `time` boundary (`starts_at == now`) is not tested exactly; tests use margins of an hour.
+- WS-D: #31 and #15 never reveal whether a foreign id exists (shared 404); attendee emails are admin-only (tested at request level).

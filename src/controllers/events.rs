@@ -288,6 +288,7 @@ async fn show(
         &found.event,
         speaker,
         found.viewer_can_manage,
+        found.viewer_registration.as_ref(),
     ))
 }
 
@@ -297,7 +298,7 @@ async fn manager_view(ctx: &AppContext, event: &event_entity::Model) -> Result<E
     let speaker = events::speaker_of(&ctx.db, event)
         .await?
         .map(|(user, profile)| SpeakerBrief::new(&user, profile.as_ref()));
-    Ok(EventView::new(event, speaker, Some(true)))
+    Ok(EventView::new(event, speaker, Some(true), None))
 }
 
 /// `POST /api/v1/events` (#26).

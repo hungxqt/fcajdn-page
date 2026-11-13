@@ -34,21 +34,23 @@ impl AdminUserView {
 }
 
 /// `GET /admin/users/{id}`: the admin view plus `managed_event_count` (events the user is the
-/// speaker of, any status). Detail only; the list does not carry it. Phase 4 adds the
-/// registration count here.
+/// speaker of, any status). Detail only; the list does not carry it. `registration_count` is the user's
+/// registrations with status `registered`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminUserDetailView {
     #[serde(flatten)]
     pub base: AdminUserView,
     pub managed_event_count: u64,
+    pub registration_count: u64,
 }
 
 impl AdminUserDetailView {
     #[must_use]
-    pub fn new(user: &users::Model, managed_event_count: u64) -> Self {
+    pub fn new(user: &users::Model, managed_event_count: u64, registration_count: u64) -> Self {
         Self {
             base: AdminUserView::new(user),
             managed_event_count,
+            registration_count,
         }
     }
 }

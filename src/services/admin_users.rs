@@ -14,7 +14,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::AppError,
     extractors::listing::{ilike_pattern, invalid_sort, PageParams},
-    models::_entities::{events, users},
+    models::_entities::{event_registrations, events, users},
     services::{begin_locking_tx, fetch_page, identity},
 };
 
@@ -161,7 +161,8 @@ pub async fn get(
         .ok_or(AppError::NotFound)
 }
 
-/// One user by `pid` with the number of events they are the speaker of, in any status (E13).
+/// One user by `pid` with the number of events they are the speaker of, in any status (E13), and the number of
+/// their `registered` registrations (R8).
 ///
 /// # Errors
 /// `forbidden` for a non-admin, `not_found` for an unknown or malformed id.
@@ -169,14 +170,18 @@ pub async fn get_detail(
     ctx: &AppContext,
     actor: &Actor,
     user_pid: &str,
-) -> Result<(users::Model, u64), AppError> {
+) -> Result<(users::Model, u64, u64), AppError> {
     let user = get(ctx, actor, user_pid).await?;
-    // Phase 4: add the registration count.
     let managed_events = events::Entity::find()
         .filter(events::Column::SpeakerId.eq(user.id))
         .count(&ctx.db)
         .await?;
-    Ok((user, managed_events))
+    let registrations = event_registrations::Entity::find()
+        .filter(event_registrations::Column::UserId.eq(user.id))
+        .filter(event_registrations::Column::Status.eq("registered"))
+        .count(&ctx.db)
+        .await?;
+    Ok((user, managed_events, registrations))
 }
 
 /// Suspend an account (7.9). Already suspended: returned unchanged, no second `token_version`
