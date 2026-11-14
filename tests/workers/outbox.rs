@@ -163,7 +163,7 @@ SELECT u.id, 'event_published', s.kind <> 'opted_out', now()
 }
 
 /// Ids of the users of `tag` that the fan-out must select, ascending.
-async fn eligible_count(ctx: &AppContext, tag: &str) -> i64 {
+pub(crate) async fn eligible_count(ctx: &AppContext, tag: &str) -> i64 {
     int(
         ctx,
         &format!(
@@ -211,7 +211,7 @@ async fn drive(ctx: &AppContext, s: &NotificationSettings, id: i64, token: Uuid)
     }
 }
 
-async fn assert_no_duplicates(ctx: &AppContext, event_id: i64) {
+pub(crate) async fn assert_no_duplicates(ctx: &AppContext, event_id: i64) {
     let rows = email_count(ctx, event_id).await;
     let distinct = int(
         ctx,
@@ -1415,6 +1415,209 @@ async fn the_per_run_log_line_names_the_outbox_row_and_the_event() {
         );
         assert!(lines[0].contains("processed"), "{}", lines[0]);
         assert!(lines[1].contains("noop"), "{}", lines[1]);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// review-b MINOR-5: worker-level paths that need fault injection
+// ---------------------------------------------------------------------------------------------
+
+/// Undoes a schema-level fault injection even when the test body panics or times out: the
+/// cleanup SQL (idempotent) runs on a helper thread over a fresh connection, because `drop`
+/// cannot await. The tests call `finish` on the normal path, which runs it on the test's own
+/// connection and disarms the guard.
+struct Undo {
+    uri: String,
+    cleanup: &'static str,
+    armed: bool,
+}
+
+impl Undo {
+    fn new(ctx: &AppContext, cleanup: &'static str) -> Self {
+        Self {
+            uri: ctx.config.database.uri.clone(),
+            cleanup,
+            armed: true,
+        }
+    }
+
+    async fn finish(&mut self, ctx: &AppContext) {
+        sql(ctx, self.cleanup).await;
+        self.armed = false;
+    }
+}
+
+impl Drop for Undo {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let (uri, cleanup) = (self.uri.clone(), self.cleanup);
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async move {
+                if let Ok(db) = sea_orm::Database::connect(uri).await {
+                    let _ = db.execute_unprepared(cleanup).await;
+                }
+            });
+        })
+        .join();
+    }
+}
+
+/// Restores `ck_outbox_events_type` (and removes any row that would violate it).
+const RESTORE_TYPE_CHECK: &str =
+    "DELETE FROM outbox_events WHERE event_type <> 'event.published'; \
+     ALTER TABLE outbox_events DROP CONSTRAINT IF EXISTS ck_outbox_events_type; \
+     ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_type \
+     CHECK (event_type IN ('event.published'))";
+
+/// Removes the trigger that makes the `processed` write fail.
+const REMOVE_WRITE_FAULT: &str = "DROP TRIGGER IF EXISTS ws_e_fail_processed ON outbox_events; \
+     DROP FUNCTION IF EXISTS ws_e_fail_processed()";
+
+/// A row whose `event_type` the worker does not know ends `failed` with
+/// `last_error = unknown_event_type`, the lease cleared, and no fan-out.
+///
+/// Injection: the DDL `CHECK (event_type IN ('event.published'))` makes such a row impossible, so
+/// the test drops that one constraint, inserts the row, runs the worker, then deletes the row and
+/// re-adds the constraint (also done by `Undo` if the body panics).
+#[tokio::test]
+#[serial]
+async fn an_unknown_event_type_fails_permanently_at_the_worker() {
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = boot.app_context.clone();
+        let fx = published_event(&ctx).await;
+        bulk_users(&ctx, "ut", 1, 3, "'ok'").await;
+        let mut undo = Undo::new(&ctx, RESTORE_TYPE_CHECK);
+        sql(
+            &ctx,
+            "ALTER TABLE outbox_events DROP CONSTRAINT ck_outbox_events_type",
+        )
+        .await;
+        let id = add_outbox(&ctx, fx.event_id, &[("event_type", "'event.other'")]).await;
+
+        log_capture::start();
+        perform(&queue_down(&ctx), id).await;
+        let logs = log_capture::stop();
+        let after = outbox_row(&ctx, id).await;
+        // A second run is a no-op: the row is terminal.
+        perform(&queue_down(&ctx), id).await;
+        let again = outbox_row(&ctx, id).await;
+        undo.finish(&ctx).await;
+
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.attempts, 1);
+        assert_eq!(after.last_error.as_deref(), Some("unknown_event_type"));
+        assert!(after.failed_at.is_some());
+        assert_eq!(
+            (after.lease_token, after.lease_expires_at, after.queued_at),
+            (None, None, None)
+        );
+        assert_eq!(after.recipients_created, 0);
+        assert_eq!(email_count(&ctx, fx.event_id).await, 0, "no fan-out ran");
+        assert_eq!(again.attempts, 1, "a failed row is not claimed again");
+        let line = logs
+            .lines()
+            .find(|l| {
+                l.contains("outbox dispatch finished")
+                    && l.contains(&format!("outbox_event_id={id}"))
+            })
+            .unwrap_or_else(|| panic!("no run line:\n{logs}"));
+        assert!(
+            line.contains("failed") && line.contains("unknown_event_type"),
+            "{line}"
+        );
+    })
+    .await;
+}
+
+/// `perform` returns `Err` when the result write fails on all 3 tries (200 ms and 1 s pauses):
+/// the row keeps its lease and its fan-out work, and after the lease expires the sweep and a
+/// second run finish it.
+///
+/// Injection: a `BEFORE UPDATE` trigger raises an exception for any update that sets
+/// `status = 'processed'`. The fan-out writes (checkpoint, lease renewal) keep the status
+/// `processing`, so only the completion write fails. The trigger is dropped before the recovery
+/// (and by `Undo` if the body panics).
+#[tokio::test]
+#[serial]
+async fn perform_returns_err_when_the_result_cannot_be_written_and_the_sweep_recovers() {
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = boot.app_context.clone();
+        let s = tune(&ctx, |_| {});
+        let fx = published_event(&ctx).await;
+        bulk_users(&ctx, "wf", 1, 4, "'ok'").await;
+        let id = add_outbox(&ctx, fx.event_id, &[]).await;
+        let mut undo = Undo::new(&ctx, REMOVE_WRITE_FAULT);
+        sql(
+            &ctx,
+            "CREATE FUNCTION ws_e_fail_processed() RETURNS trigger LANGUAGE plpgsql AS \
+             $body$ BEGIN RAISE EXCEPTION 'injected write failure'; END $body$",
+        )
+        .await;
+        sql(
+            &ctx,
+            "CREATE TRIGGER ws_e_fail_processed BEFORE UPDATE ON outbox_events \
+             FOR EACH ROW WHEN (NEW.status = 'processed') EXECUTE FUNCTION ws_e_fail_processed()",
+        )
+        .await;
+
+        log_capture::start();
+        let started = std::time::Instant::now();
+        let result = OutboxDispatchWorker::build(&queue_down(&ctx))
+            .perform(OutboxDispatchArgs {
+                outbox_event_id: id,
+            })
+            .await;
+        let took = started.elapsed();
+        let logs = log_capture::stop();
+        let stuck = outbox_row(&ctx, id).await;
+        undo.finish(&ctx).await;
+
+        let err = result.expect_err("perform returns Err after the write retries fail");
+        assert!(
+            err.to_string().contains("outbox_write_failed"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            took >= Duration::from_millis(1100),
+            "three tries with 200 ms and 1 s pauses: {took:?}"
+        );
+        assert_eq!(stuck.status, "processing", "the result was not written");
+        assert!(stuck.lease_token.is_some() && stuck.lease_expires_at.is_some());
+        assert_eq!(stuck.attempts, 1);
+        assert_eq!(stuck.recipients_created, 4, "the fan-out itself completed");
+        assert_eq!(email_count(&ctx, fx.event_id).await, 4);
+        assert!(
+            logs.contains("outbox result not written") && logs.contains("ERROR"),
+            "an error line is logged:\n{logs}"
+        );
+        assert!(
+            !logs.contains("@bulk.test"),
+            "no address in the logs of the failure path"
+        );
+
+        // Recovery: the lease expires, the sweep marks the row, the next run completes it
+        // (the fan-out finds nothing left to insert).
+        expire_lease(&ctx, id).await;
+        let report = outbox::sweep_and_enqueue(&queue_down(&ctx), &s)
+            .await
+            .unwrap();
+        assert_eq!(report.marked, vec![id]);
+        perform(&queue_down(&ctx), id).await;
+        let done = outbox_row(&ctx, id).await;
+        assert_eq!((done.status.as_str(), done.attempts), ("processed", 2));
+        assert_eq!(email_count(&ctx, fx.event_id).await, 4, "no duplicate rows");
+        assert_no_duplicates(&ctx, fx.event_id).await;
     })
     .await;
 }

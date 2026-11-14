@@ -49,36 +49,38 @@ use crate::support::{
 };
 
 /// Every job reports `Ok(Some(event))`, `Ok(None)` (no event to report) or the service error.
-type Out = Result<Option<EventModel>, AppError>;
-type Job = Pin<Box<dyn Future<Output = Out> + Send>>;
+pub(crate) type Out = Result<Option<EventModel>, AppError>;
+pub(crate) type Job = Pin<Box<dyn Future<Output = Out> + Send>>;
 
-fn ev(fut: impl Future<Output = Result<EventModel, AppError>> + Send + 'static) -> Job {
+pub(crate) fn ev(fut: impl Future<Output = Result<EventModel, AppError>> + Send + 'static) -> Job {
     Box::pin(async move { fut.await.map(Some) })
 }
 
-fn unit<T: Send + 'static>(fut: impl Future<Output = Result<T, AppError>> + Send + 'static) -> Job {
+pub(crate) fn unit<T: Send + 'static>(
+    fut: impl Future<Output = Result<T, AppError>> + Send + 'static,
+) -> Job {
     Box::pin(async move { fut.await.map(|_| None) })
 }
 
-fn status(out: &Out) -> u16 {
+pub(crate) fn status(out: &Out) -> u16 {
     match out {
         Ok(_) => 200,
         Err(e) => e.status().as_u16(),
     }
 }
 
-fn code(out: &Out) -> &'static str {
+pub(crate) fn code(out: &Out) -> &'static str {
     match out {
         Ok(_) => "ok",
         Err(e) => e.code(),
     }
 }
 
-fn summary(outs: &[Out]) -> Vec<(u16, &'static str)> {
+pub(crate) fn summary(outs: &[Out]) -> Vec<(u16, &'static str)> {
     outs.iter().map(|o| (status(o), code(o))).collect()
 }
 
-fn assert_no_server_errors(outs: &[Out]) {
+pub(crate) fn assert_no_server_errors(outs: &[Out]) {
     for out in outs {
         if let Err(e) = out {
             assert!(e.status().as_u16() < 500, "5xx under concurrency: {e:?}");
@@ -87,7 +89,7 @@ fn assert_no_server_errors(outs: &[Out]) {
 }
 
 /// Run the jobs at the same moment, each on its own task, with no offset.
-async fn together(jobs: Vec<Job>) -> Vec<Out> {
+pub(crate) async fn together(jobs: Vec<Job>) -> Vec<Out> {
     let barrier = Arc::new(Barrier::new(jobs.len()));
     let handles: Vec<_> = jobs
         .into_iter()
@@ -109,7 +111,7 @@ async fn together(jobs: Vec<Job>) -> Vec<Out> {
 /// Busy-wait without blocking the runtime. `tokio::time::sleep` has about 1 ms granularity (more
 /// on Windows), far coarser than the roughly 1 ms a request takes, so the offsets between the two
 /// sides are spun instead.
-async fn spin(delay: Duration) {
+pub(crate) async fn spin(delay: Duration) {
     let until = Instant::now() + delay;
     while Instant::now() < until {
         tokio::task::yield_now().await;
@@ -134,7 +136,7 @@ fn stagger(round: u64, enabled: bool) -> [Duration; 2] {
 /// Release two jobs from one `Barrier`, each on its own task and pool connection, optionally
 /// offset by [`stagger`]. Returns their results and whether their request intervals (from the
 /// moment each job starts to the moment it answers) overlapped in time.
-async fn race(round: u64, a: Job, b: Job, staggered: bool) -> (Vec<Out>, bool) {
+pub(crate) async fn race(round: u64, a: Job, b: Job, staggered: bool) -> (Vec<Out>, bool) {
     let barrier = Arc::new(Barrier::new(2));
     let handles: Vec<_> = [a, b]
         .into_iter()
@@ -165,17 +167,17 @@ async fn race(round: u64, a: Job, b: Job, staggered: bool) -> (Vec<Out>, bool) {
 /// from drifting back into a sequential one; the outcome split is only logged, never asserted
 /// (both branches occurring is likely but not guaranteed).
 #[derive(Default)]
-struct Overlap(u32);
+pub(crate) struct Overlap(u32);
 
 /// Share of rounds that must overlap, in percent.
 const MIN_OVERLAP_PERCENT: u32 = 40;
 
 impl Overlap {
-    fn record(&mut self, overlapped: bool) {
+    pub(crate) fn record(&mut self, overlapped: bool) {
         self.0 += u32::from(overlapped);
     }
 
-    fn finish(&self, name: &str, rounds: u32, split: &str) {
+    pub(crate) fn finish(&self, name: &str, rounds: u32, split: &str) {
         eprintln!(
             "{name} ({rounds} rounds): {split}; overlapping rounds {}",
             self.0
@@ -188,7 +190,7 @@ impl Overlap {
     }
 }
 
-fn actor_of(user: &users::Model) -> Actor {
+pub(crate) fn actor_of(user: &users::Model) -> Actor {
     Actor {
         id: user.id,
         pid: user.pid,
@@ -197,12 +199,12 @@ fn actor_of(user: &users::Model) -> Actor {
     }
 }
 
-fn revoke(ctx: &AppContext, admin: &Actor, speaker: &users::Model) -> Job {
+pub(crate) fn revoke(ctx: &AppContext, admin: &Actor, speaker: &users::Model) -> Job {
     let (ctx, admin, pid) = (ctx.clone(), admin.clone(), speaker.pid.to_string());
     unit(async move { admin_users::revoke_speaker(&ctx, &admin, &pid, "Code of conduct.").await })
 }
 
-fn publish(ctx: &AppContext, actor: &Actor, pid: &str) -> Job {
+pub(crate) fn publish(ctx: &AppContext, actor: &Actor, pid: &str) -> Job {
     let (ctx, actor, pid) = (ctx.clone(), actor.clone(), pid.to_string());
     ev(async move { events::publish(&ctx, &actor, &pid).await })
 }
@@ -275,7 +277,7 @@ async fn scalar(ctx: &AppContext, sql: &str) -> i64 {
 }
 
 /// Back to a live speaker (rounds reuse one speaker; `token_version` is irrelevant to services).
-async fn reinstate(ctx: &AppContext, user_id: i64) {
+pub(crate) async fn reinstate(ctx: &AppContext, user_id: i64) {
     exec(
         ctx,
         &format!("UPDATE users SET role = 'speaker' WHERE id = {user_id}"),
@@ -284,7 +286,7 @@ async fn reinstate(ctx: &AppContext, user_id: i64) {
 }
 
 /// What a revoke does to the row, as one statement for the holder transaction.
-fn revoke_sql(user_id: i64) -> String {
+pub(crate) fn revoke_sql(user_id: i64) -> String {
     format!(
         "UPDATE users SET role = 'user', token_version = token_version + 1 WHERE id = {user_id}"
     )
@@ -293,7 +295,13 @@ fn revoke_sql(user_id: i64) -> String {
 /// Hold `table.id` `FOR UPDATE` on a separate connection, start `job`, prove that it is blocked
 /// on the holder (not just slow), apply `mutation` in the holder, commit, and return what the job
 /// answered. The job must wait for the commit, then decide on the committed row.
-async fn blocked_then(ctx: &AppContext, table: &str, id: i64, mutation: &str, job: Job) -> Out {
+pub(crate) async fn blocked_then(
+    ctx: &AppContext,
+    table: &str,
+    id: i64,
+    mutation: &str,
+    job: Job,
+) -> Out {
     let holder = ctx.db.begin().await.unwrap();
     holder
         .query_one_raw(Statement::from_string(
@@ -346,13 +354,13 @@ async fn blocked_then(ctx: &AppContext, table: &str, id: i64, mutation: &str, jo
     handle.await.expect("job task")
 }
 
-struct World {
-    ctx: AppContext,
-    admin: users::Model,
-    speaker: users::Model,
+pub(crate) struct World {
+    pub(crate) ctx: AppContext,
+    pub(crate) admin: users::Model,
+    pub(crate) speaker: users::Model,
 }
 
-async fn world() -> World {
+pub(crate) async fn world() -> World {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = boot.app_context.clone();
     let admin = create_admin(&ctx, "boss@example.test").await;
@@ -365,7 +373,7 @@ async fn world() -> World {
 }
 
 impl World {
-    async fn draft(&self) -> String {
+    pub(crate) async fn draft(&self) -> String {
         insert_event(
             &self.ctx,
             self.admin.id,

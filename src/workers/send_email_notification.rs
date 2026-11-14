@@ -317,7 +317,7 @@ async fn run(ctx: &AppContext, id: i64, report: &mut Report) -> Result<()> {
     }
 
     // 5. SMTP (bounded by send_timeout), then 6. the fenced result.
-    let sent = svc::send(ctx, s, &email).await;
+    let sent = svc::send(ctx, s, id, &email).await;
     drop(email);
     match sent {
         SendResult::Sent => {

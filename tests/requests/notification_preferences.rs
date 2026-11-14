@@ -139,13 +139,23 @@ async fn signup_without_opt_in_stores_no_row_and_the_response_is_identical() {
 async fn signup_of_an_existing_email_changes_no_preference() {
     request::<App, _, _>(|request, ctx| async move {
         let existing = create_user(&ctx, "taken@example.com", TEST_PASSWORD, true).await;
-        let (status, _) = register(
+        let existing_email = register(
             &request,
             "taken@example.com",
             json!({"subscribe_event_announcements": true}),
         )
         .await;
-        assert_eq!(status, 202);
+        let new_email = register(
+            &request,
+            "fresh@example.com",
+            json!({"subscribe_event_announcements": true}),
+        )
+        .await;
+        assert_eq!(existing_email.0, 202);
+        assert_eq!(
+            existing_email, new_email,
+            "TC-AUTH-05: an existing email must answer exactly like a new one"
+        );
         assert!(rows(&ctx, existing.id).await.is_empty());
     })
     .await;

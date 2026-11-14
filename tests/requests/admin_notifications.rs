@@ -658,6 +658,11 @@ async fn retry_of_a_row_that_is_not_failed_is_409_and_changes_nothing() {
             assert_eq!(status, 409, "{name}: {body}");
             assert_eq!(body["error"], "invalid_state_transition", "{name}");
             assert_eq!(
+                body["errors"],
+                json!({"from": name, "to": "pending"}),
+                "{name}: the {{from, to}} contract"
+            );
+            assert_eq!(
                 email_by_pid(&ctx, &pid).await,
                 snapshot,
                 "{name}: unchanged"

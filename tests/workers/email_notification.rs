@@ -694,6 +694,39 @@ async fn render_error_is_permanent() {
     .await;
 }
 
+/// review-d MINOR-2: a mailer that cannot send maps to the permanent `render_error`, and the error
+/// log names the row (`email_notification_id`) so an operator can find it. Injection: the context
+/// copy has no mailer, so `deliver_now` fails with "no email sender configured".
+#[tokio::test]
+#[serial]
+async fn a_mailer_failure_is_render_error_and_its_log_names_the_row() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "nomailer", &[]).await;
+        let mut ctx = env.ctx.clone();
+        ctx.mailer = None;
+
+        log_capture::start();
+        run_worker(&ctx, r.id).await;
+        let logs = log_capture::stop();
+
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.last_error_code.as_deref(), Some("render_error"));
+        let line = logs
+            .lines()
+            .find(|l| l.contains("notification mail could not be built or sent"))
+            .unwrap_or_else(|| panic!("no render_error log line:\n{logs}"));
+        assert!(
+            line.contains("ERROR") && line.contains(&format!("email_notification_id={}", r.id)),
+            "{line}"
+        );
+        assert!(!line.contains("@rcpt.test"), "{line}");
+        assert!(env.smtp.messages().is_empty());
+    })
+    .await;
+}
+
 // ---------------------------------------------------------------------------------------------
 // rate limiter, prepare timeout, logging
 // ---------------------------------------------------------------------------------------------
@@ -1061,7 +1094,7 @@ async fn tc_email_lease_02_a_stale_worker_cannot_send_or_write() {
         assert!(svc::revalidate(&env.ctx.db, &s, r.id, tb, "<b@test>")
             .await
             .unwrap());
-        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        assert_eq!(svc::send(&env.ctx, &s, r.id, &mail).await, SendResult::Sent);
         assert_eq!(svc::mark_sent(&env.ctx.db, r.id, tb).await.unwrap(), 1);
 
         // A wakes up: revalidate finds no row (so it must not send), and every write is fenced.
@@ -1161,7 +1194,7 @@ async fn tc_email_lease_02_the_worker_stops_before_smtp_when_its_lease_is_gone()
         assert!(svc::revalidate(&env.ctx.db, &s, r.id, tb, "<b@test>")
             .await
             .unwrap());
-        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        assert_eq!(svc::send(&env.ctx, &s, r.id, &mail).await, SendResult::Sent);
         assert_eq!(svc::mark_sent(&env.ctx.db, r.id, tb).await.unwrap(), 1);
         let done = email(&env.ctx, r.id).await;
         assert_eq!((done.status.as_str(), done.attempts), ("sent", 2));
@@ -1285,7 +1318,7 @@ async fn tc_email_lease_04_a_send_without_a_result_is_recovered_and_resent() {
         assert!(svc::revalidate(&env.ctx.db, &s, r.id, ta, &mid)
             .await
             .unwrap());
-        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        assert_eq!(svc::send(&env.ctx, &s, r.id, &mail).await, SendResult::Sent);
         drop(mail);
         let stuck = email(&env.ctx, r.id).await;
         assert_eq!(stuck.status, "sending");
@@ -1336,7 +1369,7 @@ async fn tc_email_lease_04_variant_out_of_attempts_is_closed_as_outcome_unknown(
         assert!(svc::revalidate(&env.ctx.db, &s, r.id, ta, "<a@test>")
             .await
             .unwrap());
-        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        assert_eq!(svc::send(&env.ctx, &s, r.id, &mail).await, SendResult::Sent);
         // A crashed on its last attempt.
         sql(
             &env.ctx,

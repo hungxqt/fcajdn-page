@@ -208,3 +208,69 @@ None to contract signatures; PLAN.md untouched. `recipients_created` is null (no
 - Admin list and summary expose no unmasked address, `message_id`, or numeric ids except the two fan-out positions; add them to the security test.
 - Unsubscribe errors never echo the token (tested); log-capture checks for the unsubscribe endpoint are not written.
 - `tests/requests/admin_notifications.rs` has helpers `email_row` and `FAILED` that can be reused.
+
+## ws-E: concurrency, fault injection, security, review MINOR items
+
+### Test inventory (14 new integration tests; 113 unit unchanged; baseline 436 integration, now 450)
+
+`tests/services/notification_concurrency.rs` (7):
+
+| Test | What it proves |
+|---|---|
+| `tc_pub_con_01_ten_publishes_one_outbox_row_one_email_per_recipient` | 10 simultaneous publishes (5 speaker, 5 admin): all 200, one `published_at`, exactly 1 outbox row (`event.published:<id>`), 1 `sent` row (attempts 1) and 1 mail per eligible recipient (40 mixed users, interleaved opted-out / unverified / suspended). |
+| `tc_spk_con_01_a_a_refused_publish_writes_no_outbox_row` | `blocked_then` (pg_blocking_pids): publish waits on the held users row, revoke commits, 403, event draft, 0 outbox rows. |
+| `tc_spk_con_01_c_publish_vs_revoke_leaves_an_outbox_row_exactly_when_it_published` | 50 rounds, Barrier + alternating busy-wait offset; each round (200, published, exactly 1 outbox) or (403, draft, 0 outbox). Overlap 50/50 rounds (floor 40 %). Split logged only: 17 to 19 published first, 31 to 33 refused over the 10 loop runs. |
+| `tc_retry_02_a_looped_concurrent_dispatchers_claim_the_row_once` | 24 rounds x 6 concurrent `OutboxDispatchWorker::perform` on one row: attempts = 1, one row per recipient, no duplicate. Overlap 24/24. |
+| `tc_retry_02_b_looped_concurrent_senders_deliver_once` | 24 rounds x 6 concurrent `SendEmailNotificationWorker::perform` on one row, real SMTP to the fake server: exactly 1 delivery, `sent`, attempts = 1. Overlap 24/24. |
+| `tc_email_lease_03_variant_nobody_claims_after_a_revalidate` | 30 rounds x 10 claimers after A claimed and revalidated: nobody wins, A keeps lease and attempts = 1. Overlap 30/30. |
+| `acceptance_kill_the_dispatcher_mid_fan_out_and_restart` | Design 16 acceptance (below). |
+
+Calls in flight are at most 10 (pool 25). Every test has a total timeout.
+
+**Kill-worker acceptance, how the worker is stopped mid fan-out.** `fanout_batch_size = 5`, 60 mixed users (about 40 eligible), a publish with the queue down. A helper transaction inserts, uncommitted, the `email_notifications` row that batch 2 would insert for its first user. Batch 2's `INSERT .. ON CONFLICT DO NOTHING` then waits on it (proven by `pg_blocking_pids`), after batch 1 committed (asserted: `recipients_created = 5`, cursor > 0, 5 rows). The task is aborted and its backend `pg_terminate_backend`-ed, then the helper rolls back. Then: lease expiry, `outbox::sweep_and_enqueue` (marks the row), the dispatcher again, the email sweep and the inline workers. Asserted: outbox `processed`, `attempts = 2`, one row per eligible recipient, no duplicate dedupe key or user, users above the fan-out bound (signed up after publish) have no row, every row `sent` with attempts 1, the fake SMTP server saw exactly one mail per distinct address.
+
+`tests/security/notifications.rs` (4):
+- Whole flow on the real queue (publish, fan-out, one sent, one 550 permanent, one 451 transient, unsubscribe): every `pg_loco_queue` row is one integer id under the right key and contains no `@`, token, title or body text; the log (TRACE, all targets) contains the sent / failed / retry run lines and none of the 4 addresses (including the speaker who logs in), the unsubscribe token, the title or any body line.
+- #43, #44 (every status filter), #45: only masked addresses, no `message_id` key or value, numbers only under counter / fan-out / pagination keys, no secret-looking key.
+- #11, #12, #13 (and the #13 error body): no secret-looking key, no ids, token never echoed.
+- Forged tokens: all 256 single-bit flips of the MAC and every payload bit fail `verify`; through the endpoint, other user's pid with A's MAC, A's payload with B's MAC, wrong secret, empty parts, flipped bits all give `400 invalid_token` with the `notification_preferences` table byte-identical; the genuine token still works and only for its own user.
+
+### E3: review items
+
+- **review-b MINOR-5**, two tests in `tests/workers/outbox.rs`, both with an `Undo` guard (cleanup SQL runs on a helper thread if the body panics or times out):
+  - `an_unknown_event_type_fails_permanently_at_the_worker`: the DDL CHECK `ck_outbox_events_type` makes an unknown type impossible, so the test drops that one constraint, inserts an `event.other` row, runs the worker (`failed`, `last_error = unknown_event_type`, lease cleared, no fan-out, second run is a no-op, run line logged), then deletes the row and re-adds the constraint.
+  - `perform_returns_err_when_the_result_cannot_be_written_and_the_sweep_recovers`: a `BEFORE UPDATE ... WHEN (NEW.status = 'processed')` trigger raising an exception makes the completion write fail on all 3 tries. Asserted: `Err(outbox_write_failed..)`, elapsed >= 1.1 s, row still `processing` with its lease and the finished fan-out, an ERROR log line and no address in the logs; then the trigger is dropped, lease expired, sweep, second run gives `processed`, attempts 2, no duplicate rows.
+- **review-d MINOR-1**: the unreachable `recipient_missing` is now `Prepared::Permanent("render_error")` with an `error` log naming the row (no invented code outside 6.10).
+- **review-d MINOR-2**: `to_send_result` and `send` take the row id (`send(ctx, s, email_notification_id, &email)`); the `render_error` error log carries `email_notification_id`. Test `a_mailer_failure_is_render_error_and_its_log_names_the_row` (a context copy with `mailer = None`).
+- **review-d MINOR-3**: the retry-409 test now asserts `errors == {from: <status>, to: "pending"}`; the existing-email opt-in test compares the full `(status, body)` with a new-email opt-in registration.
+
+Test-support changes: `tests/workers/mod.rs` makes `outbox` `pub(crate)`; `tests/services/mod.rs` makes `event_concurrency` `pub(crate)` and its race harness items (`race`, `together`, `publish`, `revoke`, `blocked_then`, `world`, `Overlap`, ...) `pub(crate)`; `eligible_count` and `assert_no_duplicates` are `pub(crate)` in `outbox.rs`. No helper moved.
+
+### Production bugs found
+
+None. The only `src/` changes are the two review-d MINOR fixes above (`src/services/email_notifications.rs`, `src/workers/send_email_notification.rs`).
+
+### Skipped
+
+Nothing from the brief. TC-EMAIL-LEASE-03 (a 10 x 100 claim race) already existed; the new test adds the "after revalidate" variant at scale.
+
+### Stability
+
+`cargo test --test mod notification_concurrency` run 10 times in a row (7 tests each):
+
+| Run | Result | Time | publish vs revoke split (published / refused), overlap |
+|---|---|---|---|
+| 1 | 7 passed | 8.37 s | 19 / 31, 50 of 50 |
+| 2 | 7 passed | 8.06 s | 18 / 32, 50 of 50 |
+| 3 | 7 passed | 7.95 s | 19 / 31, 50 of 50 |
+| 4 | 7 passed | 7.76 s | 17 / 33, 50 of 50 |
+| 5 | 7 passed | 7.77 s | 18 / 32, 50 of 50 |
+| 6 | 7 passed | 7.94 s | 18 / 32, 50 of 50 |
+| 7 | 7 passed | 7.76 s | 17 / 33, 50 of 50 |
+| 8 | 7 passed | 7.72 s | 19 / 31, 50 of 50 |
+| 9 | 7 passed | 9.09 s | 17 / 33, 50 of 50 |
+| 10 | 7 passed | 8.09 s | 18 / 32, 50 of 50 |
+
+`cargo test --workspace`, 3 full runs: 113 unit + 450 integration passed each time, 0 failed (integration 360.4 s, 370.6 s, 361.3 s). `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` clean. Flakes: none observed.
+
+One expectation failed during development (not a flake): the whole-flow security test assumed the sent / failed / retry replies went to recipients in id order; the queue order decides, so the test now compares the sorted set.

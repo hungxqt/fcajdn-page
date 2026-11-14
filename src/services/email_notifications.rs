@@ -210,7 +210,7 @@ pub enum Prepared {
     Ready(Box<Email>),
     /// The recipient is no longer eligible: `event_not_published`, `user_inactive`, `opted_out`.
     Skip(&'static str),
-    /// Retrying cannot help (`render_error`, `recipient_missing`).
+    /// Retrying cannot help (`render_error`).
     Permanent(&'static str),
 }
 
@@ -251,7 +251,14 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         ))
         .await?;
     let Some(r) = row else {
-        return Ok(Prepared::Permanent("recipient_missing"));
+        // The row or its user is gone: unreachable today (the FK is RESTRICT and users are never
+        // deleted, 6.12). Reported with the 6.10 code, never an invented one.
+        tracing::error!(
+            email_notification_id = claimed.id,
+            error_code = "render_error",
+            "notification recipient row not found"
+        );
+        return Ok(Prepared::Permanent("render_error"));
     };
     let event_status: Option<String> = r.try_get("", "event_status")?;
     if event_status.as_deref() != Some("published") {
@@ -370,16 +377,21 @@ pub enum SendResult {
 }
 
 /// Send the mail through `Mailer::deliver_now`, bounded by `send_timeout`. Starts SMTP: call it
-/// only after `revalidate` returned `true`. There is no way to cancel once `DATA` went out.
-pub async fn send(ctx: &AppContext, s: &NotificationSettings, email: &Email) -> SendResult {
+/// only after `revalidate` returned `true`. `email_notification_id` is for logs only. There is no way to cancel once `DATA` went out.
+pub async fn send(
+    ctx: &AppContext,
+    s: &NotificationSettings,
+    email_notification_id: i64,
+    email: &Email,
+) -> SendResult {
     let timeout = Duration::from_secs(s.send_timeout_seconds);
     let result =
         tokio::time::timeout(timeout, EventNotificationMailer::deliver_now(ctx, email)).await;
-    to_send_result(classify_send(result))
+    to_send_result(email_notification_id, classify_send(result))
 }
 
 /// Map the shared classification onto the notification vocabulary (6.10 / 10.8).
-fn to_send_result(outcome: SendOutcome) -> SendResult {
+fn to_send_result(email_notification_id: i64, outcome: SendOutcome) -> SendResult {
     match outcome {
         SendOutcome::Sent => SendResult::Sent,
         SendOutcome::Transient(code) => {
@@ -391,6 +403,7 @@ fn to_send_result(outcome: SendOutcome) -> SendResult {
         }
         SendOutcome::Permanent("message_build_error" | "mailer_not_configured") => {
             tracing::error!(
+                email_notification_id,
                 error_code = "render_error",
                 "notification mail could not be built or sent by the mailer"
             );
@@ -702,7 +715,7 @@ mod tests {
 
     #[test]
     fn send_outcomes_use_the_design_vocabulary() {
-        let t = |c| to_send_result(SendOutcome::Transient(c));
+        let t = |c| to_send_result(1, SendOutcome::Transient(c));
         let timeout = SendResult::Transient {
             code: "timeout",
             outcome_unknown: true,
@@ -724,7 +737,7 @@ mod tests {
                 "{code}"
             );
         }
-        let p = |c| to_send_result(SendOutcome::Permanent(c));
+        let p = |c| to_send_result(1, SendOutcome::Permanent(c));
         assert_eq!(
             p("message_build_error"),
             SendResult::Permanent("render_error")
@@ -738,7 +751,7 @@ mod tests {
             p("invalid_address"),
             SendResult::Permanent("invalid_address")
         );
-        assert_eq!(to_send_result(SendOutcome::Sent), SendResult::Sent);
+        assert_eq!(to_send_result(1, SendOutcome::Sent), SendResult::Sent);
     }
 
     #[test]
