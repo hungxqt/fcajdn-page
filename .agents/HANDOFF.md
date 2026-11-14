@@ -1,6 +1,6 @@
 # Handoff: Event Management Platform
 
-Last updated: 2026-11-14 (after Phase 5). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
+Last updated: 2026-11-14 (Phase 6 paused mid WS-A review fixes: see §2.7 and `.agents/tasks/phase6/PROGRESS.md`). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
 
 ## 1. What the project is
 
@@ -137,10 +137,23 @@ New conventions:
 - **Notification SQL:** it follows design 10.4/10.5 word for word. Any change must be checked against the text and the lease/fencing tests.
 - **Fault-injection tests:** they alter the schema inside `#[serial]` tests with a restore guard. The test DB is recreated at boot (`dangerously_recreate`).
 
-### 2.7 Environment state right now
+### 2.7 Phase 6: Production Readiness (PAUSED 2026-11-14, user asked to stop)
+
+**Read `.agents/tasks/phase6/PROGRESS.md` first.** It covers the status, what is built, the open review findings, which ones the WIP branch already contains, and the exact next steps.
+
+- **User decisions:**
+  - Target: a platform-neutral VM, with one Docker image and a production docker-compose (nginx, api, worker+scheduler, migrate, Postgres).
+  - Scope: all three areas (container/deploy, ops/observability, security/load test), repo-side and verified locally.
+  - Design question Q8 is therefore decided.
+- **Done:** plan `39bcc25`; WS-A `f27fefc` (Dockerfile, `deploy/`, DB roles with a separate `loco_queue` schema for the queue role, release and smoke scripts), on `main`, not pushed.
+- **In progress:** the WS-A review fixes (2 MAJOR, 11 MINOR in `.agents/tasks/phase6/review-a.md`). Partial and **untested** work is on branch **`wip/phase6-ws-a-review-fixes`** (`bd4ac63`).
+- **Not started:** WS-B (backup/restore drill, logs, monitoring, runbooks), WS-C (k6 load test, audit/deny), WS-D (Opus security review), and integration.
+
+### 2.8 Environment state right now
 
 - **Docker Compose:** running `postgres:17` on host port **55432** and `axllent/mailpit:v1.33.1` on 1025 (SMTP) / 8025 (UI/API).
-- **API + worker + scheduler:** running on the Phase 5 build with `start --all --binding 0.0.0.0` (port 5150), detached. PID is in `target\run\server.pid`. Stop it before `cargo build`/`cargo test`. Restart it with `--all` so the sweeps keep running.
+- **Dev server: STOPPED** (stopped for the Phase 6 builds). Start it with `Start-Process target\debug\event_platform-cli.exe start --all --binding 0.0.0.0` (port 5150, logs in `target\run\`, PID in `target\run\server.pid`). Stop it before `cargo build`/`cargo test`.
+- **Prod-like Compose stack (`deploy/docker-compose.prod.yml`): down.** Its local env file is `deploy/.env.prod.local` (git-ignored, random local secrets). Ports: 8443 HTTPS, 8080 HTTP, 127.0.0.1:18025 Mailpit. Bring-up commands are in `.agents/tasks/phase6/PROGRESS.md`.
   - Logs: `target\run\server.out.log` / `server.err.log`. PID: `target\run\server.pid`.
   - **Stop it before `cargo build`/`cargo test`**: Windows locks the running exe and linking fails. Restart it afterwards with `Start-Process target\debug\event_platform-cli.exe start --server-and-worker --binding 0.0.0.0` (redirect output to `target\run\`).
 - **Firewall:** rule `Event Platform API 5150 (dev)` (TCP 5150 inbound, Private profile). Reachable at `http://100.104.145.74:5150` (Tailscale) and `http://192.168.1.11:5150` (Wi-Fi).
@@ -159,9 +172,16 @@ New conventions:
 
 ## 4. What to do next
 
-All backend feature phases (1–5) are done. Two tracks remain; the user decides the order.
+All backend feature phases (1–5) are done. Phase 6 is **in progress and paused**. The exact continuation steps are in `.agents/tasks/phase6/PROGRESS.md` §4:
+1. Finish and verify the WS-A review fixes from the WIP branch.
+2. WS-B.
+3. WS-C.
+4. WS-D security review.
+5. Integration.
 
-**Phase 6: Production Readiness** (design 16 Phase 6, 3.x, 11, 13–14). Some items depend on open decisions: Q8 (hosting / Multi-AZ) and Q16 (SES region/quota).
+The frontend comes after, or in between, as the user decides.
+
+Background for **Phase 6: Production Readiness** (design 16 Phase 6, 3.x, 11, 13–14). Q8 is decided: a platform-neutral VM. Q16 (SES region/quota) is still open and is an operator item.
 - Load test of contended registration and the read APIs (6.11, Q1).
 - JSON logs, sensitive-data masking, and the monitoring queries and alerts of 10.10.
 - Security review against section 11 (BOLA, CORS, rate-limit edge, headers, `cargo audit`/`deny`).

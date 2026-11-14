@@ -1,0 +1,19 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {"severity": "MAJOR", "file": "deploy/nginx/nginx.conf.template", "line": 18, "summary": "Upstream api:5150 is resolved once at nginx start; when the api is recreated with a new IP the proxy returns 502 until restarted by hand (reproduced). release.sh:59-60 does not reload or recreate the proxy on a same-SHA re-run. Fix: resolver 127.0.0.11 + zone + 'server api:5150 resolve', and reload the proxy after the api restart."},
+    {"severity": "MAJOR", "file": "deploy/docker-compose.prod.yml", "line": 34, "summary": "Mailpit is wired into the production path: MAILER_HOST defaults to mailpit (defeats no-default-address), mailpit has no profile and api/worker hard-depend on it, .env.prod.example pre-fills MAILER_TLS=none / mailpit:1025, and smoke.sh registers via real SMTP whenever Mailpit answers, so release.sh fails on a real VM and sends mail to example.com. Fix: profile 'local' + required:false, MAILER_HOST :?, production mail values in the example, opt-in Mailpit smoke."},
+    {"severity": "MINOR", "file": "deploy/release.sh", "line": 48, "summary": "Postgres and proxy images share the app IMAGE_TAG, so every new SHA recreates the Postgres container under the live api/worker (dry-run confirmed). Use a stable infra tag."},
+    {"severity": "MINOR", "file": "deploy/nginx/nginx.conf.template", "line": 16, "summary": "limit_req warn lines in the error log include the request line with the query string (verified); set limit_req_log_level info (11.13)."},
+    {"severity": "MINOR", "file": ".gitignore", "line": 22, "summary": "No ignore patterns for certificates, keys or dumps (*.pem, *.key, *.crt, *.dump, backup dir) before WS-B produces backups (P11)."},
+    {"severity": "MINOR", "file": "Dockerfile", "line": 32, "summary": "The runtime image ships development.yaml/test.yaml with committed JWT secrets; a wrong LOCO_ENV boots against prod DB with a known secret. Copy only production.yaml."},
+    {"severity": "MINOR", "file": "config/production.yaml", "line": 95, "summary": "No boot-time guard: a URL without sslmode falls back to sqlx 'prefer', and MAILER_TLS=none is accepted silently (doctor says safe). Add a production check with an explicit local override."},
+    {"severity": "MINOR", "file": "deploy/nginx/nginx.conf.template", "line": 68, "summary": "Rate limits and the health allow-list assume $remote_addr is the real client; behind an LB or Docker userland proxy all clients share one bucket and /_readiness becomes public via the private ranges. Document real_ip config and a VM check."},
+    {"severity": "MINOR", "file": "src/client_ip.rs", "line": 56, "summary": "Hand-rolled insertion; use Loco's MiddlewareStackExt::insert_before(\"remote_ip\", ...). Module otherwise justified, debug-only, correctly ordered."},
+    {"severity": "MINOR", "file": "deploy/smoke.sh", "line": 68, "summary": "With SMOKE_EMAIL set and Mailpit reachable, it re-registers the existing user and waits for a mail that never comes (or verifies with a stale token). Register only when SMOKE_EMAIL is unset."},
+    {"severity": "MINOR", "file": "Dockerfile", "line": 10, "summary": "Builder, nginx, postgres and mailpit images are pinned by tag only; pin by digest like the runtime image (optional)."},
+    {"severity": "MINOR", "file": "deploy/docker-compose.prod.yml", "line": 42, "summary": "QUEUE_MAX_CONNECTIONS=5 for the api too; design 13.5 says 2-3 for the api."},
+    {"severity": "MINOR", "file": "deploy/postgres/roles.sql", "line": 37, "summary": "WS-B hand-off: app_runtime/monitoring cannot read loco_queue.pg_loco_queue; the per-DB search_path is not in pg_dump (restore DB needs it); a QUEUE_URL that points at app_owner would silently create a second pg_loco_queue in public."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase6/review-a.md"
+}
