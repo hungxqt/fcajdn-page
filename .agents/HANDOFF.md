@@ -1,6 +1,6 @@
 # Handoff: Event Management Platform
 
-Last updated: 2026-11-14 (Phase 5 checkpoint: see §2.6 and `.agents/tasks/phase5/PROGRESS.md`). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
+Last updated: 2026-11-14 (after Phase 5). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
 
 ## 1. What the project is
 
@@ -11,7 +11,7 @@ A backend for an event platform. Users register and log in, apply to become spea
 | Repo | `C:\cmd-folder\fcaj-sharing\web-source`, branch `main`, remote `origin` = https://github.com/hungxqt/fcajdn-page.git (HTTPS; `main` tracks `origin/main`). GitHub Actions CI runs on every push to `main` (first run on `27da3c5` passed). Push only when the user asks |
 | Stack | Rust 1.95.0 (`x86_64-pc-windows-msvc`), Loco `loco-rs = "=1.3.1"`, SeaORM 2.0.4 (+ `postgres-array`), PostgreSQL 17, Loco Postgres-backed job queue, Mailpit for local mail, Docker Compose |
 | Architecture | Modular monolith; one binary `event_platform-cli` run as API + worker (`start --server-and-worker` in dev) |
-| Source of truth | `docs/SYSTEM_DESIGN.md` (Vietnamese, v1.2, about 4,600 lines). Every design decision, schema, API, SQL, test case and the phase roadmap is there. Phase results: 0.4 (Phase 1), 0.5 (Phase 2), 0.6 (Phase 3), 0.7 (Phase 4) |
+| Source of truth | `docs/SYSTEM_DESIGN.md` (Vietnamese, v1.2, about 4,600 lines). Every design decision, schema, API, SQL, test case and the phase roadmap is there. Phase results: 0.4 (Phase 1), 0.5 (Phase 2), 0.6 (Phase 3), 0.7 (Phase 4), 0.8 (Phase 5) |
 | Frontend | None yet. **Decided:** Vite SPA served by Loco's static middleware (same origin, no CORS needed in production). **Visual style:** `docs/UI_DESIGN/` (`DESIGN.md`, `theme.css`, `tokens.json`, `variables.css`). It is a monochrome light theme in the shadcn/ui style, with the Geist font and one red accent. Use these tokens; don't invent a palette. Not started |
 
 ## 2. What has been done
@@ -105,18 +105,42 @@ Full details: `.agents/tasks/phase4/REPORT.md`, `PLAN.md` (decisions R1–R11), 
   - Change counters only with SQL expressions. A decrement is guarded with `WHERE count > 0`, and 0 rows updated means `Internal` (drift becomes visible).
   - For bulk users in tests, insert by SQL with one precomputed password hash. Bound in-flight concurrent calls below the pool size (25).
 
-### 2.6 Phase 5: Notifications (IN PROGRESS, checkpoint 2026-11-14)
+### 2.6 Phase 5: Notifications (done 2026-11-14, commits `b0ef859`..`0557272` + `phase5 verify`)
 
-**Read `.agents/tasks/phase5/PROGRESS.md` first.** It holds the status, the changed files, the technical decisions and the exact next steps.
+Full details:
+- `.agents/tasks/phase5/REPORT.md`
+- `PROGRESS.md` (files, decisions)
+- `PLAN.md` (N1–N14)
+- `verification-notes.md`
+- `review-{a..e}.md`
 
-- **Done:** WS-A to WS-D (`b0ef859`..`5a33449`, local only). Last gate: 113 unit + 436 integration passed.
-- **Pending:** the Opus review of WS-D, then WS-E (concurrency, fault injection, security), then integration (a real Mailpit run with `cargo loco start --all`, then design doc 0.8).
-- `origin/main` is still at `2660ce3`.
+**All 45 endpoints of design 8.2 now exist.**
+
+What was built:
+- **Outbox:** `publish_in_tx` writes the outbox row, and `after_publish_commit` enqueues it.
+- **Fan-out:** `OutboxDispatchWorker` fans out in keyset batches with a lease, fencing and a checkpoint.
+- **Sending:** `SendEmailNotificationWorker` takes a rate-limiter permit before claiming and revalidates before SMTP. Retries are kept in the DB, and Loco's `max_retries` is 0.
+- **Tasks:** `outbox_sweep`, `email_notification_sweep` and `purge_history`.
+- **Endpoints:** preferences #11–13 (signup opt-in stored), admin #43–45.
+
+Code:
+- `src/services/{outbox,email_notifications,notification_preferences,admin_notifications,rate_limiter,unsubscribe_tokens}.rs`
+- `src/workers/{outbox_dispatch,send_email_notification}.rs`
+- `src/mailers/event_notifications.rs`
+
+Tests and checks:
+- 113 unit + 450 integration pass.
+- A real Mailpit run and a scheduled sweep run were observed.
+
+New conventions:
+- **Scheduler:** it runs only with `cargo loco start --all` or `cargo loco scheduler`. Dev now uses `--all`.
+- **Notification SQL:** it follows design 10.4/10.5 word for word. Any change must be checked against the text and the lease/fencing tests.
+- **Fault-injection tests:** they alter the schema inside `#[serial]` tests with a restore guard. The test DB is recreated at boot (`dangerously_recreate`).
 
 ### 2.7 Environment state right now
 
 - **Docker Compose:** running `postgres:17` on host port **55432** and `axllent/mailpit:v1.33.1` on 1025 (SMTP) / 8025 (UI/API).
-- **API + worker:** currently **stopped** (Phase 5 builds in progress). When restarting, prefer `start --all` so the scheduler sweeps run, and bind to `0.0.0.0:5150`.
+- **API + worker + scheduler:** running on the Phase 5 build with `start --all --binding 0.0.0.0` (port 5150), detached. PID is in `target\run\server.pid`. Stop it before `cargo build`/`cargo test`. Restart it with `--all` so the sweeps keep running.
   - Logs: `target\run\server.out.log` / `server.err.log`. PID: `target\run\server.pid`.
   - **Stop it before `cargo build`/`cargo test`**: Windows locks the running exe and linking fails. Restart it afterwards with `Start-Process target\debug\event_platform-cli.exe start --server-and-worker --binding 0.0.0.0` (redirect output to `target\run\`).
 - **Firewall:** rule `Event Platform API 5150 (dev)` (TCP 5150 inbound, Private profile). Reachable at `http://100.104.145.74:5150` (Tailscale) and `http://192.168.1.11:5150` (Wi-Fi).
@@ -135,30 +159,31 @@ Full details: `.agents/tasks/phase4/REPORT.md`, `PLAN.md` (decisions R1–R11), 
 
 ## 4. What to do next
 
-**Phase 5: Notifications** (design 6.8–6.10, 10.x, 16 Phase 5) is the last backend feature phase:
-- **Tables:** `notification_preferences`, `outbox_events`, `email_notifications`.
-- **Publish:** write the outbox row in `publish_in_tx` with `fanout_upper_bound`, and enqueue via the `after_publish_commit` hook.
-- **Workers:** `OutboxDispatchWorker` (keyset fan-out with lease + fencing) and `SendEmailNotificationWorker` (rate limiter before claim, lease revalidation before SMTP).
-- **Tasks:** `outbox_sweep`, `email_notification_sweep`, `purge_history`.
-- **Endpoints:** #11–13 and #43–45. Store `subscribe_event_announcements` at signup.
-- **Acceptance:** design 16 lists the full TC set.
-- **Size:** this is the largest and riskiest phase, so plan it with more workstreams.
+All backend feature phases (1–5) are done. Two tracks remain; the user decides the order.
 
-Phase 6 (production readiness) comes after it.
+**Phase 6: Production Readiness** (design 16 Phase 6, 3.x, 11, 13–14). Some items depend on open decisions: Q8 (hosting / Multi-AZ) and Q16 (SES region/quota).
+- Load test of contended registration and the read APIs (6.11, Q1).
+- JSON logs, sensitive-data masking, and the monitoring queries and alerts of 10.10.
+- Security review against section 11 (BOLA, CORS, rate-limit edge, headers, `cargo audit`/`deny`).
+- DB roles (11.15, V7).
+- Dockerfile, release process (14.6), backup/PITR and a restore drill.
+- SES out of the sandbox, with SPF/DKIM/DMARC; `List-Unsubscribe` (Q15).
+- Runbooks: failed emails, a stuck outbox, DB restore.
+- The leftover test-strength MINORs in `.agents/tasks/phase5/REPORT.md` §5.
 
-**Frontend:** a Vite SPA served by Loco. It can start any time; auth, profile, speaker and event flows are available today.
+**Frontend:** a Vite SPA served by Loco, styled with `docs/UI_DESIGN/`. Every API it needs now exists (all 45 endpoints).
 
 ## 5. How to work in this repo
 
 ```powershell
 docker compose up -d --wait
-cargo loco start --server-and-worker          # http://localhost:5150 (add --binding 0.0.0.0 for LAN/Tailscale)
+cargo loco start --all                        # server + worker + scheduler, http://localhost:5150 (add --binding 0.0.0.0 for LAN/Tailscale)
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace                        # needs the Compose stack; ~240 s integration binary
+cargo test --workspace                        # needs the Compose stack; ~390 s integration binary
 ```
 
-**Workflow used for Phases 1–4.** Opus reviewers can hit the 5-hour usage limit. If a review stops, resume it with SendMessage after the reset.
+**Workflow used for Phases 1–5.** Opus reviewers can hit the 5-hour usage limit. If a review stops, resume it with SendMessage after the reset.
 - Opus writes `.agents/tasks/phaseN/PLAN.md` (contract, decisions, file ownership).
 - Sonnet workers implement sequential workstreams and commit `phaseN ws-X: …`.
 - A fresh Opus reviewer writes `review-X.md/json` after each workstream; findings are fixed in follow-up commits.

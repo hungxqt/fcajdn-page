@@ -1,0 +1,12 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"severity": "MINOR", "file": "src/services/events.rs", "line": 639, "summary": "No test pins the publish-time ON CONFLICT (dedupe_key) DO NOTHING; removing it keeps notification_concurrency and all outbox tests green. Add a pre-inserted-dedupe-key publish test."},
+    {"severity": "MINOR", "file": "tests/workers/outbox.rs", "line": 1451, "summary": "Undo::drop blocks the runtime with join(), sets no lock_timeout and swallows errors; it can hang on the timeout path. Add SET lock_timeout, log errors, and use CREATE OR REPLACE FUNCTION. Impact is bounded because dangerously_recreate recreates the schema on every boot."},
+    {"severity": "MINOR", "file": "tests/services/notification_concurrency.rs", "line": 664, "summary": "Kill step: the pg_terminate_backend result, the backend's disappearance and email_count == 5 after the kill are not asserted."},
+    {"severity": "MINOR", "file": "tests/services/notification_concurrency.rs", "line": 622, "summary": "The kill test's first run has the queue down, so no batch-1 mail is sent before the kill and 'no re-send after restart' is not exercised. Run the first dispatcher with the live inline queue."},
+    {"severity": "MINOR", "file": "tests/services/notification_concurrency.rs", "line": 267, "summary": "TC-SPK-CON-01 (c) does not assert users.role = 'user' each round (design 15.4), and its 200 branch does not assert published_at."},
+    {"severity": "MINOR", "file": "src/services/email_notifications.rs", "line": 380, "summary": "The send doc-comment line is 134 characters; wrap it at 100."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase5/review-e.md"
+}

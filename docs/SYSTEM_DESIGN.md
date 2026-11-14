@@ -160,6 +160,24 @@ Bằng chứng chi tiết: `.agents/tasks/phase4/verification-notes.md`, `.agent
 | Ổn định | File concurrency chạy 20 lần liên tiếp không flaky; TC-AZ-07 20/20; toàn bộ suite 66 unit + 332 integration pass nhiều lần (~240 s). | — |
 | Smoke test | Đăng ký, đăng ký trùng, đầy chỗ, `online_url` sau đăng ký, danh sách người tham dự (Owner không thấy email, Admin thấy, user `403`), hủy, hủy của người khác `404`, đăng ký lại, hủy sau khi event hủy `409 reason=cancelled`, `effective_status = event_cancelled`, `registration_count`; bộ đếm khớp. | — |
 
+### 0.8. Kết quả Phase 5 (2026-11-14)
+
+Bằng chứng chi tiết: `.agents/tasks/phase5/verification-notes.md`, `.agents/tasks/phase5/review-{a,b,c,d,e}.md`, `.agents/tasks/phase5/PROGRESS.md` và `.agents/tasks/phase5/REPORT.md`.
+
+| Mục | Kết quả | Sai khác so với thiết kế và cách xử lý |
+|---|---|---|
+| Schema | Một migration `m20261230_000001_notifications` cho 3 bảng, SQL `up` giống từng byte DDL 19.2. | Ràng buộc lease (`ck_*_lease`) cho phép `lease_token` khác NULL mà `lease_expires_at` NULL trên dòng không giữ lease; mọi câu lệnh hiện tại xóa cả hai cột cùng lúc nên không xảy ra. Có thể thêm `(lease_token IS NULL) = (lease_expires_at IS NULL)` sau này. |
+| SQL | Claim, gia hạn, checkpoint, hoàn tất, lỗi tạm thời/vĩnh viễn, sweep (10.4.4, 10.4.5), câu INSERT outbox lúc publish và CTE fan-out (10.5.2) đúng từng chữ (chỉ thêm ép kiểu tham số); reviewer đối chiếu từng câu. Mọi câu ghi sau claim có fencing `lease_token`; mọi lần trả lease xóa cả `lease_token` và `lease_expires_at`. | Câu (b) của email đồng thời ghi `message_id` (`<en-<pid>@<mail.domain>>`); lần thử sau dùng lại giá trị đã lưu. |
+| V14, V15, V17 | V14: `make_interval(secs => $n::double precision)` và `power()` bind đúng; backoff đo được 60/120/240/300 s. V15: CTE ghi dữ liệu chạy qua `query_one_raw`, `array_agg` đọc ra `Vec<i64>`. V17: token bucket tự viết trên `tokio::time` (không thêm crate), 26 permit ở 50/s mất 512 ms (lý tưởng 500 ms). | — |
+| Retry | `OutboxDispatchWorker`, `SendEmailNotificationWorker` đăng ký bằng `queue.register` (`max_retries = 0`); lịch retry và số lần thử nằm trong DB. Wrapper ghi kết quả email: 1 lần + thử lại tối đa 3 lần (200 ms, 1 s, 5 s). | Sửa câu pseudocode 10.4.5 thành "thử lại tối đa 3 lần". `last_error` lưu mã ngắn, không lưu văn bản SMTP thô; `smtp_timeout` của lettre tính là `timeout` (kết quả không xác định). |
+| Mail | Template `event_notifications/event_published/{subject,text,html}.t`, `escape_html` cho mọi giá trị người dùng, không có `online_url`, dùng email hiện tại của user, link hủy nhận ký HMAC. | `preferences_url = ${FRONTEND_URL}/settings/notifications` (lựa chọn của app). |
+| Tùy chọn và admin | Đăng ký có opt-in ghi `notification_preferences` trong transaction đăng ký (email đã tồn tại không tạo hay đổi gì). `consented_at` chỉ đổi khi tắt → bật. Hủy nhận: token sai, pid lạ, loại lạ đều `400 invalid_token`, không tạo dòng cho user không tồn tại. #43: không có outbox thì các trường outbox (kể cả `recipients_created`) là `null`, số đếm là 0. #44: `event_id` không tồn tại trả trang rỗng, địa chỉ che dạng `l***@example.com`. | — |
+| `purge_history` | Xóa `outbox_events` `processed` quá 30 ngày và `email_notifications` ở trạng thái kết thúc (`sent`, `failed`, `skipped`) quá 180 ngày, theo lô. | Không xóa dòng `pending`/`sending` dù quá hạn (6.12). |
+| Scheduler (V8) | Scheduler chỉ chạy khi khởi động bằng `cargo loco start --all` (server + worker + scheduler) hoặc `cargo loco scheduler`; `--server-and-worker` không chạy sweep. Mỗi job chạy như subprocess `<exe> task <name>`. Đã quan sát lần chạy theo lịch: `outbox_sweep` lúc 05:15:00 UTC nhận dòng outbox `pending`, enqueue và worker xử lý xong; không gửi email trùng. | Dev chạy `start --all`. |
+| Concurrency và chấp nhận | TC-PUB-CON-01 đầy đủ (10 publish → 1 outbox → mỗi người nhận 1 email `sent`), TC-SPK-CON-01 đầy đủ (403 → 0 outbox; 200 → 1), TC-RETRY-02 lặp 24 vòng, TC-EMAIL-LEASE-01..04, TC-FAN-01..04, TC-FAN-BOUND-01, TC-LEASE-01..03, TC-OBX-01..02, TC-MAIL-01..07, TC-WRK-01..04. Kill worker giữa fan-out (lô 1 đã commit, lô 2 bị chặn rồi kết thúc backend), chạy lại: mỗi người nhận trong phạm vi đúng một email `sent`, mỗi địa chỉ nhận đúng một lần, `attempts = 2`. | Thí nghiệm bỏ khóa/fencing thủ công: bỏ `lease_token` ở (d) làm TC-LEASE-02 thất bại; bỏ revalidate làm TC-EMAIL-LEASE-02 thất bại. |
+| Bảo mật | Payload job chỉ có id; log TRACE của toàn luồng không có email đầy đủ, token, nội dung thư; #43–45 không lộ địa chỉ thật hay `message_id`; token hủy nhận không giả mạo được (lật từng bit). | — |
+| Test | 113 unit + 450 integration pass (CI local 3 lần + lần cổng tích hợp); file concurrency thông báo chạy 10 lần liên tiếp không flaky. Chạy thật qua Mailpit với `start --all`: user opt-in nhận email (tiêu đề có HTML được escape, không có `online_url`), link hủy nhận hoạt động, user không opt-in không nhận; tổng hợp #43 `processed`, `sent = 1`. Các truy vấn đối soát 19.3 rỗng. | — |
+
 ---
 
 ## 1. System Overview
@@ -1299,7 +1317,7 @@ Bằng SeaORM: khóa dòng dùng `QuerySelect::lock_exclusive()` (`FOR UPDATE`) 
 | `event_registrations` | Không xóa, hủy bằng `status = cancelled` | Lịch sử, đối soát counter |
 | `notification_preferences` | Cập nhật tại chỗ | — |
 | `outbox_events` `processed` | Hard delete sau 30 ngày [Target] bởi task `purge_history` | Dữ liệu kỹ thuật |
-| `email_notifications` | Hard delete sau 180 ngày [Target] bởi task `purge_history` | Dữ liệu kỹ thuật, có email người nhận (Q11) |
+| `email_notifications` | Hard delete sau 180 ngày [Target] bởi task `purge_history`, chỉ dòng ở trạng thái kết thúc (`sent`, `failed`, `skipped`) | Dữ liệu kỹ thuật, có email người nhận (Q11). Dòng `pending`/`sending` không bị xóa để không cắt ngang worker |
 | `pg_loco_queue` | `queue.retention` của Loco: completed 7 ngày, failed 30 ngày | [Loco] |
 
 Không dùng cột `deleted_at` (soft delete) ở bảng nào. Các trường hợp cần giữ lịch sử đã được biểu diễn bằng cột trạng thái có ý nghĩa nghiệp vụ, nên không cần thêm điều kiện `deleted_at IS NULL` vào mọi truy vấn.
@@ -2855,7 +2873,7 @@ SendEmailNotificationWorker.perform(email_notification_id):
         Permanent(c)  -> write(fail_permanent(id, token, c))                       -- (f)
     return Ok(())
 
-write(stmt):  thử tối đa 3 lần (200 ms, 1 s, 5 s), tổng trong email_persist_margin
+write(stmt):  1 lần, rồi thử lại tối đa 3 lần (200 ms, 1 s, 5 s), tổng trong email_persist_margin
               0 dòng sau SMTP -> log warn "email_lease_lost_after_send"
               vẫn lỗi DB      -> log error (kèm message_id); return Err
                                  (job Loco failed; dòng giữ lease tới hết cửa sổ, rồi sweep claim lại)
@@ -3098,7 +3116,7 @@ Không có checkpoint, chạy lại từ `cursor = 0` vẫn **đúng** (nhờ `d
 ### 10.6. Email templating
 
 - Thư mục `src/mailers/event_notifications/event_published/` gồm `subject.t`, `html.t`, `text.t` [Loco: bắt buộc đủ 3 file]. Layout chung trong `src/mailers/shared/`. `Template::new_with_shared` không gọi được từ ứng dụng (`pub(crate)` trong `loco-rs` 1.3.1, mục 0.4), nên app tự render bằng `tera` 2.x (đã làm cho `AuthEmailWorker` trong `src/mailers/auth.rs`).
-- Locals: `recipient_name`, `event.title`, `event.starts_at_local` (định dạng sẵn theo `event.timezone` trong Rust), `event.location_type`, `event.venue_name`, `speaker.name`, `event_url = ${FRONTEND_URL}/events/<pid>`, `preferences_url`, `unsubscribe_url = ${FRONTEND_URL}/unsubscribe?token=<token>`.
+- Locals: `recipient_name`, `event.title`, `event.starts_at_local` (định dạng sẵn theo `event.timezone` trong Rust), `event.location_type`, `event.venue_name`, `speaker.name`, `event_url = ${FRONTEND_URL}/events/<pid>`, `preferences_url = ${FRONTEND_URL}/settings/notifications`, `unsubscribe_url = ${FRONTEND_URL}/unsubscribe?token=<token>`.
 - **Không** đưa `online_url` vào email thông báo (chỉ người đã đăng ký mới được thấy).
 - Escaping: Loco dựng Tera bằng `Tera::default()`, và tên file mẫu là `html.t`. Autoescape của Tera dựa trên phần mở rộng tên file, nên **không áp dụng** cho `html.t`. **Đã xác minh (V5, Phase 1):** test `mailers::auth::tests::user_supplied_name_is_escaped_in_html_only` render tên `<script>`. Mọi giá trị do người dùng nhập trong `html.t` phải dùng filter `| escape_html` tường minh (filter của Tera 2.x).
 - Unsubscribe token: `base64url(user_pid ":" notification_type) "." base64url(HMAC-SHA256(UNSUBSCRIBE_TOKEN_SECRET, payload))`. Không hết hạn (link hủy nhận phải dùng được lâu dài); vô hiệu hóa hàng loạt bằng cách xoay secret.
@@ -4042,6 +4060,7 @@ Mục tiêu coverage không đặt bằng con số; tiêu chí là mọi mục t
 | Dependencies | Phase 3 (publish); Phase 1 (mailer config) |
 | Deliverables | Luồng thông báo end-to-end; trang admin email lỗi; hướng dẫn cấu hình SES |
 | Acceptance criteria | TC-PUB-04, TC-PUB-CON-01 (đầy đủ), TC-SPK-CON-01 (đầy đủ, kể cả không có outbox), TC-WRK-01..04, TC-OBX-01..02, TC-MAIL-01..07, TC-FAN-01..04, TC-FAN-BOUND-01, TC-RETRY-01..04, TC-LEASE-01..03, TC-EMAIL-LEASE-01..04 pass; gửi thật qua Mailpit ở dev; publish rồi kill worker giữa fan-out, khởi động lại → mọi người nhận trong phạm vi có đúng một bản ghi và email được gửi |
+| Trạng thái | **Hoàn thành 2026-11-14** (commit `c1ed893`..`0557272` và commit `phase5 verify`). Kết quả: 0.8 |
 
 ### Phase 6: Production Readiness
 
@@ -4300,16 +4319,16 @@ Các giả định dưới đây là phương án mặc định để thiết k�
 | V5 | Autoescape Tera với file `html.t` trong mailer | 10.6 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `html.t` không autoescape, dùng `escape_html`; 10.6, 0.4 |
 | V6 | Phân loại lỗi `lettre` 0.11 (`is_transient`, `is_permanent`) và variant lỗi Loco tương ứng | 10.8 | Phase 5 | **Đã xác minh sớm (Phase 1)**: predicates có sẵn; Loco tự log lỗi gửi; 0.4 |
 | V7 | Quyền DB tối thiểu cho role kết nối queue | 11.15 | Phase 6 | Chưa (Phase 6) |
-| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 | **Một phần (Phase 1, 3)**: `get_env` trong list YAML đã xác minh; cú pháp `run every 10 minutes` được `cargo loco scheduler --list` chấp nhận (Phase 3); chưa quan sát lần chạy theo lịch (Phase 5); 0.4, 0.6 |
+| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 | **Đã xác minh (Phase 1, 3, 5)**: `get_env` trong list YAML; cú pháp tiếng Anh và cron 7 trường được chấp nhận; đã quan sát `outbox_sweep` chạy theo lịch với `start --all`; 0.4, 0.6, 0.8 |
 | V9 | Preset `secure_headers` không cản CORS | 11.7 | Phase 1 | **Đã xác minh (Phase 1)**: CORS + secure headers cùng hoạt động; 0.4 |
 | V10 | Thay `mailer` trong `AppContext` cho test fake SMTP | 15.4 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `into_builder().mailer(..)`; 0.4 |
 | V11 | Tham số Argon2 mặc định và thời gian băm trên phần cứng production | 7.6 | Phase 6 | Chưa (Phase 6) |
 | V12 | Các đường rejection JSON của Loco còn lọt khỏi `ValidJson` | 8.1 | Phase 1 | **Đã xác minh (Phase 1), có sai khác**: 404/405/408 ngoài `ErrorDetail`; 8.1, 0.4 |
 | V13 | `Queue::enqueue_unique` gọi qua `ctx.queue_provider` với `AuthEmailWorker::class_name()` được worker đã đăng ký nhận (tên class khớp), và `perform_later_unique` dùng priority 0 như mã nguồn | 10.1 | Phase 1 | **Đã xác minh (Phase 1)**: priority 100 chỉ qua `Queue::enqueue_unique`; 0.4 |
-| V14 | `make_interval(secs => ...)` với tham số `double precision`, `power()` và `ANY($ids)` bind đúng kiểu qua `Statement::from_sql_and_values` của SeaORM | 10.4.4, 10.5.2 | Phase 5 | Chưa (Phase 5) |
-| V15 | Data-modifying CTE (`WITH batch AS (...), ins AS (INSERT ...) SELECT ...`) chạy được qua SeaORM `query_one` và trả đúng `array_agg` | 10.5.2 | Phase 5 | Chưa (Phase 5) |
+| V14 | `make_interval(secs => ...)` với tham số `double precision`, `power()` và `ANY($ids)` bind đúng kiểu qua `Statement::from_sql_and_values` của SeaORM | 10.4.4, 10.5.2 | Phase 5 | **Đã xác minh (Phase 5)**: cần ép kiểu `$n::double precision`; 0.8 |
+| V15 | Data-modifying CTE (`WITH batch AS (...), ins AS (INSERT ...) SELECT ...`) chạy được qua SeaORM `query_one` và trả đúng `array_agg` | 10.5.2 | Phase 5 | **Đã xác minh (Phase 5)**: qua `query_one_raw`; 0.8 |
 | V16 | Retry/reaper của Loco đưa job về `queued` qua `requeue_unless_twin`, chỉ huỷ job khi có job `queued` cùng `unique_key` (đã đọc `pg.rs`); với key chứa thế hệ, job của hai thế hệ không gộp và không huỷ lẫn nhau | 10.4.6 | Phase 1, TC-AUTH-STALE-02 (b), TC-AUTH-STALE-04 | **Đã xác minh (Phase 1)**: chỉ huỷ khi trùng `unique_key`; 0.4 |
-| V17 | Bộ giới hạn hạn mức trong process có `acquire_within(timeout)` (tự viết trên `tokio::time` hoặc crate nhỏ); chọn implementation và đo độ chính xác | 10.4.5, 10.11 | Phase 5, TC-EMAIL-LEASE-01 | Chưa (Phase 5) |
+| V17 | Bộ giới hạn hạn mức trong process có `acquire_within(timeout)` (tự viết trên `tokio::time` hoặc crate nhỏ); chọn implementation và đo độ chính xác | 10.4.5, 10.11 | Phase 5, TC-EMAIL-LEASE-01 | **Đã xác minh (Phase 5)**: token bucket tự viết trên `tokio::time`; 0.8 |
 
 
 ---
