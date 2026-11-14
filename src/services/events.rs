@@ -4,8 +4,8 @@
 //! new speaker). Create locks only users. Every service checks its policy itself, on values read
 //! from the locked rows, before it looks at the event's state (404/403 come before 409/400).
 //!
-//! Phase 5: publish gets an outbox row in the same transaction; until then `after_publish_commit`
-//! is a no-op.
+//! Publish writes the `event.published` outbox row in the same transaction (design 10.4.4) and
+//! enqueues the dispatch job after the commit.
 
 use std::{collections::HashMap, str::FromStr};
 
@@ -15,8 +15,8 @@ use sea_orm::{
     sea_query::{Expr, NullOrdering, Query},
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, Order,
-    QueryFilter, QueryOrder,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, IntoActiveModel,
+    Order, QueryFilter, QueryOrder, Statement,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -29,7 +29,7 @@ use crate::{
         _entities::{event_registrations, speaker_profiles, users},
         events::{ActiveModel, Column as EventColumn, Entity, EventStatus, LocationType, Model},
     },
-    services::{begin_locking_tx, fetch_page, registrations},
+    services::{begin_locking_tx, fetch_page, outbox, registrations},
 };
 
 /// `location` of a request after validation. Fields that do not apply to `kind` are dropped by
@@ -544,14 +544,24 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
 /// # Errors
 /// See [`publish_in_tx`].
 pub async fn publish(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<Model, AppError> {
-    let event = publish_in_tx(ctx, actor, pid).await?;
-    after_publish_commit(ctx, &event);
+    let (event, outbox_id) = publish_tx(ctx, actor, pid).await?;
+    if let Some(outbox_id) = outbox_id {
+        after_publish_commit(ctx, outbox_id).await;
+    }
     Ok(event)
 }
 
-/// After-commit work of a publish. A failure here must never change the response.
-const fn after_publish_commit(_ctx: &AppContext, _event: &Model) {
-    // Phase 5: enqueue OutboxDispatchWorker for the outbox row written in `publish_in_tx`.
+/// After-commit work of a publish (design 10.2): enqueue `OutboxDispatchWorker` for the outbox
+/// row written by the transaction. A failure here must never change the response: the row stays
+/// `pending` and `outbox_sweep` picks it up.
+async fn after_publish_commit(ctx: &AppContext, outbox_id: i64) {
+    if let Err(err) = outbox::enqueue(ctx, outbox_id).await {
+        tracing::warn!(
+            outbox_event_id = outbox_id,
+            error = %err,
+            "enqueue of the outbox job failed after publish; outbox_sweep will pick it up"
+        );
+    }
 }
 
 /// The publish transaction. Publishing a published event returns it unchanged.
@@ -561,10 +571,20 @@ const fn after_publish_commit(_ctx: &AppContext, _event: &Model) {
 /// (`speaker_required`, `speaker_not_eligible`, `starts_in_past`, `registration_closes_in_past`),
 /// database errors.
 pub async fn publish_in_tx(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<Model, AppError> {
+    publish_tx(ctx, actor, pid).await.map(|(event, _)| event)
+}
+
+/// [`publish_in_tx`] plus the id of the outbox row it wrote: `None` when nothing was written
+/// (the event was already published).
+async fn publish_tx(
+    ctx: &AppContext,
+    actor: &Actor,
+    pid: &str,
+) -> Result<(Model, Option<i64>), AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
     let (g, _) = lock_and_guard(&tx, actor, pid, None).await?;
     match g.status {
-        EventStatus::Published => return Ok(g.event),
+        EventStatus::Published => return Ok((g.event, None)),
         EventStatus::Cancelled | EventStatus::Completed => {
             return Err(transition(g.status, "published"));
         }
@@ -606,10 +626,26 @@ pub async fn publish_in_tx(ctx: &AppContext, actor: &Actor, pid: &str) -> Result
     am.status = Set(EventStatus::Published.as_str().to_string());
     am.published_at = Set(Some(now.fixed_offset()));
     let event = am.update(&tx).await?;
-    // Phase 5: write the `event.published` outbox row here, in the same transaction.
+    // Design 10.4.4: the outbox row commits with the status change, or neither does. The bound is
+    // an id limit, not a snapshot (10.5.1).
+    let outbox_id = tx
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload, fanout_upper_bound)
+VALUES ('event.published', 'event', $1::bigint, 'event.published:' || $1::bigint::text,
+        jsonb_build_object('event_pid', $2::text),
+        (SELECT COALESCE(max(id), 0) FROM users))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+            [event.id.into(), event.pid.to_string().into()],
+        ))
+        .await?
+        .map(|row| row.try_get::<i64>("", "id"))
+        .transpose()?;
     tx.commit().await?;
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event published");
-    Ok(event)
+    Ok((event, outbox_id))
 }
 
 // ---------------------------------------------------------------------------------------------

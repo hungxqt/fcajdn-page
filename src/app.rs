@@ -22,7 +22,10 @@ use crate::{
     services::rate_limiter::RateLimiter,
     settings::AppSettings,
     tasks,
-    workers::auth_email::AuthEmailWorker,
+    workers::{
+        auth_email::AuthEmailWorker, outbox_dispatch::OutboxDispatchWorker,
+        send_email_notification::SendEmailNotificationWorker,
+    },
 };
 
 pub struct App;
@@ -101,6 +104,12 @@ impl Hooks for App {
                 },
             )
             .await?;
+        // Outbox and email notifications: the DB owns retries, so Loco's max_retries stays 0
+        // (design 10.4.1, 10.1).
+        queue.register(OutboxDispatchWorker::build(ctx)).await?;
+        queue
+            .register(SendEmailNotificationWorker::build(ctx))
+            .await?;
         Ok(())
     }
 
@@ -110,6 +119,7 @@ impl Hooks for App {
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
+        tasks.register(tasks::outbox_sweep::OutboxSweep);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
         // FK order: email notifications reference `outbox_events`, `events` and `users`;

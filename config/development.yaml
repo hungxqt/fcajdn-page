@@ -88,6 +88,9 @@ scheduler:
     complete_past_events:
       run: "complete_past_events"
       schedule: "run every 10 minutes"
+    outbox_sweep:
+      run: "outbox_sweep"
+      schedule: "run every 1 minute"
 
 # Application settings (deserialized into src/settings.rs::AppSettings).
 settings:

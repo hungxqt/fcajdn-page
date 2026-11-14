@@ -4,6 +4,7 @@ pub mod admin_users;
 pub mod auth_email;
 pub mod events;
 pub mod identity;
+pub mod outbox;
 pub mod rate_limiter;
 pub mod registrations;
 pub mod speakers;
