@@ -1,3 +1,4 @@
+mod admin_notifications;
 mod admin_speaker_applications;
 mod admin_users;
 mod auth;
@@ -6,6 +7,7 @@ mod events_read;
 mod events_write;
 mod jwt;
 mod me;
+mod notification_preferences;
 mod registrations_read;
 mod registrations_write;
 mod speaker_applications;

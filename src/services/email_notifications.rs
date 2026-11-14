@@ -303,7 +303,16 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         )
     });
     Ok(match built {
-        Ok(email) => Prepared::Ready(Box::new(email)),
+        Ok(mut email) => {
+            // The stored Message-ID wins over a freshly built one, so a changed `mail.domain`
+            // cannot give a later attempt another id (providers dedupe on it).
+            if let (Some(stored), Some(headers)) =
+                (claimed.message_id.as_ref(), email.headers.as_mut())
+            {
+                headers.message_id = Some(stored.clone());
+            }
+            Prepared::Ready(Box::new(email))
+        }
         Err(err) => {
             tracing::error!(
                 email_notification_id = claimed.id,
@@ -366,13 +375,38 @@ pub async fn send(ctx: &AppContext, s: &NotificationSettings, email: &Email) -> 
     let timeout = Duration::from_secs(s.send_timeout_seconds);
     let result =
         tokio::time::timeout(timeout, EventNotificationMailer::deliver_now(ctx, email)).await;
-    match classify_send(result) {
+    to_send_result(classify_send(result))
+}
+
+/// Map the shared classification onto the notification vocabulary (6.10 / 10.8).
+fn to_send_result(outcome: SendOutcome) -> SendResult {
+    match outcome {
         SendOutcome::Sent => SendResult::Sent,
-        SendOutcome::Transient(code) => SendResult::Transient {
-            code,
-            outcome_unknown: matches!(code, "timeout" | "smtp_timeout"),
-        },
+        SendOutcome::Transient(code) => {
+            let code = notification_error_code(code);
+            SendResult::Transient {
+                code,
+                outcome_unknown: code == "timeout",
+            }
+        }
+        SendOutcome::Permanent("message_build_error" | "mailer_not_configured") => {
+            tracing::error!(
+                error_code = "render_error",
+                "notification mail could not be built or sent by the mailer"
+            );
+            SendResult::Permanent("render_error")
+        }
         SendOutcome::Permanent(code) => SendResult::Permanent(code),
+    }
+}
+
+/// Map the shared SMTP classification (auth emails keep the finer codes) onto the vocabulary of
+/// 6.10 / 10.8: a lettre `smtp_timeout` is a `timeout` (outcome unknown); connection, TLS and
+/// other mailer errors are `smtp_transient`.
+fn notification_error_code(code: &'static str) -> &'static str {
+    match code {
+        "timeout" | "smtp_timeout" => "timeout",
+        _ => "smtp_transient",
     }
 }
 
@@ -634,8 +668,8 @@ RETURNING *",
             "enqueue after admin retry failed; email_notification_sweep will pick the row up"
         );
     }
-    // In ForegroundBlocking the job ran inline: return the row as it is now.
-    Ok(Model::find_by_pid(&ctx.db, pid).await?.unwrap_or(row))
+    // The row as `UPDATE ... RETURNING` left it (`pending`), whatever the worker does next.
+    Ok(row)
 }
 
 #[cfg(test)]
@@ -664,6 +698,47 @@ mod tests {
                 Duration::from_secs(5)
             ]
         );
+    }
+
+    #[test]
+    fn send_outcomes_use_the_design_vocabulary() {
+        let t = |c| to_send_result(SendOutcome::Transient(c));
+        let timeout = SendResult::Transient {
+            code: "timeout",
+            outcome_unknown: true,
+        };
+        assert_eq!(t("timeout"), timeout);
+        assert_eq!(t("smtp_timeout"), timeout);
+        for code in [
+            "smtp_transient",
+            "smtp_connection",
+            "smtp_tls",
+            "mailer_error",
+        ] {
+            assert_eq!(
+                t(code),
+                SendResult::Transient {
+                    code: "smtp_transient",
+                    outcome_unknown: false
+                },
+                "{code}"
+            );
+        }
+        let p = |c| to_send_result(SendOutcome::Permanent(c));
+        assert_eq!(
+            p("message_build_error"),
+            SendResult::Permanent("render_error")
+        );
+        assert_eq!(
+            p("mailer_not_configured"),
+            SendResult::Permanent("render_error")
+        );
+        assert_eq!(p("smtp_permanent"), SendResult::Permanent("smtp_permanent"));
+        assert_eq!(
+            p("invalid_address"),
+            SendResult::Permanent("invalid_address")
+        );
+        assert_eq!(to_send_result(SendOutcome::Sent), SendResult::Sent);
     }
 
     #[test]

@@ -71,6 +71,8 @@ impl Hooks for App {
 
     fn routes(_ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::admin_notifications::routes())
+            .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::me_events::routes())
             .add_route(controllers::admin_events::routes())
             .add_route(controllers::events::routes())

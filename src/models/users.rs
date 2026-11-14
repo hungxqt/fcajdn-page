@@ -32,8 +32,8 @@ pub struct RegisterParams {
     #[serde(deserialize_with = "trimmed")]
     #[validate(length(min = 2, max = 100, message = "Tên phải từ 2 đến 100 ký tự."))]
     pub name: String,
-    /// Explicit opt-in (Q27). Accepted and validated; persisted from Phase 5, when the
-    /// `notification_preferences` table exists.
+    /// Explicit opt-in (Q27). Accepted, validated and stored as an enabled
+    /// `event_published` preference when true (no row when false).
     #[serde(default)]
     pub subscribe_event_announcements: bool,
 }

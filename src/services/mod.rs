@@ -1,10 +1,12 @@
 // Application services (identity, auth_email, ...). Transaction boundaries live here (design 5.5, 5.6).
 
+pub mod admin_notifications;
 pub mod admin_users;
 pub mod auth_email;
 pub mod email_notifications;
 pub mod events;
 pub mod identity;
+pub mod notification_preferences;
 pub mod outbox;
 pub mod rate_limiter;
 pub mod registrations;

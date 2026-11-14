@@ -45,6 +45,9 @@ pub struct SendEmailNotificationWorker {
 
 /// What the per-run `info` line (design 10.10, N13) reports.
 struct Report {
+    id: i64,
+    /// The stored or computed `Message-ID`, once known (logged with a lost result, 10.4.5).
+    message_id: Option<String>,
     attempt: i32,
     event_id: Option<i64>,
     /// `sent`, `retry`, `failed`, `skipped`, `noop`, `deferred`, plus `lease_lost` and `error`.
@@ -53,8 +56,10 @@ struct Report {
 }
 
 impl Report {
-    const fn new() -> Self {
+    const fn new(id: i64) -> Self {
         Self {
+            id,
+            message_id: None,
             attempt: 0,
             event_id: None,
             outcome: "noop",
@@ -83,7 +88,7 @@ impl BackgroundWorker<SendEmailArgs> for SendEmailNotificationWorker {
     async fn perform(&self, args: SendEmailArgs) -> Result<()> {
         let started = Instant::now();
         let id = args.email_notification_id;
-        let mut report = Report::new();
+        let mut report = Report::new(id);
         let result = run(&self.ctx, id, &mut report).await;
         tracing::info!(
             worker = "SendEmailNotificationWorker",
@@ -160,6 +165,8 @@ fn finish_write(
             let (db_code, e) = db_error("write", &err);
             tracing::error!(
                 worker = "SendEmailNotificationWorker",
+                email_notification_id = report.id,
+                message_id = report.message_id.as_deref().unwrap_or(""),
                 attempt = report.attempt,
                 error_code = db_code.as_str(),
                 "email result not written; the lease will expire and the sweep retries"
@@ -215,6 +222,7 @@ async fn run(ctx: &AppContext, id: i64, report: &mut Report) -> Result<()> {
     let attempt = claimed.attempts;
     report.attempt = attempt;
     report.event_id = claimed.event_id;
+    report.message_id.clone_from(&claimed.message_id);
     if claimed.send_started_at.is_some() {
         tracing::warn!(
             worker = "SendEmailNotificationWorker",
@@ -276,7 +284,12 @@ async fn run(ctx: &AppContext, id: i64, report: &mut Report) -> Result<()> {
     };
 
     // 4. Confirm the lease right before the side effect.
-    let mid = message_id(&app_settings, claimed.pid);
+    // The stored id wins (stable across attempts even if `mail.domain` changed).
+    let mid = claimed
+        .message_id
+        .clone()
+        .unwrap_or_else(|| message_id(&app_settings, claimed.pid));
+    report.message_id = Some(mid.clone());
     match svc::revalidate(db, s, id, token, &mid).await {
         Ok(true) => {}
         Ok(false) => {

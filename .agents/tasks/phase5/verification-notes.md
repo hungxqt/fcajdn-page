@@ -167,3 +167,44 @@ Files: `tests/workers/outbox.rs`, `tests/workers/outbox_publish.rs` (registered 
 - No contract signature changed; PLAN.md is untouched.
 - For WS-D: `email_notifications::admin_retry(ctx, pid: Uuid) -> Result<Model, AppError>` is the whole #45 body (404 and 409 `invalid_state_transition` come out as `AppError`; it returns the row as it is after the inline job in ForegroundBlocking, so a request test sees `sent` there); `email_notifications::mask_email` is the masking for #44. The unsubscribe link is `unsubscribe_tokens::issue(secret, user_pid, "event_published")`.
 - For WS-E: the lease and concurrency primitives are public (`claim`, `revalidate`, `mark_sent`, ...); TC-EMAIL-LEASE-03 here already runs 10 x 100; TC-RETRY-02 (b) here is one round, to be looped. The helpers `env` and `rcpt` in `tests/workers/email_notification.rs` are private to that file; promote them if the concurrency file needs them.
+
+## ws-D
+
+### Built
+- **Signup (N9):** `identity::register_in_tx` upserts `event_published` (enabled, `consented_at = now()`) through `notification_preferences::Model::upsert` inside the register transaction when `subscribe_event_announcements` is true; no row otherwise. The response is identical (test compares the three bodies). Phase 1 TODO removed.
+- **Services:** `services/notification_preferences.rs` (`list`, `update`, `unsubscribe`) and `services/admin_notifications.rs` (`event_summary`, `list_emails`, `retry`, `EmailFilter`, `EmailSort`). Views in `views/notifications.rs`. Controllers `notification_preferences.rs` and `admin_notifications.rs` (generated with `--auth`, stubs removed).
+- **#11/#12:** all catalogue types, defaults `false`/`null`. PUT validates the whole list first: unknown type is `validation_failed` `errors.type[0].code = unknown_type`; duplicate is `duplicate_type`; nothing is applied on error. Missing, null or mistyped fields are `invalid_request`. Empty list is 200, no change. Upsert in one transaction, full list returned.
+- **#13:** verify, `NotificationType::from_str` (unknown maps to `invalid_token`), unknown user pid maps to `invalid_token`; upsert disabled (keeps `consented_at`; a missing row is created disabled). Idempotent.
+- **#43:** exactly the 12 keys of 8.8. Outbox found by `dedupe_key = event.published:<id>`; counts by one `GROUP BY status`. No outbox: `outbox_status`, `outbox_attempts`, `fanout_cursor`, `fanout_upper_bound` and `recipients_created` are null (recipients_created is an outbox column), counts 0. **`fanout_cursor` and `fanout_upper_bound` are internal user-id positions**, returned as numbers because 8.8 lists them.
+- **#44:** `status` (default `failed`; bad value: `validation_failed` `invalid_status`), `event_id` (malformed: `validation_failed` `invalid_event_id`; unknown: empty page), `sort` `-created_at`/`-failed_at` with `id DESC` tiebreak, `fetch_page`, events batch-loaded with one `IN` query. `recipient_email` masked; no `message_id`, no numeric ids.
+- **#45:** `admin_retry`, 202 with the reset row (`pending`) plus its event. Not failed: 409 `invalid_state_transition`; unknown or malformed id: 404.
+
+### Review-c MINOR items closed
+1. `purge_history` deletes emails only in `sent`, `failed`, `skipped`. New test `purge_history_never_deletes_pending_or_sending_rows`; the batch test now uses `sent` rows.
+2. Stored `message_id` wins: used for revalidate, and written into the mail header in `recheck_and_render`. Test `the_stored_message_id_survives_a_domain_change`.
+3. `send` maps codes through `to_send_result`: `smtp_timeout` becomes `timeout` (outcome unknown, keeps `send_started_at`); `smtp_connection`, `smtp_tls`, `mailer_error` become `smtp_transient`; `message_build_error` and `mailer_not_configured` become `render_error`, logged at `error`. `classify_send` is unchanged (auth emails). Unit test added.
+4. `admin_retry` returns the `UPDATE ... RETURNING` row. Worker test and request test assert the response says `pending` and the DB then shows `sent`.
+5. The error log after failed result writes carries `email_notification_id` and `message_id` (Report now has `id` and `message_id`). No dedicated test (needs a failing DB write).
+
+### `cargo loco routes` (new lines)
+```
+GET  /api/v1/admin/email-notifications
+POST /api/v1/admin/email-notifications/{notification_id}/retry
+GET  /api/v1/admin/events/{event_id}/notification-summary
+GET,PUT /api/v1/me/notification-preferences
+POST /api/v1/notification-preferences/unsubscribe
+```
+
+### Commands and results
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: 113 unit passed; 436 integration passed (baseline 404; +30 request tests, +2 worker tests), 0 failed, 355 s. Exit 0.
+- New files: `tests/requests/{notification_preferences,admin_notifications}.rs` (end-to-end test: opted-in signup + admin publish gives one `sent` row via the stub mailer, the non-opted-in user gets none, and #43/#44 agree).
+
+### Deviations
+None to contract signatures; PLAN.md untouched. `recipients_created` is null (not 0) without an outbox.
+
+### For WS-E
+- Admin list and summary expose no unmasked address, `message_id`, or numeric ids except the two fan-out positions; add them to the security test.
+- Unsubscribe errors never echo the token (tested); log-capture checks for the unsubscribe endpoint are not written.
+- `tests/requests/admin_notifications.rs` has helpers `email_row` and `FAILED` that can be reused.

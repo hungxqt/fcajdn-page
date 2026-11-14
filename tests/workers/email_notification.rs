@@ -1438,7 +1438,10 @@ async fn admin_retry_resets_a_failed_row_and_enqueues_it() {
             ),
         )
         .await;
-        let sent = svc::admin_retry(&env.ctx, pid).await.unwrap();
+        // The returned row is the reset row (`pending`); the inline job has sent it by now.
+        let reset = svc::admin_retry(&env.ctx, pid).await.unwrap();
+        assert_eq!((reset.status.as_str(), reset.attempts), ("pending", 0));
+        let sent = email(&env.ctx, r.id).await;
         assert_eq!((sent.status.as_str(), sent.attempts), ("sent", 1));
         assert_eq!(env.smtp.messages().len(), 1);
     })
@@ -1586,6 +1589,92 @@ async fn purge_history_deletes_only_rows_past_retention() {
     .await;
 }
 
+/// Review-c MINOR-1: only terminal rows are purged; due or in-flight rows are never deleted.
+#[tokio::test]
+#[serial]
+async fn purge_history_never_deletes_pending_or_sending_rows() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        let specs: [(&str, &[(&str, &str)]); 5] = [
+            ("pg-pending", &[]),
+            (
+                "pg-sending",
+                &[
+                    ("status", "'sending'"),
+                    ("lease_token", "gen_random_uuid()"),
+                    ("lease_expires_at", "now() + interval '1 minute'"),
+                ],
+            ),
+            ("pg-sent", &[("status", "'sent'"), ("sent_at", "now()")]),
+            (
+                "pg-failed",
+                &[("status", "'failed'"), ("failed_at", "now()")],
+            ),
+            (
+                "pg-skipped",
+                &[("status", "'skipped'"), ("skipped_reason", "'opted_out'")],
+            ),
+        ];
+        let mut ids = Vec::new();
+        for (tag, overrides) in specs {
+            let r = rcpt(&env, tag, overrides).await;
+            age(&env.ctx, "email_notifications", "created_at", r.id, 400).await;
+            ids.push(r.id);
+        }
+        let report = event_platform::tasks::purge_history::purge(&env.ctx.db, &s, 1000)
+            .await
+            .unwrap();
+        assert_eq!(report.email_notifications, 3);
+        let left = |id: i64| {
+            let ctx = env.ctx.clone();
+            async move {
+                int(
+                    &ctx,
+                    &format!("SELECT count(*) FROM email_notifications WHERE id = {id}"),
+                )
+                .await
+            }
+        };
+        assert_eq!(left(ids[0]).await, 1, "pending stays");
+        assert_eq!(left(ids[1]).await, 1, "sending stays");
+        for id in &ids[2..] {
+            assert_eq!(left(*id).await, 0, "terminal rows past retention go");
+        }
+    })
+    .await;
+}
+
+/// Review-c MINOR-2: a stored `Message-ID` is reused, so a changed `mail.domain` cannot alter it.
+#[tokio::test]
+#[serial]
+async fn the_stored_message_id_survives_a_domain_change() {
+    within(async {
+        let env = env(vec![Reply::Transient451, Reply::Accept250]).await;
+        let r = rcpt(&env, "mid-stable", &[]).await;
+        let domain = settings_of(&env.ctx).mail.domain.clone();
+        run_worker(&env.ctx, r.id).await;
+        let first = email(&env.ctx, r.id).await;
+        let expected = format!("<en-{}@{domain}>", first.pid);
+        // Revalidate (b) stored the id before the first (transient) failure.
+        assert_eq!(first.message_id.as_deref(), Some(expected.as_str()));
+
+        let mut changed = (*settings_of(&env.ctx)).clone();
+        changed.mail.domain = "changed.example".to_string();
+        env.ctx.shared_store.insert(Arc::new(changed));
+        make_due(&env.ctx, r.id).await;
+        run_worker(&env.ctx, r.id).await;
+        let second = email(&env.ctx, r.id).await;
+        assert_eq!(second.status, "sent");
+        assert_eq!(second.message_id.as_deref(), Some(expected.as_str()));
+        let messages = env.smtp.messages();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(message_id_of(&messages[0]), expected);
+        assert_eq!(message_id_of(&messages[1]), expected);
+    })
+    .await;
+}
+
 #[tokio::test]
 #[serial]
 async fn purge_history_works_in_batches() {
@@ -1597,9 +1686,10 @@ async fn purge_history_works_in_batches() {
             &env.ctx,
             &format!(
                 "INSERT INTO email_notifications \
-                   (pid, notification_type, user_id, event_id, recipient_email, dedupe_key, created_at) \
+                   (pid, notification_type, user_id, event_id, recipient_email, dedupe_key, \
+                    status, sent_at, created_at) \
                  SELECT gen_random_uuid(), 'event_published', u.id, {e}, u.email, \
-                        'event_published:{e}:' || u.id, \
+                        'event_published:{e}:' || u.id, 'sent', now(), \
                         CASE WHEN u.email IN ('pb6@bulk.test', 'pb7@bulk.test') \
                              THEN now() - interval '10 days' ELSE now() - interval '200 days' END \
                    FROM users u WHERE u.email LIKE 'pb%@bulk.test'",
@@ -1620,7 +1710,10 @@ async fn purge_history_works_in_batches() {
         let again = event_platform::tasks::purge_history::purge(&env.ctx.db, &s, 2)
             .await
             .unwrap();
-        assert_eq!(again, event_platform::tasks::purge_history::PurgeReport::default());
+        assert_eq!(
+            again,
+            event_platform::tasks::purge_history::PurgeReport::default()
+        );
     })
     .await;
 }

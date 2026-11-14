@@ -19,6 +19,7 @@ use crate::{
     errors::{db_sqlstate, AppError},
     models::{
         _entities::users,
+        notification_preferences::{Model as NotificationPreference, NotificationType},
         users::{Model, RegisterParams},
     },
     services::{begin_locking_tx, tokens},
@@ -129,7 +130,6 @@ pub async fn register_in_tx(
         Err(e) => return Err(e.into()),
     }
 
-    // Phase 5: insert notification_preferences when subscribe_event_announcements
     let insert = users::ActiveModel {
         email: Set(p.email.clone()),
         password: Set(password_hash),
@@ -149,6 +149,12 @@ pub async fn register_in_tx(
         Err(err) if db_sqlstate(&err).as_deref() == Some(UNIQUE_VIOLATION) => return Ok(None),
         Err(err) => return Err(err.into()),
     };
+    // Explicit opt-in (Q27, N9): a row only when the box was ticked, in the same transaction.
+    // No row means not opted in; the response is the same either way.
+    if p.subscribe_event_announcements {
+        NotificationPreference::upsert(&tx, user.id, NotificationType::EventPublished, true)
+            .await?;
+    }
     tx.commit().await?;
 
     Ok(Some(AuthEmailArgs {

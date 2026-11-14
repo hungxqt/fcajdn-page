@@ -14,7 +14,7 @@ pub struct PurgeReport {
 }
 
 /// Hard-delete technical history past its retention (design 6.12): `processed` outbox rows older
-/// than `outbox_retention_days` (by `processed_at`) and email notifications older than
+/// than `outbox_retention_days` (by `processed_at`) and terminal email notifications (`sent`, `failed`, `skipped`; never `pending` or `sending`) older than
 /// `email_retention_days` (by `created_at`), `batch_size` rows per statement, each batch its own
 /// transaction. Failed, pending and unprocessed outbox rows are never touched.
 ///
@@ -33,6 +33,7 @@ pub async fn purge<C: ConnectionTrait>(
         r"DELETE FROM email_notifications
  WHERE id IN (SELECT id FROM email_notifications
                WHERE created_at < now() - make_interval(days => $1::integer)
+                 AND status IN ('sent', 'failed', 'skipped')
                ORDER BY id LIMIT $2::bigint FOR UPDATE SKIP LOCKED)",
         s.email_retention_days,
         batch_size,

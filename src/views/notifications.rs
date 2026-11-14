@@ -1,0 +1,150 @@
+//! Notification views (design 8.4, 8.8). Never carry numeric ids (other than the two fan-out
+//! positions of #43, which the design lists), unmasked recipient addresses, `message_id`,
+//! lease fields or tokens.
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::{
+    models::{email_notifications::Model as Email, notification_preferences::NotificationType},
+    services::{
+        admin_notifications::EventSummary, email_notifications::mask_email,
+        notification_preferences::PreferenceState,
+    },
+    views::common::rfc3339,
+};
+
+/// One entry of #11 / #12.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreferenceView {
+    #[serde(rename = "type")]
+    pub notification_type: String,
+    pub email_enabled: bool,
+    pub consented_at: Option<String>,
+}
+
+impl PreferenceView {
+    #[must_use]
+    pub fn new(state: &PreferenceState) -> Self {
+        Self {
+            notification_type: state.notification_type.as_str().to_string(),
+            email_enabled: state.email_enabled,
+            consented_at: state.consented_at.map(rfc3339),
+        }
+    }
+}
+
+/// `{"data": [...]}` of #11 and #12.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreferencesResponse {
+    pub data: Vec<PreferenceView>,
+}
+
+impl PreferencesResponse {
+    #[must_use]
+    pub fn new(states: &[PreferenceState]) -> Self {
+        Self {
+            data: states.iter().map(PreferenceView::new).collect(),
+        }
+    }
+}
+
+/// Response of #13.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnsubscribeView {
+    #[serde(rename = "type")]
+    pub notification_type: String,
+    pub email_enabled: bool,
+}
+
+impl UnsubscribeView {
+    #[must_use]
+    pub fn new(kind: NotificationType) -> Self {
+        Self {
+            notification_type: kind.as_str().to_string(),
+            email_enabled: false,
+        }
+    }
+}
+
+/// Response of #43: exactly the keys of design 8.8. The outbox fields are `null` for an event
+/// without an outbox row. `fanout_cursor` and `fanout_upper_bound` are internal user-id positions
+/// of the fan-out (the design lists them for the admin view), not references to users.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationSummaryView {
+    pub event_id: Uuid,
+    pub outbox_status: Option<String>,
+    pub outbox_attempts: Option<i32>,
+    pub fanout_cursor: Option<i64>,
+    pub fanout_upper_bound: Option<i64>,
+    pub recipients_created: Option<i32>,
+    pub total: i64,
+    pub pending: i64,
+    pub sending: i64,
+    pub sent: i64,
+    pub failed: i64,
+    pub skipped: i64,
+}
+
+impl NotificationSummaryView {
+    #[must_use]
+    pub fn new(summary: &EventSummary) -> Self {
+        let outbox = summary.outbox.as_ref();
+        let c = &summary.counts;
+        Self {
+            event_id: summary.event_pid,
+            outbox_status: outbox.map(|o| o.status.clone()),
+            outbox_attempts: outbox.map(|o| o.attempts),
+            fanout_cursor: outbox.map(|o| o.fanout_cursor),
+            fanout_upper_bound: outbox.and_then(|o| o.fanout_upper_bound),
+            recipients_created: outbox.map(|o| o.recipients_created),
+            total: c.total,
+            pending: c.pending,
+            sending: c.sending,
+            sent: c.sent,
+            failed: c.failed,
+            skipped: c.skipped,
+        }
+    }
+}
+
+/// `event {id, title}` of an email row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailEventView {
+    pub id: Uuid,
+    pub title: String,
+}
+
+/// One row of #44 and the body of #45.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminEmailView {
+    pub id: Uuid,
+    pub status: String,
+    /// Masked with `mask_email` (`l***@example.com`).
+    pub recipient_email: String,
+    pub attempts: i32,
+    pub last_error_code: Option<String>,
+    pub last_error: Option<String>,
+    pub event: Option<EmailEventView>,
+    pub created_at: String,
+    pub sent_at: Option<String>,
+    pub failed_at: Option<String>,
+}
+
+impl AdminEmailView {
+    #[must_use]
+    pub fn new(email: &Email, event: Option<(Uuid, String)>) -> Self {
+        Self {
+            id: email.pid,
+            status: email.status.clone(),
+            recipient_email: mask_email(&email.recipient_email),
+            attempts: email.attempts,
+            last_error_code: email.last_error_code.clone(),
+            last_error: email.last_error.clone(),
+            event: event.map(|(id, title)| EmailEventView { id, title }),
+            created_at: rfc3339(email.created_at),
+            sent_at: email.sent_at.map(rfc3339),
+            failed_at: email.failed_at.map(rfc3339),
+        }
+    }
+}
