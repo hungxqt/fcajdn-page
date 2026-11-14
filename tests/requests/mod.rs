@@ -9,6 +9,7 @@ mod events_write;
 mod jwt;
 mod me;
 mod notification_preferences;
+mod ops_report;
 mod registrations_read;
 mod registrations_write;
 mod speaker_applications;

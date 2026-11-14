@@ -35,3 +35,12 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app_owner IN SCHEMA public
 -- Queue schema. The role's own search_path makes `pg_loco_queue` land here.
 CREATE SCHEMA loco_queue AUTHORIZATION app_queue;
 ALTER ROLE app_queue IN DATABASE :"dbname" SET search_path = loco_queue;
+
+-- Backup & monitoring access (design 10.10, 14.7, review-a m11): app_owner reads loco_queue for
+-- pg_dump and operational queries; app_runtime remains isolated from loco_queue.
+GRANT USAGE ON SCHEMA loco_queue TO app_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE app_queue IN SCHEMA loco_queue
+  GRANT SELECT ON TABLES TO app_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE app_queue IN SCHEMA loco_queue
+  GRANT USAGE, SELECT ON SEQUENCES TO app_owner;
+ALTER ROLE app_owner IN DATABASE :"dbname" SET search_path = public, loco_queue;

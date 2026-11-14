@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Logical Postgres backup using custom format (`pg_dump -Fc`) and retention pruning (design 14.7).
+#
+#   deploy/backup.sh [--env-file deploy/.env.prod.local] [--out-dir deploy/backups] [--retention-days 14]
+#
+# Connects as `app_owner`, which owns `public` and holds SELECT + USAGE on `loco_queue`
+# (review-a m11), so both application tables and `pg_loco_queue` are included cleanly.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+env_file="deploy/.env.prod.local"
+out_dir="${BACKUP_DIR:-deploy/backups}"
+retention_days="${BACKUP_RETENTION_DAYS:-14}"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --env-file) env_file="$2"; shift 2 ;;
+    --out-dir) out_dir="$2"; shift 2 ;;
+    --retention-days) retention_days="$2"; shift 2 ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
+  esac
+done
+
+[ -f "$env_file" ] || { echo "env file not found: $env_file" >&2; exit 2; }
+
+env_val() {
+  sed -n "s/^$1=//p" "$env_file" | head -n1 | tr -d '\r'
+}
+
+pg_db="$(env_val POSTGRES_DB)"
+pg_db="${pg_db:-event_platform}"
+owner_pw="$(env_val APP_OWNER_PASSWORD)"
+sslmode="$(env_val DB_SSLMODE)"
+sslmode="${sslmode:-require}"
+
+[ -n "$owner_pw" ] || { echo "APP_OWNER_PASSWORD is empty in $env_file" >&2; exit 2; }
+
+compose() {
+  docker compose -f deploy/docker-compose.prod.yml --env-file "$env_file" "$@"
+}
+
+mkdir -p "$out_dir"
+ts="$(date -u +%Y%m%dT%H%M%SZ)"
+dump_file="$out_dir/${pg_db}_${ts}.dump"
+tmp_file="${dump_file}.tmp"
+trap 'rm -f "$tmp_file"' EXIT
+
+start_epoch="$(date +%s)"
+echo "backup: dumping database '$pg_db' -> $dump_file"
+
+compose exec -T \
+  -e PGPASSWORD="$owner_pw" \
+  -e PGSSLMODE="$sslmode" \
+  postgres pg_dump -h 127.0.0.1 -U app_owner -Fc --no-owner --no-acl -d "$pg_db" > "$tmp_file"
+
+[ -s "$tmp_file" ] || { echo "backup FAILED: dump file is empty" >&2; exit 1; }
+
+# Verify archive header and table of contents before promoting.
+toc="$(compose exec -T postgres pg_restore -l < "$tmp_file")"
+echo "$toc" | grep -q "TABLE public events" || { echo "backup FAILED: 'events' missing from TOC" >&2; exit 1; }
+
+mv "$tmp_file" "$dump_file"
+
+if [ "$retention_days" -gt 0 ] 2>/dev/null; then
+  find "$out_dir" -maxdepth 1 -type f -name "${pg_db}_*.dump" -mtime +"$retention_days" -delete
+fi
+
+end_epoch="$(date +%s)"
+size_bytes="$(wc -c < "$dump_file" | tr -d ' ')"
+echo "backup OK: $dump_file (${size_bytes} bytes, $((end_epoch - start_epoch))s)"

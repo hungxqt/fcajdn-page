@@ -20,8 +20,11 @@ cargo loco task complete_past_events"
 
     async fn run(&self, app_context: &AppContext, _vars: &task::Vars) -> Result<()> {
         let count = events::Model::complete_past(&app_context.db).await?;
-        tracing::info!(completed = count, "complete_past_events finished");
-        println!("Completed {count} past event(s)");
+        tracing::info!(
+            task = "complete_past_events",
+            completed = count,
+            "complete_past_events finished"
+        );
         Ok(())
     }
 }

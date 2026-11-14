@@ -22,7 +22,7 @@ cargo loco task email_notification_sweep"
 
     async fn run(&self, app_context: &AppContext, _vars: &task::Vars) -> Result<()> {
         let settings = AppSettings::get(app_context)?;
-        let report = email_notifications::sweep_and_enqueue(app_context, &settings.notifications)
+        email_notifications::sweep_and_enqueue(app_context, &settings.notifications)
             .await
             .map_err(|e| {
                 Error::string(&format!(
@@ -30,11 +30,6 @@ cargo loco task email_notification_sweep"
                     email_notifications::error_code(&e)
                 ))
             })?;
-        println!(
-            "Email notification sweep: {} marked, {} enqueue failure(s)",
-            report.marked.len(),
-            report.enqueue_failures
-        );
         Ok(())
     }
 }

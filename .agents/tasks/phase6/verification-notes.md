@@ -168,3 +168,19 @@ Commit `b72b283` (`phase6 ws-A: review fixes (nginx dynamic resolve, local-only 
   - Added cold-start `pg_loco_queue` bootstrap in step `2/6` (`if [ -z "$previous" ]`) so `doctor` queue ping passes on a fresh empty DB while preserving the 14.6 check-before-restart ordering on warm upgrades.
   - Cold run after `down -v` (`previous api image: none`): all 6 steps passed (`SMOKE PASSED`, `release b72b283 done`).
   - Immediate warm re-run (`previous api image: event-platform:b72b283`): all 6 steps passed (`SMOKE PASSED`, `release b72b283 done`), followed by `down -v`.
+
+## ws-B
+
+- **Rust gate:** `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace` passed **119 unit + 455 integration**, 0 failed (integration `361.35 s`), including `production_yaml_enforces_json_logging_and_safe_flags` (`src/transport.rs`) and 4 integration tests in `tests/requests/ops_report.rs`. (Subsequent edits touched only `deploy/restore.sh` and `deploy/docker-compose.prod.yml`.)
+- **`review-a` m11 (`loco_queue` grants & `search_path`):**
+  - Cold `deploy/release.sh --local`: ran `deploy/postgres/roles.sql` and `deploy/postgres/harden.sql` (`REVOKE / REVOKE / DO`), `3/6 doctor` passed, `6/6 SMOKE PASSED`.
+  - `psql -U app_owner < deploy/monitoring/queries.sql` succeeded across all 6 queries, including `FROM pg_loco_queue` (`queue_completed = 1`) without schema qualification.
+  - Added the `QUEUE_URL` invariant note (`app_queue` vs `app_owner`) in `docs/runbooks/stuck-outbox.md` and `docs/runbooks/go-live-checklist.md`.
+- **`task ops_report`:** ran `api task ops_report` against the live `--profile local` prod DB -> single-line JSON `"healthy":true,"breaches":[]` and `ops_report finished`, exit code `0`.
+- **Backup & restore live drill (`deploy/backup.sh`, `deploy/restore.sh`):**
+  - `deploy/backup.sh`: dumped `event_platform` -> `deploy/backups/event_platform_20261114T085030Z.dump` (**46,425 bytes**, `2 s`, `TABLE public events` verified in `pg_restore -l`).
+  - `deploy/restore.sh`: recreated `event_platform_restore`, restored `public` as `app_owner` and `loco_queue` as `app_queue`, re-applied per-DB `search_path` and `/opt/harden.sql`, asserted section 19.3 SQL invariants = `0|0|0|0`, and ran `check_registration_counters`, `outbox_sweep`, `email_notification_sweep`, and `ops_report` against `event_platform_restore` (`RESTORE DRILL PASSED` in **12 s** RTO). Temporary dump deleted afterwards.
+- **100% JSON stdout logs & secret/PII scan:**
+  - Removed plain `println!` from 5 tasks (`outbox_sweep`, `email_notification_sweep`, `complete_past_events`, `purge_history`, `check_registration_counters`) and passed `--no-banner` to `api` and `worker` in `deploy/docker-compose.prod.yml`.
+  - After `SMOKE_MAILPIT_URL=http://localhost:18025 deploy/smoke.sh https://localhost:8443` and scheduler ticks (`outbox_sweep finished`, `email_notification_sweep finished`, `auth email job finished`): `api` = **59 lines, non-JSON = 0**; `worker` = **12 lines, non-JSON = 0**; zero secrets/emails/tokens matched.
+- **Runbooks:** added `docs/runbooks/{failed-emails,stuck-outbox,db-restore,release,go-live-checklist}.md`, followed by `down -v`.

@@ -134,7 +134,7 @@ services:
 
   api:
     <<: *app
-    command: ["start"]
+    command: ["start", "--no-banner"]
     environment:
       <<: *app-env
       BINDING: 0.0.0.0
@@ -156,7 +156,7 @@ services:
   # idempotent, so an accidental second copy only wastes resources.
   worker:
     <<: *app
-    command: ["start", "--worker", "--scheduler"]
+    command: ["start", "--worker", "--scheduler", "--no-banner"]
     stop_grace_period: 30s
     environment:
       <<: *app-env

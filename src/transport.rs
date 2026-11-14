@@ -194,6 +194,7 @@ mod tests {
     }
 
     #[test]
+    #[serial_test::serial]
     fn check_config_accepts_secure_production_and_rejects_each_insecure_field() {
         let mut cfg = base_test_config();
         assert!(check_config(&Environment::Production, &cfg, false).is_ok());
@@ -250,6 +251,91 @@ mod tests {
                 s.enable = false;
             }
         }
+        assert!(check_config(&Environment::Production, &cfg, false).is_ok());
+    }
+
+    struct EnvGuard {
+        saved: Vec<(&'static str, Option<String>)>,
+    }
+
+    impl EnvGuard {
+        fn set(pairs: &[(&'static str, &str)]) -> Self {
+            let mut saved = Vec::with_capacity(pairs.len());
+            for (k, v) in pairs {
+                saved.push((*k, std::env::var(k).ok()));
+                std::env::set_var(k, v);
+            }
+            Self { saved }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            for (k, prev) in self.saved.drain(..).rev() {
+                match prev {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn production_yaml_enforces_json_logging_and_safe_flags() {
+        let _guard = EnvGuard::set(&[
+            ("DATABASE_URL", SECURE),
+            ("QUEUE_URL", SECURE),
+            (
+                "JWT_SECRET",
+                "dGVzdC1vbmx5LWZha2UtcHJvZC1zZWNyZXQtMDEyMzQ1Njc4OS1hYmNkZWZnaGlqa2xtbg==",
+            ),
+            (
+                "UNSUBSCRIBE_TOKEN_SECRET",
+                "test-only-fake-unsubscribe-secret-0123456789",
+            ),
+            ("HOST", "https://events.example.com"),
+            ("FRONTEND_URL", "https://events.example.com"),
+            ("FRONTEND_ORIGIN", "https://events.example.com"),
+            ("MAILER_HOST", "email-smtp.ap-southeast-1.amazonaws.com"),
+            ("MAILER_USER", "smtp-user"),
+            ("MAILER_PASSWORD", "smtp-pass"),
+            ("MAIL_FROM", "Event Platform <no-reply@example.com>"),
+            ("MAIL_DOMAIN", "example.com"),
+        ]);
+        let cfg = Environment::Production
+            .load()
+            .expect("load config/production.yaml");
+
+        assert!(cfg.logger.enable, "production logger must be enabled");
+        assert!(
+            matches!(cfg.logger.format, loco_rs::logger::Format::Json),
+            "production logger format must be JSON"
+        );
+        assert!(
+            !cfg.logger.pretty_backtrace,
+            "production pretty_backtrace must be false"
+        );
+        assert!(
+            cfg.logger.file_appender.is_none(),
+            "production must log to stdout only (no file_appender)"
+        );
+        assert!(
+            !cfg.database.enable_logging,
+            "production database.enable_logging must be false"
+        );
+        assert!(
+            !cfg.database.auto_migrate,
+            "production database.auto_migrate must be false"
+        );
+        assert!(!cfg.database.dangerously_truncate);
+        assert!(!cfg.database.dangerously_recreate);
+        assert_eq!(cfg.server.ident.as_deref(), Some(""));
+        assert!(matches!(
+            cfg.queue,
+            Some(QueueConfig::Postgres(ref q)) if !q.dangerously_flush
+        ));
+        assert!(loco_rs::doctor::check_production_safety(&cfg).valid());
         assert!(check_config(&Environment::Production, &cfg, false).is_ok());
     }
 }

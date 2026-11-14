@@ -113,10 +113,6 @@ cargo loco task purge_history"
             email_notifications = report.email_notifications,
             "purge_history finished"
         );
-        println!(
-            "Purged {} outbox event(s) and {} email notification(s)",
-            report.outbox_events, report.email_notifications
-        );
         Ok(())
     }
 }

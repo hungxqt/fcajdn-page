@@ -21,16 +21,11 @@ cargo loco task outbox_sweep"
 
     async fn run(&self, app_context: &AppContext, _vars: &task::Vars) -> Result<()> {
         let settings = AppSettings::get(app_context)?;
-        let report = outbox::sweep_and_enqueue(app_context, &settings.notifications)
+        outbox::sweep_and_enqueue(app_context, &settings.notifications)
             .await
             .map_err(|e| {
                 Error::string(&format!("outbox_sweep failed: {}", outbox::error_code(&e)))
             })?;
-        println!(
-            "Outbox sweep: {} marked, {} enqueue failure(s)",
-            report.marked.len(),
-            report.enqueue_failures
-        );
         Ok(())
     }
 }

@@ -22,14 +22,25 @@ cargo loco task check_registration_counters"
 
     async fn run(&self, app_context: &AppContext, _vars: &task::Vars) -> Result<()> {
         let mismatches = events::Model::registration_counter_mismatches(&app_context.db).await?;
-        println!("Registration counter mismatches: {}", mismatches.len());
         if mismatches.is_empty() {
+            tracing::info!(
+                task = "check_registration_counters",
+                mismatches = 0,
+                "check_registration_counters finished"
+            );
             return Ok(());
         }
         for (pid, stored, actual) in &mismatches {
-            println!("event {pid}: registered_count={stored} actual={actual}");
+            tracing::error!(
+                task = "check_registration_counters",
+                event_pid = %pid,
+                registered_count = *stored,
+                actual = *actual,
+                "registration counter mismatch"
+            );
         }
         tracing::error!(
+            task = "check_registration_counters",
             mismatches = mismatches.len(),
             "check_registration_counters found mismatches"
         );
