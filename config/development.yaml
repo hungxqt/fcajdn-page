@@ -91,6 +91,12 @@ scheduler:
     outbox_sweep:
       run: "outbox_sweep"
       schedule: "run every 1 minute"
+    email_notification_sweep:
+      run: "email_notification_sweep"
+      schedule: "run every 1 minute"
+    purge_history:
+      run: "purge_history"
+      schedule: "0 0 3 * * * *"
 
 # Application settings (deserialized into src/settings.rs::AppSettings).
 settings:

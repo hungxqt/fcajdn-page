@@ -1383,3 +1383,38 @@ async fn tc_lease_03_variant_an_abandoned_row_out_of_attempts_is_failed_by_the_s
     })
     .await;
 }
+
+/// review-b MINOR-3: the per-run `info` line names the event (`aggregate_id`) next to the outbox
+/// row, and a run that claims nothing still logs one line.
+#[tokio::test]
+#[serial]
+async fn the_per_run_log_line_names_the_outbox_row_and_the_event() {
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = queue_down(&boot.app_context);
+        let fx = published_event(&ctx).await;
+        let id = add_outbox(&ctx, fx.event_id, &[]).await;
+
+        log_capture::start();
+        perform(&ctx, id).await;
+        perform(&ctx, id).await; // already processed: a no-op
+        let logs = log_capture::stop();
+
+        let lines: Vec<&str> = logs
+            .lines()
+            .filter(|l| {
+                l.contains("outbox dispatch finished")
+                    && l.contains(&format!("outbox_event_id={id}"))
+            })
+            .collect();
+        assert_eq!(lines.len(), 2, "{logs}");
+        assert!(
+            lines[0].contains(&format!("event_id={}", fx.event_id)),
+            "{}",
+            lines[0]
+        );
+        assert!(lines[0].contains("processed"), "{}", lines[0]);
+        assert!(lines[1].contains("noop"), "{}", lines[1]);
+    })
+    .await;
+}

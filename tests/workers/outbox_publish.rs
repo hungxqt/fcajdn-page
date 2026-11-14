@@ -16,7 +16,7 @@ use event_platform::{
 use std::time::Duration;
 
 use loco_rs::{boot::run_task, task, testing::prelude::*};
-use sea_orm::EntityTrait;
+use sea_orm::{ConnectionTrait, EntityTrait};
 use serde_json::{json, Value};
 use serial_test::serial;
 
@@ -107,6 +107,19 @@ async fn tc_pub_01_publish_three_times_writes_exactly_one_outbox_row() {
         assert_eq!(o.attempts, 1, "re-publishing enqueued nothing more");
         assert_eq!(o.recipients_created, 2);
         assert_eq!(email_count(&ctx, event_id).await, 2);
+        // WS-C: the email worker is real, so the inline jobs sent the mails through the stub
+        // mailer and nothing is left pending.
+        assert_eq!(
+            int(
+                &ctx,
+                &format!(
+                    "SELECT count(*) FROM email_notifications                      WHERE event_id = {event_id} AND status = 'sent' AND attempts = 1"
+                )
+            )
+            .await,
+            2
+        );
+        assert_eq!(ctx.mailer.as_ref().unwrap().deliveries().count, 2);
     })
     .await;
 }
@@ -228,6 +241,19 @@ async fn tc_obx_01_commit_without_enqueue_is_recovered_by_the_sweep() {
         assert_eq!(o.status, "processed");
         assert_eq!(o.recipients_created, 3);
         assert_eq!(email_count(&ctx, event_id).await, 3, "o1, o5, o6 are eligible");
+        // WS-C: the email worker is real, so the inline jobs sent the mails through the stub
+        // mailer and nothing is left pending.
+        assert_eq!(
+            int(
+                &ctx,
+                &format!(
+                    "SELECT count(*) FROM email_notifications                      WHERE event_id = {event_id} AND status = 'sent' AND attempts = 1"
+                )
+            )
+            .await,
+            3
+        );
+        assert_eq!(ctx.mailer.as_ref().unwrap().deliveries().count, 3);
     })
     .await;
 }
@@ -236,14 +262,63 @@ async fn tc_obx_01_commit_without_enqueue_is_recovered_by_the_sweep() {
 // TC-OBX-02
 // ---------------------------------------------------------------------------------------------
 
+/// Drop guard for the queue-table rename of TC-OBX-02. If the body panics (or the total timeout
+/// drops the future) while `pg_loco_queue` is renamed, `drop` renames it back over a fresh
+/// connection on a helper thread (a drop cannot await), so no later test sees a missing queue.
+struct RestoreQueueTable {
+    uri: String,
+    armed: bool,
+}
+
+impl RestoreQueueTable {
+    fn new(uri: &str) -> Self {
+        Self {
+            uri: uri.to_string(),
+            armed: true,
+        }
+    }
+
+    /// The test restored the table itself.
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RestoreQueueTable {
+    fn drop(&mut self) {
+        if !self.armed {
+            return;
+        }
+        let uri = self.uri.clone();
+        let _ = std::thread::spawn(move || {
+            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            runtime.block_on(async move {
+                if let Ok(db) = sea_orm::Database::connect(uri).await {
+                    let _ = db
+                        .execute_unprepared(
+                            "DO $$ BEGIN IF to_regclass('pg_loco_queue_down') IS NOT NULL AND to_regclass('pg_loco_queue') IS NULL THEN ALTER TABLE pg_loco_queue_down RENAME TO pg_loco_queue; END IF; END $$",
+                        )
+                        .await;
+                }
+            });
+        })
+        .join();
+    }
+}
+
 #[tokio::test]
 #[serial]
 async fn tc_obx_02_a_failing_enqueue_does_not_change_the_200() {
     within(async {
         // The real BackgroundQueue (config/test_queue.yaml, worker loop not started). The queue
         // table is renamed for the duration of the request, so `enqueue_unique` fails with a
-        // database error exactly like an unreachable queue; the rename is undone afterwards,
-        // even if the body panics. (Loco refuses to boot BackgroundQueue without a queue
+        // database error exactly like an unreachable queue; the rename is undone afterwards
+        // (and by `RestoreQueueTable` if the body panics or the test times out). (Loco refuses to boot BackgroundQueue without a queue
         // section, and an unreachable queue URI fails the boot, so this is the clean way.)
         let h = QueueHarness::boot(vec![Reply::Accept250]).await;
         let ctx = h.ctx.clone();
@@ -252,6 +327,9 @@ async fn tc_obx_02_a_failing_enqueue_does_not_change_the_200() {
         let (pid, event_id) = draft(&ctx, speaker.id).await;
         let token = login(&h.server, "obx02@example.test", TEST_PASSWORD).await;
 
+        // Leftover of an earlier aborted run, if any.
+        sql(&ctx, "DROP TABLE IF EXISTS pg_loco_queue_down").await;
+        let mut restore = RestoreQueueTable::new(&ctx.config.database.uri);
         sql(
             &ctx,
             "ALTER TABLE pg_loco_queue RENAME TO pg_loco_queue_down",
@@ -269,6 +347,7 @@ async fn tc_obx_02_a_failing_enqueue_does_not_change_the_200() {
             "ALTER TABLE pg_loco_queue_down RENAME TO pg_loco_queue",
         )
         .await;
+        restore.disarm();
         let (status, text) = (response.status_code().as_u16(), response.text());
 
         assert_eq!(status, 200, "{text}");
@@ -399,6 +478,19 @@ async fn publishing_through_the_api_dispatches_inline_in_foreground_mode() {
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].status, "processed");
         assert_eq!(email_count(&ctx, event_id).await, 2);
+        // WS-C: the email worker is real, so the inline jobs sent the mails through the stub
+        // mailer and nothing is left pending.
+        assert_eq!(
+            int(
+                &ctx,
+                &format!(
+                    "SELECT count(*) FROM email_notifications                      WHERE event_id = {event_id} AND status = 'sent' AND attempts = 1"
+                )
+            )
+            .await,
+            2
+        );
+        assert_eq!(ctx.mailer.as_ref().unwrap().deliveries().count, 2);
     })
     .await;
 }

@@ -184,8 +184,12 @@ RETURNING aggregate_id, fanout_cursor, fanout_upper_bound",
 ///
 /// A `LeaseLost` step must be followed by a rollback; `Done` and `Progress` by a commit.
 ///
+/// **Test seam: production code must call [`fan_out_batch`]**, which sets `lock_timeout` and
+/// `statement_timeout` before taking the outbox row lock. This function sets neither.
+///
 /// # Errors
 /// A database error (the caller rolls back).
+#[doc(hidden)]
 pub async fn fan_out_batch_in_tx(
     tx: &DatabaseTransaction,
     s: &NotificationSettings,
@@ -341,8 +345,23 @@ pub async fn fan_out_event_published(
                 );
                 enqueue_emails(ctx, outbox_id, &p.inserted_ids).await;
             }
-            Err(err) => return FanOutResult::Transient(error_code(&err)),
+            Err(err) => return classify_fan_out_error(&err),
         }
+    }
+}
+
+/// A database error inside a batch is transient (lock timeout, connection loss, statement
+/// timeout: retrying can help). An `outbox:` error is a row that can never succeed (no bound, no
+/// cursor, a selection that returned nothing): permanent, since retrying the same row six times
+/// only delays the `failed` state. (The DDL `ck_outbox_events_fanout_bound` makes a NULL bound
+/// unreachable; this is the defence in depth.)
+#[must_use]
+pub fn classify_fan_out_error(err: &DbErr) -> FanOutResult {
+    let code = error_code(err);
+    if code.starts_with("outbox:") {
+        FanOutResult::Permanent(code)
+    } else {
+        FanOutResult::Transient(code)
     }
 }
 
@@ -562,4 +581,26 @@ pub async fn sweep_and_enqueue(
 #[must_use]
 pub fn is_known_event_type(event_type: &str) -> bool {
     event_type == EVENT_PUBLISHED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_bound_or_cursor_is_permanent_and_a_database_error_is_transient() {
+        for custom in [
+            "outbox:fanout_upper_bound_missing",
+            "outbox:fanout_cursor_missing",
+        ] {
+            assert_eq!(
+                classify_fan_out_error(&DbErr::Custom(custom.to_string())),
+                FanOutResult::Permanent(custom.to_string())
+            );
+        }
+        assert_eq!(
+            classify_fan_out_error(&DbErr::Custom("connection reset".to_string())),
+            FanOutResult::Transient("db_error".to_string())
+        );
+    }
 }

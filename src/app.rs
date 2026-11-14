@@ -120,6 +120,8 @@ impl Hooks for App {
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
         tasks.register(tasks::outbox_sweep::OutboxSweep);
+        tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
+        tasks.register(tasks::purge_history::PurgeHistory);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
         // FK order: email notifications reference `outbox_events`, `events` and `users`;

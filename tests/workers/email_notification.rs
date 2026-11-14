@@ -1,0 +1,1642 @@
+//! `services::email_notifications` and `SendEmailNotificationWorker` (design 10.4.5, 10.6, 10.8,
+//! 15.3, 15.4, 15.4.1): TC-WRK-01..04, TC-MAIL-01..07, TC-RETRY-02 (b), 03, 04,
+//! TC-EMAIL-LEASE-01..04, the skip reasons, `Message-ID` stability, the unsubscribe link, the
+//! rate-limiter deferral, the sweep task and the admin retry.
+//!
+//! Conventions:
+//!
+//! * Mails go to the scripted fake SMTP server (`tests/support/fake_smtp.rs`); the context's mailer
+//!   is swapped with `AppContext::into_builder().mailer(..)` (V10, `with_smtp`).
+//! * `ForegroundBlocking`: `perform_later*` runs the job inline. Tests that must "stop in the
+//!   middle" call the service functions (`claim`, `recheck_and_render`, `revalidate`, `send`,
+//!   `mark_sent`) directly, as design 15.4.1 prescribes.
+//! * "Push time" means `UPDATE` of `available_at` / `lease_expires_at` into the past.
+//! * Every test has a total timeout (`within`).
+
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
+
+use event_platform::{
+    app::App,
+    errors::AppError,
+    models::email_notifications::Model as Email,
+    services::{
+        email_notifications::{self as svc, Prepared, SendResult},
+        rate_limiter::RateLimiter,
+        unsubscribe_tokens,
+    },
+    settings::AppSettings,
+    workers::send_email_notification::{SendEmailArgs, SendEmailNotificationWorker},
+};
+use loco_rs::{
+    app::AppContext, bgworker::BackgroundWorker, boot::run_task, task, testing::prelude::*,
+};
+use regex::Regex;
+use sea_orm::{ConnectionTrait, TransactionTrait};
+use serial_test::serial;
+use uuid::Uuid;
+
+use super::{
+    auth_email::with_smtp,
+    outbox::{bulk_users, int, published_event, queue_down, sql, tune, within},
+};
+use crate::support::{
+    create_user, email_notification_insert_sql,
+    fake_smtp::{FakeSmtp, ReceivedMessage, Reply},
+    insert_event, log_capture, preference_insert_sql, row, TEST_PASSWORD,
+};
+
+// ---------------------------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------------------------
+
+struct Env {
+    ctx: AppContext,
+    smtp: FakeSmtp,
+    event_id: i64,
+    speaker_id: i64,
+    _boot: loco_rs::boot::BootResult,
+}
+
+/// A booted app whose mailer talks to a fake SMTP server with `script`, and one published event.
+async fn env(script: Vec<Reply>) -> Env {
+    let boot = boot_test::<App>().await.unwrap();
+    let smtp = FakeSmtp::start("127.0.0.1:0", script).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+    let fixture = published_event(&ctx).await;
+    let speaker_id = int(
+        &ctx,
+        &format!(
+            "SELECT speaker_id FROM events WHERE id = {}",
+            fixture.event_id
+        ),
+    )
+    .await;
+    Env {
+        ctx,
+        smtp,
+        event_id: fixture.event_id,
+        speaker_id,
+        _boot: boot,
+    }
+}
+
+struct Rcpt {
+    user_id: i64,
+    email: String,
+    id: i64,
+}
+
+/// A verified, opted-in user with a `pending`, due notification row for the fixture event.
+/// `overrides` are SQL literals for `email_notifications` columns.
+async fn rcpt(env: &Env, tag: &str, overrides: &[(&str, &str)]) -> Rcpt {
+    let email = format!("{tag}@rcpt.test");
+    let user = create_user(&env.ctx, &email, TEST_PASSWORD, true).await;
+    sql(&env.ctx, &preference_insert_sql(user.id, &[])).await;
+    let event = env.event_id.to_string();
+    let literal = format!("'{email}'");
+    let mut all: Vec<(&str, &str)> = vec![
+        ("event_id", event.as_str()),
+        ("recipient_email", literal.as_str()),
+    ];
+    all.extend_from_slice(overrides);
+    let id = int(
+        &env.ctx,
+        &format!(
+            "{} RETURNING id",
+            email_notification_insert_sql(user.id, &all)
+        ),
+    )
+    .await;
+    Rcpt {
+        user_id: user.id,
+        email,
+        id,
+    }
+}
+
+async fn email(ctx: &AppContext, id: i64) -> Email {
+    Email::find_by_id(&ctx.db, id)
+        .await
+        .unwrap()
+        .expect("email row")
+}
+
+async fn run_worker(ctx: &AppContext, id: i64) {
+    SendEmailNotificationWorker::build(ctx)
+        .perform(SendEmailArgs {
+            email_notification_id: id,
+        })
+        .await
+        .expect("perform returns Ok");
+}
+
+/// Seconds from now until `available_at` (negative when due).
+async fn available_in(ctx: &AppContext, id: i64) -> i64 {
+    int(
+        ctx,
+        &format!(
+            "SELECT round(extract(epoch FROM (available_at - now())))::bigint \
+             FROM email_notifications WHERE id = {id}"
+        ),
+    )
+    .await
+}
+
+async fn make_due(ctx: &AppContext, id: i64) {
+    sql(
+        ctx,
+        &format!("UPDATE email_notifications SET available_at = now() WHERE id = {id}"),
+    )
+    .await;
+}
+
+async fn expire_lease(ctx: &AppContext, id: i64) {
+    sql(
+        ctx,
+        &format!(
+            "UPDATE email_notifications SET lease_expires_at = now() - interval '1 second' \
+             WHERE id = {id}"
+        ),
+    )
+    .await;
+}
+
+fn settings_of(ctx: &AppContext) -> Arc<AppSettings> {
+    AppSettings::get(ctx).unwrap()
+}
+
+/// The per-run `info` line of the worker for `id`.
+fn run_line(logs: &str, id: i64) -> String {
+    logs.lines()
+        .find(|l| {
+            l.contains("email notification run finished")
+                && l.contains(&format!("email_notification_id={id}"))
+        })
+        .unwrap_or_else(|| panic!("no run line for {id} in:\n{logs}"))
+        .to_string()
+}
+
+fn has_outcome(line: &str, outcome: &str) -> bool {
+    Regex::new(&format!(r#"outcome="?{outcome}"?[ ,]"#))
+        .unwrap()
+        .is_match(line)
+}
+
+async fn sweep_task(ctx: &AppContext) {
+    run_task::<App>(
+        ctx,
+        Some(&"email_notification_sweep".to_string()),
+        &task::Vars::default(),
+    )
+    .await
+    .expect("email_notification_sweep task");
+}
+
+fn message_id_of(m: &ReceivedMessage) -> String {
+    m.header("Message-ID").expect("Message-ID header")
+}
+
+// ---------------------------------------------------------------------------------------------
+// TC-WRK-01..04
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn tc_wrk_01_a_sent_row_is_not_sent_again() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "w01", &[]).await;
+        run_worker(&env.ctx, r.id).await;
+        let sent = email(&env.ctx, r.id).await;
+        assert_eq!(sent.status, "sent");
+        assert_eq!(sent.attempts, 1);
+        assert_eq!(env.smtp.messages().len(), 1);
+
+        // The same job again (a duplicate, or the reaper requeueing it).
+        run_worker(&env.ctx, r.id).await;
+        let again = email(&env.ctx, r.id).await;
+        assert_eq!(again.status, "sent");
+        assert_eq!(again.attempts, 1, "attempts unchanged");
+        assert_eq!(again.sent_at, sent.sent_at);
+        assert_eq!(env.smtp.messages().len(), 1, "no new delivery");
+    })
+    .await;
+}
+
+/// TC-WRK-02 and TC-RETRY-02 (b): two jobs for one row (publish-time job and sweep/reaper job).
+#[tokio::test]
+#[serial]
+async fn tc_wrk_02_and_tc_retry_02_b_two_workers_one_row_one_delivery() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "w02", &[]).await;
+        tokio::join!(run_worker(&env.ctx, r.id), run_worker(&env.ctx, r.id));
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "sent");
+        assert_eq!(after.attempts, 1);
+        assert!(after.lease_token.is_none() && after.lease_expires_at.is_none());
+        assert_eq!(env.smtp.messages().len(), 1, "exactly one delivery");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_wrk_04_a_stuck_sending_row_is_swept_and_sent() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(
+            &env,
+            "w04",
+            &[
+                ("status", "'sending'"),
+                ("attempts", "1"),
+                ("lease_token", "gen_random_uuid()"),
+                ("lease_expires_at", "now() - interval '1 minute'"),
+            ],
+        )
+        .await;
+        let before = email(&env.ctx, r.id).await;
+        let old_token = before.lease_token.unwrap();
+        assert!(before.send_started_at.is_none());
+        let s = settings_of(&env.ctx).notifications.clone();
+
+        // The sweep marks it (queued_at) ...
+        let ids = svc::sweep(&env.ctx.db, &s).await.unwrap();
+        assert_eq!(ids, vec![r.id]);
+        assert!(email(&env.ctx, r.id).await.queued_at.is_some());
+
+        // ... and the worker reclaims it with a new token.
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "sent");
+        assert_eq!(after.attempts, 2);
+        assert!(after.lease_token.is_none());
+        assert_ne!(Some(old_token), after.lease_token);
+        assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// TC-MAIL-01..07
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn tc_mail_01_provider_timeout_is_transient_with_unknown_outcome() {
+    within(async {
+        let env = env(vec![Reply::AcceptThenHang]).await;
+        tune(&env.ctx, |s| s.send_timeout_seconds = 1);
+        let r = rcpt(&env, "m01", &[]).await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "pending");
+        assert_eq!(after.last_error_code.as_deref(), Some("timeout"));
+        assert_eq!(after.attempts, 1);
+        assert!(after.lease_token.is_none() && after.lease_expires_at.is_none());
+        assert!(after.queued_at.is_none());
+        assert!(
+            after.send_started_at.is_some(),
+            "the provider may have accepted it"
+        );
+        let wait = available_in(&env.ctx, r.id).await;
+        assert!((55..=61).contains(&wait), "available_at in {wait} s");
+        assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_mail_02_repeated_timeouts_end_in_failed_and_the_sweep_ignores_the_row() {
+    within(async {
+        let env = env(vec![Reply::AcceptThenHang]).await;
+        let s = tune(&env.ctx, |s| s.send_timeout_seconds = 1);
+        let r = rcpt(&env, "m02", &[("attempts", "4")]).await;
+        assert_eq!(s.email_max_attempts, 5);
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "failed");
+        assert!(after.failed_at.is_some());
+        assert_eq!(after.attempts, 5);
+        assert_eq!(after.last_error_code.as_deref(), Some("timeout"));
+        assert!(after.lease_token.is_none());
+        assert!(svc::sweep(&env.ctx.db, &s).await.unwrap().is_empty());
+        assert_eq!(email(&env.ctx, r.id).await.status, "failed");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_mail_03_permanent_error_fails_without_retry() {
+    within(async {
+        let env = env(vec![Reply::Permanent550]).await;
+        let r = rcpt(&env, "m03", &[]).await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.last_error_code.as_deref(), Some("smtp_permanent"));
+        assert!(after.failed_at.is_some());
+        assert!(after.send_started_at.is_none(), "the outcome is known");
+        assert_eq!(after.attempts, 1);
+        // No retry: another run and the sweep do nothing.
+        run_worker(&env.ctx, r.id).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        assert!(svc::sweep(&env.ctx.db, &s).await.unwrap().is_empty());
+        assert_eq!(env.smtp.messages().len(), 1);
+        assert_eq!(email(&env.ctx, r.id).await.attempts, 1);
+    })
+    .await;
+}
+
+/// TC-MAIL-04, and the `Message-ID` is the same on both attempts.
+#[tokio::test]
+#[serial]
+async fn tc_mail_04_transient_then_success_keeps_the_message_id() {
+    within(async {
+        let env = env(vec![Reply::Transient451, Reply::Accept250]).await;
+        let r = rcpt(&env, "m04", &[]).await;
+        run_worker(&env.ctx, r.id).await;
+        let first = email(&env.ctx, r.id).await;
+        assert_eq!(first.status, "pending");
+        assert_eq!(first.last_error_code.as_deref(), Some("smtp_transient"));
+        assert_eq!(first.attempts, 1);
+        assert!(first.queued_at.is_none());
+        assert!(first.send_started_at.is_none(), "the outcome was known");
+        let wait = available_in(&env.ctx, r.id).await;
+        assert!((55..=61).contains(&wait), "available_at in {wait} s");
+
+        make_due(&env.ctx, r.id).await;
+        run_worker(&env.ctx, r.id).await;
+        let second = email(&env.ctx, r.id).await;
+        assert_eq!(second.status, "sent");
+        assert_eq!(second.attempts, 2);
+        assert!(second.last_error_code.is_none() && second.last_error.is_none());
+
+        let messages = env.smtp.messages();
+        assert_eq!(messages.len(), 2);
+        let domain = settings_of(&env.ctx).mail.domain.clone();
+        let expected = format!("<en-{}@{domain}>", second.pid);
+        assert_eq!(message_id_of(&messages[0]), expected);
+        assert_eq!(message_id_of(&messages[1]), expected);
+        assert_eq!(second.message_id.as_deref(), Some(expected.as_str()));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_mail_05_opt_out_after_fan_out_skips_the_row() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "m05", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE notification_preferences SET email_enabled = false WHERE user_id = {}",
+                r.user_id
+            ),
+        )
+        .await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "skipped");
+        assert_eq!(after.skipped_reason.as_deref(), Some("opted_out"));
+        assert!(after.lease_token.is_none());
+        assert!(env.smtp.messages().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_mail_06_cancelled_event_skips_the_row() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "m06", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE events SET status = 'cancelled', cancelled_at = now(), \
+                 cancellation_reason = 'cancelled' WHERE id = {}",
+                env.event_id
+            ),
+        )
+        .await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "skipped");
+        assert_eq!(after.skipped_reason.as_deref(), Some("event_not_published"));
+        assert!(env.smtp.messages().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_mail_07_user_values_are_escaped_in_the_html_part() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let pid = insert_event(
+            &env.ctx,
+            env.speaker_id,
+            Some(env.speaker_id),
+            "published",
+            &[("title", "'<script>alert(1)</script>'")],
+        )
+        .await;
+        let event_id = row(&env.ctx, &pid).await.id;
+        let r = rcpt(&env, "m07", &[("event_id", &event_id.to_string())]).await;
+        run_worker(&env.ctx, r.id).await;
+        assert_eq!(email(&env.ctx, r.id).await.status, "sent");
+        let m = &env.smtp.messages()[0];
+        let html = m.part("text/html");
+        assert!(
+            html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+            "{html}"
+        );
+        assert!(!html.contains("<script>"), "{html}");
+        // Plain text is not HTML: the title is kept verbatim there.
+        assert!(m.part("text/plain").contains("<script>alert(1)</script>"));
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// skip reasons, current address, mail contents
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn skip_reasons_cover_event_account_and_preference() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+
+        // user_inactive: suspended
+        let a = rcpt(&env, "sk-a", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET status = 'suspended', status_reason = 'x' WHERE id = {}",
+                a.user_id
+            ),
+        )
+        .await;
+        // user_inactive: not verified
+        let b = rcpt(&env, "sk-b", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET email_verified_at = NULL WHERE id = {}",
+                b.user_id
+            ),
+        )
+        .await;
+        // event_not_published: no event at all
+        let c = rcpt(&env, "sk-c", &[("event_id", "NULL")]).await;
+        // precedence: event first, then account, then preference
+        let d = rcpt(&env, "sk-d", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET status = 'suspended', status_reason = 'x' WHERE id = {u}; \
+                 UPDATE notification_preferences SET email_enabled = false WHERE user_id = {u}",
+                u = d.user_id
+            ),
+        )
+        .await;
+        let completed = insert_event(
+            &env.ctx,
+            env.speaker_id,
+            Some(env.speaker_id),
+            "completed",
+            &[],
+        )
+        .await;
+        let completed_id = row(&env.ctx, &completed).await.id;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE email_notifications SET event_id = {completed_id} WHERE id = {}",
+                d.id
+            ),
+        )
+        .await;
+        // account before preference
+        let e = rcpt(&env, "sk-e", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET status = 'suspended', status_reason = 'x' WHERE id = {u}; \
+                 UPDATE notification_preferences SET email_enabled = false WHERE user_id = {u}",
+                u = e.user_id
+            ),
+        )
+        .await;
+        // opted_out: no preference row at all
+        let f = rcpt(&env, "sk-f", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "DELETE FROM notification_preferences WHERE user_id = {}",
+                f.user_id
+            ),
+        )
+        .await;
+
+        for (r, reason) in [
+            (&a, "user_inactive"),
+            (&b, "user_inactive"),
+            (&c, "event_not_published"),
+            (&d, "event_not_published"),
+            (&e, "user_inactive"),
+            (&f, "opted_out"),
+        ] {
+            run_worker(&env.ctx, r.id).await;
+            let after = email(&env.ctx, r.id).await;
+            assert_eq!(after.status, "skipped", "{}", r.email);
+            assert_eq!(after.skipped_reason.as_deref(), Some(reason), "{}", r.email);
+            assert!(after.lease_token.is_none() && after.lease_expires_at.is_none());
+            assert_eq!(after.attempts, 1);
+        }
+        assert!(env.smtp.messages().is_empty(), "nothing was sent");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_users_current_address_is_used_not_the_stored_one() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "cur", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET email = 'moved@rcpt.test' WHERE id = {}",
+                r.user_id
+            ),
+        )
+        .await;
+        run_worker(&env.ctx, r.id).await;
+        let messages = env.smtp.messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].rcpt, vec!["moved@rcpt.test".to_string()]);
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "sent");
+        assert_eq!(
+            after.recipient_email, r.email,
+            "the stored copy is untouched"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_mail_never_contains_the_online_url_and_the_unsubscribe_link_verifies() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let pid = insert_event(
+            &env.ctx,
+            env.speaker_id,
+            Some(env.speaker_id),
+            "published",
+            &[
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", "'https://meet.example.test/secret-room-42'"),
+                ("timezone", "'Asia/Ho_Chi_Minh'"),
+            ],
+        )
+        .await;
+        let event = row(&env.ctx, &pid).await;
+        let r = rcpt(&env, "unsub", &[("event_id", &event.id.to_string())]).await;
+        run_worker(&env.ctx, r.id).await;
+        assert_eq!(email(&env.ctx, r.id).await.status, "sent");
+
+        let m = &env.smtp.messages()[0];
+        let all = m.decoded_text();
+        assert!(!all.contains("secret-room-42"), "{all}");
+        assert!(!all.contains("meet.example.test"), "{all}");
+        assert!(!all.contains("online_url"), "{all}");
+        assert!(
+            all.contains(&format!("http://localhost:3000/events/{pid}")),
+            "{all}"
+        );
+        assert!(!m.data.contains("secret-room-42"));
+
+        // The unsubscribe link verifies against the secret and names this user and type.
+        let re = Regex::new(r"unsubscribe\?token=([A-Za-z0-9_.-]+)").unwrap();
+        let token = re
+            .captures(&m.part("text/plain"))
+            .expect("unsubscribe link")[1]
+            .to_string();
+        let secret = settings_of(&env.ctx)
+            .notifications
+            .unsubscribe_token_secret
+            .expose()
+            .to_string();
+        let (user_pid, kind) = unsubscribe_tokens::verify(&secret, &token).expect("token verifies");
+        let user_row_pid: Uuid = {
+            let row = env
+                .ctx
+                .db
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    format!("SELECT pid FROM users WHERE id = {}", r.user_id),
+                ))
+                .await
+                .unwrap()
+                .unwrap();
+            row.try_get("", "pid").unwrap()
+        };
+        assert_eq!(user_pid, user_row_pid);
+        assert_eq!(kind, "event_published");
+        // The HTML part carries the same link, and a tampered token does not verify.
+        assert!(m.part("text/html").contains(&token));
+        let mut tampered = token.clone();
+        tampered.push('x');
+        assert!(unsubscribe_tokens::verify(&secret, &tampered).is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn render_error_is_permanent() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE events SET timezone = 'Mars/Olympus' WHERE id = {}",
+                env.event_id
+            ),
+        )
+        .await;
+        let r = rcpt(&env, "rend", &[]).await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.last_error_code.as_deref(), Some("render_error"));
+        assert!(after.lease_token.is_none());
+        assert!(env.smtp.messages().is_empty());
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// rate limiter, prepare timeout, logging
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn no_send_permit_defers_the_row_without_claiming_it() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        tune(&env.ctx, |s| {
+            s.rate_limit_max_wait_seconds = 0;
+            s.rate_limit_defer_seconds = 45;
+        });
+        let limiter = Arc::new(RateLimiter::new(1));
+        env.ctx.shared_store.insert(limiter.clone());
+        assert!(
+            limiter.acquire_within(Duration::ZERO).await,
+            "take the only permit"
+        );
+        let r = rcpt(&env, "defer", &[]).await;
+
+        log_capture::start();
+        run_worker(&env.ctx, r.id).await;
+        let logs = log_capture::stop();
+
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "pending");
+        assert_eq!(after.attempts, 0, "a deferral costs no attempt");
+        assert!(after.lease_token.is_none() && after.queued_at.is_none());
+        let wait = available_in(&env.ctx, r.id).await;
+        assert!((43..=46).contains(&wait), "deferred by {wait} s");
+        assert!(env.smtp.messages().is_empty());
+        assert!(has_outcome(&run_line(&logs, r.id), "deferred"), "{logs}");
+
+        // A due-again row is processed normally once a permit exists.
+        env.ctx
+            .shared_store
+            .insert(Arc::new(RateLimiter::new(1000)));
+        make_due(&env.ctx, r.id).await;
+        run_worker(&env.ctx, r.id).await;
+        let sent = email(&env.ctx, r.id).await;
+        assert_eq!((sent.status.as_str(), sent.attempts), ("sent", 1));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn prepare_timeout_is_a_transient_failure_with_a_known_outcome() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        tune(&env.ctx, |s| s.email_prepare_timeout_seconds = 1);
+        let r = rcpt(&env, "prep", &[]).await;
+
+        // Block the recheck's SELECT (it reads `events`) for longer than the deadline.
+        let blocker = env.ctx.db.begin().await.unwrap();
+        blocker
+            .execute_unprepared("LOCK TABLE events IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        run_worker(&env.ctx, r.id).await;
+        blocker.commit().await.unwrap();
+
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "pending");
+        assert_eq!(after.last_error_code.as_deref(), Some("prepare_timeout"));
+        assert_eq!(after.attempts, 1);
+        assert!(after.send_started_at.is_none(), "nothing was sent");
+        assert!(after.lease_token.is_none() && after.lease_expires_at.is_none());
+        assert!(env.smtp.messages().is_empty());
+        let wait = available_in(&env.ctx, r.id).await;
+        assert!((55..=61).contains(&wait), "available_at in {wait} s");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn each_run_logs_one_structured_info_line_without_addresses_or_tokens() {
+    within(async {
+        let env = env(vec![
+            Reply::Accept250,
+            Reply::Permanent550,
+            Reply::Transient451,
+        ])
+        .await;
+        let sent = rcpt(&env, "log-sent", &[]).await;
+        let failed = rcpt(&env, "log-failed", &[]).await;
+        let retry = rcpt(&env, "log-retry", &[]).await;
+        let skipped = rcpt(&env, "log-skipped", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE notification_preferences SET email_enabled = false WHERE user_id = {}",
+                skipped.user_id
+            ),
+        )
+        .await;
+
+        log_capture::start();
+        run_worker(&env.ctx, sent.id).await;
+        run_worker(&env.ctx, failed.id).await;
+        run_worker(&env.ctx, retry.id).await;
+        run_worker(&env.ctx, skipped.id).await;
+        run_worker(&env.ctx, skipped.id).await; // noop
+        let logs = log_capture::stop();
+
+        let line = run_line(&logs, sent.id);
+        assert!(has_outcome(&line, "sent"), "{line}");
+        assert!(
+            line.contains(&format!("event_id={}", env.event_id)),
+            "{line}"
+        );
+        assert!(
+            line.contains("attempt=1") && line.contains("duration_ms="),
+            "{line}"
+        );
+        assert!(has_outcome(&run_line(&logs, failed.id), "failed"));
+        assert!(run_line(&logs, failed.id).contains("smtp_permanent"));
+        assert!(has_outcome(&run_line(&logs, retry.id), "retry"));
+        assert!(run_line(&logs, retry.id).contains("smtp_transient"));
+        let skip_lines: Vec<&str> = logs
+            .lines()
+            .filter(|l| {
+                l.contains("email notification run finished")
+                    && l.contains(&format!("email_notification_id={}", skipped.id))
+            })
+            .collect();
+        assert_eq!(skip_lines.len(), 2);
+        assert!(has_outcome(skip_lines[0], "skipped") && skip_lines[0].contains("opted_out"));
+        assert!(has_outcome(skip_lines[1], "noop"));
+
+        // The worker's own lines carry no address and no unsubscribe token.
+        let ours: Vec<&str> = logs
+            .lines()
+            .filter(|l| l.contains("SendEmailNotificationWorker"))
+            .collect();
+        assert!(!ours.is_empty());
+        for l in ours {
+            assert!(
+                !l.contains("@rcpt.test") && !l.contains("unsubscribe"),
+                "{l}"
+            );
+        }
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// TC-RETRY-03, TC-RETRY-04
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn tc_retry_03_five_attempts_with_doubling_backoff_then_failed() {
+    within(async {
+        let env = env(vec![Reply::Transient451]).await;
+        let r = rcpt(&env, "r03", &[]).await;
+        let mut waits = Vec::new();
+        for attempt in 1..=5 {
+            run_worker(&env.ctx, r.id).await;
+            let after = email(&env.ctx, r.id).await;
+            assert_eq!(after.attempts, attempt);
+            if attempt < 5 {
+                assert_eq!(after.status, "pending", "after attempt {attempt}");
+                waits.push(available_in(&env.ctx, r.id).await);
+                make_due(&env.ctx, r.id).await;
+            } else {
+                assert_eq!(after.status, "failed");
+                assert!(after.failed_at.is_some());
+            }
+        }
+        for (got, want) in waits.iter().zip([60, 120, 240, 480]) {
+            assert!((got - want).abs() <= 2, "waits {waits:?}");
+        }
+        assert_eq!(env.smtp.messages().len(), 5);
+
+        // A sixth run and the sweep do nothing.
+        run_worker(&env.ctx, r.id).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        assert!(svc::sweep(&env.ctx.db, &s).await.unwrap().is_empty());
+        let end = email(&env.ctx, r.id).await;
+        assert_eq!((end.status.as_str(), end.attempts), ("failed", 5));
+        assert_eq!(env.smtp.messages().len(), 5);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_retry_04_the_sweep_picks_up_a_failed_attempt_and_it_is_sent() {
+    within(async {
+        let env = env(vec![Reply::Transient451, Reply::Accept250]).await;
+        let r = rcpt(&env, "r04", &[]).await;
+        run_worker(&env.ctx, r.id).await;
+        let first = email(&env.ctx, r.id).await;
+        assert_eq!(first.status, "pending");
+        assert!(
+            first.queued_at.is_none(),
+            "the worker does not re-enqueue by itself"
+        );
+        make_due(&env.ctx, r.id).await;
+
+        // The sweep marks it; with an unreachable queue the enqueue fails and queued_at stays.
+        let s = settings_of(&env.ctx).notifications.clone();
+        let down = queue_down(&env.ctx);
+        let report = svc::sweep_and_enqueue(&down, &s).await.unwrap();
+        assert_eq!(report.marked, vec![r.id]);
+        assert_eq!(report.enqueue_failures, 1);
+        let marked = email(&env.ctx, r.id).await;
+        assert!(marked.queued_at.is_some());
+        assert_eq!(marked.status, "pending");
+        // Marked rows are not selected again until requeue_after_seconds has passed.
+        assert!(svc::sweep(&env.ctx.db, &s).await.unwrap().is_empty());
+
+        // Once the mark is old enough, the task enqueues it and (ForegroundBlocking) runs it.
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE email_notifications SET queued_at = now() - interval '10 minutes' \
+                 WHERE id = {}",
+                r.id
+            ),
+        )
+        .await;
+        sweep_task(&env.ctx).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "sent");
+        assert_eq!(after.attempts, 2);
+        assert_eq!(env.smtp.messages().len(), 2);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// TC-EMAIL-LEASE-01..04
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn tc_email_lease_01_waiting_for_a_permit_never_burns_a_lease() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        tune(&env.ctx, |s| {
+            s.max_sends_per_second = 1;
+            s.rate_limit_max_wait_seconds = 1;
+            s.email_claim_lease_seconds = 3;
+        });
+        env.ctx.shared_store.insert(Arc::new(RateLimiter::new(1)));
+        bulk_users(&env.ctx, "lz", 1, 20, "'ok'").await;
+        sql(
+            &env.ctx,
+            &format!(
+                "INSERT INTO email_notifications \
+                   (pid, notification_type, user_id, event_id, recipient_email, dedupe_key) \
+                 SELECT gen_random_uuid(), 'event_published', u.id, {e}, u.email, \
+                        'event_published:{e}:' || u.id \
+                   FROM users u WHERE u.email LIKE 'lz%@bulk.test'",
+                e = env.event_id
+            ),
+        )
+        .await;
+        let ids: Vec<i64> = {
+            let rows = env
+                .ctx
+                .db
+                .query_all_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Postgres,
+                    "SELECT id FROM email_notifications ORDER BY id".to_string(),
+                ))
+                .await
+                .unwrap();
+            rows.iter().map(|r| r.try_get("", "id").unwrap()).collect()
+        };
+        assert_eq!(ids.len(), 20);
+
+        log_capture::start();
+        let next = Arc::new(AtomicUsize::new(0));
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        let mut tasks = Vec::new();
+        for _ in 0..4 {
+            let (ctx, ids, next) = (env.ctx.clone(), ids.clone(), next.clone());
+            tasks.push(tokio::spawn(async move {
+                while tokio::time::Instant::now() < deadline {
+                    let i = next.fetch_add(1, Ordering::SeqCst);
+                    if i >= ids.len() {
+                        break;
+                    }
+                    run_worker(&ctx, ids[i]).await;
+                }
+            }));
+        }
+        for t in tasks {
+            t.await.unwrap();
+        }
+        let logs = log_capture::stop();
+
+        let mut sent = 0;
+        for id in &ids {
+            let r = email(&env.ctx, *id).await;
+            match r.status.as_str() {
+                "sent" => {
+                    sent += 1;
+                    assert_eq!(r.attempts, 1, "row {id}");
+                }
+                "pending" => {
+                    assert_eq!(r.attempts, 0, "a deferral is not an attempt (row {id})");
+                    assert!(
+                        available_in(&env.ctx, *id).await > 0,
+                        "row {id} is deferred"
+                    );
+                    assert!(r.lease_token.is_none() && r.queued_at.is_none());
+                }
+                other => panic!("row {id} is {other}"),
+            }
+        }
+        assert!(sent >= 1, "someone got a permit");
+        assert!(sent < 20, "the limiter deferred the rest");
+        assert_eq!(
+            int(
+                &env.ctx,
+                "SELECT count(*) FROM email_notifications WHERE status = 'sending'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(env.smtp.messages().len(), sent, "one message per sent row");
+        assert!(
+            !logs.contains("email_lease_lost"),
+            "no lease was lost while waiting for a permit"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_email_lease_02_a_stale_worker_cannot_send_or_write() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "l02", &[]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        let settings = settings_of(&env.ctx);
+        let (ta, tb) = (Uuid::new_v4(), Uuid::new_v4());
+
+        // A claims, then its lease runs out.
+        let a = svc::claim(&env.ctx.db, &s, r.id, ta)
+            .await
+            .unwrap()
+            .unwrap();
+        expire_lease(&env.ctx, r.id).await;
+
+        // B takes over, and sends and persists.
+        let b = svc::claim(&env.ctx.db, &s, r.id, tb)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(b.attempts, 2);
+        let Prepared::Ready(mail) = svc::recheck_and_render(&env.ctx.db, &settings, &b)
+            .await
+            .unwrap()
+        else {
+            panic!("ready")
+        };
+        assert!(svc::revalidate(&env.ctx.db, &s, r.id, tb, "<b@test>")
+            .await
+            .unwrap());
+        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        assert_eq!(svc::mark_sent(&env.ctx.db, r.id, tb).await.unwrap(), 1);
+
+        // A wakes up: revalidate finds no row (so it must not send), and every write is fenced.
+        assert!(!svc::revalidate(&env.ctx.db, &s, r.id, ta, "<a@test>")
+            .await
+            .unwrap());
+        assert_eq!(svc::mark_sent(&env.ctx.db, r.id, ta).await.unwrap(), 0);
+        assert_eq!(
+            svc::skip(&env.ctx.db, r.id, ta, "opted_out").await.unwrap(),
+            0
+        );
+        assert_eq!(
+            svc::fail_transient(&env.ctx.db, &s, r.id, ta, "x", "x", false)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            svc::fail_permanent(&env.ctx.db, r.id, ta, "x", "x")
+                .await
+                .unwrap(),
+            0
+        );
+        let _ = a;
+
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!((after.status.as_str(), after.attempts), ("sent", 2));
+        assert!(after.lease_token.is_none());
+        assert_eq!(
+            after.message_id.as_deref(),
+            Some("<b@test>"),
+            "A's revalidate wrote nothing"
+        );
+        assert_eq!(env.smtp.messages().len(), 1, "A did not send");
+    })
+    .await;
+}
+
+/// TC-EMAIL-LEASE-02 through the real worker: it loses its lease while preparing and must not
+/// send; it logs `email_lease_lost_before_send`.
+#[tokio::test]
+#[serial]
+async fn tc_email_lease_02_the_worker_stops_before_smtp_when_its_lease_is_gone() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "l02w", &[]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        let tb = Uuid::new_v4();
+
+        // Hold the recheck (it reads `events`) so the test can steal the row meanwhile.
+        let blocker = env.ctx.db.begin().await.unwrap();
+        blocker
+            .execute_unprepared("LOCK TABLE events IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        log_capture::start();
+        let worker = {
+            let ctx = env.ctx.clone();
+            let id = r.id;
+            tokio::spawn(async move { run_worker(&ctx, id).await })
+        };
+        // Wait until the worker claimed (status sending) and is stuck in the recheck.
+        for _ in 0..100 {
+            if email(&env.ctx, r.id).await.status == "sending" {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(email(&env.ctx, r.id).await.status, "sending");
+        expire_lease(&env.ctx, r.id).await;
+        let b = svc::claim(&env.ctx.db, &s, r.id, tb)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(b.attempts, 2);
+        blocker.commit().await.unwrap();
+        worker.await.unwrap();
+        let logs = log_capture::stop();
+
+        assert!(logs.contains("email_lease_lost_before_send"), "{logs}");
+        assert!(
+            env.smtp.messages().is_empty(),
+            "the stale worker did not send"
+        );
+        let mid = email(&env.ctx, r.id).await;
+        assert_eq!(mid.status, "sending");
+        assert_eq!(mid.lease_token, Some(tb), "B still owns the row");
+
+        // B finishes normally.
+        let settings = settings_of(&env.ctx);
+        let Prepared::Ready(mail) = svc::recheck_and_render(&env.ctx.db, &settings, &b)
+            .await
+            .unwrap()
+        else {
+            panic!("ready")
+        };
+        assert!(svc::revalidate(&env.ctx.db, &s, r.id, tb, "<b@test>")
+            .await
+            .unwrap());
+        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        assert_eq!(svc::mark_sent(&env.ctx.db, r.id, tb).await.unwrap(), 1);
+        let done = email(&env.ctx, r.id).await;
+        assert_eq!((done.status.as_str(), done.attempts), ("sent", 2));
+        assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_email_lease_03_exactly_one_claimer_wins_every_round() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "l03", &[]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+
+        for round in 0..100 {
+            sql(
+                &env.ctx,
+                &format!(
+                    "UPDATE email_notifications SET status = 'pending', attempts = 0, \
+                     lease_token = NULL, lease_expires_at = NULL, available_at = now() \
+                     WHERE id = {}",
+                    r.id
+                ),
+            )
+            .await;
+            let barrier = Arc::new(tokio::sync::Barrier::new(10));
+            let mut tasks = Vec::new();
+            for _ in 0..10 {
+                let (db, s, barrier) = (env.ctx.db.clone(), s.clone(), barrier.clone());
+                let id = r.id;
+                tasks.push(tokio::spawn(async move {
+                    let token = Uuid::new_v4();
+                    barrier.wait().await;
+                    svc::claim(&db, &s, id, token).await.unwrap().map(|_| token)
+                }));
+            }
+            let mut winners = Vec::new();
+            for t in tasks {
+                if let Some(token) = t.await.unwrap() {
+                    winners.push(token);
+                }
+            }
+            assert_eq!(winners.len(), 1, "round {round}");
+            let after = email(&env.ctx, r.id).await;
+            assert_eq!(after.attempts, 1, "round {round}");
+            assert_eq!(after.lease_token, Some(winners[0]), "round {round}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_email_lease_03_variant_a_revalidated_lease_cannot_be_claimed() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "l03v", &[]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        let (ta, tb) = (Uuid::new_v4(), Uuid::new_v4());
+        svc::claim(&env.ctx.db, &s, r.id, ta)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(svc::revalidate(&env.ctx.db, &s, r.id, ta, "<a@test>")
+            .await
+            .unwrap());
+        // The window now covers send + persist margin.
+        let window = int(
+            &env.ctx,
+            &format!(
+                "SELECT round(extract(epoch FROM (lease_expires_at - now())))::bigint \
+                 FROM email_notifications WHERE id = {}",
+                r.id
+            ),
+        )
+        .await;
+        let expected =
+            i64::try_from(s.send_timeout_seconds + s.email_persist_margin_seconds).unwrap();
+        assert!(
+            (expected - 2..=expected).contains(&window),
+            "window {window} vs {expected}"
+        );
+        assert!(svc::claim(&env.ctx.db, &s, r.id, tb)
+            .await
+            .unwrap()
+            .is_none());
+        assert_eq!(email(&env.ctx, r.id).await.lease_token, Some(ta));
+        // The sweep ignores it too (the lease is valid).
+        assert!(svc::sweep(&env.ctx.db, &s).await.unwrap().is_empty());
+        assert_eq!(svc::mark_sent(&env.ctx.db, r.id, ta).await.unwrap(), 1);
+        assert!(email(&env.ctx, r.id).await.lease_token.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_email_lease_04_a_send_without_a_result_is_recovered_and_resent() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "l04", &[]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        let settings = settings_of(&env.ctx);
+        let domain = settings.mail.domain.clone();
+
+        // A: claim, revalidate, send (SMTP accepts); the result is never written (crash).
+        let ta = Uuid::new_v4();
+        let a = svc::claim(&env.ctx.db, &s, r.id, ta)
+            .await
+            .unwrap()
+            .unwrap();
+        let Prepared::Ready(mail) = svc::recheck_and_render(&env.ctx.db, &settings, &a)
+            .await
+            .unwrap()
+        else {
+            panic!("ready")
+        };
+        let mid = format!("<en-{}@{domain}>", a.pid);
+        assert!(svc::revalidate(&env.ctx.db, &s, r.id, ta, &mid)
+            .await
+            .unwrap());
+        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        drop(mail);
+        let stuck = email(&env.ctx, r.id).await;
+        assert_eq!(stuck.status, "sending");
+        assert!(stuck.send_started_at.is_some());
+        expire_lease(&env.ctx, r.id).await;
+
+        // Sweep (runs the job inline in ForegroundBlocking): B claims, resends, persists.
+        log_capture::start();
+        let report = svc::sweep_and_enqueue(&env.ctx, &s).await.unwrap();
+        let logs = log_capture::stop();
+        assert_eq!(report.marked, vec![r.id]);
+        assert!(logs.contains("email_outcome_unknown_resend"), "{logs}");
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!((after.status.as_str(), after.attempts), ("sent", 2));
+        assert!(after.send_started_at.is_some());
+        let messages = env.smtp.messages();
+        assert_eq!(messages.len(), 2, "the duplicate is the documented risk");
+        assert_eq!(message_id_of(&messages[0]), mid);
+        assert_eq!(
+            message_id_of(&messages[1]),
+            mid,
+            "same Message-ID on the duplicate"
+        );
+        assert_eq!(after.message_id.as_deref(), Some(mid.as_str()));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_email_lease_04_variant_out_of_attempts_is_closed_as_outcome_unknown() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "l04v", &[]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        let settings = settings_of(&env.ctx);
+        let ta = Uuid::new_v4();
+        let a = svc::claim(&env.ctx.db, &s, r.id, ta)
+            .await
+            .unwrap()
+            .unwrap();
+        let Prepared::Ready(mail) = svc::recheck_and_render(&env.ctx.db, &settings, &a)
+            .await
+            .unwrap()
+        else {
+            panic!("ready")
+        };
+        assert!(svc::revalidate(&env.ctx.db, &s, r.id, ta, "<a@test>")
+            .await
+            .unwrap());
+        assert_eq!(svc::send(&env.ctx, &s, &mail).await, SendResult::Sent);
+        // A crashed on its last attempt.
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE email_notifications SET attempts = {} WHERE id = {}",
+                s.email_max_attempts, r.id
+            ),
+        )
+        .await;
+        expire_lease(&env.ctx, r.id).await;
+
+        let marked = svc::sweep(&env.ctx.db, &s).await.unwrap();
+        assert!(marked.is_empty(), "nothing left to enqueue");
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.last_error_code.as_deref(), Some("outcome_unknown"));
+        assert!(after.failed_at.is_some());
+        assert!(after.lease_token.is_none() && after.lease_expires_at.is_none());
+        assert_eq!(
+            int(
+                &env.ctx,
+                "SELECT count(*) FROM email_notifications WHERE status = 'sending'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(env.smtp.messages().len(), 1);
+
+        // Without a started send the closing code is lease_expired.
+        let r2 = rcpt(
+            &env,
+            "l04w",
+            &[
+                ("status", "'sending'"),
+                ("attempts", "5"),
+                ("lease_token", "gen_random_uuid()"),
+                ("lease_expires_at", "now() - interval '1 minute'"),
+            ],
+        )
+        .await;
+        svc::sweep(&env.ctx.db, &s).await.unwrap();
+        let closed = email(&env.ctx, r2.id).await;
+        assert_eq!(closed.status, "failed");
+        assert_eq!(closed.last_error_code.as_deref(), Some("lease_expired"));
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// admin retry (N10 #45)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn admin_retry_resets_a_failed_row_and_enqueues_it() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(
+            &env,
+            "adm",
+            &[
+                ("status", "'failed'"),
+                ("attempts", "5"),
+                ("failed_at", "now()"),
+                ("last_error_code", "'smtp_permanent'"),
+                ("last_error", "'rejected'"),
+            ],
+        )
+        .await;
+        let pid = email(&env.ctx, r.id).await.pid;
+
+        // Queue down: the UPDATE committed, the enqueue failure is only logged.
+        let down = queue_down(&env.ctx);
+        let row = svc::admin_retry(&down, pid).await.unwrap();
+        assert_eq!((row.status.as_str(), row.attempts), ("pending", 0));
+        assert!(row.queued_at.is_some() && row.failed_at.is_none());
+        assert!(row.last_error_code.is_none() && row.last_error.is_none());
+        assert!(env.smtp.messages().is_empty());
+
+        // Only a failed row can be retried.
+        match svc::admin_retry(&env.ctx, pid).await {
+            Err(AppError::InvalidStateTransition { from, to }) => {
+                assert_eq!((from.as_str(), to.as_str()), ("pending", "pending"));
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            svc::admin_retry(&env.ctx, Uuid::new_v4()).await,
+            Err(AppError::NotFound)
+        ));
+
+        // With a queue the retried row is sent.
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE email_notifications SET status = 'failed', failed_at = now(), attempts = 5 \
+                 WHERE id = {}",
+                r.id
+            ),
+        )
+        .await;
+        let sent = svc::admin_retry(&env.ctx, pid).await.unwrap();
+        assert_eq!((sent.status.as_str(), sent.attempts), ("sent", 1));
+        assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// tasks
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn the_sweep_task_enqueues_due_rows() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let due = rcpt(&env, "sw-due", &[]).await;
+        let later = rcpt(
+            &env,
+            "sw-later",
+            &[("available_at", "now() + interval '10 minutes'")],
+        )
+        .await;
+        sweep_task(&env.ctx).await;
+        assert_eq!(email(&env.ctx, due.id).await.status, "sent");
+        let l = email(&env.ctx, later.id).await;
+        assert_eq!((l.status.as_str(), l.attempts), ("pending", 0));
+        assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}
+
+async fn age(ctx: &AppContext, table: &str, column: &str, id: i64, days: i64) {
+    sql(
+        ctx,
+        &format!("UPDATE {table} SET {column} = now() - interval '{days} days' WHERE id = {id}"),
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn purge_history_deletes_only_rows_past_retention() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        assert_eq!((s.outbox_retention_days, s.email_retention_days), (30, 180));
+
+        // Outbox: processed 31 d (purged), processed 29 d, failed 40 d, pending 40 d (kept).
+        let mut outbox = Vec::new();
+        for (status, extra, days) in [
+            ("processed", "processed_at", 31),
+            ("processed", "processed_at", 29),
+            ("failed", "failed_at", 40),
+            ("pending", "created_at", 40),
+        ] {
+            let st = format!("'{status}'");
+            let mut overrides: Vec<(&str, &str)> = vec![("status", st.as_str())];
+            if status == "processed" {
+                overrides.push(("processed_at", "now()"));
+            }
+            if status == "failed" {
+                overrides.push(("failed_at", "now()"));
+            }
+            let id = int(
+                &env.ctx,
+                &format!(
+                    "{} RETURNING id",
+                    crate::support::outbox_insert_sql(env.event_id, &overrides)
+                ),
+            )
+            .await;
+            age(&env.ctx, "outbox_events", extra, id, days).await;
+            outbox.push(id);
+        }
+        // Emails: created 181 d (purged, any status), 179 d (kept), one referencing a purged outbox row.
+        let old_sent = rcpt(
+            &env,
+            "pg-old",
+            &[("status", "'skipped'"), ("skipped_reason", "'opted_out'")],
+        )
+        .await;
+        let new_row = rcpt(&env, "pg-new", &[]).await;
+        let linked = rcpt(
+            &env,
+            "pg-linked",
+            &[("outbox_event_id", &outbox[0].to_string())],
+        )
+        .await;
+        age(
+            &env.ctx,
+            "email_notifications",
+            "created_at",
+            old_sent.id,
+            181,
+        )
+        .await;
+        age(
+            &env.ctx,
+            "email_notifications",
+            "created_at",
+            new_row.id,
+            179,
+        )
+        .await;
+        age(&env.ctx, "email_notifications", "created_at", linked.id, 10).await;
+
+        run_task::<App>(
+            &env.ctx,
+            Some(&"purge_history".to_string()),
+            &task::Vars::default(),
+        )
+        .await
+        .expect("purge_history task");
+
+        let exists = |table: &'static str, id: i64| {
+            let ctx = env.ctx.clone();
+            async move {
+                int(
+                    &ctx,
+                    &format!("SELECT count(*) FROM {table} WHERE id = {id}"),
+                )
+                .await
+                    == 1
+            }
+        };
+        assert!(
+            !exists("outbox_events", outbox[0]).await,
+            "processed 31 d is purged"
+        );
+        assert!(
+            exists("outbox_events", outbox[1]).await,
+            "processed 29 d stays"
+        );
+        assert!(exists("outbox_events", outbox[2]).await, "failed rows stay");
+        assert!(
+            exists("outbox_events", outbox[3]).await,
+            "pending rows stay"
+        );
+        assert!(!exists("email_notifications", old_sent.id).await);
+        assert!(exists("email_notifications", new_row.id).await);
+        // The email that referenced the purged outbox row lives on, with a NULL reference.
+        let kept = email(&env.ctx, linked.id).await;
+        assert_eq!(kept.outbox_event_id, None);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn purge_history_works_in_batches() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let s = settings_of(&env.ctx).notifications.clone();
+        bulk_users(&env.ctx, "pb", 1, 7, "'ok'").await;
+        sql(
+            &env.ctx,
+            &format!(
+                "INSERT INTO email_notifications \
+                   (pid, notification_type, user_id, event_id, recipient_email, dedupe_key, created_at) \
+                 SELECT gen_random_uuid(), 'event_published', u.id, {e}, u.email, \
+                        'event_published:{e}:' || u.id, \
+                        CASE WHEN u.email IN ('pb6@bulk.test', 'pb7@bulk.test') \
+                             THEN now() - interval '10 days' ELSE now() - interval '200 days' END \
+                   FROM users u WHERE u.email LIKE 'pb%@bulk.test'",
+                e = env.event_id
+            ),
+        )
+        .await;
+        let report = event_platform::tasks::purge_history::purge(&env.ctx.db, &s, 2)
+            .await
+            .unwrap();
+        assert_eq!(report.email_notifications, 5, "batches of 2: 2 + 2 + 1");
+        assert_eq!(report.outbox_events, 0);
+        assert_eq!(
+            int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
+            2
+        );
+        // Idempotent.
+        let again = event_platform::tasks::purge_history::purge(&env.ctx.db, &s, 2)
+            .await
+            .unwrap();
+        assert_eq!(again, event_platform::tasks::purge_history::PurgeReport::default());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_worker_job_and_the_sweep_share_the_unique_key() {
+    // Payload and key are covered by unit tests; here the enqueue path of a real row is checked
+    // through `svc::enqueue` in ForegroundBlocking: the job runs inline and sends once.
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = rcpt(&env, "enq", &[]).await;
+        svc::enqueue(&env.ctx, r.id).await.unwrap();
+        assert_eq!(email(&env.ctx, r.id).await.status, "sent");
+        assert_eq!(svc::unique_key(r.id), format!("email:{}", r.id));
+        assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}

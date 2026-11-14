@@ -2,6 +2,7 @@
 
 pub mod admin_users;
 pub mod auth_email;
+pub mod email_notifications;
 pub mod events;
 pub mod identity;
 pub mod outbox;

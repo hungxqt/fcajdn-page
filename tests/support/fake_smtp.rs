@@ -62,6 +62,26 @@ impl ReceivedMessage {
         out
     }
 
+    /// Decoded body of the first MIME part whose content type is `mimetype`
+    /// (`text/plain`, `text/html`).
+    pub fn part(&self, mimetype: &str) -> String {
+        fn find(mail: &mailparse::ParsedMail<'_>, mimetype: &str) -> Option<String> {
+            if mail.subparts.is_empty() && mail.ctype.mimetype == mimetype {
+                return mail.get_body().ok();
+            }
+            mail.subparts.iter().find_map(|p| find(p, mimetype))
+        }
+        let parsed = mailparse::parse_mail(self.data.as_bytes()).expect("parse mail");
+        find(&parsed, mimetype).unwrap_or_else(|| panic!("no {mimetype} part in the mail"))
+    }
+
+    /// Value of the top-level header `name` (case-insensitive), decoded.
+    pub fn header(&self, name: &str) -> Option<String> {
+        use mailparse::MailHeaderMap;
+        let parsed = mailparse::parse_mail(self.data.as_bytes()).expect("parse mail");
+        parsed.headers.get_first_value(name)
+    }
+
     /// The raw one-time token in the mail link (`?token=<43 url-safe chars>`).
     pub fn token(&self) -> String {
         let re = Regex::new(r"token=([A-Za-z0-9_-]{43})").expect("regex");

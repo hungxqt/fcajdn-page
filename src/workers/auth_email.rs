@@ -178,7 +178,7 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
 
 /// Result of one send attempt (design 10.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SendOutcome {
+pub enum SendOutcome {
     Sent,
     /// Worth retrying: SMTP 4xx, connection, TLS, timeout, unknown.
     Transient(&'static str),
@@ -188,7 +188,7 @@ enum SendOutcome {
 
 /// Loco 1.3.1 wraps lettre's SMTP failure as `Error::Smtp(lettre::transport::smtp::Error)`,
 /// which exposes `is_permanent`, `is_transient`, `is_timeout` and `is_tls`.
-fn classify_send(
+pub fn classify_send(
     result: std::result::Result<Result<()>, tokio::time::error::Elapsed>,
 ) -> SendOutcome {
     match result {
