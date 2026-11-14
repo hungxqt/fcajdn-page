@@ -162,18 +162,23 @@ mod tests {
     }
 
     #[test]
-    fn user_supplied_name_is_escaped_in_html_only() {
-        let email = AuthMailer::build_email(
-            &settings(),
-            AuthEmailKind::Verification,
-            "x@example.test",
-            "<script>alert(1)</script>",
-            "tok",
-        )
-        .unwrap();
-        assert!(!email.html.contains("<script>"), "{}", email.html);
-        assert!(email.html.contains("&lt;script&gt;"), "{}", email.html);
-        // Plain text is not HTML: the name is kept verbatim.
-        assert!(email.text.contains("<script>alert(1)</script>"));
+    fn user_supplied_name_is_never_echoed_in_auth_mails() {
+        // SEC-03: the address may not belong to the person who typed the name.
+        for kind in [AuthEmailKind::Verification, AuthEmailKind::PasswordReset] {
+            let email = AuthMailer::build_email(
+                &settings(),
+                kind,
+                "x@example.test",
+                "Lan
+
+SECURITY ALERT <script>alert(1)</script>",
+                "tok",
+            )
+            .unwrap();
+            for body in [&email.text, &email.html] {
+                assert!(!body.contains("SECURITY ALERT"), "{body}");
+                assert!(!body.contains("<script>"), "{body}");
+            }
+        }
     }
 }

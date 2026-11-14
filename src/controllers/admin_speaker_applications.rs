@@ -10,7 +10,7 @@ use crate::{
     extractors::{
         current_user::RequireAdmin,
         listing::PageParams,
-        valid_json::{trimmed, trimmed_opt, OptionalValidJson, ValidJson, ValidQuery},
+        valid_json::{single_line, single_line_opt, OptionalValidJson, ValidJson, ValidQuery},
     },
     services::speakers::{self, ApplicationSort},
     views::{
@@ -30,14 +30,14 @@ pub struct AdminListQuery {
 
 #[derive(Debug, Default, Deserialize, Validate)]
 pub struct ApproveParams {
-    #[serde(default, deserialize_with = "trimmed_opt")]
+    #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(max = 1000, message = "Ghi chú tối đa 1000 ký tự."))]
     pub note: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct RejectParams {
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(min = 1, max = 1000, message = "Ghi chú phải từ 1 đến 1000 ký tự."))]
     pub note: String,
 }

@@ -9,7 +9,7 @@ pub use super::_entities::users::{self, ActiveModel, Entity, Model};
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    extractors::valid_json::{normalized_email, trimmed},
+    extractors::valid_json::{normalized_email, single_line},
 };
 
 /// Password bounds (design 7.6). Constants rather than settings: `validator` attributes need
@@ -29,7 +29,7 @@ pub struct RegisterParams {
     pub email: String,
     #[validate(length(min = 12, max = 128, message = "Mật khẩu phải từ 12 đến 128 ký tự."))]
     pub password: String,
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(min = 2, max = 100, message = "Tên phải từ 2 đến 100 ký tự."))]
     pub name: String,
     /// Explicit opt-in (Q27). Accepted, validated and stored as an enabled

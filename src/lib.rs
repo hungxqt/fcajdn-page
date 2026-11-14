@@ -9,6 +9,7 @@ pub mod extractors;
 pub mod initializers;
 pub mod mailers;
 pub mod models;
+pub mod request_log;
 pub mod services;
 pub mod settings;
 pub mod tasks;

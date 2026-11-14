@@ -46,6 +46,13 @@ server:
     secure_headers:
       enable: true
       preset: github
+      # Strict policy the sessionStorage token decision relies on (design 11.2, 11.7, SEC-01).
+      # Add the exact asset origins the SPA needs here; never a bare `https:`.
+      overrides:
+        Content-Security-Policy: "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Referrer-Policy: "no-referrer"
+        X-Frame-Options: "DENY"
+        Cross-Origin-Opener-Policy: "same-origin"
     cors:
       enable: true
       allow_origins: ["<%= get_env(name="FRONTEND_ORIGIN") %>"]

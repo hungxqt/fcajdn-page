@@ -5,7 +5,7 @@
 //! row lock and returns the job to enqueue; the public wrapper enqueues after commit and never
 //! fails because of the queue (design 5.6, 7.2 step 4).
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use chrono::{Duration, Utc};
 use loco_rs::{app::AppContext, hash, model::ModelError};
@@ -13,6 +13,7 @@ use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseTransaction, DbBackend,
     EntityTrait, IntoActiveModel, Statement, TransactionTrait,
 };
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::{
     authz::{AccountStatus, Actor},
@@ -45,17 +46,52 @@ fn now() -> chrono::DateTime<chrono::FixedOffset> {
 // password hashing helpers (Argon2 is CPU-bound: keep it off the async workers)
 // ---------------------------------------------------------------------------------------------
 
+/// How long a request waits for an Argon2 slot before it is answered with `503` (SEC-08).
+const ARGON2_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Process-wide bound on concurrent Argon2 work: each hash costs about 19 MiB and 50 ms of CPU,
+/// so an unbounded burst would exhaust memory. Sized to twice the cores, at least 2.
+fn argon2_semaphore() -> &'static Arc<Semaphore> {
+    static SEM: OnceLock<Arc<Semaphore>> = OnceLock::new();
+    SEM.get_or_init(|| {
+        let cores = std::thread::available_parallelism().map_or(2, std::num::NonZeroUsize::get);
+        Arc::new(Semaphore::new((cores * 2).max(2)))
+    })
+}
+
+/// Take one permit, or fail with `503` when none frees up within `wait`.
+async fn acquire_permit(
+    sem: &Arc<Semaphore>,
+    wait: std::time::Duration,
+) -> Result<OwnedSemaphorePermit, AppError> {
+    match tokio::time::timeout(wait, Arc::clone(sem).acquire_owned()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) => Err(AppError::Internal("argon2 semaphore closed".to_string())),
+        Err(_) => Err(AppError::ServiceUnavailable(
+            "argon2 concurrency limit reached".to_string(),
+        )),
+    }
+}
+
 async fn hash_blocking(password: String) -> Result<String, AppError> {
-    tokio::task::spawn_blocking(move || hash::hash_password(&password))
-        .await
-        .map_err(|e| AppError::Internal(format!("password hashing task failed: {e}")))?
-        .map_err(AppError::from)
+    let permit = acquire_permit(argon2_semaphore(), ARGON2_WAIT).await?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        hash::hash_password(&password)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("password hashing task failed: {e}")))?
+    .map_err(AppError::from)
 }
 
 async fn verify_blocking(password: String, hashed: String) -> Result<bool, AppError> {
-    tokio::task::spawn_blocking(move || hash::verify_password(&password, &hashed))
-        .await
-        .map_err(|e| AppError::Internal(format!("password verification task failed: {e}")))
+    let permit = acquire_permit(argon2_semaphore(), ARGON2_WAIT).await?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        hash::verify_password(&password, &hashed)
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("password verification task failed: {e}")))
 }
 
 /// Process-wide Argon2 hash of a constant string. Verifying against it costs the same as a real
@@ -473,7 +509,20 @@ pub async fn change_password(
         return Err(AppError::Unauthorized);
     };
 
+    // A wrong current password counts as a failed login (SEC-02): same atomic counter and lock
+    // as `login`, taken outside any row lock. A locked account answers without running Argon2.
+    if user.locked_until.is_some_and(|until| until > now()) {
+        return Err(AppError::InvalidCredentials);
+    }
     if !verify_blocking(current.to_string(), user.password.clone()).await? {
+        let settings = AppSettings::get(ctx)?;
+        record_failed_login(
+            ctx,
+            user.id,
+            settings.auth.login_max_failed_attempts,
+            settings.auth.login_lockout_minutes,
+        )
+        .await?;
         return Err(AppError::InvalidCredentials);
     }
     if verify_blocking(new.to_string(), user.password.clone()).await? {
@@ -590,7 +639,30 @@ pub async fn suspend_in_tx(
 
 #[cfg(test)]
 mod tests {
+    use std::{sync::Arc, time::Duration};
+
     use loco_rs::hash;
+    use tokio::sync::Semaphore;
+
+    use super::acquire_permit;
+    use crate::errors::AppError;
+
+    #[tokio::test]
+    async fn argon2_gate_bounds_concurrency_and_answers_503() {
+        let sem = Arc::new(Semaphore::new(2));
+        let a = acquire_permit(&sem, Duration::from_millis(50))
+            .await
+            .unwrap();
+        let _b = acquire_permit(&sem, Duration::from_millis(50))
+            .await
+            .unwrap();
+        let third = acquire_permit(&sem, Duration::from_millis(50)).await;
+        assert!(matches!(third, Err(AppError::ServiceUnavailable(_))));
+        drop(a);
+        assert!(acquire_permit(&sem, Duration::from_millis(50))
+            .await
+            .is_ok());
+    }
 
     /// V11 (design 7.6, 18.3): timing of Loco's Argon2id defaults in a release build.
     /// Prints only the PHC parameter prefix, never a salt or digest.

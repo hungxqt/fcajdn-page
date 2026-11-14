@@ -288,7 +288,7 @@ mod tests {
             ("QUEUE_URL", SECURE),
             (
                 "JWT_SECRET",
-                "dGVzdC1vbmx5LWZha2UtcHJvZC1zZWNyZXQtMDEyMzQ1Njc4OS1hYmNkZWZnaGlqa2xtbg==",
+                "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==",
             ),
             (
                 "UNSUBSCRIBE_TOKEN_SECRET",
@@ -337,5 +337,90 @@ mod tests {
         ));
         assert!(loco_rs::doctor::check_production_safety(&cfg).valid());
         assert!(check_config(&Environment::Production, &cfg, false).is_ok());
+
+        // SEC-07: the same fake values pass the production secret and URL checks.
+        let settings = crate::settings::AppSettings::from_config(&cfg).expect("settings");
+        crate::settings::enforce_production(&Environment::Production, &cfg, &settings)
+            .expect("production settings are strong");
+    }
+
+    /// SEC-01: the real `config/production.yaml` secure-header overrides, applied by Loco's own
+    /// `SecureHeaders` layer on a live socket.
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn production_secure_headers_are_strict() {
+        use loco_rs::controller::middleware::secure_headers::SecureHeaders;
+
+        let _guard = EnvGuard::set(&[
+            ("DATABASE_URL", SECURE),
+            ("QUEUE_URL", SECURE),
+            (
+                "JWT_SECRET",
+                "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==",
+            ),
+            (
+                "UNSUBSCRIBE_TOKEN_SECRET",
+                "test-only-fake-unsubscribe-secret-0123456789",
+            ),
+            ("HOST", "https://events.example.com"),
+            ("FRONTEND_URL", "https://events.example.com"),
+            ("FRONTEND_ORIGIN", "https://events.example.com"),
+            ("MAILER_HOST", "email-smtp.ap-southeast-1.amazonaws.com"),
+            ("MAILER_USER", "smtp-user"),
+            ("MAILER_PASSWORD", "smtp-pass"),
+            ("MAIL_FROM", "Event Platform <no-reply@example.com>"),
+            ("MAIL_DOMAIN", "example.com"),
+        ]);
+        let cfg = Environment::Production
+            .load()
+            .expect("load config/production.yaml");
+        let sh = cfg
+            .server
+            .middlewares
+            .secure_headers
+            .expect("production secure_headers block");
+        assert!(sh.enable);
+
+        let app = axum::Router::new()
+            .route("/", axum::routing::get(|| async { "ok" }))
+            .layer(SecureHeaders::new(&sh).expect("secure headers layer"));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.ok();
+        });
+        let response = reqwest::get(format!("http://{addr}/")).await.unwrap();
+        server.abort();
+        let h = response.headers();
+        let get = |name: &str| h.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+
+        let csp = get("content-security-policy");
+        for directive in [
+            "default-src 'self'",
+            "script-src 'self'",
+            "connect-src 'self'",
+            "img-src 'self' data:",
+            "style-src 'self'",
+            "font-src 'self'",
+            "object-src 'none'",
+            "base-uri 'none'",
+            "form-action 'self'",
+            "frame-ancestors 'none'",
+        ] {
+            assert!(
+                csp.split("; ").any(|d| d == directive),
+                "CSP lacks `{directive}`: {csp}"
+            );
+        }
+        assert!(!csp.contains("https:"), "no bare https: source: {csp}");
+        assert!(
+            !csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"),
+            "{csp}"
+        );
+        assert_eq!(get("referrer-policy"), "no-referrer");
+        assert_eq!(get("x-frame-options"), "DENY");
+        assert_eq!(get("cross-origin-opener-policy"), "same-origin");
+        assert_eq!(get("x-content-type-options"), "nosniff");
+        assert!(get("strict-transport-security").starts_with("max-age="));
     }
 }

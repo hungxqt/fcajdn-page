@@ -7,7 +7,7 @@ use validator::Validate;
 use crate::{
     extractors::{
         current_user::CurrentUser,
-        valid_json::{trimmed_opt, ValidJson},
+        valid_json::{single_line_opt, ValidJson},
     },
     models::users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     services::identity,
@@ -16,7 +16,7 @@ use crate::{
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateMeParams {
-    #[serde(default, deserialize_with = "trimmed_opt")]
+    #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(
         min = NAME_MIN_LENGTH,
         max = NAME_MAX_LENGTH,

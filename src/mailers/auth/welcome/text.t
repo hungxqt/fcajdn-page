@@ -1,4 +1,4 @@
-Xin chào {{ name }},
+Xin chào,
 
 Cảm ơn bạn đã đăng ký tài khoản. Hãy xác minh địa chỉ email bằng liên kết sau (có hiệu lực trong {{ ttl_hours }} giờ):
 

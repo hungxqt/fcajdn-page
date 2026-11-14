@@ -58,6 +58,8 @@ impl Hooks for App {
         // the parsed value and the process-wide notification rate limiter (design 10.11).
         crate::transport::check(&ctx)?;
         let settings = AppSettings::from_config(&ctx.config)?;
+        // Weak secrets or non-HTTPS URLs fail the production boot (design 11.2, 11.9; SEC-07).
+        crate::settings::enforce_production(&ctx.environment, &ctx.config, &settings)?;
         ctx.shared_store
             .insert(std::sync::Arc::new(RateLimiter::new(
                 settings.notifications.max_sends_per_second,

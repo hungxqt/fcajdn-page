@@ -1,4 +1,4 @@
-Xin chào {{ name }},
+Xin chào,
 
 Chúng tôi nhận được yêu cầu đặt lại mật khẩu cho tài khoản của bạn. Dùng liên kết sau để đặt mật khẩu mới (có hiệu lực trong {{ ttl_minutes }} phút):
 

@@ -7,13 +7,12 @@ use serde::Deserialize;
 use validator::Validate;
 
 use super::speaker_applications::{
-    expertise_rules, links_json, trimmed_vec_opt, LinkParam, BIO_MAX, BIO_MIN, HEADLINE_MAX,
-    HEADLINE_MIN,
+    expertise_rules, links_json, LinkParam, BIO_MAX, BIO_MIN, HEADLINE_MAX, HEADLINE_MIN,
 };
 use crate::{
     extractors::{
         current_user::CurrentUser,
-        valid_json::{trimmed_opt, ValidJson},
+        valid_json::{multi_line_opt, single_line_opt, single_line_vec_opt, ValidJson},
     },
     services::speakers::{self, ProfilePatch},
     views::speakers::{PublicSpeakerView, SpeakerProfileView},
@@ -23,21 +22,21 @@ use crate::{
 /// `user_id` and `source_application_id` are not fields here and are ignored if sent.
 #[derive(Debug, Deserialize, Validate)]
 pub struct UpdateSpeakerProfileParams {
-    #[serde(default, deserialize_with = "trimmed_opt")]
+    #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(
         min = HEADLINE_MIN,
         max = HEADLINE_MAX,
         message = "Tiêu đề phải từ 5 đến 150 ký tự."
     ))]
     pub headline: Option<String>,
-    #[serde(default, deserialize_with = "trimmed_opt")]
+    #[serde(default, deserialize_with = "multi_line_opt")]
     #[validate(length(
         min = BIO_MIN,
         max = BIO_MAX,
         message = "Giới thiệu phải từ 50 đến 5000 ký tự."
     ))]
     pub bio: Option<String>,
-    #[serde(default, deserialize_with = "trimmed_vec_opt")]
+    #[serde(default, deserialize_with = "single_line_vec_opt")]
     #[validate(custom(function = "expertise_rules"))]
     pub expertise: Option<Vec<String>>,
     #[serde(default)]

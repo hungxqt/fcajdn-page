@@ -23,6 +23,9 @@ pub struct OptionalValidJson<T>(pub T);
 
 fn json_rejection(rejection: &JsonRejection) -> Error {
     let status = rejection.status();
+    if let Some(field) = nul_field(&rejection.body_text()) {
+        return nul_error(&field);
+    }
     let err = AppError::InvalidRequest(rejection.body_text());
     match status {
         // Syntax, data and content-type problems are all `invalid_request` / 400.
@@ -90,8 +93,7 @@ where
         if !json_type {
             return Err(AppError::InvalidRequest("expected a JSON content type".into()).into());
         }
-        let value: T = serde_json::from_slice(&bytes)
-            .map_err(|e| AppError::InvalidRequest(format!("invalid JSON body: {e}")))?;
+        let Json(value) = Json::<T>::from_bytes(&bytes).map_err(|r| json_rejection(&r))?;
         value
             .validate()
             .map_err(|e| AppError::from_validation_errors(&e))?;
@@ -110,7 +112,15 @@ where
         let axum::extract::Query(value) =
             axum::extract::Query::<T>::from_request_parts(parts, state)
                 .await
-                .map_err(|r| AppError::InvalidRequest(r.body_text()))?;
+                .map_err(|r| {
+                    let text = r.body_text();
+                    // `q` is the only free-text query field.
+                    if text.contains(NUL_MARKER) {
+                        nul_error("q")
+                    } else {
+                        AppError::InvalidRequest(text).into()
+                    }
+                })?;
         value
             .validate()
             .map_err(|e| AppError::from_validation_errors(&e))?;
@@ -188,12 +198,195 @@ pub fn trimmed_double_option<'de, D: Deserializer<'de>>(
     ))
 }
 
+// ---------------------------------------------------------------------------------------------
+// Control characters (design 11.5, SEC-03)
+// ---------------------------------------------------------------------------------------------
+
+/// Message of the serde error raised for a NUL character. [`ValidJson`] turns it into a
+/// `400 validation_failed` on the offending field (a NUL would otherwise reach Postgres, which
+/// rejects it with an untyped error and a 500).
+pub const NUL_MARKER: &str = "contains_nul_character";
+
+/// Single-line text: strip every control character (tab, CR, LF, ESC, ...), then trim.
+///
+/// # Errors
+/// A NUL character is rejected, not stripped.
+pub fn clean_single_line(s: &str) -> Result<String, &'static str> {
+    if s.contains('\0') {
+        return Err(NUL_MARKER);
+    }
+    Ok(s.chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string())
+}
+
+/// Multi-line text: keep `\n`, turn `\r\n` into `\n`, strip every other control character, trim.
+///
+/// # Errors
+/// A NUL character is rejected, not stripped.
+pub fn clean_multi_line(s: &str) -> Result<String, &'static str> {
+    if s.contains('\0') {
+        return Err(NUL_MARKER);
+    }
+    Ok(s.replace("\r\n", "\n")
+        .chars()
+        .filter(|&c| c == '\n' || !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string())
+}
+
+fn single<'de, D: Deserializer<'de>>(s: &str) -> Result<String, D::Error> {
+    clean_single_line(s).map_err(<D::Error as serde::de::Error>::custom)
+}
+
+fn multi<'de, D: Deserializer<'de>>(s: &str) -> Result<String, D::Error> {
+    clean_multi_line(s).map_err(<D::Error as serde::de::Error>::custom)
+}
+
+/// serde `deserialize_with`: single-line text (see [`clean_single_line`]).
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn single_line<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    single::<D>(&String::deserialize(d)?)
+}
+
+/// Optional [`single_line`].
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn single_line_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(d)?
+        .map(|s| single::<D>(&s))
+        .transpose()
+}
+
+/// Optional [`single_line`] where an empty result is `None`.
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn single_line_nonempty_opt<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(single_line_opt(d)?.filter(|s| !s.is_empty()))
+}
+
+/// [`single_line`] for PATCH fields that cannot be cleared (`null` is an error).
+///
+/// # Errors
+/// Fails on `null`, a non-string or a NUL character.
+pub fn single_line_present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    single_line(d).map(Some)
+}
+
+/// [`single_line`] for PATCH fields that may be cleared (see [`double_option`]).
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn single_line_double_option<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    single_line_opt(d).map(Some)
+}
+
+/// Every item of a list, [`single_line`].
+///
+/// # Errors
+/// Fails on a non-string item or a NUL character.
+pub fn single_line_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Vec::<String>::deserialize(d)?
+        .iter()
+        .map(|s| single::<D>(s))
+        .collect()
+}
+
+/// Optional [`single_line_vec`].
+///
+/// # Errors
+/// Fails on a non-string item or a NUL character.
+pub fn single_line_vec_opt<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Vec<String>>, D::Error> {
+    Option::<Vec<String>>::deserialize(d)?
+        .map(|v| v.iter().map(|s| single::<D>(s)).collect())
+        .transpose()
+}
+
+/// serde `deserialize_with`: multi-line text (see [`clean_multi_line`]).
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn multi_line<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    multi::<D>(&String::deserialize(d)?)
+}
+
+/// Optional [`multi_line`].
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn multi_line_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::<String>::deserialize(d)?
+        .map(|s| multi::<D>(&s))
+        .transpose()
+}
+
+/// Optional [`multi_line`] where an empty result is `None`.
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn multi_line_nonempty_opt<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(multi_line_opt(d)?.filter(|s| !s.is_empty()))
+}
+
+/// [`multi_line`] for PATCH fields that cannot be cleared (`null` is an error).
+///
+/// # Errors
+/// Fails on `null`, a non-string or a NUL character.
+pub fn multi_line_present<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    multi_line(d).map(Some)
+}
+
+/// Field name for a serde error that carries [`NUL_MARKER`]: the last segment of the
+/// `path: message` prefix that `axum::Json` puts in front, without a list index. `None` when
+/// the error is something else.
+fn nul_field(message: &str) -> Option<String> {
+    if !message.contains(NUL_MARKER) {
+        return None;
+    }
+    let head = message.split(NUL_MARKER).next().unwrap_or("");
+    let path = head
+        .trim_end()
+        .trim_end_matches(':')
+        .rsplit(": ")
+        .next()
+        .unwrap_or("");
+    let last = path.rsplit('.').next().unwrap_or("");
+    let name = last.split('[').next().unwrap_or("");
+    let valid = !name.is_empty()
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    Some(if valid { name } else { "body" }.to_string())
+}
+
+fn nul_error(field: &str) -> Error {
+    AppError::validation(field, "contains_nul", "Giá trị không được chứa ký tự NUL.").into()
+}
+
 /// serde `deserialize_with`: trim and lowercase an email address.
 ///
 /// # Errors
-/// Fails when the value is not a string.
+/// Fails when the value is not a string or contains a NUL character.
 pub fn normalized_email<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    Ok(String::deserialize(d)?.trim().to_lowercase())
+    let s = String::deserialize(d)?;
+    if s.contains('\0') {
+        return Err(<D::Error as serde::de::Error>::custom(NUL_MARKER));
+    }
+    Ok(s.trim().to_lowercase())
 }
 
 #[cfg(test)]
@@ -271,6 +464,64 @@ mod tests {
         assert!(bad.validate().is_err());
         let bad: Patch = serde_json::from_str(r#"{"title":"ab"}"#).unwrap();
         assert!(bad.validate().is_err());
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct Text {
+        #[serde(deserialize_with = "single_line")]
+        one: String,
+        #[serde(default, deserialize_with = "multi_line_opt")]
+        many: Option<String>,
+        #[serde(default, deserialize_with = "single_line_vec_opt")]
+        items: Option<Vec<String>>,
+    }
+
+    #[test]
+    fn single_line_list_items_are_cleaned() {
+        let t: Text = serde_json::from_str(r#"{"one":"x","items":[" a\tb ","c"]}"#).unwrap();
+        assert_eq!(t.items, Some(vec!["ab".to_string(), "c".to_string()]));
+    }
+
+    #[test]
+    fn single_line_strips_every_control_character() {
+        let t: Text =
+            serde_json::from_str(r#"{"one":"  a\r\nb\tc\u001b[0m\u007fd\u0085e  "}"#).unwrap();
+        assert_eq!(t.one, "abc[0mde");
+    }
+
+    #[test]
+    fn multi_line_keeps_newlines_and_normalises_crlf() {
+        let t: Text =
+            serde_json::from_str(r#"{"one":"x","many":"\r\n a\r\nb\rc\u0007\n\nd \r\n"}"#).unwrap();
+        assert_eq!(t.many.as_deref(), Some("a\nbc\n\nd"));
+    }
+
+    #[test]
+    fn nul_is_rejected_by_every_variant() {
+        assert!(serde_json::from_str::<Text>(r#"{"one":"a\u0000b"}"#).is_err());
+        assert!(serde_json::from_str::<Text>(r#"{"one":"x","many":"a\u0000b"}"#).is_err());
+        assert!(serde_json::from_str::<Text>(r#"{"one":"x","items":["ok","a\u0000b"]}"#).is_err());
+        assert!(serde_json::from_str::<Text>(r#"{"one":"x","items":["a ok","b\u0001"]}"#).is_ok());
+        assert_eq!(clean_single_line("a\0b"), Err(NUL_MARKER));
+        assert_eq!(clean_multi_line("a\0b"), Err(NUL_MARKER));
+    }
+
+    #[test]
+    fn nul_field_is_read_from_the_axum_message() {
+        let msg = |path: &str| {
+            format!("Failed to deserialize the JSON body into the target type: {path}: {NUL_MARKER} at line 1 column 20")
+        };
+        assert_eq!(nul_field(&msg("name")).as_deref(), Some("name"));
+        assert_eq!(
+            nul_field(&msg("location.venue_name")).as_deref(),
+            Some("venue_name")
+        );
+        assert_eq!(nul_field(&msg("links[0].label")).as_deref(), Some("label"));
+        assert_eq!(
+            nul_field(&msg("expertise[1]")).as_deref(),
+            Some("expertise")
+        );
+        assert_eq!(nul_field("expected value at line 1").as_deref(), None);
     }
 
     #[test]

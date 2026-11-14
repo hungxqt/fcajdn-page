@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use loco_rs::{app::AppContext, config::Config, Error, Result};
+use loco_rs::{app::AppContext, config::Config, environment::Environment, Error, Result};
 use serde::Deserialize;
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,8 +63,16 @@ impl std::fmt::Debug for Secret {
     }
 }
 
-/// Minimum length of `unsubscribe_token_secret` (bytes).
+/// Minimum length of `unsubscribe_token_secret` (bytes) in every environment: a sanity floor
+/// that catches an empty or placeholder value in dev and test.
 pub const MIN_UNSUBSCRIBE_SECRET_LEN: usize = 16;
+
+/// Production minimum of `unsubscribe_token_secret` (bytes). The HMAC-SHA256 key should carry
+/// at least 256 bits of entropy; `deploy/.env.prod.example` asks for the same (SEC-07).
+pub const MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN: usize = 32;
+
+/// Production minimum of the decoded `auth.jwt.secret` (design 11.2: 64 random bytes).
+pub const MIN_PRODUCTION_JWT_SECRET_BYTES: usize = 64;
 
 /// `settings.notifications` (design 13.4, 10.4.7). Defaults are the 13.4 values, except
 /// `unsubscribe_token_secret`, which has none: an empty secret fails the boot.
@@ -218,6 +226,74 @@ impl NotificationSettings {
     }
 }
 
+/// What is wrong with the production secrets and URLs (an empty list means all fine). The
+/// messages never include the values.
+#[must_use]
+pub fn production_findings(
+    jwt_secret: Option<&str>,
+    unsubscribe_secret: &str,
+    frontend_url: &str,
+    cors_origins: &[String],
+) -> Vec<&'static str> {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+
+    let mut findings = Vec::new();
+    match jwt_secret.map(|s| STANDARD.decode(s.trim())) {
+        Some(Ok(bytes)) if bytes.len() >= MIN_PRODUCTION_JWT_SECRET_BYTES => {}
+        Some(Ok(_)) => findings.push("JWT_SECRET decodes to fewer than 64 bytes"),
+        Some(Err(_)) => findings.push("JWT_SECRET is not valid base64"),
+        None => findings.push("JWT_SECRET is not configured"),
+    }
+    if unsubscribe_secret.len() < MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN {
+        findings.push("UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes");
+    }
+    if !frontend_url.starts_with("https://") {
+        findings.push("FRONTEND_URL does not start with https://");
+    }
+    if cors_origins.iter().any(|o| o.trim() == "*") {
+        findings.push("a CORS allow-origin is the wildcard *");
+    } else if cors_origins.iter().any(|o| !o.starts_with("https://")) {
+        findings.push("a CORS allow-origin (FRONTEND_ORIGIN) does not start with https://");
+    }
+    findings
+}
+
+/// Refuse to boot in production on weak secrets or non-HTTPS URLs (design 11.2, 11.9, 11.12).
+/// Other environments are not checked.
+///
+/// # Errors
+/// When `environment` is production and [`production_findings`] is not empty.
+pub fn enforce_production(
+    environment: &Environment,
+    config: &Config,
+    settings: &AppSettings,
+) -> Result<()> {
+    if *environment != Environment::Production {
+        return Ok(());
+    }
+    let cors_origins: Vec<String> = config
+        .server
+        .middlewares
+        .cors
+        .as_ref()
+        .filter(|c| c.enable)
+        .map(|c| c.allow_origins.clone())
+        .unwrap_or_default();
+    let findings = production_findings(
+        config.get_jwt_config().ok().map(|j| j.secret.as_str()),
+        settings.notifications.unsubscribe_token_secret.expose(),
+        &settings.frontend_url,
+        &cors_origins,
+    );
+    if findings.is_empty() {
+        return Ok(());
+    }
+    Err(Error::string(&format!(
+        "refusing to boot in production with weak settings: {}",
+        findings.join("; ")
+    )))
+}
+
 impl AppSettings {
     /// Deserialize `config.settings` and check the `notifications` constraints (design 13.4).
     /// A missing block or key, or a violated constraint, is a boot error.
@@ -276,6 +352,125 @@ mod tests {
         assert_eq!(s.notifications.send_timeout_seconds, 30);
         assert_eq!(s.notifications.outbox_retention_days, 30);
         assert_eq!(s.notifications.email_retention_days, 180);
+    }
+
+    const GOOD_JWT: &str =
+        "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==";
+    const GOOD_UNSUB: &str = "test-only-fake-unsubscribe-secret-0123456789";
+    const GOOD_URL: &str = "https://events.example.com";
+
+    fn good_origins() -> Vec<String> {
+        vec!["https://events.example.com".to_string()]
+    }
+
+    fn findings(
+        jwt: Option<&str>,
+        unsub: &str,
+        url: &str,
+        origins: &[String],
+    ) -> Vec<&'static str> {
+        production_findings(jwt, unsub, url, origins)
+    }
+
+    #[test]
+    fn production_findings_accept_strong_settings() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        assert!(
+            STANDARD.decode(GOOD_JWT).unwrap().len() >= 64,
+            "fixture too short"
+        );
+        assert!(findings(Some(GOOD_JWT), GOOD_UNSUB, GOOD_URL, &good_origins()).is_empty());
+    }
+
+    #[test]
+    fn production_refuses_a_short_jwt_secret() {
+        // 48 bytes of base64
+        let short = "c2hvcnQtc2VjcmV0LXNob3J0LXNlY3JldC1zaG9ydC1zZWNyZXQtc2hvcnQtc2U=";
+        let f = findings(Some(short), GOOD_UNSUB, GOOD_URL, &good_origins());
+        assert_eq!(f, vec!["JWT_SECRET decodes to fewer than 64 bytes"]);
+        let f = findings(Some("not base64 !!"), GOOD_UNSUB, GOOD_URL, &good_origins());
+        assert_eq!(f, vec!["JWT_SECRET is not valid base64"]);
+        assert_eq!(
+            findings(None, GOOD_UNSUB, GOOD_URL, &good_origins()).len(),
+            1
+        );
+    }
+
+    #[test]
+    fn production_refuses_a_short_unsubscribe_secret() {
+        let f = findings(Some(GOOD_JWT), &"x".repeat(31), GOOD_URL, &good_origins());
+        assert_eq!(f, vec!["UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes"]);
+        assert!(findings(Some(GOOD_JWT), &"x".repeat(32), GOOD_URL, &good_origins()).is_empty());
+    }
+
+    #[test]
+    fn production_refuses_a_non_https_frontend_url() {
+        let f = findings(
+            Some(GOOD_JWT),
+            GOOD_UNSUB,
+            "http://events.example.com",
+            &good_origins(),
+        );
+        assert_eq!(f, vec!["FRONTEND_URL does not start with https://"]);
+    }
+
+    #[test]
+    fn production_refuses_wildcard_and_non_https_cors_origins() {
+        let f = findings(Some(GOOD_JWT), GOOD_UNSUB, GOOD_URL, &["*".to_string()]);
+        assert_eq!(f, vec!["a CORS allow-origin is the wildcard *"]);
+        let f = findings(
+            Some(GOOD_JWT),
+            GOOD_UNSUB,
+            GOOD_URL,
+            &["http://events.example.com".to_string()],
+        );
+        assert_eq!(
+            f,
+            vec!["a CORS allow-origin (FRONTEND_ORIGIN) does not start with https://"]
+        );
+    }
+
+    #[test]
+    fn findings_never_echo_the_values() {
+        let f = findings(
+            Some("c2VjcmV0LXZhbHVl"),
+            "hunter2-secret",
+            "http://leak.example.com",
+            &["http://leak.example.com".to_string()],
+        );
+        assert_eq!(f.len(), 4);
+        let all = f.join(" ");
+        for needle in ["c2VjcmV0LXZhbHVl", "hunter2", "leak.example.com"] {
+            assert!(!all.contains(needle), "{all}");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn weak_settings_are_refused_in_production_and_accepted_elsewhere() {
+        let mut cfg = Environment::Test.load().expect("load test config");
+        // Test config: short fake JWT secret, http frontend url. Not production-grade.
+        let settings = AppSettings::from_config(&cfg).expect("test settings");
+        let err = enforce_production(&Environment::Production, &cfg, &settings)
+            .expect_err("weak settings must be refused in production")
+            .to_string();
+        assert!(err.contains("refusing to boot in production"), "{err}");
+        assert!(err.contains("FRONTEND_URL"), "{err}");
+        assert!(!err.contains("localhost:3000"), "{err}");
+        assert!(enforce_production(&Environment::Test, &cfg, &settings).is_ok());
+        assert!(enforce_production(&Environment::Development, &cfg, &settings).is_ok());
+
+        // Strong values pass in production.
+        cfg.auth
+            .as_mut()
+            .and_then(|a| a.jwt.as_mut())
+            .expect("test jwt config")
+            .secret = GOOD_JWT.to_string();
+        let mut strong = settings;
+        strong.frontend_url = GOOD_URL.to_string();
+        strong.notifications.unsubscribe_token_secret = Secret::new(GOOD_UNSUB);
+        cfg.server.middlewares.cors = None;
+        assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());
     }
 
     #[test]

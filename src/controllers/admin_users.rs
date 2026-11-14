@@ -10,7 +10,7 @@ use crate::{
     extractors::{
         current_user::RequireAdmin,
         listing::PageParams,
-        valid_json::{trimmed, trimmed_opt, ValidJson, ValidQuery},
+        valid_json::{single_line, single_line_opt, ValidJson, ValidQuery},
     },
     services::admin_users::{self, UserFilter, UserSort},
     views::{
@@ -23,7 +23,7 @@ use crate::{
 pub struct UserListQuery {
     pub role: Option<String>,
     pub status: Option<String>,
-    #[serde(default, deserialize_with = "trimmed_opt")]
+    #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
     pub q: Option<String>,
     pub sort: Option<String>,
@@ -34,14 +34,14 @@ pub struct UserListQuery {
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct SuspendParams {
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
     pub reason: String,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct RevokeSpeakerParams {
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
     pub reason: String,
 }

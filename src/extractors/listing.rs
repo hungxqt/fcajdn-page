@@ -9,6 +9,8 @@ use crate::errors::AppError;
 
 pub const DEFAULT_PAGE_SIZE: u64 = 25;
 pub const MAX_PAGE_SIZE: u64 = 100;
+/// Upper bound of `page`, so `(page - 1) * page_size` always fits an `i64` (SEC-05).
+pub const MAX_PAGE: u64 = 1_000_000;
 
 const fn default_page() -> u64 {
     1
@@ -55,7 +57,11 @@ fn lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 #[derive(Debug, Clone, Copy, Deserialize, Validate)]
 pub struct PageParams {
     #[serde(default = "default_page", deserialize_with = "lenient_u64")]
-    #[validate(range(min = 1, message = "page must be at least 1."))]
+    #[validate(range(
+        min = 1,
+        max = 1_000_000,
+        message = "page must be between 1 and 1000000."
+    ))]
     pub page: u64,
     #[serde(default = "default_page_size", deserialize_with = "lenient_u64")]
     #[validate(range(min = 1, max = 100, message = "page_size must be between 1 and 100."))]
@@ -122,6 +128,10 @@ mod tests {
         assert!(ok(1, 100));
         assert!(ok(1_000, 25));
         assert!(!ok(0, 25));
+        assert!(ok(MAX_PAGE, 100));
+        assert!(!ok(MAX_PAGE + 1, 25));
+        assert!(!ok(u64::MAX, 100));
+        assert!(!ok(u64::MAX / 2, 100));
         assert!(!ok(1, 0));
         assert!(!ok(1, 101));
         assert!(PageParams::default().validate().is_ok());

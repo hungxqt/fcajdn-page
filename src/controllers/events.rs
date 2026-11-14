@@ -23,8 +23,9 @@ use crate::{
         current_user::{CurrentUser, OptionalUser},
         listing::PageParams,
         valid_json::{
-            double_option, present, trimmed, trimmed_double_option, trimmed_nonempty_opt,
-            trimmed_opt, trimmed_present, ValidJson, ValidQuery,
+            double_option, multi_line, multi_line_present, present, single_line,
+            single_line_double_option, single_line_nonempty_opt, single_line_opt,
+            single_line_present, ValidJson, ValidQuery,
         },
     },
     models::_entities::events as event_entity,
@@ -63,11 +64,11 @@ fn timezone_rule(tz: &str) -> std::result::Result<(), ValidationError> {
 pub struct LocationParams {
     #[serde(rename = "type")]
     pub kind: String,
-    #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
+    #[serde(default, deserialize_with = "single_line_nonempty_opt")]
     pub venue_name: Option<String>,
-    #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
+    #[serde(default, deserialize_with = "single_line_nonempty_opt")]
     pub venue_address: Option<String>,
-    #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
+    #[serde(default, deserialize_with = "single_line_nonempty_opt")]
     pub online_url: Option<String>,
 }
 
@@ -125,19 +126,19 @@ impl LocationParams {
 /// ignored by serde, so they cannot be mass-assigned.
 #[derive(Debug, Deserialize, Validate)]
 pub struct CreateEventParams {
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(
         min = TITLE_MIN,
         max = TITLE_MAX,
         message = "Tiêu đề phải từ 3 đến 200 ký tự."
     ))]
     pub title: String,
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "multi_line")]
     #[validate(length(min = 1, max = DESCRIPTION_MAX, message = "Mô tả phải từ 1 đến 20000 ký tự."))]
     pub description: String,
     pub starts_at: DateTime<FixedOffset>,
     pub ends_at: DateTime<FixedOffset>,
-    #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
+    #[serde(default, deserialize_with = "single_line_nonempty_opt")]
     #[validate(custom(function = "timezone_rule"))]
     pub timezone: Option<String>,
     #[validate(nested)]
@@ -148,7 +149,7 @@ pub struct CreateEventParams {
     pub registration_closes_at: Option<DateTime<FixedOffset>>,
     #[serde(default)]
     pub cancellation_deadline: Option<DateTime<FixedOffset>>,
-    #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
+    #[serde(default, deserialize_with = "single_line_nonempty_opt")]
     pub speaker_id: Option<String>,
 }
 
@@ -156,21 +157,21 @@ pub struct CreateEventParams {
 /// nullable; `null` on any other field is `invalid_request`.
 #[derive(Debug, Default, Deserialize, Validate)]
 pub struct UpdateEventParams {
-    #[serde(default, deserialize_with = "trimmed_present")]
+    #[serde(default, deserialize_with = "single_line_present")]
     #[validate(length(
         min = TITLE_MIN,
         max = TITLE_MAX,
         message = "Tiêu đề phải từ 3 đến 200 ký tự."
     ))]
     pub title: Option<String>,
-    #[serde(default, deserialize_with = "trimmed_present")]
+    #[serde(default, deserialize_with = "multi_line_present")]
     #[validate(length(min = 1, max = DESCRIPTION_MAX, message = "Mô tả phải từ 1 đến 20000 ký tự."))]
     pub description: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub starts_at: Option<DateTime<FixedOffset>>,
     #[serde(default, deserialize_with = "present")]
     pub ends_at: Option<DateTime<FixedOffset>>,
-    #[serde(default, deserialize_with = "trimmed_present")]
+    #[serde(default, deserialize_with = "single_line_present")]
     #[validate(custom(function = "timezone_rule"))]
     pub timezone: Option<String>,
     #[serde(default, deserialize_with = "present")]
@@ -183,13 +184,13 @@ pub struct UpdateEventParams {
     pub registration_closes_at: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default, deserialize_with = "double_option")]
     pub cancellation_deadline: Option<Option<DateTime<FixedOffset>>>,
-    #[serde(default, deserialize_with = "trimmed_double_option")]
+    #[serde(default, deserialize_with = "single_line_double_option")]
     pub speaker_id: Option<Option<String>>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct CancelParams {
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
     pub reason: String,
 }
@@ -212,7 +213,7 @@ pub struct EventListQuery {
     pub to: Option<String>,
     pub location_type: Option<String>,
     pub speaker_id: Option<String>,
-    #[serde(default, deserialize_with = "trimmed_opt")]
+    #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
     pub q: Option<String>,
     pub sort: Option<String>,

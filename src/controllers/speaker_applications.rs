@@ -4,7 +4,7 @@
 use loco_rs::prelude::{
     debug_handler, format, get, post, AppContext, Error, Path, Response, Result, Routes, State,
 };
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use validator::{Validate, ValidationError};
 
@@ -12,7 +12,10 @@ use crate::{
     extractors::{
         current_user::CurrentUser,
         listing::PageParams,
-        valid_json::{trimmed, trimmed_nonempty_opt, ValidJson, ValidQuery},
+        valid_json::{
+            multi_line, multi_line_nonempty_opt, single_line, single_line_vec, ValidJson,
+            ValidQuery,
+        },
     },
     services::speakers::{self, NewApplication},
     views::{common::ListResponse, speakers::SpeakerApplicationView},
@@ -31,10 +34,10 @@ const LINKS_MAX_ITEMS: u64 = 5;
 /// One external link of a speaker. Only `https` URLs are accepted.
 #[derive(Debug, Deserialize, Serialize, Validate)]
 pub struct LinkParam {
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(min = 1, max = 50, message = "Nhãn liên kết phải từ 1 đến 50 ký tự."))]
     pub label: String,
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(
         length(max = 2048, message = "URL tối đa 2048 ký tự."),
         url(message = "URL không hợp lệ."),
@@ -54,20 +57,6 @@ pub fn https_required(url: &str) -> Result<(), ValidationError> {
         e.message = Some("URL phải dùng https.".into());
         Err(e)
     }
-}
-
-/// serde `deserialize_with`: trim every item.
-pub fn trimmed_vec<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
-    Ok(Vec::<String>::deserialize(d)?
-        .into_iter()
-        .map(|s| s.trim().to_string())
-        .collect())
-}
-
-/// serde `deserialize_with`: trim every item of an optional list.
-pub fn trimmed_vec_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Vec<String>>, D::Error> {
-    Ok(Option::<Vec<String>>::deserialize(d)?
-        .map(|v| v.into_iter().map(|s| s.trim().to_string()).collect()))
 }
 
 /// 1 to 10 items of 2 to 50 characters each.
@@ -93,27 +82,27 @@ pub fn expertise_rules(items: &[String]) -> Result<(), ValidationError> {
 /// ...) are ignored by serde, so they cannot be mass-assigned.
 #[derive(Debug, Deserialize, Validate)]
 pub struct SubmitApplicationParams {
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "single_line")]
     #[validate(length(
         min = HEADLINE_MIN,
         max = HEADLINE_MAX,
         message = "Tiêu đề phải từ 5 đến 150 ký tự."
     ))]
     pub headline: String,
-    #[serde(deserialize_with = "trimmed")]
+    #[serde(deserialize_with = "multi_line")]
     #[validate(length(
         min = BIO_MIN,
         max = BIO_MAX,
         message = "Giới thiệu phải từ 50 đến 5000 ký tự."
     ))]
     pub bio: String,
-    #[serde(deserialize_with = "trimmed_vec")]
+    #[serde(deserialize_with = "single_line_vec")]
     #[validate(custom(function = "expertise_rules"))]
     pub expertise: Vec<String>,
     #[serde(default)]
     #[validate(length(max = LINKS_MAX_ITEMS, message = "Tối đa 5 liên kết."), nested)]
     pub links: Vec<LinkParam>,
-    #[serde(default, deserialize_with = "trimmed_nonempty_opt")]
+    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
     #[validate(length(max = MOTIVATION_MAX, message = "Động lực tối đa 2000 ký tự."))]
     pub motivation: Option<String>,
 }
