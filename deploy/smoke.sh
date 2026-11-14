@@ -3,7 +3,7 @@
 #
 #   deploy/smoke.sh https://localhost:8443
 #
-# Checks, in order: /_readiness, [register -> verification mail (Mailpit) -> verify], login, list
+# Checks, in order: /_readiness is NOT public (403), [register -> verification mail (Mailpit) -> verify], login, list
 # events. Needs no inbox by default, so it is safe against a real deployment (design 14.6 step 6).
 #
 # Environment:
@@ -58,9 +58,13 @@ json_field() { # json_field NAME < json: first string value of "NAME"
 echo "Smoke test against $BASE"
 
 # 1. Readiness through the proxy
-step "GET /_readiness"
+# Health endpoints are loopback-only at the proxy (SEC-04): from outside they must answer 403. The
+# api's own readiness is proven by the compose healthchecks (release.sh waits for them). Set
+# SMOKE_HEALTH_EXPECT=200 only when PROXY_HEALTH_ALLOW_CIDR admits this host.
+step "GET /_readiness (not public)"
 request GET /_readiness
-if [ "$status" = "200" ]; then ok "200"; else bad "expected 200, got $status"; fi
+want="${SMOKE_HEALTH_EXPECT:-403}"
+if [ "$status" = "$want" ]; then ok "$status"; else bad "expected $want, got $status"; fi
 
 # 2-4. Register, verification mail, verify
 suffix="$(date +%s)-$RANDOM"

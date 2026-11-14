@@ -6,7 +6,8 @@ FROM postgres:17.12@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab
 COPY roles.sql /opt/roles.sql
 COPY harden.sql /opt/harden.sql
 COPY 10-roles.sh /docker-entrypoint-initdb.d/10-roles.sh
+COPY 20-pg-hba.sh /docker-entrypoint-initdb.d/20-pg-hba.sh
 COPY entrypoint-tls.sh /usr/local/bin/entrypoint-tls.sh
-RUN chmod +x /docker-entrypoint-initdb.d/10-roles.sh /usr/local/bin/entrypoint-tls.sh
+RUN chmod +x /docker-entrypoint-initdb.d/10-roles.sh /docker-entrypoint-initdb.d/20-pg-hba.sh /usr/local/bin/entrypoint-tls.sh
 ENTRYPOINT ["entrypoint-tls.sh"]
 CMD ["postgres"]

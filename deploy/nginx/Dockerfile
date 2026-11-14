@@ -11,8 +11,9 @@ ENV NGINX_ENVSUBST_FILTER=^PROXY_ \
     PROXY_API_BURST=50 \
     PROXY_UPSTREAM=api:5150 \
     PROXY_RESOLVER=127.0.0.11 \
-    PROXY_HEALTH_ALLOW_CIDR=172.16.0.0/12
+    PROXY_HEALTH_ALLOW_CIDR=127.0.0.1/32
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY api-headers.conf /etc/nginx/snippets/api-headers.conf
 COPY 40-selfsigned-cert.sh /docker-entrypoint.d/40-selfsigned-cert.sh
 # The stock `main` access log carries the query string, User-Agent and X-Forwarded-For (design 11.13);
 # the template defines its own `safe` log format instead.

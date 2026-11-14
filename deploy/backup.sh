@@ -64,7 +64,7 @@ echo "backup: dumping database '$pg_db' -> $dump_file"
 
 # Password and TLS mode pass through the environment (-e NAME, no value): never on a command line.
 PGPASSWORD="$owner_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
-  postgres pg_dump -h 127.0.0.1 -U app_owner -Fc --no-owner --no-acl -d "$pg_db" > "$tmp_file"
+  postgres pg_dump -U app_owner -Fc --no-owner --no-acl -d "$pg_db" > "$tmp_file"
 
 [ -s "$tmp_file" ] || { echo "backup FAILED: dump file is empty" >&2; exit 1; }
 

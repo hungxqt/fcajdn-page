@@ -24,6 +24,8 @@ x-app: &app
   read_only: true
   tmpfs: ["/tmp"]
 
+# Networks (SEC-09): `edge` = proxy + api; `backend` = everything that talks to the database or mail.
+# The proxy has no route to postgres or mailpit.
 x-app-env: &app-env
   LOCO_ENV: production
   HOST: ${HOST:?set HOST}
@@ -54,6 +56,12 @@ services:
     # Infrastructure images carry their own tag: a new app commit must not recreate the database.
     image: event-platform-postgres:${INFRA_TAG:-1}
     restart: unless-stopped
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    # The stock entrypoint (as root) chowns the data dir and drops to the postgres user: it needs these
+    # five and nothing else. No mem_limit: size it from the host, leaving room for api + worker + proxy.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE, FOWNER]
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER:-db_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
@@ -74,6 +82,7 @@ services:
     # Local stand-in for SES. Not started unless `--profile local`.
     profiles: ["local"]
     restart: unless-stopped
+    networks: [backend]
     environment:
       # Accept the SMTP credentials the app sends (stand-in for SES). Local only.
       MP_SMTP_AUTH_ACCEPT_ANY: "1"
@@ -94,6 +103,9 @@ services:
       args:
         BUILD_SHA: ${IMAGE_TAG:-local}
     restart: "no"
+    networks: [backend]
+    mem_limit: ${MIGRATE_MEM_LIMIT:-256m}
+    pids_limit: ${MIGRATE_PIDS_LIMIT:-256}
     command: ["db", "migrate"]
     environment:
       <<: *app-env
@@ -107,6 +119,7 @@ services:
   db-grants:
     image: event-platform-postgres:${INFRA_TAG:-1}
     restart: "no"
+    networks: [backend]
     entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/opt/harden.sql"]
     environment:
       PGHOST: ${DB_HOST:-postgres}
@@ -125,6 +138,7 @@ services:
     <<: *app
     profiles: ["tools"]
     restart: "no"
+    networks: [backend]
     command: ["doctor", "--environment", "production"]
     environment:
       <<: *app-env
@@ -134,6 +148,11 @@ services:
 
   api:
     <<: *app
+    networks: [edge, backend]
+    # Limits (SEC-08): each Argon2 hash is ~19 MiB, the blocking pool can run many at once; the pids cap
+    # bounds that pool. Sized for a 2-4 GB VM next to Postgres; raise after measuring on the target VM.
+    mem_limit: ${API_MEM_LIMIT:-768m}
+    pids_limit: ${API_PIDS_LIMIT:-1024}
     command: ["start", "--no-banner"]
     environment:
       <<: *app-env
@@ -156,6 +175,9 @@ services:
   # idempotent, so an accidental second copy only wastes resources.
   worker:
     <<: *app
+    networks: [backend]
+    mem_limit: ${WORKER_MEM_LIMIT:-512m}
+    pids_limit: ${WORKER_PIDS_LIMIT:-512}
     command: ["start", "--worker", "--scheduler", "--no-banner"]
     stop_grace_period: 30s
     environment:
@@ -170,13 +192,29 @@ services:
     build: ./nginx
     image: event-platform-proxy:${INFRA_TAG:-1}
     restart: unless-stopped
+    networks: [edge]
+    mem_limit: ${PROXY_MEM_LIMIT:-128m}
+    pids_limit: ${PROXY_PIDS_LIMIT:-256}
+    security_opt: ["no-new-privileges:true"]
+    # nginx master runs as root, binds 80/443, chowns its temp dirs and drops to the nginx user.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+    read_only: true
+    # Everything nginx and its entrypoint scripts write: temp/cache, pid, the rendered template and the
+    # generated self-signed certificate. A real certificate must be provided at /etc/nginx/certs.
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /run
+      - /etc/nginx/conf.d
+      - /etc/nginx/certs:mode=0700
     environment:
       PROXY_HTTPS_PORT: ${PROXY_HTTPS_PORT:-8443}
       PROXY_AUTH_RATE: ${PROXY_AUTH_RATE:-10r/m}
       PROXY_AUTH_BURST: ${PROXY_AUTH_BURST:-5}
       PROXY_API_RATE: ${PROXY_API_RATE:-300r/m}
       PROXY_API_BURST: ${PROXY_API_BURST:-50}
-      PROXY_HEALTH_ALLOW_CIDR: ${PROXY_HEALTH_ALLOW_CIDR:-172.16.0.0/12}
+      PROXY_HEALTH_ALLOW_CIDR: ${PROXY_HEALTH_ALLOW_CIDR:-127.0.0.1/32}
     ports:
       - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTPS_PORT:-8443}:443"
       - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTP_PORT:-8080}:80"
@@ -187,6 +225,10 @@ services:
       retries: 10
     depends_on:
       api: {condition: service_healthy}
+
+networks:
+  edge: {}
+  backend: {}
 
 volumes:
   pgdata: {}

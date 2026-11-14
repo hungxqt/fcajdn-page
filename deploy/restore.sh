@@ -89,14 +89,14 @@ psql_super() {
   local db="$1"
   shift
   PGPASSWORD="$pg_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
-    postgres psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$superuser" -d "$db" "$@"
+    postgres psql -v ON_ERROR_STOP=1 -U "$superuser" -d "$db" "$@"
 }
 
 psql_owner() {
   local db="$1"
   shift
   PGPASSWORD="$owner_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
-    postgres psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U app_owner -d "$db" "$@"
+    postgres psql -v ON_ERROR_STOP=1 -U app_owner -d "$db" "$@"
 }
 
 start_epoch="$(date +%s)"
@@ -129,7 +129,7 @@ SQL
 
 echo "restore: restoring 'public' schema as app_owner"
 PGPASSWORD="$owner_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
-  postgres pg_restore --no-owner --no-acl --exit-on-error -n public -h 127.0.0.1 -U app_owner -d "$target_db" < "$dump_file"
+  postgres pg_restore --no-owner --no-acl --exit-on-error -n public -U app_owner -d "$target_db" < "$dump_file"
 
 if grep -q "loco_queue" <<<"$toc"; then
   echo "restore: restoring 'loco_queue' schema as app_queue"
@@ -137,7 +137,7 @@ if grep -q "loco_queue" <<<"$toc"; then
 CREATE SCHEMA IF NOT EXISTS loco_queue AUTHORIZATION app_queue;
 SQL
   PGPASSWORD="$queue_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
-    postgres pg_restore --no-owner --no-acl --exit-on-error -n loco_queue -h 127.0.0.1 -U app_queue -d "$target_db" < "$dump_file"
+    postgres pg_restore --no-owner --no-acl --exit-on-error -n loco_queue -U app_queue -d "$target_db" < "$dump_file"
   psql_super "$target_db" -v target_db="$target_db" <<'SQL'
 GRANT USAGE ON SCHEMA loco_queue TO app_owner;
 GRANT SELECT ON ALL TABLES IN SCHEMA loco_queue TO app_owner;
@@ -161,7 +161,7 @@ fi
 
 echo "restore: applying /opt/harden.sql"
 MSYS_NO_PATHCONV=1 PGPASSWORD="$owner_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
-  postgres psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U app_owner -d "$target_db" -f /opt/harden.sql
+  postgres psql -v ON_ERROR_STOP=1 -U app_owner -d "$target_db" -f /opt/harden.sql
 
 restore_db_url="postgres://app_runtime:${runtime_pw}@${db_host}:${db_port}/${target_db}?sslmode=${sslmode}"
 restore_queue_url="postgres://app_queue:${queue_pw}@${db_host}:${db_port}/${target_db}?sslmode=${sslmode}"

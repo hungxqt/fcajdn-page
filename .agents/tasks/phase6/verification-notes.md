@@ -241,3 +241,21 @@ App-code fixes for `docs/security-review.md` (deploy-side items SEC-04/09/10/11 
 - **SEC-07** `settings::production_findings`/`enforce_production`, called from `after_context`: JWT secret decodes to at least 64 bytes, unsubscribe secret at least 32 (production constant; the general floor stays 16), `https://` frontend URL, CORS origins `https://` and not `*`; messages carry no values. Unit tests per rule in `settings.rs`; the production-yaml test also passes. `deploy/.env.prod.local` lengths checked only: JWT 88 chars base64 (64 bytes), unsubscribe 48, https URLs.
 - **SEC-08** `identity.rs`: process-wide `Semaphore` (2 x cores, min 2) around hash and verify; 5 s wait, then `503` (existing `Retry-After` layer adds the header). Test `argon2_gate_bounds_concurrency_and_answers_503`.
 - **Gate:** fmt clean; clippy `-D warnings` clean; `cargo test --workspace`: unit 133 passed / 0 failed / 1 ignored, integration 465 passed / 0 failed in 359 s.
+
+## ws-D deploy fixes
+
+Cold volume (`down -v`), then `deploy/release.sh --env-file deploy/.env.prod.local --local`. Final run ended `SMOKE PASSED`.
+
+| SEC | Change | Proof (run live) |
+|---|---|---|
+| 01 | `Cache-Control: no-store` on `/api/` (and on the 429 page) from `deploy/nginx/api-headers.conf`, included per location together with HSTS | `curl -skD- https://localhost:8443/api/v1/events` and `/api/v1/nope`: one `Strict-Transport-Security: max-age=15552000; includeSubDomains`, one `Cache-Control: no-store`; 429 page has HSTS + no-store + Retry-After; `/` has HSTS; app CSP (`script-src 'self'`), `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY` still present. |
+| 02 | `location = /api/v1/me/password` on the `auth` zone | 8 rapid POSTs: `401 x6` then `429 429` |
+| 04 | health allow-list defaults to `127.0.0.1/32` (extra `allow` is a duplicate, so unset = loopback only); `limit_req zone=api` on the health location; `.env.prod.example` opt-in + IPv4 / `userland-proxy` notes; go-live checklist line extended | `/_ping`, `/_health`, `/_readiness` via `https://localhost:8443` all `403`; in-container `wget https://127.0.0.1/_readiness` ok; `api` and `proxy` healthy. `deploy/smoke.sh` now expects 403 on `/_readiness` (override `SMOKE_HEALTH_EXPECT`). |
+| 08 | `mem_limit`/`pids_limit` (env-overridable): api 768m/1024, worker 512m/512, proxy 128m/256, migrate 256m/256; postgres unlimited | `docker inspect`: api 805306368/1024, worker 536870912/512, proxy 134217728/256 |
+| 09 | networks `edge` (proxy, api) and `backend` (api, worker, postgres, mailpit, migrate, db-grants, doctor); proxy `no-new-privileges`, `cap_drop ALL` + CHOWN/SETUID/SETGID/NET_BIND_SERVICE, `read_only` + tmpfs (/tmp, /var/cache/nginx, /run, /etc/nginx/conf.d, /etc/nginx/certs); postgres `no-new-privileges`, `cap_drop ALL` + CHOWN/DAC_OVERRIDE/FOWNER/SETGID/SETUID | proxy: `nc -z postgres 5432` and `mailpit` fail (bad address), `nc` to postgres IP:5432 exit 1, `nc api 5150` ok; postgres starts, TLS + roles init fine |
+| 10 | `deploy/postgres/20-pg-hba.sh` (first init): `local` scram; `hostssl` app_owner/app_runtime/app_queue; `hostnossl` and everything else reject; no TCP rule for the superuser. `backup.sh`/`restore.sh` drop `-h 127.0.0.1` (use the socket) | app_runtime `sslmode=disable`: "pg_hba.conf rejects ... no encryption"; app_runtime TLS `pg_stat_ssl.ssl = t`; superuser over TCP (host postgres and 127.0.0.1, TLS) rejected; superuser via socket ok. Existing volumes keep the old pg_hba (first-init only). |
+| 11 | Mozilla intermediate `ssl_ciphers`, `ssl_prefer_server_ciphers off` | `openssl s_client -tls1_2`: `AES128-SHA` and `ECDHE-RSA-AES128-SHA` handshake failure; `ECDHE-RSA-AES128-GCM-SHA256` negotiated |
+
+Gotcha found: `proxy_hide_header` in a location also drops the inherited server-level list, so the app's own HSTS leaked until `Strict-Transport-Security` was hidden in the same snippet.
+
+Other checks: `backup.sh` + `restore.sh` -> `RESTORE DRILL PASSED`; `doctor` ok (production settings safe, DB and queue connect); `deploy/loadtest/run.sh --env-file deploy/.env.prod.local` -> `LOADTEST SUITE PASSED`. Everything started was torn down with `down -v`; dumps under `deploy/backups/` removed.
