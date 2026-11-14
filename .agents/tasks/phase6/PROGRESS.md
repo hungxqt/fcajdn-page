@@ -7,9 +7,8 @@ Read this first, then `PLAN.md` (decisions P1–P11), `verification-notes.md` (`
 | Step | Where | Review | State |
 |---|---|---|---|
 | Plan | `main` `39bcc25` | — | done |
-| WS-A: image, nginx, prod compose, DB roles, release/smoke | `main` `f27fefc` | `review-a.md`: **CHANGES_REQUESTED** (2 MAJOR, 11 MINOR) | built and verified, **fixes in progress** |
-| WS-A review fixes | branch **`wip/phase6-ws-a-review-fixes`** commit `bd4ac63` | — | **partial and UNTESTED**. Stopped mid-way: no fmt, clippy or tests run, Docker not re-verified. |
-| WS-B: backup/restore drill, JSON logs, monitoring, runbooks | — | — | not started |
+| WS-A: image, nginx, prod compose, DB roles, release/smoke | `main` `f27fefc` → `b72b283` | `review-a.md`: **APPROVED** | done (all A4 + MAJOR-1/2 + m1–m10 verified; m11 deferred to WS-B) |
+| WS-B: backup/restore drill, JSON logs, monitoring, runbooks | — | — | in progress |
 | WS-C: k6 load test, `cargo audit`/`deny`, header and CORS checks | — | — | not started |
 | WS-D: Opus security review, then fixes | — | — | not started |
 | Integration | — | — | not started |

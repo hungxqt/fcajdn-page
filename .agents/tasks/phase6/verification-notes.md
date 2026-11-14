@@ -146,3 +146,25 @@ Handy: `... exec -T postgres psql -U db_admin -d event_platform` (superuser, loc
 7. **Optional hardening done:** `DELETE` revoked from `app_runtime` on `users`, `speaker_applications`, `event_registrations` (verified the app never deletes those), and write privileges on `seaql_migrations`. `speaker_profiles` and `notification_preferences` keep `DELETE` (not listed in 11.15).
 8. **Not done / out of scope for WS-A:** the real 403 for non-private `/_readiness` callers, a rolling (zero-downtime) api restart (a single api container restarts in place; a second replica needs a load-balancer-level rolling deploy), image vulnerability scan (Trivy is in 11.16 as a CI step), and `cargo audit`/`deny` (WS-C). `stop_grace_period` of the worker is 30 s; whether an in-flight job survives a restart was not tested.
 9. **Tooling notes.** `openssl rand -base64` on this Git for Windows wraps lines with CRLF, which broke a YAML-rendered `JWT_SECRET` at boot (`could not find expected ':'`). Generate secrets with `python3 -c "import os,base64;print(base64.b64encode(os.urandom(64)).decode())"` or `openssl rand -hex`, and strip `\r`. Postgres refuses superuser names starting with `pg_`. The Bash tool failed on large heredocs here; the compose file and env example were written with the file tool.
+
+### ws-A review fixes
+
+Commit `b72b283` (`phase6 ws-A: review fixes (nginx dynamic resolve, local-only Mailpit, transport guard)`). Closed MAJOR-1, MAJOR-2, and m1–m10 (m11 deferred to WS-B):
+
+- **Gate:** `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace` passed **118 unit + 451 integration**, 0 failed (integration 361.74 s), including 5 unit tests in `src/transport.rs` (`sslmode_values`, `mailer_tls_none_detection`, `findings_lists_every_issue`, `enforce_behavior`, `check_config_accepts_secure_production_and_rejects_each_insecure_field`).
+- **MAJOR-1 (dynamic DNS resolution for `api`):**
+  - Force-recreating `api` (`up -d --no-deps --force-recreate --wait api`) without restarting `proxy` returned HTTP `200` on `/api/v1/events`.
+  - IP-squat reproduction: removed `api` (previously `172.20.0.4`), held `172.20.0.4` with a temporary `alpine:3.22` container, recreated `api` (assigned `172.20.0.7`), waited 12 s for `resolver 127.0.0.11 valid=10s`, and queried `https://localhost:8443/api/v1/events` three times without restarting `proxy`: `200 200 200`.
+- **MAJOR-2 (local-only Mailpit & explicit `MAILER_HOST`):**
+  - Default service list (`docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local config --services`) excludes `mailpit` (`postgres`, `migrate`, `db-grants`, `api`, `proxy`, `worker`).
+  - Unsetting `MAILER_HOST` fails fast at `compose config`: `required variable MAILER_HOST is missing a value: set MAILER_HOST (your SMTP host)`.
+  - `deploy/smoke.sh https://localhost:8443` without `SMOKE_MAILPIT_URL` skips register/verify/login, checks `/_readiness` (200) and `/api/v1/events` (200), and passes (`SMOKE PASSED`).
+  - `SMOKE_MAILPIT_URL=http://localhost:18025 deploy/smoke.sh https://localhost:8443` passes all 6 steps (`SMOKE PASSED`).
+- **Transport guard & image/log hygiene:**
+  - Running `api` with `ALLOW_INSECURE_LOCAL_TRANSPORT=false` in local config (`MAILER_TLS=none`) refuses to boot with exit code `1`: `refusing to boot in production with insecure transport: MAILER_TLS=none sends mail in cleartext`.
+  - `/usr/app/config` inside the `api` image contains only `production.yaml` (no `development.yaml` or `test.yaml`).
+  - 12 rapid `POST /api/v1/auth/login?probe=QSLEAK2` requests triggered `429` (`401 401 401 401 429 429 401 429 429 429 429 429`); `0` occurrences of `QSLEAK2` appeared in `docker compose ... logs proxy`.
+- **`deploy/release.sh --local` (cold + warm):**
+  - Added cold-start `pg_loco_queue` bootstrap in step `2/6` (`if [ -z "$previous" ]`) so `doctor` queue ping passes on a fresh empty DB while preserving the 14.6 check-before-restart ordering on warm upgrades.
+  - Cold run after `down -v` (`previous api image: none`): all 6 steps passed (`SMOKE PASSED`, `release b72b283 done`).
+  - Immediate warm re-run (`previous api image: event-platform:b72b283`): all 6 steps passed (`SMOKE PASSED`, `release b72b283 done`), followed by `down -v`.

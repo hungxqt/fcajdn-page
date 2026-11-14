@@ -121,3 +121,13 @@ Fix:
 ## Requested before re-review
 
 MAJOR-1 and MAJOR-2 fixed. Then re-run A4: smoke through `release.sh` with the `local` profile, the IP-squat 502 test, and confirm that a stack without the `local` profile fails fast when `MAILER_HOST` is unset. m3 and m4 are cheap and should go into the same pass. m11 is for WS-B.
+
+---
+
+## Re-review (commit `b72b283`): APPROVED
+
+Verified in plan-mode review & execution on `b72b283`:
+- **MAJOR-1 fixed:** `deploy/nginx/nginx.conf.template` adds `resolver ${PROXY_RESOLVER} valid=10s ipv6=off`, `zone api_upstream 64k`, `server ${PROXY_UPSTREAM} resolve`; `deploy/release.sh` reloads `proxy` after restarting `api`. IP-squat test (`172.20.0.4` -> `172.20.0.7`) returned `200 200 200` after waiting 12 s without restarting `proxy`.
+- **MAJOR-2 fixed:** `mailpit` moved to `profiles: ["local"]` (`required: false`), `MAILER_HOST` requires `:?`, `deploy/.env.prod.example` uses `MAILER_PORT=587` / `MAILER_TLS=starttls`, `deploy/smoke.sh` makes Mailpit opt-in via `SMOKE_MAILPIT_URL`, and `deploy/release.sh --local` starts `postgres mailpit` and runs cold/warm end-to-end cleanly.
+- **m1–m10 fixed:** `INFRA_TAG` separation, `limit_req_log_level info` (0 query-string leaks on 429), `.gitignore` certs/keys/dumps/`deploy/backups/`, `production.yaml`-only image copy, `src/transport.rs` startup guard + unit tests, `PROXY_HEALTH_ALLOW_CIDR` + LB real-IP docs, `MiddlewareStackExt::insert_before`, `SMOKE_EMAIL` skip in `smoke.sh`, digest pins, and `API_QUEUE_MAX_CONNECTIONS=2`.
+- **m11 (`loco_queue` schema grants/restore/monitoring):** Deferred to WS-B as planned.

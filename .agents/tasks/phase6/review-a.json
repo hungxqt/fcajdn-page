@@ -1,5 +1,6 @@
 {
-  "verdict": "CHANGES_REQUESTED",
+  "verdict": "APPROVED",
+  "note": "Re-reviewed on commit b72b283: MAJOR-1, MAJOR-2, and m1-m10 resolved and verified. m11 intentionally deferred to WS-B.",
   "findings": [
     {"severity": "MAJOR", "file": "deploy/nginx/nginx.conf.template", "line": 18, "summary": "Upstream api:5150 is resolved once at nginx start; when the api is recreated with a new IP the proxy returns 502 until restarted by hand (reproduced). release.sh:59-60 does not reload or recreate the proxy on a same-SHA re-run. Fix: resolver 127.0.0.11 + zone + 'server api:5150 resolve', and reload the proxy after the api restart."},
     {"severity": "MAJOR", "file": "deploy/docker-compose.prod.yml", "line": 34, "summary": "Mailpit is wired into the production path: MAILER_HOST defaults to mailpit (defeats no-default-address), mailpit has no profile and api/worker hard-depend on it, .env.prod.example pre-fills MAILER_TLS=none / mailpit:1025, and smoke.sh registers via real SMTP whenever Mailpit answers, so release.sh fails on a real VM and sends mail to example.com. Fix: profile 'local' + required:false, MAILER_HOST :?, production mail values in the example, opt-in Mailpit smoke."},
