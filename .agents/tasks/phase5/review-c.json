@@ -1,0 +1,42 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "MINOR",
+      "file": "src/tasks/purge_history.rs",
+      "line": 35,
+      "summary": "Email purge has no status condition: a pending or sending row older than 180 d (e.g. admin-retried old failed row) can be deleted under a live worker or before it is sent. Restrict to status IN ('sent','failed','skipped'), add a test, record in 6.12."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/workers/send_email_notification.rs",
+      "line": 279,
+      "summary": "Message-ID is recomputed from the current mail.domain on every attempt and claimed.message_id is ignored; a domain change between attempts changes the ID. Prefer the stored message_id when present (header and (b))."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/services/email_notifications.rs",
+      "line": 369,
+      "summary": "last_error_code drifts from the 6.10/10.8 vocabulary (smtp_connection, smtp_tls, smtp_timeout, mailer_error, message_build_error, mailer_not_configured, recipient_missing); smtp_timeout keeps send_started_at but escapes the 10.10 duplicate query; EmailSender should be render_error with an error log. Map codes in send() or record the vocabulary."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/services/email_notifications.rs",
+      "line": 638,
+      "summary": "admin_retry returns the re-read row (racing the worker: pending/sending/sent) instead of the RETURNING row; 8.8 #45 specifies 202 with status pending. Return the RETURNING row."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/workers/send_email_notification.rs",
+      "line": 161,
+      "summary": "The error log after the write retries carries neither email_notification_id nor message_id (pseudocode: 'log error (kem message_id)'). Add both."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/workers/outbox_publish.rs",
+      "line": 116,
+      "summary": "Strengthened WS-B assertions contain SQL literals with a 22-space run (lost line continuation, also :250, :487) and a 135-char comment at :321. Cosmetic; rewrap."
+    }
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase5/review-c.md"
+}

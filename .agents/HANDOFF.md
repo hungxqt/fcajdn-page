@@ -1,6 +1,6 @@
 # Handoff: Event Management Platform
 
-Last updated: 2026-11-14 (after Phase 4). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
+Last updated: 2026-11-14 (Phase 5 checkpoint: see §2.6 and `.agents/tasks/phase5/PROGRESS.md`). Read this first, then `AGENTS.md`, `.claude/skills/loco/SKILL.md` and `docs/SYSTEM_DESIGN.md`.
 
 ## 1. What the project is
 
@@ -105,10 +105,18 @@ Full details: `.agents/tasks/phase4/REPORT.md`, `PLAN.md` (decisions R1–R11), 
   - Change counters only with SQL expressions. A decrement is guarded with `WHERE count > 0`, and 0 rows updated means `Internal` (drift becomes visible).
   - For bulk users in tests, insert by SQL with one precomputed password hash. Bound in-flight concurrent calls below the pool size (25).
 
-### 2.6 Environment state right now
+### 2.6 Phase 5: Notifications (IN PROGRESS, checkpoint 2026-11-14)
+
+**Read `.agents/tasks/phase5/PROGRESS.md` first.** It holds the status, the changed files, the technical decisions and the exact next steps.
+
+- **Done:** WS-A to WS-D (`b0ef859`..`5a33449`, local only). Last gate: 113 unit + 436 integration passed.
+- **Pending:** the Opus review of WS-D, then WS-E (concurrency, fault injection, security), then integration (a real Mailpit run with `cargo loco start --all`, then design doc 0.8).
+- `origin/main` is still at `2660ce3`.
+
+### 2.7 Environment state right now
 
 - **Docker Compose:** running `postgres:17` on host port **55432** and `axllent/mailpit:v1.33.1` on 1025 (SMTP) / 8025 (UI/API).
-- **API + worker:** restarted on the Phase 4 build, detached, bound to `0.0.0.0:5150`.
+- **API + worker:** currently **stopped** (Phase 5 builds in progress). When restarting, prefer `start --all` so the scheduler sweeps run, and bind to `0.0.0.0:5150`.
   - Logs: `target\run\server.out.log` / `server.err.log`. PID: `target\run\server.pid`.
   - **Stop it before `cargo build`/`cargo test`**: Windows locks the running exe and linking fails. Restart it afterwards with `Start-Process target\debug\event_platform-cli.exe start --server-and-worker --binding 0.0.0.0` (redirect output to `target\run\`).
 - **Firewall:** rule `Event Platform API 5150 (dev)` (TCP 5150 inbound, Private profile). Reachable at `http://100.104.145.74:5150` (Tailscale) and `http://192.168.1.11:5150` (Wi-Fi).

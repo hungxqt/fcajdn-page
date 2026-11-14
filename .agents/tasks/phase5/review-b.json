@@ -1,0 +1,11 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"severity": "MINOR", "file": "src/services/outbox.rs", "line": 168, "summary": "A NULL fanout_upper_bound (and fanout_cursor_missing) is a permanent condition, but it is classified Transient and retried 6 times before the row fails; map outbox:* custom errors to Permanent."},
+    {"severity": "MINOR", "file": "tests/workers/outbox_publish.rs", "line": 243, "summary": "The TC-OBX-02 comment says the pg_loco_queue rename is undone even on panic, but there is no guard. The effect is self-healing because the next QueueHarness boot runs dangerously_recreate; add catch_unwind and an unconditional restore, or DROP IF EXISTS at the start, or fix the comment."},
+    {"severity": "MINOR", "file": "src/workers/outbox_dispatch.rs", "line": 71, "summary": "The per-run info log omits event_id (design 10.10), and the claim-failure and write-failure Err paths emit no per-run info line with outcome and duration_ms."},
+    {"severity": "MINOR", "file": "src/services/outbox.rs", "line": 189, "summary": "fan_out_batch_in_tx is public and sets no lock_timeout or statement_timeout. It has no production caller other than fan_out_batch today; mark it #[doc(hidden)] and document it as a test seam."},
+    {"severity": "MINOR", "file": "tests/workers/outbox.rs", "line": 1, "summary": "No worker-level test covers perform on an unknown event_type (it should end failed with unknown_event_type) or perform returning Err after 3 failed result writes."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase5/review-b.md"
+}

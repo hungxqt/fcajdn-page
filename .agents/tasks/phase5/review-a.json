@@ -1,0 +1,12 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"severity": "MINOR", "file": "src/models/notification_preferences.rs", "line": 68, "summary": "Upsert restamps consented_at on enabled->enabled; design 6.8 says time last turned on, and 19.3 reconciliation filters on consented_at < o.created_at. Stamp only on a false/NULL->true transition and add a test."},
+    {"severity": "MINOR", "file": "migration/src/m20261230_000001_notifications.rs", "line": 55, "summary": "Design gap (DDL is literal 19.2): ck_*_lease allows a half-lease (token without expiry) on non-leased rows while outbox (c)/(e)/(f) and email (d)-(g) fence on lease_token alone. Record at integration; consider adding (lease_token IS NULL) = (lease_expires_at IS NULL)."},
+    {"severity": "MINOR", "file": "config/production.yaml", "line": 4, "summary": "Header 'Required variables' comment omits UNSUBSCRIBE_TOKEN_SECRET (README and .env.example were updated)."},
+    {"severity": "MINOR", "file": "migration/src/m20261230_000001_notifications.rs", "line": 115, "summary": "down SQL string contains runs of embedded spaces (mangled continuation); functionally correct, cosmetic."},
+    {"severity": "MINOR", "file": "src/services/rate_limiter.rs", "line": 155, "summary": "Test lower bound waited >= 800ms is measured after the refusals rather than from the first acquire; a >200ms stall fails a correct limiter. Also tight upper bounds at :151 (<100ms) and :182 (<=150ms). Measure from t0 and widen."},
+    {"severity": "MINOR", "file": "src/services/unsubscribe_tokens.rs", "line": 65, "summary": "Authentic payload '<uuid>:a:b' verifies with type 'a:b' (not exploitable, MAC first) and is untested; reject non-[a-z_] types or document with a test. WS-D must map an unknown verified type to 400 invalid_token."}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase5/review-a.md"
+}
