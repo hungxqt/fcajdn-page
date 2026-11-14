@@ -30,6 +30,7 @@ export const options = {
     },
   },
   thresholds: {
+    checks: ['rate==1'],
     status_201: ['count==25'],
     status_409: ['count==25'],
     status_5xx: ['count==0'],

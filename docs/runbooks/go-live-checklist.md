@@ -26,6 +26,7 @@ Complete every item before serving external production traffic. Items marked **(
 - [ ] Mounted valid TLS certificate and private key (`tls.crt` / `tls.key`) into `proxy` (`/etc/nginx/certs`) or enabled ACME/Let's Encrypt renewal **(operator action)**.
 - [ ] If deploying behind a cloud LB/CDN, configured `set_real_ip_from <LB CIDR>; real_ip_header X-Forwarded-For; real_ip_recursive on;` in `deploy/nginx/nginx.conf.template`, set `PROXY_HEALTH_ALLOW_CIDR` to the LB/VPC CIDR, and verified `$remote_addr` + `/api/` & `/auth/` 429 rate limits against two distinct client IPs **(operator action)**.
 - [ ] Verified `/_readiness` returns `200` from internal LB/health-checker and `403` from public internet IPs.
+- [ ] Verified nginx sees real client addresses: from an external host, `/_ping` returns `403` and two different client IPs get separate 429 buckets. If Docker's `docker-proxy` handles the published ports (e.g. `"iptables": false`, or IPv6 without `ip6tables`), every client appears as the bridge gateway inside `PROXY_HEALTH_ALLOW_CIDR`; fix the daemon config or front the VM with an L7 LB plus `set_real_ip_from` first **(operator action)**.
 - [ ] Verified nginx access & error logs emit no query-string tokens, cookies, or unmasked PII (`limit_req_log_level info`, custom log format).
 
 ## 5. Backups, Monitoring & Alerting
@@ -37,5 +38,6 @@ Complete every item before serving external production traffic. Items marked **(
 - [ ] `queries.sql` query 7 (19.3 fan-out completeness) is informational: review non-empty results, do not page on them.
 
 ## 6. Final Pre-Traffic Smoke
+- [ ] (Optional, before any real data exists) Ran `deploy/loadtest/run.sh --env-file <copy of .env.prod with MAILER_HOST=mailpit>` on the target VM with the real stack stopped, and recorded the numbers next to `docs/load-test-report.md`. The script uses its own Compose project and volume, refuses a non-Mailpit mailer, and tears itself down; never point it at the production database.
 - [ ] Ran `deploy/release.sh --env-file deploy/.env.prod --base-url https://<your-domain>` (`doctor`, migrations, `worker`, `api`, `smoke.sh` clean).
 - [ ] Ran `api task create_admin ...` for initial admin bootstrap (out of band, CLI only), then ran `api task ops_report` -> `healthy: true`.

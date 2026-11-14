@@ -1,21 +1,29 @@
 #!/usr/bin/env bash
-# Run WS-C k6 load benchmarks against the local `--profile local` production stack,
-# verifying design 3.2 latencies, capacity serialization (no oversell), publish fan-out,
-# post-load 19.3 invariants, and `ops_report`.
+# Run the WS-C k6 load benchmarks on a throwaway copy of the production stack, verifying the
+# design 3.2 latencies, capacity serialisation (no oversell), publish fan-out, the 19.3
+# invariants after load, and `ops_report`.
 #
-#   deploy/loadtest/run.sh [--env-file deploy/.env.prod.local]
+#   deploy/loadtest/run.sh [--env-file deploy/.env.prod.local] [--keep]
+#
+# Safety: the run uses its own Compose project (COMPOSE_PROJECT_NAME, default
+# `event-platform-loadtest`), so it gets its own containers and its own `pgdata` volume and never
+# touches the real stack's database. It refuses to run unless MAILER_HOST=mailpit, because the
+# fan-out step sends real email. The project is torn down with `down -v` at the end unless
+# `--keep` is given. A real stack on the same host must be stopped first (ports 8443/8080).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 
 env_file="deploy/.env.prod.local"
+keep=false
 k6_image="${K6_IMAGE:-grafana/k6:0.54.0@sha256:1f40432b1cbe7234e977f96c362c9bc550a2d2b583d014dd8669fe40d3e9e755}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --env-file) env_file="$2"; shift 2 ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    --keep) keep=true; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -23,8 +31,20 @@ done
 [ -f "$env_file" ] || { echo "env file not found: $env_file" >&2; exit 2; }
 
 env_val() {
-  sed -n "s/^$1=//p" "$env_file" | head -n1 | tr -d '\r'
+  sed -n "s/^$1=//p" "$env_file" | head -n1 | sed -E 's/[[:space:]]+#.*$//' | tr -d '\r'
 }
+
+mailer_host="$(env_val MAILER_HOST)"
+if [ "$mailer_host" != "mailpit" ]; then
+  echo "refusing: MAILER_HOST must be 'mailpit' for a load test (fan-out sends real email); got '${mailer_host:-<unset>}'" >&2
+  exit 2
+fi
+
+export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-event-platform-loadtest}"
+if [ "$COMPOSE_PROJECT_NAME" = "event-platform-prod" ]; then
+  echo "refusing: the load test must not run in the real stack's Compose project" >&2
+  exit 2
+fi
 
 sha="$(git rev-parse --short HEAD)"
 export IMAGE_TAG="${IMAGE_TAG:-$sha}"
@@ -47,28 +67,32 @@ compose() {
   docker compose --profile local -f deploy/docker-compose.prod.yml --env-file "$env_file" "$@"
 }
 
-echo "==> 1/5 Ensure stack is deployed and proxy limits are elevated for benchmark"
-if [ -z "$(compose ps -q api 2>/dev/null)" ]; then
-  deploy/release.sh --env-file "$env_file" --local --skip-smoke
-fi
-running_img="$(compose ps --format '{{.Image}}' api 2>/dev/null | head -n1 || true)"
-if [ -n "$running_img" ] && [[ "$running_img" == *:* ]]; then
-  export IMAGE_TAG="${running_img##*:}"
-fi
-# Restore the production proxy limits however the run ends.
-restore_proxy() {
-  echo "==> Restoring default proxy rate limits"
-  compose up -d --no-deps --wait --force-recreate proxy >/dev/null 2>&1     || echo "WARNING: failed to restore proxy limits; recreate the proxy by hand" >&2
+# psql inside the postgres container, over the Compose network (`-h postgres`), so the
+# password and TLS rules are really exercised instead of the loopback defaults.
+psql_owner() {
+  compose exec -T -e PGPASSWORD -e PGSSLMODE="$sslmode" postgres \
+    psql -v ON_ERROR_STOP=1 -h postgres -U app_owner -d "$pg_db" "$@"
 }
-trap restore_proxy EXIT
+
+cleanup() {
+  if [ "$keep" = true ]; then
+    echo "==> --keep: restoring default proxy rate limits; project $COMPOSE_PROJECT_NAME left running"
+    compose up -d --no-deps --wait --force-recreate proxy >/dev/null 2>&1 \
+      || echo "WARNING: failed to restore proxy limits; recreate the proxy by hand" >&2
+  else
+    echo "==> Tearing down project $COMPOSE_PROJECT_NAME (down -v)"
+    compose down -v >/dev/null 2>&1 \
+      || echo "WARNING: teardown failed; run: COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME docker compose --profile local -f deploy/docker-compose.prod.yml down -v" >&2
+  fi
+}
+
+echo "==> 1/5 Deploy a fresh stack in project $COMPOSE_PROJECT_NAME and lift proxy limits for the run"
+trap cleanup EXIT
+deploy/release.sh --env-file "$env_file" --local --skip-smoke
 PROXY_API_RATE=10000r/s PROXY_API_BURST=5000 compose up -d --no-deps --wait --force-recreate proxy
-compose up -d --no-deps --wait worker api
 
 echo "==> 2/5 Seeding load-test users, events, and preferences as app_owner"
-compose exec -T \
-  -e PGPASSWORD \
-  -e PGSSLMODE="$sslmode" \
-  postgres psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U app_owner -d "$pg_db" < deploy/loadtest/seed.sql
+psql_owner < deploy/loadtest/seed.sql
 
 proxy_cid="$(compose ps -q proxy)"
 [ -n "$proxy_cid" ] || { echo "proxy container not found" >&2; exit 1; }
@@ -93,16 +117,13 @@ run_k6 deploy/loadtest/publish_fanout.js
 echo "==> 4/5 Wait up to 20s for Mailpit deliveries from fan-out to drain"
 deadline=$((SECONDS + 20))
 while [ $SECONDS -lt $deadline ]; do
-  pending="$(compose exec -T -e PGPASSWORD -e PGSSLMODE="$sslmode" postgres \
-    psql -tAc "SELECT COUNT(*) FROM email_notifications WHERE status IN ('pending', 'sending')" \
-    -h 127.0.0.1 -U app_owner -d "$pg_db" | tr -d ' \r\n')"
+  pending="$(psql_owner -tAc "SELECT COUNT(*) FROM email_notifications WHERE status IN ('pending', 'sending')" | tr -d ' \r\n')"
   [ "$pending" = "0" ] && break
   sleep 1
 done
 
 echo "==> 5/5 Verifying contended registration counter, 19.3 invariants, and ops_report"
-db_check="$(compose exec -T -e PGPASSWORD -e PGSSLMODE="$sslmode" postgres \
-  psql -t -A -F '|' -h 127.0.0.1 -U app_owner -d "$pg_db" <<'SQL'
+db_check="$(psql_owner -t -A -F '|' <<'SQL'
 SELECT
   (SELECT registered_count FROM events WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid),
   (SELECT COUNT(*) FROM event_registrations er
@@ -127,11 +148,13 @@ SELECT
 SQL
 )"
 echo "loadtest DB verification (cap_count|reg_rows|fanout_recipients|drift|missing_outbox|speaker_no_profile) = $db_check"
-echo "$db_check" | grep -qE '^25\|25\|[6-9][0-9]\|0\|0\|0$|^25\|25\|[1-9][0-9]{2,}\|0\|0\|0$' || {
+# The project's database is fresh, so exactly the 60 seeded opted-in users receive the fan-out.
+[ "$db_check" = "25|25|60|0|0|0" ] || {
   echo "loadtest DB assertion failed: $db_check" >&2
   exit 1
 }
 
-docker compose --profile tools -f deploy/docker-compose.prod.yml --env-file "$env_file" run --rm --no-deps api task ops_report
+docker compose --profile tools -f deploy/docker-compose.prod.yml --env-file "$env_file" \
+  run --rm --no-deps api task ops_report
 
 echo "LOADTEST SUITE PASSED"

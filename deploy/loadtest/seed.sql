@@ -3,6 +3,20 @@
 
 BEGIN;
 
+-- Refuse to run if a seeded address already belongs to an account the seed did not create:
+-- the upserts below would otherwise promote that account (keeping its password) to admin/speaker.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM users
+     WHERE (email LIKE 'loaduser%@loadtest.local'
+            OR email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local'))
+       AND pid::text NOT LIKE '00000000-0000-4000-8%'
+  ) THEN
+    RAISE EXCEPTION 'loadtest seed: a seeded address belongs to a non-loadtest account; refusing';
+  END IF;
+END $$;
+
 -- Clean up prior load-test events and their dependent rows (FK-safe order).
 DELETE FROM email_notifications
  WHERE event_id IN (
@@ -227,7 +241,7 @@ SELECT
   'event',
   e.id,
   'event.published:' || e.id::text,
-  jsonb_build_object('event_id', e.id),
+  jsonb_build_object('event_pid', e.pid::text),
   'processed',
   1,
   now(),

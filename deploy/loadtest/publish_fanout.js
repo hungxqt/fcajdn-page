@@ -31,6 +31,7 @@ export const options = {
     },
   },
   thresholds: {
+    checks: ['rate==1'],
     http_req_failed: ['rate==0'],
     fanout_start_ms: ['p(95)<5000'],
     fanout_created_ms: ['p(95)<5000'],
@@ -50,13 +51,14 @@ export default function () {
   const speakerToken = signJwt(SPEAKER_PID);
   const adminToken = signJwt(ADMIN_PID);
 
+  // The clock starts before the request, so publish latency is part of the measurement.
+  const t0 = Date.now();
   const pubRes = http.post(
     `${BASE_URL}/api/v1/events/${EVENT_PID}/publish`,
     null,
     { headers: { Authorization: `Bearer ${speakerToken}` } }
   );
   check(pubRes, { 'publish returned 200': (r) => r.status === 200 });
-  const t0 = Date.now();
 
   let started = false;
   let completed = false;
