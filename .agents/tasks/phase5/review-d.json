@@ -1,0 +1,11 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {"severity": "MINOR", "file": "src/services/email_notifications.rs", "line": 254, "summary": "recipient_missing still written as last_error_code, outside the 6.10 vocabulary (review-c MINOR-3 leftover); map to render_error + error log, or document"},
+    {"severity": "MINOR", "file": "src/services/email_notifications.rs", "line": 392, "summary": "render_error tracing::error! in to_send_result carries no email_notification_id/message_id"},
+    {"severity": "MINOR", "file": "tests/requests/admin_notifications.rs", "line": 659, "summary": "#45 409 test does not pin errors {from, to}; existing-email opt-in signup test (notification_preferences.rs:148) compares status only, not the body"},
+    {"severity": "MINOR", "file": "src/tasks/purge_history.rs", "line": 17, "summary": "doc comment line is 157 chars; reflow"},
+    {"severity": "MINOR", "file": "docs/SYSTEM_DESIGN.md", "line": 2029, "summary": "Integration: record #43 recipients_created=null without outbox, #44 unknown event_id -> empty page and defaults, 6.12 terminal-only email purge"}
+  ],
+  "reviewDoc": "C:/cmd-folder/fcaj-sharing/web-source/.agents/tasks/phase5/review-d.md"
+}

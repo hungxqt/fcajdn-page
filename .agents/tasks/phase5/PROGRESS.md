@@ -10,8 +10,8 @@ Written 2026-11-14 as a checkpoint before the 5-hour usage quota runs out. Read 
 | WS-A: schema, models, settings, unsubscribe tokens, rate limiter | `c1ed893`, `2c62db2` (review fixes) | `review-a.md`: APPROVED, 6 MINOR (4 fixed; 2 left for integration, see §3) | **done** |
 | WS-B: outbox write on publish, `OutboxDispatchWorker`, `outbox_sweep` | `d09a397` | `review-b.md`: APPROVED, 5 MINOR (1–4 fixed in WS-C; 5 left for WS-E) | **done** |
 | WS-C: `SendEmailNotificationWorker`, mail templates, `email_notification_sweep`, `purge_history` | `96d2fe2` | `review-c.md`: APPROVED, 6 MINOR (1–5 fixed in WS-D; 6 cosmetic) | **done** |
-| WS-D: preferences API #11–13, signup opt-in, admin API #43–45 | `5a33449` | `review-d.md`: **Opus review was running when this was written** | review pending |
-| WS-E: concurrency, fault injection, security | — | — | not started |
+| WS-D: preferences API #11–13, signup opt-in, admin API #43–45 | `5a33449` | `review-d.md`: APPROVED, 5 MINOR (1–3 handed to WS-E; 4–5 go to integration) | **done** |
+| WS-E: concurrency, fault injection, security | `0557272` | `review-e.md`: Opus review running | review pending |
 | Integration | — | — | not started |
 
 Remote: `origin/main` is at `2660ce3` (end of Phase 4). The Phase 5 commits are **local only**; push when the user asks.
