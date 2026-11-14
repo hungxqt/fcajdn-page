@@ -8,8 +8,8 @@ Read this first, then `PLAN.md` (decisions P1–P11), `verification-notes.md` (`
 |---|---|---|---|
 | Plan | `main` `39bcc25` | — | done |
 | WS-A: image, nginx, prod compose, DB roles, release/smoke | `main` `f27fefc` → `b72b283` | `review-a.md`: **APPROVED** | done (all A4 + MAJOR-1/2 + m1–m10 verified; m11 deferred to WS-B) |
-| WS-B: backup/restore drill, JSON logs, monitoring, runbooks | `main` (pending commit) | — | verified locally; pending `review-b` |
-| WS-C: k6 load test, `cargo audit`/`deny`, header and CORS checks | — | — | not started |
+| WS-B: backup/restore drill, JSON logs, monitoring, runbooks | `main` `83029f2` → `800e0ec` | `review-b.md`: **APPROVED** (re-review of `800e0ec`) | done (2 MAJOR + 14 MINOR fixed; drill + Probe A/B verified) |
+| WS-C: k6 load test, `cargo audit`/`deny`, header and CORS checks | working tree | — | in progress |
 | WS-D: Opus security review, then fixes | — | — | not started |
 | Integration | — | — | not started |
 

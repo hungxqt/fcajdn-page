@@ -1,0 +1,107 @@
+{
+  "verdict": "APPROVED",
+  "commit": "83029f2",
+  "findings": [
+    {
+      "severity": "MAJOR",
+      "file": "deploy/restore.sh",
+      "line": 169,
+      "summary": "Restore drill hard-fails on operational-health signals a correct restore of real data routinely shows: the 19.3 expired-lease query (>10 min) aborts before the 12.5 sweeps (and the sweeps alone cannot clear it without a worker), and ops_report without allow_degraded fails on queue_failed/backlog/email ratio. Reproduced: in-flight lease dump -> 0|0|0|1 exit 1; one failed job -> ops_report breach exit 1. Fix: hard-gate only counter drift / published-without-outbox / speaker-without-profile; report leases; sweeps first; ops_report allow_degraded:true; document."
+    },
+    {
+      "severity": "MAJOR",
+      "file": "src/tasks/ops_report.rs",
+      "line": 62,
+      "summary": "queue_failed > 0 contradicts design 10.10 ('abnormal increase'); with queue retention failed_days 30 and AuthEmailWorker max_retries 3, one ordinary failed job keeps ops_report exit 1 for 30 days (reproduced). Same threshold in deploy/monitoring/queries.sql:30; stuck-outbox.md Case C misdescribes the cause and has no clearing step (jobs retry / jobs purge). Fix: windowed count (updated_at > now()-1h) above N, test, runbook step."
+    },
+    {
+      "severity": "MINOR",
+      "file": "deploy/backup.sh",
+      "line": 55,
+      "summary": "PGPASSWORD / DATABASE_URL with passwords passed as docker compose argv (also restore.sh:84-97,128-141,164-167,196-204), visible in ps; export and pass -e NAME without value."
+    },
+    {
+      "severity": "MINOR",
+      "file": "deploy/backup.sh",
+      "line": 45,
+      "summary": "Dumps (PII, password hashes) written with default umask (-rw-r--r--); add umask 077."
+    },
+    {
+      "severity": "MINOR",
+      "file": "deploy/monitoring/queries.sql",
+      "line": 33,
+      "summary": "status = 'working' never matches; Loco 1.3.1 JobStatus is 'processing' (verified live)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "docs/runbooks/failed-emails.md",
+      "line": 18,
+      "summary": "'docker compose logs | jq' fails on the service prefix (verified); add --no-log-prefix (also stuck-outbox.md:10)."
+    },
+    {
+      "severity": "MINOR",
+      "file": "docs/runbooks/failed-emails.md",
+      "line": 24,
+      "summary": "Error-code table and bulk-retry IN list use codes the app never writes (smtp_auth, config, throttled, connect_error, smtp_permanent_5xx); real vocabulary is timeout, smtp_transient, outcome_unknown, render_error, smtp_permanent, invalid_address."
+    },
+    {
+      "severity": "MINOR",
+      "file": "deploy/postgres/harden.sql",
+      "line": 11,
+      "summary": "Comment says restore.sh runs it as superuser/app_queue; it runs as app_owner so the DO block is a no-op (grants come from restore.sh:142-150). DBs initialised before this commit never get app_owner loco_queue access, so backup.sh fails there; document a one-time superuser upgrade snippet."
+    },
+    {
+      "severity": "MINOR",
+      "file": "deploy/restore.sh",
+      "line": 196,
+      "summary": "Scripts always use the compose postgres container but tasks use DB_HOST; with managed Postgres backup dumps the wrong DB and restore verifies another host. Guard DB_HOST=postgres and document managed-PG path."
+    },
+    {
+      "severity": "MINOR",
+      "file": "docs/runbooks/db-restore.md",
+      "line": 16,
+      "summary": "Drill DB event_platform_restore (full PII copy, CONNECT for app roles) is never dropped; add cleanup step or --drop-after."
+    },
+    {
+      "severity": "MINOR",
+      "file": "docs/runbooks/release.md",
+      "line": 21,
+      "summary": "Claims postgres/proxy rebuild only on INFRA_TAG change; release.sh:57 always builds and a changed deploy/postgres recreates the DB container under the same tag."
+    },
+    {
+      "severity": "MINOR",
+      "file": "docs/runbooks/go-live-checklist.md",
+      "line": 34,
+      "summary": "Loco prints a plain 'press ctrl-c again to force quit' on SIGTERM (one non-JSON worker line per release); log pipeline must tolerate non-JSON lines."
+    },
+    {
+      "severity": "MINOR",
+      "file": "src/tasks/ops_report.rs",
+      "line": 78,
+      "summary": "~130 lines of raw SQL in the task instead of a service/model (AGENTS.md slim entry points); missing pg_loco_queue (to_regclass NULL, line 94) silently reports healthy."
+    },
+    {
+      "severity": "MINOR",
+      "file": "tests/requests/ops_report.rs",
+      "line": 21,
+      "summary": "Not-breached is only tested on an empty DB; add below-threshold cases (age, ratio) and assert PII absence on the printed JSON rather than the error string."
+    },
+    {
+      "severity": "MINOR",
+      "file": "docs/runbooks/go-live-checklist.md",
+      "line": 33,
+      "summary": "Log-based 10.10 alerts (lease lost, outcome_unknown_resend, deferred, stale_or_ineligible) and the informational 5th 19.3 query are absent; Multi-AZ not tagged Q8."
+    },
+    {
+      "severity": "MINOR",
+      "file": "deploy/backup.sh",
+      "line": 63,
+      "summary": "echo \"$toc\" | grep -q under pipefail can return 141 (SIGPIPE) on a large TOC and fail a valid dump (also restore.sh:102,133); use grep -q ... <<<\"$toc\"."
+    }
+  ],
+  "note": "Re-reviewed on commit 800e0ec: MAJOR-1 and MAJOR-2 resolved and reproduced live (combined Probe A+B dump -> RESTORE DRILL PASSED with 0|0|0|1 reported; old failed job informational, 4 recent failed jobs -> queue_failed_1h_gt_3 exit 1; runbook jobs purge/retry verified). m1-m14 resolved (m2 verified by code only; NTFS ignores umask).",
+  "reviewed_commits": [
+    "83029f2",
+    "800e0ec"
+  ]
+}
