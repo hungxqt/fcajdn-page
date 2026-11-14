@@ -1,0 +1,255 @@
+//! Boot-time transport check for production (design 11.14).
+//!
+//! The Postgres TLS mode lives only in the connection URL (`?sslmode=`) and the SMTP mode in
+//! `mailer.smtp.tls`. A URL without `sslmode` gets sqlx's opportunistic `prefer`, and
+//! `MAILER_TLS=none` is cleartext. In production both are refused at boot unless
+//! `ALLOW_INSECURE_LOCAL_TRANSPORT=true` is set. Only the local Compose env file sets it.
+
+use loco_rs::{
+    app::AppContext,
+    config::{MailerTls, QueueConfig},
+    environment::Environment,
+    Error, Result,
+};
+
+/// Name of the escape hatch variable.
+pub const ALLOW_ENV: &str = "ALLOW_INSECURE_LOCAL_TRANSPORT";
+
+/// True when the URL asks for an encrypted Postgres connection.
+fn sslmode_is_secure(uri: &str) -> bool {
+    let Some((_, query)) = uri.split_once('?') else {
+        return false;
+    };
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .any(|(k, v)| k == "sslmode" && matches!(v, "require" | "verify-ca" | "verify-full"))
+}
+
+/// What is wrong with the transport settings (an empty list means all secure). Never includes
+/// the URLs themselves: they hold passwords.
+#[must_use]
+pub fn insecure_findings(
+    db_uri: &str,
+    queue_uri: Option<&str>,
+    mailer_tls: Option<MailerTls>,
+) -> Vec<&'static str> {
+    let mut findings = Vec::new();
+    if !sslmode_is_secure(db_uri) {
+        findings.push("DATABASE_URL lacks sslmode=require|verify-ca|verify-full");
+    }
+    if queue_uri.is_some_and(|uri| !sslmode_is_secure(uri)) {
+        findings.push("QUEUE_URL lacks sslmode=require|verify-ca|verify-full");
+    }
+    if mailer_tls == Some(MailerTls::None) {
+        findings.push("MAILER_TLS=none sends mail in cleartext");
+    }
+    findings
+}
+
+/// Apply the policy: `Err` for insecure production settings, unless `allow` is set, in which case
+/// they are logged as warnings.
+///
+/// # Errors
+/// When `production` is true, `allow` is false and at least one finding exists.
+pub fn enforce(production: bool, allow: bool, findings: &[&'static str]) -> Result<()> {
+    if !production || findings.is_empty() {
+        return Ok(());
+    }
+    if allow {
+        for finding in findings {
+            tracing::warn!(
+                finding = *finding,
+                "INSECURE TRANSPORT ALLOWED by {ALLOW_ENV}: local use only, never in production"
+            );
+        }
+        return Ok(());
+    }
+    Err(Error::string(&format!(
+        "refusing to boot in production with insecure transport: {}. Fix the settings; \
+         {ALLOW_ENV}=true is for the local stack only",
+        findings.join("; ")
+    )))
+}
+
+/// Check a loaded `config` for the given `environment`.
+///
+/// # Errors
+/// See [`enforce`].
+pub fn check_config(
+    environment: &Environment,
+    config: &loco_rs::config::Config,
+    allow: bool,
+) -> Result<()> {
+    let queue_uri = match &config.queue {
+        Some(QueueConfig::Postgres(q)) => Some(q.uri.as_str()),
+        _ => None,
+    };
+    let tls = config
+        .mailer
+        .as_ref()
+        .and_then(|m| m.smtp.as_ref())
+        .filter(|s| s.enable)
+        .map(loco_rs::config::SmtpMailer::tls_mode);
+    let findings = insecure_findings(&config.database.uri, queue_uri, tls);
+    enforce(*environment == Environment::Production, allow, &findings)
+}
+
+/// Check the loaded config of `ctx`.
+///
+/// # Errors
+/// See [`enforce`].
+pub fn check(ctx: &AppContext) -> Result<()> {
+    let allow = std::env::var(ALLOW_ENV).is_ok_and(|v| v == "true");
+    check_config(&ctx.environment, &ctx.config, allow)
+}
+
+#[cfg(test)]
+mod tests {
+    use loco_rs::config::{Mailer, PostgresQueueConfig, SmtpMailer};
+
+    use super::*;
+
+    const SECURE: &str = "postgres://u:p@h:5432/db?sslmode=require";
+
+    fn base_test_config() -> loco_rs::config::Config {
+        let mut cfg = Environment::Test.load().expect("load test config");
+        cfg.database.uri = SECURE.to_string();
+        cfg.queue = Some(QueueConfig::Postgres(PostgresQueueConfig {
+            uri: SECURE.to_string(),
+            dangerously_flush: false,
+            enable_logging: false,
+            max_connections: 2,
+            min_connections: 1,
+            connect_timeout: 2000,
+            idle_timeout: 60000,
+            poll_interval_sec: 1,
+            num_workers: 1,
+            reaper: None,
+            retention: None,
+        }));
+        cfg.mailer = Some(Mailer {
+            smtp: Some(SmtpMailer {
+                enable: true,
+                host: "smtp.example.com".to_string(),
+                port: 587,
+                secure: true,
+                tls: Some(MailerTls::Starttls),
+                auth: None,
+                hello_name: None,
+            }),
+            stub: false,
+        });
+        cfg
+    }
+
+    #[test]
+    fn sslmode_values() {
+        for ok in ["require", "verify-ca", "verify-full"] {
+            assert!(sslmode_is_secure(&format!(
+                "postgres://u:p@h/db?sslmode={ok}"
+            )));
+        }
+        assert!(sslmode_is_secure(
+            "postgres://u:p@h/db?application_name=x&sslmode=require"
+        ));
+        for bad in ["disable", "allow", "prefer"] {
+            assert!(!sslmode_is_secure(&format!(
+                "postgres://u:p@h/db?sslmode={bad}"
+            )));
+        }
+        assert!(!sslmode_is_secure("postgres://u:p@h/db"));
+        assert!(!sslmode_is_secure("postgres://u:p@h/db?x=sslmode=require"));
+    }
+
+    #[test]
+    fn secure_settings_have_no_findings() {
+        assert!(insecure_findings(SECURE, Some(SECURE), Some(MailerTls::Starttls)).is_empty());
+        assert!(insecure_findings(SECURE, None, Some(MailerTls::Implicit)).is_empty());
+    }
+
+    #[test]
+    fn each_weak_setting_is_reported_without_echoing_urls() {
+        let weak = "postgres://u:secretpw@h/db?sslmode=disable";
+        let f = insecure_findings(
+            weak,
+            Some("postgres://u:secretpw@h/db"),
+            Some(MailerTls::None),
+        );
+        assert_eq!(f.len(), 3);
+        assert!(f.iter().all(|m| !m.contains("secretpw")));
+    }
+
+    #[test]
+    fn production_refuses_unless_allowed() {
+        let f = insecure_findings("postgres://h/db", None, None);
+        let err = enforce(true, false, &f).unwrap_err().to_string();
+        assert!(err.contains("refusing to boot"), "{err}");
+        assert!(enforce(true, true, &f).is_ok());
+        assert!(
+            enforce(false, false, &f).is_ok(),
+            "other environments are not checked"
+        );
+        assert!(enforce(true, false, &[]).is_ok());
+    }
+
+    #[test]
+    fn check_config_accepts_secure_production_and_rejects_each_insecure_field() {
+        let mut cfg = base_test_config();
+        assert!(check_config(&Environment::Production, &cfg, false).is_ok());
+
+        // Insecure DATABASE_URL
+        cfg.database.uri = "postgres://u:p@h:5432/db?sslmode=prefer".to_string();
+        let err = check_config(&Environment::Production, &cfg, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("DATABASE_URL"), "{err}");
+        cfg.database.uri = SECURE.to_string();
+
+        // Insecure QUEUE_URL
+        if let Some(QueueConfig::Postgres(ref mut q)) = cfg.queue {
+            q.uri = "postgres://u:p@h:5432/db".to_string();
+        }
+        let err = check_config(&Environment::Production, &cfg, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("QUEUE_URL"), "{err}");
+        if let Some(QueueConfig::Postgres(ref mut q)) = cfg.queue {
+            q.uri = SECURE.to_string();
+        }
+
+        // Insecure MAILER_TLS=none (explicit) and implicit via tls=None, secure=false
+        if let Some(ref mut m) = cfg.mailer {
+            if let Some(ref mut s) = m.smtp {
+                s.tls = Some(MailerTls::None);
+            }
+        }
+        let err = check_config(&Environment::Production, &cfg, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("MAILER_TLS=none"), "{err}");
+
+        if let Some(ref mut m) = cfg.mailer {
+            if let Some(ref mut s) = m.smtp {
+                s.tls = None;
+                s.secure = false;
+            }
+        }
+        let err = check_config(&Environment::Production, &cfg, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("MAILER_TLS=none"), "{err}");
+
+        // Escape hatch allows in production; non-production always passes; disabled SMTP ignored.
+        assert!(check_config(&Environment::Production, &cfg, true).is_ok());
+        assert!(check_config(&Environment::Development, &cfg, false).is_ok());
+        assert!(check_config(&Environment::Test, &cfg, false).is_ok());
+
+        if let Some(ref mut m) = cfg.mailer {
+            if let Some(ref mut s) = m.smtp {
+                s.enable = false;
+            }
+        }
+        assert!(check_config(&Environment::Production, &cfg, false).is_ok());
+    }
+}

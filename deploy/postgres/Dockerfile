@@ -2,7 +2,7 @@
 # self-signed certificate generated at container start, so `sslmode=require` is exercised
 # locally. Managed Postgres (RDS) replaces this image in a real deployment; roles.sql is then
 # run once by an operator.
-FROM postgres:17.12
+FROM postgres:17.12@sha256:dbb9623d5121b5d2c2c9e2fba56e40193cbb3510d4af7f035b1ab1823aff3205
 COPY roles.sql /opt/roles.sql
 COPY harden.sql /opt/harden.sql
 COPY 10-roles.sh /docker-entrypoint-initdb.d/10-roles.sh

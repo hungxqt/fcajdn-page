@@ -9,7 +9,7 @@
 use axum::{extract::Request, middleware::Next, response::Response, Router as AXRouter};
 use loco_rs::{
     app::AppContext,
-    controller::middleware::{remote_ip::RemoteIP, MiddlewareLayer},
+    controller::middleware::{remote_ip::RemoteIP, MiddlewareLayer, MiddlewareStackExt},
     Result,
 };
 
@@ -53,10 +53,6 @@ impl MiddlewareLayer for ClientIpLog {
 /// Loco's default stack with [`ClientIpLog`] placed directly inside `remote_ip`.
 pub fn middleware_stack(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
     let mut stack = loco_rs::controller::middleware::default_middleware_stack(ctx);
-    let at = stack
-        .iter()
-        .position(|m| m.name() == "remote_ip")
-        .unwrap_or(stack.len());
-    stack.insert(at, Box::new(ClientIpLog));
+    stack.insert_before("remote_ip", Box::new(ClientIpLog));
     stack
 }

@@ -7,7 +7,7 @@
 #
 # The final image has no HEALTHCHECK: the proxy and Compose check /_readiness.
 
-FROM rust:1.95.0-slim-bookworm AS builder
+FROM rust:1.95.0-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS builder
 # rust-toolchain.toml pins 1.95.0 with clippy/rustfmt; this image has no need to fetch them.
 ENV RUSTUP_TOOLCHAIN=1.95.0 \
     CARGO_TERM_COLOR=never
@@ -29,7 +29,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /usr/app --shell /usr/sbin/nologin app
 WORKDIR /usr/app
-COPY --from=builder /usr/src/config config
+# Only production.yaml: development.yaml and test.yaml hold committed, publicly known secrets.
+COPY --from=builder /usr/src/config/production.yaml config/production.yaml
 COPY --from=builder /usr/src/event_platform-cli event_platform-cli
 USER 10001:10001
 ENV LOCO_ENV=production

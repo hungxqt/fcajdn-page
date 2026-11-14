@@ -56,6 +56,7 @@ impl Hooks for App {
     async fn after_context(ctx: AppContext) -> Result<AppContext> {
         // Fail the boot on invalid or missing settings (13.4 constraints included): and share
         // the parsed value and the process-wide notification rate limiter (design 10.11).
+        crate::transport::check(&ctx)?;
         let settings = AppSettings::from_config(&ctx.config)?;
         ctx.shared_store
             .insert(std::sync::Arc::new(RateLimiter::new(

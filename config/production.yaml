@@ -11,10 +11,12 @@
 #   MAILER_TLS   starttls (default) | implicit | none. `none` is for a local Mailpit sink only.
 #                Use `implicit` with port 465. MAILER_PORT defaults to 587.
 #   DATABASE_URL / QUEUE_URL carry the TLS mode as `?sslmode=`. Production uses `sslmode=require`
-#                (or `verify-full`). A local, non-TLS Postgres needs an explicit `sslmode=disable`
-#                in the URL (deploy/docker-compose.prod.yml builds the URLs and exposes DB_SSLMODE,
-#                default `require`); the yaml has no switch of its own, so TLS cannot be turned off
-#                by accident.
+#                (or `verify-full`). deploy/docker-compose.prod.yml builds the URLs and exposes
+#                DB_SSLMODE (default `require`).
+#   ALLOW_INSECURE_LOCAL_TRANSPORT=true  the app REFUSES to boot in production when DATABASE_URL or
+#                QUEUE_URL lack sslmode=require|verify-ca|verify-full, or MAILER_TLS=none
+#                (src/transport.rs). This variable turns the refusal into a loud warning. Only the
+#                local stack (deploy/.env.prod.local) sets it; never set it in production.
 #   DATABASE_URL and QUEUE_URL may differ: app_runtime for the former, app_queue for the latter
 #                (deploy/postgres/roles.sql).
 #   BINDING, PORT, LOG_LEVEL, DB_MAX_CONNECTIONS, DB_AUTO_MIGRATE, QUEUE_MAX_CONNECTIONS,

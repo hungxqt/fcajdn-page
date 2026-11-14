@@ -3,13 +3,15 @@
 #
 #   deploy/smoke.sh https://localhost:8443
 #
-# Checks, in order: /_readiness, register -> verification mail (Mailpit) -> verify -> login ->
-# list events. Idempotent: every run registers a fresh throw-away user (address @example.com).
+# Checks, in order: /_readiness, [register -> verification mail (Mailpit) -> verify], login, list
+# events. Needs no inbox by default, so it is safe against a real deployment (design 14.6 step 6).
 #
 # Environment:
-#   MAILPIT_API_URL   Mailpit HTTP API (default http://localhost:18025). When it is unreachable the
-#                     register/verify steps are skipped; login then needs SMOKE_EMAIL and
-#                     SMOKE_PASSWORD of an existing, verified user, otherwise it is skipped too.
+#   SMOKE_MAILPIT_URL  OPT-IN, local stack only (e.g. http://localhost:18025): registers a throw-away
+#                      user @example.com and verifies it through that Mailpit. Never set it against a
+#                      deployment that sends real mail: the verification mail would go to example.com.
+#   SMOKE_EMAIL, SMOKE_PASSWORD   an existing, verified user: login only (no registration, even when
+#                      SMOKE_MAILPIT_URL is set). Without both and without SMOKE_MAILPIT_URL, login is skipped.
 #   SMOKE_CURL_OPTS   extra curl options (default "-k": the local certificate is self-signed;
 #                     use "--cacert file" with a real one).
 #   SMOKE_MAIL_WAIT   seconds to wait for the verification mail (default 40).
@@ -21,7 +23,7 @@ if [ -z "$BASE" ]; then
   exit 2
 fi
 BASE="${BASE%/}"
-MAILPIT="${MAILPIT_API_URL:-http://localhost:18025}"
+MAILPIT="${SMOKE_MAILPIT_URL:-}"
 MAIL_WAIT="${SMOKE_MAIL_WAIT:-40}"
 # shellcheck disable=SC2206
 CURL_OPTS=(-sS --max-time 20 ${SMOKE_CURL_OPTS:--k})
@@ -63,9 +65,12 @@ if [ "$status" = "200" ]; then ok "200"; else bad "expected 200, got $status"; f
 # 2-4. Register, verification mail, verify
 suffix="$(date +%s)-$RANDOM"
 email="${SMOKE_EMAIL:-smoke-$suffix@example.com}"
+if [ -n "$MAILPIT" ] && ! curl -sS --max-time 5 -o /dev/null "$MAILPIT/api/v1/info"; then
+  echo "FAIL SMOKE_MAILPIT_URL is set but Mailpit is not reachable at $MAILPIT"; exit 1
+fi
 password="${SMOKE_PASSWORD:-Smoke-Password-$suffix}"
 registered=0
-if curl -sS --max-time 5 -o /dev/null "$MAILPIT/api/v1/info"; then
+if [ -n "$MAILPIT" ] && [ -z "${SMOKE_EMAIL:-}" ]; then
   step "POST /auth/register"
   request POST /api/v1/auth/register "{\"email\":\"$email\",\"password\":\"$password\",\"name\":\"Smoke Test\"}"
   if [ "$status" = "202" ] || [ "$status" = "201" ]; then ok "$status"; registered=1; else bad "expected 202, got $status: $(cat "$body")"; fi
@@ -90,7 +95,7 @@ if curl -sS --max-time 5 -o /dev/null "$MAILPIT/api/v1/info"; then
     fi
   fi
 else
-  echo "Mailpit not reachable at $MAILPIT: register and verify skipped"
+  echo "register and verify skipped (set SMOKE_MAILPIT_URL on a local stack)"
 fi
 
 # 5. Login

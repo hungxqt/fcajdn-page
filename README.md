@@ -59,18 +59,24 @@ Production has no defaults for secrets or addresses (`DATABASE_URL`, `QUEUE_URL`
 `FRONTEND_ORIGIN`, `MAILER_HOST`, `MAILER_USER`, `MAILER_PASSWORD`, `MAIL_FROM`, `MAIL_DOMAIN`) and refuses to boot when one is unset.
 Run production with `LOCO_ENV=production`. `.env.example` lists every variable with placeholders; never commit a real `.env`.
 
-## Production stack (local, one VM)
+## Production stack (one VM)
 
-`Dockerfile` (one image), `deploy/docker-compose.prod.yml` (nginx proxy, `api`, `worker` + scheduler, one-off `migrate`, Postgres with the `app_owner` / `app_runtime` / `app_queue` roles, Mailpit), `deploy/release.sh` and `deploy/smoke.sh`.
+`Dockerfile` (one image), `deploy/docker-compose.prod.yml` (nginx proxy, `api`, `worker` + scheduler, one-off `migrate`, Postgres with the `app_owner` / `app_runtime` / `app_queue` roles), `deploy/release.sh` and `deploy/smoke.sh`. Mailpit is a **local-only** stand-in for SES, behind the Compose profile `local`.
 
 ```sh
 cp deploy/.env.prod.example deploy/.env.prod.local   # fill in the secrets; git-ignored
-docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d --build
-deploy/smoke.sh https://localhost:8443               # self-signed certificate, hence curl -k
-deploy/release.sh                                    # build, migrate, doctor, restart worker and api, smoke
+# Local stack: also uncomment the "LOCAL ONLY" block of the env file (Mailpit, MAILER_TLS=none, ALLOW_INSECURE_LOCAL_TRANSPORT=true)
+docker compose --profile local -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d --build
+SMOKE_MAILPIT_URL=http://localhost:18025 deploy/smoke.sh https://localhost:8443   # self-signed certificate, hence curl -k
+deploy/release.sh --local                            # build, migrate, doctor, restart worker and api, smoke (local profile)
+# Real VM: no --profile local, real SMTP values (MAILER_HOST has no default), deploy/release.sh
 ```
 
-Host ports: proxy 8443 (HTTPS) and 8080 (redirects to HTTPS), Mailpit UI 18025 (loopback). Nothing clashes with the dev stack.
+Host ports: proxy 8443 (HTTPS) and 8080 (redirects to HTTPS), Mailpit UI 18025 (local profile, loopback). Nothing clashes with the dev stack.
+
+In production the app refuses to boot when `DATABASE_URL` / `QUEUE_URL` lack `sslmode=require|verify-ca|verify-full` or `MAILER_TLS=none`, unless `ALLOW_INSECURE_LOCAL_TRANSPORT=true` (local env file only).
+
+The nginx rate limits and the health-endpoint allow-list assume nginx sees the real client address. Behind a cloud load balancer or CDN it sees the balancer's address: all clients then share one bucket and the health endpoints can become reachable from outside. Add `set_real_ip_from <LB CIDR>; real_ip_header X-Forwarded-For; real_ip_recursive on;` to `deploy/nginx/nginx.conf.template` and set `PROXY_HEALTH_ALLOW_CIDR`.
 
 ## Dependency checks
 

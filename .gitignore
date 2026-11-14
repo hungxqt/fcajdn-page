@@ -24,3 +24,13 @@ target/
 config/*.local.yaml
 
 !.env.prod.example
+
+# Certificates, keys and dumps are never committed (design 11.12; backups come with WS-B)
+*.pem
+*.key
+*.crt
+*.p12
+*.dump
+*.sql.gz
+backups/
+deploy/backups/

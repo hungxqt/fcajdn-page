@@ -13,10 +13,17 @@ error_log /dev/stderr warn;
 limit_req_zone $binary_remote_addr zone=auth:10m rate=${PROXY_AUTH_RATE};
 limit_req_zone $binary_remote_addr zone=api:10m  rate=${PROXY_API_RATE};
 limit_req_status 429;
-limit_req_log_level warn;
+# `info` is below the error_log threshold: a rate-limited request is not logged with its request line
+# (which would carry the query string, 11.13). The access log still records every 429.
+limit_req_log_level info;
+
+# Re-resolve the api name at run time (Docker's embedded DNS by default): a recreated api container
+# gets a new IP, and a name resolved once at start would answer 502 until nginx is restarted.
+resolver ${PROXY_RESOLVER} valid=10s ipv6=off;
 
 upstream api_upstream {
-    server ${PROXY_UPSTREAM};
+    zone api_upstream 64k;
+    server ${PROXY_UPSTREAM} resolve;
     keepalive 16;
 }
 
@@ -64,12 +71,15 @@ server {
     # The app sets its own HSTS (secure_headers); keep exactly one, the proxy's.
     proxy_hide_header Strict-Transport-Security;
 
-    # Health endpoints: private networks only (load balancer, VPC, Docker network, local host).
+    # Health endpoints: loopback and one internal CIDR (PROXY_HEALTH_ALLOW_CIDR; default is the Docker
+    # range 172.16/12). Set it to the load balancer / VPC range on a real VM.
+    # ASSUMPTION: $remote_addr is the real client. Behind a cloud load balancer or CDN it is the
+    # balancer's private address: every client then shares one rate-limit bucket and these endpoints
+    # become reachable from outside. In that case add, at server level:
+    #   set_real_ip_from <LB CIDR>;  real_ip_header X-Forwarded-For;  real_ip_recursive on;
     location ~ ^/_(ping|health|readiness)$ {
         allow 127.0.0.0/8;
-        allow 10.0.0.0/8;
-        allow 172.16.0.0/12;
-        allow 192.168.0.0/16;
+        allow ${PROXY_HEALTH_ALLOW_CIDR};
         deny all;
         proxy_pass http://api_upstream;
     }

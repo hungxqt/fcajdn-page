@@ -1,6 +1,6 @@
 # Reverse proxy (design 11.10, 11.14): TLS termination, HTTP -> HTTPS, per-IP rate limits.
 # Files are COPYed into the image: bind mounts from the repo path do not work on Docker Desktop.
-FROM nginx:1.28.3-alpine
+FROM nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
 RUN apk add --no-cache openssl
 # Only variables starting with PROXY_ are substituted into the template ($host etc. stay intact).
 ENV NGINX_ENVSUBST_FILTER=^PROXY_ \
@@ -9,7 +9,9 @@ ENV NGINX_ENVSUBST_FILTER=^PROXY_ \
     PROXY_AUTH_BURST=5 \
     PROXY_API_RATE=300r/m \
     PROXY_API_BURST=50 \
-    PROXY_UPSTREAM=api:5150
+    PROXY_UPSTREAM=api:5150 \
+    PROXY_RESOLVER=127.0.0.11 \
+    PROXY_HEALTH_ALLOW_CIDR=172.16.0.0/12
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY 40-selfsigned-cert.sh /docker-entrypoint.d/40-selfsigned-cert.sh
 # The stock `main` access log carries the query string, User-Agent and X-Forwarded-For (design 11.13);
