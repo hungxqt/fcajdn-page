@@ -203,3 +203,21 @@ Commands and results (prod stack `--profile local`, cold volume):
 - `jobs purge --status failed --max-age 1 --environment production` removed only the 2-day-old failed job (failed 5 to 4); `jobs retry --environment production` reported `4 job(s) moved back to the queue`.
 - `docker compose --profile local ... down -v`: stack and volume removed; dumps under `deploy/backups/` deleted.
 - Gate: `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace`: unit 119 passed / 0 failed / 1 ignored, integration 459 passed / 0 failed in 373 s.
+
+## ws-C
+
+All results below are from runs on 2026-11-14 against image `event-platform:1bfef14`; full numbers in `docs/load-test-report.md`.
+
+- **Files:** `deploy/loadtest/{run.sh,seed.sql,reads.js,contended_registration.js,publish_fanout.js}`, `docs/load-test-report.md`, V11 benchmark `argon2id_release_timing` (`#[ignore]`) in `src/services/identity.rs`.
+- **`run.sh` hardening before the run:** k6 pinned by digest; `JWT_SECRET`/`PGPASSWORD` exported and passed as `-e NAME` (no value on any command line); `trap` restores the default proxy limits on exit.
+- **Gate (tree = `800e0ec`'s parent + the WS-C files, before WS-B fixes):** fmt clean, clippy clean, `cargo test --workspace` 119 unit (1 ignored) + 455 integration passed, 0 failed (367.63 s). The WS-B fix worker then re-ran it on `800e0ec` + WS-C tree: 119 + 459 passed (373 s).
+- **`deploy/loadtest/run.sh --env-file deploy/.env.prod.local`** (cold: it ran `release.sh --local --skip-smoke` first), exit 0, `LOADTEST SUITE PASSED`:
+  - reads: 145,941 req, 0 failed, p95 13.30 ms;
+  - contended: 201 × 25, 409 × 25, 5xx 0, p95 67.16 ms;
+  - fan-out: start 111 ms, 60 recipients created at 216 ms;
+  - DB `25|25|60|0|0|0`; `ops_report` `healthy:true`.
+- **V11:** `$argon2id$v=19$m=19456,t=2,p=1`, release median 51.34 ms (min 45.44, max 55.68, n=10). Decision: keep Loco defaults.
+- **`cargo audit`:** 0 vulnerabilities, 1 allowed warning (RUSTSEC-2024-0449). **`cargo deny check`:** all four ok.
+- **Proxy checks (default limits, after the run):** HSTS/nosniff/frame/CSP present, `Server: nginx` without version; 8080 → 301 HTTPS; CORS allows only `FRONTEND_ORIGIN`; 12 logins → `401×5, 429×7`; `doctor` all three checks green.
+- **Open points for WS-D:** no `Referrer-Policy`; `X-Frame-Options: sameorigin`; health allow-list and per-IP limits depend on the VM preserving client source IPs (Docker Desktop NAT makes host traffic look like `172.x`, so `/_ping` etc. answer 200 from the host here).
+- **Cleanup:** `down -v`; prod stack down.

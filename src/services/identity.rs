@@ -587,3 +587,41 @@ pub async fn suspend_in_tx(
     am.reset_sent_at = Set(None);
     Ok(am.update(tx).await?)
 }
+
+#[cfg(test)]
+mod tests {
+    use loco_rs::hash;
+
+    /// V11 (design 7.6, 18.3): timing of Loco's Argon2id defaults in a release build.
+    /// Prints only the PHC parameter prefix, never a salt or digest.
+    #[test]
+    #[ignore = "V11 benchmark: run with `cargo test --lib --release argon2id_release_timing -- --ignored --nocapture`"]
+    fn argon2id_release_timing() {
+        const ITERS: usize = 10;
+        const PASSWORD: &str = "CorrectHorseBatteryStaple!9";
+
+        // Warm up once so allocator and page faults do not skew the first sample.
+        let warmup = hash::hash_password(PASSWORD).expect("warmup argon2id hash");
+        assert!(hash::verify_password(PASSWORD, &warmup));
+        let params_prefix = warmup.split('$').take(4).collect::<Vec<_>>().join("$");
+
+        let mut samples_ms: Vec<f64> = (0..ITERS)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                hash::hash_password(PASSWORD).expect("argon2id hash");
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        samples_ms.sort_by(f64::total_cmp);
+
+        let min = samples_ms[0];
+        let median = f64::midpoint(samples_ms[ITERS / 2 - 1], samples_ms[ITERS / 2]);
+        let max = samples_ms[ITERS - 1];
+        #[allow(clippy::cast_precision_loss)]
+        let mean = samples_ms.iter().sum::<f64>() / (ITERS as f64);
+
+        println!(
+            "V11 Argon2id release timing ({params_prefix}, n={ITERS}): min={min:.2}ms median={median:.2}ms max={max:.2}ms mean={mean:.2}ms"
+        );
+    }
+}
