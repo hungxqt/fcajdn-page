@@ -1,0 +1,180 @@
+# Production stack on one VM (design 14.1, 14.3, 14.6). One application image, run as:
+#   api      start                       (server only)
+#   worker   start --worker --scheduler (queue worker + scheduler, exactly ONE replica)
+#   migrate  db migrate                  (one-off, as app_owner)
+# in front of nginx (TLS, per-IP rate limits), with Postgres and Mailpit (local stand-in for SES).
+#
+#   cp deploy/.env.prod.example deploy/.env.prod.local     # then fill in the secrets; never commit it
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d --build
+#
+# Config files are COPYed into the images (nginx, postgres, app): bind mounts from the repo path
+# do not work on this Docker Desktop. Only the proxy publishes ports (default 8443/8080) and Mailpit's
+# UI (18025, loopback only), so this stack does not clash with the dev stack (55432, 1025, 8025, 5150).
+name: event-platform-prod
+
+x-app: &app
+  image: event-platform:${IMAGE_TAG:-local}
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  read_only: true
+  tmpfs: ["/tmp"]
+
+x-app-env: &app-env
+  LOCO_ENV: production
+  HOST: ${HOST:?set HOST}
+  FRONTEND_URL: ${FRONTEND_URL:?set FRONTEND_URL}
+  FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:?set FRONTEND_ORIGIN}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+  UNSUBSCRIBE_TOKEN_SECRET: ${UNSUBSCRIBE_TOKEN_SECRET:?set UNSUBSCRIBE_TOKEN_SECRET}
+  # DATABASE_URL: least-privilege DML role. QUEUE_URL: the queue owner. TLS defaults to `require`.
+  DATABASE_URL: postgres://app_runtime:${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+  QUEUE_URL: postgres://app_queue:${APP_QUEUE_PASSWORD:?set APP_QUEUE_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+  MAILER_HOST: ${MAILER_HOST:-mailpit}
+  MAILER_PORT: ${MAILER_PORT:-587}
+  MAILER_TLS: ${MAILER_TLS:-starttls}
+  MAILER_USER: ${MAILER_USER:?set MAILER_USER}
+  MAILER_PASSWORD: ${MAILER_PASSWORD:?set MAILER_PASSWORD}
+  MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM}
+  MAIL_DOMAIN: ${MAIL_DOMAIN:?set MAIL_DOMAIN}
+  DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-10}
+  QUEUE_MAX_CONNECTIONS: ${QUEUE_MAX_CONNECTIONS:-5}
+  QUEUE_NUM_WORKERS: ${QUEUE_NUM_WORKERS:-2}
+
+services:
+  postgres:
+    build: ./postgres
+    image: event-platform-postgres:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-db_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-event_platform}
+      APP_OWNER_PASSWORD: ${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}
+      APP_RUNTIME_PASSWORD: ${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD}
+      APP_QUEUE_PASSWORD: ${APP_QUEUE_PASSWORD:?set APP_QUEUE_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-db_admin} -d ${POSTGRES_DB:-event_platform}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  mailpit:
+    image: axllent/mailpit:v1.33.1
+    restart: unless-stopped
+    environment:
+      # Accept the SMTP credentials the app sends (stand-in for SES). Local only.
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    ports:
+      - "127.0.0.1:${MAILPIT_UI_PORT:-18025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    <<: *app
+    build:
+      context: ..
+      dockerfile: Dockerfile
+      args:
+        BUILD_SHA: ${IMAGE_TAG:-local}
+    restart: "no"
+    command: ["db", "migrate"]
+    environment:
+      <<: *app-env
+      # Only the owner role may run DDL.
+      DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # Post-migration hardening as app_owner (deploy/postgres/harden.sql). Default privileges already
+  # grant DML on new tables to app_runtime, so this only removes what the app must never do.
+  db-grants:
+    image: event-platform-postgres:${IMAGE_TAG:-local}
+    restart: "no"
+    entrypoint: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/opt/harden.sql"]
+    environment:
+      PGHOST: ${DB_HOST:-postgres}
+      PGPORT: ${DB_PORT:-5432}
+      PGUSER: app_owner
+      PGPASSWORD: ${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}
+      PGDATABASE: ${POSTGRES_DB:-event_platform}
+      PGSSLMODE: ${DB_SSLMODE:-require}
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  # `doctor --environment production`, run by deploy/release.sh. It runs as app_owner on purpose: Loco's
+  # DB check ("current user owns at least one table") can never pass for the DML-only app_runtime
+  # role. Runtime connectivity is proven by the api's own /_readiness. Not started by `up`.
+  doctor:
+    <<: *app
+    profiles: ["tools"]
+    restart: "no"
+    command: ["doctor", "--environment", "production"]
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  api:
+    <<: *app
+    command: ["start"]
+    environment:
+      <<: *app-env
+      BINDING: 0.0.0.0
+      PORT: "5150"
+    healthcheck:
+      # No curl in the image: bash's /dev/tcp is enough for a 200 on /_readiness.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/5150 && printf 'GET /_readiness HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200 '"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 5s
+    depends_on:
+      db-grants: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy}
+
+  # Exactly one replica: the scheduler must not run twice (design 14.3, 14.4). The sweeps are
+  # idempotent, so an accidental second copy only wastes resources.
+  worker:
+    <<: *app
+    command: ["start", "--worker", "--scheduler"]
+    stop_grace_period: 30s
+    environment:
+      <<: *app-env
+    deploy:
+      replicas: 1
+    depends_on:
+      db-grants: {condition: service_completed_successfully}
+      mailpit: {condition: service_healthy}
+
+  proxy:
+    build: ./nginx
+    image: event-platform-proxy:${IMAGE_TAG:-local}
+    restart: unless-stopped
+    environment:
+      PROXY_HTTPS_PORT: ${PROXY_HTTPS_PORT:-8443}
+      PROXY_AUTH_RATE: ${PROXY_AUTH_RATE:-10r/m}
+      PROXY_AUTH_BURST: ${PROXY_AUTH_BURST:-5}
+      PROXY_API_RATE: ${PROXY_API_RATE:-300r/m}
+      PROXY_API_BURST: ${PROXY_API_BURST:-50}
+    ports:
+      - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTPS_PORT:-8443}:443"
+      - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTP_PORT:-8080}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --no-check-certificate https://127.0.0.1/_readiness"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      api: {condition: service_healthy}
+
+volumes:
+  pgdata: {}

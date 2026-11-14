@@ -1,0 +1,14 @@
+target/
+.git/
+.github/
+.agents/
+.claude/
+docs/
+tests/
+deploy/
+.env
+.env.*
+**/*.local.yaml
+*.md
+Dockerfile
+.dockerignore

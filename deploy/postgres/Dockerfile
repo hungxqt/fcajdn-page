@@ -1,0 +1,12 @@
+# Postgres for the local production stack: roles at first init (design 11.15) and TLS with a
+# self-signed certificate generated at container start, so `sslmode=require` is exercised
+# locally. Managed Postgres (RDS) replaces this image in a real deployment; roles.sql is then
+# run once by an operator.
+FROM postgres:17.12
+COPY roles.sql /opt/roles.sql
+COPY harden.sql /opt/harden.sql
+COPY 10-roles.sh /docker-entrypoint-initdb.d/10-roles.sh
+COPY entrypoint-tls.sh /usr/local/bin/entrypoint-tls.sh
+RUN chmod +x /docker-entrypoint-initdb.d/10-roles.sh /usr/local/bin/entrypoint-tls.sh
+ENTRYPOINT ["entrypoint-tls.sh"]
+CMD ["postgres"]

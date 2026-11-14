@@ -86,6 +86,12 @@ impl Hooks for App {
             .add_route(controllers::me::routes())
     }
 
+    fn middlewares(
+        ctx: &AppContext,
+    ) -> Vec<Box<dyn loco_rs::controller::middleware::MiddlewareLayer>> {
+        crate::client_ip::middleware_stack(ctx)
+    }
+
     async fn after_routes(router: axum::Router, _ctx: &AppContext) -> Result<axum::Router> {
         // Every 503 gets `Retry-After: 1` (design 5.6): Loco's `CustomError` cannot carry headers.
         Ok(router.layer(axum::middleware::map_response(

@@ -1,0 +1,62 @@
+//! Client IP visibility behind the reverse proxy (design 11.10).
+//!
+//! With `server.middlewares.remote_ip` enabled, Loco resolves the client address from the one
+//! header the trusted proxy sets. Nothing in the app reads it (rate limiting is at the edge), so
+//! this middleware makes the resolved address observable: one `debug`-level event per request
+//! (silent at the production `info` level). Set `LOG_LEVEL=debug` on a single container to
+//! verify that the proxy forwards the real client address and not its own.
+
+use axum::{extract::Request, middleware::Next, response::Response, Router as AXRouter};
+use loco_rs::{
+    app::AppContext,
+    controller::middleware::{remote_ip::RemoteIP, MiddlewareLayer},
+    Result,
+};
+
+/// Stable label of where the address came from, for the log field.
+fn describe(ip: RemoteIP) -> (String, &'static str) {
+    match ip {
+        RemoteIP::Forwarded(ip) => (ip.to_string(), "forwarded"),
+        RemoteIP::Socket(ip) => (ip.to_string(), "socket"),
+        RemoteIP::None => (String::new(), "none"),
+    }
+}
+
+async fn log_client_ip(ip: RemoteIP, req: Request, next: Next) -> Response {
+    let (addr, source) = describe(ip);
+    tracing::debug!(client_ip = %addr, client_ip_source = source, "client ip resolved");
+    next.run(req).await
+}
+
+/// Must sit *inside* `remote_ip` (earlier in the stack): the extension that `remote_ip` adds is
+/// only visible to layers beneath it.
+pub struct ClientIpLog;
+
+impl MiddlewareLayer for ClientIpLog {
+    fn name(&self) -> &'static str {
+        "client_ip_log"
+    }
+
+    fn is_enabled(&self) -> bool {
+        true
+    }
+
+    fn config(&self) -> serde_json::Result<serde_json::Value> {
+        Ok(serde_json::json!({}))
+    }
+
+    fn apply(&self, app: AXRouter<AppContext>) -> Result<AXRouter<AppContext>> {
+        Ok(app.layer(axum::middleware::from_fn(log_client_ip)))
+    }
+}
+
+/// Loco's default stack with [`ClientIpLog`] placed directly inside `remote_ip`.
+pub fn middleware_stack(ctx: &AppContext) -> Vec<Box<dyn MiddlewareLayer>> {
+    let mut stack = loco_rs::controller::middleware::default_middleware_stack(ctx);
+    let at = stack
+        .iter()
+        .position(|m| m.name() == "remote_ip")
+        .unwrap_or(stack.len());
+    stack.insert(at, Box::new(ClientIpLog));
+    stack
+}

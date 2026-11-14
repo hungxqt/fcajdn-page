@@ -6,6 +6,23 @@
 #   FRONTEND_ORIGIN,
 #   MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN
 # Run with LOCO_ENV=production.
+#
+# Optional variables (defaults are the secure production values):
+#   MAILER_TLS   starttls (default) | implicit | none. `none` is for a local Mailpit sink only.
+#                Use `implicit` with port 465. MAILER_PORT defaults to 587.
+#   DATABASE_URL / QUEUE_URL carry the TLS mode as `?sslmode=`. Production uses `sslmode=require`
+#                (or `verify-full`). A local, non-TLS Postgres needs an explicit `sslmode=disable`
+#                in the URL (deploy/docker-compose.prod.yml builds the URLs and exposes DB_SSLMODE,
+#                default `require`); the yaml has no switch of its own, so TLS cannot be turned off
+#                by accident.
+#   DATABASE_URL and QUEUE_URL may differ: app_runtime for the former, app_queue for the latter
+#                (deploy/postgres/roles.sql).
+#   BINDING, PORT, LOG_LEVEL, DB_MAX_CONNECTIONS, DB_AUTO_MIGRATE, QUEUE_MAX_CONNECTIONS,
+#   QUEUE_NUM_WORKERS: see .env.example / deploy/.env.prod.example.
+#
+# remote_ip trusts the rightmost X-Forwarded-For value. This is only safe when the API is reachable
+# ONLY through the reverse proxy, and the proxy overwrites the header with the peer address
+# (deploy/nginx/nginx.conf.template does: `proxy_set_header X-Forwarded-For $remote_addr`).
 
 logger:
   enable: true
@@ -40,6 +57,9 @@ server:
       enable: true
     request_id:
       enable: true
+    remote_ip:
+      enable: true
+      source: RightmostXForwardedFor
     logger:
       enable: true
 
@@ -66,7 +86,7 @@ mailer:
     host: <%= get_env(name="MAILER_HOST") %>
     port: <%= get_env(name="MAILER_PORT", default="587") %>
     secure: true
-    tls: starttls
+    tls: <%= get_env(name="MAILER_TLS", default="starttls") %>
     auth:
       user: <%= get_env(name="MAILER_USER") %>
       password: <%= get_env(name="MAILER_PASSWORD") %>

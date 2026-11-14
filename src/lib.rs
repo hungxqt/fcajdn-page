@@ -1,5 +1,6 @@
 pub mod app;
 pub mod authz;
+pub mod client_ip;
 pub mod controllers;
 pub mod data;
 pub mod dtos;

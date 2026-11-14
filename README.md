@@ -59,6 +59,19 @@ Production has no defaults for secrets or addresses (`DATABASE_URL`, `QUEUE_URL`
 `FRONTEND_ORIGIN`, `MAILER_HOST`, `MAILER_USER`, `MAILER_PASSWORD`, `MAIL_FROM`, `MAIL_DOMAIN`) and refuses to boot when one is unset.
 Run production with `LOCO_ENV=production`. `.env.example` lists every variable with placeholders; never commit a real `.env`.
 
+## Production stack (local, one VM)
+
+`Dockerfile` (one image), `deploy/docker-compose.prod.yml` (nginx proxy, `api`, `worker` + scheduler, one-off `migrate`, Postgres with the `app_owner` / `app_runtime` / `app_queue` roles, Mailpit), `deploy/release.sh` and `deploy/smoke.sh`.
+
+```sh
+cp deploy/.env.prod.example deploy/.env.prod.local   # fill in the secrets; git-ignored
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d --build
+deploy/smoke.sh https://localhost:8443               # self-signed certificate, hence curl -k
+deploy/release.sh                                    # build, migrate, doctor, restart worker and api, smoke
+```
+
+Host ports: proxy 8443 (HTTPS) and 8080 (redirects to HTTPS), Mailpit UI 18025 (loopback). Nothing clashes with the dev stack.
+
 ## Dependency checks
 
 `cargo audit` and `cargo deny check` (config in `deny.toml` and `.cargo/audit.toml`; install with `cargo install --locked cargo-audit cargo-deny`).

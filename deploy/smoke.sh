@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# Smoke test through the reverse proxy (design 14.6 step 6).
+#
+#   deploy/smoke.sh https://localhost:8443
+#
+# Checks, in order: /_readiness, register -> verification mail (Mailpit) -> verify -> login ->
+# list events. Idempotent: every run registers a fresh throw-away user (address @example.com).
+#
+# Environment:
+#   MAILPIT_API_URL   Mailpit HTTP API (default http://localhost:18025). When it is unreachable the
+#                     register/verify steps are skipped; login then needs SMOKE_EMAIL and
+#                     SMOKE_PASSWORD of an existing, verified user, otherwise it is skipped too.
+#   SMOKE_CURL_OPTS   extra curl options (default "-k": the local certificate is self-signed;
+#                     use "--cacert file" with a real one).
+#   SMOKE_MAIL_WAIT   seconds to wait for the verification mail (default 40).
+set -euo pipefail
+
+BASE="${1:-${SMOKE_BASE_URL:-}}"
+if [ -z "$BASE" ]; then
+  echo "usage: $0 <base-url>   e.g. $0 https://localhost:8443" >&2
+  exit 2
+fi
+BASE="${BASE%/}"
+MAILPIT="${MAILPIT_API_URL:-http://localhost:18025}"
+MAIL_WAIT="${SMOKE_MAIL_WAIT:-40}"
+# shellcheck disable=SC2206
+CURL_OPTS=(-sS --max-time 20 ${SMOKE_CURL_OPTS:--k})
+
+body="$(mktemp)"
+trap 'rm -f "$body"' EXIT
+status=0
+failures=0
+
+step() { printf '%-34s' "$1"; }
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; failures=$((failures + 1)); }
+
+# request METHOD PATH [JSON] [BEARER]: sets $status and $body. Retries a 429 (the proxy rate limit
+# is per IP, so repeated smoke runs can hit it) after the Retry-After the proxy sends.
+request() {
+  local method="$1" path="$2" data="${3:-}" token="${4:-}" attempt
+  local args=("${CURL_OPTS[@]}" -o "$body" -w '%{http_code}' -X "$method" "$BASE$path")
+  [ -n "$data" ] && args+=(-H 'Content-Type: application/json' --data "$data")
+  [ -n "$token" ] && args+=(-H "Authorization: Bearer $token")
+  for attempt in 1 2 3 4; do
+    status="$(curl "${args[@]}")" || status=000
+    [ "$status" = "429" ] || return 0
+    sleep 7
+  done
+}
+
+json_field() { # json_field NAME < json: first string value of "NAME"
+  sed -n 's/.*"'"$1"'"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1
+}
+
+echo "Smoke test against $BASE"
+
+# 1. Readiness through the proxy
+step "GET /_readiness"
+request GET /_readiness
+if [ "$status" = "200" ]; then ok "200"; else bad "expected 200, got $status"; fi
+
+# 2-4. Register, verification mail, verify
+suffix="$(date +%s)-$RANDOM"
+email="${SMOKE_EMAIL:-smoke-$suffix@example.com}"
+password="${SMOKE_PASSWORD:-Smoke-Password-$suffix}"
+registered=0
+if curl -sS --max-time 5 -o /dev/null "$MAILPIT/api/v1/info"; then
+  step "POST /auth/register"
+  request POST /api/v1/auth/register "{\"email\":\"$email\",\"password\":\"$password\",\"name\":\"Smoke Test\"}"
+  if [ "$status" = "202" ] || [ "$status" = "201" ]; then ok "$status"; registered=1; else bad "expected 202, got $status: $(cat "$body")"; fi
+
+  if [ "$registered" = 1 ]; then
+    step "verification mail in Mailpit"
+    token=""
+    for _ in $(seq 1 "$MAIL_WAIT"); do
+      id="$(curl -sS --max-time 5 -G "$MAILPIT/api/v1/search" --data-urlencode "query=to:$email" | json_field ID || true)"
+      if [ -n "$id" ]; then
+        token="$(curl -sS --max-time 5 "$MAILPIT/api/v1/message/$id" | grep -o 'verify-email?token=[A-Za-z0-9_-]*' | head -n1 | cut -d= -f2 || true)"
+        [ -n "$token" ] && break
+      fi
+      sleep 1
+    done
+    if [ -n "$token" ]; then ok "arrived (token redacted)"; else bad "no verification mail within ${MAIL_WAIT}s"; fi
+
+    if [ -n "$token" ]; then
+      step "POST /auth/verify-email"
+      request POST /api/v1/auth/verify-email "{\"token\":\"$token\"}"
+      if [ "$status" = "200" ]; then ok "200"; else bad "expected 200, got $status: $(cat "$body")"; fi
+    fi
+  fi
+else
+  echo "Mailpit not reachable at $MAILPIT: register and verify skipped"
+fi
+
+# 5. Login
+access=""
+if [ "$registered" = 1 ] || { [ -n "${SMOKE_EMAIL:-}" ] && [ -n "${SMOKE_PASSWORD:-}" ]; }; then
+  step "POST /auth/login"
+  request POST /api/v1/auth/login "{\"email\":\"$email\",\"password\":\"$password\"}"
+  if [ "$status" = "200" ]; then
+    access="$(json_field access_token < "$body")"
+    if [ -n "$access" ]; then ok "200 (token redacted)"; else bad "200 without access_token"; fi
+  else
+    bad "expected 200, got $status"
+  fi
+else
+  echo "login skipped (no registered user: set SMOKE_EMAIL and SMOKE_PASSWORD)"
+fi
+
+# 6. List events (public; sent with the token when there is one)
+step "GET /api/v1/events"
+request GET /api/v1/events "" "$access"
+if [ "$status" = "200" ] && grep -q '"data"' "$body"; then ok "200"; else bad "expected 200 with data, got $status"; fi
+
+echo
+if [ "$failures" -eq 0 ]; then
+  echo "SMOKE PASSED"
+else
+  echo "SMOKE FAILED ($failures check(s))"
+  exit 1
+fi

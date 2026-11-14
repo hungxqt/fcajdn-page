@@ -11,6 +11,10 @@ server:
   port: 5150
   host: http://localhost
   middlewares:
+    # Same source as production (nginx sets X-Forwarded-For to the peer address); see tests/requests/client_ip.rs.
+    remote_ip:
+      enable: true
+      source: RightmostXForwardedFor
 
 workers:
   mode: ForegroundBlocking

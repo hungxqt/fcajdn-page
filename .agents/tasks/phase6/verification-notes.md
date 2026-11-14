@@ -1,3 +1,148 @@
 # Phase 6 verification notes
 
 Each workstream appends its own `## ws-X` section: what was built, commands run with their real results, deviations from PLAN.md, open issues.
+
+## ws-A
+
+Container image, nginx proxy, production compose, DB roles, release and smoke scripts (PLAN P1-P5, P11). Environment: Windows 11, Docker Desktop 29.7.2 / Compose v5, branch `main`, base `39bcc25`.
+
+### Files
+
+Created:
+- `Dockerfile`, `.dockerignore`, `.gitattributes` (`*.sh`, `*.conf`, `*.sql`, `Dockerfile` use LF)
+- `deploy/docker-compose.prod.yml`, `deploy/.env.prod.example`
+- `deploy/nginx/{Dockerfile,nginx.conf.template,40-selfsigned-cert.sh}`
+- `deploy/postgres/{Dockerfile,roles.sql,harden.sql,10-roles.sh,entrypoint-tls.sh}`
+- `deploy/release.sh`, `deploy/smoke.sh`
+- `src/client_ip.rs`, `tests/requests/client_ip.rs`
+
+Changed: `config/production.yaml` (header docs, `remote_ip`, `MAILER_TLS`), `config/test.yaml` (`remote_ip` on), `src/app.rs` (`Hooks::middlewares`), `src/lib.rs`, `tests/requests/mod.rs`, `.gitignore` (`!.env.prod.example`), `.env.example` (`MAILER_TLS`), `README.md` (short section).
+
+Not committed, git-ignored: `deploy/.env.prod.local` (random local secrets, kept on disk for WS-B/C).
+
+### Design as built
+
+- **Image.** `rust:1.95.0-slim-bookworm` builder (`RUSTUP_TOOLCHAIN=1.95.0` so rustup does not fetch clippy/rustfmt for `rust-toolchain.toml`), `cargo build --release --locked --bin event_platform-cli` with BuildKit cache mounts (registry, git, target). Runtime `debian:12-slim@sha256:734a72b3...` (pinned by digest) + `ca-certificates`, user uid 10001, `config/` and the binary only, no HEALTHCHECK. Mail templates are embedded: both mailers (`src/mailers/auth.rs`, `src/mailers/event_notifications.rs`) use `include_dir!`, so `src/` is not copied. `ENV LOCO_ENV=production`, `CMD ["start"]`.
+- **Compose** (`name: event-platform-prod`): `postgres` (own image, own volume `pgdata`), `mailpit` v1.33.1, `migrate` (`db migrate` as `app_owner`), `db-grants` (psql `harden.sql` as `app_owner`), `api` (`start`), `worker` (`start --worker --scheduler`, `replicas: 1`), `proxy`, plus `doctor` (profile `tools`, not started by `up`). api and worker run `read_only`, `cap_drop: ALL`, `no-new-privileges`, tmpfs `/tmp`. Only the proxy and Mailpit's UI publish ports.
+- **Ports used.** Host 8443 (HTTPS), 8080 (HTTP, redirect), 127.0.0.1:18025 (Mailpit UI/API). Postgres, api, SMTP are not published. No clash with the dev stack (55432, 1025, 8025, 5150). `PROXY_BIND_ADDR` defaults to 127.0.0.1.
+- **nginx.** `limit_req` zones `auth` (10 r/m, burst 5, `nodelay`) on `/api/v1/auth/` and `api` (300 r/m, burst 50) on `/`; `limit_req_status 429` with a JSON body and `Retry-After`. `/_ping|_health|_readiness` allowed from 127/8, 10/8, 172.16/12, 192.168/16 only (a public client gets 403). HTTP -> 301 to HTTPS on `PROXY_HTTPS_PORT`. HSTS `max-age=15552000; includeSubDomains` (the app's own HSTS header is hidden, so exactly one is sent). TLS 1.2/1.3. `X-Forwarded-For` is overwritten with `$remote_addr` (never appended). The access log uses a custom format without query string, User-Agent or XFF (11.13); the stock `main` log (which has them) is removed in the Dockerfile. Self-signed cert generated at container start (`40-selfsigned-cert.sh`) unless a real `tls.crt`/`tls.key` is mounted at `/etc/nginx/certs`.
+- **Postgres image.** Roles at first init (`roles.sql` via `10-roles.sh`), TLS with a self-signed cert generated at start (`entrypoint-tls.sh`), so `sslmode=require` (the secure default) is exercised locally. Superuser is `db_admin` (a `pg_` prefix is refused by initdb).
+
+### Env flags added
+
+All documented in `deploy/.env.prod.example` and the `config/production.yaml` header.
+
+| Flag | Default | Purpose |
+|---|---|---|
+| `MAILER_TLS` (`production.yaml`) | `starttls` | `starttls` / `implicit` / `none`. `none` only for the local Mailpit sink |
+| `DB_SSLMODE` (compose only) | `require` | goes into `DATABASE_URL` / `QUEUE_URL` as `?sslmode=`. The yaml itself has no TLS switch |
+| `DB_HOST`, `DB_PORT`, `POSTGRES_DB`, `POSTGRES_SUPERUSER` | `postgres`, 5432, `event_platform`, `db_admin` | managed Postgres or renamed DB |
+| `APP_OWNER_PASSWORD`, `APP_RUNTIME_PASSWORD`, `APP_QUEUE_PASSWORD`, `POSTGRES_PASSWORD` | required | role passwords (letters/digits only: they go into URLs) |
+| `IMAGE_TAG` | `local` | `release.sh` sets the git SHA |
+| `PROXY_BIND_ADDR`, `PROXY_HTTPS_PORT`, `PROXY_HTTP_PORT`, `MAILPIT_UI_PORT` | 127.0.0.1, 8443, 8080, 18025 | host binding |
+| `PROXY_AUTH_RATE/BURST`, `PROXY_API_RATE/BURST` | `10r/m`/5, `300r/m`/50 | per-IP limits (WS-C can raise them for load tests) |
+
+`DATABASE_URL` and `QUEUE_URL` are separate keys (`database.uri`, `queue.uri`); they can differ, and here they do (app_runtime vs app_queue).
+
+### remote_ip
+
+`production.yaml`: `remote_ip: {enable: true, source: RightmostXForwardedFor}`. Nothing in the app consumed the resolved address (rate limiting is at the edge), so there was nothing to observe. Added `src/client_ip.rs`: a `MiddlewareLayer` placed directly **inside** `remote_ip` (via `Hooks::middlewares`; layers added in `after_routes` run outside Loco's stack and would never see the extension) that emits one `debug`-level event `client ip resolved` with `client_ip` and `client_ip_source`. Silent at the production `info` level.
+- Test: `tests/requests/client_ip.rs` (`remote_ip` enabled in `config/test.yaml` with the same source): header `X-Forwarded-For: 198.51.100.77, 203.0.113.7` resolves to `203.0.113.7`, and the spoofed prefix is not used. Passes.
+- Live proof (`LOG_LEVEL=debug` on the api only, then restored to `info`):
+  - curl from the host with a forged `X-Forwarded-For: 9.9.9.9` and a forged `X-Real-IP: 8.8.8.8`: api logged `client_ip":"172.20.0.1","client_ip_source":"forwarded"` (the Docker gateway that nginx saw as `$remote_addr`); neither forged value, and not the proxy's own address `172.20.0.6`.
+  - `wget` from inside the proxy container with a forged `X-Forwarded-For: 7.7.7.7`: api logged `client_ip":"127.0.0.1"`, source `forwarded`.
+  - the container healthcheck (direct to the api, no proxy header) logged `client_ip_source":"socket"`, as designed.
+  - On Docker Desktop the host client appears as the gateway address, not a LAN address; that is Docker Desktop NAT, not the proxy.
+
+### A4 end-to-end results (real output)
+
+Env file `deploy/.env.prod.local` (random local secrets, git-ignored): `DB_SSLMODE=require`, `MAILER_TLS=none`, `MAILER_HOST=mailpit`, `MAILER_PORT=1025`.
+
+1. **Image build.** `docker build -t event-platform:phase6-a --build-arg BUILD_SHA=39bcc25 .` succeeded. Cold build (empty cache mounts): 6 min 39 s wall (13:15:33 to 13:22:12), of which `cargo build --release --locked` was 346.9 s. A rebuild with unchanged sources is a cached no-op (seconds). Image size: **169 MB** on disk (`docker images`), **42.4 MB** content (`docker image inspect` Size = 42,371,319). Runs as uid 10001. Proxy image 103 MB, Postgres image 665 MB.
+2. **Stack up.** `docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d` from a clean volume (after `down -v`). `migrate` (as `app_owner`) applied all 6 migrations and exited 0; `db-grants` exited 0 (`REVOKE`, `REVOKE`); api healthy; worker up; proxy healthy. Tables are owned by `app_owner`; `pg_loco_queue` is in schema `loco_queue`, owned by `app_queue`.
+3. **doctor.** `docker compose ... --profile tools run --rm --no-deps doctor` (service `doctor`, command `doctor --environment production`):
+   ```
+   production settings: safe
+   DB connection: success
+   postgres queue: queue connection: success      (exit 0)
+   ```
+   **Could not pass as app_runtime, by design.** Run with the api's own role, doctor says `DB connection: fails - current user has no access to tables in the database`. Loco's `verify_access` runs `SELECT * FROM pg_catalog.pg_tables WHERE tableowner = current_user`, so a DML-only role that owns nothing can never pass. The `doctor` service therefore runs with `app_owner` as `DATABASE_URL` (the queue check still runs as `app_queue`). Runtime connectivity as `app_runtime` is proven by the api's `/_readiness` (healthy) and by the smoke test. WS-D should know doctor does not exercise the runtime credentials.
+4. **Smoke.** `deploy/smoke.sh https://localhost:8443`:
+   ```
+   GET /_readiness                   ok   200
+   POST /auth/register               ok   202
+   verification mail in Mailpit      ok   arrived (token redacted)
+   POST /auth/verify-email           ok   200
+   POST /auth/login                  ok   200 (token redacted)
+   GET /api/v1/events                ok   200
+   SMOKE PASSED
+   ```
+   The mail went through the stack's own Mailpit (127.0.0.1:18025). Smoke also ran as step 6 of `deploy/release.sh` (below).
+5. **Worker sweeps as JSON.** The worker logged the scheduled `outbox_sweep` and `email_notification_sweep` every minute, for example `{"timestamp":"2026-11-14T06:25:00.192481Z","level":"INFO","fields":{"message":"outbox_sweep finished","task":"outbox_sweep","marked":0,"enqueue_failures":0},"target":"event_platform::services::outbox"}`, and `auth email job finished ... "outcome":"sent"`. All 15 `{`-lines parsed as JSON. **Note for WS-B (P7):** the scheduler runs each task as a subprocess, and its stdout also carries the tasks' plain `println!` lines (`Outbox sweep: 0 marked, 0 enqueue failure(s)`, `Email notification sweep: ...`) in the worker container log. Those lines are not JSON.
+6. **Edge.**
+   - 12 rapid `POST /api/v1/auth/login`: `401 401 401 401 401 401 429 429 429 429 429 429` (burst 5 plus 1 pass, then 429 from nginx). The 429 body is `{"error":"rate_limited","description":"Too many requests. Try again later."}` with `Retry-After: 6` and HSTS.
+   - `curl -i http://localhost:8080/api/v1/events?x=1` gives `301`, `Location: https://localhost:8443/api/v1/events?x=1`.
+   - HTTPS responses carry `Strict-Transport-Security: max-age=15552000; includeSubDomains` exactly once, plus the app's `x-content-type-options: nosniff`, `x-frame-options: sameorigin` and CSP. `Server: nginx` (no version). No `X-Powered-By`.
+   - `/_readiness` through the proxy from the host returns 200: Docker Desktop makes the host look like the private gateway `172.20.0.1`, which the health `allow` list permits. The 403 for a public source address was **not** exercised locally.
+   - Access log check: a request with `?token=SECRET` and a forged `X-Forwarded-For` was logged as `172.20.0.1 [..] "GET /api/v1/events HTTP/1.1" 200 76 rt=0.099 rid=...`: no query string, no User-Agent, no XFF.
+7. **Roles (psql over TLS with `PGSSLMODE=require`; `pg_stat_ssl` showed `ssl = t` for app_runtime).** As `app_runtime`:
+   - `DROP TABLE users`: `ERROR: must be owner of table users`
+   - `CREATE TABLE x()`: `ERROR: permission denied for schema public`
+   - `ALTER TABLE users ADD COLUMN zz int`: `must be owner of table users`
+   - `TRUNCATE users`: `permission denied for table users`
+   - `DELETE FROM users`: `permission denied for table users` (revoked by `harden.sql`); `DELETE FROM events WHERE false`: `DELETE 0` (allowed, the app deletes drafts)
+   - `INSERT INTO seaql_migrations ...`: `permission denied for table seaql_migrations`
+   - `SELECT FROM loco_queue.pg_loco_queue`: `permission denied for schema loco_queue`
+   - `SELECT`, `INSERT` and `UPDATE` on app tables work.
+   As `app_queue`: `CREATE TABLE public.x()` gives `permission denied for schema public`; app tables are invisible; `SELECT count(*) FROM pg_loco_queue` works. `rolsuper = f` for all three roles.
+   - **Future migrations:** as `app_owner` I created `zz_probe`. `app_runtime` could `INSERT` and `SELECT` it at once (default privileges), and its `DROP TABLE zz_probe` was refused. No post-migrate grant step is needed; `db-grants` only removes privileges.
+8. **Cleanup.** See the end of this section.
+
+`deploy/release.sh` (full run, `bash deploy/release.sh`, 1 min 22 s with a warm cache): `release: 39bcc25 previous api image: event-platform:phase6-a`, steps 1/6 to 6/6 (build, migrate + db-grants, doctor with three green checks, worker restart, api + proxy restart and wait, smoke), `SMOKE PASSED`, exit 0. Migrations were already applied, so that pass was a no-op for the schema.
+
+### V7 result (design 11.15, 18.3)
+
+Question: can Loco boot the queue with `app_queue` once it lacks `CREATE` on the schema?
+- **Same schema as the app (`public`): NO.** Tested in a scratch database with the real app (`start --worker` with `QUEUE_URL` as `app_queue`):
+  - A: no table and no `CREATE` on `public`: boot fails, `permission denied for schema public` (42501).
+  - B: `GRANT CREATE ON SCHEMA public TO app_queue`: the first boot creates `public.pg_loco_queue` (owner `app_queue`) and prints `worker is online`.
+  - C: `REVOKE CREATE`, table exists: boot **fails again** with `permission denied for schema public`. Statement-level reproduction with psql as `app_queue` without `CREATE`: `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` works (as table owner, also when the column is missing), but **`CREATE [UNIQUE] INDEX IF NOT EXISTS` fails even when the index exists**, because Postgres checks `CREATE` on the schema before it checks the name. Loco runs three of those on every boot (`initialize_database`).
+- **Own schema: YES, and this is what was built.** `roles.sql` creates schema `loco_queue AUTHORIZATION app_queue` and runs `ALTER ROLE app_queue IN DATABASE ... SET search_path = loco_queue`. Loco's unqualified SQL then lands there. `app_queue` holds `CREATE` only inside its private schema and nothing in `public`; it cannot read or create app tables. Verified: api and worker boot with `QUEUE_URL` = `app_queue`, `pg_loco_queue` has owner `app_queue` and schema `loco_queue`. No fallback to `app_owner` was needed.
+- **Caveat to record:** the 11.15 wording "app_queue without CREATE on the schema" cannot hold for any schema Loco 1.3.1 writes to. The mitigation is isolation of that schema. `DATABASE_URL` and `QUEUE_URL` may differ in this Loco version (separate `database.uri` and `queue.uri` keys); verified.
+- On managed Postgres (RDS) the operator runs `roles.sql` once; the `search_path` setting is per role and database.
+
+### Cleanup (A4 item 8)
+
+`docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local --profile tools down -v` removed all containers, the network and the volume `event-platform-prod_pgdata`. `docker ps` afterwards shows only the dev stack (`web-source-postgres-1`, `web-source-mailpit-1`) and unrelated searxng containers. The built images (`event-platform`, `-proxy`, `-postgres`, tags `phase6-a` and `39bcc25`) and `deploy/.env.prod.local` stay on disk for WS-B/C. The dev server was stopped for the build and tests and is left stopped (orchestrator restarts it).
+
+### Gate
+
+Dev server stopped first.
+- `cargo fmt --all -- --check`: clean.
+- `cargo clippy --workspace --all-targets -- -D warnings`: clean.
+- `cargo test --workspace`: **113 unit passed, 451 integration passed** (baseline 113 + 450, plus the new `requests::client_ip::rightmost_forwarded_for_is_the_resolved_client_ip`), 0 failed. Integration binary: 368 s.
+
+### Bring the stack up (for WS-B / WS-C)
+
+```sh
+cd C:/cmd-folder/fcaj-sharing/web-source
+# images already built: event-platform:phase6-a (IMAGE_TAG=phase6-a in deploy/.env.prod.local)
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d      # ~1 min, adds --build to rebuild
+deploy/smoke.sh https://localhost:8443
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local --profile tools run --rm --no-deps doctor
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local down -v
+```
+
+Handy: `... exec -T postgres psql -U db_admin -d event_platform` (superuser, local only); app roles with `-h postgres -U app_runtime` and `PGPASSWORD` from the env file. For WS-C load tests through the proxy raise `PROXY_AUTH_RATE/BURST` and `PROXY_API_RATE/BURST` in the env file; the defaults 429 quickly by design.
+
+### Deviations and open points
+
+1. **Queue schema.** `app_queue` works in its own schema `loco_queue`, not in `public`, because `CREATE INDEX IF NOT EXISTS` needs `CREATE` on the schema at every boot (V7 above). Design 11.15 asked for "owner of pg_loco_queue" and a revoked `CREATE`; the former holds, the latter is impossible in Loco 1.3.1. Needs a line in 18.3 V7 at integration.
+2. **`doctor` runs as `app_owner`** (service `doctor`, profile `tools`), because Loco's DB check needs the role to own a table. The release script runs it that way.
+3. **Application code changed beyond config:** `src/client_ip.rs` and `Hooks::middlewares` in `src/app.rs` (a debug-level log of the resolved client IP), with a test, to make `remote_ip` observable. Nothing consumed the address before. No behaviour change at `info` level, no new dependency.
+4. **`remote_ip` source** is `RightmostXForwardedFor`: nginx overwrites `X-Forwarded-For` with `$remote_addr`. Loco 1.3.1 has no trusted-proxy CIDR list, so the API must only be reachable through the proxy (compose publishes no api port).
+5. **Health endpoints through the proxy** are allowed from private ranges instead of being unexposed, so the local smoke test (which reaches the proxy from Docker's private gateway) can use `/_readiness`. The 403 path for public sources was not exercised.
+6. **Mailer TLS.** `none` is used locally (Mailpit has no cert); the production default stays `starttls`. The Postgres TLS path (`sslmode=require`, self-signed cert) is exercised locally.
+7. **Optional hardening done:** `DELETE` revoked from `app_runtime` on `users`, `speaker_applications`, `event_registrations` (verified the app never deletes those), and write privileges on `seaql_migrations`. `speaker_profiles` and `notification_preferences` keep `DELETE` (not listed in 11.15).
+8. **Not done / out of scope for WS-A:** the real 403 for non-private `/_readiness` callers, a rolling (zero-downtime) api restart (a single api container restarts in place; a second replica needs a load-balancer-level rolling deploy), image vulnerability scan (Trivy is in 11.16 as a CI step), and `cargo audit`/`deny` (WS-C). `stop_grace_period` of the worker is 30 s; whether an in-flight job survives a restart was not tested.
+9. **Tooling notes.** `openssl rand -base64` on this Git for Windows wraps lines with CRLF, which broke a YAML-rendered `JWT_SECRET` at boot (`could not find expected ':'`). Generate secrets with `python3 -c "import os,base64;print(base64.b64encode(os.urandom(64)).decode())"` or `openssl rand -hex`, and strip `\r`. Postgres refuses superuser names starting with `pg_`. The Bash tool failed on large heredocs here; the compose file and env example were written with the file tool.

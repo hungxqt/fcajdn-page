@@ -2,6 +2,7 @@ mod admin_notifications;
 mod admin_speaker_applications;
 mod admin_users;
 mod auth;
+mod client_ip;
 mod errors;
 mod events_read;
 mod events_write;
