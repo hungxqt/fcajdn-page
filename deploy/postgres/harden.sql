@@ -9,8 +9,10 @@ REVOKE DELETE ON users, speaker_applications, event_registrations FROM app_runti
 REVOKE INSERT, UPDATE, DELETE ON seaql_migrations FROM app_runtime;
 
 -- Backup & monitoring read access to existing loco_queue objects for app_owner (review-a m11).
--- Safe when db-grants runs as app_owner on a fresh DB (roles.sql default privileges cover it);
--- applies retroactively when run as superuser or app_queue (e.g. during restore.sh or manual fixes).
+-- A no-op when db-grants runs as app_owner (the compose `db-grants` service and restore.sh both do):
+-- on a fresh database the roles.sql default privileges already cover it, and restore.sh grants
+-- explicitly as superuser. The block only acts when run as superuser or app_queue (manual fixes).
+-- Databases initialised before review-a m11: see the one-time upgrade in docs/runbooks/db-restore.md.
 DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM information_schema.schemata WHERE schema_name = 'loco_queue')

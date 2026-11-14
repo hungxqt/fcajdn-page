@@ -1,13 +1,13 @@
 # Runbook: Stuck Outbox & Stalled Queue
 
-Use this runbook when `ops_report` fails with `outbox_oldest_unfinished_gt_600s`, `outbox_failed_gt_0`, `expired_outbox_leases_gt_0`, `queue_backlog_5m_gt_0`, or `queue_failed_gt_0`.
+Use this runbook when `ops_report` fails with `outbox_oldest_unfinished_gt_600s`, `outbox_failed_gt_0`, `expired_outbox_leases_gt_0`, `queue_backlog_5m_gt_0`, `queue_failed_1h_gt_3`, or `queue_table_missing`.
 
 ## 1. Check Worker & Scheduler Liveness
 
 Exactly one `worker` replica must be running `start --worker --scheduler`:
 ```sh
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod ps worker
-docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --tail=100 worker | jq .
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --no-log-prefix --tail=100 worker | jq .
 ```
 Look for minute-by-minute `outbox_sweep finished` and `email_notification_sweep finished` events.
 - If `worker` is down or restarted repeatedly, start/recreate it:
@@ -57,8 +57,26 @@ UPDATE outbox_events
 ```
 Then run `outbox_sweep` as shown above.
 
-### Case C: `pg_loco_queue` Failed Jobs (`queue_failed > 0`)
-Notification workers use DB-managed retries (`max_retries = 0` in Loco), so a `pg_loco_queue` `failed` row means the worker panicked or lost Postgres connectivity while writing failure state. Check worker logs for panics, verify `DB_MAX_CONNECTIONS` / `QUEUE_MAX_CONNECTIONS`, restart `worker` if wedged, and trigger `outbox_sweep` / `email_notification_sweep` — the DB sweep will enqueue fresh jobs for any unfinished DB rows.
+### Case C: `pg_loco_queue` Failed Jobs (`queue_failed_1h_gt_3`)
+`ops_report` breaches only when more than 3 jobs failed within the last hour (design 10.10: an abnormal increase). Older failed jobs stay in the table for 30 days (`failed_days`) and are shown as `queue_failed_total`, informational only.
+
+Typical causes:
+- `AuthEmailWorker` (`max_retries` 3, backoff 30 s) exhausted its retries during an SMTP outage or bad SMTP credentials. This is expected behaviour, not a worker defect.
+- For outbox/email notification jobs (Loco `max_retries = 0`, DB-managed retries), a `failed` row means the worker panicked or could not write failure state to Postgres. Check worker logs for panics and DB connectivity, and verify `DB_MAX_CONNECTIONS` / `QUEUE_MAX_CONNECTIONS`.
+
+Triage, then recover with the Loco 1.3.1 `jobs` CLI (it reads `QUEUE_URL`, so run it as `api` with the production environment; `jobs --help` lists every flag):
+```sh
+# 1. Fix the cause first (SMTP credentials, DB connectivity), restart the worker if wedged.
+# 2. Re-run the failed jobs (all of them, or one with --id <job-id>):
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
+  --profile tools run --rm --no-deps api jobs retry --environment production
+# 3. Or give up on old failures: archive, then delete failed jobs older than N days:
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
+  --profile tools run --rm --no-deps api jobs purge --status failed --max-age 1 --environment production
+```
+`retry` moves `failed` jobs back to `queued`; `purge --status failed --max-age <days>` deletes failed jobs older than that many days (add `--dump <file>` to save them first). Retrying an auth email whose token has since expired is harmless: the worker skips stale or ineligible jobs. The DB sweeps (`outbox_sweep`, `email_notification_sweep`) enqueue fresh jobs for any unfinished notification rows.
+
+`queue_table_missing` (production only) means `pg_loco_queue` was not found through `QUEUE_URL`: check that it connects as `app_queue` to the right database (see the `QUEUE_URL` invariant above).
 
 ## 3. Verify Recovery
 Run `ops_report` and confirm `healthy: true` (exit code 0).

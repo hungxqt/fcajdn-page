@@ -18,7 +18,7 @@ Run from the repo checkout on the host (omit `--local` in real production; pass 
 deploy/release.sh --env-file deploy/.env.prod --base-url https://<your-domain>
 ```
 `release.sh` executes the 6-step sequence:
-1. **Build:** Builds `event-platform:<sha>` cleanly (`--locked`). Rebuilds `postgres`/`proxy` only if `INFRA_TAG` changed (no DB restart on app releases).
+1. **Build:** Builds `event-platform:<sha>` cleanly (`--locked`). Also builds `postgres`/`proxy`: a cached no-op unless `deploy/postgres` or `deploy/nginx` changed, in which case the DB or proxy container is recreated and restarts under the same `INFRA_TAG`. Schedule releases that touch those directories as maintenance, and bump `INFRA_TAG` for them.
 2. **DB & Grants:** Starts Postgres if needed, runs `migrate` (`db migrate` as `app_owner`), bootstraps `loco_queue.pg_loco_queue` via `worker` on a brand-new database (`previous` empty), then runs `db-grants` (`deploy/postgres/harden.sql`).
 3. **Doctor:** Runs `doctor --environment production` as `app_owner` DB / `app_queue` queue; aborts release before touching live traffic if anything fails.
 4. **Worker:** Force-recreates the single `worker` replica (`stop_grace_period: 30s`).

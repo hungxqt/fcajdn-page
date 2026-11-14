@@ -11,7 +11,9 @@ deploy/backup.sh --env-file deploy/.env.prod --out-dir deploy/backups --retentio
 ```
 
 - `app_owner` owns `public` and has `USAGE` + `SELECT` on `loco_queue` (applied by `deploy/postgres/roles.sql`), so every dump includes both application tables and `loco_queue.pg_loco_queue`.
-- Schedule `deploy/backup.sh` daily via cron or a systemd timer, and ship dumps off-host (for example encrypted object storage in another region/account). Never store `.dump` files in Git.
+- Dumps hold all user PII and password hashes. `backup.sh` sets `umask 077` (directory `0700`, files `0600`); keep it that way.
+- Schedule `deploy/backup.sh` daily via cron or a systemd timer, and ship dumps off-host, encrypted (for example object storage in another region/account). Never store `.dump` files in Git.
+- `backup.sh` and `restore.sh` drive the Compose `postgres` container and refuse to run when `DB_HOST` is anything else. With managed Postgres (RDS / Cloud SQL), rely on the provider's snapshots and PITR (section 3); a weekly logical dump there is a `pg_dump -Fc` you run against `DB_HOST` yourself (design 14.7).
 
 ## 2. Quarterly Restore Drill (Non-Destructive)
 
@@ -30,8 +32,31 @@ What `restore.sh` does:
    - `ALTER ROLE app_queue IN DATABASE <db> SET search_path = loco_queue;`
    - `ALTER ROLE app_owner IN DATABASE <db> SET search_path = public, loco_queue;`
 4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` and `seaql_migrations` protection).
-5. Asserts all four section 19.3 SQL invariants return `0`.
-6. Executes `check_registration_counters`, `outbox_sweep`, `email_notification_sweep`, and `ops_report` against the restored database.
+5. Runs `outbox_sweep` and `email_notification_sweep` against the restored database (design 12.5), before any report.
+6. Computes the section 19.3 counts: the three data-integrity invariants are a **hard gate** (any non-zero count fails the drill), the expired-lease count is reported only.
+7. Runs `check_registration_counters`, then `ops_report allow_degraded:true` (prints the JSON, never fails the drill).
+
+Database passwords and URLs are handed to the containers through the environment (`-e NAME`, no value), so they never appear on a host command line.
+
+### What `RESTORE DRILL PASSED` means
+
+It means: the archive is readable, restores cleanly under the right owners, ACLs and `search_path`, and the restored data satisfies the three integrity invariants (no registration counter drift, no published/cancelled/completed event in the last 30 days without its `event.published` outbox row, no speaker without a profile). A consistent `pg_dump` snapshot must satisfy these, so a violation means a bad backup or data corruption and exits 1 with `restore FAILED`.
+
+It does **not** mean the restored data is operationally quiet. These are expected on restored data and are never a drill failure; read them in the printed `ops_report` JSON and the `NOTE` lines:
+- Expired leases (`expired_leases` in the invariant line, `expired_*_leases_gt_0`): rows that were `processing` or `sending` when the dump was taken. No worker runs against the drill database (it would send real email), so they stay expired; a worker reclaims them after a real cutover (design 12.5).
+- `outbox_oldest_unfinished_gt_600s`, `queue_backlog_5m_gt_0`, `email_pending_stale_1h_gt_0`: the data is as old as the dump, so queued and pending work looks stale.
+- `email_failed_1h_gt_5pct`, `outbox_failed_gt_0`, `queue_failed_1h_gt_3`: failures that were already in the dump (note the 1 h windows are relative to now, so old failures age out of them).
+
+To cut over for real, follow section 3 step 4 (sweeps, `ops_report` must be `healthy: true`, smoke test) on the live database.
+
+### After the drill
+
+The restored database is a full copy of production PII that `app_runtime` and `app_queue` can connect to, and it doubles storage. Drop it when done:
+```sh
+docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec -T postgres \
+  psql -U db_admin -d postgres -c 'DROP DATABASE event_platform_restore;'
+```
+(Use the `POSTGRES_SUPERUSER` from the env file if it is not `db_admin`; inside the container the socket is trusted.)
 
 ## 3. Managed Postgres PITR Recovery (Operator Procedure)
 
@@ -51,3 +76,14 @@ When recovering a corrupted production database using managed Postgres (RDS / Cl
    - `docker compose ... --profile tools run --rm --no-deps api task ops_report`
    - `deploy/smoke.sh https://<your-domain>`
 5. If reclaiming an in-place logical restore into `event_platform`: stop `api` and `worker` first, take a safety dump of the broken DB, run `deploy/restore.sh <dump> --target-db event_platform --allow-overwrite-primary`, then start `worker`, `api`, and `proxy`.
+
+## 4. One-Time Grant Upgrade for Databases Created Before review-a m11
+
+`roles.sql` runs once, at initdb, so a database initialised before `app_owner` was given read access to `loco_queue` would make `backup.sh` fail with `permission denied for schema loco_queue`. As the superuser, run once in the application database (psql connected to it):
+```sql
+GRANT USAGE ON SCHEMA loco_queue TO app_owner;
+GRANT SELECT ON ALL TABLES IN SCHEMA loco_queue TO app_owner;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA loco_queue TO app_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE app_queue IN SCHEMA loco_queue GRANT SELECT ON TABLES TO app_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE app_queue IN SCHEMA loco_queue GRANT USAGE, SELECT ON SEQUENCES TO app_owner;
+```

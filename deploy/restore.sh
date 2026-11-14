@@ -57,6 +57,13 @@ sslmode="${sslmode:-require}"
   echo "database passwords missing in $env_file" >&2; exit 2
 }
 
+if [ "$db_host" != "postgres" ]; then
+  echo "refusing to run: DB_HOST='$db_host' is not the Compose 'postgres' service. This script drives" >&2
+  echo "pg_restore/psql inside that container; for managed Postgres use provider snapshots/PITR" >&2
+  echo "(docs/runbooks/db-restore.md section 1)." >&2
+  exit 2
+fi
+
 if [ "$target_db" = "$pg_db" ] && [ "$allow_primary" != 1 ]; then
   echo "refusing to drop and recreate primary database '$pg_db' without --allow-overwrite-primary" >&2
   exit 2
@@ -81,25 +88,21 @@ fi
 psql_super() {
   local db="$1"
   shift
-  compose exec -T \
-    -e PGPASSWORD="$pg_pw" \
-    -e PGSSLMODE="$sslmode" \
+  PGPASSWORD="$pg_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
     postgres psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$superuser" -d "$db" "$@"
 }
 
 psql_owner() {
   local db="$1"
   shift
-  compose exec -T \
-    -e PGPASSWORD="$owner_pw" \
-    -e PGSSLMODE="$sslmode" \
+  PGPASSWORD="$owner_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
     postgres psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U app_owner -d "$db" "$@"
 }
 
 start_epoch="$(date +%s)"
 echo "restore: verifying archive TOC of $dump_file"
 toc="$(compose exec -T postgres pg_restore -l < "$dump_file")"
-echo "$toc" | grep -q "TABLE public events" || { echo "restore FAILED: 'events' missing from dump TOC" >&2; exit 1; }
+grep -q "TABLE public events" <<<"$toc" || { echo "restore FAILED: 'events' missing from dump TOC" >&2; exit 1; }
 
 echo "restore: recreating target database '$target_db'"
 psql_super postgres -v target_db="$target_db" <<'SQL'
@@ -125,19 +128,15 @@ ALTER ROLE app_owner IN DATABASE :"target_db" SET search_path = public, loco_que
 SQL
 
 echo "restore: restoring 'public' schema as app_owner"
-compose exec -T \
-  -e PGPASSWORD="$owner_pw" \
-  -e PGSSLMODE="$sslmode" \
+PGPASSWORD="$owner_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
   postgres pg_restore --no-owner --no-acl --exit-on-error -n public -h 127.0.0.1 -U app_owner -d "$target_db" < "$dump_file"
 
-if echo "$toc" | grep -q "loco_queue"; then
+if grep -q "loco_queue" <<<"$toc"; then
   echo "restore: restoring 'loco_queue' schema as app_queue"
   psql_super "$target_db" -v target_db="$target_db" <<'SQL'
 CREATE SCHEMA IF NOT EXISTS loco_queue AUTHORIZATION app_queue;
 SQL
-  compose exec -T \
-    -e PGPASSWORD="$queue_pw" \
-    -e PGSSLMODE="$sslmode" \
+  PGPASSWORD="$queue_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
     postgres pg_restore --no-owner --no-acl --exit-on-error -n loco_queue -h 127.0.0.1 -U app_queue -d "$target_db" < "$dump_file"
   psql_super "$target_db" -v target_db="$target_db" <<'SQL'
 GRANT USAGE ON SCHEMA loco_queue TO app_owner;
@@ -161,10 +160,25 @@ SQL
 fi
 
 echo "restore: applying /opt/harden.sql"
-MSYS_NO_PATHCONV=1 compose exec -T \
-  -e PGPASSWORD="$owner_pw" \
-  -e PGSSLMODE="$sslmode" \
+MSYS_NO_PATHCONV=1 PGPASSWORD="$owner_pw" PGSSLMODE="$sslmode" compose exec -T -e PGPASSWORD -e PGSSLMODE \
   postgres psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U app_owner -d "$target_db" -f /opt/harden.sql
+
+restore_db_url="postgres://app_runtime:${runtime_pw}@${db_host}:${db_port}/${target_db}?sslmode=${sslmode}"
+restore_queue_url="postgres://app_queue:${queue_pw}@${db_host}:${db_port}/${target_db}?sslmode=${sslmode}"
+
+# Run a task against the restored database. The URLs carry passwords: pass them through the
+# environment (-e NAME without a value), never on the docker command line.
+run_task() {
+  DATABASE_URL="$restore_db_url" QUEUE_URL="$restore_queue_url" \
+    compose --profile tools run --rm --no-deps -e DATABASE_URL -e QUEUE_URL api task "$@"
+}
+
+# Design 12.5: sweeps first, before any report. No worker runs against the drill database (it
+# would send real email), so leases that were in flight at dump time are not reclaimed here.
+for t in outbox_sweep email_notification_sweep; do
+  echo "restore: running task '$t' against '$target_db'"
+  run_task "$t"
+done
 
 echo "restore: running section 19.3 reconciliation invariants against '$target_db'"
 inv_output="$(psql_owner "$target_db" -t -A -F '|' <<'SQL'
@@ -188,21 +202,27 @@ SELECT
 SQL
 )"
 echo "restore: 19.3 invariant counts (counter_drift|missing_outbox|speaker_no_profile|expired_leases) = $inv_output"
-if [ "$inv_output" != "0|0|0|0" ]; then
-  echo "restore FAILED: section 19.3 invariant violation ($inv_output)" >&2
+IFS='|' read -r drift missing_outbox speaker_no_profile expired_leases <<<"$inv_output"
+
+# Hard gate: only the data-integrity invariants. A consistent pg_dump snapshot must satisfy them.
+if [ "${drift:-x}" != "0" ] || [ "${missing_outbox:-x}" != "0" ] || [ "${speaker_no_profile:-x}" != "0" ]; then
+  echo "restore FAILED: section 19.3 data-integrity invariant violation ($inv_output)" >&2
   exit 1
 fi
+# Report only: leases that were in flight at dump time expire naturally once a worker runs
+# against this data (design 12.5). Not a restore defect.
+if [ "${expired_leases:-0}" != "0" ]; then
+  echo "restore: NOTE ${expired_leases} outbox/email lease(s) were in flight when the dump was taken and are expired." >&2
+  echo "restore: NOTE expected on restored data; a worker reclaims them after cutover (design 12.5)." >&2
+fi
 
-restore_db_url="postgres://app_runtime:${runtime_pw}@${db_host}:${db_port}/${target_db}?sslmode=${sslmode}"
-restore_queue_url="postgres://app_queue:${queue_pw}@${db_host}:${db_port}/${target_db}?sslmode=${sslmode}"
+echo "restore: running task 'check_registration_counters' against '$target_db'"
+run_task check_registration_counters
 
-for t in check_registration_counters outbox_sweep email_notification_sweep ops_report; do
-  echo "restore: running task '$t' against '$target_db'"
-  compose --profile tools run --rm --no-deps \
-    -e DATABASE_URL="$restore_db_url" \
-    -e QUEUE_URL="$restore_queue_url" \
-    api task "$t"
-done
+# Informational: a restored production snapshot may legitimately breach operational thresholds
+# (stale queue, recent failures). The JSON is printed for the operator and is not a gate.
+echo "restore: running task 'ops_report' (allow_degraded) against '$target_db'"
+run_task ops_report allow_degraded:true
 
 end_epoch="$(date +%s)"
-echo "RESTORE DRILL PASSED: database '$target_db' verified in $((end_epoch - start_epoch))s"
+echo "RESTORE DRILL PASSED: database '$target_db' verified in $((end_epoch - start_epoch))s (integrity invariants 0; expired_leases=${expired_leases:-0}, informational)"

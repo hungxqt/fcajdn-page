@@ -27,12 +27,15 @@ SELECT
   ) AS outcome_unknown_last_1h
 FROM email_notifications;
 
--- 3. pg_loco_queue backlog & failed jobs [Target: backlog_older_than_5m = 0; queue_failed = 0]
+-- 3. pg_loco_queue backlog & failed jobs [Target: backlog_older_than_5m = 0; queue_failed_1h <= 3]
+-- Alert on queue_failed_1h only (design 10.10: abnormal increase). queue_failed_total is every
+-- failed job still retained (Loco failed_days: 30); informational, clear it with `jobs purge`.
 SELECT
   COUNT(*) FILTER (WHERE status = 'queued')     AS queue_queued,
-  COUNT(*) FILTER (WHERE status = 'working')    AS queue_working,
+  COUNT(*) FILTER (WHERE status = 'processing') AS queue_processing,
   COUNT(*) FILTER (WHERE status = 'completed')  AS queue_completed,
-  COUNT(*) FILTER (WHERE status = 'failed')     AS queue_failed,
+  COUNT(*) FILTER (WHERE status = 'failed' AND updated_at > now() - interval '1 hour') AS queue_failed_1h,
+  COUNT(*) FILTER (WHERE status = 'failed')     AS queue_failed_total,
   COUNT(*) FILTER (WHERE status = 'queued' AND run_at < now() - interval '5 minutes') AS backlog_older_than_5m
 FROM pg_loco_queue;
 
@@ -77,3 +80,17 @@ SELECT
       AND NOT EXISTS (
         SELECT 1 FROM speaker_profiles p WHERE p.user_id = u.id
       )) AS speaker_without_profile;
+
+-- 7. Fan-out completeness (design 19.3, fifth query) [INFORMATIONAL ONLY: not an alert]
+-- Processed outbox rows whose id range still has an eligible user without an email_notifications
+-- row. Users/preferences can commit or change after the batch that covered them ran (10.5.1), so
+-- a non-empty result needs a look but is not necessarily a defect. Returns ids only.
+SELECT o.id AS outbox_id, p.user_id
+  FROM outbox_events o
+  JOIN notification_preferences p
+    ON p.notification_type = 'event_published' AND p.email_enabled
+   AND p.user_id <= o.fanout_upper_bound AND p.consented_at < o.created_at
+  JOIN users u ON u.id = p.user_id AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+ WHERE o.event_type = 'event.published' AND o.status = 'processed'
+   AND NOT EXISTS (SELECT 1 FROM email_notifications n
+                    WHERE n.dedupe_key = 'event_published:' || o.aggregate_id::text || ':' || p.user_id::text);

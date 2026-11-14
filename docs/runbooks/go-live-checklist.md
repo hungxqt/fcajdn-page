@@ -11,8 +11,9 @@ Complete every item before serving external production traffic. Items marked **(
 - [ ] Confirmed `QUEUE_URL` points to `app_queue` (never `app_owner`, avoiding a split queue in `public`).
 
 ## 2. Database & Roles
-- [ ] Managed Postgres provisioned in Multi-AZ with automated snapshots + PITR (>= 14 days retention) **(operator action)**.
+- [ ] Managed Postgres provisioned in Multi-AZ (cost decision, Q8) with automated snapshots + PITR (>= 14 days retention) **(operator action)**. `backup.sh`/`restore.sh` only drive the Compose `postgres` service; with managed Postgres rely on provider snapshots/PITR (`db-restore.md`).
 - [ ] Executed `deploy/postgres/roles.sql` once as DB superuser/master role; verified `app_runtime` has DML only, `app_queue` owns `loco_queue`, and `app_owner` owns the DB with `USAGE`/`SELECT` on `loco_queue` and `search_path = public, loco_queue`.
+- [ ] Existing database from before review-a m11: ran the one-time grant upgrade in `docs/runbooks/db-restore.md` section 4 (`roles.sql` only runs at initdb).
 - [ ] `QUEUE_MAX_CONNECTIONS` sized (`API_QUEUE_MAX_CONNECTIONS=2`, `worker` 5) within DB connection budget.
 
 ## 3. Email Delivery (SES / SMTP)
@@ -31,7 +32,9 @@ Complete every item before serving external production traffic. Items marked **(
 - [ ] Scheduled daily cron / systemd timer running `deploy/backup.sh` + off-host encrypted upload **(operator action)**.
 - [ ] Completed restore drill (`deploy/restore.sh`) in target environment and recorded RTO/RPO.
 - [ ] Scheduled periodic `ops_report` task / `deploy/monitoring/queries.sql` collection with alerts wired to on-call for threshold breaches (10.10, 19.3) **(operator action)**.
-- [ ] Log aggregation parses stdout JSON from `api`, `worker`, and `proxy`; confirmed no plaintext secrets or emails appear in logs.
+- [ ] Log aggregation parses stdout JSON from `api`, `worker`, and `proxy`; confirmed no plaintext secrets or emails appear in logs. The pipeline must tolerate non-JSON lines: Loco prints a plain `press ctrl-c again to force quit` from its own signal handler when `worker` stops (framework output, one line per release).
+- [ ] Log-based alerts wired (design 10.10, not covered by `ops_report` or `queries.sql`) **(operator action)**: `outbox_lease_lost`, `email_lease_lost_before_send` / `email_lease_lost_after_send` (> 0: lease too short or worker hung), `email_outcome_unknown_resend` (rising: slow SMTP or worker restarts), `outcome = deferred` per minute (sustained: quota low versus load), and `AuthEmailWorker outcome = stale_or_ineligible` (observe only).
+- [ ] `queries.sql` query 7 (19.3 fan-out completeness) is informational: review non-empty results, do not page on them.
 
 ## 6. Final Pre-Traffic Smoke
 - [ ] Ran `deploy/release.sh --env-file deploy/.env.prod --base-url https://<your-domain>` (`doctor`, migrations, `worker`, `api`, `smoke.sh` clean).

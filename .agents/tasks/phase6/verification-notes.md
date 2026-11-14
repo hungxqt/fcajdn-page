@@ -184,3 +184,22 @@ Commit `b72b283` (`phase6 ws-A: review fixes (nginx dynamic resolve, local-only 
   - Removed plain `println!` from 5 tasks (`outbox_sweep`, `email_notification_sweep`, `complete_past_events`, `purge_history`, `check_registration_counters`) and passed `--no-banner` to `api` and `worker` in `deploy/docker-compose.prod.yml`.
   - After `SMOKE_MAILPIT_URL=http://localhost:18025 deploy/smoke.sh https://localhost:8443` and scheduler ticks (`outbox_sweep finished`, `email_notification_sweep finished`, `auth email job finished`): `api` = **59 lines, non-JSON = 0**; `worker` = **12 lines, non-JSON = 0**; zero secrets/emails/tokens matched.
 - **Runbooks:** added `docs/runbooks/{failed-emails,stuck-outbox,db-restore,release,go-live-checklist}.md`, followed by `down -v`.
+
+### ws-B review fixes
+
+Findings of `.agents/tasks/phase6/review-b.md` (commit `83029f2`).
+
+- **MAJOR-1 (restore gate):** `deploy/restore.sh` now runs `outbox_sweep` and `email_notification_sweep` first, then hard-gates only on the three data-integrity invariants (counter drift, published-without-outbox, speaker-without-profile). The expired-lease count is printed with a NOTE and does not fail (design 12.5). `ops_report` runs with `allow_degraded:true`. `docs/runbooks/db-restore.md` section 2 explains what PASSED means and which breaches are expected on restored data.
+- **MAJOR-2 (queue failures):** `queue_failed_gt_0` became `queue_failed_1h_gt_3` (status `failed` and `updated_at` within 1 h, more than 3). The 30-day count is the informational `queue_failed_total`. Same change in `deploy/monitoring/queries.sql`. Runbook Case C was rewritten with `jobs retry` / `jobs purge --status failed --max-age N` (flags checked with `--help`, then run against the drill DB).
+- **m11:** the snapshot SQL moved to `src/services/ops.rs`; the task only prints and decides the exit code. A missing `pg_loco_queue` is the `queue_table_missing` breach in production only.
+- **m12:** tests for below-threshold values (5-min outbox, exactly 5 % email failures, 3 recent failed jobs), an old failed job not breaching, recent failed jobs breaching, and assertions on the serialised `OpsSummary` (no PII).
+- m1 (env pass-through, no secrets on argv), m2 (`umask 077`), m3, m4, m5, m6, m7 (refuse when `DB_HOST` is not `postgres`), m8, m9, m13, m14 fixed in scripts and docs; m10 documented in `go-live-checklist.md`. On this Windows host the `0600` mode of dumps is not observable (NTFS); `umask 077` is for the Linux host.
+
+Commands and results (prod stack `--profile local`, cold volume):
+- `deploy/release.sh --env-file deploy/.env.prod.local --local`: exit 0, `SMOKE PASSED` 6/6.
+- `deploy/backup.sh` then `deploy/restore.sh <dump>` (baseline): `19.3 invariant counts ... = 0|0|0|0`, `ops_report` `healthy:true`, `RESTORE DRILL PASSED ... in 13s`.
+- **Probe A** (outbox row `processing`, lease expired 15 min) and **Probe B** (one `failed` pg_loco_queue job 2 days old) in one dump: counts `0|0|0|1`, NOTE lines printed, `ops_report` printed `breaches:["expired_outbox_leases_gt_0"]`, with `queue_failed_1h:0, queue_failed_total:1` (no queue breach), `RESTORE DRILL PASSED ... in 13s`, exit 0.
+- `ops_report` on the restored DB without `allow_degraded`: old failed job alone does not breach. After inserting 4 fresh failed jobs: `breaches` gains `queue_failed_1h_gt_3`, exit non-zero.
+- `jobs purge --status failed --max-age 1 --environment production` removed only the 2-day-old failed job (failed 5 to 4); `jobs retry --environment production` reported `4 job(s) moved back to the queue`.
+- `docker compose --profile local ... down -v`: stack and volume removed; dumps under `deploy/backups/` deleted.
+- Gate: `cargo fmt --all -- --check` clean; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace`: unit 119 passed / 0 failed / 1 ignored, integration 459 passed / 0 failed in 373 s.

@@ -15,7 +15,7 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
      (Returns masked emails `l***@example.com`, `attempts`, `last_error_code`, and `last_error`.)
 2. Check worker logs for structured SMTP errors (`outcome`, `error_code`, `email_notification_id`):
    ```sh
-   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --tail=200 worker \
+   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --no-log-prefix --tail=200 worker \
      | jq 'select(.fields.outcome == "retry" or .fields.outcome == "failed" or .fields.error_code != null)'
    ```
 
@@ -23,10 +23,11 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
 
 | `last_error_code` | Likely Cause | Action |
 |---|---|---|
-| `smtp_auth` / `config` | Wrong `MAILER_USER`, `MAILER_PASSWORD`, `MAILER_TLS`, or SES IAM policy | Fix SMTP credentials in env file, restart `worker` and `api`, run `doctor --environment production`, then retry failed rows. |
-| `throttled` / SMTP `4xx` | SES sandbox limit or rate quota exceeded | Confirm SES production access & sending quota (Q16). Keep `max_sends_per_second` below provider limit. Wait for `email_notification_sweep` backoff or bulk-retry below. |
-| `timeout` / `outcome_unknown` | Slow SMTP server or worker killed mid-send | Inspect provider dashboard to avoid sending duplicates unnecessarily. Note row-level idempotency stopped before terminal failure; check `last_error` before resetting. |
-| `smtp_permanent_5xx` | Hard bounce / invalid address | Do not blindly retry; inspect if caused by domain DNS/DKIM misconfiguration first. |
+| `smtp_transient` | Connection, TLS or auth failure, SES throttling (SMTP 4xx), sandbox or quota limits | Check worker logs and provider status. If credentials are wrong (`MAILER_USER`, `MAILER_PASSWORD`, `MAILER_TLS`, SES IAM policy), fix the env file, restart `worker` and `api`, run `doctor --environment production`, then retry. For quota (Q16) keep `max_sends_per_second` below the provider limit; `email_notification_sweep` backs off automatically. |
+| `timeout` / `outcome_unknown` | Slow SMTP server, or worker killed mid-send (the provider may have accepted the message) | Inspect the provider dashboard to avoid sending duplicates. Row-level idempotency stopped before terminal failure; check `last_error` before resetting. |
+| `lease_expired` | Worker died before sending and attempts ran out | Verify `worker` health, then bulk-retry once it is stable. |
+| `render_error` | Mail could not be built, or the mailer is not configured | Fix the template or mailer config, then retry. Do not retry blindly. |
+| `smtp_permanent` / `invalid_address` | Hard bounce, invalid recipient, or DNS/DKIM problem at the provider | Do not blindly retry. Check domain DNS/DKIM first; leave bad addresses alone. |
 
 ## 3. Recover Stale or Abandoned Rows
 
@@ -52,7 +53,7 @@ UPDATE email_notifications
        last_error_code = NULL,
        updated_at = now()
  WHERE status = 'failed'
-   AND last_error_code IN ('throttled', 'smtp_transient', 'connect_error')
+   AND last_error_code IN ('smtp_transient', 'lease_expired')
    AND failed_at > now() - interval '24 hours';
 ```
 Then run the sweep manually (or wait up to 1 minute for the scheduler):

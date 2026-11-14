@@ -7,6 +7,7 @@ pub mod email_notifications;
 pub mod events;
 pub mod identity;
 pub mod notification_preferences;
+pub mod ops;
 pub mod outbox;
 pub mod rate_limiter;
 pub mod registrations;
