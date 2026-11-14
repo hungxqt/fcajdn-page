@@ -95,3 +95,52 @@ Fix (small):
 ## Requested before re-review
 
 Fix MAJOR-1: guard, seed conflict check, teardown, and the report/checklist wording. m1, m2, m6 and m7 are cheap and belong in the same pass. m8 needs the user's decision at integration (7.6 / 18.3 V11). No re-run of the full load test is needed for MAJOR-1. A cold run of `run.sh` (to show the guard and teardown work) plus `bash -n` and a dry check of the guard against a non-Mailpit env file are enough.
+
+---
+
+## Re-review (49badaa): APPROVED
+
+Read-only, as before: no Docker and no cargo build/test. I checked `git show 49badaa` against each finding and compared every number in `docs/load-test-report.md` with `target/run/loadtest2.log` (re-run) and `target/run/loadtest.log` (first run). I also ran the two refusal paths of `run.sh` myself; both exit before any `docker` call. I took the `COMPOSE_PROJECT_NAME`-over-`name:` precedence from the coordinator's `docker compose config` check, and it is consistent with the log (`Volume event-platform-loadtest_pgdata Creating`).
+
+### Evidence
+
+| Check | Result |
+|---|---|
+| `run.sh --env-file <file with MAILER_HOST=email-smtp.example.invalid>` | `refusing: MAILER_HOST must be 'mailpit' …`, exit 2 |
+| `COMPOSE_PROJECT_NAME=event-platform-prod run.sh --env-file <file with "MAILER_HOST=mailpit   # local\r">` | Passes the mailer guard (comment and CR stripped), then `refusing: the load test must not run in the real stack's Compose project`, exit 2 |
+| `bash -n deploy/loadtest/run.sh` | OK |
+| Git modes | `run.sh`, `backup.sh`, `restore.sh` are `100755` |
+| `loadtest2.log` vs report §2 | Reads 149,572 req, 2,492.57 req/s, 0 failed, checks 100 %, avg 7.91 / med 7.61 / p90 11.48 / **p95 12.77** / max 118.7 ms. Contended 201×25, 409×25, 5xx 0, other 0, avg 45.41 / med 47.19 / p90 60.45 / **p95 64.09** / max 66.24 ms. Fan-out start 331 ms, created 437 ms. DB `25\|25\|60\|0\|0\|0`. `ops_report` healthy, `email_sent_1h` 60. `LOADTEST SUITE PASSED`. `Tearing down project event-platform-loadtest (down -v)`, `exit=0`. **All match.** `checks` now shows as a ✓ threshold in all three scripts. |
+| First-run numbers quoted in the report header | 13.30 / 67.16 / 111 ms match `loadtest.log`. |
+| Image provenance | The log shows `image is tagged df4b2e0 but contains them`. The report header now says this, and the uncommitted changes were limited to `deploy/loadtest/` and the runbook. |
+| Seed in the re-run | `DO` (guard passed), then the same insert counts as before. `psql -h postgres` succeeded, so the password and TLS path over the network was used. |
+
+### Per-finding status
+
+| Finding | Status | Notes |
+|---|---|---|
+| MAJOR-1 | **Fixed** | `run.sh` refuses unless `MAILER_HOST=mailpit` (verified). It runs in its own project `event-platform-loadtest` with its own `pgdata` volume, refuses `event-platform-prod` (verified), always deploys fresh through `release.sh`, and tears down with `down -v` from an `EXIT` trap set before the deploy (`--keep` opts out). Because each run gets a fresh database, the leftover-data and promotion risks are gone. `seed.sql` also aborts if a seeded address has a non-seed pid; all seed pids match `00000000-0000-4000-8%`, so the guard is correct. Report caveat and go-live checklist §6 are reworded ("before any real data exists", Mailpit copy of the env file, never the production DB). See n1 for one remaining edge. |
+| m1 | Fixed | `checks: ['rate==1']` in `reads.js`, `contended_registration.js` and `publish_fanout.js`. |
+| m2 | Fixed | `t0` is taken before `http.post`. The report states the 100 ms poll resolution. |
+| m3 | Fixed | New "What is not measured" paragraph: JWT shortcut, no login or Argon2 on the path, small cached dataset (22 events). |
+| m4 | Fixed | Report header states the image contents. `run.sh` now always deploys a fresh image, so silently reusing a running image is no longer possible. |
+| m5 | Fixed | `psql_owner` uses `-h postgres`. The seed and checks passed over that path. |
+| m6 | Fixed | `+x` on all three scripts. |
+| m7 | Fixed | Outbox payload is `{"event_pid": …}` like `src/services/events.rs:637`. The assertion is exactly `25\|25\|60\|0\|0\|0`. |
+| m8 | Fixed (pending owner) | Report §3 now says "Proposed … record the deviation in design 7.6 / 18.3 V11 (pending the owner's sign-off)". It drops the "rough estimate" wording and correctly notes that Loco 1.3.1's `hash` uses `Params::default()` with no knob. The integration step must carry this through. |
+| m9 | Fixed | Report §4 point 2 and a new checklist §4 item say `set_real_ip_from` comes first and add an external source-IP / separate-bucket check. |
+
+### New finding
+
+- **n1 (MINOR): the guards trust the inherited shell environment.** `deploy/loadtest/run.sh:37-47`.
+  - **Project name.** `COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-event-platform-loadtest}"` honours an inherited value, and only the literal `event-platform-prod` is refused. Suppose an operator who runs the real stack under a custom project name has that name exported. `run.sh` would then redeploy into the real project, seed it, and `down -v` its database volume.
+  - **Mailer host.** The mailer guard reads `MAILER_HOST` from the env file. An exported `MAILER_HOST` in the shell takes precedence in Compose interpolation, so the guard can pass while Compose sends through the real provider.
+
+  Nothing in the repo exports either variable (I grepped `deploy/`, the runbooks and the README), so this needs operator action and is not blocking. Fix:
+  - Use a dedicated variable (e.g. `LOADTEST_PROJECT`, default `event-platform-loadtest`) and refuse any name that doesn't contain `loadtest`.
+  - Before deploying, refuse if `docker compose -p "$name" ps -aq` shows existing containers. This also keeps `down -v` from touching a project it didn't create.
+  - Add `unset MAILER_HOST` (or `export MAILER_HOST=mailpit`) right after the guard.
+
+### Verdict
+
+**APPROVED.** MAJOR-1 and m1–m9 are resolved. n1 is a MINOR hardening item and can go with the WS-D fixes or integration.

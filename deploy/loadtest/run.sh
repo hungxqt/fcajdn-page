@@ -5,7 +5,7 @@
 #
 #   deploy/loadtest/run.sh [--env-file deploy/.env.prod.local] [--keep]
 #
-# Safety: the run uses its own Compose project (COMPOSE_PROJECT_NAME, default
+# Safety: the run uses its own Compose project (LOADTEST_PROJECT, must contain "loadtest", default
 # `event-platform-loadtest`), so it gets its own containers and its own `pgdata` volume and never
 # touches the real stack's database. It refuses to run unless MAILER_HOST=mailpit, because the
 # fan-out step sends real email. The project is torn down with `down -v` at the end unless
@@ -40,11 +40,15 @@ if [ "$mailer_host" != "mailpit" ]; then
   exit 2
 fi
 
-export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-event-platform-loadtest}"
-if [ "$COMPOSE_PROJECT_NAME" = "event-platform-prod" ]; then
-  echo "refusing: the load test must not run in the real stack's Compose project" >&2
-  exit 2
-fi
+# The shell environment overrides --env-file values in Compose, so pin the checked value.
+export MAILER_HOST=mailpit
+
+# A project name already exported for a real stack must never be reused here.
+export COMPOSE_PROJECT_NAME="${LOADTEST_PROJECT:-event-platform-loadtest}"
+case "$COMPOSE_PROJECT_NAME" in
+  *loadtest*) ;;
+  *) echo "refusing: LOADTEST_PROJECT must contain 'loadtest' (got '$COMPOSE_PROJECT_NAME')" >&2; exit 2 ;;
+esac
 
 sha="$(git rev-parse --short HEAD)"
 export IMAGE_TAG="${IMAGE_TAG:-$sha}"
