@@ -8,7 +8,8 @@ pub_dir=/etc/nginx/public-certs
 san="${PROXY_TLS_SAN:-DNS:localhost,IP:127.0.0.1}"
 
 export_public_cert() {
-  if [ -d "$pub_dir" ] && [ -w "$pub_dir" ]; then
+  [ "${PROXY_EXPORT_PUBLIC_CERT:-false}" = "true" ] || return 0
+  if [ -d "$pub_dir" ]; then
     if [ -f "$dir/.selfsigned-san" ]; then
       cp "$dir/tls.crt" "$pub_dir/proxy.crt"
       chmod 644 "$pub_dir/proxy.crt"

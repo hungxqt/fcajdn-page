@@ -122,6 +122,7 @@ services:
     tmpfs: ["/tmp"]
     entrypoint: ["/docker-entrypoint.d/40-selfsigned-cert.sh"]
     environment:
+      PROXY_EXPORT_PUBLIC_CERT: "true"
       PROXY_TLS_SAN: ${PROXY_TLS_SAN:-DNS:localhost,IP:127.0.0.1}
     volumes:
       - proxy_certs:/etc/nginx/certs
