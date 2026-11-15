@@ -112,6 +112,10 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # Optional opt-in MinIO bucket path proxy (rendered by 45-minio-routes.sh when
+    # PROXY_MINIO_PATH_BUCKET is set; empty otherwise).
+    include /etc/nginx/conf.d/minio-path.inc;
+
     location / {
         limit_req zone=api burst=${PROXY_API_BURST} nodelay;
         error_page 429 = @rate_limited;

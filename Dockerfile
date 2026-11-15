@@ -34,6 +34,7 @@ FROM debian:12-slim@sha256:734a72b3d6142a71993b4bc580ca01d8ca687f77a2c422d96a961
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /etc/ssl/proxy-certs \
     && useradd --system --uid 10001 --user-group --home-dir /usr/app --shell /usr/sbin/nologin app
 WORKDIR /usr/app
 # Only production.yaml and built SPA assets: development.yaml and test.yaml hold committed, publicly known secrets.

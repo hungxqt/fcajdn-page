@@ -2,7 +2,8 @@
 #   api      start                       (server only)
 #   worker   start --worker --scheduler (queue worker + scheduler, exactly ONE replica)
 #   migrate  db migrate                  (one-off, as app_owner)
-# in front of nginx (TLS, per-IP rate limits), with Postgres and Mailpit (local stand-in for SES).
+# in front of nginx (TLS, per-IP rate limits), with Postgres, optional Mailpit (`--profile local`),
+# and optional bundled MinIO object storage (`--profile minio`, controlled by STORAGE_PROVIDER).
 #
 #   cp deploy/.env.prod.example deploy/.env.prod.local     # then fill in the secrets; never commit it
 #   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local up -d --build
@@ -10,6 +11,9 @@
 # Local stack (no real SMTP): add `--profile local`. That starts Mailpit; the env file must then point
 # MAILER_HOST at it and set the local-only flags (see the "local only" block of .env.prod.example).
 # Without the profile there is no Mailpit and MAILER_HOST has no default.
+#
+# Object storage switcher: default uses external AWS S3 / R2 (`STORAGE_PROVIDER=s3`). Add `--profile minio`
+# (or set `STORAGE_PROVIDER=minio` when deploying via `deploy/release.sh`) to run bundled MinIO + TLS proxy.
 #
 # Config files are COPYed into the images (nginx, postgres, app): bind mounts from the repo path
 # do not work on this Docker Desktop. Only the proxy publishes ports (default 8443/8080) and Mailpit's
@@ -23,6 +27,8 @@ x-app: &app
   cap_drop: [ALL]
   read_only: true
   tmpfs: ["/tmp"]
+  volumes:
+    - proxy_public_certs:/etc/ssl/proxy-certs:ro
 
 # Networks (SEC-09): `edge` = proxy + api; `backend` = everything that talks to the database or mail.
 # The proxy has no route to postgres or mailpit.
@@ -50,6 +56,9 @@ x-app-env: &app-env
   STORAGE_ACCESS_KEY_ID: ${STORAGE_ACCESS_KEY_ID:?set STORAGE_ACCESS_KEY_ID}
   STORAGE_SECRET_ACCESS_KEY: ${STORAGE_SECRET_ACCESS_KEY:?set STORAGE_SECRET_ACCESS_KEY}
   STORAGE_PUBLIC_ORIGIN: ${STORAGE_PUBLIC_ORIGIN:?set STORAGE_PUBLIC_ORIGIN}
+  # Trust public CAs (AWS S3/R2) plus optional exported proxy cert for MinIO behind self-signed TLS.
+  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
+  SSL_CERT_DIR: /etc/ssl/proxy-certs
   DB_MAX_CONNECTIONS: ${DB_MAX_CONNECTIONS:-10}
   QUEUE_MAX_CONNECTIONS: ${QUEUE_MAX_CONNECTIONS:-5}
   QUEUE_NUM_WORKERS: ${QUEUE_NUM_WORKERS:-2}
@@ -101,6 +110,100 @@ services:
       timeout: 5s
       retries: 10
 
+  # Generates self-signed TLS certs into proxy_certs when absent and exports ONLY the public
+  # certificate (never tls.key) for internal app TLS verification of self-signed endpoints.
+  proxy-certs:
+    build: ./nginx
+    image: event-platform-proxy:${INFRA_TAG:-1}
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp"]
+    entrypoint: ["/docker-entrypoint.d/40-selfsigned-cert.sh"]
+    environment:
+      PROXY_TLS_SAN: ${PROXY_TLS_SAN:-DNS:localhost,IP:127.0.0.1}
+    volumes:
+      - proxy_certs:/etc/nginx/certs
+      - proxy_public_certs:/etc/nginx/public-certs
+
+  # Optional bundled MinIO S3 storage (`STORAGE_PROVIDER=minio` / `--profile minio`).
+  minio:
+    image: cgr.dev/chainguard/minio@sha256:634c989a2f1029162fc2676c263caa181213b9410449968532f750a6fb77532d
+    profiles: ["minio"]
+    restart: unless-stopped
+    networks: [backend]
+    mem_limit: ${MINIO_MEM_LIMIT:-512m}
+    pids_limit: ${MINIO_PIDS_LIMIT:-256}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      HOME: /tmp
+      MC_CONFIG_DIR: /tmp/.mc
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${STORAGE_ACCESS_KEY_ID:-}}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${STORAGE_SECRET_ACCESS_KEY:-}}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${MINIO_CORS_ALLOW_ORIGIN:-${FRONTEND_URL}}
+      MINIO_BROWSER: ${MINIO_BROWSER:-off}
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "/usr/bin/mc", "ready", "local"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  minio-init:
+    image: cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
+    profiles: ["minio"]
+    restart: "no"
+    networks: [backend]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: ["/tmp:mode=1777"]
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mc alias set local http://minio:9000 "$${MINIO_ROOT_USER}" "$${MINIO_ROOT_PASSWORD}"
+        mc mb --ignore-existing "local/$${STORAGE_BUCKET}"
+        mc anonymous set none "local/$${STORAGE_BUCKET}"
+        mc version enable "local/$${STORAGE_BUCKET}"
+        if [ "$${MINIO_APP_USER}" != "$${MINIO_ROOT_USER}" ]; then
+          cat > /tmp/app-policy.json <<EOF
+        {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Action": ["s3:ListBucket"],
+              "Resource": ["arn:aws:s3:::$${STORAGE_BUCKET}"]
+            },
+            {
+              "Effect": "Allow",
+              "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+              "Resource": ["arn:aws:s3:::$${STORAGE_BUCKET}/submission-files/*"]
+            }
+          ]
+        }
+        EOF
+          mc admin user add local "$${MINIO_APP_USER}" "$${MINIO_APP_PASSWORD}"
+          mc admin policy create local event-platform-slides-rw /tmp/app-policy.json
+          mc admin policy attach local event-platform-slides-rw --user "$${MINIO_APP_USER}"
+        fi
+    environment:
+      HOME: /tmp
+      MC_CONFIG_DIR: /tmp/.mc
+      STORAGE_BUCKET: ${STORAGE_BUCKET:?set STORAGE_BUCKET}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-${STORAGE_ACCESS_KEY_ID:-}}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-${STORAGE_SECRET_ACCESS_KEY:-}}
+      MINIO_APP_USER: ${STORAGE_ACCESS_KEY_ID:?set STORAGE_ACCESS_KEY_ID}
+      MINIO_APP_PASSWORD: ${STORAGE_SECRET_ACCESS_KEY:?set STORAGE_SECRET_ACCESS_KEY}
+    depends_on:
+      minio: {condition: service_healthy}
+
   migrate:
     <<: *app
     build:
@@ -151,6 +254,8 @@ services:
       DATABASE_URL: postgres://app_owner:${APP_OWNER_PASSWORD:?set APP_OWNER_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
     depends_on:
       postgres: {condition: service_healthy}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
 
   api:
     <<: *app
@@ -176,6 +281,8 @@ services:
     depends_on:
       db-grants: {condition: service_completed_successfully}
       mailpit: {condition: service_healthy, required: false}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
 
   # Exactly one replica: the scheduler must not run twice (design 14.3, 14.4). The sweeps are
   # idempotent, so an accidental second copy only wastes resources.
@@ -193,12 +300,14 @@ services:
     depends_on:
       db-grants: {condition: service_completed_successfully}
       mailpit: {condition: service_healthy, required: false}
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully, required: false}
 
   proxy:
     build: ./nginx
     image: event-platform-proxy:${INFRA_TAG:-1}
     restart: unless-stopped
-    networks: [edge]
+    networks: [edge, backend]
     mem_limit: ${PROXY_MEM_LIMIT:-128m}
     pids_limit: ${PROXY_PIDS_LIMIT:-256}
     security_opt: ["no-new-privileges:true"]
@@ -206,21 +315,27 @@ services:
     cap_drop: [ALL]
     cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
     read_only: true
-    # Everything nginx and its entrypoint scripts write: temp/cache, pid, the rendered template and the
-    # generated self-signed certificate. A real certificate must be provided at /etc/nginx/certs.
+    # Everything nginx and its entrypoint scripts write: temp/cache, pid and rendered conf.d files.
+    # Certificates live in proxy_certs (mounted :ro); replace proxy_certs volume to use real CA certs.
     tmpfs:
       - /tmp
       - /var/cache/nginx
       - /run
       - /etc/nginx/conf.d
-      - /etc/nginx/certs:mode=0700
+    volumes:
+      - proxy_certs:/etc/nginx/certs:ro
     environment:
+      PROXY_ROLE: app
       PROXY_HTTPS_PORT: ${PROXY_HTTPS_PORT:-8443}
       PROXY_AUTH_RATE: ${PROXY_AUTH_RATE:-10r/m}
       PROXY_AUTH_BURST: ${PROXY_AUTH_BURST:-5}
       PROXY_API_RATE: ${PROXY_API_RATE:-300r/m}
       PROXY_API_BURST: ${PROXY_API_BURST:-50}
       PROXY_HEALTH_ALLOW_CIDR: ${PROXY_HEALTH_ALLOW_CIDR:-127.0.0.1/32}
+      PROXY_RESOLVER: ${PROXY_RESOLVER:-127.0.0.11}
+      PROXY_MINIO_SERVER_NAME: ${PROXY_MINIO_SERVER_NAME:-}
+      PROXY_MINIO_PATH_BUCKET: ${PROXY_MINIO_PATH_BUCKET:-}
+      PROXY_TLS_SAN: ${PROXY_TLS_SAN:-DNS:localhost,IP:127.0.0.1}
     ports:
       - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTPS_PORT:-8443}:443"
       - "${PROXY_BIND_ADDR:-127.0.0.1}:${PROXY_HTTP_PORT:-8080}:80"
@@ -231,6 +346,41 @@ services:
       retries: 10
     depends_on:
       api: {condition: service_healthy}
+      proxy-certs: {condition: service_completed_successfully}
+
+  # Dedicated TLS origin for bundled MinIO (preserves ADR-021/ADR-024 origin isolation on bare IPs/localhost).
+  minio-proxy:
+    image: event-platform-proxy:${INFRA_TAG:-1}
+    profiles: ["minio"]
+    restart: unless-stopped
+    networks: [edge, backend]
+    mem_limit: ${PROXY_MEM_LIMIT:-128m}
+    pids_limit: ${PROXY_PIDS_LIMIT:-256}
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID]
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /run
+      - /etc/nginx/conf.d
+    volumes:
+      - proxy_certs:/etc/nginx/certs:ro
+    environment:
+      PROXY_ROLE: minio-proxy
+      PROXY_RESOLVER: ${PROXY_RESOLVER:-127.0.0.11}
+      PROXY_TLS_SAN: ${PROXY_TLS_SAN:-DNS:localhost,IP:127.0.0.1}
+    ports:
+      - "${PROXY_MINIO_BIND_ADDR:-${PROXY_BIND_ADDR:-127.0.0.1}}:${PROXY_MINIO_HTTPS_PORT:-9443}:9443"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null --no-check-certificate https://127.0.0.1:9443/_proxy_health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      proxy-certs: {condition: service_completed_successfully}
+      minio-init: {condition: service_completed_successfully}
 
 networks:
   edge: {}
@@ -238,3 +388,6 @@ networks:
 
 volumes:
   pgdata: {}
+  miniodata: {}
+  proxy_certs: {}
+  proxy_public_certs: {}

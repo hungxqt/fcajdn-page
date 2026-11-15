@@ -8,7 +8,7 @@ Complete every item before serving external production traffic. Items marked **(
 - [ ] Generated distinct 64-byte base64 `JWT_SECRET` (strip `\r`) and >= 32-byte random `UNSUBSCRIBE_TOKEN_SECRET`.
 - [ ] Set `ALLOW_INSECURE_LOCAL_TRANSPORT=false` (or unset) and confirmed `DB_SSLMODE=require` (or `verify-full`).
 - [ ] Set `HOST` and `FRONTEND_URL` to the exact production `https://` origin. API CORS is disabled in production (`config/production.yaml`, ADR-024); `FRONTEND_ORIGIN` is obsolete (if your compose template still carries a legacy `FRONTEND_ORIGIN` parameter, either remove it from the template or ensure no service relies on API CORS).
-- [ ] Configured private S3-compatible object storage variables: `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ENDPOINT` (`https://` URL or empty for standard AWS S3), `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, and `STORAGE_PUBLIC_ORIGIN` (exact `https://` origin with **no path**, enforced by `src/settings.rs::enforce_production`).
+- [ ] Configured private S3-compatible object storage variables: `STORAGE_PROVIDER` (`s3` for external AWS S3/R2, or `minio` for bundled `--profile minio` service), `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ENDPOINT` (`https://` URL or empty for standard AWS S3), `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, and `STORAGE_PUBLIC_ORIGIN` (exact `https://` origin with **no path**, enforced by `src/settings.rs::enforce_production`).
 - [ ] Confirmed `QUEUE_URL` points to `app_queue` (never `app_owner`, avoiding a split queue in `public`).
 
 ## 2. Database & Roles
