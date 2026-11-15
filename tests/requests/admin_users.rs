@@ -38,6 +38,15 @@ async fn post(request: &TestServer, token: &str, path: &str, body: &Value) -> (u
     (response.status_code().as_u16(), json_body(&response.text()))
 }
 
+async fn patch(request: &TestServer, token: &str, path: &str, body: &Value) -> (u16, Value) {
+    let response = request
+        .patch(path)
+        .authorization_bearer(token)
+        .json(body)
+        .await;
+    (response.status_code().as_u16(), json_body(&response.text()))
+}
+
 async fn list(request: &TestServer, token: &str, query: &[(&str, &str)]) -> (u16, Value) {
     let mut req = request.get(BASE).authorization_bearer(token);
     for (k, v) in query {
@@ -788,28 +797,36 @@ async fn non_admins_get_403_and_anonymous_gets_401() {
         create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
         let user_token = login(&request, "plain@example.com", TEST_PASSWORD).await;
         let id = victim.pid;
-        let body = json!({"reason": "r"});
 
-        let routes: [(&str, String); 4] = [
-            ("GET", BASE.to_string()),
-            ("GET", format!("{BASE}/{id}")),
-            ("POST", format!("{BASE}/{id}/suspend")),
-            ("POST", format!("{BASE}/{id}/reactivate")),
+        let routes: [(&str, String, Value); 5] = [
+            ("GET", BASE.to_string(), json!({})),
+            ("GET", format!("{BASE}/{id}"), json!({})),
+            (
+                "POST",
+                format!("{BASE}/{id}/suspend"),
+                json!({"reason": "r"}),
+            ),
+            ("POST", format!("{BASE}/{id}/reactivate"), json!({})),
+            (
+                "PATCH",
+                format!("{BASE}/{id}/role"),
+                json!({"role": "admin"}),
+            ),
         ];
-        for (method, path) in &routes {
-            let req = if *method == "GET" {
-                request.get(path)
-            } else {
-                request.post(path).json(&body)
+        for (method, path, body) in &routes {
+            let req = match *method {
+                "GET" => request.get(path),
+                "PATCH" => request.patch(path).json(body),
+                _ => request.post(path).json(body),
             };
             let response = req.authorization_bearer(&user_token).await;
             assert_eq!(response.status_code(), 403, "user {method} {path}");
             assert_eq!(json_body(&response.text())["error"], "forbidden");
 
-            let req = if *method == "GET" {
-                request.get(path)
-            } else {
-                request.post(path).json(&body)
+            let req = match *method {
+                "GET" => request.get(path),
+                "PATCH" => request.patch(path).json(body),
+                _ => request.post(path).json(body),
             };
             let response = req.await;
             assert_eq!(response.status_code(), 401, "anonymous {method} {path}");
@@ -1008,6 +1025,157 @@ async fn suspend_logs_pids_and_reason_length_but_not_the_reason() {
         for text in [suspend_reason, "Distinctive"] {
             assert!(!logs.contains(text), "reason text in the logs: {text}");
         }
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// change_role
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn change_role_promotes_demotes_is_idempotent_and_revokes_stale_sessions() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, boss_token) = admin(&request, &ctx, "boss@example.com").await;
+        let target = create_user(&ctx, "target@example.com", TEST_PASSWORD, true).await;
+        let old_user_token = login(&request, "target@example.com", TEST_PASSWORD).await;
+        let path = format!("{BASE}/{}/role", target.pid);
+
+        // Promote user -> admin.
+        let (status, body) = patch(&request, &boss_token, &path, &json!({"role": "admin"})).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["role"], "admin");
+
+        let promoted = reload(&ctx, target.id).await;
+        assert_eq!(promoted.role, "admin");
+        assert_eq!(promoted.token_version, target.token_version + 1);
+
+        // Pre-promotion session token is invalidated.
+        let stale = request
+            .get("/api/v1/me")
+            .authorization_bearer(&old_user_token)
+            .await;
+        assert_eq!(stale.status_code(), 401);
+
+        // New login picks up admin access.
+        let admin_target_token = login(&request, "target@example.com", TEST_PASSWORD).await;
+        let (s_list, _) = get(&request, &admin_target_token, BASE).await;
+        assert_eq!(s_list, 200);
+
+        // Setting the same role is idempotent and does not bump token_version.
+        let (status, body) = patch(&request, &boss_token, &path, &json!({"role": "admin"})).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["role"], "admin");
+        assert_eq!(
+            reload(&ctx, target.id).await.token_version,
+            promoted.token_version
+        );
+
+        // Demote admin -> user.
+        let (status, body) = patch(&request, &boss_token, &path, &json!({"role": "user"})).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["role"], "user");
+
+        let demoted = reload(&ctx, target.id).await;
+        assert_eq!(demoted.role, "user");
+        assert_eq!(demoted.token_version, promoted.token_version + 1);
+
+        // Old admin session is revoked.
+        let (s_revoked, _) = get(&request, &admin_target_token, BASE).await;
+        assert_eq!(s_revoked, 401);
+
+        // Fresh login after demotion gets 403 on admin endpoints.
+        let fresh_user_token = login(&request, "target@example.com", TEST_PASSWORD).await;
+        let (s_forbidden, err_body) = get(&request, &fresh_user_token, BASE).await;
+        assert_eq!(s_forbidden, 403);
+        assert_eq!(err_body["error"], "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn change_role_self_is_forbidden_and_unknown_or_invalid_is_rejected() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let target = create_user(&ctx, "target@example.com", TEST_PASSWORD, true).await;
+
+        // Self role change is forbidden.
+        let (status, body) = patch(
+            &request,
+            &token,
+            &format!("{BASE}/{}/role", boss.pid),
+            &json!({"role": "user"}),
+        )
+        .await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"], "forbidden");
+        let boss_after = reload(&ctx, boss.id).await;
+        assert_eq!(boss_after.role, "admin");
+        assert_eq!(boss_after.token_version, boss.token_version);
+
+        // Unknown / malformed id -> 404.
+        for id in [UNKNOWN, "not-a-uuid"] {
+            let (status, body) = patch(
+                &request,
+                &token,
+                &format!("{BASE}/{id}/role"),
+                &json!({"role": "admin"}),
+            )
+            .await;
+            assert_eq!(status, 404, "{id}: {body}");
+            assert_eq!(body["error"], "not_found");
+        }
+
+        // Missing/null/wrong-type role -> 400 invalid_request.
+        let target_path = format!("{BASE}/{}/role", target.pid);
+        for payload in [json!({}), json!({"role": null}), json!({"role": 42})] {
+            let (status, body) = patch(&request, &token, &target_path, &payload).await;
+            assert_eq!(status, 400, "{payload}");
+            assert_eq!(body["error"], "invalid_request", "{payload}");
+        }
+
+        // Unknown role strings -> 400 validation_failed (`invalid_role`).
+        for bad_role in ["superadmin", "", "   ", "ADMIN"] {
+            let (status, body) =
+                patch(&request, &token, &target_path, &json!({"role": bad_role})).await;
+            assert_eq!(status, 400, "{bad_role}: {body}");
+            assert_eq!(body["error"], "validation_failed", "{bad_role}");
+            assert_eq!(body["errors"]["role"][0]["code"], "invalid_role", "{body}");
+        }
+        assert_eq!(reload(&ctx, target.id).await.role, "user");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn change_role_logs_pids_and_roles() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let target = create_user(&ctx, "target-log@example.com", TEST_PASSWORD, true).await;
+
+        log_capture::start();
+        let (status, _) = patch(
+            &request,
+            &token,
+            &format!("{BASE}/{}/role", target.pid),
+            &json!({"role": "admin"}),
+        )
+        .await;
+        let logs = log_capture::stop();
+        assert_eq!(status, 200);
+
+        let line = logs
+            .lines()
+            .find(|l| l.contains("user_role_changed") && l.contains("event_platform"))
+            .expect("no `user_role_changed` log line");
+        assert!(line.contains(&boss.pid.to_string()), "{line}");
+        assert!(line.contains(&target.pid.to_string()), "{line}");
+        assert!(line.contains("previous_role=\"user\""), "{line}");
+        assert!(line.contains("new_role=\"admin\""), "{line}");
+        assert!(!line.contains("target-log@example.com"), "{line}");
     })
     .await;
 }

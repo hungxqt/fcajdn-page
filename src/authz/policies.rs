@@ -11,6 +11,12 @@ pub fn can_change_user_status(actor: &Actor, target_id: i64, target_role: Role) 
     actor.role == Role::Admin && target_id != actor.id && target_role != Role::Admin
 }
 
+/// Change global role: an active admin acting on someone else (never self-change).
+#[must_use]
+pub fn can_change_user_role(actor: &Actor, target_id: i64) -> bool {
+    actor.role == Role::Admin && actor.status == AccountStatus::Active && target_id != actor.id
+}
+
 /// Event management (create, update, delete draft, publish, cancel): active admin only (design 7.10).
 #[must_use]
 pub fn can_manage_events(role: Role, status: AccountStatus) -> bool {
@@ -153,6 +159,26 @@ mod tests {
                         can_change_user_status(&a, target_id, target_role),
                         expected,
                         "actor {actor_role:?} target {target_role:?} same_id {same_id}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn change_role_every_combination() {
+        for actor_role in ROLES {
+            for actor_status in STATUSES {
+                for same_id in [false, true] {
+                    let a = actor(7, actor_role, actor_status);
+                    let target_id = if same_id { 7 } else { 8 };
+                    let expected = actor_role == Role::Admin
+                        && actor_status == AccountStatus::Active
+                        && !same_id;
+                    assert_eq!(
+                        can_change_user_role(&a, target_id),
+                        expected,
+                        "actor {actor_role:?} status {actor_status:?} same_id {same_id}"
                     );
                 }
             }

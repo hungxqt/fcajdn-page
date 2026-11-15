@@ -1,7 +1,7 @@
 //! Admin user management endpoints #37 to #41 (design 8.2, 7.9, 7.10.1).
 
 use loco_rs::prelude::{
-    debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
+    debug_handler, format, get, patch, post, AppContext, Path, Response, Result, Routes, State,
 };
 use serde::Deserialize;
 use validator::Validate;
@@ -37,6 +37,12 @@ pub struct SuspendParams {
     #[serde(deserialize_with = "single_line")]
     #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
     pub reason: String,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct ChangeRoleParams {
+    #[serde(deserialize_with = "single_line")]
+    pub role: String,
 }
 
 /// `GET /api/v1/admin/users` (#37).
@@ -95,6 +101,19 @@ async fn reactivate(
     format::json(AdminUserView::new(&user))
 }
 
+/// `PATCH /api/v1/admin/users/{id}/role`.
+#[debug_handler]
+async fn update_role(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<ChangeRoleParams>,
+) -> Result<Response> {
+    let role = admin_users::parse_role(&params.role)?;
+    let user = admin_users::change_role(&ctx, &admin.actor, &id, role).await?;
+    format::json(AdminUserView::new(&user))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin/users")
@@ -102,4 +121,5 @@ pub fn routes() -> Routes {
         .add("/{id}", get(show))
         .add("/{id}/suspend", post(suspend))
         .add("/{id}/reactivate", post(reactivate))
+        .add("/{id}/role", patch(update_role))
 }

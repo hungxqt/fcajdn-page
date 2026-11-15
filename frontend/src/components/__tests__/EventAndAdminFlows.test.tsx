@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
 import { AdminSubmissionDetailPage } from '../../pages/admin/AdminSubmissionDetailPage';
+import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
 import { clearSession, saveSession } from '../../lib/storage';
 
 describe('v1.3 EventDetail & Admin Submission Review flows', () => {
@@ -289,6 +290,108 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/admin/speaker-submissions/sub-other/reject',
       expect.objectContaining({ method: 'POST' }),
+    );
+  });
+
+  it('renders role selector under admin users list, disables self change, and updates another user role', async () => {
+    saveSession('admin-jwt', 3600);
+    let memberRole: 'user' | 'admin' = 'user';
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(
+          JSON.stringify({
+            id: 'admin-1',
+            email: 'admin1@example.com',
+            name: 'Admin One',
+            role: 'admin',
+            status: 'active',
+            email_verified: true,
+            created_at: '2026-01-01T00:00:00Z',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/admin/users?')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'admin-1',
+                email: 'admin1@example.com',
+                name: 'Admin One',
+                role: 'admin',
+                status: 'active',
+                email_verified: true,
+                created_at: '2026-01-01T00:00:00Z',
+              },
+              {
+                id: 'user-2',
+                email: 'member2@example.com',
+                name: 'Member Two',
+                role: memberRole,
+                status: 'active',
+                email_verified: true,
+                created_at: '2026-01-02T00:00:00Z',
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 2 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/users/user-2/role' && init?.method === 'PATCH') {
+        const parsed = JSON.parse(String(init.body ?? '{}')) as { role?: 'user' | 'admin' };
+        memberRole = parsed.role ?? 'admin';
+        return new Response(
+          JSON.stringify({
+            id: 'user-2',
+            email: 'member2@example.com',
+            name: 'Member Two',
+            role: memberRole,
+            status: 'active',
+            email_verified: true,
+            created_at: '2026-01-02T00:00:00Z',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const selfSelect = (await screen.findByLabelText('Vai trò của Admin One')) as HTMLSelectElement;
+    const memberSelect = (await screen.findByLabelText('Vai trò của Member Two')) as HTMLSelectElement;
+
+    expect(selfSelect).toBeDisabled();
+    expect(selfSelect.value).toBe('admin');
+    expect(memberSelect).not.toBeDisabled();
+    expect(memberSelect.value).toBe('user');
+
+    fireEvent.change(memberSelect, { target: { value: 'admin' } });
+
+    await waitFor(() => {
+      expect(screen.getByText('Đã đổi vai trò của Member Two thành Admin.')).toBeInTheDocument();
+    });
+    expect(
+      ((await screen.findByLabelText('Vai trò của Member Two')) as HTMLSelectElement).value,
+    ).toBe('admin');
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/v1/admin/users/user-2/role',
+      expect.objectContaining({
+        method: 'PATCH',
+        body: JSON.stringify({ role: 'admin' }),
+      }),
     );
   });
 });

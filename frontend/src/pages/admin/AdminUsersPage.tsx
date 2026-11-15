@@ -7,6 +7,7 @@ import { Modal } from '../../components/ui/Modal';
 import { TextareaField } from '../../components/ui/FormFields';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Pagination } from '../../components/ui/Pagination';
+import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -19,6 +20,7 @@ import type {
 } from '../../types/api';
 
 export function AdminUsersPage() {
+  const { user: currentUser } = useAuth();
   const [qInput, setQInput] = useState('');
   const [qParam, setQParam] = useState('');
   const [role, setRole] = useState<UserRole | 'all'>('all');
@@ -28,6 +30,8 @@ export function AdminUsersPage() {
   const [result, setResult] = useState<ListResponse<AdminUserView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [roleSuccessMsg, setRoleSuccessMsg] = useState<string | null>(null);
+  const [roleBusyUserId, setRoleBusyUserId] = useState<string | null>(null);
 
   const [selectedUser, setSelectedUser] = useState<AdminUserDetailView | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -130,12 +134,40 @@ export function AdminUsersPage() {
     }
   };
 
+  const handleRoleChange = async (target: AdminUserView, nextRole: UserRole) => {
+    if (target.role === nextRole) return;
+    setRoleBusyUserId(target.id);
+    setErrorMsg(null);
+    setRoleSuccessMsg(null);
+    try {
+      const updated = await apiFetch<AdminUserView>(
+        `/api/v1/admin/users/${encodeURIComponent(target.id)}/role`,
+        {
+          method: 'PATCH',
+          body: { role: nextRole },
+        },
+      );
+      setRoleSuccessMsg(
+        `Đã đổi vai trò của ${updated.name} thành ${updated.role === 'admin' ? 'Admin' : 'User'}.`,
+      );
+      if (selectedUser?.id === updated.id) {
+        setSelectedUser({ ...selectedUser, ...updated });
+      }
+      await loadUsers();
+    } catch (err) {
+      setErrorMsg(getFriendlyErrorMessage(err));
+    } finally {
+      setRoleBusyUserId(null);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5">
       <div>
         <h1 className="page-title">Quản lý người dùng</h1>
         <p className="page-subtitle">
-          Vai trò toàn cục chỉ gồm Thành viên (user) và Quản trị viên (admin).
+          Vai trò toàn cục gồm Thành viên (user) và Quản trị viên (admin). Bạn có thể đổi vai trò cho
+          các tài khoản khác ngay trong danh sách.
         </p>
       </div>
 
@@ -197,6 +229,7 @@ export function AdminUsersPage() {
       </Card>
 
       {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
+      {roleSuccessMsg ? <Alert tone="success">{roleSuccessMsg}</Alert> : null}
 
       {loading && !result ? (
         <LoadingState label="Đang tải danh sách người dùng..." />
@@ -217,17 +250,37 @@ export function AdminUsersPage() {
                 </tr>
               </thead>
               <tbody>
-                {result.data.map((u) => (
-                  <tr key={u.id}>
-                    <td>
-                      <div className="font-medium">{u.name}</div>
-                      <div className="text-xs text-subtle">{u.email}</div>
-                    </td>
-                    <td>
-                      <Badge tone={u.role === 'admin' ? 'ink' : 'neutral'}>
-                        {u.role === 'admin' ? 'Admin' : 'User'}
-                      </Badge>
-                    </td>
+                {result.data.map((u) => {
+                  const isSelf = currentUser?.id === u.id;
+                  return (
+                    <tr key={u.id}>
+                      <td>
+                        <div className="font-medium">
+                          {u.name}
+                          {isSelf ? <span className="text-xs text-subtle"> (Bạn)</span> : null}
+                        </div>
+                        <div className="text-xs text-subtle">{u.email}</div>
+                      </td>
+                      <td>
+                        <select
+                          aria-label={`Vai trò của ${u.name}`}
+                          className="select"
+                          style={{ width: 'auto', minWidth: 132, minHeight: 34, padding: '6px 10px' }}
+                          value={u.role}
+                          disabled={isSelf || roleBusyUserId === u.id}
+                          title={
+                            isSelf
+                              ? 'Không thể tự đổi vai trò của chính mình'
+                              : 'Đổi vai trò người dùng'
+                          }
+                          onChange={(e) => {
+                            void handleRoleChange(u, e.target.value as UserRole);
+                          }}
+                        >
+                          <option value="user">User</option>
+                          <option value="admin">Admin</option>
+                        </select>
+                      </td>
                     <td>
                       <Badge tone={u.status === 'active' ? 'outline' : 'destructive'}>
                         {u.status === 'active' ? 'Hoạt động' : 'Tạm khóa'}
@@ -248,7 +301,8 @@ export function AdminUsersPage() {
                       </Button>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -287,6 +341,12 @@ export function AdminUsersPage() {
           <div className="flex flex-col gap-3">
             <div className="text-sm">
               <strong>Email:</strong> {selectedUser.email}
+            </div>
+            <div className="text-sm flex items-center gap-2">
+              <strong>Vai trò:</strong>
+              <Badge tone={selectedUser.role === 'admin' ? 'ink' : 'neutral'}>
+                {selectedUser.role === 'admin' ? 'Admin' : 'User'}
+              </Badge>
             </div>
             <div className="text-sm tabular-nums">
               <strong>Lượt đăng ký tham dự:</strong> {selectedUser.registration_count}

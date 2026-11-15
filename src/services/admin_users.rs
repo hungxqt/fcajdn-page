@@ -52,18 +52,22 @@ pub struct UserFilter {
     pub sort: UserSort,
 }
 
+/// Parse a `role` string (`user` or `admin`).
+///
+/// # Errors
+/// `validation_failed` on `role` for an unknown value.
+pub fn parse_role(value: &str) -> Result<Role, AppError> {
+    value
+        .parse::<Role>()
+        .map_err(|_| AppError::validation("role", "invalid_role", "Giá trị role không hợp lệ."))
+}
+
 /// Parse the `role` filter.
 ///
 /// # Errors
 /// `validation_failed` on `role` for an unknown value.
 pub fn parse_role_filter(value: Option<&str>) -> Result<Option<Role>, AppError> {
-    value
-        .map(|v| {
-            v.parse::<Role>().map_err(|_| {
-                AppError::validation("role", "invalid_role", "Giá trị role không hợp lệ.")
-            })
-        })
-        .transpose()
+    value.map(parse_role).transpose()
 }
 
 /// Parse the `status` filter.
@@ -247,5 +251,45 @@ pub async fn reactivate(
     let updated = am.update(&tx).await?;
     tx.commit().await?;
     tracing::info!(actor_pid = %actor.pid, target_pid = %updated.pid, "user_reactivated");
+    Ok(updated)
+}
+
+/// Change a user's global role (`user` <-> `admin`). Same role: returned unchanged with no
+/// `token_version` bump. A real role change increments `token_version` to invalidate stale JWTs.
+///
+/// # Errors
+/// `not_found`, `forbidden` (non-admin actor or self target), database errors.
+pub async fn change_role(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+    new_role: Role,
+) -> Result<users::Model, AppError> {
+    require_admin(actor)?;
+    let pid = parse_pid(user_pid)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let target = users::Model::find_by_pid_for_update(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !policies::can_change_user_role(actor, target.id) {
+        return Err(AppError::Forbidden);
+    }
+    let previous_role = target.role()?;
+    if previous_role == new_role {
+        return Ok(target);
+    }
+    let token_version = target.token_version + 1;
+    let mut am = target.into_active_model();
+    am.role = Set(new_role.as_str().to_string());
+    am.token_version = Set(token_version);
+    let updated = am.update(&tx).await?;
+    tx.commit().await?;
+    tracing::info!(
+        actor_pid = %actor.pid,
+        target_pid = %updated.pid,
+        previous_role = previous_role.as_str(),
+        new_role = new_role.as_str(),
+        "user_role_changed"
+    );
     Ok(updated)
 }

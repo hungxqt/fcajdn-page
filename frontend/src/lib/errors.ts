@@ -14,6 +14,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   token_already_used: 'Liên kết này đã được sử dụng trước đó.',
   unauthorized: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
   forbidden: 'Bạn không có quyền thực hiện thao tác này.',
+  invalid_role: 'Vai trò được chọn không hợp lệ.',
   cannot_review_own_submission: 'Bạn không thể tự duyệt đề xuất của chính mình.',
 
   // Events & Registrations
