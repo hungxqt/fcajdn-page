@@ -65,7 +65,7 @@ SELECT
   (SELECT COUNT(*) FROM (
      SELECT e.id
      FROM events e
-     LEFT JOIN event_registrations r ON r.event_id = e.id
+     LEFT JOIN event_participations r ON r.event_id = e.id AND r.participation_type = 'attendee'
      GROUP BY e.id
      HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.status = 'registered')
    ) AS drift) AS registration_counter_drift,
@@ -75,11 +75,13 @@ SELECT
       AND NOT EXISTS (
         SELECT 1 FROM outbox_events o WHERE o.dedupe_key = 'event.published:' || e.id::text
       )) AS published_without_outbox,
-  (SELECT COUNT(*) FROM users u
-    WHERE u.role = 'speaker'
-      AND NOT EXISTS (
-        SELECT 1 FROM speaker_profiles p WHERE p.user_id = u.id
-      )) AS speaker_without_profile;
+  (SELECT COUNT(*) FROM (
+     SELECT e.id
+     FROM events e
+     LEFT JOIN event_participations r ON r.event_id = e.id AND r.participation_type = 'speaker'
+     GROUP BY e.id
+     HAVING e.approved_speaker_count <> COUNT(r.id) FILTER (WHERE r.status = 'approved')
+   ) AS speaker_drift) AS approved_speaker_count_drift;
 
 -- 7. Fan-out completeness (design 19.3, fifth query) [INFORMATIONAL ONLY: not an alert]
 -- Processed outbox rows whose id range still has an eligible user without an email_notifications
@@ -94,3 +96,30 @@ SELECT o.id AS outbox_id, p.user_id
  WHERE o.event_type = 'event.published' AND o.status = 'processed'
    AND NOT EXISTS (SELECT 1 FROM email_notifications n
                     WHERE n.dedupe_key = 'event_published:' || o.aggregate_id::text || ':' || p.user_id::text);
+
+-- 8. Speaker submission files operational health & section 19.3.2 invariants (v1.3, design 10.10 & 19.3.2) [Target: 0 across all counts]
+SELECT
+  (SELECT COUNT(*) FROM speaker_submission_files
+    WHERE status = 'pending'
+      AND upload_expires_at + interval '1 hour' < now() - interval '15 minutes') AS stale_pending_uploads,
+  (SELECT COUNT(*) FROM speaker_submission_files
+    WHERE status IN ('superseded', 'rejected', 'expired', 'deleted')
+      AND object_deleted_at IS NULL
+      AND ended_at < now() - interval '1 hour') AS unpurged_ended_files_1h,
+  (SELECT COUNT(*) FROM speaker_submission_files
+    WHERE status IN ('superseded', 'rejected', 'expired', 'deleted')
+      AND object_deleted_at IS NULL
+      AND greatest(ended_at, upload_expires_at) < now() - interval '24 hours') AS unpurged_ended_files_24h,
+  (SELECT COUNT(*) FROM speaker_submission_files f
+    JOIN speaker_submissions s ON s.id = f.submission_id
+    JOIN event_participations p ON p.id = s.participation_id
+    WHERE f.uploaded_by <> p.user_id
+       OR f.object_key <> 'submission-files/' || f.pid::text) AS file_ownership_or_key_violation,
+  (SELECT COUNT(*) FROM speaker_submission_files f
+    JOIN speaker_submissions s ON s.id = f.submission_id
+    JOIN event_participations p ON p.id = s.participation_id
+    JOIN events e ON e.id = p.event_id
+    WHERE f.status = 'active'
+      AND ((p.status = 'rejected'  AND s.reviewed_at  < now() - interval '31 days')
+        OR (p.status = 'withdrawn' AND p.cancelled_at < now() - interval '31 days')
+        OR (e.status = 'cancelled' AND e.cancelled_at < now() - interval '31 days'))) AS overdue_retention_active_files;

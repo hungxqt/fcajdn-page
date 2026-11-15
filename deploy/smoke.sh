@@ -4,7 +4,8 @@
 #   deploy/smoke.sh https://localhost:8443
 #
 # Checks, in order: /_readiness is NOT public (403), [register -> verification mail (Mailpit) -> verify], login, list
-# events. Needs no inbox by default, so it is safe against a real deployment (design 14.6 step 6).
+# events, SPA / and /events (200), /api/v1/does-not-exist (404 JSON not_found), event /program (200 or 404 JSON),
+# and optional storage probe. Needs no inbox by default, so it is safe against a real deployment (design 14.6 step 6).
 #
 # Environment:
 #   SMOKE_MAILPIT_URL  OPT-IN, local stack only (e.g. http://localhost:18025): registers a throw-away
@@ -15,6 +16,9 @@
 #   SMOKE_CURL_OPTS   extra curl options (default "-k": the local certificate is self-signed;
 #                     use "--cacert file" with a real one).
 #   SMOKE_MAIL_WAIT   seconds to wait for the verification mail (default 40).
+#   SMOKE_RUN_STORAGE_PROBE  set to "1" to run `task submission_file_cleanup` via docker compose and check probe status.
+#   SMOKE_ENV_FILE    env file for storage probe when SMOKE_RUN_STORAGE_PROBE=1 (default: deploy/.env.prod.local).
+#   SMOKE_COMPOSE_FILE compose file for storage probe when SMOKE_RUN_STORAGE_PROBE=1 (default: deploy/docker-compose.prod.yml).
 set -euo pipefail
 
 BASE="${1:-${SMOKE_BASE_URL:-}}"
@@ -121,6 +125,81 @@ fi
 step "GET /api/v1/events"
 request GET /api/v1/events "" "$access"
 if [ "$status" = "200" ] && grep -q '"data"' "$body"; then ok "200"; else bad "expected 200 with data, got $status"; fi
+
+first_event_id=""
+if [ "$status" = "200" ]; then
+  first_event_id="$(grep -oE '"id"[[:space:]]*:[[:space:]]*"[0-9a-fA-F-]{36}"' "$body" | head -n1 | sed -E 's/.*"([0-9a-fA-F-]{36})".*/\1/' || true)"
+fi
+
+# 7. SPA root HTML
+step "GET / (SPA index.html)"
+request GET /
+if [ "$status" = "200" ] && grep -qiE '<div id="root">|<!doctype html>' "$body"; then
+  ok "200"
+else
+  bad "expected 200 with SPA root/doctype, got $status"
+fi
+
+# 8. SPA client route fallback
+step "GET /events (SPA fallback)"
+request GET /events
+if [ "$status" = "200" ] && grep -qiE '<div id="root">|<!doctype html>' "$body"; then
+  ok "200"
+else
+  bad "expected 200 with SPA root/doctype, got $status"
+fi
+
+# 9. API fallback returns JSON 404 not_found, never SPA HTML (V21)
+step "GET /api/v1/does-not-exist"
+request GET /api/v1/does-not-exist "" "$access"
+if [ "$status" = "404" ] && grep -q '"not_found"' "$body" && ! grep -qiE '<!doctype html>|<div id="root">' "$body"; then
+  ok "404 JSON not_found"
+else
+  bad "expected 404 JSON not_found, got $status"
+fi
+
+# 10. Public event program route (API-16)
+if [ -n "$first_event_id" ]; then
+  step "GET /api/v1/events/${first_event_id}/program"
+  request GET "/api/v1/events/${first_event_id}/program" "" "$access"
+  if [ "$status" = "200" ] && grep -q '"data"' "$body"; then
+    ok "200"
+  else
+    bad "expected 200 with data, got $status"
+  fi
+else
+  step "GET /api/v1/events/.../program (empty DB)"
+  request GET /api/v1/events/00000000-0000-4000-8000-000000000000/program "" "$access"
+  if [ "$status" = "404" ] && grep -q '"not_found"' "$body" && ! grep -qiE '<!doctype html>|<div id="root">' "$body"; then
+    ok "404 JSON not_found"
+  else
+    bad "expected 404 JSON not_found, got $status"
+  fi
+fi
+
+# 11. Optional storage probe via submission_file_cleanup (when SMOKE_RUN_STORAGE_PROBE=1)
+if [ "${SMOKE_RUN_STORAGE_PROBE:-0}" = "1" ]; then
+  step "storage probe (submission_file_cleanup)"
+  env_file="${SMOKE_ENV_FILE:-deploy/.env.prod.local}"
+  compose_file="${SMOKE_COMPOSE_FILE:-deploy/docker-compose.prod.yml}"
+  if command -v docker >/dev/null 2>&1 && [ -f "$compose_file" ] && [ -f "$env_file" ]; then
+    if probe_out="$(docker compose --profile tools -f "$compose_file" --env-file "$env_file" run --rm --no-deps api task submission_file_cleanup 2>&1)"; then
+      if printf '%s\n' "$probe_out" | grep -q 'storage_probe_failed'; then
+        bad "storage_probe_failed reported by submission_file_cleanup"
+      elif printf '%s\n' "$probe_out" | grep -q 'storage_probe_unavailable'; then
+        bad "storage_probe_unavailable reported by submission_file_cleanup"
+      else
+        ok "submission_file_cleanup storage probe passed"
+      fi
+    else
+      bad "submission_file_cleanup failed to execute"
+    fi
+  else
+    bad "SMOKE_RUN_STORAGE_PROBE=1 set, but docker or $compose_file / $env_file not available"
+  fi
+else
+  echo "storage probe skipped (set SMOKE_RUN_STORAGE_PROBE=1 to run submission_file_cleanup)"
+fi
 
 echo
 if [ "$failures" -eq 0 ]; then

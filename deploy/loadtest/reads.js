@@ -3,7 +3,6 @@ import { check } from 'k6';
 
 const BASE_URL = __ENV.BASE_URL || 'https://127.0.0.1';
 const EVENT_COUNT = 20;
-const SPEAKER_PID = '00000000-0000-4000-8100-000000000001';
 
 export const options = {
   insecureSkipTLSVerify: true,
@@ -35,9 +34,11 @@ export default function () {
     });
     check(res, { 'event detail 200': (x) => x.status === 200 });
   } else {
-    const res = http.get(`${BASE_URL}/api/v1/speakers/${SPEAKER_PID}`, {
-      tags: { endpoint: 'speaker_detail' },
+    const idx = Math.floor(Math.random() * EVENT_COUNT) + 1;
+    const pid = `00000000-0000-4000-9100-${padded(idx)}`;
+    const res = http.get(`${BASE_URL}/api/v1/events/${pid}/program`, {
+      tags: { endpoint: 'event_program' },
     });
-    check(res, { 'speaker detail 200': (x) => x.status === 200 });
+    check(res, { 'event program 200': (x) => x.status === 200 });
   }
 }

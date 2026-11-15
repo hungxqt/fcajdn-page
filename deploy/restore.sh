@@ -185,7 +185,8 @@ inv_output="$(psql_owner "$target_db" -t -A -F '|' <<'SQL'
 SELECT
   (SELECT COUNT(*) FROM (
      SELECT e.id FROM events e
-     LEFT JOIN event_registrations r ON r.event_id = e.id
+     LEFT JOIN event_participations r
+       ON r.event_id = e.id AND r.participation_type = 'attendee'
      GROUP BY e.id
      HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.status = 'registered')
    ) AS drift),
@@ -193,19 +194,23 @@ SELECT
     WHERE e.status IN ('published', 'cancelled', 'completed')
       AND e.published_at > now() - interval '30 days'
       AND NOT EXISTS (SELECT 1 FROM outbox_events o WHERE o.dedupe_key = 'event.published:' || e.id::text)),
-  (SELECT COUNT(*) FROM users u
-    WHERE u.role = 'speaker'
-      AND NOT EXISTS (SELECT 1 FROM speaker_profiles p WHERE p.user_id = u.id)),
+  (SELECT COUNT(*) FROM (
+     SELECT e.id FROM events e
+     LEFT JOIN event_participations r
+       ON r.event_id = e.id AND r.participation_type = 'speaker'
+     GROUP BY e.id
+     HAVING e.approved_speaker_count <> COUNT(r.id) FILTER (WHERE r.status = 'approved')
+   ) AS speaker_drift),
   (SELECT
      (SELECT COUNT(*) FROM outbox_events WHERE status = 'processing' AND lease_expires_at < now() - interval '10 minutes')
      + (SELECT COUNT(*) FROM email_notifications WHERE status = 'sending' AND lease_expires_at < now() - interval '10 minutes'));
 SQL
 )"
-echo "restore: 19.3 invariant counts (counter_drift|missing_outbox|speaker_no_profile|expired_leases) = $inv_output"
-IFS='|' read -r drift missing_outbox speaker_no_profile expired_leases <<<"$inv_output"
+echo "restore: 19.3 invariant counts (counter_drift|missing_outbox|speaker_count_drift|expired_leases) = $inv_output"
+IFS='|' read -r drift missing_outbox speaker_count_drift expired_leases <<<"$inv_output"
 
 # Hard gate: only the data-integrity invariants. A consistent pg_dump snapshot must satisfy them.
-if [ "${drift:-x}" != "0" ] || [ "${missing_outbox:-x}" != "0" ] || [ "${speaker_no_profile:-x}" != "0" ]; then
+if [ "${drift:-x}" != "0" ] || [ "${missing_outbox:-x}" != "0" ] || [ "${speaker_count_drift:-x}" != "0" ]; then
   echo "restore FAILED: section 19.3 data-integrity invariant violation ($inv_output)" >&2
   exit 1
 fi

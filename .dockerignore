@@ -5,6 +5,9 @@ target/
 .claude/
 docs/
 tests/
+tests_e2e/
+frontend/node_modules/
+frontend/dist/
 deploy/
 .env
 .env.*

@@ -7,7 +7,6 @@ import { Trend } from 'k6/metrics';
 const BASE_URL = __ENV.BASE_URL || 'https://127.0.0.1';
 const JWT_SECRET = __ENV.JWT_SECRET;
 const EVENT_PID = '00000000-0000-4000-9000-000000000002';
-const SPEAKER_PID = '00000000-0000-4000-8100-000000000001';
 const ADMIN_PID = '00000000-0000-4000-8200-000000000001';
 const EXPECTED_RECIPIENTS = Number(__ENV.EXPECTED_RECIPIENTS || 60);
 
@@ -48,15 +47,14 @@ function signJwt(pid) {
 }
 
 export default function () {
-  const speakerToken = signJwt(SPEAKER_PID);
   const adminToken = signJwt(ADMIN_PID);
 
   // The clock starts before the request, so publish latency is part of the measurement.
   const t0 = Date.now();
   const pubRes = http.post(
-    `${BASE_URL}/api/v1/events/${EVENT_PID}/publish`,
+    `${BASE_URL}/api/v1/admin/events/${EVENT_PID}/publish`,
     null,
-    { headers: { Authorization: `Bearer ${speakerToken}` } }
+    { headers: { Authorization: `Bearer ${adminToken}` } }
   );
   check(pubRes, { 'publish returned 200': (r) => r.status === 200 });
 

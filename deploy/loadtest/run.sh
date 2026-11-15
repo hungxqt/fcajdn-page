@@ -113,9 +113,11 @@ run_k6() {
     "$k6_image" run - < "$script"
 }
 
-echo "==> 3/5 Benchmarks: reads, contended_registration, publish_fanout"
+echo "==> 3/5 Benchmarks: reads, contended_registration, contended_speaker_approval, file_upload_lifecycle, publish_fanout"
 run_k6 deploy/loadtest/reads.js
 run_k6 deploy/loadtest/contended_registration.js
+run_k6 deploy/loadtest/contended_speaker_approval.js
+run_k6 deploy/loadtest/file_upload_lifecycle.js
 run_k6 deploy/loadtest/publish_fanout.js
 
 echo "==> 4/5 Wait up to 20s for Mailpit deliveries from fan-out to drain"
@@ -126,19 +128,28 @@ while [ $SECONDS -lt $deadline ]; do
   sleep 1
 done
 
-echo "==> 5/5 Verifying contended registration counter, 19.3 invariants, and ops_report"
+echo "==> 5/5 Verifying contended counters, 19.3 invariants, and ops_report"
 db_check="$(psql_owner -t -A -F '|' <<'SQL'
 SELECT
   (SELECT registered_count FROM events WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid),
-  (SELECT COUNT(*) FROM event_registrations er
+  (SELECT COUNT(*) FROM event_participations er
      JOIN events e ON e.id = er.event_id
-    WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid AND er.status = 'registered'),
+    WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
+      AND er.participation_type = 'attendee'
+      AND er.status = 'registered'),
+  (SELECT approved_speaker_count FROM events WHERE pid = '00000000-0000-4000-9000-000000000003'::uuid),
+  (SELECT COUNT(*) FROM event_participations ep
+     JOIN events e ON e.id = ep.event_id
+    WHERE e.pid = '00000000-0000-4000-9000-000000000003'::uuid
+      AND ep.participation_type = 'speaker'
+      AND ep.status = 'approved'),
   (SELECT recipients_created FROM outbox_events o
      JOIN events e ON e.id = o.aggregate_id
     WHERE o.aggregate_type = 'event' AND e.pid = '00000000-0000-4000-9000-000000000002'::uuid),
   (SELECT COUNT(*) FROM (
      SELECT e.id FROM events e
-     LEFT JOIN event_registrations r ON r.event_id = e.id
+     LEFT JOIN event_participations r
+       ON r.event_id = e.id AND r.participation_type = 'attendee'
      GROUP BY e.id
      HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.status = 'registered')
    ) drift),
@@ -146,14 +157,18 @@ SELECT
     WHERE e.status IN ('published', 'cancelled', 'completed')
       AND e.published_at > now() - interval '30 days'
       AND NOT EXISTS (SELECT 1 FROM outbox_events o WHERE o.dedupe_key = 'event.published:' || e.id::text)),
-  (SELECT COUNT(*) FROM users u
-    WHERE u.role = 'speaker'
-      AND NOT EXISTS (SELECT 1 FROM speaker_profiles p WHERE p.user_id = u.id));
+  (SELECT COUNT(*) FROM (
+     SELECT e.id FROM events e
+     LEFT JOIN event_participations r
+       ON r.event_id = e.id AND r.participation_type = 'speaker'
+     GROUP BY e.id
+     HAVING e.approved_speaker_count <> COUNT(r.id) FILTER (WHERE r.status = 'approved')
+   ) speaker_drift);
 SQL
 )"
-echo "loadtest DB verification (cap_count|reg_rows|fanout_recipients|drift|missing_outbox|speaker_no_profile) = $db_check"
+echo "loadtest DB verification (cap_count|reg_rows|spk_cap_count|spk_approved_rows|fanout_recipients|drift|missing_outbox|speaker_count_drift) = $db_check"
 # The project's database is fresh, so exactly the 60 seeded opted-in users receive the fan-out.
-[ "$db_check" = "25|25|60|0|0|0" ] || {
+[ "$db_check" = "25|25|5|5|60|0|0|0" ] || {
   echo "loadtest DB assertion failed: $db_check" >&2
   exit 1
 }

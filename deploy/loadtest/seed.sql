@@ -23,6 +23,8 @@ DELETE FROM email_notifications
    SELECT id FROM events
     WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid
        OR pid = '00000000-0000-4000-9000-000000000002'::uuid
+       OR pid = '00000000-0000-4000-9000-000000000003'::uuid
+       OR pid = '00000000-0000-4000-9000-000000000004'::uuid
        OR pid::text LIKE '00000000-0000-4000-9100-%'
  );
 
@@ -32,23 +34,54 @@ DELETE FROM outbox_events
      SELECT id FROM events
       WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid
          OR pid = '00000000-0000-4000-9000-000000000002'::uuid
+         OR pid = '00000000-0000-4000-9000-000000000003'::uuid
+         OR pid = '00000000-0000-4000-9000-000000000004'::uuid
          OR pid::text LIKE '00000000-0000-4000-9100-%'
    );
 
-DELETE FROM event_registrations
+DELETE FROM speaker_submission_files
+ WHERE submission_id IN (
+   SELECT ss.id
+     FROM speaker_submissions ss
+     JOIN event_participations ep ON ep.id = ss.participation_id
+     JOIN events e ON e.id = ep.event_id
+    WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000002'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000003'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
+       OR e.pid::text LIKE '00000000-0000-4000-9100-%'
+ );
+
+DELETE FROM speaker_submissions
+ WHERE participation_id IN (
+   SELECT ep.id
+     FROM event_participations ep
+     JOIN events e ON e.id = ep.event_id
+    WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000002'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000003'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
+       OR e.pid::text LIKE '00000000-0000-4000-9100-%'
+ );
+
+DELETE FROM event_participations
  WHERE event_id IN (
    SELECT id FROM events
     WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid
        OR pid = '00000000-0000-4000-9000-000000000002'::uuid
+       OR pid = '00000000-0000-4000-9000-000000000003'::uuid
+       OR pid = '00000000-0000-4000-9000-000000000004'::uuid
        OR pid::text LIKE '00000000-0000-4000-9100-%'
  );
 
 DELETE FROM events
  WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid
     OR pid = '00000000-0000-4000-9000-000000000002'::uuid
+    OR pid = '00000000-0000-4000-9000-000000000003'::uuid
+    OR pid = '00000000-0000-4000-9000-000000000004'::uuid
     OR pid::text LIKE '00000000-0000-4000-9100-%';
 
--- 1. Load-test speaker + speaker_profile
+-- 1. Load-test speaker user (regular 'user' role in v1.3; speaker status is per-event)
 INSERT INTO users (
   pid, email, password, api_key, name, role, status,
   email_verified_at, token_version, failed_login_attempts,
@@ -61,7 +94,7 @@ VALUES (
   '$argon2id$v=19$m=19456,t=2,p=1$aaaaaaaaaaaaaaaaaaaaaa$bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
   'loadtest-api-key-speaker',
   'Load Test Speaker',
-  'speaker',
+  'user',
   'active',
   now(),
   0,
@@ -72,26 +105,11 @@ VALUES (
   now()
 )
 ON CONFLICT (email) DO UPDATE
-  SET role = 'speaker',
+  SET role = 'user',
       status = 'active',
       email_verified_at = COALESCE(users.email_verified_at, now()),
       token_version = 0,
       updated_at = now();
-
-INSERT INTO speaker_profiles (
-  user_id, headline, bio, expertise, links, created_at, updated_at
-)
-SELECT
-  id,
-  'Principal Systems Engineer',
-  'Load test speaker profile covering Rust backends, Postgres concurrency control, and reliable asynchronous outbox fan-out pipelines.',
-  ARRAY['rust', 'postgresql'],
-  '[]'::jsonb,
-  now(),
-  now()
-FROM users
-WHERE pid = '00000000-0000-4000-8100-000000000001'::uuid
-ON CONFLICT (user_id) DO NOTHING;
 
 -- 2. Load-test admin
 INSERT INTO users (
@@ -169,17 +187,18 @@ ON CONFLICT (user_id, notification_type) DO UPDATE
       consented_at = COALESCE(notification_preferences.consented_at, now()),
       updated_at = now();
 
--- 4. 20 published future events for the read-mix benchmark
+-- 4. 20 published future events for the read-mix benchmark (each with 1 approved speaker submission)
 INSERT INTO events (
   pid, title, description, starts_at, ends_at, timezone,
   location_type, venue_name, venue_address, online_url,
   capacity, registered_count, registration_closes_at, cancellation_deadline,
+  speaker_applications_enabled, approved_speaker_count,
   speaker_id, created_by, status, published_at, created_at, updated_at
 )
 SELECT
   ('00000000-0000-4000-9100-' || lpad(i::text, 12, '0'))::uuid,
   'Benchmark Talk #' || i::text || ': Scaling Postgres & Rust',
-  'Detailed load-test event description for concurrent public read benchmarking across list, detail, and speaker endpoints.',
+  'Detailed load-test event description for concurrent public read benchmarking across list, detail, and program endpoints.',
   now() + ((7 + i)::text || ' days')::interval,
   now() + ((7 + i)::text || ' days')::interval + interval '2 hours',
   'Asia/Ho_Chi_Minh',
@@ -191,14 +210,60 @@ SELECT
   0,
   now() + ((7 + i)::text || ' days')::interval,
   now() + ((6 + i)::text || ' days')::interval,
-  spk.id,
-  spk.id,
+  true,
+  1,
+  NULL,
+  adm.id,
   'published',
   now() - interval '1 hour',
   now(),
   now()
 FROM generate_series(1, 20) AS s(i)
-CROSS JOIN (SELECT id FROM users WHERE pid = '00000000-0000-4000-8100-000000000001'::uuid) AS spk;
+CROSS JOIN (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm;
+
+INSERT INTO event_participations (
+  pid, event_id, user_id, participation_type, status, registered_at, cancelled_at, created_at, updated_at
+)
+SELECT
+  replace(e.pid::text, '00000000-0000-4000-9100-', '00000000-0000-4000-a100-')::uuid,
+  e.id,
+  spk.id,
+  'speaker',
+  'approved',
+  now() - interval '2 hours',
+  NULL,
+  now() - interval '2 hours',
+  now()
+FROM events e
+CROSS JOIN (SELECT id FROM users WHERE pid = '00000000-0000-4000-8100-000000000001'::uuid) AS spk
+WHERE e.pid::text LIKE '00000000-0000-4000-9100-%';
+
+INSERT INTO speaker_submissions (
+  pid, participation_id, participation_type, topic_title, topic_description,
+  speaker_bio, tags, estimated_duration_minutes, notes_to_admin,
+  submitted_at, reviewed_by, reviewed_at, review_note, created_at, updated_at
+)
+SELECT
+  replace(ep.pid::text, '00000000-0000-4000-a100-', '00000000-0000-4000-b100-')::uuid,
+  ep.id,
+  'speaker',
+  e.title,
+  'Approved load-test talk covering Postgres concurrency control and reliable outbox fan-out pipelines.',
+  'Principal Systems Engineer focused on Rust backends and Postgres.',
+  ARRAY['rust', 'postgresql']::text[],
+  45,
+  NULL,
+  now() - interval '2 hours',
+  adm.id,
+  now() - interval '1 hour',
+  'Approved for load-test program benchmark.',
+  now() - interval '2 hours',
+  now()
+FROM event_participations ep
+JOIN events e ON e.id = ep.event_id
+CROSS JOIN (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm
+WHERE ep.participation_type = 'speaker'
+  AND e.pid::text LIKE '00000000-0000-4000-9100-%';
 
 -- 5. Contended published event (capacity = 25) for 50 concurrent registration requests
 INSERT INTO events (
@@ -222,15 +287,204 @@ SELECT
   0,
   now() + interval '10 days',
   now() + interval '9 days',
-  spk.id,
-  spk.id,
+  NULL,
+  adm.id,
   'published',
   now() - interval '1 hour',
   now(),
   now()
-FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8100-000000000001'::uuid) AS spk;
+FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm;
 
--- Record settled outbox rows for the 21 seeded published events so 19.3 invariant #2 stays 0.
+-- 6. Draft event for publish -> outbox fan-out latency benchmark
+INSERT INTO events (
+  pid, title, description, starts_at, ends_at, timezone,
+  location_type, venue_name, venue_address, online_url,
+  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  speaker_id, created_by, status, published_at, created_at, updated_at
+)
+SELECT
+  '00000000-0000-4000-9000-000000000002'::uuid,
+  'Publish Fanout Benchmark Event',
+  'Draft event published via POST /api/v1/admin/events/{id}/publish to measure outbox enqueue and fan-out latency across 60+ opted-in users.',
+  now() + interval '14 days',
+  now() + interval '14 days 2 hours',
+  'Asia/Ho_Chi_Minh',
+  'in_person',
+  'Auditorium B',
+  '123 Benchmark Street, Da Nang',
+  NULL,
+  100,
+  0,
+  now() + interval '14 days',
+  now() + interval '13 days',
+  NULL,
+  adm.id,
+  'draft',
+  NULL,
+  now(),
+  now()
+FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm;
+
+-- 7. Contended speaker approval event (max_speakers = 5, 10 pending submissions from loaduser01..10)
+INSERT INTO events (
+  pid, title, description, starts_at, ends_at, timezone,
+  location_type, venue_name, venue_address, online_url,
+  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  speaker_applications_enabled, speaker_application_closes_at,
+  max_speakers, approved_speaker_count,
+  speaker_id, created_by, status, published_at, created_at, updated_at
+)
+SELECT
+  '00000000-0000-4000-9000-000000000003'::uuid,
+  'Contended Speaker Approval Benchmark (Max 5)',
+  'Published future event with max_speakers = 5 targeted by 10 concurrent admin approvals.',
+  now() + interval '14 days',
+  now() + interval '14 days 4 hours',
+  'Asia/Ho_Chi_Minh',
+  'in_person',
+  'Auditorium C',
+  '123 Benchmark Street, Da Nang',
+  NULL,
+  100,
+  0,
+  now() + interval '14 days',
+  now() + interval '13 days',
+  true,
+  now() + interval '12 days',
+  5,
+  0,
+  NULL,
+  adm.id,
+  'published',
+  now() - interval '1 hour',
+  now(),
+  now()
+FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm;
+
+INSERT INTO event_participations (
+  pid, event_id, user_id, participation_type, status, registered_at, cancelled_at, created_at, updated_at
+)
+SELECT
+  ('00000000-0000-4000-a300-' || lpad(s.i::text, 12, '0'))::uuid,
+  e.id,
+  u.id,
+  'speaker',
+  'pending',
+  now() - interval '2 hours',
+  NULL,
+  now() - interval '2 hours',
+  now()
+FROM generate_series(1, 10) AS s(i)
+JOIN events e ON e.pid = '00000000-0000-4000-9000-000000000003'::uuid
+JOIN users u ON u.pid = ('00000000-0000-4000-8000-' || lpad(s.i::text, 12, '0'))::uuid;
+
+INSERT INTO speaker_submissions (
+  pid, participation_id, participation_type, topic_title, topic_description,
+  speaker_bio, tags, estimated_duration_minutes, notes_to_admin,
+  submitted_at, reviewed_by, reviewed_at, review_note, created_at, updated_at
+)
+SELECT
+  replace(ep.pid::text, '00000000-0000-4000-a300-', '00000000-0000-4000-b300-')::uuid,
+  ep.id,
+  'speaker',
+  'Contended Speaker Proposal #' || right(ep.pid::text, 2),
+  'Concurrent admin speaker-approval benchmark proposal testing max_speakers locking.',
+  'Distributed systems engineer working with PostgreSQL and Rust.',
+  ARRAY['rust', 'concurrency']::text[],
+  30,
+  NULL,
+  now() - interval '2 hours',
+  NULL,
+  NULL,
+  NULL,
+  now() - interval '2 hours',
+  now()
+FROM event_participations ep
+JOIN events e ON e.id = ep.event_id
+WHERE ep.participation_type = 'speaker'
+  AND e.pid = '00000000-0000-4000-9000-000000000003'::uuid;
+
+-- 8. File upload lifecycle event & 10 approved submissions (loaduser11..20)
+INSERT INTO events (
+  pid, title, description, starts_at, ends_at, timezone,
+  location_type, venue_name, venue_address, online_url,
+  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  speaker_applications_enabled, speaker_application_closes_at, speaker_materials_closes_at,
+  approved_speaker_count,
+  speaker_id, created_by, status, published_at, created_at, updated_at
+)
+SELECT
+  '00000000-0000-4000-9000-000000000004'::uuid,
+  'Speaker File Upload Lifecycle Benchmark',
+  'Published future event with open speaker_materials_closes_at window and 10 approved speaker submissions.',
+  now() + interval '12 days',
+  now() + interval '12 days 4 hours',
+  'Asia/Ho_Chi_Minh',
+  'in_person',
+  'Room 204',
+  '123 Benchmark Street, Da Nang',
+  NULL,
+  100,
+  0,
+  now() + interval '12 days',
+  now() + interval '11 days',
+  true,
+  now() + interval '10 days',
+  now() + interval '10 days',
+  10,
+  NULL,
+  adm.id,
+  'published',
+  now() - interval '1 hour',
+  now(),
+  now()
+FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm;
+
+INSERT INTO event_participations (
+  pid, event_id, user_id, participation_type, status, registered_at, cancelled_at, created_at, updated_at
+)
+SELECT
+  ('00000000-0000-4000-a400-' || lpad(s.i::text, 12, '0'))::uuid,
+  e.id,
+  u.id,
+  'speaker',
+  'approved',
+  now() - interval '2 hours',
+  NULL,
+  now() - interval '2 hours',
+  now()
+FROM generate_series(1, 10) AS s(i)
+JOIN events e ON e.pid = '00000000-0000-4000-9000-000000000004'::uuid
+JOIN users u ON u.pid = ('00000000-0000-4000-8000-' || lpad((10 + s.i)::text, 12, '0'))::uuid;
+
+INSERT INTO speaker_submissions (
+  pid, participation_id, participation_type, topic_title, topic_description,
+  speaker_bio, tags, estimated_duration_minutes, notes_to_admin,
+  submitted_at, reviewed_by, reviewed_at, review_note, created_at, updated_at
+)
+SELECT
+  replace(ep.pid::text, '00000000-0000-4000-a400-', '00000000-0000-4000-b400-')::uuid,
+  ep.id,
+  'speaker',
+  'File Upload Lifecycle Talk #' || right(ep.pid::text, 2),
+  'Approved speaker submission used for concurrent upload init, validation, BOLA, rate-limit, and completion load checks.',
+  'Backend engineer specializing in object storage and API security.',
+  ARRAY['storage', 'security']::text[],
+  40,
+  NULL,
+  now() - interval '2 hours',
+  adm.id,
+  now() - interval '1 hour',
+  'Approved for file upload lifecycle benchmark.',
+  now() - interval '2 hours',
+  now()
+FROM event_participations ep
+JOIN events e ON e.id = ep.event_id
+CROSS JOIN (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm
+WHERE ep.participation_type = 'speaker'
+  AND e.pid = '00000000-0000-4000-9000-000000000004'::uuid;
+
+-- Record settled outbox rows for all 23 seeded published events so 19.3 invariant #2 stays 0.
 INSERT INTO outbox_events (
   event_type, aggregate_type, aggregate_id, dedupe_key, payload,
   status, attempts, available_at, fanout_upper_bound, fanout_cursor,
@@ -253,36 +507,8 @@ SELECT
   now()
 FROM events e
 WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
+   OR e.pid = '00000000-0000-4000-9000-000000000003'::uuid
+   OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
    OR e.pid::text LIKE '00000000-0000-4000-9100-%';
-
--- 6. Draft event for publish -> outbox fan-out latency benchmark
-INSERT INTO events (
-  pid, title, description, starts_at, ends_at, timezone,
-  location_type, venue_name, venue_address, online_url,
-  capacity, registered_count, registration_closes_at, cancellation_deadline,
-  speaker_id, created_by, status, published_at, created_at, updated_at
-)
-SELECT
-  '00000000-0000-4000-9000-000000000002'::uuid,
-  'Publish Fanout Benchmark Event',
-  'Draft event published via POST /api/v1/events/{id}/publish to measure outbox enqueue and fan-out latency across 60+ opted-in users.',
-  now() + interval '14 days',
-  now() + interval '14 days 2 hours',
-  'Asia/Ho_Chi_Minh',
-  'in_person',
-  'Auditorium B',
-  '123 Benchmark Street, Da Nang',
-  NULL,
-  100,
-  0,
-  now() + interval '14 days',
-  now() + interval '13 days',
-  spk.id,
-  spk.id,
-  'draft',
-  NULL,
-  now(),
-  now()
-FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8100-000000000001'::uuid) AS spk;
 
 COMMIT;

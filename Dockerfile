@@ -1,11 +1,18 @@
 # syntax=docker/dockerfile:1.7
-# Production image (design 14.1): one binary, `config/`, non-root. Templates are embedded with
-# include_dir! (src/mailers/*), so src/ is not copied. Started from
+# Production image (design 14.1): one binary, `config/`, built SPA `frontend/dist/`, non-root.
+# Templates are embedded with include_dir! (src/mailers/*), so src/ is not copied. Started from
 # `cargo loco generate deployment docker --environment production`, then adapted.
 #
 #   docker build -t event-platform:$(git rev-parse --short HEAD) --build-arg BUILD_SHA=$(git rev-parse --short HEAD) .
 #
 # The final image has no HEALTHCHECK: the proxy and Compose check /_readiness.
+
+FROM node:22-bookworm-slim AS frontend
+WORKDIR /usr/src/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run build
 
 FROM rust:1.95.0-slim-bookworm@sha256:d7482085ff5b415f84dba5647ae71606650bdef00db7aeb69f4b3d170c3e4082 AS builder
 # rust-toolchain.toml pins 1.95.0 with clippy/rustfmt; this image has no need to fetch them.
@@ -29,8 +36,9 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 10001 --user-group --home-dir /usr/app --shell /usr/sbin/nologin app
 WORKDIR /usr/app
-# Only production.yaml: development.yaml and test.yaml hold committed, publicly known secrets.
+# Only production.yaml and built SPA assets: development.yaml and test.yaml hold committed, publicly known secrets.
 COPY --from=builder /usr/src/config/production.yaml config/production.yaml
+COPY --from=frontend /usr/src/frontend/dist frontend/dist
 COPY --from=builder /usr/src/event_platform-cli event_platform-cli
 USER 10001:10001
 ENV LOCO_ENV=production

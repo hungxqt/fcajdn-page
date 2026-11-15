@@ -33,6 +33,24 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
 
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -55,16 +73,46 @@ jobs:
         ports:
           - 1025:1025
           - 8025:8025
+      minio:
+        image: minio/minio
+        command: server /data
+        env:
+          MINIO_ROOT_USER: minioadmin
+          MINIO_ROOT_PASSWORD: minioadmin
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd "mc ready local"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test
       TEST_QUEUE_DATABASE_URL: postgres://loco:loco@localhost:5432/event_platform_test_queue
       MAILPIT_API_URL: http://localhost:8025
+      STORAGE_BUCKET: event-platform-test
+      STORAGE_REGION: us-east-1
+      STORAGE_ENDPOINT: http://127.0.0.1:9000
+      STORAGE_ACCESS_KEY_ID: minioadmin
+      STORAGE_SECRET_ACCESS_KEY: minioadmin
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build frontend SPA assets
+        working-directory: frontend
+        run: npm ci && npm run build
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
       - name: Create queue test database
         run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
+      - name: Create MinIO test bucket
+        run: >-
+          docker run --rm --network host --entrypoint /bin/sh minio/mc -c
+          "mc alias set local http://127.0.0.1:9000 minioadmin minioadmin && mc mb --ignore-existing local/event-platform-test"
       - run: cargo test --workspace
 
   security:
