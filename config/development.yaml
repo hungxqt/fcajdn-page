@@ -51,13 +51,18 @@ queue:
     failed_days: 30
 
 mailer:
-  # Mailpit: SMTP 1025, web UI http://localhost:8025
+  # Mailpit by default (localhost:1025); override via .env (MAILER_HOST/PORT/TLS/USER/PASSWORD).
   smtp:
     enable: true
     host: <%= get_env(name="MAILER_HOST", default="localhost") %>
     port: <%= get_env(name="MAILER_PORT", default="1025") %>
-    secure: false
-    tls: none
+    secure: <% if get_env(name="MAILER_TLS", default="none") != "none" %>true<% else %>false<% endif %>
+    tls: <%= get_env(name="MAILER_TLS", default="none") %>
+    <% if get_env(name="MAILER_USER", default="") != "" %>
+    auth:
+      user: "<%= get_env(name="MAILER_USER", default="") %>"
+      password: "<%= get_env(name="MAILER_PASSWORD", default="") %>"
+    <% endif %>
 
 database:
   uri: <%= get_env(name="DATABASE_URL", default="postgres://loco:loco@localhost:55432/event_platform_development") %>
