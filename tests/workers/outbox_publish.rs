@@ -22,7 +22,7 @@ use serial_test::serial;
 
 use crate::{
     support::{
-        app_server, create_speaker, fake_smtp::Reply, insert_event, log_capture, login,
+        app_server, create_admin, fake_smtp::Reply, insert_event, log_capture, login,
         queue_harness::QueueHarness, row, valid_event_body, TEST_PASSWORD,
     },
     workers::outbox::{bulk_users, email_count, int, outbox_row, sql, tune, within},
@@ -51,8 +51,8 @@ async fn sweep_task(ctx: &loco_rs::app::AppContext) {
     .expect("outbox_sweep task");
 }
 
-async fn draft(ctx: &loco_rs::app::AppContext, speaker_id: i64) -> (String, i64) {
-    let pid = insert_event(ctx, speaker_id, Some(speaker_id), "draft", &[]).await;
+async fn draft(ctx: &loco_rs::app::AppContext, admin_id: i64) -> (String, i64) {
+    let pid = insert_event(ctx, admin_id, "draft", &[]).await;
     let id = row(ctx, &pid).await.id;
     (pid, id)
 }
@@ -67,8 +67,8 @@ async fn tc_pub_01_publish_three_times_writes_exactly_one_outbox_row() {
     within(async {
         let boot = boot_test::<App>().await.unwrap();
         let ctx = boot.app_context.clone();
-        let speaker = create_speaker(&ctx, "pub01@example.test").await;
-        let actor: Actor = speaker.to_actor().unwrap();
+        let admin = create_admin(&ctx, "pub01@example.test").await;
+        let actor: Actor = admin.to_actor().unwrap();
         bulk_users(
             &ctx,
             "p1",
@@ -77,7 +77,7 @@ async fn tc_pub_01_publish_three_times_writes_exactly_one_outbox_row() {
             "CASE i WHEN 2 THEN 'opted_out' ELSE 'ok' END",
         )
         .await;
-        let (pid, event_id) = draft(&ctx, speaker.id).await;
+        let (pid, event_id) = draft(&ctx, admin.id).await;
         let expected_bound = int(&ctx, "SELECT max(id) FROM users").await;
 
         let first = events::publish(&ctx, &actor, &pid).await.unwrap();
@@ -130,14 +130,13 @@ async fn publish_that_fails_or_is_refused_writes_no_outbox_row() {
     within(async {
         let boot = boot_test::<App>().await.unwrap();
         let ctx = boot.app_context.clone();
-        let speaker = create_speaker(&ctx, "pub-fail@example.test").await;
-        let actor = speaker.to_actor().unwrap();
+        let admin = create_admin(&ctx, "pub-fail@example.test").await;
+        let actor = admin.to_actor().unwrap();
 
         // starts_in_past: validation fails after the lock, before any write.
         let past = insert_event(
             &ctx,
-            speaker.id,
-            Some(speaker.id),
+            admin.id,
             "draft",
             &[
                 ("starts_at", "now() - interval '1 day'"),
@@ -148,7 +147,7 @@ async fn publish_that_fails_or_is_refused_writes_no_outbox_row() {
         assert!(events::publish(&ctx, &actor, &past).await.is_err());
 
         // TC-PUB-03: a cancelled event is refused with a 409.
-        let cancelled = insert_event(&ctx, speaker.id, Some(speaker.id), "cancelled", &[]).await;
+        let cancelled = insert_event(&ctx, admin.id, "cancelled", &[]).await;
         let err = events::publish(&ctx, &actor, &cancelled).await.unwrap_err();
         assert_eq!(err.code(), "invalid_state_transition");
 
@@ -168,13 +167,13 @@ async fn tc_pub_04_a_draft_never_produces_an_outbox_or_an_email() {
         let boot = boot_test::<App>().await.unwrap();
         let ctx = boot.app_context.clone();
         let server = app_server(&boot);
-        create_speaker(&ctx, "pub04@example.test").await;
+        create_admin(&ctx, "pub04@example.test").await;
         bulk_users(&ctx, "p4", 1, 5, "'ok'").await; // opted-in users exist
         let token = login(&server, "pub04@example.test", TEST_PASSWORD).await;
 
         // Create, then edit, a draft through the API.
         let created = server
-            .post("/api/v1/events")
+            .post("/api/v1/admin/events")
             .authorization_bearer(&token)
             .json(&valid_event_body())
             .await;
@@ -182,7 +181,7 @@ async fn tc_pub_04_a_draft_never_produces_an_outbox_or_an_email() {
         let body: Value = serde_json::from_str(&created.text()).unwrap();
         let id = body["id"].as_str().expect("event id").to_string();
         let patched = server
-            .patch(&format!("/api/v1/events/{id}"))
+            .patch(&format!("/api/v1/admin/events/{id}"))
             .authorization_bearer(&token)
             .json(&json!({ "title": "Edited draft" }))
             .await;
@@ -213,8 +212,8 @@ async fn tc_obx_01_commit_without_enqueue_is_recovered_by_the_sweep() {
     within(async {
         let boot = boot_test::<App>().await.unwrap();
         let ctx = boot.app_context.clone();
-        let speaker = create_speaker(&ctx, "obx01@example.test").await;
-        let actor = speaker.to_actor().unwrap();
+        let admin = create_admin(&ctx, "obx01@example.test").await;
+        let actor = admin.to_actor().unwrap();
         bulk_users(
             &ctx,
             "o1",
@@ -223,7 +222,7 @@ async fn tc_obx_01_commit_without_enqueue_is_recovered_by_the_sweep() {
             "CASE i WHEN 2 THEN 'opted_out' WHEN 3 THEN 'unverified' WHEN 4 THEN 'suspended' ELSE 'ok' END",
         )
         .await;
-        let (pid, event_id) = draft(&ctx, speaker.id).await;
+        let (pid, event_id) = draft(&ctx, admin.id).await;
 
         // `publish_in_tx` is the commit-only seam: the enqueue step after the commit is skipped,
         // which is what a crash (or a queue outage) between the two looks like.
@@ -322,9 +321,9 @@ async fn tc_obx_02_a_failing_enqueue_does_not_change_the_200() {
         // section, and an unreachable queue URI fails the boot, so this is the clean way.)
         let h = QueueHarness::boot(vec![Reply::Accept250]).await;
         let ctx = h.ctx.clone();
-        let speaker = create_speaker(&ctx, "obx02@example.test").await;
+        let admin = create_admin(&ctx, "obx02@example.test").await;
         bulk_users(&ctx, "o2", 1, 3, "'ok'").await;
-        let (pid, event_id) = draft(&ctx, speaker.id).await;
+        let (pid, event_id) = draft(&ctx, admin.id).await;
         let token = login(&h.server, "obx02@example.test", TEST_PASSWORD).await;
 
         // Leftover of an earlier aborted run, if any.
@@ -338,7 +337,7 @@ async fn tc_obx_02_a_failing_enqueue_does_not_change_the_200() {
         log_capture::start();
         let response = h
             .server
-            .post(&format!("/api/v1/events/{pid}/publish"))
+            .post(&format!("/api/v1/admin/events/{pid}/publish"))
             .authorization_bearer(&token)
             .await;
         let logs = log_capture::stop();
@@ -391,14 +390,14 @@ async fn publish_enqueues_a_unique_id_only_job_and_the_worker_completes_it() {
     within(async {
         let mut h = QueueHarness::boot(vec![Reply::Accept250]).await;
         let ctx = h.ctx.clone();
-        let speaker = create_speaker(&ctx, "obxq@example.test").await;
+        let admin = create_admin(&ctx, "obxq@example.test").await;
         bulk_users(&ctx, "q1", 1, 4, "'ok'").await;
-        let (pid, event_id) = draft(&ctx, speaker.id).await;
+        let (pid, event_id) = draft(&ctx, admin.id).await;
         let token = login(&h.server, "obxq@example.test", TEST_PASSWORD).await;
 
         let response = h
             .server
-            .post(&format!("/api/v1/events/{pid}/publish"))
+            .post(&format!("/api/v1/admin/events/{pid}/publish"))
             .authorization_bearer(&token)
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());
@@ -458,13 +457,13 @@ async fn publishing_through_the_api_dispatches_inline_in_foreground_mode() {
         let boot = boot_test::<App>().await.unwrap();
         let ctx = boot.app_context.clone();
         let server = app_server(&boot);
-        let speaker = create_speaker(&ctx, "pubapi@example.test").await;
+        let admin = create_admin(&ctx, "pubapi@example.test").await;
         bulk_users(&ctx, "pa", 1, 2, "'ok'").await;
-        let (pid, event_id) = draft(&ctx, speaker.id).await;
+        let (pid, event_id) = draft(&ctx, admin.id).await;
         let token = login(&server, "pubapi@example.test", TEST_PASSWORD).await;
 
         let response = server
-            .post(&format!("/api/v1/events/{pid}/publish"))
+            .post(&format!("/api/v1/admin/events/{pid}/publish"))
             .authorization_bearer(&token)
             .await;
         assert_eq!(response.status_code(), 200, "{}", response.text());

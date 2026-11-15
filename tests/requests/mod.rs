@@ -1,5 +1,5 @@
 mod admin_notifications;
-mod admin_speaker_applications;
+
 mod admin_users;
 mod auth;
 mod client_ip;
@@ -13,5 +13,4 @@ mod ops_report;
 mod registrations_read;
 mod registrations_write;
 mod security_fixes;
-mod speaker_applications;
-mod speakers;
+mod submission_files;

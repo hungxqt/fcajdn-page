@@ -11,11 +11,8 @@ use validator::Validate;
 
 use crate::{
     extractors::{current_user::CurrentUser, listing::PageParams, valid_json::ValidQuery},
-    services::registrations::{self, AttendeeFilter, MyRegistrationFilter},
-    views::{
-        common::ListResponse,
-        registrations::{AttendeeView, RegistrationView},
-    },
+    services::registrations::{self, MyRegistrationFilter},
+    views::{common::ListResponse, registrations::RegistrationView},
 };
 
 /// Values stay strings here; `MyRegistrationFilter::parse` reports each bad one on its field.
@@ -23,15 +20,6 @@ use crate::{
 pub struct MyRegistrationsQuery {
     pub status: Option<String>,
     pub time: Option<String>,
-    pub sort: Option<String>,
-    #[serde(flatten)]
-    #[validate(nested)]
-    pub page: PageParams,
-}
-
-#[derive(Debug, Deserialize, Validate)]
-pub struct AttendeesQuery {
-    pub status: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
@@ -72,20 +60,6 @@ async fn show(
     format::json(RegistrationView::new(&registration, &event)?)
 }
 
-/// `GET /api/v1/events/{event_id}/registrations` (#31). Owner or admin; `email` for admins only.
-#[debug_handler]
-async fn attendees(
-    State(ctx): State<AppContext>,
-    current: CurrentUser,
-    Path(event_id): Path<String>,
-    ValidQuery(query): ValidQuery<AttendeesQuery>,
-) -> Result<Response> {
-    let filter = AttendeeFilter::parse(query.status.as_deref(), query.sort.as_deref())?;
-    let page =
-        registrations::list_attendees(&ctx, &current.actor, &event_id, filter, &query.page).await?;
-    format::json(ListResponse::from_page(page, AttendeeView::new))
-}
-
 /// `POST /api/v1/events/{event_id}/registrations` (#32). 201 + `Location`.
 #[debug_handler]
 async fn register(
@@ -119,7 +93,6 @@ async fn cancel(
 pub fn event_routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/events")
-        .add("/{event_id}/registrations", get(attendees))
         .add("/{event_id}/registrations", post(register))
 }
 

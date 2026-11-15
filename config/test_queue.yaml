@@ -95,3 +95,14 @@ settings:
     max_sends_per_second: 1000
     outbox_retention_days: 30
     email_retention_days: 180
+  submission_files:
+    max_size_bytes: 26214400
+    allowed_kinds: ["pdf", "pptx"]
+    upload_url_ttl_seconds: 600
+    download_url_ttl_seconds: 300
+    pending_upload_grace_seconds: 3600
+    max_upload_inits_per_hour: 5
+    ended_file_retention_days: 30
+    cleanup_batch_size: 100
+    missing_object_reported_as_not_found: true
+    storage_public_origin: http://localhost:9000

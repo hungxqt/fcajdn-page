@@ -1,36 +1,18 @@
 //! `EventView` (design 8.6). Ids are `pid` UUIDs, times are RFC 3339 UTC with a `Z` suffix, absent
 //! values are `null` (never omitted). No numeric ids, no emails.
 
+use chrono::Utc;
 use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
     authz::policies,
     models::{
-        _entities::{event_registrations, events, speaker_profiles, users},
-        event_registrations::RegistrationStatus,
+        _entities::events,
+        event_participations::{ParticipationType, RegistrationStatus, SpeakerParticipationStatus},
     },
     views::common::rfc3339,
 };
-
-/// `speaker {id, name, headline}`; `headline` is `null` when the speaker has no profile row.
-#[derive(Debug, Clone, Serialize)]
-pub struct SpeakerBrief {
-    pub id: Uuid,
-    pub name: String,
-    pub headline: Option<String>,
-}
-
-impl SpeakerBrief {
-    #[must_use]
-    pub fn new(user: &users::Model, profile: Option<&speaker_profiles::Model>) -> Self {
-        Self {
-            id: user.pid,
-            name: user.name.clone(),
-            headline: profile.map(|p| p.headline.clone()),
-        }
-    }
-}
 
 #[derive(Debug, Serialize)]
 pub struct LocationView {
@@ -42,9 +24,24 @@ pub struct LocationView {
 }
 
 #[derive(Debug, Serialize)]
-pub struct ViewerView {
+pub struct SpeakerApplicationWindowView {
+    pub enabled: bool,
+    pub closes_at: Option<String>,
+    pub is_open: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ViewerParticipationView {
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub status: String,
     pub registration_id: Option<Uuid>,
-    pub registration_status: Option<String>,
+    pub submission_id: Option<Uuid>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ViewerView {
+    pub participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
 }
 
@@ -63,7 +60,10 @@ pub struct EventView {
     pub seats_remaining: i32,
     pub registration_closes_at: Option<String>,
     pub cancellation_deadline: Option<String>,
-    pub speaker: Option<SpeakerBrief>,
+    pub speaker_application_window: SpeakerApplicationWindowView,
+    pub speaker_materials_closes_at: Option<String>,
+    pub max_speakers: Option<i32>,
+    pub approved_speaker_count: i32,
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
@@ -73,20 +73,44 @@ pub struct EventView {
 }
 
 impl EventView {
-    /// `viewer_can_manage` is `None` for a guest (`viewer: null`, no `online_url`).
-    /// `registration` is the viewer's own registration for this event in any status (R8); a
-    /// `registered` one reveals `online_url`.
     #[must_use]
     pub fn new(
         event: &events::Model,
-        speaker: Option<SpeakerBrief>,
-        viewer_can_manage: Option<bool>,
-        registration: Option<&event_registrations::Model>,
+        viewer_is_admin: bool,
+        viewer_participation: Option<ViewerParticipationView>,
+        is_guest: bool,
     ) -> Self {
-        let has_registered =
-            registration.is_some_and(|r| r.status == RegistrationStatus::Registered.as_str());
-        let show_online_url = viewer_can_manage
-            .is_some_and(|manage| policies::can_view_online_url(manage, has_registered));
+        let has_registered = viewer_participation.as_ref().is_some_and(|p| {
+            (p.kind == ParticipationType::Attendee.as_str()
+                && p.status == RegistrationStatus::Registered.as_str())
+                || (p.kind == ParticipationType::Speaker.as_str()
+                    && p.status == SpeakerParticipationStatus::Approved.as_str())
+        });
+        let show_online_url = policies::can_view_online_url(viewer_is_admin, has_registered);
+
+        let window_deadline = event
+            .speaker_application_closes_at
+            .unwrap_or(event.starts_at)
+            .to_utc();
+        let is_window_open = event.status == "published"
+            && event.speaker_applications_enabled
+            && Utc::now() < window_deadline;
+
+        let speaker_application_window = SpeakerApplicationWindowView {
+            enabled: event.speaker_applications_enabled,
+            closes_at: event.speaker_application_closes_at.map(rfc3339),
+            is_open: is_window_open,
+        };
+
+        let viewer = if is_guest {
+            None
+        } else {
+            Some(ViewerView {
+                participation: viewer_participation,
+                can_manage: viewer_is_admin,
+            })
+        };
+
         Self {
             id: event.pid,
             title: event.title.clone(),
@@ -106,17 +130,16 @@ impl EventView {
             seats_remaining: event.capacity - event.registered_count,
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),
-            speaker,
+            speaker_application_window,
+            speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
+            max_speakers: event.max_speakers,
+            approved_speaker_count: event.approved_speaker_count,
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
-            viewer: viewer_can_manage.map(|can_manage| ViewerView {
-                registration_id: registration.map(|r| r.pid),
-                registration_status: registration.map(|r| r.status.clone()),
-                can_manage,
-            }),
+            viewer,
         }
     }
 }
@@ -137,7 +160,10 @@ pub struct EventSummaryView {
     pub seats_remaining: i32,
     pub registration_closes_at: Option<String>,
     pub cancellation_deadline: Option<String>,
-    pub speaker: Option<SpeakerBrief>,
+    pub speaker_application_window: SpeakerApplicationWindowView,
+    pub speaker_materials_closes_at: Option<String>,
+    pub max_speakers: Option<i32>,
+    pub approved_speaker_count: i32,
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
@@ -147,7 +173,21 @@ pub struct EventSummaryView {
 
 impl EventSummaryView {
     #[must_use]
-    pub fn new(event: &events::Model, speaker: Option<SpeakerBrief>) -> Self {
+    pub fn new(event: &events::Model) -> Self {
+        let window_deadline = event
+            .speaker_application_closes_at
+            .unwrap_or(event.starts_at)
+            .to_utc();
+        let is_window_open = event.status == "published"
+            && event.speaker_applications_enabled
+            && Utc::now() < window_deadline;
+
+        let speaker_application_window = SpeakerApplicationWindowView {
+            enabled: event.speaker_applications_enabled,
+            closes_at: event.speaker_application_closes_at.map(rfc3339),
+            is_open: is_window_open,
+        };
+
         Self {
             id: event.pid,
             title: event.title.clone(),
@@ -166,7 +206,10 @@ impl EventSummaryView {
             seats_remaining: event.capacity - event.registered_count,
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),
-            speaker,
+            speaker_application_window,
+            speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
+            max_speakers: event.max_speakers,
+            approved_speaker_count: event.approved_speaker_count,
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),

@@ -39,13 +39,6 @@ pub struct SuspendParams {
     pub reason: String,
 }
 
-#[derive(Debug, Deserialize, Validate)]
-pub struct RevokeSpeakerParams {
-    #[serde(deserialize_with = "single_line")]
-    #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
-    pub reason: String,
-}
-
 /// `GET /api/v1/admin/users` (#37).
 #[debug_handler]
 async fn index(
@@ -70,11 +63,11 @@ async fn show(
     RequireAdmin(admin): RequireAdmin,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (user, managed_events, registrations) =
+    let (user, speaker_submissions, registrations) =
         admin_users::get_detail(&ctx, &admin.actor, &id).await?;
     format::json(AdminUserDetailView::new(
         &user,
-        managed_events,
+        speaker_submissions,
         registrations,
     ))
 }
@@ -102,18 +95,6 @@ async fn reactivate(
     format::json(AdminUserView::new(&user))
 }
 
-/// `POST /api/v1/admin/users/{id}/revoke-speaker` (#41).
-#[debug_handler]
-async fn revoke_speaker(
-    State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
-    Path(id): Path<String>,
-    ValidJson(params): ValidJson<RevokeSpeakerParams>,
-) -> Result<Response> {
-    let user = admin_users::revoke_speaker(&ctx, &admin.actor, &id, &params.reason).await?;
-    format::json(AdminUserView::new(&user))
-}
-
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin/users")
@@ -121,5 +102,4 @@ pub fn routes() -> Routes {
         .add("/{id}", get(show))
         .add("/{id}/suspend", post(suspend))
         .add("/{id}/reactivate", post(reactivate))
-        .add("/{id}/revoke-speaker", post(revoke_speaker))
 }

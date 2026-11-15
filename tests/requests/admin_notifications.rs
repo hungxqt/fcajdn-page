@@ -15,8 +15,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, email_notification_insert_sql, execute,
-    insert_event, login, preference_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, email_notification_insert_sql, execute, insert_event, login,
+    preference_insert_sql, row, TEST_PASSWORD,
 };
 
 const LIST: &str = "/api/v1/admin/email-notifications";
@@ -128,9 +128,8 @@ fn deliveries(ctx: &AppContext) -> usize {
 async fn every_route_needs_an_admin() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, _) = admin(&request, &ctx, "boss@example.com").await;
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
         create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
-        let event = insert_event(&ctx, boss, Some(speaker.id), "published", &[]).await;
+        let event = insert_event(&ctx, boss, "published", &[]).await;
         let paths = [
             (
                 "GET",
@@ -147,17 +146,15 @@ async fn every_route_needs_an_admin() {
             };
             assert_eq!(anonymous.status_code().as_u16(), 401, "{method} {path}");
         }
-        for email in ["plain@example.com", "talker@example.com"] {
-            let token = login(&request, email, TEST_PASSWORD).await;
-            for (method, path) in &paths {
-                let r = if *method == "GET" {
-                    request.get(path).authorization_bearer(&token).await
-                } else {
-                    request.post(path).authorization_bearer(&token).await
-                };
-                assert_eq!(r.status_code().as_u16(), 403, "{email}: {method} {path}");
-                assert_eq!(json_body(&r.text())["error"], "forbidden");
-            }
+        let token = login(&request, "plain@example.com", TEST_PASSWORD).await;
+        for (method, path) in &paths {
+            let r = if *method == "GET" {
+                request.get(path).authorization_bearer(&token).await
+            } else {
+                request.post(path).authorization_bearer(&token).await
+            };
+            assert_eq!(r.status_code().as_u16(), 403, "plain: {method} {path}");
+            assert_eq!(json_body(&r.text())["error"], "forbidden");
         }
     })
     .await;
@@ -172,10 +169,9 @@ async fn every_route_needs_an_admin() {
 async fn summary_has_exactly_the_documented_keys_and_the_counts() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
         let user = create_user(&ctx, "rcpt@example.com", TEST_PASSWORD, true).await;
-        let pid = insert_event(&ctx, boss, Some(speaker.id), "published", &[]).await;
-        let other = insert_event(&ctx, boss, Some(speaker.id), "published", &[]).await;
+        let pid = insert_event(&ctx, boss, "published", &[]).await;
+        let other = insert_event(&ctx, boss, "published", &[]).await;
         let event_id = row(&ctx, &pid).await.id;
         let other_id = row(&ctx, &other).await.id;
 
@@ -250,9 +246,8 @@ async fn summary_has_exactly_the_documented_keys_and_the_counts() {
 async fn summary_of_an_event_without_outbox_has_null_outbox_fields_and_zero_counts() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
         // A draft is visible to admins.
-        let pid = insert_event(&ctx, boss, Some(speaker.id), "draft", &[]).await;
+        let pid = insert_event(&ctx, boss, "draft", &[]).await;
         let (status, body) = summary(&request, &token, &pid).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(
@@ -298,24 +293,9 @@ struct Fixture {
 
 async fn fixture(request: &TestServer, ctx: &AppContext) -> Fixture {
     let (boss, token) = admin(request, ctx, "boss@example.com").await;
-    let speaker = create_speaker(ctx, "talker@example.com").await;
     let user = create_user(ctx, "lan.nguyen@rcpt.test", TEST_PASSWORD, true).await;
-    let a = insert_event(
-        ctx,
-        boss,
-        Some(speaker.id),
-        "published",
-        &[("title", "'Event A'")],
-    )
-    .await;
-    let b = insert_event(
-        ctx,
-        boss,
-        Some(speaker.id),
-        "published",
-        &[("title", "'Event B'")],
-    )
-    .await;
+    let a = insert_event(ctx, boss, "published", &[("title", "'Event A'")]).await;
+    let b = insert_event(ctx, boss, "published", &[("title", "'Event B'")]).await;
     let a_id = row(ctx, &a).await.id;
     let b_id = row(ctx, &b).await.id;
     Fixture {
@@ -696,7 +676,6 @@ async fn retry_of_an_unknown_or_malformed_id_is_404() {
 async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
 
         // Two verified signups through the API: one opted in, one not.
         for (email, opt_in) in [("yes.user@rcpt.test", true), ("no.user@rcpt.test", false)] {
@@ -715,19 +694,12 @@ async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it()
             )
             .await;
         }
-        let pid = insert_event(
-            &ctx,
-            boss,
-            Some(speaker.id),
-            "draft",
-            &[("title", "'Launch Day'")],
-        )
-        .await;
+        let pid = insert_event(&ctx, boss, "draft", &[("title", "'Launch Day'")]).await;
         let event_id = row(&ctx, &pid).await.id;
         let before = deliveries(&ctx);
 
         let r = request
-            .post(&format!("/api/v1/events/{pid}/publish"))
+            .post(&format!("/api/v1/admin/events/{pid}/publish"))
             .authorization_bearer(&token)
             .await;
         assert_eq!(r.status_code().as_u16(), 200, "{}", r.text());

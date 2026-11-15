@@ -10,7 +10,7 @@ use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, Actor},
+    authz::Actor,
     errors::AppError,
     extractors::listing::{invalid_sort, PageParams},
     models::{
@@ -22,7 +22,7 @@ use crate::{
 };
 
 fn require_admin(actor: &Actor) -> Result<(), AppError> {
-    if policies::can_review_application(actor) {
+    if actor.is_admin() {
         Ok(())
     } else {
         Err(AppError::Forbidden)

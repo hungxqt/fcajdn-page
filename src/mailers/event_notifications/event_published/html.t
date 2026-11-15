@@ -7,7 +7,6 @@
     <li>Thời gian: {{ event.starts_at_local | escape_html }}</li>
     <li>Hình thức: {{ event.location_label | escape_html }}</li>
     {% if event.venue_name %}<li>Địa điểm: {{ event.venue_name | escape_html }}</li>{% endif %}
-    {% if speaker.name %}<li>Diễn giả: {{ speaker.name | escape_html }}</li>{% endif %}
   </ul>
   <p><a href="{{ event_url | escape_html }}">Xem chi tiết và đăng ký</a></p>
   <hr>

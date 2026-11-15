@@ -45,7 +45,7 @@ use super::event_concurrency::{
 };
 use crate::{
     support::{
-        create_speaker, email_notification_insert_sql,
+        create_admin, email_notification_insert_sql,
         fake_smtp::{FakeSmtp, Reply},
         insert_event, row,
     },
@@ -126,7 +126,7 @@ const MIXED: &str = "CASE WHEN i % 4 = 0 THEN 'opted_out' WHEN i % 9 = 0 THEN 'u
 // TC-PUB-CON-01
 // ---------------------------------------------------------------------------------------------
 
-/// Ten simultaneous publishes of one draft (five by the speaker, five by an admin): all answer
+/// Ten simultaneous publishes of one draft (five by each admin): all answer
 /// 200 with one `published_at`; exactly one outbox row exists; after the workers have run (the
 /// test config runs them inline) every eligible recipient has exactly one `sent` row and was
 /// mailed once.
@@ -140,10 +140,10 @@ async fn tc_pub_con_01_ten_publishes_one_outbox_row_one_email_per_recipient() {
         assert!(eligible >= 20, "fixture: {eligible} eligible recipients");
         let pid = w.draft().await;
         let event_id = row(&w.ctx, &pid).await.id;
-        let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+        let (admin, co_admin) = (actor_of(&w.admin), actor_of(&w.co_admin));
 
         let jobs = (0..10)
-            .map(|n| publish(&w.ctx, if n % 2 == 0 { &speaker } else { &admin }, &pid))
+            .map(|n| publish(&w.ctx, if n % 2 == 0 { &admin } else { &co_admin }, &pid))
             .collect();
         let outs = together(jobs).await;
 
@@ -198,7 +198,7 @@ async fn tc_pub_con_01_ten_publishes_one_outbox_row_one_email_per_recipient() {
 // TC-SPK-CON-01 (a), (c) with the outbox
 // ---------------------------------------------------------------------------------------------
 
-/// (a) The speaker's row is held; publish waits for it (proven by `pg_blocking_pids`), the revoke
+/// (a) The admin's row is held; publish waits for it (proven by `pg_blocking_pids`), the demotion
 /// commits: 403, the event is still a draft, and no outbox row was written.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
@@ -208,14 +208,14 @@ async fn tc_spk_con_01_a_a_refused_publish_writes_no_outbox_row() {
         bulk_users(&w.ctx, "sa", 1, 6, "'ok'").await;
         let pid = w.draft().await;
         let event_id = row(&w.ctx, &pid).await.id;
-        let speaker = actor_of(&w.speaker);
+        let admin = actor_of(&w.admin);
 
         let out = blocked_then(
             &w.ctx,
             "users",
-            w.speaker.id,
-            &revoke_sql(w.speaker.id),
-            publish(&w.ctx, &speaker, &pid),
+            w.admin.id,
+            &revoke_sql(w.admin.id),
+            publish(&w.ctx, &admin, &pid),
         )
         .await;
 
@@ -230,7 +230,7 @@ async fn tc_spk_con_01_a_a_refused_publish_writes_no_outbox_row() {
     .await;
 }
 
-/// (c) 50 rounds of publish vs revoke-speaker. Every round ends in (200, published, exactly one
+/// (c) 50 rounds of publish vs admin demotion. Every round ends in (200, published, exactly one
 /// outbox row) or (403, draft, no outbox row). The split is logged only.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
@@ -238,18 +238,18 @@ async fn tc_spk_con_01_c_publish_vs_revoke_leaves_an_outbox_row_exactly_when_it_
     within_secs(240, async {
         let w = world().await;
         bulk_users(&w.ctx, "sc", 1, 3, "'ok'").await;
-        let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+        let admin = actor_of(&w.admin);
         let (mut published, mut refused) = (0, 0);
         let mut overlap = Overlap::default();
 
         for round in 0..50_u64 {
-            reinstate(&w.ctx, w.speaker.id).await;
+            reinstate(&w.ctx, w.admin.id).await;
             let pid = w.draft().await;
             let event_id = row(&w.ctx, &pid).await.id;
             let (outs, overlapped) = race(
                 round,
-                publish(&w.ctx, &speaker, &pid),
-                revoke(&w.ctx, &admin, &w.speaker),
+                publish(&w.ctx, &admin, &pid),
+                revoke(&w.ctx, &w.admin),
                 true,
             )
             .await;
@@ -260,7 +260,7 @@ async fn tc_spk_con_01_c_publish_vs_revoke_leaves_an_outbox_row_exactly_when_it_
             assert_eq!(
                 status(&outs[1]),
                 200,
-                "round {round}: revoke succeeds: {s:?}"
+                "round {round}: demotion succeeds: {s:?}"
             );
             let event = row(&w.ctx, &pid).await;
             let outbox = outbox_rows_of(&w.ctx, event_id).await;
@@ -282,7 +282,7 @@ async fn tc_spk_con_01_c_publish_vs_revoke_leaves_an_outbox_row_exactly_when_it_
             }
         }
         overlap.finish(
-            "notifications: publish vs revoke",
+            "notifications: publish vs demotion",
             50,
             &format!("{published} published first, {refused} refused"),
         );
@@ -306,14 +306,14 @@ async fn tc_retry_02_a_looped_concurrent_dispatchers_claim_the_row_once() {
         let boot = boot_test::<App>().await.unwrap();
         let ctx = boot.app_context.clone();
         tune(&ctx, |s| s.fanout_batch_size = 3);
-        let speaker = create_speaker(&ctx, "r2a-speaker@fixture.test").await;
+        let admin = create_admin(&ctx, "r2a-admin@fixture.test").await;
         bulk_users(&ctx, "ra", 1, 12, "'ok'").await;
         let recipients = eligible_count(&ctx, "ra").await;
         let down = queue_down(&ctx);
         let mut overlap = Overlap::default();
 
         for round in 0..ROUNDS {
-            let pid = insert_event(&ctx, speaker.id, Some(speaker.id), "published", &[]).await;
+            let pid = insert_event(&ctx, admin.id, "published", &[]).await;
             let event_id = row(&ctx, &pid).await.id;
             let outbox_id = add_outbox(&ctx, event_id, &[]).await;
 
@@ -361,8 +361,8 @@ async fn tc_retry_02_b_looped_concurrent_senders_deliver_once() {
         let boot = boot_test::<App>().await.unwrap();
         let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Accept250]).await;
         let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
-        let speaker = create_speaker(&ctx, "r2b-speaker@fixture.test").await;
-        let pid = insert_event(&ctx, speaker.id, Some(speaker.id), "published", &[]).await;
+        let admin = create_admin(&ctx, "r2b-admin@fixture.test").await;
+        let pid = insert_event(&ctx, admin.id, "published", &[]).await;
         let event_id = row(&ctx, &pid).await.id;
         bulk_users(&ctx, "rb", 1, ROUNDS as i64, "'ok'").await;
         let users = ids(
@@ -451,8 +451,8 @@ async fn tc_email_lease_03_variant_nobody_claims_after_a_revalidate() {
         let boot = boot_test::<App>().await.unwrap();
         let ctx = boot.app_context.clone();
         let s = tune(&ctx, |_| {});
-        let speaker = create_speaker(&ctx, "l03-speaker@fixture.test").await;
-        let pid = insert_event(&ctx, speaker.id, Some(speaker.id), "published", &[]).await;
+        let admin = create_admin(&ctx, "l03-admin@fixture.test").await;
+        let pid = insert_event(&ctx, admin.id, "published", &[]).await;
         let event_id = row(&ctx, &pid).await.id;
         bulk_users(&ctx, "lv", 1, 1, "'ok'").await;
         let user_id = ids(
@@ -562,16 +562,15 @@ async fn acceptance_kill_the_dispatcher_mid_fan_out_and_restart() {
         let down = queue_down(&live);
         let s = tune(&live, |s| s.fanout_batch_size = 5);
 
-        let w_admin = crate::support::create_admin(&live, "kill-admin@fixture.test").await;
-        let speaker = crate::support::create_speaker(&live, "kill-speaker@fixture.test").await;
+        let w_admin = create_admin(&live, "kill-admin@fixture.test").await;
         bulk_users(&live, "ki", 1, 60, MIXED).await;
         let eligible = eligible_count(&live, "ki").await;
         assert!(eligible > 25, "fixture: {eligible} eligible recipients");
-        let pid = insert_event(&live, w_admin.id, Some(speaker.id), "draft", &[]).await;
+        let pid = insert_event(&live, w_admin.id, "draft", &[]).await;
         let event_id = row(&live, &pid).await.id;
 
         // 1. Publish (the queue is down: the outbox row stays pending, the response is 200).
-        events::publish(&down, &actor_of(&speaker), &pid)
+        events::publish(&down, &actor_of(&w_admin), &pid)
             .await
             .expect("publish");
         let outbox_id = {

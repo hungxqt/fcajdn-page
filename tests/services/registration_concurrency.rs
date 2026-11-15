@@ -42,8 +42,7 @@ use serial_test::serial;
 use tokio::sync::{Barrier, Semaphore};
 
 use crate::support::{
-    create_admin, create_speaker, create_user, insert_event, login, registration_insert_sql, row,
-    TEST_PASSWORD,
+    create_admin, create_user, insert_event, login, registration_insert_sql, row, TEST_PASSWORD,
 };
 
 /// `Ok(Some(registration pid))` for a registration, `Ok(None)` for other successes.
@@ -207,7 +206,6 @@ impl Overlap {
 struct World {
     ctx: AppContext,
     admin: users::Model,
-    speaker: users::Model,
     /// One Argon2 hash shared by every bulk user (hashing per user would dominate the run).
     password_hash: String,
 }
@@ -216,11 +214,9 @@ async fn world() -> World {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = boot.app_context.clone();
     let admin = create_admin(&ctx, "boss@example.test").await;
-    let speaker = create_speaker(&ctx, "talker@example.test").await;
     World {
         ctx,
         admin,
-        speaker,
         password_hash: hash::hash_password(TEST_PASSWORD).expect("hash"),
     }
 }
@@ -296,14 +292,7 @@ impl World {
             ("registered_count", count_literal.as_str()),
         ];
         overrides.extend_from_slice(extra);
-        let pid = insert_event(
-            &self.ctx,
-            self.admin.id,
-            Some(self.speaker.id),
-            "published",
-            &overrides,
-        )
-        .await;
+        let pid = insert_event(&self.ctx, self.admin.id, "published", &overrides).await;
         let id = row(&self.ctx, &pid).await.id;
         for holder in holders {
             exec(&self.ctx, &registration_insert_sql(id, holder.id, &[])).await;
@@ -316,7 +305,7 @@ impl World {
             .db
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT pid::text AS pid FROM event_registrations WHERE event_id = $1 AND user_id = $2",
+                "SELECT pid::text AS pid FROM event_participations WHERE event_id = $1 AND user_id = $2",
                 [event_id.into(), user_id.into()],
             ))
             .await
@@ -336,14 +325,14 @@ impl World {
         let registered = scalar(
             &self.ctx,
             &format!(
-                "SELECT count(*) AS n FROM event_registrations \
+                "SELECT count(*) AS n FROM event_participations \
                  WHERE event_id = {event_id} AND status = 'registered'"
             ),
         )
         .await;
         let all = scalar(
             &self.ctx,
-            &format!("SELECT count(*) AS n FROM event_registrations WHERE event_id = {event_id}"),
+            &format!("SELECT count(*) AS n FROM event_participations WHERE event_id = {event_id}"),
         )
         .await;
         (counter, registered, all)
@@ -723,7 +712,7 @@ async fn cancel_registration_races_event_cancel() {
         let status: i64 = scalar(
             &w.ctx,
             &format!(
-                "SELECT (status = 'cancelled')::int::bigint AS n FROM event_registrations \
+                "SELECT (status = 'cancelled')::int::bigint AS n FROM event_participations \
                  WHERE event_id = {id}"
             ),
         )
@@ -967,17 +956,17 @@ async fn cancel_waits_for_the_registration_row_and_does_not_decrement_twice() {
     let (_, id) = w.event(10, &holder, &[]).await;
     let reg_id = scalar(
         &w.ctx,
-        &format!("SELECT id AS n FROM event_registrations WHERE event_id = {id}"),
+        &format!("SELECT id AS n FROM event_participations WHERE event_id = {id}"),
     )
     .await;
     let reg = w.registration_pid(id, holder[0].id).await;
     let mutation = format!(
-        "UPDATE event_registrations SET status = 'cancelled', cancelled_at = now() \
+        "UPDATE event_participations SET status = 'cancelled', cancelled_at = now() \
          WHERE id = {reg_id}"
     );
     let out = blocked_then(
         &w.ctx,
-        "event_registrations",
+        "event_participations",
         reg_id,
         &mutation,
         w.cancel_registration(&holder[0], &reg),
@@ -1031,10 +1020,9 @@ fn assert_service_unavailable_body(text: &str) {
 async fn register_on_a_locked_event_is_503_with_retry_after() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "boss@example.test").await;
-        let speaker = create_speaker(&ctx, "talker@example.test").await;
         create_user(&ctx, "an@example.test", TEST_PASSWORD, true).await;
         let token = login(&request, "an@example.test", TEST_PASSWORD).await;
-        let pid = insert_event(&ctx, admin.id, Some(speaker.id), "published", &[]).await;
+        let pid = insert_event(&ctx, admin.id, "published", &[]).await;
         let event = row(&ctx, &pid).await;
         let path = format!("/api/v1/events/{pid}/registrations");
 
@@ -1062,7 +1050,7 @@ async fn register_on_a_locked_event_is_503_with_retry_after() {
 
         // Nothing changed.
         assert_eq!(row(&ctx, &pid).await, event);
-        let rows = scalar(&ctx, "SELECT count(*) AS n FROM event_registrations").await;
+        let rows = scalar(&ctx, "SELECT count(*) AS n FROM event_participations").await;
         assert_eq!(rows, 0);
 
         holder.rollback().await.unwrap();

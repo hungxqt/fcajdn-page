@@ -137,6 +137,8 @@ impl Model {
     /// Counter reconciliation (design 19.3): events whose `registered_count` differs from the
     /// number of `registered` rows. Returns `(event pid, registered_count, actual)`; an empty
     /// result means the invariant holds. Reads only, no locks.
+    /// Counter reconciliation (design 19.3): events whose `registered_count` differs from the
+    /// number of `registered` attendee rows. Returns `(event pid, registered_count, actual)`.
     ///
     /// # Errors
     ///
@@ -148,11 +150,11 @@ impl Model {
             .query_all_raw(sea_orm::Statement::from_string(
                 db.get_database_backend(),
                 "SELECT e.pid, e.registered_count, \
-                        COUNT(r.id) FILTER (WHERE r.status = 'registered') AS actual \
+                        COUNT(r.id) FILTER (WHERE r.participation_type = 'attendee' AND r.status = 'registered') AS actual \
                  FROM events e \
-                 LEFT JOIN event_registrations r ON r.event_id = e.id \
+                 LEFT JOIN event_participations r ON r.event_id = e.id \
                  GROUP BY e.id \
-                 HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.status = 'registered') \
+                 HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.participation_type = 'attendee' AND r.status = 'registered') \
                  ORDER BY e.id",
             ))
             .await?;
@@ -161,6 +163,39 @@ impl Model {
                 Ok((
                     row.try_get::<Uuid>("", "pid")?,
                     row.try_get::<i32>("", "registered_count")?,
+                    row.try_get::<i64>("", "actual")?,
+                ))
+            })
+            .collect::<Result<Vec<_>, DbErr>>()
+            .map_err(Into::into)
+    }
+
+    /// Counter reconciliation (design 19.3): events whose `approved_speaker_count` differs from the
+    /// number of `approved` speaker rows. Returns `(event pid, approved_speaker_count, actual)`.
+    ///
+    /// # Errors
+    ///
+    /// A DB error.
+    pub async fn speaker_counter_mismatches<C: ConnectionTrait>(
+        db: &C,
+    ) -> ModelResult<Vec<(Uuid, i32, i64)>> {
+        let rows = db
+            .query_all_raw(sea_orm::Statement::from_string(
+                db.get_database_backend(),
+                "SELECT e.pid, e.approved_speaker_count, \
+                        COUNT(p.id) FILTER (WHERE p.participation_type = 'speaker' AND p.status = 'approved') AS actual \
+                 FROM events e \
+                 LEFT JOIN event_participations p ON p.event_id = e.id \
+                 GROUP BY e.id \
+                 HAVING e.approved_speaker_count <> COUNT(p.id) FILTER (WHERE p.participation_type = 'speaker' AND p.status = 'approved') \
+                 ORDER BY e.id",
+            ))
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get::<Uuid>("", "pid")?,
+                    row.try_get::<i32>("", "approved_speaker_count")?,
                     row.try_get::<i64>("", "actual")?,
                 ))
             })

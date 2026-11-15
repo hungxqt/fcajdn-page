@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use event_platform::{
     app::App,
     authz::{AccountStatus, Actor, Role},
-    models::_entities::{event_registrations, users},
+    errors::AppError,
+    models::_entities::{event_participations, users},
     services::registrations::{self, AttendeeFilter},
 };
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
@@ -17,11 +18,10 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{
-    create_admin, create_speaker, create_user, insert_event, login, row, TEST_PASSWORD,
-};
+use crate::support::{create_admin, create_user, insert_event, login, row, TEST_PASSWORD};
 
 const EVENTS: &str = "/api/v1/events";
+const ADMIN_EVENTS: &str = "/api/v1/admin/events";
 const MINE: &str = "/api/v1/me/registrations";
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
 const MARKER: &str = "SECRETTEXT";
@@ -68,11 +68,6 @@ async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Mo
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn speaker(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
-    let user = create_speaker(ctx, email).await;
-    (user, login(request, email, TEST_PASSWORD).await)
-}
-
 async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
     let user = create_admin(ctx, email).await;
     (user, login(request, email, TEST_PASSWORD).await)
@@ -92,8 +87,8 @@ async fn register(request: &TestServer, token: &str, event: &str) -> String {
     answer.json()["id"].as_str().unwrap().to_string()
 }
 
-async fn registrations_of(ctx: &AppContext) -> Vec<event_registrations::Model> {
-    let mut all = event_registrations::Entity::find()
+async fn registrations_of(ctx: &AppContext) -> Vec<event_participations::Model> {
+    let mut all = event_participations::Entity::find()
         .all(&ctx.db)
         .await
         .unwrap();
@@ -120,12 +115,11 @@ fn actor_of(user: &users::Model) -> Actor {
 #[serial]
 async fn a_foreign_registration_is_indistinguishable_from_a_missing_one() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.test").await;
+        let (owner, _) = admin(&request, &ctx, "owner@example.test").await;
         let (_, holder_token) = user(&request, &ctx, "holder@example.test").await;
         let (_, intruder_token) = user(&request, &ctx, "intruder@example.test").await;
-        let (_, speaker_token) = speaker(&request, &ctx, "other@example.test").await;
         let (_, admin_token) = admin(&request, &ctx, "boss@example.test").await;
-        let event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let event = insert_event(&ctx, owner.id, "published", &[]).await;
         let id = register(&request, &holder_token, &event).await;
         let before = (registrations_of(&ctx).await, row(&ctx, &event).await);
 
@@ -141,11 +135,7 @@ async fn a_foreign_registration_is_indistinguishable_from_a_missing_one() {
         assert_eq!(own.status, 200, "{}", own.text);
 
         let mut bodies = BTreeSet::new();
-        for (who, token) in [
-            ("user", &intruder_token),
-            ("speaker", &speaker_token),
-            ("admin", &admin_token),
-        ] {
+        for (who, token) in [("user", &intruder_token), ("admin", &admin_token)] {
             for (method, suffix) in [("GET", ""), ("POST", "/cancel")] {
                 let foreign = send(
                     &request,
@@ -186,43 +176,42 @@ async fn a_foreign_registration_is_indistinguishable_from_a_missing_one() {
     .await;
 }
 
-/// #31: an event the viewer cannot see (unknown, malformed, somebody's draft) is one shared 404;
-/// a published event the viewer cannot manage is one shared 403 (a plain user and another
-/// speaker alike).
+/// #31 (v1.3 admin-only): an unknown or malformed id gives admins one shared 404; non-admins
+/// get one shared 403 across published/draft/unknown events, and guests get 401.
 #[tokio::test]
 #[serial]
 async fn attendee_list_has_one_404_body_and_one_403_body() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.test").await;
-        let (_, other_token) = speaker(&request, &ctx, "other@example.test").await;
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.test").await;
+        let (_, other_user_token) = user(&request, &ctx, "other@example.test").await;
         let (_, plain_token) = user(&request, &ctx, "plain@example.test").await;
-        let published = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
-        let draft = insert_event(&ctx, owner.id, Some(owner.id), "draft", &[]).await;
-        let list = |event: &str| format!("{EVENTS}/{event}/registrations");
+        let published = insert_event(&ctx, owner.id, "published", &[]).await;
+        let draft = insert_event(&ctx, owner.id, "draft", &[]).await;
+        let list = |event: &str| format!("{ADMIN_EVENTS}/{event}/registrations");
 
-        // Positive control.
+        // Positive control: an admin sees both published and draft attendee lists.
         let own = send(&request, "GET", &list(&published), Some(&owner_token), None).await;
         assert_eq!(own.status, 200, "{}", own.text);
         let own_draft = send(&request, "GET", &list(&draft), Some(&owner_token), None).await;
         assert_eq!(own_draft.status, 200);
 
         let mut not_found = BTreeSet::new();
-        for token in [&other_token, &plain_token] {
-            for event in [draft.as_str(), UNKNOWN, "not-a-uuid"] {
-                let answer = send(&request, "GET", &list(event), Some(token), None).await;
-                assert_eq!(answer.status, 404, "{event}: {}", answer.text);
-                assert_eq!(answer.json()["error"], "not_found");
-                not_found.insert(answer.text);
-            }
+        for event in [UNKNOWN, "not-a-uuid"] {
+            let answer = send(&request, "GET", &list(event), Some(&owner_token), None).await;
+            assert_eq!(answer.status, 404, "{event}: {}", answer.text);
+            assert_eq!(answer.json()["error"], "not_found");
+            not_found.insert(answer.text);
         }
         assert_eq!(not_found.len(), 1, "one shared 404 body: {not_found:?}");
 
         let mut forbidden = BTreeSet::new();
-        for token in [&other_token, &plain_token] {
-            let answer = send(&request, "GET", &list(&published), Some(token), None).await;
-            assert_eq!(answer.status, 403, "{}", answer.text);
-            assert_eq!(answer.json()["error"], "forbidden");
-            forbidden.insert(answer.text);
+        for token in [&other_user_token, &plain_token] {
+            for event in [published.as_str(), draft.as_str(), UNKNOWN] {
+                let answer = send(&request, "GET", &list(event), Some(token), None).await;
+                assert_eq!(answer.status, 403, "{event}: {}", answer.text);
+                assert_eq!(answer.json()["error"], "forbidden");
+                forbidden.insert(answer.text);
+            }
         }
         assert_eq!(forbidden.len(), 1, "one shared 403 body: {forbidden:?}");
         let (guest_status, _) = {
@@ -238,44 +227,39 @@ async fn attendee_list_has_one_404_body_and_one_403_body() {
 // Attendee email
 // ---------------------------------------------------------------------------------------------
 
-/// The attendee's email reaches an admin and nobody else: not the owner speaker on #31, and not
-/// on any other route the owner, another speaker, the attendee or a guest can call.
+/// Attendee emails appear on the admin attendee list and never leak onto public event or
+/// self-service registration endpoints for other users or guests.
 #[tokio::test]
 #[serial]
 async fn attendee_email_is_visible_to_admins_only() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.test").await;
-        let (_, other_token) = speaker(&request, &ctx, "other@example.test").await;
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.test").await;
+        let (_, other_token) = user(&request, &ctx, "other@example.test").await;
         let (_, admin_token) = admin(&request, &ctx, "boss@example.test").await;
         let (attendee, attendee_token) = user(&request, &ctx, ATTENDEE_EMAIL).await;
-        let event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let event = insert_event(&ctx, owner.id, "published", &[]).await;
         let reg = register(&request, &attendee_token, &event).await;
 
-        // Positive control: the admin sees it.
-        let list = format!("{EVENTS}/{event}/registrations");
-        let seen = send(&request, "GET", &list, Some(&admin_token), None).await;
-        assert_eq!(seen.status, 200, "{}", seen.text);
-        assert_eq!(seen.json()["data"][0]["attendee"]["email"], ATTENDEE_EMAIL);
-
-        // The owner speaker gets the attendee, with a null email.
-        let owner_view = send(&request, "GET", &list, Some(&owner_token), None).await;
-        assert_eq!(owner_view.status, 200);
-        let item = &owner_view.json()["data"][0];
-        assert_eq!(item["attendee"]["id"], attendee.pid.to_string());
-        assert!(item["attendee"]["email"].is_null());
+        // Positive control: the admins see the attendee email on the admin route.
+        let list = format!("{ADMIN_EVENTS}/{event}/registrations");
+        for tok in [&admin_token, &owner_token] {
+            let seen = send(&request, "GET", &list, Some(tok), None).await;
+            assert_eq!(seen.status, 200, "{}", seen.text);
+            let item = &seen.json()["data"][0];
+            assert_eq!(item["attendee"]["id"], attendee.pid.to_string());
+            assert_eq!(item["attendee"]["email"], ATTENDEE_EMAIL);
+        }
 
         let routes: Vec<(&str, String, &str)> = vec![
-            ("GET", list.clone(), &owner_token),
             ("GET", list.clone(), &other_token),
             ("GET", list.clone(), &attendee_token),
-            ("GET", format!("{EVENTS}/{event}"), &owner_token),
             ("GET", format!("{EVENTS}/{event}"), &other_token),
-            ("GET", EVENTS.to_string(), &owner_token),
-            ("GET", "/api/v1/me/events".to_string(), &owner_token),
+            ("GET", format!("{EVENTS}/{event}"), &attendee_token),
+            ("GET", EVENTS.to_string(), &other_token),
             ("GET", MINE.to_string(), &attendee_token),
             ("GET", format!("{MINE}/{reg}"), &attendee_token),
-            ("GET", format!("{MINE}/{reg}"), &owner_token),
-            ("GET", "/api/v1/me".to_string(), &owner_token),
+            ("GET", format!("{MINE}/{reg}"), &other_token),
+            ("GET", "/api/v1/me".to_string(), &other_token),
         ];
         for (method, path, token) in routes {
             let answer = send(&request, method, &path, Some(token), None).await;
@@ -294,36 +278,36 @@ async fn attendee_email_is_visible_to_admins_only() {
     .await;
 }
 
-/// The service decides: an owner speaker's actor gets `email: None` from `list_attendees` itself,
-/// an admin actor gets `Some`, whichever controller calls it.
+/// The service enforces admin-only access on `list_attendees` and includes `Some(email)` for admins.
 #[tokio::test]
 #[serial]
 async fn list_attendees_applies_the_email_policy_itself() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.test").await;
+        let (owner, _) = admin(&request, &ctx, "owner@example.test").await;
+        let (plain_user, _) = user(&request, &ctx, "plain@example.test").await;
         let (boss, _) = admin(&request, &ctx, "boss@example.test").await;
         let (_, attendee_token) = user(&request, &ctx, ATTENDEE_EMAIL).await;
-        let event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let event = insert_event(&ctx, owner.id, "published", &[]).await;
         register(&request, &attendee_token, &event).await;
         let page = event_platform::extractors::listing::PageParams::default();
         let filter = || AttendeeFilter::parse(None, None).unwrap();
 
-        let as_owner =
-            registrations::list_attendees(&ctx, &actor_of(&owner), &event, filter(), &page)
-                .await
-                .unwrap();
-        assert_eq!(as_owner.page.len(), 1);
-        assert_eq!(as_owner.page[0].email, None);
-        assert!(!format!("{:?}", as_owner.page).contains("attendee-secret"));
+        let as_user =
+            registrations::list_attendees(&ctx, &actor_of(&plain_user), &event, filter(), &page)
+                .await;
+        assert!(
+            matches!(as_user, Err(AppError::Forbidden)),
+            "non-admin user must be forbidden: {as_user:?}"
+        );
 
         let as_admin =
             registrations::list_attendees(&ctx, &actor_of(&boss), &event, filter(), &page)
                 .await
                 .unwrap();
+        assert_eq!(as_admin.page.len(), 1);
         assert_eq!(as_admin.page[0].email.as_deref(), Some(ATTENDEE_EMAIL));
 
-        // An owner demoted to user can no longer list attendees: `can_manage` uses the actor's
-        // current role.
+        // An admin demoted to user can no longer list attendees.
         let owner_as_user = Actor {
             role: Role::User,
             status: AccountStatus::Active,
@@ -331,7 +315,10 @@ async fn list_attendees_applies_the_email_policy_itself() {
         };
         let denied =
             registrations::list_attendees(&ctx, &owner_as_user, &event, filter(), &page).await;
-        assert!(denied.is_err(), "a demoted owner cannot list attendees");
+        assert!(
+            matches!(denied, Err(AppError::Forbidden)),
+            "a demoted admin cannot list attendees: {denied:?}"
+        );
     })
     .await;
 }
@@ -388,10 +375,10 @@ fn assert_clean(value: &Value, at: &str) {
 #[serial]
 async fn registration_views_carry_no_numeric_ids_or_secrets() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.test").await;
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.test").await;
         let (_, admin_token) = admin(&request, &ctx, "boss@example.test").await;
         let (_, token) = user(&request, &ctx, "holder@example.test").await;
-        let event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let event = insert_event(&ctx, owner.id, "published", &[]).await;
 
         let created = send(
             &request,
@@ -415,11 +402,11 @@ async fn registration_views_carry_no_numeric_ids_or_secrets() {
                 send(&request, "GET", &format!("{MINE}/{id}"), Some(&token), None).await,
             ),
             (
-                "attendees as owner",
+                "attendees as creator admin",
                 send(
                     &request,
                     "GET",
-                    &format!("{EVENTS}/{event}/registrations"),
+                    &format!("{ADMIN_EVENTS}/{event}/registrations"),
                     Some(&owner_token),
                     None,
                 )
@@ -430,7 +417,7 @@ async fn registration_views_carry_no_numeric_ids_or_secrets() {
                 send(
                     &request,
                     "GET",
-                    &format!("{EVENTS}/{event}/registrations"),
+                    &format!("{ADMIN_EVENTS}/{event}/registrations"),
                     Some(&admin_token),
                     None,
                 )
@@ -465,13 +452,13 @@ async fn registration_views_carry_no_numeric_ids_or_secrets() {
 #[serial]
 async fn submitted_text_is_never_echoed() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.test").await;
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.test").await;
         let (_, token) = user(&request, &ctx, "holder@example.test").await;
-        let event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let event = insert_event(&ctx, owner.id, "published", &[]).await;
         let id = register(&request, &token, &event).await;
         let junk = json!({"status": MARKER, "note": MARKER, "user_id": MARKER});
 
-        let attendees = format!("{EVENTS}/{event}/registrations");
+        let attendees = format!("{ADMIN_EVENTS}/{event}/registrations");
         let cases: Vec<(String, &str, Option<&str>, Option<&Value>)> = vec![
             (format!("{MINE}?status={MARKER}"), "GET", Some(&token), None),
             (format!("{MINE}?time={MARKER}"), "GET", Some(&token), None),
@@ -515,7 +502,7 @@ async fn submitted_text_is_never_echoed() {
                 None,
             ),
             (
-                format!("{EVENTS}/{MARKER}/registrations"),
+                format!("{ADMIN_EVENTS}/{MARKER}/registrations"),
                 "GET",
                 Some(&owner_token),
                 None,
@@ -544,11 +531,11 @@ async fn submitted_text_is_never_echoed() {
 #[serial]
 async fn privileged_fields_in_a_register_body_are_ignored() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.test").await;
+        let (owner, _) = admin(&request, &ctx, "owner@example.test").await;
         let (victim, _) = user(&request, &ctx, "victim@example.test").await;
         let (actor, token) = user(&request, &ctx, "holder@example.test").await;
-        let event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
-        let other_event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let event = insert_event(&ctx, owner.id, "published", &[]).await;
+        let other_event = insert_event(&ctx, owner.id, "published", &[]).await;
         let forged = "11111111-1111-4111-8111-111111111111";
         let other = row(&ctx, &other_event).await;
 
@@ -604,10 +591,10 @@ async fn privileged_fields_in_a_register_body_are_ignored() {
 #[serial]
 async fn privileged_fields_in_a_cancel_body_are_ignored() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.test").await;
+        let (owner, _) = admin(&request, &ctx, "owner@example.test").await;
         let (victim, victim_token) = user(&request, &ctx, "victim@example.test").await;
         let (actor, token) = user(&request, &ctx, "holder@example.test").await;
-        let event = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let event = insert_event(&ctx, owner.id, "published", &[]).await;
         let victim_reg = register(&request, &victim_token, &event).await;
         let own_reg = register(&request, &token, &event).await;
 

@@ -4,7 +4,7 @@
 use event_platform::{
     app::App,
     models::{
-        _entities::{event_registrations, events},
+        _entities::{event_participations, events},
         events::Model as EventModel,
     },
 };
@@ -15,8 +15,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, execute, insert_event, login,
-    registration_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
+    TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -68,28 +68,28 @@ async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (i64, Stri
     (u.id, login(request, email, TEST_PASSWORD).await)
 }
 
-/// A published event owned by a fresh speaker; `extra` overrides columns.
+/// A published event owned by a fresh admin; `extra` overrides columns.
 async fn published(ctx: &AppContext, extra: &[(&str, &str)]) -> String {
-    let owner = create_speaker(ctx, &format!("owner-{}@example.com", Uuid::new_v4())).await;
-    insert_event(ctx, owner.id, Some(owner.id), "published", extra).await
+    let owner = create_admin(ctx, &format!("owner-{}@example.com", Uuid::new_v4())).await;
+    insert_event(ctx, owner.id, "published", extra).await
 }
 
 async fn count_of(ctx: &AppContext, event: &str) -> i32 {
     row(ctx, event).await.registered_count
 }
 
-async fn registrations_of(ctx: &AppContext, event: &str) -> Vec<event_registrations::Model> {
+async fn registrations_of(ctx: &AppContext, event: &str) -> Vec<event_participations::Model> {
     let id = row(ctx, event).await.id;
-    event_registrations::Entity::find()
-        .filter(event_registrations::Column::EventId.eq(id))
+    event_participations::Entity::find()
+        .filter(event_participations::Column::EventId.eq(id))
         .all(&ctx.db)
         .await
         .unwrap()
 }
 
-async fn registration(ctx: &AppContext, pid: &str) -> event_registrations::Model {
-    event_registrations::Entity::find()
-        .filter(event_registrations::Column::Pid.eq(Uuid::parse_str(pid).unwrap()))
+async fn registration(ctx: &AppContext, pid: &str) -> event_participations::Model {
+    event_participations::Entity::find()
+        .filter(event_participations::Column::Pid.eq(Uuid::parse_str(pid).unwrap()))
         .one(&ctx.db)
         .await
         .unwrap()
@@ -104,7 +104,7 @@ async fn assert_invariant(ctx: &AppContext) {
 }
 
 async fn total_registrations(ctx: &AppContext) -> u64 {
-    event_registrations::Entity::find()
+    event_participations::Entity::find()
         .count(&ctx.db)
         .await
         .unwrap()
@@ -215,8 +215,8 @@ async fn can_cancel_until_uses_the_cancellation_deadline() {
 async fn register_unknown_malformed_and_draft_events_are_404() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
-        let draft = insert_event(&ctx, owner.id, Some(owner.id), "draft", &[]).await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
+        let draft = insert_event(&ctx, owner.id, "draft", &[]).await;
         for id in [
             Uuid::new_v4().to_string(),
             "not-a-uuid".to_string(),
@@ -237,13 +237,12 @@ async fn register_unknown_malformed_and_draft_events_are_404() {
 async fn register_on_a_closed_event_reports_the_reason() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
-        let cancelled = insert_event(&ctx, owner.id, Some(owner.id), "cancelled", &[]).await;
-        let completed = insert_event(&ctx, owner.id, Some(owner.id), "completed", &[]).await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
+        let cancelled = insert_event(&ctx, owner.id, "cancelled", &[]).await;
+        let completed = insert_event(&ctx, owner.id, "completed", &[]).await;
         let by_deadline = insert_event(
             &ctx,
             owner.id,
-            Some(owner.id),
             "published",
             &[("registration_closes_at", "now() - interval '1 minute'")],
         )
@@ -251,7 +250,6 @@ async fn register_on_a_closed_event_reports_the_reason() {
         let started = insert_event(
             &ctx,
             owner.id,
-            Some(owner.id),
             "published",
             &[
                 ("starts_at", "now() - interval '1 hour'"),
@@ -362,14 +360,14 @@ async fn reregistering_after_a_cancel_keeps_the_pid() {
 
 #[tokio::test]
 #[serial]
-async fn speakers_and_admins_may_register_even_for_their_own_event() {
+async fn admins_may_register_even_for_their_own_event() {
     request::<App, _, _>(|request, ctx| async move {
-        let speaker = create_speaker(&ctx, "sp@example.com").await;
+        let creator = create_admin(&ctx, "creator@example.com").await;
         let admin = create_admin(&ctx, "ad@example.com").await;
-        let sp_token = login(&request, "sp@example.com", TEST_PASSWORD).await;
+        let cr_token = login(&request, "creator@example.com", TEST_PASSWORD).await;
         let ad_token = login(&request, "ad@example.com", TEST_PASSWORD).await;
-        let event = insert_event(&ctx, speaker.id, Some(speaker.id), "published", &[]).await;
-        assert_eq!(register(&request, &sp_token, &event).await.status, 201);
+        let event = insert_event(&ctx, creator.id, "published", &[]).await;
+        assert_eq!(register(&request, &cr_token, &event).await.status, 201);
         assert_eq!(register(&request, &ad_token, &event).await.status, 201);
         assert_eq!(count_of(&ctx, &event).await, 2);
         let owners: Vec<i64> = registrations_of(&ctx, &event)
@@ -377,7 +375,7 @@ async fn speakers_and_admins_may_register_even_for_their_own_event() {
             .iter()
             .map(|r| r.user_id)
             .collect();
-        assert!(owners.contains(&speaker.id) && owners.contains(&admin.id));
+        assert!(owners.contains(&creator.id) && owners.contains(&admin.id));
         assert_invariant(&ctx).await;
     })
     .await;
@@ -539,9 +537,9 @@ async fn tc_az_07_cancelling_somebody_elses_registration_is_404() {
 async fn cancel_on_a_cancelled_or_completed_event_reports_the_reason() {
     request::<App, _, _>(|request, ctx| async move {
         let (uid, token) = user(&request, &ctx, "an@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         for status in ["cancelled", "completed"] {
-            let event = insert_event(&ctx, owner.id, Some(owner.id), status, &[]).await;
+            let event = insert_event(&ctx, owner.id, status, &[]).await;
             let e = row(&ctx, &event).await;
             execute(&ctx, &registration_insert_sql(e.id, uid, &[]), vec![]).await;
             execute(
@@ -692,7 +690,7 @@ async fn counter_follows_a_mixed_sequence() {
 async fn an_already_cancelled_registration_cancels_to_200_whatever_the_event_state() {
     request::<App, _, _>(|request, ctx| async move {
         let (uid, token) = user(&request, &ctx, "an@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let cases: [(&str, &[(&str, &str)]); 4] = [
             ("cancelled", &[]),
             ("completed", &[]),
@@ -709,7 +707,7 @@ async fn an_already_cancelled_registration_cancels_to_200_whatever_the_event_sta
             ),
         ];
         for (status, extra) in cases {
-            let event = insert_event(&ctx, owner.id, Some(owner.id), status, extra).await;
+            let event = insert_event(&ctx, owner.id, status, extra).await;
             let e = row(&ctx, &event).await;
             execute(
                 &ctx,

@@ -340,26 +340,19 @@ async fn require_admin_allows_admins_only() {
     let mut am = admin.into_active_model();
     am.role = Set("admin".to_string());
     let admin = am.update(&ctx.db).await.unwrap();
-    let mut am = create_user(&ctx, "speaker@example.test", TEST_PASSWORD, true)
-        .await
-        .into_active_model();
-    am.role = Set("speaker".to_string());
-    let speaker = am.update(&ctx.db).await.unwrap();
 
     let anonymous = server.get("/admin").await;
     assert_eq!(anonymous.status_code(), 401);
     assert_eq!(json_body(&anonymous.text())["error"], "unauthorized");
 
-    for user in [&plain, &speaker] {
-        let response = server
-            .get("/admin")
-            .authorization_bearer(token_for(&ctx, user))
-            .await;
-        assert_eq!(response.status_code(), 403, "{}", user.role);
-        let body = json_body(&response.text());
-        assert_eq!(body["error"], "forbidden");
-        assert!(body["description"].is_string());
-    }
+    let response = server
+        .get("/admin")
+        .authorization_bearer(token_for(&ctx, &plain))
+        .await;
+    assert_eq!(response.status_code(), 403, "{}", plain.role);
+    let body = json_body(&response.text());
+    assert_eq!(body["error"], "forbidden");
+    assert!(body["description"].is_string());
 
     let ok = server
         .get("/admin")

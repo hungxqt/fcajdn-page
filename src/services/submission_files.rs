@@ -1,0 +1,1496 @@
+//! Presentation file upload, validation, presigned download, and storage cleanup
+//! (design 4.5, 8.8.6–8.8.9, 8.9, 9.8, 11.18).
+//!
+//! Global lock order:
+//! `events` -> `event_participations` -> `speaker_submissions` -> `speaker_submission_files` -> `users`.
+//! Storage I/O (`presign_put`, `presign_get`, `stat`, `download_stream`, `delete`) NEVER runs
+//! inside a database transaction.
+
+use std::{
+    collections::BTreeMap, error::Error as StdError, io::ErrorKind, path::Path, pin::Pin,
+    time::Duration,
+};
+
+use axum::body::{Body, Bytes, HttpBody as _};
+use chrono::{DateTime, Utc};
+use loco_rs::{
+    app::AppContext,
+    storage::{drivers::PresignPutOptions, StorageError},
+};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QuerySelect};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::{
+    authz::{
+        policies::{can_download_submission_file, can_manage_own_submission_files},
+        AccountStatus, Actor, Role,
+    },
+    errors::AppError,
+    extractors::valid_json::NUL_MARKER,
+    models::{
+        _entities::{event_participations, events, speaker_submissions},
+        events::EventStatus,
+        speaker_submission_files::{
+            self, FileKind, FileStatus, RejectionReason, MAX_DECLARED_SIZE_BYTES,
+        },
+    },
+    services::begin_locking_tx,
+    settings::{AppSettings, SubmissionFilesSettings},
+};
+
+const MAX_FILENAME_CHARS: usize = 255;
+const MAX_MAGIC_BYTES: usize = 5;
+const PDF_MAGIC: &[u8] = b"%PDF-";
+const PPTX_MAGIC: &[u8] = b"PK\x03\x04";
+
+/// Upload initiation input (API-26).
+#[derive(Debug, Clone)]
+pub struct InitUploadInput {
+    pub filename: String,
+    pub content_type: String,
+    pub size_bytes: i64,
+}
+
+/// Sanitized & validated upload metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ValidatedUploadMetadata {
+    pub original_filename: String,
+    pub file_kind: FileKind,
+    pub content_type: String,
+    pub declared_size_bytes: i64,
+}
+
+/// Result returned by `init_upload` (API-26).
+#[derive(Debug, Clone)]
+pub struct InitUploadResult {
+    pub file: speaker_submission_files::Model,
+    pub method: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Result returned by `presign_download_*` (API-29, API-42).
+#[derive(Debug, Clone)]
+pub struct DownloadUrlResult {
+    pub url: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Storage error category for API-27, cleanup, and startup/task probes (design 4.5.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StorageFailureKind {
+    NotFound,
+    PermissionDenied,
+    Transient,
+    Other,
+}
+
+/// Outcome of the periodic storage capability probe (design 4.5.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    Ok,
+    Unavailable,
+    Failed(&'static str),
+}
+
+/// Summary metrics emitted by `run_cleanup`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CleanupSummary {
+    pub probe: Option<ProbeOutcome>,
+    pub expired_pending: u64,
+    pub soft_deleted_retention: u64,
+    pub purged_objects: u64,
+    pub failed_purge_objects: u64,
+}
+
+fn parse_pid(raw: &str) -> Result<Uuid, AppError> {
+    Uuid::parse_str(raw).map_err(|_| AppError::NotFound)
+}
+
+fn is_bidi_control(c: char) -> bool {
+    matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Clean display filename: reject NUL, extract last path segment (`/` and `\`),
+/// strip control & bidi override characters, collapse whitespace, trim (design 11.18.4).
+pub fn clean_filename_segment(raw: &str) -> Result<String, AppError> {
+    if raw.contains('\0') {
+        return Err(AppError::validation(
+            "filename",
+            NUL_MARKER,
+            "Tên tệp không được chứa ký tự NUL.",
+        ));
+    }
+
+    let basename = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
+    let stripped: String = basename
+        .chars()
+        .filter(|&c| !c.is_control() && !is_bidi_control(c))
+        .collect();
+    let collapsed = stripped.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    if collapsed.is_empty() {
+        return Err(AppError::validation(
+            "filename",
+            "length",
+            "Tên tệp không được để trống.",
+        ));
+    }
+
+    Ok(collapsed)
+}
+
+fn truncate_filename_preserving_ext(cleaned: &str, ext: &str) -> String {
+    if cleaned.chars().count() <= MAX_FILENAME_CHARS {
+        return cleaned.to_string();
+    }
+    let ext_with_dot_len = 1 + ext.chars().count();
+    let max_stem = MAX_FILENAME_CHARS.saturating_sub(ext_with_dot_len);
+    let stem = cleaned
+        .rsplit_once('.')
+        .map_or("", |(s, _)| s)
+        .chars()
+        .take(max_stem)
+        .collect::<String>();
+    format!("{stem}.{ext}")
+}
+
+/// Validate filename extension, MIME type, and size bounds against `SubmissionFilesSettings`.
+pub fn validate_and_sanitize_metadata(
+    input: &InitUploadInput,
+    settings: &SubmissionFilesSettings,
+) -> Result<ValidatedUploadMetadata, AppError> {
+    let cleaned = clean_filename_segment(&input.filename)?;
+
+    let (stem, ext) = cleaned.rsplit_once('.').ok_or_else(|| {
+        AppError::validation(
+            "filename",
+            "extension_not_allowed",
+            "Chỉ chấp nhận tệp .pdf hoặc .pptx.",
+        )
+    })?;
+
+    if stem.trim().is_empty() {
+        return Err(AppError::validation(
+            "filename",
+            "extension_not_allowed",
+            "Chỉ chấp nhận tệp .pdf hoặc .pptx.",
+        ));
+    }
+
+    let file_kind = match ext.to_ascii_lowercase().as_str() {
+        "pdf" => FileKind::Pdf,
+        "pptx" => FileKind::Pptx,
+        _ => {
+            return Err(AppError::validation(
+                "filename",
+                "extension_not_allowed",
+                "Chỉ chấp nhận tệp .pdf hoặc .pptx.",
+            ));
+        }
+    };
+
+    if !settings
+        .allowed_kinds
+        .iter()
+        .any(|k| k.eq_ignore_ascii_case(file_kind.as_str()))
+    {
+        return Err(AppError::validation(
+            "filename",
+            "extension_not_allowed",
+            "Loại tệp này hiện không được phép tải lên.",
+        ));
+    }
+
+    let original_filename = truncate_filename_preserving_ext(&cleaned, ext);
+
+    let expected_ct = file_kind.expected_content_type();
+    let trimmed_ct = input.content_type.trim();
+    if trimmed_ct != expected_ct {
+        return Err(AppError::validation(
+            "content_type",
+            "content_type_mismatch",
+            "Định dạng MIME không khớp với phần mở rộng tệp.",
+        ));
+    }
+
+    let max_size = settings.max_size_bytes.min(MAX_DECLARED_SIZE_BYTES);
+    if input.size_bytes < 1 || input.size_bytes > max_size {
+        return Err(AppError::validation_with_params(
+            "size_bytes",
+            "range",
+            "Dung lượng tệp vượt quá giới hạn cho phép.",
+            json!({ "min": 1, "max": max_size }),
+        ));
+    }
+
+    Ok(ValidatedUploadMetadata {
+        original_filename,
+        file_kind,
+        content_type: expected_ct.to_string(),
+        declared_size_bytes: input.size_bytes,
+    })
+}
+
+/// Verify file magic prefix matches PDF (`%PDF-`) or PPTX (`PK\x03\x04`).
+#[must_use]
+pub fn has_valid_magic_bytes(kind: FileKind, prefix: &[u8]) -> bool {
+    match kind {
+        FileKind::Pdf => prefix.starts_with(PDF_MAGIC),
+        FileKind::Pptx => prefix.starts_with(PPTX_MAGIC),
+    }
+}
+
+fn materials_deadline(event: &events::Model) -> DateTime<Utc> {
+    event
+        .speaker_materials_closes_at
+        .unwrap_or(event.starts_at)
+        .to_utc()
+}
+
+fn ensure_materials_editable(
+    event: &events::Model,
+    part: &event_participations::Model,
+    now: DateTime<Utc>,
+) -> Result<(), AppError> {
+    if !matches!(part.status.as_str(), "pending" | "approved") {
+        return Err(AppError::SubmissionNotPending {
+            status: Some(part.status.clone()),
+        });
+    }
+    match event.status_enum()? {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            });
+        }
+        EventStatus::Completed => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "completed",
+            });
+        }
+        EventStatus::Published => {}
+    }
+    if now >= materials_deadline(event) {
+        return Err(AppError::MaterialsWindowClosed);
+    }
+    Ok(())
+}
+
+fn classify_io_kind(kind: ErrorKind) -> StorageFailureKind {
+    match kind {
+        ErrorKind::NotFound => StorageFailureKind::NotFound,
+        ErrorKind::PermissionDenied => StorageFailureKind::PermissionDenied,
+        ErrorKind::TimedOut
+        | ErrorKind::ConnectionRefused
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::NotConnected
+        | ErrorKind::BrokenPipe
+        | ErrorKind::Interrupted
+        | ErrorKind::WouldBlock
+        | ErrorKind::UnexpectedEof => StorageFailureKind::Transient,
+        _ => StorageFailureKind::Other,
+    }
+}
+
+fn classify_opendal_display(msg: &str) -> StorageFailureKind {
+    if msg.starts_with("NotFound (") || msg.contains("NotFound (") {
+        StorageFailureKind::NotFound
+    } else if msg.starts_with("PermissionDenied (") || msg.contains("PermissionDenied (") {
+        StorageFailureKind::PermissionDenied
+    } else if msg.starts_with("RateLimited (")
+        || msg.contains("RateLimited (")
+        || msg.contains(" (temporary) ")
+        || msg.contains(" (persistent) ")
+    {
+        StorageFailureKind::Transient
+    } else {
+        StorageFailureKind::Other
+    }
+}
+
+fn classify_error_chain(err: &(dyn StdError + 'static)) -> StorageFailureKind {
+    let mut cur: Option<&(dyn StdError + 'static)> = Some(err);
+    while let Some(e) = cur {
+        if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
+            let io_kind = classify_io_kind(io_err.kind());
+            if io_kind != StorageFailureKind::Other {
+                return io_kind;
+            }
+        }
+        let opendal_kind = classify_opendal_display(&e.to_string());
+        if opendal_kind != StorageFailureKind::Other {
+            return opendal_kind;
+        }
+        cur = e.source();
+    }
+    StorageFailureKind::Other
+}
+
+/// Classify a `loco_rs::storage::StorageError` according to design 4.5.9.
+#[must_use]
+pub fn classify_storage_error(err: &StorageError) -> StorageFailureKind {
+    match err {
+        StorageError::Io(io_err) => {
+            let k = classify_io_kind(io_err.kind());
+            if k != StorageFailureKind::Other {
+                return k;
+            }
+            classify_error_chain(io_err)
+        }
+        StorageError::Store(opendal_err) => classify_opendal_display(&opendal_err.to_string()),
+        StorageError::Any(boxed) => classify_error_chain(boxed.as_ref()),
+        StorageError::StoreNotFound(_)
+        | StorageError::UnableToReadBytes { .. }
+        | StorageError::Multi(_) => StorageFailureKind::Other,
+        _ => classify_error_chain(err),
+    }
+}
+
+fn log_permission_denied(
+    operation: &'static str,
+    file_pid: Uuid,
+    missing_object_reported_as_not_found: bool,
+    detail: &str,
+) {
+    if operation == "stat" && !missing_object_reported_as_not_found {
+        tracing::warn!(
+            operation,
+            file_pid = %file_pid,
+            storage_status = 403,
+            missing_object_reported_as_not_found,
+            detail = %detail,
+            "storage_permission_denied"
+        );
+    } else {
+        tracing::error!(
+            operation,
+            file_pid = %file_pid,
+            storage_status = 403,
+            missing_object_reported_as_not_found,
+            detail = %detail,
+            "storage_permission_denied"
+        );
+    }
+}
+
+fn map_storage_verify_error(
+    kind: StorageFailureKind,
+    operation: &'static str,
+    file_pid: Uuid,
+    settings: &SubmissionFilesSettings,
+    detail: String,
+) -> Result<RejectionReason, AppError> {
+    match kind {
+        StorageFailureKind::NotFound => Ok(RejectionReason::FileMissing),
+        StorageFailureKind::PermissionDenied => {
+            log_permission_denied(
+                operation,
+                file_pid,
+                settings.missing_object_reported_as_not_found,
+                &detail,
+            );
+            Err(AppError::StoragePermissionDenied(detail))
+        }
+        StorageFailureKind::Transient => {
+            tracing::warn!(
+                operation,
+                file_pid = %file_pid,
+                error = %detail,
+                "storage transient error during verification"
+            );
+            Err(AppError::ServiceUnavailable(format!(
+                "storage {operation} temporarily unavailable: {detail}"
+            )))
+        }
+        StorageFailureKind::Other => Err(AppError::Internal(format!(
+            "storage {operation} failed for file_pid={file_pid}: {detail}"
+        ))),
+    }
+}
+
+async fn read_magic_prefix(
+    stream: loco_rs::storage::stream::BytesStream,
+    needed: usize,
+) -> Result<Vec<u8>, StorageFailureKind> {
+    let mut body = Body::from_stream(stream);
+    let mut prefix = Vec::with_capacity(needed);
+
+    while prefix.len() < needed {
+        let frame = std::future::poll_fn(|cx| Pin::new(&mut body).poll_frame(cx)).await;
+        match frame {
+            Some(Ok(frame)) => {
+                if let Ok(data) = frame.into_data() {
+                    let take = (needed - prefix.len()).min(data.len());
+                    prefix.extend_from_slice(&data[..take]);
+                }
+            }
+            Some(Err(err)) => return Err(classify_error_chain(&err)),
+            None => break,
+        }
+    }
+
+    Ok(prefix)
+}
+
+fn rejection_validation_error(reason: RejectionReason) -> AppError {
+    let (code, message) = match reason {
+        RejectionReason::FileTooLarge => (
+            "file_too_large",
+            "Dung lượng tệp thực tế vượt quá giới hạn cho phép.",
+        ),
+        RejectionReason::FileSizeMismatch => (
+            "file_size_mismatch",
+            "Dung lượng tệp thực tế không khớp với khai báo.",
+        ),
+        RejectionReason::FileSignatureMismatch => (
+            "file_signature_mismatch",
+            "Nội dung tệp không khớp với định dạng đã khai báo.",
+        ),
+        RejectionReason::FileMissing => ("file_missing", "Không tìm thấy tệp trên kho lưu trữ."),
+    };
+    AppError::validation("file", code, message)
+}
+
+async fn reject_and_fail(
+    ctx: &AppContext,
+    file_pid: Uuid,
+    reason: RejectionReason,
+    actual_size: Option<i64>,
+) -> Result<speaker_submission_files::Model, AppError> {
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked) =
+        speaker_submission_files::Model::find_by_pid_for_update(&tx, file_pid).await?
+    else {
+        return Err(AppError::NotFound);
+    };
+
+    match locked.file_status_enum()? {
+        FileStatus::Active => {
+            tx.commit().await?;
+            return Ok(locked);
+        }
+        FileStatus::Pending => {}
+        _ => {
+            tx.commit().await?;
+            return Err(AppError::UploadNotPending);
+        }
+    }
+
+    let now = Utc::now().fixed_offset();
+    let mut am = locked.into_active_model();
+    am.status = Set(FileStatus::Rejected.as_str().to_string());
+    am.rejection_reason = Set(Some(reason.as_str().to_string()));
+    if let Some(sz) = actual_size {
+        am.size_bytes = Set(Some(sz));
+    }
+    am.ended_at = Set(Some(now));
+    am.updated_at = Set(now);
+    am.update(&tx).await?;
+    tx.commit().await?;
+
+    tracing::info!(
+        file_pid = %file_pid,
+        rejection_reason = reason.as_str(),
+        "submission file rejected"
+    );
+
+    Err(rejection_validation_error(reason))
+}
+
+/// Initialize a presigned upload (`POST .../files`, API-26).
+///
+/// Follows "row first, URL second": inserts the `pending` DB row (after superseding any prior
+/// `pending` row as `deleted` and checking hourly rate limit under `speaker_submissions FOR UPDATE`),
+/// commits, then calls `ctx.storage.presign_put`.
+pub async fn init_upload(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    input: InitUploadInput,
+) -> Result<InitUploadResult, AppError> {
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+
+    let settings = AppSettings::get(ctx)?;
+    let validated = validate_and_sanitize_metadata(&input, &settings.submission_files)?;
+    let sub_pid = parse_pid(submission_pid)?;
+
+    // Anti-BOLA pre-check before acquiring locks
+    let sub = speaker_submissions::Model::find_by_pid(&ctx.db, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(sub.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if part.user_id != actor.id {
+        return Err(AppError::NotFound);
+    }
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+
+    // Global lock order: events FOR SHARE -> event_participations FOR SHARE -> speaker_submissions FOR UPDATE
+    let event = events::Entity::find_by_id(part.event_id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part.id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if part.user_id != actor.id {
+        return Err(AppError::NotFound);
+    }
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let now_utc = Utc::now();
+    ensure_materials_editable(&event, &part, now_utc)?;
+    if !can_manage_own_submission_files(
+        actor,
+        part.user_id,
+        &part.status,
+        event.status_enum()?,
+        now_utc,
+        materials_deadline(&event),
+    ) {
+        return Err(AppError::Forbidden);
+    }
+
+    let one_hour_ago = (now_utc - chrono::Duration::hours(1)).fixed_offset();
+    let recent_inits = speaker_submission_files::Model::count_inits_since_for_submission(
+        &tx,
+        sub.id,
+        one_hour_ago,
+    )
+    .await?;
+    let max_inits = settings.submission_files.max_upload_inits_per_hour;
+    if recent_inits >= max_inits {
+        return Err(AppError::UploadLimitReached {
+            limit: max_inits,
+            window_seconds: 3600,
+        });
+    }
+
+    let now_fixed = now_utc.fixed_offset();
+    speaker_submission_files::Model::supersede_pending_for_submission(&tx, sub.id, now_fixed)
+        .await?;
+
+    let file_pid = Uuid::new_v4();
+    let object_key = speaker_submission_files::Model::object_key_for_pid(file_pid);
+    let ttl_secs = settings.submission_files.upload_url_ttl_seconds;
+    let ttl_i64 = i64::try_from(ttl_secs).unwrap_or(600);
+    let expires_at_utc = now_utc + chrono::Duration::seconds(ttl_i64);
+    let expires_at_fixed = expires_at_utc.fixed_offset();
+
+    let new_file = speaker_submission_files::ActiveModel {
+        pid: Set(file_pid),
+        submission_id: Set(sub.id),
+        uploaded_by: Set(actor.id),
+        object_key: Set(object_key.clone()),
+        original_filename: Set(validated.original_filename),
+        file_kind: Set(validated.file_kind.as_str().to_string()),
+        content_type: Set(validated.content_type.clone()),
+        declared_size_bytes: Set(validated.declared_size_bytes),
+        size_bytes: Set(None),
+        status: Set(FileStatus::Pending.as_str().to_string()),
+        upload_expires_at: Set(expires_at_fixed),
+        completed_at: Set(None),
+        ended_at: Set(None),
+        rejection_reason: Set(None),
+        object_deleted_at: Set(None),
+        ..Default::default()
+    };
+    let file = new_file.insert(&tx).await?;
+    tx.commit().await?;
+
+    // URL second (outside DB tx; never network-blocking, local SigV4 failure is 500)
+    let mut opts = PresignPutOptions::default();
+    opts.content_type = Some(validated.content_type.clone());
+    let presigned = ctx
+        .storage
+        .presign_put(Path::new(&object_key), Duration::from_secs(ttl_secs), opts)
+        .await
+        .map_err(|e| {
+            AppError::Internal(format!(
+                "storage presign_put failed for file_pid={}: {e}",
+                file.pid
+            ))
+        })?;
+
+    let mut headers = BTreeMap::new();
+    for (name, val) in &presigned.headers {
+        if let Ok(v) = val.to_str() {
+            let key = if name.as_str().eq_ignore_ascii_case("content-type") {
+                "Content-Type".to_string()
+            } else {
+                name.as_str().to_string()
+            };
+            headers.insert(key, v.to_string());
+        }
+    }
+    headers
+        .entry("Content-Type".to_string())
+        .or_insert(validated.content_type);
+
+    tracing::info!(
+        file_pid = %file.pid,
+        submission_pid = %sub.pid,
+        user_pid = %actor.pid,
+        file_kind = %file.file_kind,
+        declared_size_bytes = file.declared_size_bytes,
+        "submission file upload initialized"
+    );
+
+    Ok(InitUploadResult {
+        file,
+        method: presigned.method.to_string(),
+        url: presigned.url(),
+        headers,
+        expires_at: expires_at_utc,
+    })
+}
+
+/// Complete and verify an uploaded presentation file (`POST .../files/{file_id}/complete`, API-27).
+pub async fn complete_upload(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    file_pid: &str,
+) -> Result<speaker_submission_files::Model, AppError> {
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+
+    let sub_pid = parse_pid(submission_pid)?;
+    let f_pid = parse_pid(file_pid)?;
+
+    // 1. Unlocked pre-checks BEFORE touching storage (design 4.5.3)
+    let sub = speaker_submissions::Model::find_by_pid(&ctx.db, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(sub.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if part.user_id != actor.id {
+        return Err(AppError::NotFound);
+    }
+
+    let file = speaker_submission_files::Model::find_by_pid_and_submission(&ctx.db, f_pid, sub.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    match file.file_status_enum()? {
+        FileStatus::Active => return Ok(file),
+        FileStatus::Pending => {}
+        _ => return Err(AppError::UploadNotPending),
+    }
+
+    let settings = AppSettings::get(ctx)?;
+    let sf_settings = &settings.submission_files;
+    let grace_i64 = i64::try_from(sf_settings.pending_upload_grace_seconds).unwrap_or(i64::MAX);
+    let grace = chrono::Duration::seconds(grace_i64);
+    if Utc::now() >= file.upload_expires_at.to_utc() + grace {
+        return Err(AppError::UploadExpired);
+    }
+
+    let file_kind = file.file_kind_enum()?;
+    let object_path = Path::new(&file.object_key);
+
+    // 2. Storage stat & prefix verification OUTSIDE any DB transaction
+    let entry = match ctx.storage.stat(object_path).await {
+        Ok(entry) => entry,
+        Err(err) => {
+            let reason = map_storage_verify_error(
+                classify_storage_error(&err),
+                "stat",
+                file.pid,
+                sf_settings,
+                err.to_string(),
+            )?;
+            return reject_and_fail(ctx, file.pid, reason, None).await;
+        }
+    };
+
+    let Some(actual_size_u64) = entry.content_length else {
+        tracing::error!(
+            file_pid = %file.pid,
+            "storage_metadata_missing"
+        );
+        return Err(AppError::Internal(format!(
+            "storage stat returned no content_length for file_pid={}",
+            file.pid
+        )));
+    };
+
+    let max_allowed_u64 =
+        u64::try_from(sf_settings.max_size_bytes.min(MAX_DECLARED_SIZE_BYTES)).unwrap_or(0);
+    let actual_size_i64 = i64::try_from(actual_size_u64).ok();
+
+    if actual_size_u64 > max_allowed_u64 {
+        return reject_and_fail(
+            ctx,
+            file.pid,
+            RejectionReason::FileTooLarge,
+            actual_size_i64,
+        )
+        .await;
+    }
+
+    let declared_u64 = u64::try_from(file.declared_size_bytes).unwrap_or(0);
+    if actual_size_u64 != declared_u64 {
+        return reject_and_fail(
+            ctx,
+            file.pid,
+            RejectionReason::FileSizeMismatch,
+            actual_size_i64,
+        )
+        .await;
+    }
+
+    let verified_size_i64 = actual_size_i64.ok_or_else(|| {
+        AppError::Internal(format!("file size overflow for file_pid={}", file.pid))
+    })?;
+
+    let stream = match ctx.storage.download_stream(object_path).await {
+        Ok(s) => s,
+        Err(err) => {
+            let reason = map_storage_verify_error(
+                classify_storage_error(&err),
+                "read_head",
+                file.pid,
+                sf_settings,
+                err.to_string(),
+            )?;
+            return reject_and_fail(ctx, file.pid, reason, Some(verified_size_i64)).await;
+        }
+    };
+
+    let prefix = match read_magic_prefix(stream, MAX_MAGIC_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(failure_kind) => {
+            let reason = map_storage_verify_error(
+                failure_kind,
+                "read_head",
+                file.pid,
+                sf_settings,
+                "stream read failed during magic byte check".to_string(),
+            )?;
+            return reject_and_fail(ctx, file.pid, reason, Some(verified_size_i64)).await;
+        }
+    };
+
+    if !has_valid_magic_bytes(file_kind, &prefix) {
+        return reject_and_fail(
+            ctx,
+            file.pid,
+            RejectionReason::FileSignatureMismatch,
+            Some(verified_size_i64),
+        )
+        .await;
+    }
+
+    // 3. Final promotion inside locking tx (global lock order)
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let event = events::Entity::find_by_id(part.event_id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part.id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if part.user_id != actor.id {
+        return Err(AppError::NotFound);
+    }
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let locked_file =
+        speaker_submission_files::Model::find_by_pid_and_submission_for_update(&tx, f_pid, sub.id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+
+    match locked_file.file_status_enum()? {
+        FileStatus::Active => {
+            tx.commit().await?;
+            return Ok(locked_file);
+        }
+        FileStatus::Pending => {}
+        _ => return Err(AppError::UploadNotPending),
+    }
+
+    let now_utc = Utc::now();
+    if now_utc >= locked_file.upload_expires_at.to_utc() + grace {
+        return Err(AppError::UploadExpired);
+    }
+
+    ensure_materials_editable(&event, &part, now_utc)?;
+    if !can_manage_own_submission_files(
+        actor,
+        part.user_id,
+        &part.status,
+        event.status_enum()?,
+        now_utc,
+        materials_deadline(&event),
+    ) {
+        return Err(AppError::Forbidden);
+    }
+
+    let now_fixed = now_utc.fixed_offset();
+
+    if let Some(prev_active) =
+        speaker_submission_files::Model::find_active_for_submission_for_update(&tx, sub.id).await?
+    {
+        let mut prev_am = prev_active.into_active_model();
+        prev_am.status = Set(FileStatus::Superseded.as_str().to_string());
+        prev_am.ended_at = Set(Some(now_fixed));
+        prev_am.updated_at = Set(now_fixed);
+        prev_am.update(&tx).await?;
+    }
+
+    let mut am = locked_file.into_active_model();
+    am.status = Set(FileStatus::Active.as_str().to_string());
+    am.size_bytes = Set(Some(verified_size_i64));
+    am.completed_at = Set(Some(now_fixed));
+    am.updated_at = Set(now_fixed);
+    let promoted = am.update(&tx).await?;
+
+    let mut sub_am = sub.into_active_model();
+    sub_am.updated_at = Set(now_fixed);
+    let updated_sub = sub_am.update(&tx).await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        file_pid = %promoted.pid,
+        submission_pid = %updated_sub.pid,
+        user_pid = %actor.pid,
+        size_bytes = verified_size_i64,
+        "submission file completed"
+    );
+
+    Ok(promoted)
+}
+
+/// Soft-delete an active or pending presentation file (`DELETE .../files/{file_id}`, API-28).
+///
+/// Idempotent `Ok(())` (204) if already `deleted`.
+pub async fn delete_file(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    file_pid: &str,
+) -> Result<(), AppError> {
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+
+    let sub_pid = parse_pid(submission_pid)?;
+    let f_pid = parse_pid(file_pid)?;
+
+    let sub = speaker_submissions::Model::find_by_pid(&ctx.db, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(sub.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if part.user_id != actor.id {
+        return Err(AppError::NotFound);
+    }
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let event = events::Entity::find_by_id(part.event_id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part.id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if part.user_id != actor.id {
+        return Err(AppError::NotFound);
+    }
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let locked_file =
+        speaker_submission_files::Model::find_by_pid_and_submission_for_update(&tx, f_pid, sub.id)
+            .await?
+            .ok_or(AppError::NotFound)?;
+
+    match locked_file.file_status_enum()? {
+        FileStatus::Deleted => {
+            tx.commit().await?;
+            return Ok(());
+        }
+        FileStatus::Superseded | FileStatus::Rejected | FileStatus::Expired => {
+            return Err(AppError::UploadNotPending);
+        }
+        FileStatus::Pending | FileStatus::Active => {}
+    }
+
+    let now_utc = Utc::now();
+    ensure_materials_editable(&event, &part, now_utc)?;
+    if !can_manage_own_submission_files(
+        actor,
+        part.user_id,
+        &part.status,
+        event.status_enum()?,
+        now_utc,
+        materials_deadline(&event),
+    ) {
+        return Err(AppError::Forbidden);
+    }
+
+    let now_fixed = now_utc.fixed_offset();
+    let mut am = locked_file.into_active_model();
+    am.status = Set(FileStatus::Deleted.as_str().to_string());
+    am.ended_at = Set(Some(now_fixed));
+    am.updated_at = Set(now_fixed);
+    am.update(&tx).await?;
+
+    let mut sub_am = sub.into_active_model();
+    sub_am.updated_at = Set(now_fixed);
+    let updated_sub = sub_am.update(&tx).await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        file_pid = %f_pid,
+        submission_pid = %updated_sub.pid,
+        user_pid = %actor.pid,
+        "submission file deleted"
+    );
+
+    Ok(())
+}
+
+async fn presign_download_inner(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    file_pid: &str,
+    admin_route: bool,
+) -> Result<DownloadUrlResult, AppError> {
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    if admin_route && actor.role != Role::Admin {
+        return Err(AppError::Forbidden);
+    }
+
+    let sub_pid = parse_pid(submission_pid)?;
+    let f_pid = parse_pid(file_pid)?;
+
+    let sub = speaker_submissions::Model::find_by_pid(&ctx.db, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(sub.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if !admin_route && part.user_id != actor.id {
+        return Err(AppError::NotFound);
+    }
+
+    let file = speaker_submission_files::Model::find_by_pid_and_submission(&ctx.db, f_pid, sub.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if !can_download_submission_file(
+        actor,
+        part.user_id,
+        sub.id,
+        file.submission_id,
+        &file.status,
+    ) {
+        return Err(AppError::NotFound);
+    }
+
+    let settings = AppSettings::get(ctx)?;
+    let ttl_secs = settings.submission_files.download_url_ttl_seconds;
+
+    let presigned = ctx
+        .storage
+        .presign_get(Path::new(&file.object_key), Duration::from_secs(ttl_secs))
+        .await
+        .map_err(|e| {
+            AppError::Internal(format!(
+                "storage presign_get failed for file_pid={}: {e}",
+                file.pid
+            ))
+        })?;
+
+    let ttl_i64 = i64::try_from(ttl_secs).unwrap_or(300);
+    let expires_at = Utc::now() + chrono::Duration::seconds(ttl_i64);
+
+    tracing::info!(
+        file_pid = %file.pid,
+        submission_pid = %sub.pid,
+        user_pid = %actor.pid,
+        admin_route,
+        "submission file download url issued"
+    );
+
+    Ok(DownloadUrlResult {
+        url: presigned.url(),
+        expires_at,
+    })
+}
+
+/// Issue a short-lived presigned GET URL for the submission owner (API-29).
+pub async fn presign_download_for_author(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    file_pid: &str,
+) -> Result<DownloadUrlResult, AppError> {
+    presign_download_inner(ctx, actor, submission_pid, file_pid, false).await
+}
+
+/// Issue a short-lived presigned GET URL for an admin reviewer (API-42).
+pub async fn presign_download_for_admin(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    file_pid: &str,
+) -> Result<DownloadUrlResult, AppError> {
+    presign_download_inner(ctx, actor, submission_pid, file_pid, true).await
+}
+
+/// Probe bucket read/write and `404` vs `403` semantics (design 4.5.9).
+pub async fn probe_storage(ctx: &AppContext) -> ProbeOutcome {
+    let Ok(settings) = AppSettings::get(ctx) else {
+        tracing::error!(check = "settings", "storage_probe_failed");
+        return ProbeOutcome::Failed("settings");
+    };
+
+    let sentinel = Path::new("submission-files/_probe/sentinel");
+    match ctx.storage.stat(sentinel).await {
+        Ok(_) => {}
+        Err(err) => {
+            if classify_storage_error(&err) == StorageFailureKind::Transient {
+                tracing::warn!(error = %err, "storage_probe_unavailable");
+                return ProbeOutcome::Unavailable;
+            }
+            if let Err(up_err) = ctx
+                .storage
+                .upload(sentinel, &Bytes::from_static(b"ok"))
+                .await
+            {
+                if classify_storage_error(&up_err) == StorageFailureKind::Transient {
+                    tracing::warn!(error = %up_err, "storage_probe_unavailable");
+                    return ProbeOutcome::Unavailable;
+                }
+                tracing::error!(check = "read_write", error = %up_err, "storage_probe_failed");
+                return ProbeOutcome::Failed("read_write");
+            }
+            if let Err(st_err) = ctx.storage.stat(sentinel).await {
+                if classify_storage_error(&st_err) == StorageFailureKind::Transient {
+                    tracing::warn!(error = %st_err, "storage_probe_unavailable");
+                    return ProbeOutcome::Unavailable;
+                }
+                tracing::error!(check = "read_write", error = %st_err, "storage_probe_failed");
+                return ProbeOutcome::Failed("read_write");
+            }
+        }
+    }
+
+    if settings
+        .submission_files
+        .missing_object_reported_as_not_found
+    {
+        let absent_key = format!("submission-files/_probe/absent-{}", Uuid::new_v4());
+        match ctx.storage.stat(Path::new(&absent_key)).await {
+            Err(err) => match classify_storage_error(&err) {
+                StorageFailureKind::NotFound => {}
+                StorageFailureKind::Transient => {
+                    tracing::warn!(error = %err, "storage_probe_unavailable");
+                    return ProbeOutcome::Unavailable;
+                }
+                StorageFailureKind::PermissionDenied | StorageFailureKind::Other => {
+                    tracing::error!(
+                        check = "not_found_semantics",
+                        error = %err,
+                        "storage_probe_failed"
+                    );
+                    return ProbeOutcome::Failed("not_found_semantics");
+                }
+            },
+            Ok(_) => {
+                tracing::error!(check = "not_found_semantics", "storage_probe_failed");
+                return ProbeOutcome::Failed("not_found_semantics");
+            }
+        }
+    }
+
+    ProbeOutcome::Ok
+}
+
+/// Run one iteration of `submission_file_cleanup` (design 4.5.6 & 4.5.9).
+pub async fn run_cleanup(ctx: &AppContext) -> Result<CleanupSummary, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let sf = &settings.submission_files;
+
+    let probe = Some(probe_storage(ctx).await);
+
+    let grace_i64 = i64::try_from(sf.pending_upload_grace_seconds).unwrap_or(i64::MAX);
+    let expired_pending =
+        speaker_submission_files::Model::expire_abandoned_pending(&ctx.db, grace_i64).await?;
+
+    let soft_deleted_retention = speaker_submission_files::Model::soft_delete_expired_retention(
+        &ctx.db,
+        sf.ended_file_retention_days,
+    )
+    .await?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let candidates =
+        speaker_submission_files::Model::claim_purge_batch(&tx, sf.cleanup_batch_size).await?;
+    tx.commit().await?;
+
+    let mut deleted_ids = Vec::with_capacity(candidates.len());
+    let mut failed_purge_objects = 0_u64;
+
+    for candidate in &candidates {
+        match ctx.storage.delete(Path::new(&candidate.object_key)).await {
+            Ok(()) => deleted_ids.push(candidate.id),
+            Err(err) => match classify_storage_error(&err) {
+                StorageFailureKind::NotFound => deleted_ids.push(candidate.id),
+                StorageFailureKind::PermissionDenied => {
+                    failed_purge_objects += 1;
+                    log_permission_denied(
+                        "delete",
+                        candidate.pid,
+                        sf.missing_object_reported_as_not_found,
+                        &err.to_string(),
+                    );
+                }
+                StorageFailureKind::Transient | StorageFailureKind::Other => {
+                    failed_purge_objects += 1;
+                    tracing::warn!(
+                        file_pid = %candidate.pid,
+                        error = %err,
+                        "storage object delete failed during cleanup"
+                    );
+                }
+            },
+        }
+    }
+
+    let purged_objects = if deleted_ids.is_empty() {
+        0
+    } else {
+        speaker_submission_files::Model::mark_objects_deleted(&ctx.db, &deleted_ids).await?
+    };
+
+    Ok(CleanupSummary {
+        probe,
+        expired_pending,
+        soft_deleted_retention,
+        purged_objects,
+        failed_purge_objects,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use async_trait::async_trait;
+    use loco_rs::storage::{
+        drivers::{GetResponse, ListEntry, PresignedRequest, StoreDriver, UploadResponse},
+        Storage,
+    };
+
+    fn default_sf() -> SubmissionFilesSettings {
+        SubmissionFilesSettings::default()
+    }
+
+    #[test]
+    fn clean_filename_strips_paths_controls_bidi_and_collapses_spaces() {
+        assert_eq!(
+            clean_filename_segment("C:\\fakepath\\  my\u{202E}  slides\t\n.pdf  ").unwrap(),
+            "my slides.pdf"
+        );
+        assert_eq!(
+            clean_filename_segment("/tmp/dir/talk.v2.pptx").unwrap(),
+            "talk.v2.pptx"
+        );
+        assert!(clean_filename_segment("foo\0bar.pdf").is_err());
+        assert!(clean_filename_segment("dir/").is_err());
+        assert!(clean_filename_segment("\u{202E}   \t").is_err());
+    }
+
+    #[test]
+    fn metadata_validation_accepts_pdf_and_pptx() {
+        let sf = default_sf();
+        let pdf = validate_and_sanitize_metadata(
+            &InitUploadInput {
+                filename: "Rust  Prod.PDF".into(),
+                content_type: "application/pdf".into(),
+                size_bytes: 1024,
+            },
+            &sf,
+        )
+        .unwrap();
+        assert_eq!(pdf.file_kind, FileKind::Pdf);
+        assert_eq!(pdf.original_filename, "Rust Prod.PDF");
+        assert_eq!(pdf.content_type, "application/pdf");
+
+        let pptx = validate_and_sanitize_metadata(
+            &InitUploadInput {
+                filename: "slides.v1.pptx".into(),
+                content_type: FileKind::Pptx.expected_content_type().into(),
+                size_bytes: sf.max_size_bytes,
+            },
+            &sf,
+        )
+        .unwrap();
+        assert_eq!(pptx.file_kind, FileKind::Pptx);
+    }
+
+    #[test]
+    fn metadata_validation_truncates_long_filename_preserving_ext() {
+        let sf = default_sf();
+        let long_stem = "a".repeat(260);
+        let res = validate_and_sanitize_metadata(
+            &InitUploadInput {
+                filename: format!("{long_stem}.pdf"),
+                content_type: "application/pdf".into(),
+                size_bytes: 100,
+            },
+            &sf,
+        )
+        .unwrap();
+        assert_eq!(res.original_filename.chars().count(), 255);
+        assert!(res.original_filename.ends_with(".pdf"));
+    }
+
+    #[test]
+    fn metadata_validation_rejects_bad_extensions_mimes_and_sizes() {
+        let sf = default_sf();
+        for bad_name in ["deck.ppt", "deck.pptm", "deck.pdf.exe", ".pdf", "noext"] {
+            let err = validate_and_sanitize_metadata(
+                &InitUploadInput {
+                    filename: bad_name.into(),
+                    content_type: "application/pdf".into(),
+                    size_bytes: 100,
+                },
+                &sf,
+            )
+            .unwrap_err();
+            assert!(matches!(err, AppError::ValidationFailed(_)), "{bad_name}");
+        }
+
+        let err_ct = validate_and_sanitize_metadata(
+            &InitUploadInput {
+                filename: "deck.pdf".into(),
+                content_type: FileKind::Pptx.expected_content_type().into(),
+                size_bytes: 100,
+            },
+            &sf,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_ct, AppError::ValidationFailed(v) if v["content_type"][0]["code"] == "content_type_mismatch")
+        );
+
+        for bad_size in [0, -1, sf.max_size_bytes + 1] {
+            let err_sz = validate_and_sanitize_metadata(
+                &InitUploadInput {
+                    filename: "deck.pdf".into(),
+                    content_type: "application/pdf".into(),
+                    size_bytes: bad_size,
+                },
+                &sf,
+            )
+            .unwrap_err();
+            assert!(
+                matches!(err_sz, AppError::ValidationFailed(v) if v["size_bytes"][0]["code"] == "range"),
+                "size={bad_size}"
+            );
+        }
+    }
+
+    #[test]
+    fn magic_bytes_check_matches_pdf_and_pptx_only() {
+        assert!(has_valid_magic_bytes(FileKind::Pdf, b"%PDF-1.7\n"));
+        assert!(!has_valid_magic_bytes(FileKind::Pdf, b"%PDF"));
+        assert!(!has_valid_magic_bytes(FileKind::Pdf, b"PK\x03\x04"));
+        assert!(has_valid_magic_bytes(FileKind::Pptx, b"PK\x03\x04\x14\x00"));
+        assert!(!has_valid_magic_bytes(FileKind::Pptx, b"PK\x03"));
+        assert!(!has_valid_magic_bytes(FileKind::Pptx, b"%PDF-1.7"));
+    }
+
+    #[test]
+    fn classify_storage_errors_per_design_4_5_9() {
+        let nf = StorageError::Io(std::io::Error::from(ErrorKind::NotFound));
+        assert_eq!(classify_storage_error(&nf), StorageFailureKind::NotFound);
+
+        let pd = StorageError::Io(std::io::Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(
+            classify_storage_error(&pd),
+            StorageFailureKind::PermissionDenied
+        );
+
+        let to = StorageError::Io(std::io::Error::from(ErrorKind::TimedOut));
+        assert_eq!(classify_storage_error(&to), StorageFailureKind::Transient);
+
+        let opendal_pd: StorageError =
+            std::io::Error::other("PermissionDenied (permanent) at stat => AccessDenied").into();
+        assert_eq!(
+            classify_storage_error(&opendal_pd),
+            StorageFailureKind::PermissionDenied
+        );
+
+        let opendal_temp: StorageError =
+            std::io::Error::other("Unexpected (temporary) at stat => 503 Slow Down").into();
+        assert_eq!(
+            classify_storage_error(&opendal_temp),
+            StorageFailureKind::Transient
+        );
+    }
+
+    struct MockDriver {
+        objects: Mutex<HashMap<String, Bytes>>,
+    }
+
+    #[async_trait]
+    impl StoreDriver for MockDriver {
+        async fn upload(
+            &self,
+            path: &Path,
+            content: &Bytes,
+        ) -> loco_rs::storage::StorageResult<UploadResponse> {
+            self.objects
+                .lock()
+                .unwrap()
+                .insert(path.to_string_lossy().replace('\\', "/"), content.clone());
+            Ok(UploadResponse::new(None, None))
+        }
+
+        async fn get(&self, path: &Path) -> loco_rs::storage::StorageResult<GetResponse> {
+            let key = path.to_string_lossy().replace('\\', "/");
+            let data = self
+                .objects
+                .lock()
+                .unwrap()
+                .get(&key)
+                .cloned()
+                .ok_or_else(|| StorageError::Io(std::io::Error::from(ErrorKind::NotFound)))?;
+            Ok(GetResponse::from_bytes(data))
+        }
+
+        async fn delete(&self, path: &Path) -> loco_rs::storage::StorageResult<()> {
+            let key = path.to_string_lossy().replace('\\', "/");
+            self.objects.lock().unwrap().remove(&key);
+            Ok(())
+        }
+
+        async fn rename(&self, _from: &Path, _to: &Path) -> loco_rs::storage::StorageResult<()> {
+            unreachable!()
+        }
+
+        async fn copy(&self, _from: &Path, _to: &Path) -> loco_rs::storage::StorageResult<()> {
+            unreachable!()
+        }
+
+        async fn exists(&self, path: &Path) -> loco_rs::storage::StorageResult<bool> {
+            let key = path.to_string_lossy().replace('\\', "/");
+            Ok(self.objects.lock().unwrap().contains_key(&key))
+        }
+
+        async fn list(
+            &self,
+            _path: &Path,
+            _recursive: bool,
+        ) -> loco_rs::storage::StorageResult<Vec<ListEntry>> {
+            Ok(Vec::new())
+        }
+
+        async fn stat(&self, path: &Path) -> loco_rs::storage::StorageResult<ListEntry> {
+            let key = path.to_string_lossy().replace('\\', "/");
+            let len = self
+                .objects
+                .lock()
+                .unwrap()
+                .get(&key)
+                .map(|b| b.len() as u64)
+                .ok_or_else(|| StorageError::Io(std::io::Error::from(ErrorKind::NotFound)))?;
+            Ok(ListEntry::new(key, false, Some(len), None, None))
+        }
+
+        async fn presign_get(
+            &self,
+            path: &Path,
+            _expire: Duration,
+        ) -> loco_rs::storage::StorageResult<PresignedRequest> {
+            let key = path.to_string_lossy().replace('\\', "/");
+            let uri: axum::http::Uri = format!("https://storage.example.test/{key}")
+                .parse()
+                .unwrap();
+            Ok(PresignedRequest::new(
+                axum::http::Method::GET,
+                uri,
+                axum::http::HeaderMap::new(),
+            ))
+        }
+
+        async fn presign_put(
+            &self,
+            path: &Path,
+            _expire: Duration,
+            opts: PresignPutOptions,
+        ) -> loco_rs::storage::StorageResult<PresignedRequest> {
+            let key = path.to_string_lossy().replace('\\', "/");
+            let uri: axum::http::Uri = format!("https://storage.example.test/{key}")
+                .parse()
+                .unwrap();
+            let mut headers = axum::http::HeaderMap::new();
+            if let Some(ct) = &opts.content_type {
+                headers.insert(
+                    axum::http::header::CONTENT_TYPE,
+                    axum::http::HeaderValue::from_str(ct).unwrap(),
+                );
+            }
+            Ok(PresignedRequest::new(axum::http::Method::PUT, uri, headers))
+        }
+    }
+
+    #[tokio::test]
+    async fn read_magic_prefix_reads_only_first_bytes_from_stream() {
+        let driver = MockDriver {
+            objects: Mutex::new(HashMap::from([(
+                "submission-files/test".to_string(),
+                Bytes::from_static(b"%PDF-1.7-rest-of-payload"),
+            )])),
+        };
+        let storage = Storage::single(Box::new(driver));
+        let stream = storage
+            .download_stream(Path::new("submission-files/test"))
+            .await
+            .unwrap();
+        let prefix = read_magic_prefix(stream, MAX_MAGIC_BYTES).await.unwrap();
+        assert_eq!(prefix, b"%PDF-");
+    }
+}

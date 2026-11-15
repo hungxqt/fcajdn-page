@@ -16,7 +16,7 @@ use sea_orm::{
 };
 use serial_test::serial;
 
-use crate::support::{create_user, event_insert_sql, make_speaker, TEST_PASSWORD};
+use crate::support::{create_user, event_insert_sql, TEST_PASSWORD};
 
 async fn expect_constraint(db: &DatabaseConnection, sql: &str, name: &str) {
     let err: DbErr = db
@@ -33,15 +33,11 @@ async fn check_constraints_reject_bad_rows() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let db = &ctx.db;
-    let speaker = create_user(ctx, "speaker@example.test", TEST_PASSWORD, true).await;
-    make_speaker(ctx, speaker.id).await;
-    let s = speaker.id;
-    let sid = s.to_string();
-    let sp = ("speaker_id", sid.as_str());
+    let owner = create_user(ctx, "owner@example.test", TEST_PASSWORD, true).await;
+    let s = owner.id;
     let c = |o: &[(&str, &str)]| event_insert_sql(s, o);
-    let published = [("status", "'published'"), ("published_at", "now()")];
 
-    expect_constraint(db, &c(&[sp, ("status", "'archived'")]), "ck_events_status").await;
+    expect_constraint(db, &c(&[("status", "'archived'")]), "ck_events_status").await;
     expect_constraint(
         db,
         &c(&[
@@ -127,26 +123,43 @@ async fn check_constraints_reject_bad_rows() {
     )
     .await;
 
-    // ck_events_speaker_required: only a draft may lack a speaker.
-    expect_constraint(db, &c(&published), "ck_events_speaker_required").await;
+    // ck_events_speaker_limit and ck_events_approved_speaker_count_range (v1.3).
+    expect_constraint(db, &c(&[("max_speakers", "0")]), "ck_events_speaker_limit").await;
+    expect_constraint(
+        db,
+        &c(&[("max_speakers", "1001")]),
+        "ck_events_speaker_limit",
+    )
+    .await;
+    expect_constraint(
+        db,
+        &c(&[("approved_speaker_count", "-1")]),
+        "ck_events_approved_speaker_count_range",
+    )
+    .await;
+    expect_constraint(
+        db,
+        &c(&[("max_speakers", "2"), ("approved_speaker_count", "3")]),
+        "ck_events_approved_speaker_count_range",
+    )
+    .await;
 
     // ck_events_status_timestamps, at least one violation per status.
     expect_constraint(
         db,
-        &c(&[sp, ("published_at", "now()")]),
+        &c(&[("published_at", "now()")]),
         "ck_events_status_timestamps",
     )
     .await;
     expect_constraint(
         db,
-        &c(&[sp, ("status", "'published'")]),
+        &c(&[("status", "'published'")]),
         "ck_events_status_timestamps",
     )
     .await;
     expect_constraint(
         db,
         &c(&[
-            sp,
             ("status", "'cancelled'"),
             ("published_at", "now()"),
             ("cancelled_at", "now()"),
@@ -157,7 +170,6 @@ async fn check_constraints_reject_bad_rows() {
     expect_constraint(
         db,
         &c(&[
-            sp,
             ("status", "'cancelled'"),
             ("published_at", "now()"),
             ("cancellation_reason", "'r'"),
@@ -167,13 +179,13 @@ async fn check_constraints_reject_bad_rows() {
     .await;
     expect_constraint(
         db,
-        &c(&[sp, ("status", "'completed'"), ("published_at", "now()")]),
+        &c(&[("status", "'completed'"), ("published_at", "now()")]),
         "ck_events_status_timestamps",
     )
     .await;
     expect_constraint(
         db,
-        &c(&[sp, ("status", "'completed'"), ("completed_at", "now()")]),
+        &c(&[("status", "'completed'"), ("completed_at", "now()")]),
         "ck_events_status_timestamps",
     )
     .await;
@@ -186,18 +198,14 @@ async fn valid_rows_of_every_status_insert() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let db = &ctx.db;
-    let speaker = create_user(ctx, "speaker@example.test", TEST_PASSWORD, true).await;
-    make_speaker(ctx, speaker.id).await;
-    let sid = speaker.id.to_string();
-    let sp = ("speaker_id", sid.as_str());
-    let s = speaker.id;
+    let owner = create_user(ctx, "owner@example.test", TEST_PASSWORD, true).await;
+    let s = owner.id;
 
     for sql in [
         event_insert_sql(s, &[]),
         event_insert_sql(
             s,
             &[
-                sp,
                 ("status", "'published'"),
                 ("published_at", "now()"),
                 ("registration_closes_at", "now() + interval '1 day'"),
@@ -207,7 +215,6 @@ async fn valid_rows_of_every_status_insert() {
         event_insert_sql(
             s,
             &[
-                sp,
                 ("status", "'cancelled'"),
                 ("published_at", "now()"),
                 ("cancelled_at", "now()"),
@@ -217,7 +224,6 @@ async fn valid_rows_of_every_status_insert() {
         event_insert_sql(
             s,
             &[
-                sp,
                 ("status", "'completed'"),
                 ("published_at", "now()"),
                 ("completed_at", "now()"),

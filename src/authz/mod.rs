@@ -13,7 +13,6 @@ use crate::errors::AppError;
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     User,
-    Speaker,
     Admin,
 }
 
@@ -29,7 +28,6 @@ impl Role {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::User => "user",
-            Self::Speaker => "speaker",
             Self::Admin => "admin",
         }
     }
@@ -51,7 +49,6 @@ impl FromStr for Role {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "user" => Ok(Self::User),
-            "speaker" => Ok(Self::Speaker),
             "admin" => Ok(Self::Admin),
             other => Err(AppError::Internal(format!(
                 "unknown role in database: {other}"
@@ -96,10 +93,14 @@ mod tests {
 
     #[test]
     fn role_round_trips_through_strings() {
-        for role in [Role::User, Role::Speaker, Role::Admin] {
+        for role in [Role::User, Role::Admin] {
             assert_eq!(role.as_str().parse::<Role>().unwrap(), role);
         }
         assert!(matches!("root".parse::<Role>(), Err(AppError::Internal(_))));
+        assert!(matches!(
+            "speaker".parse::<Role>(),
+            Err(AppError::Internal(_))
+        ));
     }
 
     #[test]
@@ -115,10 +116,7 @@ mod tests {
 
     #[test]
     fn serde_uses_snake_case() {
-        assert_eq!(
-            serde_json::to_string(&Role::Speaker).unwrap(),
-            "\"speaker\""
-        );
+        assert_eq!(serde_json::to_string(&Role::Admin).unwrap(), "\"admin\"");
         assert_eq!(
             serde_json::to_string(&AccountStatus::Suspended).unwrap(),
             "\"suspended\""

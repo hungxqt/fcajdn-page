@@ -118,6 +118,7 @@ mod tests {
                 priority: 100,
             },
             notifications: NotificationSettings::default(),
+            submission_files: Default::default(),
         }
     }
 

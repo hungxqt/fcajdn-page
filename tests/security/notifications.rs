@@ -22,9 +22,9 @@ use serial_test::serial;
 
 use crate::{
     support::{
-        create_admin, create_speaker, create_user, email_notification_insert_sql, execute,
-        fake_smtp::Reply, insert_event, log_capture, login, outbox_insert_sql,
-        preference_insert_sql, queue_harness::QueueHarness, row, TEST_PASSWORD,
+        create_admin, create_user, email_notification_insert_sql, execute, fake_smtp::Reply,
+        insert_event, log_capture, login, outbox_insert_sql, preference_insert_sql,
+        queue_harness::QueueHarness, row, TEST_PASSWORD,
     },
     workers::outbox::{bulk_users, int},
 };
@@ -140,29 +140,22 @@ async fn the_whole_flow_keeps_addresses_tokens_and_bodies_out_of_the_queue_and_t
     .await;
     let ctx = h.ctx.clone();
     let title = "Quarterly Confidential Roadmap Review";
-    let speaker_email = "flow.speaker@example.test";
-    let speaker = create_speaker(&ctx, speaker_email).await;
+    let admin_email = "flow.admin@example.test";
+    let admin = create_admin(&ctx, admin_email).await;
     bulk_users(&ctx, "flw", 1, 3, "'ok'").await;
     let addresses = [
-        speaker_email.to_string(),
+        admin_email.to_string(),
         "flw1@bulk.test".to_string(),
         "flw2@bulk.test".to_string(),
         "flw3@bulk.test".to_string(),
     ];
-    let pid = insert_event(
-        &ctx,
-        speaker.id,
-        Some(speaker.id),
-        "draft",
-        &[("title", &format!("'{title}'"))],
-    )
-    .await;
+    let pid = insert_event(&ctx, admin.id, "draft", &[("title", &format!("'{title}'"))]).await;
     let event_id = row(&ctx, &pid).await.id;
-    let access = login(&h.server, speaker_email, TEST_PASSWORD).await;
+    let access = login(&h.server, admin_email, TEST_PASSWORD).await;
 
     let response = h
         .server
-        .post(&format!("/api/v1/events/{pid}/publish"))
+        .post(&format!("/api/v1/admin/events/{pid}/publish"))
         .authorization_bearer(&access)
         .await;
     assert_eq!(response.status_code(), 200, "{}", response.text());
@@ -310,10 +303,9 @@ async fn admin_responses_show_no_unmasked_address_no_message_id_and_no_database_
     request::<App, _, _>(|request, ctx| async move {
         let boss = create_admin(&ctx, "sec.boss@example.test").await;
         let token = login(&request, "sec.boss@example.test", TEST_PASSWORD).await;
-        let speaker = create_speaker(&ctx, "sec.talker@example.test").await;
         let user = create_user(&ctx, "lan.nguyen@rcpt.test", TEST_PASSWORD, true).await;
         execute(&ctx, &preference_insert_sql(user.id, &[]), vec![]).await;
-        let pid = insert_event(&ctx, boss.id, Some(speaker.id), "published", &[]).await;
+        let pid = insert_event(&ctx, boss.id, "published", &[]).await;
         let event_id = row(&ctx, &pid).await.id;
         let key = format!("'event.published:{event_id}'");
         execute(

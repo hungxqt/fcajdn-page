@@ -91,7 +91,19 @@ pub fn check_config(
         .and_then(|m| m.smtp.as_ref())
         .filter(|s| s.enable)
         .map(loco_rs::config::SmtpMailer::tls_mode);
-    let findings = insecure_findings(&config.database.uri, queue_uri, tls);
+    let mut findings = insecure_findings(&config.database.uri, queue_uri, tls);
+    if let loco_rs::config::StorageConfig::Aws(aws) = &config.storage {
+        if let Some(ep) = aws
+            .endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if !ep.starts_with("https://") {
+                findings.push("STORAGE_ENDPOINT does not use https://");
+            }
+        }
+    }
     enforce(*environment == Environment::Production, allow, &findings)
 }
 
@@ -197,6 +209,7 @@ mod tests {
     #[serial_test::serial]
     fn check_config_accepts_secure_production_and_rejects_each_insecure_field() {
         let mut cfg = base_test_config();
+        cfg.storage = loco_rs::config::StorageConfig::Null;
         assert!(check_config(&Environment::Production, &cfg, false).is_ok());
 
         // Insecure DATABASE_URL
@@ -252,6 +265,21 @@ mod tests {
             }
         }
         assert!(check_config(&Environment::Production, &cfg, false).is_ok());
+
+        // Insecure http:// STORAGE_ENDPOINT
+        cfg.storage = loco_rs::config::StorageConfig::Aws(loco_rs::config::AwsStorageConfig {
+            bucket: "b".to_string(),
+            region: "us-east-1".to_string(),
+            endpoint: Some("http://localhost:9000".to_string()),
+            access_key_id: Some("ak".to_string()),
+            secret_access_key: Some("sk".to_string()),
+            session_token: None,
+        });
+        let err = check_config(&Environment::Production, &cfg, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("STORAGE_ENDPOINT"), "{err}");
+        assert!(check_config(&Environment::Production, &cfg, true).is_ok());
     }
 
     struct EnvGuard {
@@ -296,12 +324,17 @@ mod tests {
             ),
             ("HOST", "https://events.example.com"),
             ("FRONTEND_URL", "https://events.example.com"),
-            ("FRONTEND_ORIGIN", "https://events.example.com"),
             ("MAILER_HOST", "email-smtp.ap-southeast-1.amazonaws.com"),
             ("MAILER_USER", "smtp-user"),
             ("MAILER_PASSWORD", "smtp-pass"),
             ("MAIL_FROM", "Event Platform <no-reply@example.com>"),
             ("MAIL_DOMAIN", "example.com"),
+            ("STORAGE_BUCKET", "event-platform-files"),
+            ("STORAGE_REGION", "us-east-1"),
+            ("STORAGE_ENDPOINT", "https://storage.example.com"),
+            ("STORAGE_ACCESS_KEY_ID", "test-access-key"),
+            ("STORAGE_SECRET_ACCESS_KEY", "test-secret-key"),
+            ("STORAGE_PUBLIC_ORIGIN", "https://storage.example.com"),
         ]);
         let cfg = Environment::Production
             .load()
@@ -364,12 +397,17 @@ mod tests {
             ),
             ("HOST", "https://events.example.com"),
             ("FRONTEND_URL", "https://events.example.com"),
-            ("FRONTEND_ORIGIN", "https://events.example.com"),
             ("MAILER_HOST", "email-smtp.ap-southeast-1.amazonaws.com"),
             ("MAILER_USER", "smtp-user"),
             ("MAILER_PASSWORD", "smtp-pass"),
             ("MAIL_FROM", "Event Platform <no-reply@example.com>"),
             ("MAIL_DOMAIN", "example.com"),
+            ("STORAGE_BUCKET", "event-platform-files"),
+            ("STORAGE_REGION", "us-east-1"),
+            ("STORAGE_ENDPOINT", "https://storage.example.com"),
+            ("STORAGE_ACCESS_KEY_ID", "test-access-key"),
+            ("STORAGE_SECRET_ACCESS_KEY", "test-secret-key"),
+            ("STORAGE_PUBLIC_ORIGIN", "https://storage.example.com"),
         ]);
         let cfg = Environment::Production
             .load()
@@ -398,7 +436,7 @@ mod tests {
         for directive in [
             "default-src 'self'",
             "script-src 'self'",
-            "connect-src 'self'",
+            "connect-src 'self' https://storage.example.com",
             "img-src 'self' data:",
             "style-src 'self'",
             "font-src 'self'",
@@ -412,7 +450,11 @@ mod tests {
                 "CSP lacks `{directive}`: {csp}"
             );
         }
-        assert!(!csp.contains("https:"), "no bare https: source: {csp}");
+        assert!(
+            !csp.split_whitespace()
+                .any(|tok| matches!(tok.trim_end_matches(';'), "https:" | "http:")),
+            "no bare https: source: {csp}"
+        );
         assert!(
             !csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"),
             "{csp}"

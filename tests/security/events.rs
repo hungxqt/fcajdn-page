@@ -10,12 +10,10 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, insert_event, login, row, valid_event_body,
-    TEST_PASSWORD,
+    create_admin, create_user, insert_event, login, row, valid_event_body, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/events";
-const ME: &str = "/api/v1/me/events";
 const ADMIN_EVENTS: &str = "/api/v1/admin/events";
 const ADMIN_USERS: &str = "/api/v1/admin/users";
 const UNKNOWN: &str = "00000000-0000-4000-8000-000000000000";
@@ -64,11 +62,6 @@ async fn user(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Mo
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn speaker(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
-    let user = create_speaker(ctx, email).await;
-    (user, login(request, email, TEST_PASSWORD).await)
-}
-
 async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
     let user = create_admin(ctx, email).await;
     (user, login(request, email, TEST_PASSWORD).await)
@@ -87,28 +80,19 @@ fn assert_marker_absent(answer: &Answer, what: &str) {
 // BOLA
 // ---------------------------------------------------------------------------------------------
 
-/// Another speaker's draft, and a plain user's view of it, answer exactly like an unknown id on
-/// every route: same status, same body. Nothing changes in the database.
+/// A draft is indistinguishable from a missing event for guests and plain users on public reads,
+/// and non-admin writes return one shared 403 across draft/published/unknown events.
 #[tokio::test]
 #[serial]
 async fn a_foreign_draft_is_indistinguishable_from_a_missing_event() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.test").await;
-        let (_, intruder_token) = speaker(&request, &ctx, "intruder@example.test").await;
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.test").await;
+        let (_, other_user_token) = user(&request, &ctx, "other@example.test").await;
         let (_, plain_token) = user(&request, &ctx, "plain@example.test").await;
-        let pid = insert_event(&ctx, owner.id, Some(owner.id), "draft", &[]).await;
+        let pid = insert_event(&ctx, owner.id, "draft", &[]).await;
         let before = row(&ctx, &pid).await;
 
-        let patch_body = json!({"title": "Hijacked title"});
-        let cancel_body = json!({"reason": "Hijacked"});
-        let routes: Vec<(&str, String, Option<&Value>)> = vec![
-            ("GET", format!("{BASE}/{pid}"), None),
-            ("PATCH", format!("{BASE}/{pid}"), Some(&patch_body)),
-            ("DELETE", format!("{BASE}/{pid}"), None),
-            ("POST", format!("{BASE}/{pid}/publish"), None),
-            ("POST", format!("{BASE}/{pid}/cancel"), Some(&cancel_body)),
-        ];
-        // The owner can reach it (positive control).
+        // Positive control: admin reads the draft.
         let own = send(
             &request,
             "GET",
@@ -119,60 +103,76 @@ async fn a_foreign_draft_is_indistinguishable_from_a_missing_event() {
         .await;
         assert_eq!(own.status, 200, "{}", own.text);
 
-        // Every 404 body, over all routes, actors and unknown ids, must be one and the same.
-        let mut bodies = BTreeSet::new();
+        // On GET, plain users and guests get one identical 404 body as an unknown id.
+        let mut not_found_bodies = BTreeSet::new();
+        for token in [
+            None,
+            Some(other_user_token.as_str()),
+            Some(plain_token.as_str()),
+        ] {
+            let foreign = send(&request, "GET", &format!("{BASE}/{pid}"), token, None).await;
+            let missing = send(&request, "GET", &format!("{BASE}/{UNKNOWN}"), token, None).await;
+            assert_eq!(foreign.status, 404, "{}", foreign.text);
+            assert_eq!(missing.status, 404, "{}", missing.text);
+            assert_eq!(foreign.text, missing.text);
+            assert_eq!(foreign.json()["error"], "not_found");
+            not_found_bodies.insert(foreign.text);
+        }
+        assert_eq!(not_found_bodies.len(), 1, "one shared 404 body");
+
+        // On admin write routes, non-admins get one identical 403 regardless of event existence.
+        let patch_body = json!({"title": "Hijacked title"});
+        let cancel_body = json!({"reason": "Hijacked"});
+        let routes: Vec<(&str, String, Option<&Value>)> = vec![
+            ("PATCH", format!("{ADMIN_EVENTS}/{pid}"), Some(&patch_body)),
+            ("DELETE", format!("{ADMIN_EVENTS}/{pid}"), None),
+            ("POST", format!("{ADMIN_EVENTS}/{pid}/publish"), None),
+            (
+                "POST",
+                format!("{ADMIN_EVENTS}/{pid}/cancel"),
+                Some(&cancel_body),
+            ),
+        ];
+        let mut forbidden_bodies = BTreeSet::new();
         for (method, path, body) in &routes {
             let missing_path = path.replace(&pid, UNKNOWN);
-            for (who, token) in [("speaker", &intruder_token), ("user", &plain_token)] {
+            for token in [&other_user_token, &plain_token] {
                 let foreign = send(&request, method, path, Some(token), *body).await;
                 let missing = send(&request, method, &missing_path, Some(token), *body).await;
-                assert_eq!(
-                    foreign.status, 404,
-                    "{who} {method} {path}: 404, not 403: {}",
-                    foreign.text
-                );
-                assert_eq!(missing.status, 404, "{who} {method} {missing_path}");
-                assert_eq!(
-                    foreign.text, missing.text,
-                    "{who} {method} {path}: same body as an unknown id"
-                );
-                assert_eq!(foreign.json()["error"], "not_found");
-                bodies.insert(foreign.text.clone());
-                bodies.insert(missing.text.clone());
-            }
-            // A guest cannot see a draft either (GET only; writes need a token).
-            if *method == "GET" {
-                let foreign = send(&request, method, path, None, None).await;
-                let missing = send(&request, method, &missing_path, None, None).await;
-                assert_eq!((foreign.status, &foreign.text), (404, &missing.text));
-                bodies.insert(foreign.text.clone());
+                assert_eq!(foreign.status, 403, "{method} {path}: {}", foreign.text);
+                assert_eq!(foreign.text, missing.text);
+                assert_eq!(foreign.json()["error"], "forbidden");
+                forbidden_bodies.insert(foreign.text);
             }
         }
-        assert_eq!(bodies.len(), 1, "one shared 404 body: {bodies:?}");
+        assert_eq!(forbidden_bodies.len(), 1, "one shared 403 body");
         assert_eq!(row(&ctx, &pid).await, before, "no write got through");
     })
     .await;
 }
 
-/// A published event of someone else is visible, so writes on it are 403 (never 404 and never a
-/// change), with one shared body for every forbidden write.
+/// Published events are visible to non-admins, while admin write endpoints return one shared 403.
 #[tokio::test]
 #[serial]
 async fn a_foreign_published_event_is_forbidden_not_hidden() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.test").await;
-        let (_, intruder_token) = speaker(&request, &ctx, "intruder@example.test").await;
-        let pid = insert_event(&ctx, owner.id, Some(owner.id), "published", &[]).await;
+        let (owner, _) = admin(&request, &ctx, "owner@example.test").await;
+        let (_, intruder_token) = user(&request, &ctx, "intruder@example.test").await;
+        let pid = insert_event(&ctx, owner.id, "published", &[]).await;
         let before = row(&ctx, &pid).await;
 
         let patch_body = json!({"title": "Hijacked title"});
         let cancel_body = json!({"reason": "Hijacked"});
         let mut bodies = BTreeSet::new();
         for (method, path, body) in [
-            ("PATCH", format!("{BASE}/{pid}"), Some(&patch_body)),
-            ("DELETE", format!("{BASE}/{pid}"), None),
-            ("POST", format!("{BASE}/{pid}/publish"), None),
-            ("POST", format!("{BASE}/{pid}/cancel"), Some(&cancel_body)),
+            ("PATCH", format!("{ADMIN_EVENTS}/{pid}"), Some(&patch_body)),
+            ("DELETE", format!("{ADMIN_EVENTS}/{pid}"), None),
+            ("POST", format!("{ADMIN_EVENTS}/{pid}/publish"), None),
+            (
+                "POST",
+                format!("{ADMIN_EVENTS}/{pid}/cancel"),
+                Some(&cancel_body),
+            ),
         ] {
             let answer = send(&request, method, &path, Some(&intruder_token), body).await;
             assert_eq!(answer.status, 403, "{method} {path}: {}", answer.text);
@@ -190,12 +190,12 @@ async fn a_foreign_published_event_is_forbidden_not_hidden() {
 // ---------------------------------------------------------------------------------------------
 
 /// Privileged keys in a create body are ignored: the draft is created as a draft, with zero
-/// registrations, no timestamps, the actor as creator and a server-made id.
+/// registrations/approved speakers, no timestamps, the actor as creator and a server-made id.
 #[tokio::test]
 #[serial]
 async fn privileged_fields_in_a_create_body_are_ignored() {
     request::<App, _, _>(|request, ctx| async move {
-        let (lan, token) = speaker(&request, &ctx, "lan@example.test").await;
+        let (lan, token) = admin(&request, &ctx, "lan@example.test").await;
         let (boss, _) = admin(&request, &ctx, "boss@example.test").await;
         let forged_id = "11111111-1111-4111-8111-111111111111";
 
@@ -203,6 +203,7 @@ async fn privileged_fields_in_a_create_body_are_ignored() {
         let extra = json!({
             "status": "published",
             "registered_count": 40,
+            "approved_speaker_count": 10,
             "published_at": "2020-01-01T00:00:00Z",
             "cancelled_at": "2020-01-01T00:00:00Z",
             "completed_at": "2020-01-01T00:00:00Z",
@@ -215,23 +216,24 @@ async fn privileged_fields_in_a_create_body_are_ignored() {
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
 
-        let created = send(&request, "POST", BASE, Some(&token), Some(&body)).await;
+        let created = send(&request, "POST", ADMIN_EVENTS, Some(&token), Some(&body)).await;
         assert_eq!(created.status, 201, "{}", created.text);
         let view = created.json();
         let pid = view["id"].as_str().unwrap().to_string();
         assert_ne!(pid, forged_id);
         assert_eq!(view["status"], "draft");
         assert_eq!(view["registered_count"], 0);
+        assert_eq!(view["approved_speaker_count"], 0);
 
         let stored = row(&ctx, &pid).await;
         assert_eq!(stored.status, "draft");
         assert_eq!(stored.registered_count, 0);
+        assert_eq!(stored.approved_speaker_count, 0);
         assert!(stored.published_at.is_none());
         assert!(stored.cancelled_at.is_none());
         assert!(stored.completed_at.is_none());
         assert!(stored.cancellation_reason.is_none());
         assert_eq!(stored.created_by, lan.id, "created_by is the actor");
-        assert_eq!(stored.speaker_id, Some(lan.id));
         assert_eq!(stored.pid.to_string(), pid);
         assert_ne!(stored.pid.to_string(), forged_id);
     })
@@ -243,7 +245,7 @@ async fn privileged_fields_in_a_create_body_are_ignored() {
 #[serial]
 async fn privileged_fields_in_a_patch_body_are_ignored() {
     request::<App, _, _>(|request, ctx| async move {
-        let (lan, token) = speaker(&request, &ctx, "lan@example.test").await;
+        let (lan, token) = admin(&request, &ctx, "lan@example.test").await;
         let (boss, _) = admin(&request, &ctx, "boss@example.test").await;
         let forged_id = "11111111-1111-4111-8111-111111111111";
 
@@ -251,7 +253,6 @@ async fn privileged_fields_in_a_patch_body_are_ignored() {
             let pid = insert_event(
                 &ctx,
                 lan.id,
-                Some(lan.id),
                 status,
                 &[("capacity", "10"), ("registered_count", "3")],
             )
@@ -261,6 +262,7 @@ async fn privileged_fields_in_a_patch_body_are_ignored() {
                 "title": "Honest edit",
                 "status": "completed",
                 "registered_count": 10,
+                "approved_speaker_count": 10,
                 "published_at": "2020-01-01T00:00:00Z",
                 "cancelled_at": "2020-01-01T00:00:00Z",
                 "completed_at": "2020-01-01T00:00:00Z",
@@ -272,7 +274,7 @@ async fn privileged_fields_in_a_patch_body_are_ignored() {
             let answer = send(
                 &request,
                 "PATCH",
-                &format!("{BASE}/{pid}"),
+                &format!("{ADMIN_EVENTS}/{pid}"),
                 Some(&token),
                 Some(&body),
             )
@@ -283,6 +285,7 @@ async fn privileged_fields_in_a_patch_body_are_ignored() {
             assert_eq!(after.title, "Honest edit", "the real field applies");
             assert_eq!(after.status, before.status, "{status}");
             assert_eq!(after.registered_count, 3, "{status}");
+            assert_eq!(after.approved_speaker_count, 0, "{status}");
             assert_eq!(after.published_at, before.published_at, "{status}");
             assert!(after.cancelled_at.is_none() && after.completed_at.is_none());
             assert!(after.cancellation_reason.is_none());
@@ -304,9 +307,8 @@ async fn privileged_fields_in_a_patch_body_are_ignored() {
 async fn submitted_text_is_never_echoed_in_write_errors() {
     request::<App, _, _>(|request, ctx| async move {
         let (admin_user, admin_token) = admin(&request, &ctx, "boss@example.test").await;
-        let (lan, token) = speaker(&request, &ctx, "lan@example.test").await;
-        let pid = insert_event(&ctx, lan.id, Some(lan.id), "published", &[]).await;
-        let draft = insert_event(&ctx, lan.id, Some(lan.id), "draft", &[]).await;
+        let pid = insert_event(&ctx, admin_user.id, "published", &[]).await;
+        let draft = insert_event(&ctx, admin_user.id, "draft", &[]).await;
         let marker_long = MARKER.repeat(100);
 
         // Each variant breaks exactly one rule with the marker as the offending value.
@@ -329,16 +331,15 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
                 "venue_name",
                 json!({"location": {"type": "in_person", "venue_name": marker_long}}),
             ),
-            ("speaker_id", json!({"speaker_id": MARKER})),
+            ("max_speakers", json!({"max_speakers": MARKER})),
         ];
 
         for (name, patch) in &variants {
-            // PATCH by the admin (speaker_id is admin-only) on a published event and a draft.
             for target in [&pid, &draft] {
                 let answer = send(
                     &request,
                     "PATCH",
-                    &format!("{BASE}/{target}"),
+                    &format!("{ADMIN_EVENTS}/{target}"),
                     Some(&admin_token),
                     Some(patch),
                 )
@@ -352,11 +353,9 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
             body.as_object_mut()
                 .unwrap()
                 .extend(patch.as_object().unwrap().clone());
-            for who in [&token, &admin_token] {
-                let answer = send(&request, "POST", BASE, Some(who), Some(&body)).await;
-                assert!(answer.status >= 400, "create {name}: {}", answer.text);
-                assert_marker_absent(&answer, &format!("create {name}"));
-            }
+            let answer = send(&request, "POST", ADMIN_EVENTS, Some(&admin_token), Some(&body)).await;
+            assert!(answer.status >= 400, "create {name}: {}", answer.text);
+            assert_marker_absent(&answer, &format!("create {name}"));
         }
 
         // Cancel with a reason that is too long, and with a wrong type.
@@ -369,8 +368,8 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
             let answer = send(
                 &request,
                 "POST",
-                &format!("{BASE}/{pid}/cancel"),
-                Some(&token),
+                &format!("{ADMIN_EVENTS}/{pid}/cancel"),
+                Some(&admin_token),
                 Some(&body),
             )
             .await;
@@ -379,8 +378,8 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
 
         // Garbage bodies and paths.
         let broken = request
-            .post(BASE)
-            .authorization_bearer(&token)
+            .post(ADMIN_EVENTS)
+            .authorization_bearer(&admin_token)
             .content_type("application/json")
             .bytes(format!("{{\"title\": \"{MARKER}").into())
             .await;
@@ -396,8 +395,11 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
         }
         // Publish and cancel are POST routes: a malformed pid must reach the handler.
         for (path, body) in [
-            (format!("{BASE}/{MARKER}/publish"), json!({})),
-            (format!("{BASE}/{MARKER}/cancel"), json!({"reason": "x"})),
+            (format!("{ADMIN_EVENTS}/{MARKER}/publish"), json!({})),
+            (
+                format!("{ADMIN_EVENTS}/{MARKER}/cancel"),
+                json!({"reason": "x"}),
+            ),
         ] {
             let answer = send(&request, "POST", &path, Some(&admin_token), Some(&body)).await;
             assert!(
@@ -414,13 +416,11 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
             ("status", BASE),
             ("sort", BASE),
             ("location_type", BASE),
-            ("speaker_id", BASE),
             ("from", BASE),
             ("to", BASE),
             ("page", BASE),
-            ("status", ME),
             ("sort", ADMIN_EVENTS),
-            ("speaker_id", ADMIN_EVENTS),
+            ("status", ADMIN_EVENTS),
             ("from", ADMIN_EVENTS),
         ] {
             let answer = request
@@ -440,7 +440,6 @@ async fn submitted_text_is_never_echoed_in_write_errors() {
         let stored = row(&ctx, &pid).await;
         assert_eq!(stored.status, "published");
         assert_ne!(stored.title, MARKER);
-        let _ = admin_user;
     })
     .await;
 }
@@ -491,26 +490,23 @@ fn assert_clean(value: &Value, forbidden_text: &[&str], path: &str) {
 async fn views_carry_no_secrets_and_no_numeric_ids() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, admin_token) = admin(&request, &ctx, "boss@example.test").await;
-        let (lan, lan_token) = speaker(&request, &ctx, "lan@example.test").await;
-        let (_, plain_token) = user(&request, &ctx, "plain@example.test").await;
-        let pid = insert_event(&ctx, boss.id, Some(lan.id), "published", &[]).await;
-        let draft = insert_event(&ctx, boss.id, Some(lan.id), "draft", &[]).await;
+        let (plain_user, plain_token) = user(&request, &ctx, "plain@example.test").await;
+        let pid = insert_event(&ctx, boss.id, "published", &[]).await;
+        let draft = insert_event(&ctx, boss.id, "draft", &[]).await;
         // `created_by` (the admin) must not show up, nor any numeric id of any user.
-        let numeric = [lan.id.to_string(), boss.id.to_string()];
+        let numeric = [boss.id.to_string(), plain_user.id.to_string()];
         let forbidden: Vec<&str> = vec![
             "boss@example.test",
-            "lan@example.test",
             "plain@example.test",
-            lan.password.as_str(),
+            boss.password.as_str(),
+            plain_user.password.as_str(),
         ];
 
-        // EventView for guest, plain user, owner and admin; the draft for owner and admin.
+        // EventView for guest, plain user and admin; the draft for admin.
         let views = [
             (format!("{BASE}/{pid}"), None),
             (format!("{BASE}/{pid}"), Some(plain_token.as_str())),
-            (format!("{BASE}/{pid}"), Some(lan_token.as_str())),
             (format!("{BASE}/{pid}"), Some(admin_token.as_str())),
-            (format!("{BASE}/{draft}"), Some(lan_token.as_str())),
             (format!("{BASE}/{draft}"), Some(admin_token.as_str())),
         ];
         for (path, token) in &views {
@@ -531,19 +527,18 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
         let created = send(
             &request,
             "POST",
-            BASE,
-            Some(&lan_token),
+            ADMIN_EVENTS,
+            Some(&admin_token),
             Some(&valid_event_body()),
         )
         .await;
         assert_eq!(created.status, 201, "{}", created.text);
-        assert_clean(&created.json(), &forbidden, "POST /events");
+        assert_clean(&created.json(), &forbidden, "POST /admin/events");
 
-        // Summary views of the three lists.
+        // Summary views of public and admin lists.
         for (list, token) in [
             (BASE, None),
             (BASE, Some(plain_token.as_str())),
-            (ME, Some(lan_token.as_str())),
             (ADMIN_EVENTS, Some(admin_token.as_str())),
         ] {
             let answer = send(&request, "GET", list, token, None).await;
@@ -557,17 +552,18 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
         let detail = send(
             &request,
             "GET",
-            &format!("{ADMIN_USERS}/{}", lan.pid),
+            &format!("{ADMIN_USERS}/{}", plain_user.pid),
             Some(&admin_token),
             None,
         )
         .await;
         assert_eq!(detail.status, 200, "{}", detail.text);
         let body = detail.json();
-        assert!(body["managed_event_count"].is_number());
+        assert!(body["speaker_submission_count"].is_number());
+        assert!(body["registration_count"].is_number());
         assert_clean(
             &body,
-            &["plain@example.test", lan.password.as_str()],
+            &["boss@example.test", plain_user.password.as_str()],
             "detail",
         );
     })
@@ -585,7 +581,6 @@ async fn views_carry_no_secrets_and_no_numeric_ids() {
 async fn online_url_never_leaks_in_a_list() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, admin_token) = admin(&request, &ctx, "boss@example.test").await;
-        let (lan, lan_token) = speaker(&request, &ctx, "lan@example.test").await;
         let (_, plain_token) = user(&request, &ctx, "plain@example.test").await;
         let url = format!("https://meet.example.test/{MARKER}");
         let literal = format!("'{url}'");
@@ -604,15 +599,13 @@ async fn online_url_never_leaks_in_a_list() {
             if kind == "online" {
                 extra.push(("venue_name", "NULL"));
             }
-            insert_event(&ctx, boss.id, Some(lan.id), status, &extra).await;
+            insert_event(&ctx, boss.id, status, &extra).await;
         }
 
         for (list, token) in [
             (BASE, None),
             (BASE, Some(plain_token.as_str())),
-            (BASE, Some(lan_token.as_str())),
             (BASE, Some(admin_token.as_str())),
-            (ME, Some(lan_token.as_str())),
             (ADMIN_EVENTS, Some(admin_token.as_str())),
         ] {
             for status in ["published", "completed", "cancelled", "draft"] {
@@ -659,11 +652,10 @@ async fn online_url_never_leaks_in_a_list() {
             }
         }
 
-        // The detail: hidden from guests and plain users, shown to the owner and the admin.
+        // The detail: hidden from guests and plain users, shown to the admin.
         let pid = insert_event(
             &ctx,
             boss.id,
-            Some(lan.id),
             "published",
             &[
                 ("location_type", "'online'"),
@@ -678,10 +670,8 @@ async fn online_url_never_leaks_in_a_list() {
             assert_eq!(answer.status, 200, "{who}");
             assert!(!answer.text.contains(MARKER), "{who}: {}", answer.text);
         }
-        for (who, token) in [("owner", &lan_token), ("admin", &admin_token)] {
-            let answer = send(&request, "GET", &path, Some(token), None).await;
-            assert!(answer.text.contains(MARKER), "{who} sees the link");
-        }
+        let answer = send(&request, "GET", &path, Some(&admin_token), None).await;
+        assert!(answer.text.contains(MARKER), "admin sees the link");
     })
     .await;
 }

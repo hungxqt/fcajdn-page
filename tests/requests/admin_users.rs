@@ -1,17 +1,14 @@
 //! Endpoints #37 to #41 (design 8.2, 7.9, 7.10.1, TC-AZ-09).
 
-use event_platform::{
-    app::App,
-    models::_entities::{speaker_applications, speaker_profiles, users},
-};
+use event_platform::{app::App, models::_entities::users};
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::EntityTrait;
 use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, create_with_role, execute, insert_event,
-    log_capture, login, plant_reset_token, reload, valid_application, TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, log_capture, login, plant_reset_token,
+    reload, row, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/users";
@@ -83,7 +80,6 @@ async fn list_filters_by_role_and_status() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = admin(&request, &ctx, "boss@example.com").await;
         create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
-        create_speaker(&ctx, "talker@example.com").await;
         let frozen = create_user(&ctx, "frozen@example.com", TEST_PASSWORD, true).await;
         execute(
             &ctx,
@@ -92,9 +88,9 @@ async fn list_filters_by_role_and_status() {
         )
         .await;
 
-        let (status, body) = list(&request, &token, &[("role", "speaker")]).await;
+        let (status, body) = list(&request, &token, &[("role", "user")]).await;
         assert_eq!(status, 200, "{body}");
-        assert_eq!(emails(&body), ["talker@example.com"]);
+        assert_eq!(emails(&body), ["frozen@example.com", "plain@example.com"]);
 
         let (_, body) = list(&request, &token, &[("role", "admin")]).await;
         assert_eq!(emails(&body), ["boss@example.com"]);
@@ -105,7 +101,7 @@ async fn list_filters_by_role_and_status() {
         let (_, body) = list(&request, &token, &[("role", "user"), ("status", "active")]).await;
         assert_eq!(emails(&body), ["plain@example.com"]);
 
-        for (name, value) in [("role", "root"), ("status", "banned")] {
+        for (name, value) in [("role", "root"), ("role", "speaker"), ("status", "banned")] {
             let (status, body) = list(&request, &token, &[(name, value)]).await;
             assert_eq!(status, 400, "{name}={value}");
             assert_eq!(body["error"], "validation_failed");
@@ -351,52 +347,103 @@ async fn detail_returns_the_admin_view() {
     .await;
 }
 
-/// E13: the detail carries `managed_event_count` (speaker_id = user, any status); the list does not.
+/// E13: the detail carries `speaker_submission_count` and `registration_count` in every status;
+/// the list does not.
 #[tokio::test]
 #[serial]
-async fn detail_counts_managed_events_in_every_status() {
+async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
-        let lan = create_speaker(&ctx, "lan@example.com").await;
-        let other = create_speaker(&ctx, "other@example.com").await;
+        let lan = create_user(&ctx, "lan@example.com", TEST_PASSWORD, true).await;
+        let other = create_user(&ctx, "other@example.com", TEST_PASSWORD, true).await;
         let plain = create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
         let path = |u: &users::Model| format!("{BASE}/{}", u.pid);
 
         let (_, body) = get(&request, &token, &path(&lan)).await;
-        assert_eq!(body["managed_event_count"], 0);
+        assert_eq!(body["speaker_submission_count"], 0);
         assert_eq!(body["registration_count"], 0);
+        assert!(body.get("managed_event_count").is_none());
 
+        let mut events = Vec::new();
         for status in ["draft", "published", "cancelled", "completed"] {
-            insert_event(&ctx, boss.id, Some(lan.id), status, &[]).await;
+            let pid = insert_event(&ctx, boss.id, status, &[]).await;
+            events.push(row(&ctx, &pid).await.id);
         }
-        // Created by Lan for someone else, and one with no speaker: not counted for Lan.
-        insert_event(&ctx, lan.id, Some(other.id), "published", &[]).await;
-        insert_event(&ctx, boss.id, None, "draft", &[]).await;
+        let att_event_1 = insert_event(&ctx, boss.id, "published", &[]).await;
+        let att_event_1_id = row(&ctx, &att_event_1).await.id;
+        let att_event_2 = insert_event(&ctx, boss.id, "cancelled", &[]).await;
+        let att_event_2_id = row(&ctx, &att_event_2).await.id;
+
+        for (event_id, sp_status, cancelled_at) in [
+            (events[0], "pending", "NULL"),
+            (events[1], "approved", "NULL"),
+            (events[2], "rejected", "NULL"),
+            (events[3], "withdrawn", "now()"),
+        ] {
+            execute(
+                &ctx,
+                &format!(
+                    "INSERT INTO event_participations \
+                     (pid, event_id, user_id, participation_type, status, cancelled_at) \
+                     VALUES (gen_random_uuid(), {event_id}, {}, 'speaker', '{sp_status}', {cancelled_at})",
+                    lan.id
+                ),
+                vec![],
+            )
+            .await;
+        }
+        execute(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status) \
+                 VALUES (gen_random_uuid(), {}, {}, 'speaker', 'pending')",
+                events[0], other.id
+            ),
+            vec![],
+        )
+        .await;
+        execute(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status) \
+                 VALUES (gen_random_uuid(), {att_event_1_id}, {}, 'attendee', 'registered')",
+                lan.id
+            ),
+            vec![],
+        )
+        .await;
+        execute(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status, cancelled_at) \
+                 VALUES (gen_random_uuid(), {att_event_2_id}, {}, 'attendee', 'cancelled', now())",
+                lan.id
+            ),
+            vec![],
+        )
+        .await;
 
         let (status, body) = get(&request, &token, &path(&lan)).await;
         assert_eq!(status, 200, "{body}");
-        assert_eq!(body["managed_event_count"], 4);
+        assert_eq!(body["speaker_submission_count"], 4);
+        assert_eq!(body["registration_count"], 2);
         assert_eq!(body["email"], "lan@example.com");
         let (_, body) = get(&request, &token, &path(&other)).await;
-        assert_eq!(body["managed_event_count"], 1);
+        assert_eq!(body["speaker_submission_count"], 1);
+        assert_eq!(body["registration_count"], 0);
         let (_, body) = get(&request, &token, &path(&plain)).await;
-        assert_eq!(body["managed_event_count"], 0);
-
-        // The count stays after the speaker is revoked.
-        execute(
-            &ctx,
-            "UPDATE users SET role = 'user' WHERE id = $1",
-            vec![lan.id.into()],
-        )
-        .await;
-        let (_, body) = get(&request, &token, &path(&lan)).await;
-        assert_eq!(body["managed_event_count"], 4);
+        assert_eq!(body["speaker_submission_count"], 0);
+        assert_eq!(body["registration_count"], 0);
 
         // Detail only: neither the list nor the action responses have it.
         let (_, listed) = list(&request, &token, &[]).await;
         for user in listed["data"].as_array().unwrap() {
-            assert!(user.get("managed_event_count").is_none());
+            assert!(user.get("speaker_submission_count").is_none());
             assert!(user.get("registration_count").is_none());
+            assert!(user.get("managed_event_count").is_none());
         }
         let (_, suspended) = post(
             &request,
@@ -405,8 +452,9 @@ async fn detail_counts_managed_events_in_every_status() {
             &json!({"reason": "r"}),
         )
         .await;
-        assert!(suspended.get("managed_event_count").is_none());
+        assert!(suspended.get("speaker_submission_count").is_none());
         assert!(suspended.get("registration_count").is_none());
+        assert!(suspended.get("managed_event_count").is_none());
     })
     .await;
 }
@@ -728,174 +776,6 @@ async fn reactivate_admin_or_self_is_forbidden_and_unknown_is_404() {
 // revoke-speaker (#41)
 // ---------------------------------------------------------------------------------------------
 
-#[tokio::test]
-#[serial]
-async fn revoke_speaker_demotes_and_keeps_the_profile() {
-    request::<App, _, _>(|request, ctx| async move {
-        let (_, token) = admin(&request, &ctx, "boss@example.com").await;
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
-        let old_token = login(&request, "talker@example.com", TEST_PASSWORD).await;
-        // Sanity: the speaker is public before the revocation.
-        let public = request
-            .get(&format!("/api/v1/speakers/{}", speaker.pid))
-            .await;
-        assert_eq!(public.status_code(), 200);
-
-        let (status, body) = post(
-            &request,
-            &token,
-            &format!("{BASE}/{}/revoke-speaker", speaker.pid),
-            &json!({"reason": "  Code of conduct breach.  "}),
-        )
-        .await;
-        assert_eq!(status, 200, "{body}");
-        assert_eq!(body["role"], "user");
-        assert_eq!(body["status"], "active");
-
-        let after = reload(&ctx, speaker.id).await;
-        assert_eq!(after.role, "user");
-        assert_eq!(after.status, "active");
-        assert_eq!(after.token_version, speaker.token_version + 1);
-        // The reason is validated but not stored (PLAN D4).
-        assert!(after.status_reason.is_none());
-
-        // Profile row survives.
-        let profiles = speaker_profiles::Entity::find()
-            .filter(speaker_profiles::Column::UserId.eq(speaker.id))
-            .count(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(profiles, 1);
-
-        // Old token is dead.
-        let me = request
-            .get("/api/v1/me")
-            .authorization_bearer(&old_token)
-            .await;
-        assert_eq!(me.status_code(), 401);
-
-        // Re-login: no longer a speaker.
-        let fresh = login(&request, "talker@example.com", TEST_PASSWORD).await;
-        let me = request.get("/api/v1/me").authorization_bearer(&fresh).await;
-        assert_eq!(json_body(&me.text())["role"], "user");
-        let own = request
-            .get("/api/v1/me/speaker-profile")
-            .authorization_bearer(&fresh)
-            .await;
-        assert_eq!(own.status_code(), 403);
-        assert_eq!(json_body(&own.text())["error"], "forbidden");
-        let public = request
-            .get(&format!("/api/v1/speakers/{}", speaker.pid))
-            .await;
-        assert_eq!(public.status_code(), 404, "D6: no longer a speaker");
-
-        // And may apply again.
-        let submitted = request
-            .post("/api/v1/me/speaker-applications")
-            .authorization_bearer(&fresh)
-            .json(&valid_application())
-            .await;
-        assert_eq!(submitted.status_code(), 201, "{}", submitted.text());
-        let pending = speaker_applications::Entity::find()
-            .filter(speaker_applications::Column::UserId.eq(speaker.id))
-            .filter(speaker_applications::Column::Status.eq("pending"))
-            .count(&ctx.db)
-            .await
-            .unwrap();
-        assert_eq!(pending, 1);
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn revoke_non_speaker_is_an_invalid_transition() {
-    request::<App, _, _>(|request, ctx| async move {
-        let (_, token) = admin(&request, &ctx, "boss@example.com").await;
-        let plain = create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
-        let other = create_admin(&ctx, "other-boss@example.com").await;
-
-        let (status, body) = post(
-            &request,
-            &token,
-            &format!("{BASE}/{}/revoke-speaker", plain.pid),
-            &json!({"reason": "why not"}),
-        )
-        .await;
-        assert_eq!(status, 409, "{body}");
-        assert_eq!(body["error"], "invalid_state_transition");
-        assert_eq!(body["errors"]["from"], "user");
-        assert_eq!(body["errors"]["to"], "user");
-        assert_eq!(
-            reload(&ctx, plain.id).await.token_version,
-            plain.token_version
-        );
-
-        // An admin target reports its own role.
-        let (status, body) = post(
-            &request,
-            &token,
-            &format!("{BASE}/{}/revoke-speaker", other.pid),
-            &json!({"reason": "why not"}),
-        )
-        .await;
-        assert_eq!(status, 409, "{body}");
-        assert_eq!(body["errors"]["from"], "admin");
-        assert_eq!(reload(&ctx, other.id).await.role, "admin");
-
-        // A second revocation of the same speaker is the same transition error.
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
-        let path = format!("{BASE}/{}/revoke-speaker", speaker.pid);
-        let (status, _) = post(&request, &token, &path, &json!({"reason": "r"})).await;
-        assert_eq!(status, 200);
-        let (status, body) = post(&request, &token, &path, &json!({"reason": "r"})).await;
-        assert_eq!(status, 409);
-        assert_eq!(body["errors"]["from"], "user");
-        assert_eq!(
-            reload(&ctx, speaker.id).await.token_version,
-            speaker.token_version + 1,
-            "no second bump"
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-#[serial]
-async fn revoke_reason_rules_and_unknown_id() {
-    request::<App, _, _>(|request, ctx| async move {
-        let (_, token) = admin(&request, &ctx, "boss@example.com").await;
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
-        let path = format!("{BASE}/{}/revoke-speaker", speaker.pid);
-
-        for body in [json!({}), json!({"reason": null})] {
-            let (status, out) = post(&request, &token, &path, &body).await;
-            assert_eq!(status, 400, "{body}");
-            assert_eq!(out["error"], "invalid_request", "{body}");
-        }
-        for reason in ["", &"y".repeat(1001)] {
-            let (status, out) = post(&request, &token, &path, &json!({"reason": reason})).await;
-            assert_eq!(status, 400, "len={}", reason.len());
-            assert_eq!(out["error"], "validation_failed");
-            assert_eq!(out["errors"]["reason"][0]["code"], "length");
-        }
-        assert_eq!(reload(&ctx, speaker.id).await.role, "speaker");
-
-        for id in [UNKNOWN, "garbage"] {
-            let (status, out) = post(
-                &request,
-                &token,
-                &format!("{BASE}/{id}/revoke-speaker"),
-                &json!({"reason": "r"}),
-            )
-            .await;
-            assert_eq!(status, 404, "{id}");
-            assert_eq!(out["error"], "not_found");
-        }
-    })
-    .await;
-}
-
 // ---------------------------------------------------------------------------------------------
 // authn / authz on every route
 // ---------------------------------------------------------------------------------------------
@@ -904,32 +784,28 @@ async fn revoke_reason_rules_and_unknown_id() {
 #[serial]
 async fn non_admins_get_403_and_anonymous_gets_401() {
     request::<App, _, _>(|request, ctx| async move {
-        let victim = create_speaker(&ctx, "victim@example.com").await;
+        let victim = create_user(&ctx, "victim@example.com", TEST_PASSWORD, true).await;
         create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
-        create_with_role(&ctx, "talker@example.com", "speaker").await;
         let user_token = login(&request, "plain@example.com", TEST_PASSWORD).await;
-        let speaker_token = login(&request, "talker@example.com", TEST_PASSWORD).await;
         let id = victim.pid;
         let body = json!({"reason": "r"});
 
-        let routes: [(&str, String); 5] = [
+        let routes: [(&str, String); 4] = [
             ("GET", BASE.to_string()),
             ("GET", format!("{BASE}/{id}")),
             ("POST", format!("{BASE}/{id}/suspend")),
             ("POST", format!("{BASE}/{id}/reactivate")),
-            ("POST", format!("{BASE}/{id}/revoke-speaker")),
         ];
         for (method, path) in &routes {
-            for (label, token) in [("user", &user_token), ("speaker", &speaker_token)] {
-                let req = if *method == "GET" {
-                    request.get(path)
-                } else {
-                    request.post(path).json(&body)
-                };
-                let response = req.authorization_bearer(token).await;
-                assert_eq!(response.status_code(), 403, "{label} {method} {path}");
-                assert_eq!(json_body(&response.text())["error"], "forbidden");
-            }
+            let req = if *method == "GET" {
+                request.get(path)
+            } else {
+                request.post(path).json(&body)
+            };
+            let response = req.authorization_bearer(&user_token).await;
+            assert_eq!(response.status_code(), 403, "user {method} {path}");
+            assert_eq!(json_body(&response.text())["error"], "forbidden");
+
             let req = if *method == "GET" {
                 request.get(path)
             } else {
@@ -942,7 +818,7 @@ async fn non_admins_get_403_and_anonymous_gets_401() {
 
         // Nothing changed.
         let after = reload(&ctx, victim.id).await;
-        assert_eq!(after.role, "speaker");
+        assert_eq!(after.role, "user");
         assert_eq!(after.status, "active");
         assert_eq!(after.token_version, victim.token_version);
     })
@@ -980,7 +856,7 @@ async fn list_combines_search_filters_sort_and_paging() {
             vec![frozen.id.into()],
         )
         .await;
-        create_with_role(&ctx, "g-zed@example.com", "speaker").await;
+        create_admin(&ctx, "g-zed@example.com").await;
         create_user(&ctx, "h-other@example.com", TEST_PASSWORD, true).await;
 
         let query = |page: &'static str| {
@@ -1098,13 +974,11 @@ async fn suspend_clears_the_pending_reset_token_and_bumps_the_generation() {
 /// text (design 11.13).
 #[tokio::test]
 #[serial]
-async fn suspend_and_revoke_log_pids_and_reason_length_but_not_the_reason() {
+async fn suspend_logs_pids_and_reason_length_but_not_the_reason() {
     request::<App, _, _>(|request, ctx| async move {
         let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
         let target = create_user(&ctx, "target@example.com", TEST_PASSWORD, true).await;
-        let speaker = create_speaker(&ctx, "talker@example.com").await;
         let suspend_reason = "Distinctive suspension wording 4711.";
-        let revoke_reason = "Distinctive revocation wording 4712.";
 
         log_capture::start();
         let (s1, _) = post(
@@ -1114,15 +988,8 @@ async fn suspend_and_revoke_log_pids_and_reason_length_but_not_the_reason() {
             &json!({"reason": suspend_reason}),
         )
         .await;
-        let (s2, _) = post(
-            &request,
-            &token,
-            &format!("{BASE}/{}/revoke-speaker", speaker.pid),
-            &json!({"reason": revoke_reason}),
-        )
-        .await;
         let logs = log_capture::stop();
-        assert_eq!((s1, s2), (200, 200));
+        assert_eq!(s1, 200);
 
         let line = |message: &str| {
             logs.lines()
@@ -1137,15 +1004,8 @@ async fn suspend_and_revoke_log_pids_and_reason_length_but_not_the_reason() {
             suspended.contains(&format!("reason_len={}", suspend_reason.len())),
             "{suspended}"
         );
-        let revoked = line("speaker_revoked");
-        assert!(revoked.contains(&speaker.pid.to_string()), "{revoked}");
-        assert!(revoked.contains(&boss.pid.to_string()), "{revoked}");
-        assert!(
-            revoked.contains(&format!("reason_len={}", revoke_reason.len())),
-            "{revoked}"
-        );
         // Not even at TRACE level (sqlx statements included) does the free text appear.
-        for text in [suspend_reason, revoke_reason, "Distinctive"] {
+        for text in [suspend_reason, "Distinctive"] {
             assert!(!logs.contains(text), "reason text in the logs: {text}");
         }
     })

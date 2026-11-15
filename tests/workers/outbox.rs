@@ -33,7 +33,7 @@ use sea_orm::{ConnectionTrait, DbBackend, EntityTrait, Statement, TransactionTra
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{create_speaker, insert_event, log_capture, outbox_insert_sql, row};
+use crate::support::{create_admin, insert_event, log_capture, outbox_insert_sql, row};
 
 // ---------------------------------------------------------------------------------------------
 // helpers (shared with outbox_publish.rs)
@@ -115,10 +115,10 @@ pub(crate) struct Fixture {
     pub event_id: i64,
 }
 
-/// A published event (and its speaker, who has no preference row, so is never a recipient).
+/// A published event (and its admin creator, who has no preference row, so is never a recipient).
 pub(crate) async fn published_event(ctx: &AppContext) -> Fixture {
-    let speaker = create_speaker(ctx, "fixture-speaker@fixture.test").await;
-    let event_pid = insert_event(ctx, speaker.id, Some(speaker.id), "published", &[]).await;
+    let admin = create_admin(ctx, "fixture-admin@fixture.test").await;
+    let event_pid = insert_event(ctx, admin.id, "published", &[]).await;
     let event_id = row(ctx, &event_pid).await.id;
     Fixture { event_id }
 }
@@ -651,8 +651,8 @@ async fn bound_setup(
 ) -> (i64, i64, sea_orm::DatabaseTransaction, i64) {
     use event_platform::services::events;
 
-    let speaker = create_speaker(ctx, "bound-speaker@fixture.test").await;
-    let pid = insert_event(ctx, speaker.id, Some(speaker.id), "draft", &[]).await;
+    let admin = create_admin(ctx, "bound-admin@fixture.test").await;
+    let pid = insert_event(ctx, admin.id, "draft", &[]).await;
     let event_id = row(ctx, &pid).await.id;
     bulk_users(ctx, "ba", 1, n_before, "'ok'").await;
 
@@ -683,7 +683,7 @@ async fn bound_setup(
     assert_eq!(v, k + 1);
 
     // Publish reads max(id) = k + 1: U is invisible to it.
-    let actor = speaker.to_actor().unwrap();
+    let actor = admin.to_actor().unwrap();
     events::publish_in_tx(ctx, &actor, &pid).await.unwrap();
     let outbox_id = int(
         ctx,

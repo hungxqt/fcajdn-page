@@ -1,8 +1,8 @@
 //! Event write side (design 2.4, 5.6, 7.10, 9.4).
 //!
-//! Lock order: event `FOR UPDATE`, then `users` `FOR SHARE` ascending by id (actor, event speaker,
-//! new speaker). Create locks only users. Every service checks its policy itself, on values read
-//! from the locked rows, before it looks at the event's state (404/403 come before 409/400).
+//! Lock order: event `FOR UPDATE`, then `users` `FOR SHARE` ascending by id (actor).
+//! Create locks only actor in `users FOR SHARE`. Every service checks its policy itself, on values
+//! read from the locked rows, before it looks at the event's state (404/403 come before 409/400).
 //!
 //! Publish writes the `event.published` outbox row in the same transaction (design 10.4.4) and
 //! enqueues the dispatch job after the commit.
@@ -12,24 +12,25 @@ use std::{collections::HashMap, str::FromStr};
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::{Expr, NullOrdering, Query},
+    sea_query::{Expr, NullOrdering},
     ActiveModelTrait,
     ActiveValue::Set,
     ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, IntoActiveModel,
-    Order, QueryFilter, QueryOrder, Statement,
+    Order, QueryFilter, QueryOrder, QuerySelect, Statement,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::{
-    authz::{policies, Actor, Role},
+    authz::{policies, Actor},
     errors::AppError,
     extractors::listing::{ilike_pattern, invalid_sort, PageParams},
     models::{
-        _entities::{event_registrations, speaker_profiles, users},
+        _entities::users,
         events::{ActiveModel, Column as EventColumn, Entity, EventStatus, LocationType, Model},
     },
-    services::{begin_locking_tx, fetch_page, outbox, registrations},
+    services::{begin_locking_tx, fetch_page, outbox},
+    views::events::ViewerParticipationView,
 };
 
 /// `location` of a request after validation. Fields that do not apply to `kind` are dropped by
@@ -43,7 +44,8 @@ pub struct LocationInput {
 }
 
 impl LocationInput {
-    fn normalized(mut self) -> Self {
+    #[must_use]
+    pub fn normalized(mut self) -> Self {
         match self.kind {
             LocationType::InPerson => self.online_url = None,
             LocationType::Online => {
@@ -69,7 +71,6 @@ pub struct NewEvent {
     pub capacity: i32,
     pub registration_closes_at: Option<DateTime<Utc>>,
     pub cancellation_deadline: Option<DateTime<Utc>>,
-    /// User pid, as sent.
     pub speaker_id: Option<String>,
 }
 
@@ -86,7 +87,10 @@ pub struct EventPatch {
     pub capacity: Option<i32>,
     pub registration_closes_at: Option<Option<DateTime<Utc>>>,
     pub cancellation_deadline: Option<Option<DateTime<Utc>>>,
-    /// User pid (or `None` to clear on a draft); the key being present at all is admin-only.
+    pub speaker_applications_enabled: Option<bool>,
+    pub speaker_application_closes_at: Option<Option<DateTime<Utc>>>,
+    pub speaker_materials_closes_at: Option<Option<DateTime<Utc>>>,
+    pub max_speakers: Option<Option<i32>>,
     pub speaker_id: Option<Option<String>>,
 }
 
@@ -120,14 +124,6 @@ impl FieldErrors {
             Err(AppError::ValidationFailed(Value::Object(self.0)))
         }
     }
-}
-
-fn speaker_not_eligible() -> AppError {
-    AppError::validation(
-        "speaker_id",
-        "speaker_not_eligible",
-        "Diễn giả không tồn tại hoặc không còn đủ điều kiện.",
-    )
 }
 
 fn check_times(
@@ -179,97 +175,32 @@ fn check_location(errs: &mut FieldErrors, location: &LocationInput) {
     }
 }
 
-fn is_eligible(user: &users::Model) -> Result<bool, AppError> {
-    Ok(policies::is_eligible_speaker(
-        user.role()?,
-        user.account_status()?,
-    ))
+/// The event and its status after locking and verifying management permission.
+pub struct Guarded {
+    pub event: Model,
+    pub status: EventStatus,
 }
 
-/// What a request names as `speaker_id`, resolved to a user row id (unlocked read; the row is
-/// locked right after and its role and status are read from the locked copy).
-enum Requested {
-    Unknown,
-    Id(i64),
-}
-
-/// Pid to id. A malformed pid is as unknown as one nobody has (and is never echoed).
-async fn resolve_speaker(tx: &DatabaseTransaction, raw: &str) -> Result<Requested, AppError> {
-    let Ok(pid) = Uuid::parse_str(raw) else {
-        return Ok(Requested::Unknown);
-    };
-    let found = users::Entity::find()
-        .filter(users::Column::Pid.eq(pid))
-        .one(tx)
-        .await?;
-    Ok(found.map_or(Requested::Unknown, |u| Requested::Id(u.id)))
-}
-
-fn locked(rows: &[users::Model], id: i64) -> Option<&users::Model> {
-    rows.iter().find(|u| u.id == id)
-}
-
-/// The event and the locked users, after the 404/403 policy step.
-struct Guarded {
-    event: Model,
-    status: EventStatus,
-    actor_role: Role,
-    users: Vec<users::Model>,
-}
-
-/// Lock the event, then the actor, the event speaker and the `extra` speaker (ascending by id),
-/// and decide 404 (not viewable) / 403 (viewable, not manageable) from the locked rows (E10).
-///
-/// Exception to "not viewable means 404": an ex-speaker (the event still names them as
-/// `speaker_id`, but they no longer manage it) gets 403 rather than 404 on a draft. They already
-/// know it exists, so nothing leaks, and design 8.6.6 / 7.10.1 / TC-SPK-CON-01(a) want 403 when
-/// the speaker role was revoked before the write. Everyone else who cannot view it gets 404.
-/// `GET` is different: there an ex-speaker is not an owner (E2) and gets 404.
+/// Invariant I1: Lock the event `FOR UPDATE`, then actor `users FOR SHARE`.
+/// Verify actor is active admin via `policies::can_manage_events`.
 async fn lock_and_guard(
     tx: &DatabaseTransaction,
     actor: &Actor,
     pid: &str,
-    extra: Option<&str>,
-) -> Result<(Guarded, Option<Requested>), AppError> {
+) -> Result<Guarded, AppError> {
     let pid = parse_pid(pid)?;
     let event = Model::find_by_pid_for_update(tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    let requested = match extra {
-        Some(raw) => Some(resolve_speaker(tx, raw).await?),
-        None => None,
-    };
-    let mut ids = vec![actor.id];
-    ids.extend(event.speaker_id);
-    if let Some(Requested::Id(id)) = &requested {
-        ids.push(*id);
-    }
-    let rows = users::Model::find_by_ids_for_share(tx, &ids).await?;
-    let actor_row = locked(&rows, actor.id).ok_or(AppError::Unauthorized)?;
+    let rows = users::Model::find_by_ids_for_share(tx, &[actor.id]).await?;
+    let actor_row = rows.first().ok_or(AppError::Unauthorized)?;
     let role = actor_row.role()?;
-    let can_manage = policies::can_manage_event(
-        actor.id,
-        role,
-        actor_row.account_status()?,
-        event.speaker_id,
-    );
-    let status = event.status_enum()?;
-    let knows_it = event.speaker_id == Some(actor.id);
-    if !policies::can_view_event(status, can_manage) && !knows_it {
-        return Err(AppError::NotFound);
-    }
-    if !can_manage {
+    let status = actor_row.account_status()?;
+    if !policies::can_manage_events(role, status) {
         return Err(AppError::Forbidden);
     }
-    Ok((
-        Guarded {
-            event,
-            status,
-            actor_role: role,
-            users: rows,
-        },
-        requested,
-    ))
+    let status = event.status_enum()?;
+    Ok(Guarded { event, status })
 }
 
 fn transition(from: EventStatus, to: &str) -> AppError {
@@ -279,68 +210,23 @@ fn transition(from: EventStatus, to: &str) -> AppError {
     }
 }
 
-/// The event's speaker with the profile, for `EventView`. Read after the write committed.
-///
-/// # Errors
-/// Database errors.
-pub async fn speaker_of<C: ConnectionTrait>(
-    db: &C,
-    event: &Model,
-) -> Result<Option<(users::Model, Option<speaker_profiles::Model>)>, AppError> {
-    let Some(speaker_id) = event.speaker_id else {
-        return Ok(None);
-    };
-    let Some(user) = users::Entity::find_by_id(speaker_id).one(db).await? else {
-        return Ok(None);
-    };
-    let profile = speaker_profiles::Model::find_by_user_id(db, user.id).await?;
-    Ok(Some((user, profile)))
-}
-
 // ---------------------------------------------------------------------------------------------
 // create
 // ---------------------------------------------------------------------------------------------
 
-/// Create a draft (FR-EVT-01). Locks only `users`: the actor and the requested speaker.
+/// Create a draft (FR-EVT-01). Locks only `users`: the actor `FOR SHARE`.
 ///
 /// # Errors
 /// `forbidden`, `validation_failed`, database errors.
 pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Model, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let requested = match p.speaker_id.as_deref() {
-        Some(raw) => Some(resolve_speaker(&tx, raw).await?),
-        None => None,
-    };
-    let mut ids = vec![actor.id];
-    if let Some(Requested::Id(id)) = &requested {
-        ids.push(*id);
-    }
-    let rows = users::Model::find_by_ids_for_share(&tx, &ids).await?;
-    let actor_row = locked(&rows, actor.id).ok_or(AppError::Unauthorized)?;
+    let rows = users::Model::find_by_ids_for_share(&tx, &[actor.id]).await?;
+    let actor_row = rows.first().ok_or(AppError::Unauthorized)?;
     let role = actor_row.role()?;
-    if !policies::can_create_event(role, actor_row.account_status()?) {
+    let status = actor_row.account_status()?;
+    if !policies::can_manage_events(role, status) {
         return Err(AppError::Forbidden);
     }
-    let speaker_id = if policies::can_assign_speaker(role) {
-        match requested {
-            None => None,
-            Some(Requested::Unknown) => return Err(speaker_not_eligible()),
-            Some(Requested::Id(id)) => {
-                let row = locked(&rows, id).ok_or_else(speaker_not_eligible)?;
-                if !is_eligible(row)? {
-                    return Err(speaker_not_eligible());
-                }
-                Some(id)
-            }
-        }
-    } else {
-        // A speaker is always the speaker of their own events; naming anyone else is 403.
-        match requested {
-            None => Some(actor.id),
-            Some(Requested::Id(id)) if id == actor.id => Some(actor.id),
-            Some(_) => return Err(AppError::Forbidden),
-        }
-    };
 
     let mut errs = FieldErrors::default();
     if p.starts_at <= Utc::now() {
@@ -361,6 +247,18 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     check_location(&mut errs, &location);
     errs.finish()?;
 
+    let speaker_id = if let Some(spk_pid_str) = p.speaker_id {
+        let spk_pid = parse_pid(&spk_pid_str)?;
+        let spk = users::Entity::find()
+            .filter(users::Column::Pid.eq(spk_pid))
+            .lock_shared()
+            .one(&tx)
+            .await?;
+        spk.map(|u| u.id)
+    } else {
+        None
+    };
+
     let event = ActiveModel {
         title: Set(p.title),
         description: Set(p.description),
@@ -374,6 +272,11 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         capacity: Set(p.capacity),
         registration_closes_at: Set(p.registration_closes_at.map(|d| d.fixed_offset())),
         cancellation_deadline: Set(p.cancellation_deadline.map(|d| d.fixed_offset())),
+        speaker_applications_enabled: Set(true),
+        speaker_application_closes_at: Set(None),
+        speaker_materials_closes_at: Set(None),
+        max_speakers: Set(None),
+        approved_speaker_count: Set(0),
         speaker_id: Set(speaker_id),
         created_by: Set(actor.id),
         status: Set(EventStatus::Draft.as_str().to_string()),
@@ -394,8 +297,7 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
 ///
 /// # Errors
 /// `not_found`, `forbidden`, `invalid_state_transition`, `capacity_below_registrations`,
-/// `validation_failed`, database errors.
-#[allow(clippy::too_many_lines)]
+/// `speaker_limit_below_approved`, `validation_failed`, database errors.
 pub async fn update(
     ctx: &AppContext,
     actor: &Actor,
@@ -403,37 +305,9 @@ pub async fn update(
     patch: EventPatch,
 ) -> Result<Model, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let new_speaker_pid = patch.speaker_id.as_ref().and_then(|s| s.as_deref());
-    let (g, requested) = lock_and_guard(&tx, actor, pid, new_speaker_pid).await?;
-    if patch.speaker_id.is_some() && !policies::can_assign_speaker(g.actor_role) {
-        return Err(AppError::Forbidden);
-    }
+    let g = lock_and_guard(&tx, actor, pid).await?;
     if !matches!(g.status, EventStatus::Draft | EventStatus::Published) {
         return Err(transition(g.status, g.status.as_str()));
-    }
-
-    // Speaker change. `Some(None)` clears it, on a draft only.
-    let mut speaker_id = g.event.speaker_id;
-    if let Some(change) = &patch.speaker_id {
-        if change.is_none() {
-            if g.status != EventStatus::Draft {
-                return Err(AppError::validation(
-                    "speaker_id",
-                    "speaker_required",
-                    "Event đã công khai phải có diễn giả.",
-                ));
-            }
-            speaker_id = None;
-        } else {
-            let Some(Requested::Id(id)) = requested else {
-                return Err(speaker_not_eligible());
-            };
-            let row = locked(&g.users, id).ok_or_else(speaker_not_eligible)?;
-            if !is_eligible(row)? {
-                return Err(speaker_not_eligible());
-            }
-            speaker_id = Some(id);
-        }
     }
 
     if patch
@@ -443,7 +317,16 @@ pub async fn update(
         return Err(AppError::CapacityBelowRegistrations);
     }
 
-    // Merged values (E8).
+    if let Some(Some(limit)) = patch.max_speakers {
+        if limit < g.event.approved_speaker_count {
+            return Err(AppError::SpeakerLimitBelowApproved {
+                approved_speaker_count: g.event.approved_speaker_count,
+                max_speakers: limit,
+            });
+        }
+    }
+
+    // Merged values.
     let starts_at = patch
         .starts_at
         .unwrap_or_else(|| g.event.starts_at.to_utc());
@@ -454,6 +337,13 @@ pub async fn update(
     let cancellation_deadline = patch
         .cancellation_deadline
         .unwrap_or_else(|| g.event.cancellation_deadline.map(|d| d.to_utc()));
+    let speaker_application_closes_at = patch
+        .speaker_application_closes_at
+        .unwrap_or_else(|| g.event.speaker_application_closes_at.map(|d| d.to_utc()));
+    let speaker_materials_closes_at = patch
+        .speaker_materials_closes_at
+        .unwrap_or_else(|| g.event.speaker_materials_closes_at.map(|d| d.to_utc()));
+
     let location = match patch.location {
         Some(l) => l.normalized(),
         None => LocationInput {
@@ -464,8 +354,6 @@ pub async fn update(
         },
     };
     let mut errs = FieldErrors::default();
-    // Only a start that actually moves must be in the future: resending the stored value of a
-    // running event is a no-op, not an error.
     let stored_start = g.event.starts_at.to_utc();
     if patch
         .starts_at
@@ -484,6 +372,29 @@ pub async fn update(
         registration_closes_at,
         cancellation_deadline,
     );
+    if speaker_application_closes_at.is_some_and(|d| d > starts_at) {
+        errs.push(
+            "speaker_application_closes_at",
+            "deadline_after_start",
+            "Mốc đóng nhận đề xuất không được sau thời gian bắt đầu.",
+        );
+    }
+    if speaker_materials_closes_at.is_some_and(|d| d > starts_at) {
+        errs.push(
+            "speaker_materials_closes_at",
+            "deadline_after_start",
+            "Mốc đóng nộp tài liệu không được sau thời gian bắt đầu.",
+        );
+    }
+    if let Some(Some(max)) = patch.max_speakers {
+        if !(1..=1000).contains(&max) {
+            errs.push(
+                "max_speakers",
+                "out_of_range",
+                "Giới hạn số diễn giả phải từ 1 đến 1000.",
+            );
+        }
+    }
     check_location(&mut errs, &location);
     errs.finish()?;
 
@@ -508,7 +419,33 @@ pub async fn update(
     am.venue_name = Set(location.venue_name);
     am.venue_address = Set(location.venue_address);
     am.online_url = Set(location.online_url);
-    am.speaker_id = Set(speaker_id);
+
+    if let Some(enabled) = patch.speaker_applications_enabled {
+        am.speaker_applications_enabled = Set(enabled);
+    }
+    if let Some(closes_at) = patch.speaker_application_closes_at {
+        am.speaker_application_closes_at = Set(closes_at.map(|d| d.fixed_offset()));
+    }
+    if let Some(materials_at) = patch.speaker_materials_closes_at {
+        am.speaker_materials_closes_at = Set(materials_at.map(|d| d.fixed_offset()));
+    }
+    if let Some(max_spk) = patch.max_speakers {
+        am.max_speakers = Set(max_spk);
+    }
+    if let Some(spk_opt) = patch.speaker_id {
+        if let Some(spk_pid_str) = spk_opt {
+            let spk_pid = parse_pid(&spk_pid_str)?;
+            let spk = users::Entity::find()
+                .filter(users::Column::Pid.eq(spk_pid))
+                .lock_shared()
+                .one(&tx)
+                .await?;
+            am.speaker_id = Set(spk.map(|u| u.id));
+        } else {
+            am.speaker_id = Set(None);
+        }
+    }
+
     let event = am.update(&tx).await?;
     tx.commit().await?;
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event updated");
@@ -525,7 +462,7 @@ pub async fn update(
 /// `not_found`, `forbidden`, `invalid_state_transition`, database errors.
 pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (g, _) = lock_and_guard(&tx, actor, pid, None).await?;
+    let g = lock_and_guard(&tx, actor, pid).await?;
     if g.status != EventStatus::Draft {
         return Err(transition(g.status, "deleted"));
     }
@@ -568,8 +505,7 @@ async fn after_publish_commit(ctx: &AppContext, outbox_id: i64) {
 ///
 /// # Errors
 /// `not_found`, `forbidden`, `invalid_state_transition`, `validation_failed`
-/// (`speaker_required`, `speaker_not_eligible`, `starts_in_past`, `registration_closes_in_past`),
-/// database errors.
+/// (`starts_in_past`, `registration_closes_in_past`), database errors.
 pub async fn publish_in_tx(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<Model, AppError> {
     publish_tx(ctx, actor, pid).await.map(|(event, _)| event)
 }
@@ -582,24 +518,13 @@ async fn publish_tx(
     pid: &str,
 ) -> Result<(Model, Option<i64>), AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (g, _) = lock_and_guard(&tx, actor, pid, None).await?;
+    let g = lock_and_guard(&tx, actor, pid).await?;
     match g.status {
         EventStatus::Published => return Ok((g.event, None)),
         EventStatus::Cancelled | EventStatus::Completed => {
             return Err(transition(g.status, "published"));
         }
         EventStatus::Draft => {}
-    }
-    let speaker_id = g.event.speaker_id.ok_or_else(|| {
-        AppError::validation(
-            "speaker_id",
-            "speaker_required",
-            "Cần chọn diễn giả trước khi công khai event.",
-        )
-    })?;
-    let speaker = locked(&g.users, speaker_id).ok_or_else(speaker_not_eligible)?;
-    if !is_eligible(speaker)? {
-        return Err(speaker_not_eligible());
     }
     let now = Utc::now();
     let mut errs = FieldErrors::default();
@@ -626,8 +551,7 @@ async fn publish_tx(
     am.status = Set(EventStatus::Published.as_str().to_string());
     am.published_at = Set(Some(now.fixed_offset()));
     let event = am.update(&tx).await?;
-    // Design 10.4.4: the outbox row commits with the status change, or neither does. The bound is
-    // an id limit, not a snapshot (10.5.1).
+
     let outbox_id = tx
         .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
@@ -663,7 +587,7 @@ pub async fn cancel(
     reason: String,
 ) -> Result<Model, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (g, _) = lock_and_guard(&tx, actor, pid, None).await?;
+    let g = lock_and_guard(&tx, actor, pid).await?;
     match g.status {
         EventStatus::Cancelled => return Ok(g.event),
         EventStatus::Draft | EventStatus::Completed => {
@@ -689,18 +613,9 @@ pub async fn cancel(
 #[derive(Debug)]
 pub struct EventWithContext {
     pub event: Model,
-    pub speaker: Option<(users::Model, Option<speaker_profiles::Model>)>,
-    /// `None` for a guest (`viewer: null`); otherwise whether the viewer manages this event.
-    pub viewer_can_manage: Option<bool>,
-    /// The viewer's own registration for this event, any status (R8); `None` for a guest.
-    pub viewer_registration: Option<event_registrations::Model>,
-}
-
-/// A list row: the event and its speaker card.
-#[derive(Debug)]
-pub struct EventSummaryRow {
-    pub event: Model,
-    pub speaker: Option<(users::Model, Option<speaker_profiles::Model>)>,
+    pub viewer_is_admin: bool,
+    pub viewer_participation: Option<ViewerParticipationView>,
+    pub is_guest: bool,
 }
 
 /// Which list a filter is for (E11).
@@ -708,7 +623,7 @@ pub struct EventSummaryRow {
 pub enum ListScope {
     /// `GET /events`: no drafts, defaults to upcoming published events.
     Public,
-    /// `GET /me/events` and `GET /admin/events`: every status, no defaults.
+    /// `GET /admin/events`: every status, no defaults.
     Own,
 }
 
@@ -745,7 +660,6 @@ pub struct RawEventFilter {
     pub from: Option<String>,
     pub to: Option<String>,
     pub location_type: Option<String>,
-    pub speaker_id: Option<String>,
     pub q: Option<String>,
     pub sort: Option<String>,
 }
@@ -757,8 +671,6 @@ pub struct EventFilter {
     pub from: Option<DateTime<Utc>>,
     pub to: Option<DateTime<Utc>>,
     pub location_type: Option<LocationType>,
-    /// A user pid; a pid nobody has matches nothing.
-    pub speaker_pid: Option<Uuid>,
     /// Raw search text (2-100 chars); escaped when the query is built.
     pub q: Option<String>,
     pub sort: EventSort,
@@ -788,7 +700,7 @@ impl EventFilter {
     ///
     /// # Errors
     /// `validation_failed` on `status` (unknown, or `draft` on the public list), `from`, `to`,
-    /// `location_type`, `speaker_id` (malformed) or `sort`.
+    /// `location_type`, or `sort`.
     pub fn parse(scope: ListScope, raw: RawEventFilter) -> Result<Self, AppError> {
         let mut status = raw
             .status
@@ -819,74 +731,23 @@ impl EventFilter {
                 })
             })
             .transpose()?;
-        let speaker_pid = raw
-            .speaker_id
-            .as_deref()
-            .map(|v| {
-                Uuid::parse_str(v).map_err(|_| {
-                    AppError::validation(
-                        "speaker_id",
-                        "invalid_speaker_id",
-                        "speaker_id không hợp lệ.",
-                    )
-                })
-            })
-            .transpose()?;
         Ok(Self {
             status,
             from,
             to: parse_time("to", raw.to.as_deref())?,
             location_type,
-            speaker_pid,
             q: raw.q,
             sort: EventSort::parse(raw.sort.as_deref())?,
         })
     }
 }
 
-type SpeakerCard = (users::Model, Option<speaker_profiles::Model>);
-
-/// Speaker users and profiles of a page, two queries in total (no N+1).
-async fn load_speakers<C: ConnectionTrait>(
-    db: &C,
-    events: &[Model],
-) -> Result<HashMap<i64, SpeakerCard>, AppError> {
-    let mut ids: Vec<i64> = events.iter().filter_map(|e| e.speaker_id).collect();
-    ids.sort_unstable();
-    ids.dedup();
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = users::Entity::find()
-        .filter(users::Column::Id.is_in(ids.clone()))
-        .all(db)
-        .await?;
-    let mut profiles: HashMap<i64, speaker_profiles::Model> = speaker_profiles::Entity::find()
-        .filter(speaker_profiles::Column::UserId.is_in(ids))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|p| (p.user_id, p))
-        .collect();
-    Ok(rows
-        .into_iter()
-        .map(|u| {
-            let profile = profiles.remove(&u.id);
-            (u.id, (u, profile))
-        })
-        .collect())
-}
-
 async fn list_rows(
     ctx: &AppContext,
     filter: EventFilter,
-    only_speaker: Option<i64>,
     page: &PageParams,
-) -> Result<PageResponse<EventSummaryRow>, AppError> {
+) -> Result<PageResponse<Model>, AppError> {
     let mut select = Entity::find();
-    if let Some(id) = only_speaker {
-        select = select.filter(EventColumn::SpeakerId.eq(id));
-    }
     if let Some(status) = filter.status {
         select = select.filter(EventColumn::Status.eq(status.as_str()));
     }
@@ -899,17 +760,7 @@ async fn list_rows(
     if let Some(kind) = filter.location_type {
         select = select.filter(EventColumn::LocationType.eq(kind.as_str()));
     }
-    if let Some(pid) = filter.speaker_pid {
-        let speaker_ids = Query::select()
-            .column(users::Column::Id)
-            .from(users::Entity)
-            .and_where(users::Column::Pid.eq(pid))
-            .to_owned();
-        select = select.filter(EventColumn::SpeakerId.in_subquery(speaker_ids));
-    }
     if let Some(q) = filter.q.as_deref() {
-        // Constant SQL text, `q` only as a bind value; `\`, `%` and `_` are literal (see
-        // `admin_users::list` for why the escape is `chr(92)` and not `ilike().escape()`).
         select = select.filter(Expr::cust_with_values(
             r#""events"."title" ILIKE $1 ESCAPE chr(92)"#,
             [ilike_pattern(q)],
@@ -929,19 +780,7 @@ async fn list_rows(
             .order_by_with_nulls(EventColumn::PublishedAt, Order::Desc, NullOrdering::Last)
             .order_by_desc(EventColumn::Id),
     };
-    let fetched = fetch_page(&ctx.db, select, page).await?;
-    let speakers = load_speakers(&ctx.db, &fetched.page).await?;
-    Ok(PageResponse {
-        meta: fetched.meta,
-        page: fetched
-            .page
-            .into_iter()
-            .map(|event| {
-                let speaker = event.speaker_id.and_then(|id| speakers.get(&id).cloned());
-                EventSummaryRow { event, speaker }
-            })
-            .collect(),
-    })
+    fetch_page(&ctx.db, select, page).await
 }
 
 /// `GET /events` (#24). Drafts never appear.
@@ -952,28 +791,11 @@ pub async fn list_public(
     ctx: &AppContext,
     filter: EventFilter,
     page: &PageParams,
-) -> Result<PageResponse<EventSummaryRow>, AppError> {
-    // Belt and braces: even a hand-built filter cannot list drafts here.
+) -> Result<PageResponse<Model>, AppError> {
     if matches!(filter.status, None | Some(EventStatus::Draft)) {
         return Err(invalid_status());
     }
-    list_rows(ctx, filter, None, page).await
-}
-
-/// `GET /me/events` (#17): the caller's events in every status.
-///
-/// # Errors
-/// `forbidden` unless the caller is currently a speaker, database errors.
-pub async fn list_mine(
-    ctx: &AppContext,
-    actor: &Actor,
-    filter: EventFilter,
-    page: &PageParams,
-) -> Result<PageResponse<EventSummaryRow>, AppError> {
-    if actor.role != Role::Speaker {
-        return Err(AppError::Forbidden);
-    }
-    list_rows(ctx, filter, Some(actor.id), page).await
+    list_rows(ctx, filter, page).await
 }
 
 /// `GET /admin/events` (#42): every event.
@@ -985,15 +807,14 @@ pub async fn list_admin(
     actor: &Actor,
     filter: EventFilter,
     page: &PageParams,
-) -> Result<PageResponse<EventSummaryRow>, AppError> {
-    if !actor.is_admin() {
+) -> Result<PageResponse<Model>, AppError> {
+    if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
-    list_rows(ctx, filter, None, page).await
+    list_rows(ctx, filter, page).await
 }
 
-/// `GET /events/{id}` (#25). A draft the viewer cannot manage is `404`, like an unknown or
-/// malformed id. An ex-speaker is not an owner (E2), so their own draft is `404` here.
+/// `GET /events/{id}` (#25). A draft the viewer cannot manage is `404`.
 ///
 /// # Errors
 /// `not_found`, database errors.
@@ -1008,20 +829,154 @@ pub async fn get_for_viewer(
         .one(&ctx.db)
         .await?
         .ok_or(AppError::NotFound)?;
-    let viewer_can_manage =
-        viewer.map(|a| policies::can_manage_event(a.id, a.role, a.status, event.speaker_id));
-    if !policies::can_view_event(event.status_enum()?, viewer_can_manage.unwrap_or(false)) {
+
+    let is_guest = viewer.is_none();
+    let viewer_is_admin = viewer.is_some_and(|a| policies::can_manage_events(a.role, a.status));
+
+    if !policies::can_view_event(event.status_enum()?, viewer_is_admin) {
         return Err(AppError::NotFound);
     }
-    let speaker = speaker_of(&ctx.db, &event).await?;
-    let viewer_registration = match viewer {
-        Some(a) => registrations::find_for_viewer(&ctx.db, event.id, a.id).await?,
-        None => None,
+
+    let viewer_participation = if let Some(actor) = viewer {
+        use crate::models::_entities::{event_participations, speaker_submissions};
+        let p_opt = event_participations::Entity::find()
+            .filter(event_participations::Column::EventId.eq(event.id))
+            .filter(event_participations::Column::UserId.eq(actor.id))
+            .filter(event_participations::Column::Status.is_in([
+                "registered",
+                "pending",
+                "approved",
+            ]))
+            .one(&ctx.db)
+            .await?;
+
+        if let Some(p) = p_opt {
+            if p.participation_type == "attendee" {
+                Some(ViewerParticipationView {
+                    kind: "attendee".to_string(),
+                    status: p.status,
+                    registration_id: Some(p.pid),
+                    submission_id: None,
+                })
+            } else if p.participation_type == "speaker" {
+                let sub = speaker_submissions::Entity::find()
+                    .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
+                    .one(&ctx.db)
+                    .await?;
+                Some(ViewerParticipationView {
+                    kind: "speaker".to_string(),
+                    status: p.status,
+                    registration_id: None,
+                    submission_id: sub.map(|s| s.pid),
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    } else {
+        None
     };
+
     Ok(EventWithContext {
         event,
-        speaker,
-        viewer_can_manage,
-        viewer_registration,
+        viewer_is_admin,
+        viewer_participation,
+        is_guest,
     })
+}
+
+// ---------------------------------------------------------------------------------------------
+// public program (Feature 14 / API-16)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct PublicProgramRow {
+    pub submission_pid: Uuid,
+    pub topic_title: String,
+    pub topic_description: Option<String>,
+    pub tags: Vec<String>,
+    pub estimated_duration_minutes: Option<i32>,
+    pub speaker_pid: Uuid,
+    pub speaker_name: String,
+    pub speaker_bio: Option<String>,
+}
+
+/// Public event program query (API-16).
+/// Returns approved speaker submissions for published, completed, or cancelled events.
+/// Strips all private fields (`notes_to_admin`, `review_note`, files, emails).
+pub async fn public_program(
+    ctx: &AppContext,
+    event_pid: &str,
+    page: &PageParams,
+) -> Result<(Model, PageResponse<PublicProgramRow>), AppError> {
+    let pid = parse_pid(event_pid)?;
+    let event = Entity::find()
+        .filter(EventColumn::Pid.eq(pid))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if event.status_enum()? == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+
+    use crate::models::_entities::{event_participations, speaker_submissions, users};
+    let select = speaker_submissions::Entity::find()
+        .inner_join(event_participations::Entity)
+        .filter(event_participations::Column::EventId.eq(event.id))
+        .filter(event_participations::Column::ParticipationType.eq("speaker"))
+        .filter(event_participations::Column::Status.eq("approved"))
+        .order_by_with_nulls(
+            speaker_submissions::Column::ReviewedAt,
+            Order::Asc,
+            NullOrdering::Last,
+        )
+        .order_by_asc(speaker_submissions::Column::Id);
+
+    let fetched = fetch_page(&ctx.db, select, page).await?;
+
+    let part_ids: Vec<i64> = fetched.page.iter().map(|s| s.participation_id).collect();
+    let participations = event_participations::Entity::find()
+        .filter(event_participations::Column::Id.is_in(part_ids))
+        .all(&ctx.db)
+        .await?;
+    let user_ids: Vec<i64> = participations.iter().map(|p| p.user_id).collect();
+    let users_map: HashMap<i64, users::Model> = users::Entity::find()
+        .filter(users::Column::Id.is_in(user_ids))
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|u| (u.id, u))
+        .collect();
+    let part_map: HashMap<i64, &event_participations::Model> =
+        participations.iter().map(|p| (p.id, p)).collect();
+
+    let rows = fetched
+        .page
+        .into_iter()
+        .filter_map(|sub| {
+            let part = part_map.get(&sub.participation_id)?;
+            let user = users_map.get(&part.user_id)?;
+            Some(PublicProgramRow {
+                submission_pid: sub.pid,
+                topic_title: sub.topic_title,
+                topic_description: sub.topic_description,
+                tags: sub.tags,
+                estimated_duration_minutes: sub.estimated_duration_minutes,
+                speaker_pid: user.pid,
+                speaker_name: user.name.clone(),
+                speaker_bio: sub.speaker_bio,
+            })
+        })
+        .collect();
+
+    Ok((
+        event,
+        PageResponse {
+            meta: fetched.meta,
+            page: rows,
+        },
+    ))
 }

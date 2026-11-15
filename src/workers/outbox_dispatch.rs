@@ -16,9 +16,27 @@ use crate::{
 };
 
 /// Job payload: the internal id only (design 10.1).
+///
+/// Serde ignores unknown fields by default (no `deny_unknown_fields`), so legacy
+/// `pg_loco_queue` entries containing extra speaker metadata remain deserializable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutboxDispatchArgs {
     pub outbox_event_id: i64,
+}
+
+/// Backward-compatible shape of `outbox_events.payload` for `event.published` rows.
+///
+/// v1.3 writes only `{"event_pid": "<uuid>"}`, while historical rows may carry
+/// `speaker_id` / `speaker_name` or omit optional fields. All fields default safely
+/// so pending outbox rows are never dropped or failed on deserialization.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventPublishedOutboxPayload {
+    #[serde(default)]
+    pub event_pid: Option<uuid::Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_id: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speaker_name: Option<String>,
 }
 
 pub struct OutboxDispatchWorker {
@@ -225,6 +243,59 @@ mod tests {
             r#"{"outbox_event_id":9}"#
         );
         assert_eq!(outbox::unique_key(9), "outbox:9");
+    }
+
+    #[test]
+    fn outbox_dispatch_args_deserializes_v13_and_legacy_queue_payloads() {
+        let v13: OutboxDispatchArgs = serde_json::from_str(r#"{"outbox_event_id":9}"#).unwrap();
+        assert_eq!(v13, OutboxDispatchArgs { outbox_event_id: 9 });
+
+        let legacy_with_speaker: OutboxDispatchArgs =
+            serde_json::from_str(r#"{"outbox_event_id":9,"speaker_id":42,"speaker_name":"Minh"}"#)
+                .unwrap();
+        assert_eq!(
+            legacy_with_speaker,
+            OutboxDispatchArgs { outbox_event_id: 9 }
+        );
+
+        let legacy_with_nulls: OutboxDispatchArgs =
+            serde_json::from_str(r#"{"outbox_event_id":9,"speaker_id":null,"speaker_name":null}"#)
+                .unwrap();
+        assert_eq!(legacy_with_nulls, OutboxDispatchArgs { outbox_event_id: 9 });
+    }
+
+    #[test]
+    fn event_published_outbox_payload_is_backward_compatible() {
+        let pid = uuid::Uuid::new_v4();
+
+        let v13_json = serde_json::json!({ "event_pid": pid });
+        let v13: EventPublishedOutboxPayload = serde_json::from_value(v13_json).unwrap();
+        assert_eq!(v13.event_pid, Some(pid));
+        assert_eq!(v13.speaker_id, None);
+        assert_eq!(v13.speaker_name, None);
+        assert_eq!(
+            serde_json::to_value(&v13).unwrap(),
+            serde_json::json!({ "event_pid": pid })
+        );
+
+        let legacy_int: EventPublishedOutboxPayload = serde_json::from_str(&format!(
+            r#"{{"event_pid":"{pid}","speaker_id":42,"speaker_name":"Minh"}}"#
+        ))
+        .unwrap();
+        assert_eq!(legacy_int.event_pid, Some(pid));
+        assert_eq!(legacy_int.speaker_id, Some(serde_json::json!(42)));
+        assert_eq!(legacy_int.speaker_name.as_deref(), Some("Minh"));
+
+        let legacy_uuid_speaker: EventPublishedOutboxPayload = serde_json::from_str(&format!(
+            r#"{{"event_pid":"{pid}","speaker_id":"{}","speaker_name":null}}"#,
+            uuid::Uuid::new_v4()
+        ))
+        .unwrap();
+        assert_eq!(legacy_uuid_speaker.event_pid, Some(pid));
+        assert_eq!(legacy_uuid_speaker.speaker_name, None);
+
+        let minimal_empty: EventPublishedOutboxPayload = serde_json::from_str("{}").unwrap();
+        assert_eq!(minimal_empty, EventPublishedOutboxPayload::default());
     }
 
     #[tokio::test]

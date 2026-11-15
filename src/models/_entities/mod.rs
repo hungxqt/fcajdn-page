@@ -3,10 +3,15 @@
 pub mod prelude;
 
 pub mod email_notifications;
-pub mod event_registrations;
+pub mod event_participations;
+#[allow(deprecated)]
+#[deprecated(note = "Use event_participations instead")]
+pub use event_participations as event_registrations;
 pub mod events;
 pub mod notification_preferences;
 pub mod outbox_events;
 pub mod speaker_applications;
 pub mod speaker_profiles;
+pub mod speaker_submission_files;
+pub mod speaker_submissions;
 pub mod users;

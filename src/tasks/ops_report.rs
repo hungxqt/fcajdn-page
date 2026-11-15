@@ -57,8 +57,8 @@ cargo loco task ops_report [allow_degraded:true]"
             queue_failed_total = snapshot.queue_failed_total,
             queue_table_missing = snapshot.queue_table_missing,
             registration_counter_drift = snapshot.registration_counter_drift,
+            approved_speaker_count_drift = snapshot.approved_speaker_count_drift,
             published_without_outbox = snapshot.published_without_outbox,
-            speaker_without_profile = snapshot.speaker_without_profile,
             "ops_report threshold breach"
         );
 

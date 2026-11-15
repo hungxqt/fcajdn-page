@@ -14,7 +14,7 @@
 //!   rounds. Every round must end in one of the serialisable outcomes, with no 5xx (a `40P01`
 //!   deadlock or a lock timeout would surface as one), and the split is printed.
 //!
-//! The services are called directly with an `Actor`, so a revoked speaker's stale token (the
+//! The services are called directly with an `Actor`, so a revoked admin's stale token (the
 //! `token_version` check) cannot intervene before the locks are reached.
 
 use std::{
@@ -33,10 +33,7 @@ use event_platform::{
         _entities::users,
         events::{LocationType, Model as EventModel},
     },
-    services::{
-        admin_users,
-        events::{self, EventPatch, LocationInput, NewEvent},
-    },
+    services::events::{self, EventPatch, LocationInput, NewEvent},
 };
 use loco_rs::{app::AppContext, testing::prelude::*};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
@@ -44,9 +41,7 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use tokio::sync::Barrier;
 
-use crate::support::{
-    create_admin, create_speaker, insert_event, login, reload, row, TEST_PASSWORD,
-};
+use crate::support::{create_admin, insert_event, login, reload, row, TEST_PASSWORD};
 
 /// Every job reports `Ok(Some(event))`, `Ok(None)` (no event to report) or the service error.
 pub(crate) type Out = Result<Option<EventModel>, AppError>;
@@ -199,9 +194,19 @@ pub(crate) fn actor_of(user: &users::Model) -> Actor {
     }
 }
 
-pub(crate) fn revoke(ctx: &AppContext, admin: &Actor, speaker: &users::Model) -> Job {
-    let (ctx, admin, pid) = (ctx.clone(), admin.clone(), speaker.pid.to_string());
-    unit(async move { admin_users::revoke_speaker(&ctx, &admin, &pid, "Code of conduct.").await })
+pub(crate) fn revoke(ctx: &AppContext, target: &users::Model) -> Job {
+    let (ctx, user_id) = (ctx.clone(), target.id);
+    unit(async move {
+        let tx = ctx.db.begin().await?;
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE users SET role = 'user', token_version = token_version + 1 WHERE id = $1",
+            [user_id.into()],
+        ))
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    })
 }
 
 pub(crate) fn publish(ctx: &AppContext, actor: &Actor, pid: &str) -> Job {
@@ -219,7 +224,7 @@ fn update(ctx: &AppContext, actor: &Actor, pid: &str, patch: EventPatch) -> Job 
     ev(async move { events::update(&ctx, &actor, &pid, patch).await })
 }
 
-fn new_event(speaker_pid: Option<String>) -> NewEvent {
+fn new_event() -> NewEvent {
     let starts_at = Utc::now() + chrono::Duration::days(7);
     NewEvent {
         title: "Created under race".to_string(),
@@ -236,13 +241,13 @@ fn new_event(speaker_pid: Option<String>) -> NewEvent {
         capacity: 10,
         registration_closes_at: None,
         cancellation_deadline: None,
-        speaker_id: speaker_pid,
+        speaker_id: None,
     }
 }
 
-fn create(ctx: &AppContext, actor: &Actor, speaker_pid: Option<String>) -> Job {
+fn create(ctx: &AppContext, actor: &Actor) -> Job {
     let (ctx, actor) = (ctx.clone(), actor.clone());
-    ev(async move { events::create(&ctx, &actor, new_event(speaker_pid)).await })
+    ev(async move { events::create(&ctx, &actor, new_event()).await })
 }
 
 fn title_patch(title: &str) -> EventPatch {
@@ -276,19 +281,29 @@ async fn scalar(ctx: &AppContext, sql: &str) -> i64 {
         .unwrap()
 }
 
-/// Back to a live speaker (rounds reuse one speaker; `token_version` is irrelevant to services).
+/// Back to an active admin (rounds reuse one admin; `token_version` is irrelevant to services).
 pub(crate) async fn reinstate(ctx: &AppContext, user_id: i64) {
     exec(
         ctx,
-        &format!("UPDATE users SET role = 'speaker' WHERE id = {user_id}"),
+        &format!(
+            "UPDATE users SET role = 'admin', status = 'active', status_reason = NULL, \
+             status_changed_at = NULL WHERE id = {user_id}"
+        ),
     )
     .await;
 }
 
-/// What a revoke does to the row, as one statement for the holder transaction.
+/// What an admin demotion does to the row, as one statement for the holder transaction.
 pub(crate) fn revoke_sql(user_id: i64) -> String {
     format!(
         "UPDATE users SET role = 'user', token_version = token_version + 1 WHERE id = {user_id}"
+    )
+}
+
+fn suspend_sql(user_id: i64) -> String {
+    format!(
+        "UPDATE users SET status = 'suspended', status_reason = 'Suspended in test', \
+         status_changed_at = now(), token_version = token_version + 1 WHERE id = {user_id}"
     )
 }
 
@@ -357,42 +372,28 @@ pub(crate) async fn blocked_then(
 pub(crate) struct World {
     pub(crate) ctx: AppContext,
     pub(crate) admin: users::Model,
-    pub(crate) speaker: users::Model,
+    pub(crate) co_admin: users::Model,
 }
 
 pub(crate) async fn world() -> World {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = boot.app_context.clone();
     let admin = create_admin(&ctx, "boss@example.test").await;
-    let speaker = create_speaker(&ctx, "talker@example.test").await;
+    let co_admin = create_admin(&ctx, "co_boss@example.test").await;
     World {
         ctx,
         admin,
-        speaker,
+        co_admin,
     }
 }
 
 impl World {
     pub(crate) async fn draft(&self) -> String {
-        insert_event(
-            &self.ctx,
-            self.admin.id,
-            Some(self.speaker.id),
-            "draft",
-            &[],
-        )
-        .await
+        insert_event(&self.ctx, self.admin.id, "draft", &[]).await
     }
 
     async fn published(&self, extra: &[(&str, &str)]) -> String {
-        insert_event(
-            &self.ctx,
-            self.admin.id,
-            Some(self.speaker.id),
-            "published",
-            extra,
-        )
-        .await
+        insert_event(&self.ctx, self.admin.id, "published", extra).await
     }
 }
 
@@ -400,24 +401,24 @@ impl World {
 // TC-SPK-CON-01 (a)
 // ---------------------------------------------------------------------------------------------
 
-/// The speaker's row is held `FOR UPDATE`; publish waits for it (proven), the holder revokes and
+/// The admin's row is held `FOR UPDATE`; publish waits for it (proven), the holder demotes and
 /// commits, publish answers 403 and the event is still a draft.
 ///
-/// Without `FOR SHARE` on the speaker's row, publish would not wait: it would read the
-/// still-committed `role = speaker`, find the speaker eligible and answer 200.
+/// Without `FOR SHARE` on the admin's row, publish would not wait: it would read the
+/// still-committed `role = admin`, find the actor eligible and answer 200.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn publish_waits_for_the_speaker_row_and_is_refused_after_the_revoke() {
+async fn publish_waits_for_the_admin_row_and_is_refused_after_demotion() {
     let w = world().await;
     let pid = w.draft().await;
-    let speaker = actor_of(&w.speaker);
+    let admin = actor_of(&w.admin);
 
     let out = blocked_then(
         &w.ctx,
         "users",
-        w.speaker.id,
-        &revoke_sql(w.speaker.id),
-        publish(&w.ctx, &speaker, &pid),
+        w.admin.id,
+        &revoke_sql(w.admin.id),
+        publish(&w.ctx, &admin, &pid),
     )
     .await;
 
@@ -425,118 +426,66 @@ async fn publish_waits_for_the_speaker_row_and_is_refused_after_the_revoke() {
     let event = row(&w.ctx, &pid).await;
     assert_eq!(event.status, "draft");
     assert!(event.published_at.is_none());
-    let user = reload(&w.ctx, w.speaker.id).await;
+    let user = reload(&w.ctx, w.admin.id).await;
     assert_eq!(user.role, "user");
-    assert_eq!(user.token_version, w.speaker.token_version + 1);
+    assert_eq!(user.token_version, w.admin.token_version + 1);
 }
 
-/// Same shape for the other writes of a speaker on their own event: each must wait for the users
-/// row and then be refused (update, cancel) or see the new state (create).
+/// Same shape for update (demotion) and cancel (suspension): each must wait for the `users` row
+/// and then be refused under `policies::can_manage_events`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn update_and_cancel_wait_for_the_speaker_row_and_are_refused_after_the_revoke() {
+async fn update_and_cancel_wait_for_the_admin_row_and_are_refused_after_privilege_loss() {
     let w = world().await;
-    let speaker = actor_of(&w.speaker);
+    let admin = actor_of(&w.admin);
 
-    // update: refused, the title is unchanged.
+    // update after demotion: refused, the title is unchanged.
     let pid = w.published(&[]).await;
     let before = row(&w.ctx, &pid).await;
     let out = blocked_then(
         &w.ctx,
         "users",
-        w.speaker.id,
-        &revoke_sql(w.speaker.id),
-        update(&w.ctx, &speaker, &pid, title_patch("Edited after revoke")),
+        w.admin.id,
+        &revoke_sql(w.admin.id),
+        update(&w.ctx, &admin, &pid, title_patch("Edited after demotion")),
     )
     .await;
     assert_eq!((status(&out), code(&out)), (403, "forbidden"), "{out:?}");
     assert_eq!(row(&w.ctx, &pid).await, before, "nothing was written");
 
-    // cancel: refused, the event is still published.
-    reinstate(&w.ctx, w.speaker.id).await;
+    // cancel after suspension: refused, the event is still published.
+    reinstate(&w.ctx, w.admin.id).await;
     let out = blocked_then(
         &w.ctx,
         "users",
-        w.speaker.id,
-        &revoke_sql(w.speaker.id),
-        cancel(&w.ctx, &speaker, &pid),
+        w.admin.id,
+        &suspend_sql(w.admin.id),
+        cancel(&w.ctx, &admin, &pid),
     )
     .await;
     assert_eq!((status(&out), code(&out)), (403, "forbidden"), "{out:?}");
     assert_eq!(row(&w.ctx, &pid).await, before, "nothing was written");
 }
 
-/// Create takes `FOR SHARE` on the actor: a speaker creating while their row is held and then
-/// revoked gets 403 and no event exists. An admin assigning a speaker who is revoked meanwhile
-/// gets 400 `speaker_not_eligible` (the requested speaker's row is share-locked too).
+/// Create takes `FOR SHARE` on the actor: an admin creating while their row is held and then
+/// demoted gets 403 and no event exists.
 ///
-/// Without the share lock, both calls would read the old `role = speaker` and answer 201.
+/// Without the share lock, create would read the old `role = admin` and answer 201.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn create_waits_for_the_users_rows_and_sees_the_revoke() {
+async fn create_waits_for_the_actor_row_and_is_refused_after_demotion() {
     let w = world().await;
-
-    let speaker = actor_of(&w.speaker);
+    let admin = actor_of(&w.admin);
     let out = blocked_then(
         &w.ctx,
         "users",
-        w.speaker.id,
-        &revoke_sql(w.speaker.id),
-        create(&w.ctx, &speaker, None),
+        w.admin.id,
+        &revoke_sql(w.admin.id),
+        create(&w.ctx, &admin),
     )
     .await;
     assert_eq!((status(&out), code(&out)), (403, "forbidden"), "{out:?}");
     assert_eq!(scalar(&w.ctx, "SELECT count(*) AS n FROM events").await, 0);
-
-    reinstate(&w.ctx, w.speaker.id).await;
-    let admin = actor_of(&w.admin);
-    let out = blocked_then(
-        &w.ctx,
-        "users",
-        w.speaker.id,
-        &revoke_sql(w.speaker.id),
-        create(&w.ctx, &admin, Some(w.speaker.pid.to_string())),
-    )
-    .await;
-    assert_eq!((status(&out), code(&out)), (400, "validation_failed"));
-    let Err(AppError::ValidationFailed(errors)) = &out else {
-        panic!("{out:?}");
-    };
-    assert_eq!(errors["speaker_id"][0]["code"], "speaker_not_eligible");
-    assert_eq!(scalar(&w.ctx, "SELECT count(*) AS n FROM events").await, 0);
-}
-
-/// Admin reassigns a draft to speaker B while B's row is held and then revoked: 400
-/// `speaker_not_eligible`, the event still names the old speaker.
-///
-/// Without `FOR SHARE` on the new speaker's row the PATCH would answer 200 and assign an ex-speaker.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn reassign_waits_for_the_new_speaker_row_and_sees_the_revoke() {
-    let w = world().await;
-    let other = create_speaker(&w.ctx, "other@example.test").await;
-    let pid = w.draft().await;
-    let admin = actor_of(&w.admin);
-    let patch = EventPatch {
-        speaker_id: Some(Some(other.pid.to_string())),
-        ..EventPatch::default()
-    };
-
-    let out = blocked_then(
-        &w.ctx,
-        "users",
-        other.id,
-        &revoke_sql(other.id),
-        update(&w.ctx, &admin, &pid, patch),
-    )
-    .await;
-
-    assert_eq!((status(&out), code(&out)), (400, "validation_failed"));
-    let Err(AppError::ValidationFailed(errors)) = &out else {
-        panic!("{out:?}");
-    };
-    assert_eq!(errors["speaker_id"][0]["code"], "speaker_not_eligible");
-    assert_eq!(row(&w.ctx, &pid).await.speaker_id, Some(w.speaker.id));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -614,19 +563,19 @@ async fn capacity_change_is_judged_against_the_registrations_committed_while_it_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn publish_vs_revoke_ends_in_a_serialisable_state_every_round() {
+async fn publish_vs_demotion_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
-    let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+    let admin = actor_of(&w.admin);
     let (mut published, mut refused) = (0, 0);
     let mut overlap = Overlap::default();
 
     for round in 0..50_u64 {
-        reinstate(&w.ctx, w.speaker.id).await;
+        reinstate(&w.ctx, w.admin.id).await;
         let pid = w.draft().await;
         let (outs, overlapped) = race(
             round,
-            publish(&w.ctx, &speaker, &pid),
-            revoke(&w.ctx, &admin, &w.speaker),
+            publish(&w.ctx, &admin, &pid),
+            revoke(&w.ctx, &w.admin),
             true,
         )
         .await;
@@ -637,11 +586,11 @@ async fn publish_vs_revoke_ends_in_a_serialisable_state_every_round() {
         assert_eq!(
             status(&outs[1]),
             200,
-            "round {round}: revoke always succeeds: {s:?}"
+            "round {round}: demotion always succeeds: {s:?}"
         );
         let event = row(&w.ctx, &pid).await;
         assert_eq!(
-            reload(&w.ctx, w.speaker.id).await.role,
+            reload(&w.ctx, w.admin.id).await.role,
             "user",
             "round {round}"
         );
@@ -661,7 +610,7 @@ async fn publish_vs_revoke_ends_in_a_serialisable_state_every_round() {
         }
     }
     overlap.finish(
-        "publish vs revoke",
+        "publish vs demotion",
         50,
         &format!("{published} published first, {refused} refused"),
     );
@@ -678,12 +627,12 @@ async fn publish_vs_revoke_ends_in_a_serialisable_state_every_round() {
 async fn ten_concurrent_publishes_all_succeed_with_one_published_at() {
     let w = world().await;
     let pid = w.draft().await;
-    let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+    let (admin, co_admin) = (actor_of(&w.admin), actor_of(&w.co_admin));
 
-    // Five by the speaker and five by an admin, all at once.
+    // Five by each admin, all at once.
     let jobs = (0..10)
         .map(|n| {
-            let actor = if n % 2 == 0 { &speaker } else { &admin };
+            let actor = if n % 2 == 0 { &admin } else { &co_admin };
             publish(&w.ctx, actor, &pid)
         })
         .collect();
@@ -709,24 +658,24 @@ async fn ten_concurrent_publishes_all_succeed_with_one_published_at() {
 // randomised races
 // ---------------------------------------------------------------------------------------------
 
-/// Update vs revoke. Either the update committed first (200, new title) or the revoke did (403,
-/// title unchanged); the role is `user` in both. A lost update or a 5xx fails the round.
+/// Update vs demotion. Either the update committed first (200, new title) or the demotion did
+/// (403, title unchanged); the role is `user` in both. A lost update or a 5xx fails the round.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn update_vs_revoke_ends_in_a_serialisable_state_every_round() {
+async fn update_vs_demotion_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
-    let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+    let admin = actor_of(&w.admin);
     let (mut updated, mut refused) = (0, 0);
     let mut overlap = Overlap::default();
 
     for round in 0..50_u64 {
-        reinstate(&w.ctx, w.speaker.id).await;
+        reinstate(&w.ctx, w.admin.id).await;
         let pid = w.published(&[]).await;
         let before = row(&w.ctx, &pid).await;
         let (outs, overlapped) = race(
             round,
-            update(&w.ctx, &speaker, &pid, title_patch("Edited")),
-            revoke(&w.ctx, &admin, &w.speaker),
+            update(&w.ctx, &admin, &pid, title_patch("Edited")),
+            revoke(&w.ctx, &w.admin),
             true,
         )
         .await;
@@ -735,7 +684,7 @@ async fn update_vs_revoke_ends_in_a_serialisable_state_every_round() {
         assert_no_server_errors(&outs);
         let s = summary(&outs);
         let after = row(&w.ctx, &pid).await;
-        assert_eq!(reload(&w.ctx, w.speaker.id).await.role, "user");
+        assert_eq!(reload(&w.ctx, w.admin.id).await.role, "user");
         match status(&outs[0]) {
             200 => {
                 updated += 1;
@@ -749,29 +698,28 @@ async fn update_vs_revoke_ends_in_a_serialisable_state_every_round() {
         }
     }
     overlap.finish(
-        "update vs revoke",
+        "update vs demotion",
         50,
         &format!("{updated} updated first, {refused} refused"),
     );
 }
 
-/// Create vs revoke, for a speaker creating their own event. Either 201 and exactly one event
-/// owned by them, or 403 and none.
+/// Create vs demotion. Either 201 and one event exists, or 403 and none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[serial]
-async fn create_vs_revoke_ends_in_a_serialisable_state_every_round() {
+async fn create_vs_demotion_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
-    let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+    let admin = actor_of(&w.admin);
     let (mut created, mut refused) = (0, 0);
     let mut overlap = Overlap::default();
 
     for round in 0..20_u64 {
-        reinstate(&w.ctx, w.speaker.id).await;
+        reinstate(&w.ctx, w.admin.id).await;
         exec(&w.ctx, "DELETE FROM events").await;
         let (outs, overlapped) = race(
             round,
-            create(&w.ctx, &speaker, None),
-            revoke(&w.ctx, &admin, &w.speaker),
+            create(&w.ctx, &admin),
+            revoke(&w.ctx, &w.admin),
             false,
         )
         .await;
@@ -780,7 +728,7 @@ async fn create_vs_revoke_ends_in_a_serialisable_state_every_round() {
         assert_no_server_errors(&outs);
         let s = summary(&outs);
         let stored = scalar(&w.ctx, "SELECT count(*) AS n FROM events").await;
-        assert_eq!(reload(&w.ctx, w.speaker.id).await.role, "user");
+        assert_eq!(reload(&w.ctx, w.admin.id).await.role, "user");
         match status(&outs[0]) {
             200 => {
                 created += 1;
@@ -794,7 +742,7 @@ async fn create_vs_revoke_ends_in_a_serialisable_state_every_round() {
         }
     }
     overlap.finish(
-        "create vs revoke",
+        "create vs demotion",
         20,
         &format!("{created} created first, {refused} refused"),
     );
@@ -808,7 +756,7 @@ async fn create_vs_revoke_ends_in_a_serialisable_state_every_round() {
 #[serial]
 async fn cancel_vs_publish_ends_in_a_serialisable_state_every_round() {
     let w = world().await;
-    let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+    let (admin, co_admin) = (actor_of(&w.admin), actor_of(&w.co_admin));
     let (mut publish_first, mut cancel_first) = (0, 0);
     let mut overlap = Overlap::default();
 
@@ -816,8 +764,8 @@ async fn cancel_vs_publish_ends_in_a_serialisable_state_every_round() {
         let pid = w.draft().await;
         let (outs, overlapped) = race(
             round,
-            publish(&w.ctx, &speaker, &pid),
-            cancel(&w.ctx, &admin, &pid),
+            publish(&w.ctx, &admin, &pid),
+            cancel(&w.ctx, &co_admin, &pid),
             false,
         )
         .await;
@@ -862,7 +810,7 @@ async fn cancel_vs_publish_ends_in_a_serialisable_state_every_round() {
 #[serial]
 async fn concurrent_capacity_updates_keep_the_capacity_invariant() {
     let w = world().await;
-    let (speaker, admin) = (actor_of(&w.speaker), actor_of(&w.admin));
+    let (admin, co_admin) = (actor_of(&w.admin), actor_of(&w.co_admin));
     let (mut wins_20, mut wins_8) = (0, 0);
     let mut overlap = Overlap::default();
 
@@ -873,8 +821,8 @@ async fn concurrent_capacity_updates_keep_the_capacity_invariant() {
             .await;
         let (outs, overlapped) = race(
             round,
-            update(&w.ctx, &speaker, &pid, capacity_patch(20)),
-            update(&w.ctx, &admin, &pid, capacity_patch(low)),
+            update(&w.ctx, &admin, &pid, capacity_patch(20)),
+            update(&w.ctx, &co_admin, &pid, capacity_patch(low)),
             false,
         )
         .await;
@@ -910,57 +858,6 @@ async fn concurrent_capacity_updates_keep_the_capacity_invariant() {
         "capacity updates",
         20,
         &format!("valid pair: 20 won {wins_20}, 8 won {wins_8}"),
-    );
-}
-
-/// Admin reassigns a draft to B while another admin revokes B. Either the PATCH committed first
-/// (200, the event names B, who is then revoked) or the revoke did (400 `speaker_not_eligible`,
-/// the event still names the old speaker). Never an event naming B after a 400.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[serial]
-async fn reassign_vs_revoke_of_the_new_speaker_ends_in_a_serialisable_state_every_round() {
-    let w = world().await;
-    let other = create_speaker(&w.ctx, "other@example.test").await;
-    let admin = actor_of(&w.admin);
-    let (mut assigned, mut refused) = (0, 0);
-    let mut overlap = Overlap::default();
-
-    for round in 0..50_u64 {
-        reinstate(&w.ctx, other.id).await;
-        let pid = w.draft().await;
-        let patch = EventPatch {
-            speaker_id: Some(Some(other.pid.to_string())),
-            ..EventPatch::default()
-        };
-        let (outs, overlapped) = race(
-            round,
-            update(&w.ctx, &admin, &pid, patch),
-            revoke(&w.ctx, &admin, &other),
-            true,
-        )
-        .await;
-        overlap.record(overlapped);
-
-        assert_no_server_errors(&outs);
-        let s = summary(&outs);
-        assert_eq!(reload(&w.ctx, other.id).await.role, "user");
-        let after = row(&w.ctx, &pid).await;
-        match status(&outs[0]) {
-            200 => {
-                assigned += 1;
-                assert_eq!(after.speaker_id, Some(other.id), "round {round}: {s:?}");
-            }
-            400 => {
-                refused += 1;
-                assert_eq!(after.speaker_id, Some(w.speaker.id), "round {round}: {s:?}");
-            }
-            other => panic!("round {round}: reassign answered {other}: {s:?}"),
-        }
-    }
-    overlap.finish(
-        "reassign vs revoke",
-        50,
-        &format!("{assigned} assigned first, {refused} refused"),
     );
 }
 
@@ -1001,11 +898,10 @@ fn assert_service_unavailable_body(text: &str) {
 async fn publish_on_a_locked_event_is_503_with_retry_after() {
     request::<App, _, _>(|request, ctx| async move {
         let admin = create_admin(&ctx, "boss@example.test").await;
-        let speaker = create_speaker(&ctx, "talker@example.test").await;
-        let token = login(&request, "talker@example.test", TEST_PASSWORD).await;
-        let pid = insert_event(&ctx, admin.id, Some(speaker.id), "draft", &[]).await;
+        let token = login(&request, "boss@example.test", TEST_PASSWORD).await;
+        let pid = insert_event(&ctx, admin.id, "draft", &[]).await;
         let event = row(&ctx, &pid).await;
-        let path = format!("/api/v1/events/{pid}/publish");
+        let path = format!("/api/v1/admin/events/{pid}/publish");
 
         let holder = ctx.db.begin().await.unwrap();
         holder
@@ -1035,7 +931,7 @@ async fn publish_on_a_locked_event_is_503_with_retry_after() {
 
         // Nothing changed.
         assert_eq!(row(&ctx, &pid).await, event);
-        assert_eq!(reload(&ctx, speaker.id).await.role, "speaker");
+        assert_eq!(reload(&ctx, admin.id).await.role, "admin");
 
         // Once the lock is gone the same call succeeds.
         holder.rollback().await.unwrap();

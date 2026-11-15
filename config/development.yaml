@@ -21,14 +21,9 @@ server:
     secure_headers:
       enable: true
       preset: github
-    cors:
-      enable: true
-      allow_origins: ["http://localhost:3000"]
-      allow_methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-      allow_headers: ["authorization", "content-type", "x-request-id"]
-      expose_headers: ["x-request-id", "retry-after", "location"]
-      allow_credentials: false
-      max_age: 600
+    # SPA and API are same-origin via Vite dev proxy; keep CORS and Loco HTML fallback disabled.
+    fallback:
+      enable: false
     # A middleware key that is present needs an explicit `enable: true`.
     catch_panic:
       enable: true
@@ -82,6 +77,14 @@ auth:
     secret: <%= get_env(name="JWT_SECRET", default="ZGV2LW9ubHktZmFrZS1qd3Qtc2VjcmV0LWRvLW5vdC11c2UtaW4tcHJvZHVjdGlvbi0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3A=") %>
     expiration: 86400
 
+storage:
+  kind: Aws
+  bucket: <%= get_env(name="STORAGE_BUCKET", default="event-platform-dev") %>
+  region: <%= get_env(name="STORAGE_REGION", default="us-east-1") %>
+  endpoint: <%= get_env(name="STORAGE_ENDPOINT", default="http://localhost:9000") %>
+  access_key_id: <%= get_env(name="STORAGE_ACCESS_KEY_ID", default="minioadmin") %>
+  secret_access_key: <%= get_env(name="STORAGE_SECRET_ACCESS_KEY", default="minioadmin") %>
+
 scheduler:
   output: stdout
   jobs:
@@ -94,6 +97,9 @@ scheduler:
     email_notification_sweep:
       run: "email_notification_sweep"
       schedule: "run every 1 minute"
+    submission_file_cleanup:
+      run: "submission_file_cleanup"
+      schedule: "run every 10 minutes"
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
@@ -139,3 +145,14 @@ settings:
     max_sends_per_second: 50
     outbox_retention_days: 30
     email_retention_days: 180
+  submission_files:
+    max_size_bytes: 26214400
+    allowed_kinds: ["pdf", "pptx"]
+    upload_url_ttl_seconds: 600
+    download_url_ttl_seconds: 300
+    pending_upload_grace_seconds: 3600
+    max_upload_inits_per_hour: 5
+    ended_file_retention_days: 30
+    cleanup_batch_size: 100
+    missing_object_reported_as_not_found: true
+    storage_public_origin: <%= get_env(name="STORAGE_PUBLIC_ORIGIN", default="http://localhost:9000") %>

@@ -44,7 +44,6 @@ pub struct EventPublishedMail<'a> {
     /// `in_person`, `online` or `hybrid`.
     pub location_type: &'a str,
     pub venue_name: Option<&'a str>,
-    pub speaker_name: Option<&'a str>,
 }
 
 /// `<en-<pid>@<domain>>`, the header value (angle brackets included).
@@ -107,7 +106,6 @@ impl EventNotificationMailer {
                 "venue_name": input.venue_name,
             }),
         );
-        context.insert("speaker", &json!({ "name": input.speaker_name }));
         context.insert(
             "event_url",
             &format!("{frontend}/events/{}", input.event_pid),
@@ -196,6 +194,7 @@ mod tests {
                 priority: 100,
             },
             notifications,
+            submission_files: Default::default(),
         }
     }
 
@@ -215,7 +214,6 @@ mod tests {
             timezone: "Asia/Ho_Chi_Minh",
             location_type: "in_person",
             venue_name: Some("Room 301"),
-            speaker_name: Some("Minh"),
         }
     }
 

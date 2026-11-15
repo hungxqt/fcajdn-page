@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    by_email, create_admin, create_speaker, create_user, log_capture, login, reload,
-    valid_application, valid_event_body, TEST_PASSWORD,
+    by_email, create_admin, create_user, log_capture, login, reload, valid_event_body,
+    TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -111,8 +111,6 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
     request::<App, _, _>(|request, ctx| async move {
         create_user(&ctx, "nul@example.com", TEST_PASSWORD, true).await;
         let user_token = login(&request, "nul@example.com", TEST_PASSWORD).await;
-        create_speaker(&ctx, "nulspeaker@example.com").await;
-        let speaker_token = login(&request, "nulspeaker@example.com", TEST_PASSWORD).await;
         create_admin(&ctx, "nuladmin@example.com").await;
         let admin_token = login(&request, "nuladmin@example.com", TEST_PASSWORD).await;
         let fake_id = "00000000-0000-4000-8000-000000000000";
@@ -152,38 +150,6 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
                 "name",
             ),
             (
-                "profile bio".into(),
-                "PATCH",
-                "/api/v1/me/speaker-profile".into(),
-                Some(speaker_token.clone()),
-                json!({"bio": "x\u{0}y"}),
-                "bio",
-            ),
-            (
-                "profile expertise item".into(),
-                "PATCH",
-                "/api/v1/me/speaker-profile".into(),
-                Some(speaker_token.clone()),
-                json!({"expertise": ["Rust", "Po\u{0}stgres"]}),
-                "expertise",
-            ),
-            (
-                "admin reject note".into(),
-                "POST",
-                format!("/api/v1/admin/speaker-applications/{fake_id}/reject"),
-                Some(admin_token.clone()),
-                json!({"note": "n\u{0}ote"}),
-                "note",
-            ),
-            (
-                "admin approve note".into(),
-                "POST",
-                format!("/api/v1/admin/speaker-applications/{fake_id}/approve"),
-                Some(admin_token.clone()),
-                json!({"note": "n\u{0}ote"}),
-                "note",
-            ),
-            (
                 "admin suspend reason".into(),
                 "POST",
                 format!("/api/v1/admin/users/{fake_id}/suspend"),
@@ -192,54 +158,14 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
                 "reason",
             ),
             (
-                "admin revoke reason".into(),
-                "POST",
-                format!("/api/v1/admin/users/{fake_id}/revoke-speaker"),
-                Some(admin_token.clone()),
-                json!({"reason": "r\u{0}eason"}),
-                "reason",
-            ),
-            (
                 "event cancel reason".into(),
                 "POST",
-                format!("/api/v1/events/{fake_id}/cancel"),
+                format!("/api/v1/admin/events/{fake_id}/cancel"),
                 Some(admin_token.clone()),
                 json!({"reason": "r\u{0}eason"}),
                 "reason",
             ),
         ];
-        for field in ["headline", "bio", "motivation"] {
-            let mut body = valid_application();
-            body[field] = json!("ab\u{0}cd ab\u{0}cd");
-            cases.push((
-                format!("application {field}"),
-                "POST",
-                "/api/v1/me/speaker-applications".into(),
-                Some(user_token.clone()),
-                body,
-                field,
-            ));
-        }
-        let mut body = valid_application();
-        body["expertise"] = json!(["Rust", "Po\u{0}stgres"]);
-        cases.push((
-            "application expertise item".into(),
-            "POST",
-            "/api/v1/me/speaker-applications".into(),
-            Some(user_token.clone()),
-            body,
-            "expertise",
-        ));
-        let mut body = valid_application();
-        body["links"] = json!([{"label": "Bl\u{0}og", "url": "https://lan.dev"}]);
-        cases.push((
-            "application link label".into(),
-            "POST",
-            "/api/v1/me/speaker-applications".into(),
-            Some(user_token.clone()),
-            body,
-            "label",
-        ));
         type Mutator = Box<dyn Fn(&mut Value)>;
         let mutators: Vec<(&str, Mutator)> = vec![
             ("title", Box::new(|b| b["title"] = json!("Ti\u{0}tle here"))),
@@ -262,8 +188,8 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
             cases.push((
                 format!("event create {what}"),
                 "POST",
-                "/api/v1/events".into(),
-                Some(speaker_token.clone()),
+                "/api/v1/admin/events".into(),
+                Some(admin_token.clone()),
                 body,
                 *what,
             ));
@@ -279,8 +205,8 @@ async fn nul_in_free_text_is_validation_failed_not_500() {
             cases.push((
                 format!("event patch {what}"),
                 "PATCH",
-                format!("/api/v1/events/{fake_id}"),
-                Some(speaker_token.clone()),
+                format!("/api/v1/admin/events/{fake_id}"),
+                Some(admin_token.clone()),
                 patch,
                 *what,
             ));
@@ -342,13 +268,13 @@ async fn control_characters_are_stripped_and_newlines_kept_in_multiline_fields()
         assert_eq!(stored.name, "Lan,SECURITY[31m ALERT");
         assert!(!stored.name.chars().any(char::is_control));
 
-        create_speaker(&ctx, "multi@example.com").await;
+        create_admin(&ctx, "multi@example.com").await;
         let token = login(&request, "multi@example.com", TEST_PASSWORD).await;
         let mut body = valid_event_body();
         body["title"] = json!("Two\nlines\r\ntitle");
         body["description"] = json!("line one\r\nline two\rthree\u{7}\nfour");
         let created = request
-            .post("/api/v1/events")
+            .post("/api/v1/admin/events")
             .authorization_bearer(&token)
             .json(&body)
             .await;

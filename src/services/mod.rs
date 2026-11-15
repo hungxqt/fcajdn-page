@@ -9,9 +9,11 @@ pub mod identity;
 pub mod notification_preferences;
 pub mod ops;
 pub mod outbox;
+pub mod participation;
 pub mod rate_limiter;
 pub mod registrations;
-pub mod speakers;
+pub mod speaker_submissions;
+pub mod submission_files;
 pub mod tokens;
 pub mod unsubscribe_tokens;
 

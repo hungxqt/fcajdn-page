@@ -16,8 +16,9 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        email_notifications, event_registrations, events, notification_preferences, outbox_events,
-        speaker_applications, speaker_profiles, users,
+        email_notifications, event_participations, events, notification_preferences, outbox_events,
+        speaker_applications, speaker_profiles, speaker_submission_files, speaker_submissions,
+        users,
     },
     services::rate_limiter::RateLimiter,
     settings::AppSettings,
@@ -76,17 +77,18 @@ impl Hooks for App {
         AppRoutes::with_default_routes() // controller routes below
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
-            .add_route(controllers::me_events::routes())
             .add_route(controllers::admin_events::routes())
             .add_route(controllers::events::routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
+            .add_route(controllers::speaker_submissions::event_routes())
+            .add_route(controllers::speaker_submissions::me_routes())
+            .add_route(controllers::speaker_submissions::alias_routes())
+            .add_route(controllers::admin_speaker_submissions::routes())
             .add_route(controllers::admin_users::routes())
-            .add_route(controllers::admin_speaker_applications::routes())
-            .add_route(controllers::speakers::routes())
-            .add_route(controllers::speaker_applications::routes())
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
+            .add_route(api_fallback_routes())
     }
 
     fn middlewares(
@@ -133,19 +135,27 @@ impl Hooks for App {
         tasks.register(tasks::outbox_sweep::OutboxSweep);
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
         tasks.register(tasks::purge_history::PurgeHistory);
+        tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);
         tasks.register(tasks::ops_report::OpsReport);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
-        // FK order: email notifications reference `outbox_events`, `events` and `users`;
-        // preferences reference `users` (CASCADE, cleared explicitly first); registrations
-        // reference `events` and `users` (RESTRICT), so they go next;
-        // events reference `users` (speaker_id, created_by) with ON DELETE RESTRICT;
-        // both speaker tables reference `users` with ON DELETE RESTRICT and the
-        // profile references the application (`delete_many` per table, no CASCADE).
+        // FK order (child before parent, design 6.13, 15.5):
+        // 1. speaker_submission_files references speaker_submissions and users
+        // 2. speaker_submissions references event_participations and users
+        // 3. email_notifications references events, users, outbox_events
+        // 4. outbox_events referenced by email_notifications
+        // 5. notification_preferences references users (ON DELETE CASCADE)
+        // 6. event_participations references events and users
+        // 7. events references users (speaker_id, created_by)
+        // 8. speaker_profiles references speaker_applications and users
+        // 9. speaker_applications references users
+        // 10. users is the root parent
+        truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
+        truncate_table(&ctx.db, speaker_submissions::Entity).await?;
         truncate_table(&ctx.db, email_notifications::Entity).await?;
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;
-        truncate_table(&ctx.db, event_registrations::Entity).await?;
+        truncate_table(&ctx.db, event_participations::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
@@ -157,4 +167,14 @@ impl Hooks for App {
             .await?;
         Ok(())
     }
+}
+
+async fn api_not_found() -> Result<axum::response::Response> {
+    Err(crate::errors::AppError::NotFound.into())
+}
+
+fn api_fallback_routes() -> loco_rs::controller::Routes {
+    loco_rs::controller::Routes::new()
+        .add("/api", axum::routing::any(api_not_found))
+        .add("/api/{*rest}", axum::routing::any(api_not_found))
 }

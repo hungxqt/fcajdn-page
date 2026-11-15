@@ -236,14 +236,12 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        e.pid AS event_pid, e.title AS event_title, e.starts_at AS event_starts_at,
        e.timezone AS event_timezone, e.location_type AS event_location_type,
        e.venue_name AS event_venue_name, e.status AS event_status,
-       sp.name AS speaker_name,
        u.pid AS user_pid, u.name AS user_name, u.email AS user_email,
        u.status AS user_status, (u.email_verified_at IS NOT NULL) AS user_verified,
        COALESCE(p.email_enabled, false) AS pref_enabled
   FROM email_notifications n
   JOIN users u ON u.id = n.user_id
   LEFT JOIN events e ON e.id = n.event_id
-  LEFT JOIN users sp ON sp.id = e.speaker_id
   LEFT JOIN notification_preferences p
          ON p.user_id = n.user_id AND p.notification_type = n.notification_type
  WHERE n.id = $1::bigint",
@@ -285,7 +283,6 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         return Ok(Prepared::Permanent("render_error"));
     };
     let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
-    let speaker_name: Option<String> = r.try_get("", "speaker_name")?;
     let user_name: String = r.try_get("", "user_name")?;
     let user_email: String = r.try_get("", "user_email")?;
     let user_pid: Uuid = r.try_get("", "user_pid")?;
@@ -305,7 +302,6 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 timezone: &timezone,
                 location_type: &location,
                 venue_name: venue_name.as_deref(),
-                speaker_name: speaker_name.as_deref(),
             },
         )
     });

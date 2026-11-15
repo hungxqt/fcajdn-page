@@ -1,0 +1,314 @@
+//! Speaker submission views (design 8.8, 8.9).
+//! All timestamps are RFC 3339 UTC. All IDs are UUIDs.
+//! Private fields are strictly scoped by view type.
+
+use std::collections::BTreeMap;
+
+use chrono::Utc;
+use serde::Serialize;
+use uuid::Uuid;
+
+use crate::{
+    models::{
+        _entities::{
+            event_participations, events, speaker_submission_files, speaker_submissions, users,
+        },
+        speaker_profiles,
+    },
+    views::common::rfc3339,
+};
+
+/// Presentation file metadata returned inside submission views and upload completion (design 8.8.1).
+#[derive(Debug, Clone, Serialize)]
+pub struct SubmissionFileView {
+    pub id: Uuid,
+    pub status: String,
+    pub original_filename: String,
+    pub file_kind: String,
+    pub content_type: String,
+    pub size_bytes: Option<i64>,
+    pub completed_at: Option<String>,
+}
+
+impl SubmissionFileView {
+    #[must_use]
+    pub fn new(file: &speaker_submission_files::Model) -> Self {
+        Self {
+            id: file.pid,
+            status: file.status.clone(),
+            original_filename: file.original_filename.clone(),
+            file_kind: file.file_kind.clone(),
+            content_type: file.content_type.clone(),
+            size_bytes: file.size_bytes,
+            completed_at: file.completed_at.map(rfc3339),
+        }
+    }
+}
+
+/// Presigned PUT upload target metadata (API-26).
+#[derive(Debug, Serialize)]
+pub struct UploadTargetView {
+    pub method: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub expires_at: String,
+}
+
+/// Presigned upload initiation response (API-26, 201 Created).
+#[derive(Debug, Serialize)]
+pub struct InitUploadView {
+    pub file: SubmissionFileView,
+    pub upload: UploadTargetView,
+}
+
+/// Presigned download URL response (API-29, API-42).
+#[derive(Debug, Serialize)]
+pub struct DownloadUrlView {
+    pub url: String,
+    pub download_url: String,
+    pub expires_at: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SubmissionEventView {
+    pub id: Uuid,
+    pub title: String,
+    pub status: String,
+    pub starts_at: String,
+}
+
+impl SubmissionEventView {
+    #[must_use]
+    pub fn new(event: &events::Model) -> Self {
+        Self {
+            id: event.pid,
+            title: event.title.clone(),
+            status: event.status.clone(),
+            starts_at: rfc3339(event.starts_at),
+        }
+    }
+}
+
+/// View of a speaker proposal for its author (API-21 to API-25).
+#[derive(Debug, Serialize)]
+pub struct SpeakerSubmissionView {
+    pub id: Uuid,
+    pub event: SubmissionEventView,
+    pub topic_title: String,
+    pub topic_description: Option<String>,
+    pub speaker_bio: Option<String>,
+    pub tags: Vec<String>,
+    pub estimated_duration_minutes: Option<i32>,
+    pub notes_to_admin: Option<String>,
+    pub status: String,
+    pub review_note: Option<String>,
+    pub can_edit: bool,
+    pub can_manage_files: bool,
+    pub file: Option<SubmissionFileView>,
+    pub submitted_at: String,
+    pub reviewed_at: Option<String>,
+    pub updated_at: String,
+}
+
+impl SpeakerSubmissionView {
+    #[must_use]
+    pub fn new(
+        sub: &speaker_submissions::Model,
+        part: &event_participations::Model,
+        event: &events::Model,
+    ) -> Self {
+        let now = Utc::now();
+        let deadline = event
+            .speaker_application_closes_at
+            .unwrap_or(event.starts_at)
+            .to_utc();
+        let window_open =
+            event.status == "published" && event.speaker_applications_enabled && now < deadline;
+        let can_edit = part.status == "pending" && window_open;
+
+        let materials_deadline = event
+            .speaker_materials_closes_at
+            .unwrap_or(event.starts_at)
+            .to_utc();
+        let can_manage_files = matches!(part.status.as_str(), "pending" | "approved")
+            && event.status == "published"
+            && now < materials_deadline;
+
+        Self {
+            id: sub.pid,
+            event: SubmissionEventView::new(event),
+            topic_title: sub.topic_title.clone(),
+            topic_description: sub.topic_description.clone(),
+            speaker_bio: sub.speaker_bio.clone(),
+            tags: sub.tags.clone(),
+            estimated_duration_minutes: sub.estimated_duration_minutes,
+            notes_to_admin: sub.notes_to_admin.clone(),
+            status: part.status.clone(),
+            review_note: sub.review_note.clone(),
+            can_edit,
+            can_manage_files,
+            file: None,
+            submitted_at: rfc3339(sub.submitted_at),
+            reviewed_at: sub.reviewed_at.map(rfc3339),
+            updated_at: rfc3339(sub.updated_at),
+        }
+    }
+
+    #[must_use]
+    pub fn with_file(mut self, file: Option<&speaker_submission_files::Model>) -> Self {
+        self.file = file.map(SubmissionFileView::new);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ApplicantView {
+    pub id: Uuid,
+    pub name: String,
+    pub email: String,
+    pub headline: Option<String>,
+    pub bio: Option<String>,
+}
+
+impl ApplicantView {
+    #[must_use]
+    pub fn new(user: &users::Model, profile: Option<&speaker_profiles::Model>) -> Self {
+        Self {
+            id: user.pid,
+            name: user.name.clone(),
+            email: user.email.clone(),
+            headline: profile.map(|p| p.headline.clone()),
+            bio: profile.map(|p| p.bio.clone()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ReviewerView {
+    pub id: Uuid,
+    pub name: String,
+}
+
+/// Detailed admin view of a speaker submission (API-39, API-40, API-41).
+#[derive(Debug, Serialize)]
+pub struct AdminSpeakerSubmissionView {
+    pub id: Uuid,
+    pub event: SubmissionEventView,
+    pub applicant: ApplicantView,
+    pub topic_title: String,
+    pub topic_description: Option<String>,
+    pub speaker_bio: Option<String>,
+    pub tags: Vec<String>,
+    pub estimated_duration_minutes: Option<i32>,
+    pub notes_to_admin: Option<String>,
+    pub status: String,
+    pub reviewed_by: Option<ReviewerView>,
+    pub reviewed_at: Option<String>,
+    pub review_note: Option<String>,
+    pub file: Option<SubmissionFileView>,
+    pub submitted_at: String,
+    pub updated_at: String,
+}
+
+impl AdminSpeakerSubmissionView {
+    #[must_use]
+    pub fn new(
+        sub: &speaker_submissions::Model,
+        part: &event_participations::Model,
+        event: &events::Model,
+        applicant: &users::Model,
+        applicant_profile: Option<&speaker_profiles::Model>,
+        reviewer: Option<&users::Model>,
+    ) -> Self {
+        Self {
+            id: sub.pid,
+            event: SubmissionEventView::new(event),
+            applicant: ApplicantView::new(applicant, applicant_profile),
+            topic_title: sub.topic_title.clone(),
+            topic_description: sub.topic_description.clone(),
+            speaker_bio: sub.speaker_bio.clone(),
+            tags: sub.tags.clone(),
+            estimated_duration_minutes: sub.estimated_duration_minutes,
+            notes_to_admin: sub.notes_to_admin.clone(),
+            status: part.status.clone(),
+            reviewed_by: reviewer.map(|r| ReviewerView {
+                id: r.pid,
+                name: r.name.clone(),
+            }),
+            reviewed_at: sub.reviewed_at.map(rfc3339),
+            review_note: sub.review_note.clone(),
+            file: None,
+            submitted_at: rfc3339(sub.submitted_at),
+            updated_at: rfc3339(sub.updated_at),
+        }
+    }
+
+    #[must_use]
+    pub fn with_file(mut self, file: Option<&speaker_submission_files::Model>) -> Self {
+        self.file = file.map(SubmissionFileView::new);
+        self
+    }
+}
+
+/// Summary admin view of a speaker submission in queue (API-38).
+#[derive(Debug, Serialize)]
+pub struct AdminSpeakerSubmissionSummaryView {
+    pub id: Uuid,
+    pub event: SubmissionEventView,
+    pub applicant: ApplicantView,
+    pub topic_title: String,
+    pub tags: Vec<String>,
+    pub status: String,
+    pub has_file: bool,
+    pub submitted_at: String,
+    pub reviewed_at: Option<String>,
+}
+
+impl AdminSpeakerSubmissionSummaryView {
+    #[must_use]
+    pub fn new(
+        sub: &speaker_submissions::Model,
+        part: &event_participations::Model,
+        event: &events::Model,
+        applicant: &users::Model,
+        applicant_profile: Option<&speaker_profiles::Model>,
+    ) -> Self {
+        Self {
+            id: sub.pid,
+            event: SubmissionEventView::new(event),
+            applicant: ApplicantView::new(applicant, applicant_profile),
+            topic_title: sub.topic_title.clone(),
+            tags: sub.tags.clone(),
+            status: part.status.clone(),
+            has_file: false,
+            submitted_at: rfc3339(sub.submitted_at),
+            reviewed_at: sub.reviewed_at.map(rfc3339),
+        }
+    }
+
+    #[must_use]
+    pub fn with_has_file(mut self, has_file: bool) -> Self {
+        self.has_file = has_file;
+        self
+    }
+}
+
+/// Public speaker view in event program (API-16).
+/// Strips email, notes_to_admin, review_note, file downloads.
+#[derive(Debug, Serialize)]
+pub struct PublicProgramSpeakerView {
+    pub id: Uuid,
+    pub name: String,
+    pub bio: Option<String>,
+}
+
+/// Public program item view (API-16).
+#[derive(Debug, Serialize)]
+pub struct PublicProgramItemView {
+    pub submission_id: Uuid,
+    pub topic_title: String,
+    pub topic_description: Option<String>,
+    pub tags: Vec<String>,
+    pub estimated_duration_minutes: Option<i32>,
+    pub speaker: PublicProgramSpeakerView,
+}

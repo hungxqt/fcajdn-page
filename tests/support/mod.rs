@@ -111,8 +111,7 @@ pub async fn plant_reset_token(
     raw.expose().to_string()
 }
 
-/// Insert a verified user and set its role by SQL (`"speaker"` or `"admin"`). A speaker gets no
-/// profile row; use [`create_speaker`] for that.
+/// Insert a verified user and set its role by SQL (`"user"` or `"admin"`).
 pub async fn create_with_role(ctx: &AppContext, email: &str, role: &str) -> users::Model {
     let user = create_user(ctx, email, TEST_PASSWORD, true).await;
     execute(
@@ -128,33 +127,9 @@ pub async fn create_admin(ctx: &AppContext, email: &str) -> users::Model {
     create_with_role(ctx, email, "admin").await
 }
 
-/// A speaker with a profile row (as approval would have written it).
-pub async fn create_speaker(ctx: &AppContext, email: &str) -> users::Model {
-    let user = create_with_role(ctx, email, "speaker").await;
-    execute(
-        ctx,
-        "INSERT INTO speaker_profiles (user_id, headline, bio, expertise, links) \
-         VALUES ($1, 'Seeded speaker', $2, ARRAY['Rust'], '[]'::jsonb)",
-        vec![user.id.into(), "b".repeat(60).into()],
-    )
-    .await;
-    user
-}
-
-/// A body that passes every rule of `POST /me/speaker-applications`.
-pub fn valid_application() -> serde_json::Value {
-    serde_json::json!({
-        "headline": "Backend engineer, 8 years of Rust",
-        "bio": "I build payment systems and I like to talk about running Rust in production.",
-        "expertise": ["Rust", "PostgreSQL"],
-        "links": [{"label": "Blog", "url": "https://lan.dev"}],
-        "motivation": "Share what I learned."
-    })
-}
-
 /// Build an `INSERT INTO events` statement from sensible defaults (draft, in person, starts
-/// tomorrow, no speaker). `overrides` replaces a column's SQL literal or adds a column, so a test
-/// states only what it cares about. Raw SQL on purpose: it bypasses model hooks and API rules.
+/// tomorrow). `overrides` replaces a column's SQL literal or adds a column, so a test states only
+/// what it cares about. Raw SQL on purpose: it bypasses model hooks and API rules.
 pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
     let created = created_by.to_string();
     let mut cols: Vec<(String, String)> = [
@@ -186,16 +161,6 @@ pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
         names.join(", "),
         values.join(", ")
     )
-}
-
-/// Make an existing user a speaker (SQL, no application flow).
-pub async fn make_speaker(ctx: &AppContext, user_id: i64) {
-    ctx.db
-        .execute_unprepared(&format!(
-            "UPDATE users SET role = 'speaker' WHERE id = {user_id}"
-        ))
-        .await
-        .expect("make speaker");
 }
 
 /// A body that passes every rule of `POST /events`: an in-person draft a week from now, 2 hours
@@ -238,16 +203,11 @@ pub async fn row(ctx: &AppContext, pid: &str) -> event_platform::models::_entiti
 pub async fn insert_event(
     ctx: &AppContext,
     created_by: i64,
-    speaker_id: Option<i64>,
     status: &str,
     extra: &[(&str, &str)],
 ) -> String {
-    let speaker_literal = speaker_id.map_or_else(|| "NULL".to_string(), |s| s.to_string());
     let status_literal = format!("'{status}'");
-    let mut overrides: Vec<(&str, &str)> = vec![
-        ("status", status_literal.as_str()),
-        ("speaker_id", speaker_literal.as_str()),
-    ];
+    let mut overrides: Vec<(&str, &str)> = vec![("status", status_literal.as_str())];
     match status {
         "published" => overrides.push(("published_at", "now()")),
         "cancelled" => overrides.extend([
@@ -280,9 +240,9 @@ pub async fn insert_event(
     row.try_get::<String>("", "pid").unwrap()
 }
 
-/// Build an `INSERT INTO event_registrations` statement (status `registered`). `overrides`
-/// replaces a column's SQL literal or adds a column. Raw SQL on purpose: it bypasses model hooks,
-/// the service rules and the `events.registered_count` bump.
+/// Build an `INSERT INTO event_participations` statement (type `attendee`, status `registered`).
+/// `overrides` replaces a column's SQL literal or adds a column. Raw SQL on purpose: it bypasses
+/// model hooks, the service rules and the `events.registered_count` / `approved_speaker_count` bump.
 pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, &str)]) -> String {
     let event = event_id.to_string();
     let user = user_id.to_string();
@@ -290,6 +250,7 @@ pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, 
         ("pid", "gen_random_uuid()"),
         ("event_id", event.as_str()),
         ("user_id", user.as_str()),
+        ("participation_type", "'attendee'"),
         ("status", "'registered'"),
     ]
     .iter()
@@ -305,7 +266,7 @@ pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, 
     let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
     let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();
     format!(
-        "INSERT INTO event_registrations ({}) VALUES ({})",
+        "INSERT INTO event_participations ({}) VALUES ({})",
         names.join(", "),
         values.join(", ")
     )

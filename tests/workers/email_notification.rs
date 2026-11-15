@@ -59,7 +59,7 @@ struct Env {
     ctx: AppContext,
     smtp: FakeSmtp,
     event_id: i64,
-    speaker_id: i64,
+    creator_id: i64,
     _boot: loco_rs::boot::BootResult,
 }
 
@@ -69,10 +69,10 @@ async fn env(script: Vec<Reply>) -> Env {
     let smtp = FakeSmtp::start("127.0.0.1:0", script).await;
     let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
     let fixture = published_event(&ctx).await;
-    let speaker_id = int(
+    let creator_id = int(
         &ctx,
         &format!(
-            "SELECT speaker_id FROM events WHERE id = {}",
+            "SELECT created_by FROM events WHERE id = {}",
             fixture.event_id
         ),
     )
@@ -81,7 +81,7 @@ async fn env(script: Vec<Reply>) -> Env {
         ctx,
         smtp,
         event_id: fixture.event_id,
-        speaker_id,
+        creator_id,
         _boot: boot,
     }
 }
@@ -447,8 +447,7 @@ async fn tc_mail_07_user_values_are_escaped_in_the_html_part() {
         let env = env(vec![Reply::Accept250]).await;
         let pid = insert_event(
             &env.ctx,
-            env.speaker_id,
-            Some(env.speaker_id),
+            env.creator_id,
             "published",
             &[("title", "'<script>alert(1)</script>'")],
         )
@@ -513,14 +512,7 @@ async fn skip_reasons_cover_event_account_and_preference() {
             ),
         )
         .await;
-        let completed = insert_event(
-            &env.ctx,
-            env.speaker_id,
-            Some(env.speaker_id),
-            "completed",
-            &[],
-        )
-        .await;
+        let completed = insert_event(&env.ctx, env.creator_id, "completed", &[]).await;
         let completed_id = row(&env.ctx, &completed).await.id;
         sql(
             &env.ctx,
@@ -607,8 +599,7 @@ async fn the_mail_never_contains_the_online_url_and_the_unsubscribe_link_verifie
         let env = env(vec![Reply::Accept250]).await;
         let pid = insert_event(
             &env.ctx,
-            env.speaker_id,
-            Some(env.speaker_id),
+            env.creator_id,
             "published",
             &[
                 ("location_type", "'online'"),

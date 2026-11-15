@@ -3,19 +3,19 @@
 //! `config/test.yaml`). No request may end in a 5xx: lock timeouts (`503`) and deadlocks
 //! (`40P01`, `500`) would show up as such.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use chrono::Utc;
 use event_platform::app::App;
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
-use sea_orm::{ConnectionTrait, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serde_json::{json, Value};
 use serial_test::serial;
 use tokio::sync::Barrier;
 
 use crate::support::{
-    app_server, by_email, create_user, plant_reset_token, plant_verification_token, reload,
-    request_was_accepted_seconds_ago, TEST_PASSWORD,
+    app_server, by_email, create_admin, create_user, login, plant_reset_token,
+    plant_verification_token, reload, request_was_accepted_seconds_ago, TEST_PASSWORD,
 };
 use event_platform::workers::auth_email::AuthEmailKind;
 
@@ -345,4 +345,93 @@ async fn logins_and_a_reset_on_the_same_row_do_not_deadlock() {
     }
     let replies = fire_all(&server, requests).await;
     assert_no_server_errors(&replies);
+}
+
+const ADMIN_USERS: &str = "/api/v1/admin/users";
+
+async fn hold_for_update(ctx: &AppContext, table: &str, id: i64) -> sea_orm::DatabaseTransaction {
+    let holder = ctx.db.begin().await.unwrap();
+    holder
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!("SELECT id FROM {table} WHERE id = $1 FOR UPDATE"),
+            [id.into()],
+        ))
+        .await
+        .unwrap();
+    holder
+}
+
+fn assert_service_unavailable_body(text: &str) {
+    let body: Value = serde_json::from_str(text).expect("JSON body");
+    assert_eq!(body["error"], "service_unavailable", "{text}");
+    assert!(body["description"].is_string(), "{text}");
+    for key in body.as_object().expect("object").keys() {
+        assert!(
+            ["error", "description", "errors"].contains(&key.as_str()),
+            "unexpected key {key}: {text}"
+        );
+    }
+    let lower = text.to_lowercase();
+    for leak in [
+        "55p03",
+        "sqlstate",
+        "lock_timeout",
+        "lock timeout",
+        "canceling",
+        "postgres",
+        "sqlx",
+        "select ",
+        "speaker_submissions",
+        "users",
+    ] {
+        assert!(!lower.contains(leak), "`{leak}` leaked: {text}");
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn suspend_on_a_locked_user_is_503_with_retry_after() {
+    request::<App, _, _>(|request, ctx| async move {
+        create_admin(&ctx, "boss@example.test").await;
+        let token = login(&request, "boss@example.test", TEST_PASSWORD).await;
+        let target = create_user(&ctx, "target@example.test", TEST_PASSWORD, true).await;
+        let path = format!("{ADMIN_USERS}/{}/suspend", target.pid);
+
+        let holder = hold_for_update(&ctx, "users", target.id).await;
+        let started = std::time::Instant::now();
+        let response = request
+            .post(&path)
+            .authorization_bearer(&token)
+            .json(&json!({"reason": "Because."}))
+            .await;
+        let waited = started.elapsed();
+        assert_eq!(response.status_code(), 503, "{}", response.text());
+        assert_service_unavailable_body(&response.text());
+        assert_eq!(
+            response
+                .maybe_header("retry-after")
+                .map(|v| v.to_str().unwrap().to_string()),
+            Some("1".to_string())
+        );
+        assert!(waited >= Duration::from_millis(2500), "waited {waited:?}");
+
+        holder.rollback().await.unwrap();
+        let after = reload(&ctx, target.id).await;
+        assert_eq!(after.status, "active", "the timed-out call changed nothing");
+        assert_eq!(after.token_version, target.token_version);
+        assert_eq!(
+            after.password_reset_generation,
+            target.password_reset_generation
+        );
+        assert!(after.status_reason.is_none() && after.status_changed_at.is_none());
+        let retry = request
+            .post(&path)
+            .authorization_bearer(&token)
+            .json(&json!({"reason": "Because."}))
+            .await;
+        assert_eq!(retry.status_code(), 200, "{}", retry.text());
+        assert_eq!(reload(&ctx, target.id).await.status, "suspended");
+    })
+    .await;
 }

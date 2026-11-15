@@ -27,6 +27,8 @@ pub enum AppError {
     AccountSuspended,
     /// 403 `forbidden`.
     Forbidden,
+    /// 403 `cannot_review_own_submission`.
+    CannotReviewOwnSubmission,
     /// 404 `not_found`.
     NotFound,
     /// 409 `already_speaker`.
@@ -50,6 +52,32 @@ pub enum AppError {
     CancellationWindowClosed,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
     InvalidStateTransition { from: String, to: String },
+    /// 409 `participation_conflict`.
+    ParticipationConflict,
+    /// 409 `event_not_open_for_speaker_applications`. `reason` becomes `errors.reason`
+    /// (`cancelled`, `completed`, `disabled`, or `closed`).
+    EventNotOpenForSpeakerApplications { reason: &'static str },
+    /// 409 `submission_not_pending`. `status` becomes `errors.status`.
+    SubmissionNotPending { status: Option<String> },
+    /// 409 `withdrawal_window_closed`.
+    WithdrawalWindowClosed,
+    /// 409 `speaker_limit_below_approved`.
+    SpeakerLimitBelowApproved {
+        approved_speaker_count: i32,
+        max_speakers: i32,
+    },
+    /// 409 `speaker_limit_reached`.
+    SpeakerQuotaExceeded,
+    /// 409 `materials_window_closed`.
+    MaterialsWindowClosed,
+    /// 409 `upload_limit_reached`.
+    UploadLimitReached { limit: i64, window_seconds: i64 },
+    /// 409 `upload_expired`.
+    UploadExpired,
+    /// 409 `upload_not_pending`.
+    UploadNotPending,
+    /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
+    StoragePermissionDenied(String),
     /// 503 `service_unavailable`. The string is an internal detail.
     ServiceUnavailable(String),
     /// 500 `internal_server_error`. The string is logged and never reaches the body.
@@ -64,9 +92,10 @@ impl AppError {
                 StatusCode::BAD_REQUEST
             }
             Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
-            Self::EmailNotVerified | Self::AccountSuspended | Self::Forbidden => {
-                StatusCode::FORBIDDEN
-            }
+            Self::EmailNotVerified
+            | Self::AccountSuspended
+            | Self::Forbidden
+            | Self::CannotReviewOwnSubmission => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::AlreadySpeaker
             | Self::ApplicationAlreadyPending
@@ -77,8 +106,20 @@ impl AppError {
             | Self::EventFull
             | Self::EventNotOpenForRegistration { .. }
             | Self::CancellationWindowClosed
-            | Self::InvalidStateTransition { .. } => StatusCode::CONFLICT,
-            Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            | Self::InvalidStateTransition { .. }
+            | Self::ParticipationConflict
+            | Self::EventNotOpenForSpeakerApplications { .. }
+            | Self::SubmissionNotPending { .. }
+            | Self::WithdrawalWindowClosed
+            | Self::SpeakerLimitBelowApproved { .. }
+            | Self::SpeakerQuotaExceeded
+            | Self::MaterialsWindowClosed
+            | Self::UploadLimitReached { .. }
+            | Self::UploadExpired
+            | Self::UploadNotPending => StatusCode::CONFLICT,
+            Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
+                StatusCode::SERVICE_UNAVAILABLE
+            }
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -94,6 +135,7 @@ impl AppError {
             Self::EmailNotVerified => "email_not_verified",
             Self::AccountSuspended => "account_suspended",
             Self::Forbidden => "forbidden",
+            Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
             Self::NotFound => "not_found",
             Self::AlreadySpeaker => "already_speaker",
             Self::ApplicationAlreadyPending => "application_already_pending",
@@ -105,7 +147,19 @@ impl AppError {
             Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
             Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
-            Self::ServiceUnavailable(_) => "service_unavailable",
+            Self::ParticipationConflict => "participation_conflict",
+            Self::EventNotOpenForSpeakerApplications { .. } => {
+                "event_not_open_for_speaker_applications"
+            }
+            Self::SubmissionNotPending { .. } => "submission_not_pending",
+            Self::WithdrawalWindowClosed => "withdrawal_window_closed",
+            Self::SpeakerLimitBelowApproved { .. } => "speaker_limit_below_approved",
+            Self::SpeakerQuotaExceeded => "speaker_limit_reached",
+            Self::MaterialsWindowClosed => "materials_window_closed",
+            Self::UploadLimitReached { .. } => "upload_limit_reached",
+            Self::UploadExpired => "upload_expired",
+            Self::UploadNotPending => "upload_not_pending",
+            Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => "service_unavailable",
             Self::Internal(_) => "internal_server_error",
         }
     }
@@ -122,6 +176,9 @@ impl AppError {
             Self::EmailNotVerified => "Email chưa được xác minh.",
             Self::AccountSuspended => "Tài khoản đã bị khóa.",
             Self::Forbidden => "Bạn không có quyền thực hiện thao tác này.",
+            Self::CannotReviewOwnSubmission => {
+                "Bạn không thể tự duyệt đề xuất diễn giả của chính mình."
+            }
             Self::NotFound => "Resource was not found",
             Self::AlreadySpeaker => "Bạn đã là diễn giả.",
             Self::ApplicationAlreadyPending => "Bạn đã có một đơn đăng ký đang chờ duyệt.",
@@ -137,7 +194,29 @@ impl AppError {
             Self::InvalidStateTransition { .. } => {
                 "Trạng thái hiện tại không cho phép thao tác này."
             }
-            Self::ServiceUnavailable(_) => "Dịch vụ tạm thời không khả dụng, vui lòng thử lại.",
+            Self::ParticipationConflict => {
+                "Bạn đã có một lượt tham gia đang hoạt động ở sự kiện này."
+            }
+            Self::EventNotOpenForSpeakerApplications { .. } => {
+                "Sự kiện hiện không nhận đăng ký diễn giả."
+            }
+            Self::SubmissionNotPending { .. } => {
+                "Đề xuất diễn giả không còn ở trạng thái chờ duyệt."
+            }
+            Self::WithdrawalWindowClosed => "Đã quá thời hạn rút đề xuất diễn giả.",
+            Self::SpeakerLimitBelowApproved { .. } => {
+                "Giới hạn số diễn giả không được nhỏ hơn số diễn giả đã duyệt."
+            }
+            Self::SpeakerQuotaExceeded => "Sự kiện đã đủ số diễn giả được duyệt.",
+            Self::MaterialsWindowClosed => "Đã quá thời hạn cập nhật tài liệu trình bày.",
+            Self::UploadLimitReached { .. } => {
+                "Bạn đã tạo quá nhiều yêu cầu tải tệp lên. Vui lòng thử lại sau."
+            }
+            Self::UploadExpired => "Phiên tải tệp lên đã hết hạn.",
+            Self::UploadNotPending => "Tệp không còn ở trạng thái chờ.",
+            Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
+                "Dịch vụ tạm thời không khả dụng, vui lòng thử lại."
+            }
             Self::Internal(_) => "Internal Server Error",
         }
     }
@@ -146,6 +225,20 @@ impl AppError {
     #[must_use]
     pub fn validation(field: &str, code: &str, message: &str) -> Self {
         Self::ValidationFailed(json!({ field: [{ "code": code, "message": message }] }))
+    }
+
+    /// One field, one error with structured `params`:
+    /// `{"<field>": [{"code": code, "message": message, "params": params}]}`.
+    #[must_use]
+    pub fn validation_with_params(
+        field: &str,
+        code: &str,
+        message: &str,
+        params: serde_json::Value,
+    ) -> Self {
+        Self::ValidationFailed(json!({
+            field: [{ "code": code, "message": message, "params": params }]
+        }))
     }
 
     /// Convert `validator` errors. The `value` param that validator attaches is dropped on
@@ -219,8 +312,14 @@ impl From<AppError> for loco_rs::Error {
                 Self::InternalServerError
             }
             other => {
-                if let AppError::ServiceUnavailable(detail) = &other {
-                    tracing::warn!(detail = %detail, "service unavailable");
+                match &other {
+                    AppError::ServiceUnavailable(detail) => {
+                        tracing::warn!(detail = %detail, "service unavailable");
+                    }
+                    AppError::StoragePermissionDenied(detail) => {
+                        tracing::error!(detail = %detail, "storage_permission_denied");
+                    }
+                    _ => {}
                 }
                 let errors = match &other {
                     AppError::ValidationFailed(value) => Some(value.clone()),
@@ -233,6 +332,28 @@ impl From<AppError> for loco_rs::Error {
                     AppError::EventNotOpenForRegistration { reason } => {
                         Some(json!({ "reason": reason }))
                     }
+                    AppError::EventNotOpenForSpeakerApplications { reason } => {
+                        Some(json!({ "reason": reason }))
+                    }
+                    AppError::SubmissionNotPending {
+                        status: Some(status),
+                    } => Some(json!({ "status": status })),
+                    AppError::SpeakerLimitBelowApproved {
+                        approved_speaker_count,
+                        max_speakers,
+                    } => Some(json!({
+                        "approved_speaker_count": approved_speaker_count,
+                        "max_speakers": max_speakers,
+                    })),
+                    AppError::MaterialsWindowClosed => Some(json!({ "reason": "closed" })),
+                    AppError::UploadLimitReached {
+                        limit,
+                        window_seconds,
+                    } => Some(json!({
+                        "limit": limit,
+                        "window_seconds": window_seconds,
+                    })),
+                    AppError::UploadExpired => Some(json!({ "reason": "expired" })),
                     _ => None,
                 };
                 Self::CustomError(
@@ -293,8 +414,20 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             registration_id: None,
         }
     }),
+    ("23505", "uq_event_participations_active", || {
+        AppError::ParticipationConflict
+    }),
     ("23514", "ck_events_registered_count_range", || {
         AppError::EventFull
+    }),
+    ("23514", "ck_events_approved_speaker_count_range", || {
+        AppError::SpeakerQuotaExceeded
+    }),
+    ("23505", "uq_speaker_submission_files_one_active", || {
+        AppError::UploadNotPending
+    }),
+    ("23505", "uq_speaker_submission_files_one_pending", || {
+        AppError::UploadNotPending
     }),
 ];
 
@@ -476,6 +609,11 @@ mod tests {
                 "account_suspended",
             ),
             (AppError::Forbidden, StatusCode::FORBIDDEN, "forbidden"),
+            (
+                AppError::CannotReviewOwnSubmission,
+                StatusCode::FORBIDDEN,
+                "cannot_review_own_submission",
+            ),
             (AppError::NotFound, StatusCode::NOT_FOUND, "not_found"),
             (
                 AppError::AlreadySpeaker,
@@ -529,6 +667,69 @@ mod tests {
                 AppError::CancellationWindowClosed,
                 StatusCode::CONFLICT,
                 "cancellation_window_closed",
+            ),
+            (
+                AppError::ParticipationConflict,
+                StatusCode::CONFLICT,
+                "participation_conflict",
+            ),
+            (
+                AppError::EventNotOpenForSpeakerApplications { reason: "closed" },
+                StatusCode::CONFLICT,
+                "event_not_open_for_speaker_applications",
+            ),
+            (
+                AppError::SubmissionNotPending {
+                    status: Some("approved".into()),
+                },
+                StatusCode::CONFLICT,
+                "submission_not_pending",
+            ),
+            (
+                AppError::WithdrawalWindowClosed,
+                StatusCode::CONFLICT,
+                "withdrawal_window_closed",
+            ),
+            (
+                AppError::SpeakerLimitBelowApproved {
+                    approved_speaker_count: 3,
+                    max_speakers: 2,
+                },
+                StatusCode::CONFLICT,
+                "speaker_limit_below_approved",
+            ),
+            (
+                AppError::SpeakerQuotaExceeded,
+                StatusCode::CONFLICT,
+                "speaker_limit_reached",
+            ),
+            (
+                AppError::MaterialsWindowClosed,
+                StatusCode::CONFLICT,
+                "materials_window_closed",
+            ),
+            (
+                AppError::UploadLimitReached {
+                    limit: 5,
+                    window_seconds: 3600,
+                },
+                StatusCode::CONFLICT,
+                "upload_limit_reached",
+            ),
+            (
+                AppError::UploadExpired,
+                StatusCode::CONFLICT,
+                "upload_expired",
+            ),
+            (
+                AppError::UploadNotPending,
+                StatusCode::CONFLICT,
+                "upload_not_pending",
+            ),
+            (
+                AppError::StoragePermissionDenied("403".into()),
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
             ),
             (
                 AppError::ServiceUnavailable("x".into()),
@@ -589,6 +790,43 @@ mod tests {
         assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
         assert!(detail(AppError::EventFull).errors.is_none());
         assert!(detail(AppError::CancellationWindowClosed).errors.is_none());
+    }
+
+    #[test]
+    fn speaker_submission_errors_fill_errors() {
+        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
+            let loco_rs::Error::CustomError(status, detail) = loco_rs::Error::from(err) else {
+                panic!("expected CustomError");
+            };
+            assert_eq!(status, StatusCode::CONFLICT);
+            detail
+        }
+        let d = detail(AppError::EventNotOpenForSpeakerApplications { reason: "closed" });
+        assert_eq!(
+            d.error.as_deref(),
+            Some("event_not_open_for_speaker_applications")
+        );
+        assert_eq!(d.errors, Some(json!({ "reason": "closed" })));
+
+        let d = detail(AppError::SubmissionNotPending {
+            status: Some("rejected".into()),
+        });
+        assert_eq!(d.error.as_deref(), Some("submission_not_pending"));
+        assert_eq!(d.errors, Some(json!({ "status": "rejected" })));
+
+        let d = detail(AppError::SubmissionNotPending { status: None });
+        assert_eq!(d.error.as_deref(), Some("submission_not_pending"));
+        assert!(d.errors.is_none());
+
+        let d = detail(AppError::SpeakerLimitBelowApproved {
+            approved_speaker_count: 5,
+            max_speakers: 3,
+        });
+        assert_eq!(d.error.as_deref(), Some("speaker_limit_below_approved"));
+        assert_eq!(
+            d.errors,
+            Some(json!({ "approved_speaker_count": 5, "max_speakers": 3 }))
+        );
     }
 
     #[test]

@@ -1,0 +1,1175 @@
+//! Tier 2 Boundary & Corner Case Tests for Features 8 to 14 (Domain Model & Authorization Architecture).
+//!
+//! Covers:
+//! - B8: Auth edge cases (5 tests)
+//! - B9: Admin event management edge cases (5 tests)
+//! - B10: Attendee registration boundary cases (5 tests)
+//! - B11: Exclusivity edge cases (5 tests)
+//! - B12: Speaker proposal self-management edge cases (5 tests)
+//! - B13: Admin proposal review boundaries (5 tests)
+//! - B14: Public program edge cases (5 tests)
+//!
+//! Total: 35 tests
+
+use crate::common::{
+    assert_error_code, assert_status_code, create_draft_event, create_published_event,
+    create_test_user, create_user, parse_json, run_test, send_get, CreateTestEventParams,
+    TestClient,
+};
+use chrono::Utc;
+use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use serde_json::{json, Value};
+use serial_test::serial;
+use uuid::Uuid;
+
+// =================================================================================================
+// B8: Auth edge cases (5 tests)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_b08_01_expired_jwt_rejected_401() {
+    run_test(|server, ctx| async move {
+        let (user, _) = create_user(&ctx, "user").await;
+        let auth_config = ctx.config.auth.as_ref().unwrap();
+        let jwt_config = auth_config.jwt.as_ref().unwrap();
+
+        // Generate token with 1 second expiration and wait 2 seconds
+        let expired_token = user
+            .generate_jwt(&jwt_config.secret, 1)
+            .expect("generate token");
+        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+
+        let client = TestClient::new(&server, Some(&expired_token));
+        let res = client.get("/api/v1/me").await;
+        assert_status_code(&res, 401);
+        assert_error_code(&res, "unauthorized");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b08_02_malformed_jwt_rejected_401() {
+    run_test(|server, _ctx| async move {
+        // Random malformed string
+        let malformed_token = "eyMalFormatted.JwtTokenPayloadHeader.InvalidSignature123";
+        let client = TestClient::new(&server, Some(malformed_token));
+        let res = client.get("/api/v1/me").await;
+        assert_status_code(&res, 401);
+        assert_error_code(&res, "unauthorized");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b08_03_nonexistent_user_pid_jwt_rejected_401() {
+    run_test(|server, ctx| async move {
+        // Create user, generate token, then delete user from DB
+        let (user, token) = create_user(&ctx, "user").await;
+        let del_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "DELETE FROM users WHERE id = $1",
+            vec![user.id.into()],
+        );
+        ctx.db.execute_raw(del_stmt).await.expect("delete user");
+
+        let client = TestClient::new(&server, Some(&token));
+        let res = client.get("/api/v1/me").await;
+        assert_status_code(&res, 401);
+        assert_error_code(&res, "unauthorized");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b08_04_suspended_user_access_rejected() {
+    run_test(|server, ctx| async move {
+        let user = create_test_user(&ctx, "user").await;
+        // Suspend user with status_reason satisfying ck_users_status_reason
+        let suspend_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE users SET status = 'suspended', status_reason = 'Suspended for testing' WHERE id = $1",
+            vec![user.id.into()],
+        );
+        ctx.db.execute_raw(suspend_stmt).await.expect("suspend user");
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let res = client.get("/api/v1/me").await;
+        let code = res.status_code().as_u16();
+        assert!(
+            code == 401 || code == 403,
+            "Suspended user must be rejected with 401 or 403 (got {code})"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b08_05_empty_bearer_token_rejected_401() {
+    run_test(|server, _ctx| async move {
+        // Empty token string
+        let client = TestClient::new(&server, Some(""));
+        let res = client.get("/api/v1/me").await;
+        assert_status_code(&res, 401);
+        assert_error_code(&res, "unauthorized");
+    })
+    .await;
+}
+
+// =================================================================================================
+// B9: Admin event management edge cases (5 tests)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_b09_01_create_event_empty_title_fails_validation_400() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let params = CreateTestEventParams::default().with_title("");
+        let res = create_draft_event(&server, &admin.token, &params).await;
+        assert_status_code(&res, 400);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b09_02_create_event_starts_at_in_past_fails_validation_400() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let mut params = CreateTestEventParams::default();
+        let past = Utc::now() - chrono::Duration::days(2);
+        params.starts_at = past.to_rfc3339();
+        params.ends_at = (past + chrono::Duration::hours(2)).to_rfc3339();
+
+        let res = create_draft_event(&server, &admin.token, &params).await;
+        assert_status_code(&res, 400);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b09_03_create_event_zero_or_negative_capacity_fails_validation_400() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let params_zero = CreateTestEventParams::default().with_capacity(0);
+        let res_zero = create_draft_event(&server, &admin.token, &params_zero).await;
+        assert_status_code(&res_zero, 400);
+
+        let params_neg = CreateTestEventParams::default().with_capacity(-10);
+        let res_neg = create_draft_event(&server, &admin.token, &params_neg).await;
+        assert_status_code(&res_neg, 400);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b09_04_regular_user_cannot_create_event_403_forbidden() {
+    run_test(|server, ctx| async move {
+        let user = create_test_user(&ctx, "user").await;
+        let client = TestClient::new(&server, Some(&user.token));
+        let params = CreateTestEventParams::default();
+        let res = client.post("/api/v1/admin/events", &params).await;
+        assert_status_code(&res, 403);
+        assert_error_code(&res, "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b09_05_regular_user_cannot_edit_event_403_forbidden() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let user_client = TestClient::new(&server, Some(&user.token));
+        let update_body = json!({ "title": "Hacked Title" });
+        let res = user_client
+            .patch(&format!("/api/v1/admin/events/{event_pid}"), &update_body)
+            .await;
+        assert_status_code(&res, 403);
+        assert_error_code(&res, "forbidden");
+    })
+    .await;
+}
+
+// =================================================================================================
+// B10: Attendee registration boundary cases (5 tests)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_b10_01_registration_past_deadline_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // Manually close registration in the past
+        let past = Utc::now() - chrono::Duration::hours(1);
+        let update_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE events SET registration_closes_at = $1 WHERE pid = $2",
+            vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
+        );
+        ctx.db
+            .execute_raw(update_stmt)
+            .await
+            .expect("close registration");
+
+        let user_client = TestClient::new(&server, Some(&user.token));
+        let reg_res = user_client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg_res, 409);
+        assert_error_code(&reg_res, "event_not_open_for_registration");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b10_02_registration_when_capacity_reached_fails_event_full_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user1 = create_test_user(&ctx, "user").await;
+        let user2 = create_test_user(&ctx, "user").await;
+
+        // Event with capacity = 1
+        let params = CreateTestEventParams::default().with_capacity(1);
+        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+
+        // User 1 registers -> 201
+        let client1 = TestClient::new(&server, Some(&user1.token));
+        let reg1 = client1
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg1, 201);
+
+        // User 2 registers -> 409 event_full
+        let client2 = TestClient::new(&server, Some(&user2.token));
+        let reg2 = client2
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg2, 409);
+        assert_error_code(&reg2, "event_full");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b10_03_duplicate_registration_returns_409_already_registered() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        // First registration -> 201
+        let reg1 = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg1, 201);
+
+        // Second registration -> 409 already_registered
+        let reg2 = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg2, 409);
+        assert_error_code(&reg2, "already_registered");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b10_04_cancellation_past_deadline_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let reg_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg_res, 201);
+        let reg_id = parse_json::<Value>(&reg_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Expire cancellation deadline in DB
+        let past = Utc::now() - chrono::Duration::hours(2);
+        let update_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE events SET cancellation_deadline = $1 WHERE pid = $2",
+            vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
+        );
+        ctx.db
+            .execute_raw(update_stmt)
+            .await
+            .expect("expire cancellation deadline");
+
+        // Attempt cancel -> 409 cancellation_window_closed
+        let cancel_res = client
+            .post::<Value>(
+                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&cancel_res, 409);
+        assert_error_code(&cancel_res, "cancellation_window_closed");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b10_05_cancelled_registration_can_be_reactivated() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        // 1. Register
+        let reg_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg_res, 201);
+        let reg_id = parse_json::<Value>(&reg_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 2. Cancel
+        let cancel_res = client
+            .post::<Value>(
+                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&cancel_res, 200);
+
+        // 3. Re-register (reactivate) -> succeeds with 201
+        let reactivate_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reactivate_res, 201);
+        let new_reg_json = parse_json::<Value>(&reactivate_res);
+        assert_eq!(new_reg_json["status"], "registered");
+    })
+    .await;
+}
+
+// =================================================================================================
+// B11: Exclusivity edge cases (5 tests)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_b11_01_active_speaker_cannot_register_as_attendee_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // User submits speaker proposal
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Active Speaker Talk" }),
+            )
+            .await;
+        assert_status_code(&sub_res, 201);
+
+        // User attempts to register as attendee -> 409 participation_conflict
+        let reg_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg_res, 409);
+        assert_error_code(&reg_res, "participation_conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // User registers as attendee
+        let client = TestClient::new(&server, Some(&user.token));
+        let reg_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg_res, 201);
+
+        // User attempts to submit speaker proposal -> 409 participation_conflict
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Conflicting Proposal" }),
+            )
+            .await;
+        assert_status_code(&sub_res, 409);
+        assert_error_code(&sub_res, "participation_conflict");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b11_03_rejected_speaker_can_register_as_attendee() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // 1. Submit proposal
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Talk to Reject" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 2. Admin rejects proposal
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let reject_res = admin_client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
+                &json!({ "review_note": "Scope too broad for this event." }),
+            )
+            .await;
+        assert_status_code(&reject_res, 200);
+
+        // 3. User registers as attendee -> 201 OK
+        let reg_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg_res, 201);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b11_04_withdrawn_speaker_can_register_as_attendee() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // 1. Submit proposal
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Talk to Withdraw" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 2. Withdraw proposal
+        let withdraw_res = client
+            .post::<Value>(
+                &format!("/api/v1/me/speaker-submissions/{sub_id}/withdraw"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&withdraw_res, 200);
+
+        // 3. Register as attendee -> 201 OK
+        let reg_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reg_res, 201);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b11_05_cancelled_attendee_can_submit_speaker_proposal() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        // 1. Register as attendee
+        let reg_res = client
+            .post::<Value>(
+                &format!("/api/v1/events/{event_pid}/registrations"),
+                &json!({}),
+            )
+            .await;
+        let reg_id = parse_json::<Value>(&reg_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 2. Cancel registration
+        let cancel_res = client
+            .post::<Value>(
+                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&cancel_res, 200);
+
+        // 3. Submit speaker proposal -> 201 OK
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Converted Attendee Talk" }),
+            )
+            .await;
+        assert_status_code(&sub_res, 201);
+    })
+    .await;
+}
+
+// =================================================================================================
+// B12: Speaker proposal self-management edge cases (5 tests)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_b12_01_proposal_past_speaker_application_closes_at_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // Expire speaker_application_closes_at
+        let past = Utc::now() - chrono::Duration::hours(1);
+        let update_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE events SET speaker_application_closes_at = $1 WHERE pid = $2",
+            vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
+        );
+        ctx.db
+            .execute_raw(update_stmt)
+            .await
+            .expect("close speaker applications");
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Late Application" }),
+            )
+            .await;
+        assert_status_code(&sub_res, 409);
+        assert_error_code(&sub_res, "event_not_open_for_speaker_applications");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b12_02_proposal_when_speaker_applications_disabled_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // Disable speaker applications
+        let update_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE events SET speaker_applications_enabled = false WHERE pid = $1",
+            vec![Uuid::parse_str(&event_pid).unwrap().into()],
+        );
+        ctx.db
+            .execute_raw(update_stmt)
+            .await
+            .expect("disable speaker applications");
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Disabled Application" }),
+            )
+            .await;
+        assert_status_code(&sub_res, 409);
+        assert_error_code(&sub_res, "event_not_open_for_speaker_applications");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b12_03_edit_proposal_after_approval_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Proposal to Approve" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Admin approves
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        admin_client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"),
+                &json!({}),
+            )
+            .await;
+
+        // User attempts edit -> 409 submission_not_pending
+        let edit_res = client
+            .patch(
+                &format!("/api/v1/me/speaker-submissions/{sub_id}"),
+                &json!({ "topic_title": "Edited Title Post Approval" }),
+            )
+            .await;
+        assert_status_code(&edit_res, 409);
+        assert_error_code(&edit_res, "submission_not_pending");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b12_04_edit_proposal_after_rejection_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Proposal to Reject" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Admin rejects
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        admin_client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
+                &json!({ "review_note": "Rejection note" }),
+            )
+            .await;
+
+        // User attempts edit -> 409 submission_not_pending
+        let edit_res = client
+            .patch(
+                &format!("/api/v1/me/speaker-submissions/{sub_id}"),
+                &json!({ "topic_title": "Edited Title Post Rejection" }),
+            )
+            .await;
+        assert_status_code(&edit_res, 409);
+        assert_error_code(&edit_res, "submission_not_pending");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b12_05_withdraw_rejected_proposal_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Talk for Withdraw Test" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Admin rejects
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        admin_client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
+                &json!({ "review_note": "Not fitting the schedule." }),
+            )
+            .await;
+
+        // User attempts to withdraw rejected proposal -> 409 submission_not_pending
+        let withdraw_res = client
+            .post::<Value>(
+                &format!("/api/v1/me/speaker-submissions/{sub_id}/withdraw"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&withdraw_res, 409);
+        assert_error_code(&withdraw_res, "submission_not_pending");
+    })
+    .await;
+}
+
+// =================================================================================================
+// B13: Admin proposal review boundaries (5 tests)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_b13_01_admin_self_review_approval_fails_403() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // Admin submits proposal
+        let client = TestClient::new(&server, Some(&admin.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Admin Own Talk" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Admin attempts to approve own proposal -> 403 forbidden
+        let approve_res = client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&approve_res, 403);
+        assert_error_code(&approve_res, "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b13_02_admin_self_review_rejection_fails_403() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&admin.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Admin Self Reject Talk" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Admin attempts to reject own proposal -> 403 forbidden
+        let reject_res = client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
+                &json!({ "review_note": "Self rejecting" }),
+            )
+            .await;
+        assert_status_code(&reject_res, 403);
+        assert_error_code(&reject_res, "forbidden");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b13_03_rejection_without_review_note_fails_400() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Proposal for Missing Note Test" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Admin attempts reject without review_note -> 400 validation_failed
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let reject_res = admin_client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&reject_res, 400);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b13_04_rejection_with_note_exceeding_1000_chars_fails_400() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let client = TestClient::new(&server, Some(&user.token));
+        let sub_res = client
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Proposal for Long Note Test" }),
+            )
+            .await;
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Note of 1001 chars (>1000)
+        let long_note = "n".repeat(1001);
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let reject_res = admin_client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
+                &json!({ "review_note": long_note }),
+            )
+            .await;
+        assert_status_code(&reject_res, 400);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user1 = create_test_user(&ctx, "user").await;
+        let user2 = create_test_user(&ctx, "user").await;
+
+        // Event with max_speakers = 1
+        let params = CreateTestEventParams::default().with_max_speakers(Some(1));
+        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+
+        // User 1 submits and is approved
+        let client1 = TestClient::new(&server, Some(&user1.token));
+        let sub1 = client1
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "First Speaker" }),
+            )
+            .await;
+        let sub1_id = parse_json::<Value>(&sub1)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        let app1 = admin_client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub1_id}/approve"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&app1, 200);
+
+        // User 2 submits proposal
+        let client2 = TestClient::new(&server, Some(&user2.token));
+        let sub2 = client2
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Second Speaker" }),
+            )
+            .await;
+        let sub2_id = parse_json::<Value>(&sub2)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Admin attempts to approve 2nd proposal -> 409 speaker_limit_reached
+        let app2 = admin_client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&app2, 409);
+        assert_error_code(&app2, "speaker_limit_reached");
+    })
+    .await;
+}
+
+// =================================================================================================
+// B14: Public program edge cases (5 tests)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_b14_01_draft_event_program_returns_404() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let draft_res =
+            create_draft_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+        assert_status_code(&draft_res, 201);
+        let event_pid = parse_json::<Value>(&draft_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // Unauthenticated request to draft event program -> 404 not_found
+        let res = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}/program"),
+            None,
+        )
+        .await;
+        assert_status_code(&res, 404);
+        assert_error_code(&res, "not_found");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b14_02_event_with_zero_approved_speakers_returns_empty_list() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let res = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}/program"),
+            None,
+        )
+        .await;
+        assert_status_code(&res, 200);
+        let body: Value = parse_json(&res);
+        // Expect empty array or list response with 0 items
+        if let Some(items) = body.as_array() {
+            assert_eq!(items.len(), 0);
+        } else if let Some(items) = body["items"].as_array() {
+            assert_eq!(items.len(), 0);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b14_03_pending_and_rejected_topics_excluded_from_program() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let user1 = create_test_user(&ctx, "user").await;
+        let user2 = create_test_user(&ctx, "user").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        // User 1 submits pending proposal
+        let client1 = TestClient::new(&server, Some(&user1.token));
+        client1
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Pending Hidden Talk" }),
+            )
+            .await;
+
+        // User 2 submits proposal, admin rejects it
+        let client2 = TestClient::new(&server, Some(&user2.token));
+        let sub2 = client2
+            .post(
+                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+                &json!({ "topic_title": "Rejected Hidden Talk" }),
+            )
+            .await;
+        let sub2_id = parse_json::<Value>(&sub2)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let admin_client = TestClient::new(&server, Some(&admin.token));
+        admin_client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{sub2_id}/reject"),
+                &json!({ "review_note": "Rejection note" }),
+            )
+            .await;
+
+        // Public program should show neither talk
+        let res = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}/program"),
+            None,
+        )
+        .await;
+        assert_status_code(&res, 200);
+        let text = res.text();
+        assert!(
+            !text.contains("Pending Hidden Talk"),
+            "Pending topics must NOT appear in public program"
+        );
+        assert!(
+            !text.contains("Rejected Hidden Talk"),
+            "Rejected topics must NOT appear in public program"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b14_04_pagination_page_zero_or_negative_handled() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let res_zero = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}/program?page=0"),
+            None,
+        )
+        .await;
+        let code = res_zero.status_code().as_u16();
+        assert!(
+            code == 200 || code == 400,
+            "page=0 should either be normalized or return 400 (got {code})"
+        );
+
+        let res_neg = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}/program?page=-1"),
+            None,
+        )
+        .await;
+        let code_neg = res_neg.status_code().as_u16();
+        assert!(
+            code_neg == 200 || code_neg == 400,
+            "page=-1 should either be normalized or return 400 (got {code_neg})"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn test_b14_05_pagination_excessive_page_size_clamped_or_handled() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let (event_pid, _) =
+            create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
+
+        let res = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}/program?page_size=10000"),
+            None,
+        )
+        .await;
+        let code = res.status_code().as_u16();
+        assert!(
+            code == 200 || code == 400,
+            "Excessive page_size should either be clamped or return 400 (got {code})"
+        );
+    })
+    .await;
+}

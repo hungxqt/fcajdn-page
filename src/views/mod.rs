@@ -4,5 +4,5 @@ pub mod common;
 pub mod events;
 pub mod notifications;
 pub mod registrations;
-pub mod speakers;
+pub mod speaker_submissions;
 pub mod users;

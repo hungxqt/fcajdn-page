@@ -31,8 +31,8 @@ pub struct OpsSnapshot {
     /// `QUEUE_URL` must not read as healthy.
     pub queue_table_missing: bool,
     pub registration_counter_drift: i64,
+    pub approved_speaker_count_drift: i64,
     pub published_without_outbox: i64,
-    pub speaker_without_profile: i64,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -94,11 +94,11 @@ impl OpsSnapshot {
         if self.registration_counter_drift > 0 {
             list.push("registration_counter_drift_gt_0");
         }
+        if self.approved_speaker_count_drift > 0 {
+            list.push("approved_speaker_count_drift_gt_0");
+        }
         if self.published_without_outbox > 0 {
             list.push("published_without_outbox_gt_0");
-        }
-        if self.speaker_without_profile > 0 {
-            list.push("speaker_without_profile_gt_0");
         }
         list
     }
@@ -213,21 +213,23 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
            (SELECT COUNT(*) FROM (
               SELECT e.id
               FROM events e
-              LEFT JOIN event_registrations r ON r.event_id = e.id
+              LEFT JOIN event_participations r ON r.event_id = e.id
               GROUP BY e.id
-              HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.status = 'registered')
+              HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.participation_type = 'attendee' AND r.status = 'registered')
             ) AS drift) AS registration_counter_drift,
+           (SELECT COUNT(*) FROM (
+              SELECT e.id
+              FROM events e
+              LEFT JOIN event_participations r ON r.event_id = e.id
+              GROUP BY e.id
+              HAVING e.approved_speaker_count <> COUNT(r.id) FILTER (WHERE r.participation_type = 'speaker' AND r.status = 'approved')
+            ) AS speaker_drift) AS approved_speaker_count_drift,
            (SELECT COUNT(*) FROM events e
              WHERE e.status IN ('published', 'cancelled', 'completed')
                AND e.published_at > now() - interval '30 days'
                AND NOT EXISTS (
                  SELECT 1 FROM outbox_events o WHERE o.dedupe_key = 'event.published:' || e.id::text
-               )) AS published_without_outbox,
-           (SELECT COUNT(*) FROM users u
-             WHERE u.role = 'speaker'
-               AND NOT EXISTS (
-                 SELECT 1 FROM speaker_profiles p WHERE p.user_id = u.id
-               )) AS speaker_without_profile",
+               )) AS published_without_outbox",
     )
     .await?;
 
@@ -254,7 +256,7 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         queue_failed_total: queue.failed_total,
         queue_table_missing: queue.table_missing,
         registration_counter_drift: col_i64(&inv_row, "registration_counter_drift")?,
+        approved_speaker_count_drift: col_i64(&inv_row, "approved_speaker_count_drift")?,
         published_without_outbox: col_i64(&inv_row, "published_without_outbox")?,
-        speaker_without_profile: col_i64(&inv_row, "speaker_without_profile")?,
     })
 }

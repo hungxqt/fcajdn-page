@@ -4,8 +4,8 @@ use event_platform::{
     app::App,
     errors::{db_constraint, db_sqlstate, AppError},
     models::{
-        _entities::{event_registrations, events},
-        event_registrations::{Model as Registration, RegistrationStatus},
+        _entities::{event_participations, events},
+        event_participations::{Model as Registration, RegistrationStatus},
     },
 };
 use loco_rs::{
@@ -60,12 +60,12 @@ async fn check_constraints_reject_bad_rows() {
     let (event, a, _) = fixture(ctx).await;
     let c = |o: &[(&str, &str)]| registration_insert_sql(event.id, a.id, o);
 
-    // A bad status also violates ck_event_registrations_cancel, which Postgres evaluates first
-    // (CHECKs run in name order). To prove ck_event_registrations_status on its own, drop the
+    // A bad status also violates ck_event_participations_cancel, which Postgres evaluates first
+    // (CHECKs run in name order). To prove ck_event_participations_status on its own, drop the
     // other check inside a transaction that is rolled back.
     let tx = db.begin().await.unwrap();
     tx.execute_unprepared(
-        "ALTER TABLE event_registrations DROP CONSTRAINT ck_event_registrations_cancel",
+        "ALTER TABLE event_participations DROP CONSTRAINT ck_event_participations_cancel",
     )
     .await
     .unwrap();
@@ -76,28 +76,28 @@ async fn check_constraints_reject_bad_rows() {
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
     assert_eq!(
         db_constraint(&err).as_deref(),
-        Some("ck_event_registrations_status")
+        Some("ck_event_participations_status")
     );
     tx.rollback().await.unwrap();
     // And on the real table a bad status is rejected as a check violation.
     let err = db_error(db, &c(&[("status", "'waitlisted'")])).await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
-    // ck_event_registrations_cancel, both branches.
+    // ck_event_participations_cancel, both branches.
     expect_violation(
         db,
         &c(&[("cancelled_at", "now()")]),
         "23514",
-        "ck_event_registrations_cancel",
+        "ck_event_participations_cancel",
     )
     .await;
     expect_violation(
         db,
         &c(&[("status", "'cancelled'")]),
         "23514",
-        "ck_event_registrations_cancel",
+        "ck_event_participations_cancel",
     )
     .await;
-    assert!(event_registrations::Entity::find()
+    assert!(event_participations::Entity::find()
         .all(db)
         .await
         .unwrap()
@@ -113,7 +113,7 @@ async fn check_constraints_reject_bad_rows() {
     ))
     .await
     .unwrap();
-    let rows = event_registrations::Entity::find().all(db).await.unwrap();
+    let rows = event_participations::Entity::find().all(db).await.unwrap();
     assert_eq!(rows.len(), 2);
     for r in &rows {
         assert!(r.status.parse::<RegistrationStatus>().is_ok());
@@ -131,24 +131,23 @@ async fn unique_constraints_map_to_domain_errors() {
         .await
         .unwrap();
 
-    // Same (event, user): 23505 on the named constraint, mapped to already_registered (no id).
+    // Same (event, user): 23505 on the active partial unique index -> ParticipationConflict.
     let err = db_error(db, &registration_insert_sql(event.id, a.id, &[])).await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23505"));
     assert_eq!(
         db_constraint(&err).as_deref(),
-        Some("uq_event_registrations_event_user")
+        Some("uq_event_participations_active")
     );
     assert!(matches!(
         AppError::from(err),
-        AppError::AlreadyRegistered {
-            registration_id: None
-        }
+        AppError::ParticipationConflict
     ));
 
     // The same through the ActiveModel path the service uses.
-    let dup = event_registrations::ActiveModel {
+    let dup = event_participations::ActiveModel {
         event_id: Set(event.id),
         user_id: Set(a.id),
+        participation_type: Set("attendee".into()),
         status: Set("registered".into()),
         ..Default::default()
     }
@@ -157,7 +156,7 @@ async fn unique_constraints_map_to_domain_errors() {
     .expect_err("duplicate must fail");
     assert!(matches!(
         AppError::from(dup),
-        AppError::AlreadyRegistered { .. }
+        AppError::ParticipationConflict
     ));
 
     // A different user, and the same user on another event, are fine.
@@ -178,8 +177,8 @@ async fn unique_constraints_map_to_domain_errors() {
         .await
         .unwrap();
 
-    // uq_event_registrations_pid is a unique violation too, but not a known domain mapping.
-    let pid: Uuid = event_registrations::Entity::find()
+    // uq_event_participations_pid is a unique violation too, but not a known domain mapping.
+    let pid: Uuid = event_participations::Entity::find()
         .one(db)
         .await
         .unwrap()
@@ -195,7 +194,7 @@ async fn unique_constraints_map_to_domain_errors() {
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23505"));
     assert_eq!(
         db_constraint(&err).as_deref(),
-        Some("uq_event_registrations_pid")
+        Some("uq_event_participations_pid")
     );
     assert!(matches!(AppError::from(err), AppError::Internal(_)));
 }
@@ -246,10 +245,11 @@ async fn registration_hooks_set_pid_and_updated_at() {
     let (event, a, _) = fixture(ctx).await;
     let now = chrono::Utc::now().fixed_offset();
     let caller_pid = Uuid::nil();
-    let created = event_registrations::ActiveModel {
+    let created = event_participations::ActiveModel {
         pid: Set(caller_pid),
         event_id: Set(event.id),
         user_id: Set(a.id),
+        participation_type: Set("attendee".into()),
         status: Set("registered".into()),
         registered_at: Set(now),
         created_at: Set(now),
@@ -302,7 +302,7 @@ async fn upsert_inserts_reactivates_and_refuses_a_registered_row() {
         .unwrap();
     tx.commit().await.unwrap();
     assert!(again.is_none());
-    let stored = event_registrations::Entity::find_by_id(first.id)
+    let stored = event_participations::Entity::find_by_id(first.id)
         .one(&ctx.db)
         .await
         .unwrap()
@@ -312,13 +312,13 @@ async fn upsert_inserts_reactivates_and_refuses_a_registered_row() {
     // 3. Cancelled: reactivated, same id and pid, registered_at moves, cancelled_at cleared.
     ctx.db
         .execute_unprepared(&format!(
-            "UPDATE event_registrations SET status = 'cancelled', cancelled_at = now(), \
+            "UPDATE event_participations SET status = 'cancelled', cancelled_at = now(), \
              registered_at = now() - interval '1 day' WHERE id = {}",
             first.id
         ))
         .await
         .unwrap();
-    let cancelled = event_registrations::Entity::find_by_id(first.id)
+    let cancelled = event_participations::Entity::find_by_id(first.id)
         .one(&ctx.db)
         .await
         .unwrap()
@@ -337,7 +337,7 @@ async fn upsert_inserts_reactivates_and_refuses_a_registered_row() {
     assert!(revived.updated_at > cancelled.updated_at);
     assert_eq!(revived.created_at, first.created_at);
     assert_eq!(
-        event_registrations::Entity::find()
+        event_participations::Entity::find()
             .all(&ctx.db)
             .await
             .unwrap()
@@ -366,7 +366,7 @@ async fn find_own_by_pid_is_scoped_to_the_owner() {
         .execute_unprepared(&registration_insert_sql(event.id, a.id, &[]))
         .await
         .unwrap();
-    let reg = event_registrations::Entity::find()
+    let reg = event_participations::Entity::find()
         .one(&ctx.db)
         .await
         .unwrap()
@@ -396,7 +396,7 @@ async fn lock_helpers_really_lock() {
         .execute_unprepared(&registration_insert_sql(event.id, a.id, &[]))
         .await
         .unwrap();
-    let reg = event_registrations::Entity::find()
+    let reg = event_participations::Entity::find()
         .one(&ctx.db)
         .await
         .unwrap()
@@ -445,7 +445,7 @@ async fn probe(ctx: &AppContext, id: i64) -> Option<String> {
     let tx = ctx.db.begin().await.unwrap();
     let result = tx
         .execute_unprepared(&format!(
-            "SELECT 1 FROM event_registrations WHERE id = {id} FOR UPDATE NOWAIT"
+            "SELECT 1 FROM event_participations WHERE id = {id} FOR UPDATE NOWAIT"
         ))
         .await;
     tx.rollback().await.unwrap();
@@ -465,7 +465,7 @@ async fn truncate_hook_clears_registrations_before_events_and_users() {
     App::truncate(ctx)
         .await
         .expect("truncate respects FK order");
-    assert!(event_registrations::Entity::find()
+    assert!(event_participations::Entity::find()
         .all(&ctx.db)
         .await
         .unwrap()

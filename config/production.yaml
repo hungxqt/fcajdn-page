@@ -3,8 +3,9 @@
 # Anything that is a secret or an address takes no default: `get_env(name="X")`
 # without `default` fails at boot when X is unset. Required variables:
 #   DATABASE_URL, QUEUE_URL, JWT_SECRET, UNSUBSCRIBE_TOKEN_SECRET, HOST, FRONTEND_URL,
-#   FRONTEND_ORIGIN,
-#   MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN
+#   MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN,
+#   STORAGE_BUCKET, STORAGE_REGION, STORAGE_ACCESS_KEY_ID, STORAGE_SECRET_ACCESS_KEY,
+#   STORAGE_PUBLIC_ORIGIN
 # Run with LOCO_ENV=production.
 #
 # Optional variables (defaults are the secure production values):
@@ -49,18 +50,21 @@ server:
       # Strict policy the sessionStorage token decision relies on (design 11.2, 11.7, SEC-01).
       # Add the exact asset origins the SPA needs here; never a bare `https:`.
       overrides:
-        Content-Security-Policy: "default-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Content-Security-Policy: "default-src 'self'; script-src 'self'; connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         Referrer-Policy: "no-referrer"
         X-Frame-Options: "DENY"
         Cross-Origin-Opener-Policy: "same-origin"
-    cors:
+    # SPA and API share the same origin (design 13.4); CORS stays off and static serves the SPA.
+    static:
       enable: true
-      allow_origins: ["<%= get_env(name="FRONTEND_ORIGIN") %>"]
-      allow_methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-      allow_headers: ["authorization", "content-type", "x-request-id"]
-      expose_headers: ["x-request-id", "retry-after", "location"]
-      allow_credentials: false
-      max_age: 600
+      must_exist: true
+      precompressed: false
+      folder:
+        uri: "/"
+        path: "frontend/dist"
+      fallback: "frontend/dist/index.html"
+    fallback:
+      enable: false
     # A middleware key that is present needs an explicit `enable: true`.
     catch_panic:
       enable: true
@@ -117,6 +121,14 @@ auth:
     secret: <%= get_env(name="JWT_SECRET") %>
     expiration: 86400
 
+storage:
+  kind: Aws
+  bucket: <%= get_env(name="STORAGE_BUCKET") %>
+  region: <%= get_env(name="STORAGE_REGION") %>
+  endpoint: <%= get_env(name="STORAGE_ENDPOINT", default="") %>
+  access_key_id: <%= get_env(name="STORAGE_ACCESS_KEY_ID") %>
+  secret_access_key: <%= get_env(name="STORAGE_SECRET_ACCESS_KEY") %>
+
 scheduler:
   output: stdout
   jobs:
@@ -129,6 +141,9 @@ scheduler:
     email_notification_sweep:
       run: "email_notification_sweep"
       schedule: "run every 1 minute"
+    submission_file_cleanup:
+      run: "submission_file_cleanup"
+      schedule: "run every 10 minutes"
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
@@ -172,3 +187,14 @@ settings:
     max_sends_per_second: 10
     outbox_retention_days: 30
     email_retention_days: 180
+  submission_files:
+    max_size_bytes: 26214400
+    allowed_kinds: ["pdf", "pptx"]
+    upload_url_ttl_seconds: 600
+    download_url_ttl_seconds: 300
+    pending_upload_grace_seconds: 3600
+    max_upload_inits_per_hour: 5
+    ended_file_retention_days: 30
+    cleanup_batch_size: 100
+    missing_object_reported_as_not_found: true
+    storage_public_origin: <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>

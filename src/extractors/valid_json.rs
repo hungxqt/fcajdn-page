@@ -389,6 +389,23 @@ pub fn normalized_email<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Er
     Ok(s.trim().to_lowercase())
 }
 
+/// Custom `validator` helper requiring an `https://` prefix (case-insensitive).
+///
+/// # Errors
+/// Returns `https_required` validation error if `url` does not start with `https://`.
+pub fn https_required(url: &str) -> Result<(), validator::ValidationError> {
+    if url
+        .get(..8)
+        .is_some_and(|p| p.eq_ignore_ascii_case("https://"))
+    {
+        Ok(())
+    } else {
+        let mut e = validator::ValidationError::new("https_required");
+        e.message = Some("URL phải dùng https.".into());
+        Err(e)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -3,7 +3,7 @@
 
 use event_platform::{
     app::App,
-    models::{_entities::event_registrations, _entities::users},
+    models::{_entities::event_participations, _entities::users},
 };
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -12,8 +12,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_speaker, create_user, execute, insert_event, login,
-    registration_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
+    TEST_PASSWORD,
 };
 
 const ME: &str = "/api/v1/me/registrations";
@@ -49,11 +49,6 @@ async fn plain(request: &TestServer, ctx: &AppContext, email: &str) -> (users::M
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
-async fn speaker(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
-    let user = create_speaker(ctx, email).await;
-    (user, login(request, email, TEST_PASSWORD).await)
-}
-
 async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::Model, String) {
     let user = create_admin(ctx, email).await;
     (user, login(request, email, TEST_PASSWORD).await)
@@ -73,7 +68,7 @@ async fn event_at(
     let mut overrides: Vec<(&str, &str)> =
         vec![("starts_at", starts.as_str()), ("ends_at", ends.as_str())];
     overrides.extend_from_slice(extra);
-    insert_event(ctx, owner.id, Some(owner.id), status, &overrides).await
+    insert_event(ctx, owner.id, status, &overrides).await
 }
 
 /// Seed a registration by SQL. `registered_at` is a SQL literal; `cancelled` also sets
@@ -100,9 +95,9 @@ async fn seed(
         vec![],
     )
     .await;
-    event_registrations::Entity::find()
-        .filter(event_registrations::Column::EventId.eq(event.id))
-        .filter(event_registrations::Column::UserId.eq(user_id))
+    event_participations::Entity::find()
+        .filter(event_participations::Column::EventId.eq(event.id))
+        .filter(event_participations::Column::UserId.eq(user_id))
         .one(&ctx.db)
         .await
         .unwrap()
@@ -135,7 +130,7 @@ fn sorted_keys(v: &Value) -> Vec<&str> {
 async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
     request::<App, _, _>(|request, ctx| async move {
         let (me, token) = plain(&request, &ctx, "me@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let open = event_at(&ctx, &owner, "published", 24, &[]).await;
         let cancelled_by_me = event_at(&ctx, &owner, "published", 25, &[]).await;
         let cancelled_event = event_at(&ctx, &owner, "cancelled", 26, &[]).await;
@@ -234,7 +229,7 @@ async fn list_requires_authentication_and_is_own_only() {
         let (me, token) = plain(&request, &ctx, "me@example.com").await;
         let (other, other_token) = plain(&request, &ctx, "other@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "boss@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let event = event_at(&ctx, &owner, "published", 24, &[]).await;
         let mine = seed(&ctx, &event, me.id, "registered", "now()").await;
         let theirs = seed(&ctx, &event, other.id, "registered", "now()").await;
@@ -260,7 +255,7 @@ async fn list_requires_authentication_and_is_own_only() {
 async fn list_filters_by_status() {
     request::<App, _, _>(|request, ctx| async move {
         let (me, token) = plain(&request, &ctx, "me@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let e1 = event_at(&ctx, &owner, "published", 24, &[]).await;
         let e2 = event_at(&ctx, &owner, "published", 25, &[]).await;
         let reg = seed(
@@ -303,7 +298,7 @@ async fn list_filters_by_status() {
 async fn list_filters_by_time_around_the_event_start() {
     request::<App, _, _>(|request, ctx| async move {
         let (me, token) = plain(&request, &ctx, "me@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let soon = event_at(&ctx, &owner, "published", 1, &[]).await;
         let later = event_at(&ctx, &owner, "published", 48, &[]).await;
         // Started an hour ago, still running: published, so it is `past` by `starts_at`.
@@ -375,7 +370,7 @@ async fn list_filters_by_time_around_the_event_start() {
 async fn list_sorts_with_an_id_tiebreak() {
     request::<App, _, _>(|request, ctx| async move {
         let (me, token) = plain(&request, &ctx, "me@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         // Event start order is the reverse of registration order.
         let e_far = event_at(&ctx, &owner, "published", 72, &[]).await;
         let e_mid = event_at(&ctx, &owner, "published", 48, &[]).await;
@@ -424,7 +419,7 @@ async fn list_sorts_with_an_id_tiebreak() {
         }
 
         // Ties: same registered_at, and two registrations for events that start together.
-        execute(&ctx, "DELETE FROM event_registrations", vec![]).await;
+        execute(&ctx, "DELETE FROM event_participations", vec![]).await;
         let same_start = "2099-01-01T00:00:00Z";
         let stamp = format!("'{same_start}'");
         let t1 = event_at(
@@ -455,8 +450,8 @@ async fn list_sorts_with_an_id_tiebreak() {
             let pid = Uuid::parse_str(pid).unwrap();
             let ctx = ctx.clone();
             async move {
-                event_registrations::Entity::find()
-                    .filter(event_registrations::Column::Pid.eq(pid))
+                event_participations::Entity::find()
+                    .filter(event_participations::Column::Pid.eq(pid))
                     .one(&ctx.db)
                     .await
                     .unwrap()
@@ -483,7 +478,7 @@ async fn list_sorts_with_an_id_tiebreak() {
 async fn list_paginates_and_rejects_out_of_range_values() {
     request::<App, _, _>(|request, ctx| async move {
         let (me, token) = plain(&request, &ctx, "me@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let mut regs = Vec::new();
         for i in 0..5 {
             let event = event_at(&ctx, &owner, "published", 24 + i, &[]).await;
@@ -521,7 +516,7 @@ async fn show_returns_own_registrations_only_with_one_shared_404() {
         let (me, token) = plain(&request, &ctx, "me@example.com").await;
         let (other, other_token) = plain(&request, &ctx, "other@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "boss@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let event = event_at(&ctx, &owner, "published", 24, &[]).await;
         let mine = seed(&ctx, &event, me.id, "registered", "now()").await;
         let theirs = seed(&ctx, &event, other.id, "registered", "now()").await;
@@ -568,10 +563,10 @@ async fn show_returns_own_registrations_only_with_one_shared_404() {
 
 #[tokio::test]
 #[serial]
-async fn attendees_owner_sees_names_without_emails_and_admin_sees_emails() {
+async fn attendees_admin_sees_registered_list_with_emails() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.com").await;
-        let (_, admin_token) = admin(&request, &ctx, "boss@example.com").await;
+        let (owner, admin_token) = admin(&request, &ctx, "boss@example.com").await;
+        let (_, plain_token) = plain(&request, &ctx, "plain@example.com").await;
         let a = create_user(&ctx, "a@example.com", TEST_PASSWORD, true).await;
         let b = create_user(&ctx, "b@example.com", TEST_PASSWORD, true).await;
         execute(
@@ -597,9 +592,13 @@ async fn attendees_owner_sees_names_without_emails_and_admin_sees_emails() {
             "now() - interval '1 minutes'",
         )
         .await;
-        let path = format!("{EVENTS}/{event}/registrations");
+        let path = format!("/api/v1/admin/events/{event}/registrations");
 
-        let (status, body) = get(&request, Some(&owner_token), &path, &[]).await;
+        let (status, body) = get(&request, Some(&plain_token), &path, &[]).await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"], "forbidden");
+
+        let (status, body) = get(&request, Some(&admin_token), &path, &[]).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(sorted_keys(&body), ["data", "meta"]);
         assert_eq!(ids(&body), [ra.clone(), rb.clone()]);
@@ -612,15 +611,7 @@ async fn attendees_owner_sees_names_without_emails_and_admin_sees_emails() {
         assert_eq!(item["status"], "registered");
         assert_eq!(item["attendee"]["id"], a.pid.to_string());
         assert_eq!(item["attendee"]["name"], "Tran Minh");
-        for item in body["data"].as_array().unwrap() {
-            assert!(item["attendee"]["email"].is_null());
-        }
-        assert!(!body.to_string().contains("@example.com"));
         assert_eq!(body["meta"]["total_items"], 2);
-
-        let (status, body) = get(&request, Some(&admin_token), &path, &[]).await;
-        assert_eq!(status, 200, "{body}");
-        assert_eq!(ids(&body), [ra, rb]);
         assert_eq!(body["data"][0]["attendee"]["email"], "a@example.com");
         assert_eq!(body["data"][1]["attendee"]["email"], "b@example.com");
     })
@@ -631,26 +622,19 @@ async fn attendees_owner_sees_names_without_emails_and_admin_sees_emails() {
 #[serial]
 async fn attendees_access_matrix() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.com").await;
-        let (_, other_speaker) = speaker(&request, &ctx, "other@example.com").await;
+        let (owner, admin_token) = admin(&request, &ctx, "boss@example.com").await;
         let (_, user_token) = plain(&request, &ctx, "u@example.com").await;
-        let (_, admin_token) = admin(&request, &ctx, "boss@example.com").await;
         let published = event_at(&ctx, &owner, "published", 24, &[]).await;
         let draft = event_at(&ctx, &owner, "draft", 24, &[]).await;
-        let p_path = format!("{EVENTS}/{published}/registrations");
-        let d_path = format!("{EVENTS}/{draft}/registrations");
+        let p_path = format!("/api/v1/admin/events/{published}/registrations");
+        let d_path = format!("/api/v1/admin/events/{draft}/registrations");
 
-        // A published event: visible, but not manageable, so 403.
-        for token in [&other_speaker, &user_token] {
-            let (status, body) = get(&request, Some(token), &p_path, &[]).await;
+        // Non-admins receive 403 on all admin attendee routes.
+        for path in [&p_path, &d_path] {
+            let (status, body) = get(&request, Some(&user_token), path, &[]).await;
             assert_eq!((status, body["error"].as_str()), (403, Some("forbidden")));
         }
-        // A draft the viewer cannot manage does not exist for them.
-        for token in [&other_speaker, &user_token] {
-            let (status, body) = get(&request, Some(token), &d_path, &[]).await;
-            assert_eq!((status, body["error"].as_str()), (404, Some("not_found")));
-        }
-        // Admin and (below) owner reach a draft; it has no registrations.
+        // Admin sees both published and draft; drafts have no registrations yet.
         let (status, body) = get(&request, Some(&admin_token), &d_path, &[]).await;
         assert_eq!(status, 200);
         assert!(ids(&body).is_empty());
@@ -664,7 +648,7 @@ async fn attendees_access_matrix() {
             let (status, _) = get(
                 &request,
                 Some(&admin_token),
-                &format!("{EVENTS}/{id}/registrations"),
+                &format!("/api/v1/admin/events/{id}/registrations"),
                 &[],
             )
             .await;
@@ -676,28 +660,28 @@ async fn attendees_access_matrix() {
 
 #[tokio::test]
 #[serial]
-async fn attendees_owner_of_a_draft_and_a_demoted_owner() {
+async fn attendees_live_demoted_admin_loses_access() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, owner_token) = speaker(&request, &ctx, "owner@example.com").await;
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.com").await;
         let draft = event_at(&ctx, &owner, "draft", 24, &[]).await;
-        let path = format!("{EVENTS}/{draft}/registrations");
+        let path = format!("/api/v1/admin/events/{draft}/registrations");
         let (status, _) = get(&request, Some(&owner_token), &path, &[]).await;
         assert_eq!(status, 200);
-        // Role is read from the current row: once the owner is a plain user, a draft is 404.
+        // Role is read from the current DB row: once demoted to user, admin endpoints are 403.
         execute(
             &ctx,
             "UPDATE users SET role = 'user' WHERE id = $1",
             vec![owner.id.into()],
         )
         .await;
-        let (status, _) = get(&request, Some(&owner_token), &path, &[]).await;
-        assert_eq!(status, 404);
-        // On a published event the demoted owner can see it but no longer manage it: 403.
+        let (status, body) = get(&request, Some(&owner_token), &path, &[]).await;
+        assert_eq!(status, 403, "{body}");
+        assert_eq!(body["error"], "forbidden");
         let published = event_at(&ctx, &owner, "published", 24, &[]).await;
         let (status, body) = get(
             &request,
             Some(&owner_token),
-            &format!("{EVENTS}/{published}/registrations"),
+            &format!("/api/v1/admin/events/{published}/registrations"),
             &[],
         )
         .await;
@@ -711,7 +695,7 @@ async fn attendees_owner_of_a_draft_and_a_demoted_owner() {
 #[serial]
 async fn attendees_filter_sort_and_paginate() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, token) = speaker(&request, &ctx, "owner@example.com").await;
+        let (owner, token) = admin(&request, &ctx, "owner@example.com").await;
         let event = event_at(&ctx, &owner, "published", 24, &[]).await;
         let other_event = event_at(&ctx, &owner, "published", 30, &[]).await;
         let mut regs = Vec::new();
@@ -731,7 +715,7 @@ async fn attendees_filter_sort_and_paginate() {
         .await;
         // Same user on another event must not leak in.
         seed(&ctx, &other_event, gone.id, "registered", "now()").await;
-        let path = format!("{EVENTS}/{event}/registrations");
+        let path = format!("/api/v1/admin/events/{event}/registrations");
 
         // Default: registered, ascending.
         let (_, body) = get(&request, Some(&token), &path, &[]).await;
@@ -779,21 +763,25 @@ async fn attendees_filter_sort_and_paginate() {
 #[serial]
 async fn event_detail_viewer_carries_the_viewers_registration() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.com").await;
+        let (owner, _) = admin(&request, &ctx, "owner@example.com").await;
         let (registered, t_registered) = plain(&request, &ctx, "reg@example.com").await;
         let (cancelled, t_cancelled) = plain(&request, &ctx, "can@example.com").await;
         let (_, t_none) = plain(&request, &ctx, "none@example.com").await;
         let event = event_at(&ctx, &owner, "published", 24, &[]).await;
         let reg = seed(&ctx, &event, registered.id, "registered", "now()").await;
-        let can = seed(&ctx, &event, cancelled.id, "cancelled", "now()").await;
+        let _can = seed(&ctx, &event, cancelled.id, "cancelled", "now()").await;
         let path = format!("{EVENTS}/{event}");
 
         let (_, body) = get(&request, Some(&t_registered), &path, &[]).await;
         assert_eq!(
             body["viewer"],
             serde_json::json!({
-                "registration_id": reg,
-                "registration_status": "registered",
+                "participation": {
+                    "type": "attendee",
+                    "status": "registered",
+                    "registration_id": reg,
+                    "submission_id": null
+                },
                 "can_manage": false
             })
         );
@@ -801,8 +789,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
         assert_eq!(
             body["viewer"],
             serde_json::json!({
-                "registration_id": can,
-                "registration_status": "cancelled",
+                "participation": null,
                 "can_manage": false
             })
         );
@@ -810,8 +797,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
         assert_eq!(
             body["viewer"],
             serde_json::json!({
-                "registration_id": null,
-                "registration_status": null,
+                "participation": null,
                 "can_manage": false
             })
         );
@@ -827,7 +813,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             &[],
         )
         .await;
-        assert!(body["viewer"]["registration_id"].is_null());
+        assert!(body["viewer"]["participation"].is_null());
     })
     .await;
 }
@@ -836,7 +822,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
 #[serial]
 async fn tc_az_08_registered_viewer_sees_the_online_url_and_lists_never_do() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = speaker(&request, &ctx, "owner@example.com").await;
+        let (owner, _) = admin(&request, &ctx, "owner@example.com").await;
         let (registered, t_registered) = plain(&request, &ctx, "reg@example.com").await;
         let (cancelled, t_cancelled) = plain(&request, &ctx, "can@example.com").await;
         let (_, t_none) = plain(&request, &ctx, "none@example.com").await;
@@ -889,7 +875,7 @@ async fn admin_user_detail_counts_registered_registrations() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, admin_token) = admin(&request, &ctx, "boss@example.com").await;
         let (me, _) = plain(&request, &ctx, "me@example.com").await;
-        let owner = create_speaker(&ctx, "owner@example.com").await;
+        let owner = create_admin(&ctx, "owner@example.com").await;
         let path = format!("/api/v1/admin/users/{}", me.pid);
 
         let (status, body) = get(&request, Some(&admin_token), &path, &[]).await;
@@ -903,8 +889,9 @@ async fn admin_user_detail_counts_registered_registrations() {
         seed(&ctx, &e2, me.id, "cancelled", "now()").await;
         seed(&ctx, &e3, me.id, "registered", "now()").await;
         let (_, body) = get(&request, Some(&admin_token), &path, &[]).await;
-        assert_eq!(body["registration_count"], 2);
-        assert_eq!(body["managed_event_count"], 0);
+        assert_eq!(body["registration_count"], 3);
+        assert_eq!(body["speaker_submission_count"], 0);
+        assert!(body.get("managed_event_count").is_none());
         // Another user's registrations do not count.
         let (_, body) = get(
             &request,
@@ -914,7 +901,8 @@ async fn admin_user_detail_counts_registered_registrations() {
         )
         .await;
         assert_eq!(body["registration_count"], 0);
-        assert_eq!(body["managed_event_count"], 3);
+        assert_eq!(body["speaker_submission_count"], 0);
+        assert!(body.get("managed_event_count").is_none());
     })
     .await;
 }

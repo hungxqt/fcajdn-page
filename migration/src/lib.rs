@@ -1,12 +1,18 @@
 #![allow(elided_lifetimes_in_paths)]
 #![allow(clippy::wildcard_imports)]
 pub use sea_orm_migration::prelude::*;
+
 mod m20220101_000001_users;
 mod m20261201_000001_extend_users;
 mod m20261215_000001_speakers;
 mod m20261220_000001_events;
 mod m20261225_000001_event_registrations;
 mod m20261230_000001_notifications;
+mod m20261301_000001_event_participations;
+mod m20261302_000001_backfill_speakers;
+mod m20261303_000001_transition_user_roles;
+mod m20261304_000001_speaker_submission_files;
+mod m20261305_000001_contract_legacy_speaker;
 
 pub struct Migrator;
 
@@ -20,6 +26,11 @@ impl MigratorTrait for Migrator {
             Box::new(m20261220_000001_events::Migration),
             Box::new(m20261225_000001_event_registrations::Migration),
             Box::new(m20261230_000001_notifications::Migration),
+            Box::new(m20261301_000001_event_participations::Migration),
+            Box::new(m20261302_000001_backfill_speakers::Migration),
+            Box::new(m20261303_000001_transition_user_roles::Migration),
+            Box::new(m20261304_000001_speaker_submission_files::Migration),
+            Box::new(m20261305_000001_contract_legacy_speaker::Migration),
             // inject-above (do not remove this comment)
         ]
     }

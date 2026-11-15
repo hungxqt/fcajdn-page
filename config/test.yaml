@@ -15,6 +15,9 @@ server:
     remote_ip:
       enable: true
       source: RightmostXForwardedFor
+    # Disable Loco's HTML 404 fallback so /api/* returns JSON 404 and missing /assets/* do not get HTML.
+    fallback:
+      enable: false
 
 workers:
   mode: ForegroundBlocking
@@ -44,6 +47,14 @@ auth:
     # Fake, test-only secret (base64 of an ASCII placeholder).
     secret: dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1kby1ub3QtdXNlLWluLXByb2R1Y3Rpb24tMDEyMzQ1Njc4OS1hYmNkZWZnaGlqa2xtbg==
     expiration: 86400
+
+storage:
+  kind: Aws
+  bucket: <%= get_env(name="STORAGE_BUCKET", default="event-platform-test") %>
+  region: <%= get_env(name="STORAGE_REGION", default="us-east-1") %>
+  endpoint: <%= get_env(name="STORAGE_ENDPOINT", default="http://localhost:9000") %>
+  access_key_id: <%= get_env(name="STORAGE_ACCESS_KEY_ID", default="minioadmin") %>
+  secret_access_key: <%= get_env(name="STORAGE_SECRET_ACCESS_KEY", default="minioadmin") %>
 
 # Application settings (deserialized into src/settings.rs::AppSettings).
 settings:
@@ -86,3 +97,14 @@ settings:
     max_sends_per_second: 1000
     outbox_retention_days: 30
     email_retention_days: 180
+  submission_files:
+    max_size_bytes: 26214400
+    allowed_kinds: ["pdf", "pptx"]
+    upload_url_ttl_seconds: 600
+    download_url_ttl_seconds: 300
+    pending_upload_grace_seconds: 3600
+    max_upload_inits_per_hour: 5
+    ended_file_retention_days: 30
+    cleanup_batch_size: 100
+    missing_object_reported_as_not_found: true
+    storage_public_origin: http://localhost:9000

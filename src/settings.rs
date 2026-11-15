@@ -2,8 +2,15 @@
 
 use std::sync::Arc;
 
-use loco_rs::{app::AppContext, config::Config, environment::Environment, Error, Result};
+use loco_rs::{
+    app::AppContext,
+    config::{Config, StorageConfig},
+    environment::Environment,
+    Error, Result,
+};
 use serde::Deserialize;
+
+use crate::models::speaker_submission_files::MAX_DECLARED_SIZE_BYTES;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppSettings {
@@ -13,6 +20,8 @@ pub struct AppSettings {
     pub auth_email: AuthEmailSettings,
     #[serde(default)]
     pub notifications: NotificationSettings,
+    #[serde(default)]
+    pub submission_files: SubmissionFilesSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -226,6 +235,184 @@ impl NotificationSettings {
     }
 }
 
+/// `settings.submission_files` (design 13.4.1).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct SubmissionFilesSettings {
+    pub max_size_bytes: i64,
+    pub allowed_kinds: Vec<String>,
+    pub upload_url_ttl_seconds: u64,
+    pub download_url_ttl_seconds: u64,
+    pub pending_upload_grace_seconds: u64,
+    pub max_upload_inits_per_hour: i64,
+    pub ended_file_retention_days: i64,
+    pub cleanup_batch_size: i64,
+    pub missing_object_reported_as_not_found: bool,
+    pub storage_public_origin: String,
+}
+
+impl Default for SubmissionFilesSettings {
+    fn default() -> Self {
+        Self {
+            max_size_bytes: 26_214_400,
+            allowed_kinds: vec!["pdf".to_string(), "pptx".to_string()],
+            upload_url_ttl_seconds: 600,
+            download_url_ttl_seconds: 300,
+            pending_upload_grace_seconds: 3600,
+            max_upload_inits_per_hour: 5,
+            ended_file_retention_days: 30,
+            cleanup_batch_size: 100,
+            missing_object_reported_as_not_found: true,
+            storage_public_origin: String::new(),
+        }
+    }
+}
+
+/// Parse an origin URL (`scheme://host[:port]`) with no path, query, fragment, or userinfo.
+fn parse_origin(raw: &str) -> Option<(&str, &str, u16)> {
+    let trimmed = raw.trim();
+    let (scheme, authority, default_port) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        ("https", rest, 443)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        ("http", rest, 80)
+    } else {
+        return None;
+    };
+    if authority.is_empty()
+        || authority.contains('/')
+        || authority.contains('?')
+        || authority.contains('#')
+        || authority.contains('@')
+        || authority.bytes().any(|b| b.is_ascii_whitespace())
+    {
+        return None;
+    }
+    parse_authority(authority, default_port).map(|(host, port)| (scheme, host, port))
+}
+
+fn parse_endpoint_host_port(raw: &str) -> Option<(&str, u16)> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    let (authority, default_port) = if let Some(rest) = trimmed.strip_prefix("https://") {
+        (rest, 443)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        (rest, 80)
+    } else {
+        return None;
+    };
+    let authority = authority.split('/').next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    parse_authority(authority, default_port)
+}
+
+fn parse_authority(authority: &str, default_port: u16) -> Option<(&str, u16)> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        let (host, after) = rest.split_once(']')?;
+        if host.is_empty() {
+            return None;
+        }
+        if after.is_empty() {
+            return Some((host, default_port));
+        }
+        let port = after.strip_prefix(':')?.parse::<u16>().ok()?;
+        if port == 0 {
+            return None;
+        }
+        return Some((host, port));
+    }
+    if let Some((host, port_str)) = authority.split_once(':') {
+        if host.is_empty() {
+            return None;
+        }
+        let port = port_str.parse::<u16>().ok()?;
+        if port == 0 {
+            return None;
+        }
+        Some((host, port))
+    } else {
+        Some((authority, default_port))
+    }
+}
+
+impl SubmissionFilesSettings {
+    /// Validate `settings.submission_files` ranges (design 13.4.1).
+    ///
+    /// # Errors
+    /// A message containing `settings.submission_files.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=MAX_DECLARED_SIZE_BYTES).contains(&self.max_size_bytes) {
+            return Err(format!(
+                "settings.submission_files.max_size_bytes must be between 1 and {MAX_DECLARED_SIZE_BYTES}"
+            ));
+        }
+        if self.allowed_kinds.is_empty() {
+            return Err("settings.submission_files.allowed_kinds must not be empty".to_string());
+        }
+        let mut seen = Vec::with_capacity(self.allowed_kinds.len());
+        for kind in &self.allowed_kinds {
+            if !matches!(kind.as_str(), "pdf" | "pptx") {
+                return Err(
+                    "settings.submission_files.allowed_kinds may only contain 'pdf' and 'pptx'"
+                        .to_string(),
+                );
+            }
+            if seen.contains(&kind.as_str()) {
+                return Err(
+                    "settings.submission_files.allowed_kinds must not contain duplicates"
+                        .to_string(),
+                );
+            }
+            seen.push(kind.as_str());
+        }
+        if !(60..=3600).contains(&self.upload_url_ttl_seconds) {
+            return Err(
+                "settings.submission_files.upload_url_ttl_seconds must be between 60 and 3600"
+                    .to_string(),
+            );
+        }
+        if !(30..=900).contains(&self.download_url_ttl_seconds) {
+            return Err(
+                "settings.submission_files.download_url_ttl_seconds must be between 30 and 900"
+                    .to_string(),
+            );
+        }
+        if self.pending_upload_grace_seconds > 86_400 {
+            return Err(
+                "settings.submission_files.pending_upload_grace_seconds must be between 0 and 86400"
+                    .to_string(),
+            );
+        }
+        if !(1..=50).contains(&self.max_upload_inits_per_hour) {
+            return Err(
+                "settings.submission_files.max_upload_inits_per_hour must be between 1 and 50"
+                    .to_string(),
+            );
+        }
+        if !(1..=3650).contains(&self.ended_file_retention_days) {
+            return Err(
+                "settings.submission_files.ended_file_retention_days must be between 1 and 3650"
+                    .to_string(),
+            );
+        }
+        if !(1..=1000).contains(&self.cleanup_batch_size) {
+            return Err(
+                "settings.submission_files.cleanup_batch_size must be between 1 and 1000"
+                    .to_string(),
+            );
+        }
+        if !self.storage_public_origin.trim().is_empty()
+            && parse_origin(&self.storage_public_origin).is_none()
+        {
+            return Err(
+                "settings.submission_files.storage_public_origin must be an origin (scheme://host[:port]) without path"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// What is wrong with the production secrets and URLs (an empty list means all fine). The
 /// messages never include the values.
 #[must_use]
@@ -258,11 +445,66 @@ pub fn production_findings(
     findings
 }
 
-/// Refuse to boot in production on weak secrets or non-HTTPS URLs (design 11.2, 11.9, 11.12).
+/// Check storage configuration and public origin for production (design 13.4.2).
+#[must_use]
+pub fn production_storage_findings(
+    storage: &StorageConfig,
+    public_origin: &str,
+) -> Vec<&'static str> {
+    let mut findings = Vec::new();
+    match storage {
+        StorageConfig::Aws(aws) => {
+            if aws.bucket.trim().is_empty() {
+                findings.push("STORAGE_BUCKET is empty");
+            }
+            if aws.region.trim().is_empty() {
+                findings.push("STORAGE_REGION is empty");
+            }
+            if aws
+                .access_key_id
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
+                findings.push("STORAGE_ACCESS_KEY_ID is not configured");
+            }
+            if aws
+                .secret_access_key
+                .as_deref()
+                .map(str::trim)
+                .is_none_or(str::is_empty)
+            {
+                findings.push("STORAGE_SECRET_ACCESS_KEY is not configured");
+            }
+            let parsed_origin = parse_origin(public_origin);
+            if parsed_origin.is_none_or(|(scheme, _, _)| scheme != "https") {
+                findings.push("STORAGE_PUBLIC_ORIGIN must be an https:// origin without path");
+            } else if let (Some((_, origin_host, origin_port)), Some(ep)) = (
+                parsed_origin,
+                aws.endpoint
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty()),
+            ) {
+                match parse_endpoint_host_port(ep) {
+                    Some((ep_host, ep_port))
+                        if origin_host.eq_ignore_ascii_case(ep_host) && origin_port == ep_port => {}
+                    _ => {
+                        findings.push("STORAGE_PUBLIC_ORIGIN does not match STORAGE_ENDPOINT host")
+                    }
+                }
+            }
+        }
+        _ => findings.push("storage.kind must be Aws in production"),
+    }
+    findings
+}
+
+/// Refuse to boot in production on weak secrets or non-HTTPS URLs (design 11.2, 11.9, 11.12, 13.4.2).
 /// Other environments are not checked.
 ///
 /// # Errors
-/// When `environment` is production and [`production_findings`] is not empty.
+/// When `environment` is production and production findings are not empty.
 pub fn enforce_production(
     environment: &Environment,
     config: &Config,
@@ -279,12 +521,40 @@ pub fn enforce_production(
         .filter(|c| c.enable)
         .map(|c| c.allow_origins.clone())
         .unwrap_or_default();
-    let findings = production_findings(
+    let mut findings = production_findings(
         config.get_jwt_config().ok().map(|j| j.secret.as_str()),
         settings.notifications.unsubscribe_token_secret.expose(),
         &settings.frontend_url,
         &cors_origins,
     );
+    if config
+        .server
+        .middlewares
+        .cors
+        .as_ref()
+        .is_some_and(|c| c.enable)
+    {
+        findings.push("server.middlewares.cors must be disabled in production");
+    }
+    if config
+        .server
+        .middlewares
+        .static_assets
+        .as_ref()
+        .is_some_and(|s| s.enable)
+        && config
+            .server
+            .middlewares
+            .fallback
+            .as_ref()
+            .is_none_or(|f| f.enable)
+    {
+        findings.push("server.middlewares.fallback must be disabled when static is enabled");
+    }
+    findings.extend(production_storage_findings(
+        &config.storage,
+        &settings.submission_files.storage_public_origin,
+    ));
     if findings.is_empty() {
         return Ok(());
     }
@@ -295,7 +565,8 @@ pub fn enforce_production(
 }
 
 impl AppSettings {
-    /// Deserialize `config.settings` and check the `notifications` constraints (design 13.4).
+    /// Deserialize `config.settings` and check the `notifications` and `submission_files`
+    /// constraints (design 13.4).
     /// A missing block or key, or a violated constraint, is a boot error.
     ///
     /// # Errors
@@ -307,6 +578,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .notifications
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .submission_files
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
@@ -466,11 +741,178 @@ mod tests {
             .and_then(|a| a.jwt.as_mut())
             .expect("test jwt config")
             .secret = GOOD_JWT.to_string();
+        cfg.storage = StorageConfig::Aws(loco_rs::config::AwsStorageConfig {
+            bucket: "event-platform-files".to_string(),
+            region: "us-east-1".to_string(),
+            endpoint: Some("https://storage.example.com".to_string()),
+            access_key_id: Some("key-id".to_string()),
+            secret_access_key: Some("secret-key".to_string()),
+            session_token: None,
+        });
         let mut strong = settings;
         strong.frontend_url = GOOD_URL.to_string();
         strong.notifications.unsubscribe_token_secret = Secret::new(GOOD_UNSUB);
+        strong.submission_files.storage_public_origin = "https://storage.example.com".to_string();
         cfg.server.middlewares.cors = None;
         assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());
+
+        // Enabled CORS is rejected in production (SPA and API are same-origin).
+        cfg.server.middlewares.cors = Some(loco_rs::controller::middleware::cors::Cors {
+            enable: true,
+            allow_origins: vec!["https://events.example.com".to_string()],
+            ..Default::default()
+        });
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("enabled cors must be refused in production")
+            .to_string();
+        assert!(err.contains("cors must be disabled"), "{err}");
+        cfg.server.middlewares.cors = None;
+
+        // Enabled static requires fallback middleware to be disabled.
+        cfg.server.middlewares.static_assets = Some(
+            loco_rs::controller::middleware::static_assets::StaticAssets {
+                enable: true,
+                ..Default::default()
+            },
+        );
+        cfg.server.middlewares.fallback = None;
+        let err = enforce_production(&Environment::Production, &cfg, &strong)
+            .expect_err("fallback must be disabled when static is enabled")
+            .to_string();
+        assert!(err.contains("fallback must be disabled"), "{err}");
+    }
+
+    #[test]
+    fn submission_files_settings_validation() {
+        let valid_sf = SubmissionFilesSettings::default();
+        assert!(valid_sf.validate().is_ok());
+
+        for (mut s, key) in [
+            (
+                SubmissionFilesSettings {
+                    max_size_bytes: 0,
+                    ..SubmissionFilesSettings::default()
+                },
+                "max_size_bytes",
+            ),
+            (
+                SubmissionFilesSettings {
+                    max_size_bytes: MAX_DECLARED_SIZE_BYTES + 1,
+                    ..SubmissionFilesSettings::default()
+                },
+                "max_size_bytes",
+            ),
+            (
+                SubmissionFilesSettings {
+                    allowed_kinds: vec![],
+                    ..SubmissionFilesSettings::default()
+                },
+                "allowed_kinds",
+            ),
+            (
+                SubmissionFilesSettings {
+                    allowed_kinds: vec!["exe".to_string()],
+                    ..SubmissionFilesSettings::default()
+                },
+                "allowed_kinds",
+            ),
+            (
+                SubmissionFilesSettings {
+                    upload_url_ttl_seconds: 59,
+                    ..SubmissionFilesSettings::default()
+                },
+                "upload_url_ttl_seconds",
+            ),
+            (
+                SubmissionFilesSettings {
+                    download_url_ttl_seconds: 901,
+                    ..SubmissionFilesSettings::default()
+                },
+                "download_url_ttl_seconds",
+            ),
+            (
+                SubmissionFilesSettings {
+                    pending_upload_grace_seconds: 86_401,
+                    ..SubmissionFilesSettings::default()
+                },
+                "pending_upload_grace_seconds",
+            ),
+            (
+                SubmissionFilesSettings {
+                    max_upload_inits_per_hour: 51,
+                    ..SubmissionFilesSettings::default()
+                },
+                "max_upload_inits_per_hour",
+            ),
+            (
+                SubmissionFilesSettings {
+                    ended_file_retention_days: 0,
+                    ..SubmissionFilesSettings::default()
+                },
+                "ended_file_retention_days",
+            ),
+            (
+                SubmissionFilesSettings {
+                    cleanup_batch_size: 1001,
+                    ..SubmissionFilesSettings::default()
+                },
+                "cleanup_batch_size",
+            ),
+            (
+                SubmissionFilesSettings {
+                    storage_public_origin: "https://storage.example.com/bucket".to_string(),
+                    ..SubmissionFilesSettings::default()
+                },
+                "storage_public_origin",
+            ),
+        ] {
+            s.allowed_kinds.sort();
+            let err = s
+                .validate()
+                .expect_err("invalid submission_files must fail");
+            assert!(
+                err.contains(&format!("settings.submission_files.{key}")),
+                "{err} should name {key}"
+            );
+        }
+    }
+
+    #[test]
+    fn production_storage_findings_checks() {
+        let good_storage = StorageConfig::Aws(loco_rs::config::AwsStorageConfig {
+            bucket: "b".to_string(),
+            region: "us-east-1".to_string(),
+            endpoint: Some("https://storage.example.com".to_string()),
+            access_key_id: Some("ak".to_string()),
+            secret_access_key: Some("sk".to_string()),
+            session_token: None,
+        });
+        assert!(
+            production_storage_findings(&good_storage, "https://storage.example.com").is_empty()
+        );
+
+        let no_endpoint = StorageConfig::Aws(loco_rs::config::AwsStorageConfig {
+            bucket: "b".to_string(),
+            region: "us-east-1".to_string(),
+            endpoint: Some(String::new()),
+            access_key_id: Some("ak".to_string()),
+            secret_access_key: Some("sk".to_string()),
+            session_token: None,
+        });
+        assert!(production_storage_findings(&no_endpoint, "https://s3.amazonaws.com").is_empty());
+
+        assert_eq!(
+            production_storage_findings(&StorageConfig::Null, "https://storage.example.com"),
+            vec!["storage.kind must be Aws in production"]
+        );
+        assert_eq!(
+            production_storage_findings(&good_storage, "http://storage.example.com"),
+            vec!["STORAGE_PUBLIC_ORIGIN must be an https:// origin without path"]
+        );
+        assert_eq!(
+            production_storage_findings(&good_storage, "https://other.example.com"),
+            vec!["STORAGE_PUBLIC_ORIGIN does not match STORAGE_ENDPOINT host"]
+        );
     }
 
     #[test]

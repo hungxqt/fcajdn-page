@@ -3,7 +3,7 @@ use loco_rs::{boot::run_task, task, testing::prelude::*};
 use sea_orm::{ConnectionTrait, EntityTrait};
 use serial_test::serial;
 
-use crate::support::{create_user, event_insert_sql, make_speaker, TEST_PASSWORD};
+use crate::support::{create_user, event_insert_sql, TEST_PASSWORD};
 
 const PAST: [(&str, &str); 2] = [
     ("starts_at", "now() - interval '3 hours'"),
@@ -29,29 +29,24 @@ fn by_title(all: &[events::Model], title: &str) -> events::Model {
 async fn completes_only_published_events_that_have_ended() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let speaker = create_user(ctx, "speaker@example.test", TEST_PASSWORD, true).await;
-    make_speaker(ctx, speaker.id).await;
-    let sid = speaker.id.to_string();
-    let sp = ("speaker_id", sid.as_str());
+    let owner = create_user(ctx, "owner@example.test", TEST_PASSWORD, true).await;
 
     let cases: Vec<(&str, Vec<(&str, &str)>)> = vec![
         (
             "past_published",
             vec![
-                sp,
                 ("status", "'published'"),
                 ("published_at", "now() - interval '1 day'"),
             ],
         ),
         (
             "future_published",
-            vec![sp, ("status", "'published'"), ("published_at", "now()")],
+            vec![("status", "'published'"), ("published_at", "now()")],
         ),
         ("past_draft", vec![]),
         (
             "past_cancelled",
             vec![
-                sp,
                 ("status", "'cancelled'"),
                 ("published_at", "now() - interval '1 day'"),
                 ("cancelled_at", "now()"),
@@ -61,7 +56,6 @@ async fn completes_only_published_events_that_have_ended() {
         (
             "past_completed",
             vec![
-                sp,
                 ("status", "'completed'"),
                 ("published_at", "now() - interval '1 day'"),
                 ("completed_at", "now() - interval '1 hour'"),
@@ -75,7 +69,7 @@ async fn completes_only_published_events_that_have_ended() {
             overrides.extend(PAST);
         }
         ctx.db
-            .execute_unprepared(&event_insert_sql(speaker.id, &overrides))
+            .execute_unprepared(&event_insert_sql(owner.id, &overrides))
             .await
             .unwrap_or_else(|e| panic!("{name}: {e}"));
     }
@@ -120,14 +114,11 @@ async fn completes_only_published_events_that_have_ended() {
 async fn a_running_published_event_is_left_alone() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
-    let speaker = create_user(ctx, "speaker@example.test", TEST_PASSWORD, true).await;
-    make_speaker(ctx, speaker.id).await;
-    let sid = speaker.id.to_string();
+    let owner = create_user(ctx, "owner@example.test", TEST_PASSWORD, true).await;
     ctx.db
         .execute_unprepared(&event_insert_sql(
-            speaker.id,
+            owner.id,
             &[
-                ("speaker_id", sid.as_str()),
                 ("status", "'published'"),
                 ("published_at", "now() - interval '1 day'"),
                 ("starts_at", "now() - interval '1 hour'"),

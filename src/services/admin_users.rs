@@ -14,10 +14,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::AppError,
     extractors::listing::{ilike_pattern, invalid_sort, PageParams},
-    models::{
-        _entities::{event_registrations, events, users},
-        event_registrations::RegistrationStatus,
-    },
+    models::_entities::{event_participations, users},
     services::{begin_locking_tx, fetch_page, identity},
 };
 
@@ -93,7 +90,7 @@ fn parse_pid(raw: &str) -> Result<Uuid, AppError> {
 }
 
 fn require_admin(actor: &Actor) -> Result<(), AppError> {
-    if policies::can_review_application(actor) {
+    if actor.is_admin() {
         Ok(())
     } else {
         Err(AppError::Forbidden)
@@ -175,16 +172,17 @@ pub async fn get_detail(
     user_pid: &str,
 ) -> Result<(users::Model, u64, u64), AppError> {
     let user = get(ctx, actor, user_pid).await?;
-    let managed_events = events::Entity::find()
-        .filter(events::Column::SpeakerId.eq(user.id))
+    let speaker_submissions = event_participations::Entity::find()
+        .filter(event_participations::Column::UserId.eq(user.id))
+        .filter(event_participations::Column::ParticipationType.eq("speaker"))
         .count(&ctx.db)
         .await?;
-    let registrations = event_registrations::Entity::find()
-        .filter(event_registrations::Column::UserId.eq(user.id))
-        .filter(event_registrations::Column::Status.eq(RegistrationStatus::Registered.as_str()))
+    let registrations = event_participations::Entity::find()
+        .filter(event_participations::Column::UserId.eq(user.id))
+        .filter(event_participations::Column::ParticipationType.eq("attendee"))
         .count(&ctx.db)
         .await?;
-    Ok((user, managed_events, registrations))
+    Ok((user, speaker_submissions, registrations))
 }
 
 /// Suspend an account (7.9). Already suspended: returned unchanged, no second `token_version`
@@ -249,45 +247,5 @@ pub async fn reactivate(
     let updated = am.update(&tx).await?;
     tx.commit().await?;
     tracing::info!(actor_pid = %actor.pid, target_pid = %updated.pid, "user_reactivated");
-    Ok(updated)
-}
-
-/// Take the speaker role away (7.10.1, FR-SPK-06). The profile row stays; sessions are revoked
-/// with `token_version + 1`. The reason is validated by the controller but not stored (PLAN D4).
-///
-/// # Errors
-/// `not_found`, `forbidden`, `invalid_state_transition` when the target is not a speaker.
-pub async fn revoke_speaker(
-    ctx: &AppContext,
-    actor: &Actor,
-    user_pid: &str,
-    reason: &str,
-) -> Result<users::Model, AppError> {
-    require_admin(actor)?;
-    let pid = parse_pid(user_pid)?;
-    let tx = begin_locking_tx(&ctx.db).await?;
-    let target = users::Model::find_by_pid_for_update(&tx, pid)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let role = target.role()?;
-    if role != Role::Speaker {
-        return Err(AppError::InvalidStateTransition {
-            from: role.as_str().to_string(),
-            to: Role::User.as_str().to_string(),
-        });
-    }
-    let token_version = target.token_version + 1;
-    let mut am = target.into_active_model();
-    am.role = Set(Role::User.as_str().to_string());
-    am.token_version = Set(token_version);
-    let updated = am.update(&tx).await?;
-    tx.commit().await?;
-    // Free text never reaches the logs (design 11.13).
-    tracing::info!(
-        actor_pid = %actor.pid,
-        target_pid = %updated.pid,
-        reason_len = reason.chars().count(),
-        "speaker_revoked"
-    );
     Ok(updated)
 }

@@ -26,6 +26,9 @@ use crate::{
 };
 
 /// Job payload: the internal id only (design 10.1).
+///
+/// Serde ignores unknown fields by default (no `deny_unknown_fields`), so legacy
+/// `pg_loco_queue` entries containing extra speaker metadata remain deserializable.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SendEmailArgs {
     pub email_notification_id: i64,
@@ -363,5 +366,147 @@ mod tests {
             r#"{"email_notification_id":5}"#
         );
         assert_eq!(args.unique_key(), "email:5");
+    }
+
+    #[test]
+    fn send_email_args_deserializes_v13_and_legacy_queue_payloads() {
+        let v13: SendEmailArgs = serde_json::from_str(r#"{"email_notification_id":5}"#).unwrap();
+        assert_eq!(
+            v13,
+            SendEmailArgs {
+                email_notification_id: 5
+            }
+        );
+
+        let legacy_with_speaker: SendEmailArgs = serde_json::from_str(
+            r#"{"email_notification_id":5,"speaker_id":42,"speaker_name":"Minh"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy_with_speaker,
+            SendEmailArgs {
+                email_notification_id: 5
+            }
+        );
+
+        let legacy_with_nulls: SendEmailArgs = serde_json::from_str(
+            r#"{"email_notification_id":5,"speaker_id":null,"speaker_name":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            legacy_with_nulls,
+            SendEmailArgs {
+                email_notification_id: 5
+            }
+        );
+    }
+
+    #[test]
+    fn event_published_template_renders_without_speaker() {
+        use chrono::TimeZone;
+        use uuid::Uuid;
+
+        use crate::mailers::event_notifications::{EventNotificationMailer, EventPublishedMail};
+        use crate::settings::AppSettings;
+
+        let settings: AppSettings = serde_json::from_value(serde_json::json!({
+            "frontend_url": "http://localhost:3000",
+            "mail": {
+                "from": "Event Platform <no-reply@localhost>",
+                "domain": "localhost"
+            },
+            "auth": {
+                "login_max_failed_attempts": 5,
+                "login_lockout_minutes": 15,
+                "email_verification_ttl_hours": 24,
+                "password_reset_ttl_minutes": 30,
+                "email_resend_cooldown_seconds": 60,
+                "auth_request_max_age_minutes": 60
+            },
+            "auth_email": {
+                "max_retries": 3,
+                "retry_backoff_seconds": 30,
+                "priority": 100
+            },
+            "notifications": {
+                "unsubscribe_token_secret": "test-only-fake-unsubscribe-secret-0123456789",
+                "outbox_max_attempts": 6,
+                "outbox_retry_base_seconds": 60,
+                "outbox_retry_max_seconds": 1800,
+                "outbox_lease_seconds": 300,
+                "fanout_batch_size": 1000,
+                "fanout_statement_timeout_seconds": 60,
+                "email_max_attempts": 5,
+                "email_retry_base_seconds": 60,
+                "email_retry_max_seconds": 3600,
+                "email_claim_lease_seconds": 60,
+                "email_prepare_timeout_seconds": 10,
+                "send_timeout_seconds": 2,
+                "email_persist_margin_seconds": 30,
+                "rate_limit_max_wait_seconds": 5,
+                "rate_limit_defer_seconds": 30,
+                "requeue_after_seconds": 300,
+                "sweep_batch_size": 500,
+                "max_sends_per_second": 1000,
+                "outbox_retention_days": 30,
+                "email_retention_days": 180
+            }
+        }))
+        .unwrap();
+        let starts_at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 12, 0, 0)
+            .unwrap()
+            .fixed_offset();
+
+        let in_person = EventNotificationMailer::build_event_published(
+            &settings,
+            &EventPublishedMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                notification_type: "event_published",
+                user_pid: Uuid::new_v4(),
+                email_pid: Uuid::new_v4(),
+                event_pid: Uuid::new_v4(),
+                event_title: "Rust Async Workshop",
+                starts_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "in_person",
+                venue_name: Some("Room 301"),
+            },
+        )
+        .unwrap();
+
+        assert!(in_person.subject.contains("Rust Async Workshop"));
+        assert!(in_person.html.contains("Room 301"));
+        assert!(in_person.text.contains("Room 301"));
+        assert!(!in_person.html.contains("Diễn giả"));
+        assert!(!in_person.text.contains("Diễn giả"));
+        assert!(!in_person.html.contains("speaker"));
+        assert!(!in_person.text.contains("speaker"));
+
+        let online = EventNotificationMailer::build_event_published(
+            &settings,
+            &EventPublishedMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                notification_type: "event_published",
+                user_pid: Uuid::new_v4(),
+                email_pid: Uuid::new_v4(),
+                event_pid: Uuid::new_v4(),
+                event_title: "Online Summit",
+                starts_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "online",
+                venue_name: None,
+            },
+        )
+        .unwrap();
+
+        assert!(online.html.contains("Online Summit"));
+        assert!(online.text.contains("Online Summit"));
+        assert!(!online.html.contains("Diễn giả"));
+        assert!(!online.text.contains("Diễn giả"));
+        assert!(!online.html.contains("speaker"));
+        assert!(!online.text.contains("speaker"));
     }
 }

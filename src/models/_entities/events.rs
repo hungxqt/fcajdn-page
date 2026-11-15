@@ -24,6 +24,11 @@ pub struct Model {
     pub registered_count: i32,
     pub registration_closes_at: Option<DateTimeWithTimeZone>,
     pub cancellation_deadline: Option<DateTimeWithTimeZone>,
+    pub speaker_applications_enabled: bool,
+    pub speaker_application_closes_at: Option<DateTimeWithTimeZone>,
+    pub speaker_materials_closes_at: Option<DateTimeWithTimeZone>,
+    pub max_speakers: Option<i32>,
+    pub approved_speaker_count: i32,
     pub speaker_id: Option<i64>,
     pub created_by: i64,
     pub status: String,
@@ -40,8 +45,8 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
-    #[sea_orm(has_many = "super::event_registrations::Entity")]
-    EventRegistrations,
+    #[sea_orm(has_many = "super::event_participations::Entity")]
+    EventParticipations,
     #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::CreatedBy",
@@ -66,8 +71,8 @@ impl Related<super::email_notifications::Entity> for Entity {
     }
 }
 
-impl Related<super::event_registrations::Entity> for Entity {
+impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::EventRegistrations.def()
+        Relation::EventParticipations.def()
     }
 }

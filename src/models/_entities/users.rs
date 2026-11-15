@@ -45,12 +45,16 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
-    #[sea_orm(has_many = "super::event_registrations::Entity")]
-    EventRegistrations,
+    #[sea_orm(has_many = "super::event_participations::Entity")]
+    EventParticipations,
     #[sea_orm(has_many = "super::notification_preferences::Entity")]
     NotificationPreferences,
     #[sea_orm(has_one = "super::speaker_profiles::Entity")]
     SpeakerProfiles,
+    #[sea_orm(has_many = "super::speaker_submissions::Entity")]
+    SpeakerSubmissions,
+    #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
+    SpeakerSubmissionFiles,
     #[sea_orm(
         belongs_to = "Entity",
         from = "Column::StatusChangedBy",
@@ -67,9 +71,9 @@ impl Related<super::email_notifications::Entity> for Entity {
     }
 }
 
-impl Related<super::event_registrations::Entity> for Entity {
+impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::EventRegistrations.def()
+        Relation::EventParticipations.def()
     }
 }
 
@@ -82,5 +86,17 @@ impl Related<super::notification_preferences::Entity> for Entity {
 impl Related<super::speaker_profiles::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerProfiles.def()
+    }
+}
+
+impl Related<super::speaker_submissions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSubmissions.def()
+    }
+}
+
+impl Related<super::speaker_submission_files::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSubmissionFiles.def()
     }
 }
