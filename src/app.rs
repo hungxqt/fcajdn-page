@@ -133,6 +133,7 @@ impl Hooks for App {
         tasks.register(tasks::complete_past_events::CompletePastEvents);
         tasks.register(tasks::check_registration_counters::CheckRegistrationCounters);
         tasks.register(tasks::outbox_sweep::OutboxSweep);
+        tasks.register(tasks::auth_email_sweep::AuthEmailSweep);
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
         tasks.register(tasks::purge_history::PurgeHistory);
         tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);

@@ -28,6 +28,8 @@ pub struct IssuedAuthEmail {
     pub kind: AuthEmailKind,
     pub generation: i32,
     pub raw_token: RawToken,
+    /// When the user's request was accepted; the base of the queue-wait latency.
+    pub requested_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
 
 // Manual `Debug`: the recipient address stays out of any `{:?}` output (design 11.13).
@@ -126,6 +128,7 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
         kind: args.kind,
         generation: args.generation,
         raw_token,
+        requested_at,
     };
     let sent_at = Utc::now().fixed_offset();
     let mut active = user.into_active_model();
@@ -143,6 +146,95 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
     // The lock is released here, before any SMTP traffic.
     tx.commit().await?;
     Ok(IssueOutcome::Issued(issued))
+}
+
+/// A request younger than this is left to its own job: the job may still be queued or running,
+/// and a second job would issue a second token and invalidate the first mail's link.
+pub const SWEEP_GRACE_SECONDS: i64 = 120;
+/// Upper bound of one sweep pass per kind.
+pub const SWEEP_BATCH: u64 = 200;
+
+/// Result of one [`sweep_unsent`] pass.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SweepReport {
+    pub found: usize,
+    pub enqueued: usize,
+    pub enqueue_failures: usize,
+}
+
+/// Recover requests whose job was lost (enqueue failed after commit, queue row purged, worker was
+/// down): a current request that is still inside `auth_request_max_age_minutes`, older than
+/// [`SWEEP_GRACE_SECONDS`], and never reached token issuance (`*_sent_at IS NULL`).
+/// Re-enqueueing is safe: the unique key collapses it with a job that is still queued, and
+/// `issue_token` re-checks generation, status and age under the row lock. Requests that were
+/// attempted (`sent_at` set) are not swept, so a permanently failing SMTP is never retried
+/// forever; the user's resend is the recovery path for those.
+///
+/// # Errors
+/// A database error while selecting candidates. Enqueue failures are counted, not returned.
+pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
+    use crate::{models::_entities::users, workers::auth_email::enqueue_auth_email};
+    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+
+    let settings = AppSettings::get(ctx)?;
+    let now = Utc::now();
+    let oldest =
+        (now - Duration::minutes(settings.auth.auth_request_max_age_minutes)).fixed_offset();
+    let newest = (now - Duration::seconds(SWEEP_GRACE_SECONDS)).fixed_offset();
+
+    let verification = users::Entity::find()
+        .filter(users::Column::Status.eq("active"))
+        .filter(users::Column::EmailVerifiedAt.is_null())
+        .filter(users::Column::EmailVerificationSentAt.is_null())
+        .filter(users::Column::EmailVerificationRequestedAt.between(oldest, newest))
+        .order_by_asc(users::Column::EmailVerificationRequestedAt)
+        .limit(SWEEP_BATCH)
+        .all(&ctx.db)
+        .await?;
+    let reset = users::Entity::find()
+        .filter(users::Column::Status.eq("active"))
+        .filter(users::Column::ResetSentAt.is_null())
+        .filter(users::Column::ResetRequestedAt.between(oldest, newest))
+        .order_by_asc(users::Column::ResetRequestedAt)
+        .limit(SWEEP_BATCH)
+        .all(&ctx.db)
+        .await?;
+
+    let mut jobs: Vec<AuthEmailArgs> = verification
+        .iter()
+        .map(|u| AuthEmailArgs {
+            user_id: u.id,
+            kind: AuthEmailKind::Verification,
+            generation: u.email_verification_generation,
+        })
+        .collect();
+    jobs.extend(reset.iter().map(|u| AuthEmailArgs {
+        user_id: u.id,
+        kind: AuthEmailKind::PasswordReset,
+        generation: u.password_reset_generation,
+    }));
+
+    let mut report = SweepReport {
+        found: jobs.len(),
+        ..SweepReport::default()
+    };
+    for args in jobs {
+        let (user_id, kind, generation) = (args.user_id, args.kind.as_str(), args.generation);
+        match enqueue_auth_email(ctx, args).await {
+            Ok(()) => report.enqueued += 1,
+            Err(err) => {
+                report.enqueue_failures += 1;
+                tracing::warn!(user_id, kind, generation, error = %err, "auth_email_sweep: enqueue failed");
+            }
+        }
+    }
+    tracing::info!(
+        found = report.found,
+        enqueued = report.enqueued,
+        enqueue_failures = report.enqueue_failures,
+        "auth_email_sweep finished"
+    );
+    Ok(report)
 }
 
 /// Contract form of [`issue_token`]: `None` means stale or ineligible.

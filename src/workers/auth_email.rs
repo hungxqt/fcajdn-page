@@ -106,6 +106,10 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
             }
         };
         let user_pid = issued.user_pid.to_string();
+        // Latency from request acceptance to the start of this attempt (queue wait + retries).
+        let queue_wait_ms = issued.requested_at.map_or(-1, |t| {
+            (chrono::Utc::now().fixed_offset() - t).num_milliseconds()
+        });
 
         let email = match AuthMailer::build_email(
             &settings,
@@ -132,9 +136,11 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
         drop(issued);
 
         let timeout = Duration::from_secs(settings.notifications.send_timeout_seconds);
+        let started = std::time::Instant::now();
         let result =
             tokio::time::timeout(timeout, AuthMailer::deliver_now(&self.ctx, &email)).await;
         drop(email);
+        let smtp_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
 
         match classify_send(result) {
             SendOutcome::Sent => {
@@ -144,7 +150,9 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
                     kind,
                     generation = args.generation,
                     outcome = "sent",
-                    "auth email job finished"
+                    queue_wait_ms,
+                    smtp_ms,
+                    "auth email accepted by SMTP (not proof of mailbox delivery)"
                 );
                 Ok(())
             }
@@ -156,6 +164,8 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
                     generation = args.generation,
                     outcome = "retry",
                     reason,
+                    queue_wait_ms,
+                    smtp_ms,
                     "auth email send failed, will retry"
                 );
                 Err(Error::Message(format!("auth_email_retry:{reason}")))
@@ -168,6 +178,8 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
                     generation = args.generation,
                     outcome = "permanent_failure",
                     reason,
+                    queue_wait_ms,
+                    smtp_ms,
                     "auth email send failed permanently"
                 );
                 Ok(())

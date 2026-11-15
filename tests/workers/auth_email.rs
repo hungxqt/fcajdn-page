@@ -367,3 +367,63 @@ async fn register_through_the_api_sends_a_mail_and_its_token_verifies_the_email(
     })
     .await;
 }
+
+// ---------------------------------------------------------------------------------------------
+// auth_email_sweep: recovery of requests whose job was lost before token issuance
+// ---------------------------------------------------------------------------------------------
+
+async fn open_request_secs_ago(ctx: &AppContext, user: &users::Model, secs: i64) {
+    let requested = (Utc::now() - chrono::Duration::seconds(secs)).fixed_offset();
+    let mut am = reload(ctx, user.id).await.into_active_model();
+    am.email_verification_generation = Set(1);
+    am.email_verification_requested_at = Set(Some(requested));
+    am.update(&ctx.db).await.expect("open request");
+}
+
+#[tokio::test]
+#[serial]
+async fn sweep_recovers_a_lost_verification_job_exactly_once() {
+    use event_platform::services::auth_email::sweep_unsent;
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(ctx, "lost@example.test", TEST_PASSWORD, false).await;
+    open_request_secs_ago(ctx, &user, 180).await;
+
+    let report = sweep_unsent(ctx).await.expect("sweep");
+    assert_eq!(report.found, 1);
+    assert_eq!(report.enqueue_failures, 0);
+    assert_eq!(stub_deliveries(ctx).len(), 1, "one mail after the sweep");
+    assert!(reload(ctx, user.id)
+        .await
+        .email_verification_sent_at
+        .is_some());
+
+    // Token issuance happened, so the request is no longer a candidate: no duplicate mail.
+    let again = sweep_unsent(ctx).await.expect("second sweep");
+    assert_eq!(again.found, 0);
+    assert_eq!(stub_deliveries(ctx).len(), 1);
+}
+
+#[tokio::test]
+#[serial]
+async fn sweep_skips_young_old_verified_and_already_attempted_requests() {
+    use event_platform::services::auth_email::sweep_unsent;
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+
+    let young = create_user(ctx, "young@example.test", TEST_PASSWORD, false).await;
+    open_request_secs_ago(ctx, &young, 30).await; // inside the grace window
+    let old = create_user(ctx, "oldsweep@example.test", TEST_PASSWORD, false).await;
+    open_request_secs_ago(ctx, &old, 61 * 60).await; // beyond auth_request_max_age_minutes
+    let verified = create_user(ctx, "verifiedsweep@example.test", TEST_PASSWORD, true).await;
+    open_request_secs_ago(ctx, &verified, 180).await;
+    let attempted = create_user(ctx, "attempted@example.test", TEST_PASSWORD, false).await;
+    open_request_secs_ago(ctx, &attempted, 180).await;
+    let mut am = reload(ctx, attempted.id).await.into_active_model();
+    am.email_verification_sent_at = Set(Some(Utc::now().fixed_offset()));
+    am.update(&ctx.db).await.expect("mark attempted");
+
+    let report = sweep_unsent(ctx).await.expect("sweep");
+    assert_eq!(report.found, 0);
+    assert!(stub_deliveries(ctx).is_empty());
+}
