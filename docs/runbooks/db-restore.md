@@ -31,7 +31,7 @@ What `restore.sh` does:
 3. Re-applies database-scoped `search_path` (which `pg_dump` does not back up!):
    - `ALTER ROLE app_queue IN DATABASE <db> SET search_path = loco_queue;`
    - `ALTER ROLE app_owner IN DATABASE <db> SET search_path = public, loco_queue;`
-4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` and `seaql_migrations` protection).
+4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` on `users`, `speaker_applications`, `event_participations`, `speaker_submissions`, `speaker_submission_files`; M3 freeze `REVOKE INSERT, UPDATE, DELETE` on legacy `speaker_applications` and `speaker_profiles`; and read-only `seaql_migrations` protection).
 5. Runs `outbox_sweep` and `email_notification_sweep` against the restored database (design 12.5), before any report.
 6. Computes the section 19.3 counts: the three data-integrity invariants are a **hard gate** (any non-zero count fails the drill), the expired-lease count is reported only.
 7. Runs `check_registration_counters`, then `ops_report allow_degraded:true` (prints the JSON, never fails the drill).
@@ -40,7 +40,7 @@ Database passwords and URLs are handed to the containers through the environment
 
 ### What `RESTORE DRILL PASSED` means
 
-It means: the archive is readable, restores cleanly under the right owners, ACLs and `search_path`, and the restored data satisfies the three integrity invariants (no registration counter drift, no published/cancelled/completed event in the last 30 days without its `event.published` outbox row, no speaker without a profile). A consistent `pg_dump` snapshot must satisfy these, so a violation means a bad backup or data corruption and exits 1 with `restore FAILED`.
+It means: the archive is readable, restores cleanly under the right owners, ACLs and `search_path`, and the restored data satisfies the three integrity invariants (no registration counter drift on `event_participations`, no published/cancelled/completed event in the last 30 days without its `event.published` outbox row, and `approved_speaker_count` drift = 0 / `speaker_count_drift = 0`). A consistent `pg_dump` snapshot must satisfy these, so a violation means a bad backup or data corruption and exits 1 with `restore FAILED`.
 
 It does **not** mean the restored data is operationally quiet. These are expected on restored data and are never a drill failure; read them in the printed `ops_report` JSON and the `NOTE` lines:
 - Expired leases (`expired_leases` in the invariant line, `expired_*_leases_gt_0`): rows that were `processing` or `sending` when the dump was taken. No worker runs against the drill database (it would send real email), so they stay expired; a worker reclaims them after a real cutover (design 12.5).
@@ -87,3 +87,44 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA loco_queue TO app_owner;
 ALTER DEFAULT PRIVILEGES FOR ROLE app_queue IN SCHEMA loco_queue GRANT SELECT ON TABLES TO app_owner;
 ALTER DEFAULT PRIVILEGES FOR ROLE app_queue IN SCHEMA loco_queue GRANT USAGE, SELECT ON SEQUENCES TO app_owner;
 ```
+
+## 5. Object Storage (`speaker_submission_files`) Backup, Restore Synchronization & Consistency Validation
+
+In v1.3, presentation slide metadata lives in Postgres (`speaker_submission_files`), while PDF/PPTX object bytes live in private S3-compatible object storage under keys `submission-files/<file_pid>` (design 4.5, 6.7, 14.7). Postgres dumps/PITR and object storage backups are independent and **not** transactionally atomic across a restore boundary.
+
+### Bucket Backup & Retention (Design 14.7)
+- Enable **bucket versioning** (or daily cross-bucket / cross-region replication) on `STORAGE_BUCKET` with non-current version and replica retention `>=` your database backup/PITR retention window (>= 14 days).
+- Keep the bucket strictly private (no public read/write ACLs). Do not allow lifecycle rules to permanently expire non-current versions before your DB retention window closes.
+
+### Post-Restore / PITR Synchronization Procedure
+When recovering Postgres to a backup or PITR timestamp `T`:
+
+1. **Keep `api` and `worker` stopped (or `submission_file_cleanup` paused) until reconciliation finishes**, so cleanup does not permanently purge objects created or retained across `T`.
+2. **Reconcile `active` DB rows whose object is missing in storage**:
+   - Because `submission_file_cleanup` purges objects for ended files (`superseded`, `rejected`, `expired`, `deleted`) and retention-expired records (`ended_file_retention_days = 30`), rolling Postgres back to an earlier timestamp `T` can restore `speaker_submission_files` rows (`status = 'active'`) whose object key was deleted *after* `T`.
+   - List active file keys from the restored database:
+     ```sql
+     SELECT f.pid, f.object_key, f.completed_at, s.pid AS submission_pid, e.pid AS event_pid
+     FROM speaker_submission_files f
+     JOIN speaker_submissions s ON s.id = f.submission_id
+     JOIN event_participations p ON p.id = s.participation_id
+     JOIN events e ON e.id = p.event_id
+     WHERE f.status = 'active'
+     ORDER BY f.id;
+     ```
+   - Check each `object_key` against `STORAGE_BUCKET` (`aws s3api head-object` / `mc stat`). For any missing object:
+     - First restore the version valid at `T` from bucket versioning or the replica bucket.
+     - Confirm `settings.submission_files.missing_object_reported_as_not_found` (`true` in `config/production.yaml`) aligns with your bucket IAM policy (`s3:ListBucket` granted so missing keys report `NotFound` rather than `PermissionDenied` `503`).
+     - If an object was permanently lost before versioning/replication caught it, notify the affected event organizer/speaker so the author can re-upload while `speaker_materials_closes_at` (or `starts_at`) remains open.
+3. **Identify & quarantine orphan objects under `submission-files/`**:
+   - Uploads completed after `T` (or abandoned `pending` uploads written after the restored snapshot) leave objects in `STORAGE_BUCKET` with no `pending` or `active` row in `speaker_submission_files`.
+   - Export all live DB keys (`SELECT object_key FROM speaker_submission_files WHERE object_deleted_at IS NULL;`), list keys under prefix `submission-files/`, and **explicitly ignore `submission-files/_probe/`** (reserved for `probe_storage` sentinel checks, `submission-files/_probe/sentinel` and transient `absent-*` probes).
+   - Dry-run the diff first; move or delete confirmed orphan objects (not present in `speaker_submission_files WHERE object_deleted_at IS NULL`) only after verifying no recent legitimate upload is still in flight.
+4. **Run `submission_file_cleanup` & Verify `queries.sql` Query 8**:
+   - Start Postgres/storage and run `submission_file_cleanup` to execute `probe_storage`, expire abandoned `pending` uploads, apply retention rules, and purge queued deletes:
+     ```sh
+     docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
+       --profile tools run --rm --no-deps api task submission_file_cleanup
+     ```
+     Confirm the structured JSON log shows `"probe":"Ok"` (and zero `storage_probe_failed` events).
+   - Run `deploy/monitoring/queries.sql` (as `app_owner`) and verify **Query 6** (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`) and **Query 8** (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`) all return `0` before resuming traffic.

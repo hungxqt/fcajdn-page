@@ -259,3 +259,55 @@ Cold volume (`down -v`), then `deploy/release.sh --env-file deploy/.env.prod.loc
 Gotcha found: `proxy_hide_header` in a location also drops the inherited server-level list, so the app's own HSTS leaked until `Strict-Transport-Security` was hidden in the same snippet.
 
 Other checks: `backup.sh` + `restore.sh` -> `RESTORE DRILL PASSED`; `doctor` ok (production settings safe, DB and queue connect); `deploy/loadtest/run.sh --env-file deploy/.env.prod.local` -> `LOADTEST SUITE PASSED`. Everything started was torn down with `down -v`; dumps under `deploy/backups/` removed.
+
+
+## Integration (v1.3)
+
+Aligned deployment artifacts, CI, scripts, and local prod verification with `docs/SYSTEM_DESIGN.md` v1.3 (2026-11-15).
+
+- **Build, CI, & Env alignment:**
+  - `Dockerfile` (`frontend` Node 22 stage building `frontend/dist` into `debian:12-slim` runtime) & `.dockerignore`.
+  - `docker-compose.yml`: added `minio`, `minio-init` (`event-platform-dev` / `event-platform-test`), and `miniodata`.
+  - `deploy/docker-compose.prod.yml`, `deploy/.env.prod.example`, `.env.example`: added `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ENDPOINT`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_PUBLIC_ORIGIN` (`deploy/.env.prod.local` updated locally with `STORAGE_ENDPOINT=` and `STORAGE_PUBLIC_ORIGIN=https://localhost:8443`).
+  - `.github/workflows/ci.yaml`: added `frontend` job (`npm ci`, `npm run lint`, `npm test`, `npm run build`) and `Build frontend SPA assets` step in `test` job.
+  - `.agents/HANDOFF.md`: rewritten for v1.3.
+- **Script migration to v1.3:**
+  - `deploy/restore.sh`: migrated section 19.3 invariant SQL to `event_participations` (`participation_type = 'attendee'` and `'speaker'`) and `events.approved_speaker_count` drift (`counter_drift|missing_outbox|speaker_count_drift|expired_leases`).
+  - `deploy/loadtest/seed.sql`: migrated to `users.role = 'user'`, `events.created_by` = load-test admin, `event_participations`, `speaker_submissions`, `approved_speaker_count = 1` on the 20 read events, removed `speaker_profiles` insert, updated FK-safe cleanup order (`speaker_submission_files` → `speaker_submissions` → `event_participations` → `events`).
+  - `deploy/loadtest/run.sh`, `reads.js`, `publish_fanout.js`: migrated verification SQL to `event_participations` / `speaker_count_drift`, switched read mix third branch to `GET /api/v1/events/{pid}/program`, and switched fan-out trigger to `POST /api/v1/admin/events/{id}/publish`.
+- **Static & Compose checks (`2026-11-15`):**
+  - `cargo fmt --all -- --check`: pass (0 diffs).
+  - `cargo clippy --all-targets -- -D warnings`: pass (0 warnings).
+  - `bash -n deploy/restore.sh deploy/loadtest/run.sh deploy/release.sh deploy/smoke.sh deploy/backup.sh`: pass (exit 0).
+  - `docker compose config --quiet` (root, `deploy/.env.prod.example`, and `--profile local --env-file deploy/.env.prod.local`): pass (exit 0).
+- **Live `--profile local` production verification (`2026-11-15`):**
+  - `bash deploy/release.sh --env-file deploy/.env.prod.local --local` (Git Bash `mingw64/bin` first on `PATH`, `MSYS_NO_PATHCONV` unset): built `event-platform:3a495eb`, ran migrations through `m20261305_000001_contract_legacy_speaker`, ran `harden.sql`, `3/6 doctor` passed all 3 checks (`production settings: safe`, `DB connection: success`, `postgres queue: queue connection: success`), started `worker`/`api`/`proxy`, `6/6 SMOKE PASSED` (`/_readiness` `403`, `POST /api/v1/auth/register` `202`, verification mail in Mailpit, `POST /api/v1/auth/verify-email` `200`, `POST /api/v1/auth/login` `200`, `GET /api/v1/events` `200`).
+  - SPA proxy check: `GET https://localhost:8443/` = `200` (441 bytes); `GET https://localhost:8443/events` = `200`.
+  - `bash deploy/backup.sh --env-file deploy/.env.prod.local`: `deploy/backups/event_platform_20261115T060807Z.dump` (61,421 bytes, 2 s).
+  - `bash deploy/restore.sh deploy/backups/event_platform_20261115T060807Z.dump --env-file deploy/.env.prod.local`: `outbox_sweep` (`marked: 0`), `email_notification_sweep` (`marked: 0`), `19.3 invariant counts (counter_drift|missing_outbox|speaker_count_drift|expired_leases) = 0|0|0|0`, `check_registration_counters` (`mismatches: 0`), `ops_report` (`healthy: true`, `breaches: []`, `registration_counter_drift: 0`, `approved_speaker_count_drift: 0`, `published_without_outbox: 0`) → `RESTORE DRILL PASSED: database 'event_platform_restore' verified in 15s (integrity invariants 0; expired_leases=0, informational)`.
+  - `deploy/loadtest/seed.sql` live verification against `event_platform_restore`: `seed_pass_1=OK`, `seed_pass_2_idempotent=OK`; SQL invariant check returned `20|20|0|0|0`. (Full k6 benchmark was not re-run in this pass.)
+  - Cleanup: deleted `deploy/backups/event_platform_20261115T060807Z.dump`; `docker compose --profile local --profile tools -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod.local down -v` succeeded with 0 remaining `event-platform-prod` containers or volumes.
+
+## Final Closeout (v1.3 + P6-R)
+
+Completed final Phase 6 + P6-R closeout across waves (#46–#64, 2026-11-15):
+
+- **SQL, DB hardening & repository hygiene (`#46`):**
+  - `frontend/.gitignore`: ignores `dist`/`dist/`.
+  - `deploy/monitoring/queries.sql`: Query 6 replaces legacy `speaker_without_profile` with `approved_speaker_count_drift` (`event_participations` `speaker`/`approved`); added Query 8 (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`). Verified against `event_platform_development` (`ON_ERROR_STOP=1`, exit 0, all drift/invariant columns `0`).
+  - `deploy/postgres/harden.sql`: revokes `DELETE` on `speaker_submission_files` and freezes `speaker_applications`, `speaker_profiles` (`REVOKE INSERT, UPDATE, DELETE FROM app_runtime`).
+  - `docs/SYSTEM_DESIGN_v1.3_REVIEW.md`: prepended historical baseline status note (`3a495eb`, findings resolved in v1.3 + Phase 6 closeout).
+- **CI MinIO service (`#55`, `.github/workflows/ci.yaml`):**
+  - Added `services.minio` (`minio/minio`, `command: server /data`, `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD=minioadmin`, port `9000:9000`, healthcheck `mc ready local`), `STORAGE_*` env vars, and `Create MinIO test bucket` (`minio/mc` creating `local/event-platform-test`) before `cargo test --workspace`. Validated with PyYAML `yaml.safe_load`.
+- **Live MinIO integration suite (`#51`, `tests/requests/submission_files.rs`, `tests/requests/mod.rs`):**
+  - Verified `web-source-minio-1` + `web-source-minio-init-1` (`event-platform-dev` / `event-platform-test` buckets, `cors_allow_origin=*`), preflight `OPTIONS` `204`, signed `Content-Type` `403` mismatch enforcement, and **7/7** live MinIO tests (`minio_live_full_lifecycle_pdf_and_pptx_end_to_end`, `minio_cors_preflight_and_signed_content_type_enforcement`, `minio_authorization_bola_and_admin_download_access`, `minio_missing_magic_and_size_mismatch_rejections`, `minio_invalid_credentials_permission_denied_and_probe`, `minio_unavailable_endpoint_and_signing_failure`, `minio_cleanup_task_probes_expires_pending_and_purges_real_objects`), leaving `local/event-platform-test` empty.
+- **Extended smoke, 5-scenario k6 suite, prod drills & load-test report (`#47`, `#56`):**
+  - `deploy/smoke.sh`: extended with checks 7–11 (`GET /`, `GET /events` SPA, `GET /api/v1/does-not-exist` JSON `404`, `GET /api/v1/events/.../program`, optional `SMOKE_RUN_STORAGE_PROBE=1`).
+  - Live prod verification (`event-platform:3a495eb` with `deploy/.env.prod.local`, gitignored): `release.sh --local` exit 0; `smoke.sh` passed **10/10** active checks (check 11 skipped intentionally due to dummy `STORAGE_ENDPOINT=""`); live Postgres check as `app_runtime` failed with `ERROR: permission denied` on `DELETE FROM speaker_submission_files WHERE false` and `INSERT INTO speaker_applications DEFAULT VALUES`; live HTTPS security headers verified (`HSTS`, CSP `connect-src 'self' https://localhost:8443`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `COOP: same-origin`, `Cache-Control: no-store` on `/api/*`); `backup.sh` (`61,418 bytes`, 3s) + `restore.sh` applied `/opt/harden.sql`, `0|0|0|0`, `check_registration_counters` (`0`), `ops_report` (`healthy: true`), **`RESTORE DRILL PASSED`** in 15s.
+  - Full 5-scenario k6 rerun (`bash deploy/loadtest/run.sh --env-file deploy/.env.prod.local`): `reads.js` `122,571` reqs (`2,042.37/s`, p95 `20.86 ms`), `contended_registration.js` (`201`×25/`409`×25, p95 `105.77 ms`), `contended_speaker_approval.js` (`200`×5/`409`×5 `speaker_limit_reached`, p95 `53.90 ms`), `file_upload_lifecycle.js` (`100/100` checks, `status_500=0`, `local_api` 90 reqs p95 `16.10 ms`, 10 `/complete` S3 WAN `503` ~`1.07–1.09 s`), `publish_fanout.js` (`fanout_start_ms=651 ms`, `fanout_created_ms=756 ms`, 60 recipients); DB `25|25|5|5|60|0|0|0`, `ops_report` `healthy: true`, **`LOADTEST SUITE PASSED`**; updated `docs/load-test-report.md` (preserving 2026-11-14 baseline in §5). Zero leftover prod/loadtest containers or volumes; `deploy/backups/` empty.
+- **Docs, runbooks & security review alignment (`#48`, `#60`):**
+  - Updated `docs/SYSTEM_DESIGN.md` (metadata, §0.1, §0.9, §0.10, §16.2, §16.4 M1–M5, §16.5 P6-R, §18.2 Q8/Q44, §18.3 V18–V26), `docs/security-review.md` (updated control table incl. V11 `§5` ref + **v1.3 + P6-R Security Delta Review**), `docs/runbooks/db-restore.md` (§2/§5 object storage backup/PITR/orphan sync + Query 8), and `docs/runbooks/go-live-checklist.md` (§1 `STORAGE_*` removing obsolete `FRONTEND_ORIGIN`, §7 bucket ACL/CORS/IAM/CSP/probe).
+- **Final full verification gate (`#63`, `#64`, Windows `CC`/`CXX` unset for MSVC `aws-lc-sys`):**
+  - Frontend: `npm run lint` clean, `npm test` (`Test Files 4 passed`, `Tests 13 passed` in 5.47s), `npm run build` clean (`2139` modules, 1.96s).
+  - Backend: `cargo fmt --all -- --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `cargo test --workspace` **`863 passed; 0 failed; 1 ignored`** (`src/lib.rs`: 147 passed / 1 ignored `argon2id_release_timing`, `tests/mod.rs`: 404 passed incl. 7/7 live MinIO tests, `tests_e2e/main.rs`: 312 passed); `local/event-platform-test` & `local/event-platform-dev` buckets empty.
+  - Security & Config: `cargo audit` (526 deps / 1,509 advisories, 0 vulns, 1 allowed warning `RUSTSEC-2024-0449`), `cargo deny check` (`advisories ok, bans ok, licenses ok, sources ok`), `docker compose config --quiet` (dev + prod `--profile local`), 11 migrations on `event_platform_development` + `deploy/monitoring/queries.sql` (`ON_ERROR_STOP=1`, 0 drift / 0 Query 8 invariants). Note: `deploy/.env.prod.local` stays gitignored.
