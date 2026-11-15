@@ -1,0 +1,77 @@
+export const MAX_SLIDE_SIZE_BYTES = 26_214_400; // 25 MiB
+
+const ALLOWED_SLIDE_EXTENSIONS = ['.pdf', '.pptx'];
+const ALLOWED_SLIDE_MIME_TYPES = new Set([
+  'application/pdf',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+]);
+
+export function validateEmail(email: string): string | null {
+  const trimmed = email.trim();
+  if (!trimmed) return 'Vui lòng nhập email.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+    return 'Email không đúng định dạng.';
+  }
+  return null;
+}
+
+export function validatePassword(password: string): string | null {
+  if (!password) return 'Vui lòng nhập mật khẩu.';
+  if (password.length < 12) return 'Mật khẩu cần tối thiểu 12 ký tự.';
+  if (password.length > 128) return 'Mật khẩu tối đa 128 ký tự.';
+  return null;
+}
+
+export function validateName(name: string): string | null {
+  const trimmed = name.trim();
+  if (trimmed.length < 2) return 'Họ tên cần tối thiểu 2 ký tự.';
+  if (trimmed.length > 100) return 'Họ tên tối đa 100 ký tự.';
+  return null;
+}
+
+export function parseTagsInput(raw: string): { tags: string[]; error: string | null } {
+  const parts = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unique = Array.from(new Set(parts));
+  if (unique.length > 10) {
+    return { tags: unique, error: 'Tối đa 10 thẻ (tags).' };
+  }
+  for (const tag of unique) {
+    if (tag.length < 2 || tag.length > 50) {
+      return { tags: unique, error: `Thẻ "${tag}" phải có từ 2 đến 50 ký tự.` };
+    }
+  }
+  return { tags: unique, error: null };
+}
+
+export function validateSlideFile(file: File): string | null {
+  if (file.size <= 0) {
+    return 'Tệp không hợp lệ (dung lượng 0 bytes).';
+  }
+  if (file.size > MAX_SLIDE_SIZE_BYTES) {
+    return 'Tệp vượt quá giới hạn dung lượng 25 MB.';
+  }
+  const lowerName = file.name.toLowerCase();
+  const hasAllowedExtension = ALLOWED_SLIDE_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
+  if (!hasAllowedExtension) {
+    return 'Chỉ chấp nhận tệp .pdf hoặc .pptx.';
+  }
+  if (file.type && !ALLOWED_SLIDE_MIME_TYPES.has(file.type)) {
+    // Allow empty or generic octet-stream when browser cannot infer .pptx MIME reliably.
+    if (file.type !== 'application/octet-stream') {
+      return 'Định dạng MIME của tệp không được hỗ trợ (.pdf hoặc .pptx).';
+    }
+  }
+  return null;
+}
+
+export function resolveSlideContentType(file: File): string {
+  const lower = file.name.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.pptx')) {
+    return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  }
+  return file.type || 'application/octet-stream';
+}

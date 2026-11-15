@@ -1,0 +1,502 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
+import { Calendar, ExternalLink, MapPin, Mic, Shield, Ticket, Users } from 'lucide-react';
+import { Badge, Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { Alert } from '../../components/ui/Alert';
+import { LoadingState } from '../../components/ui/Feedback';
+import { Modal } from '../../components/ui/Modal';
+import { ProgramTab } from '../../components/events/ProgramTab';
+import { ParticipationModal } from '../../components/events/ParticipationModal';
+import { useAuth } from '../../context/AuthContext';
+import { ApiError, apiFetch } from '../../lib/api';
+import { getFriendlyErrorMessage } from '../../lib/errors';
+import {
+  eventStatusBadgeTone,
+  eventStatusLabel,
+  formatDateRange,
+  formatEventDateTime,
+  formatLocationLabel,
+  submissionStatusBadgeTone,
+  submissionStatusLabel,
+} from '../../lib/format';
+import type { EventView, ListResponse, PublicProgramItemView } from '../../types/api';
+
+export function EventDetailPage() {
+  const { eventId } = useParams<{ eventId: string }>();
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  const [event, setEvent] = useState<EventView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<'overview' | 'program'>('overview');
+  const [programPage, setProgramPage] = useState(1);
+  const [program, setProgram] = useState<ListResponse<PublicProgramItemView> | null>(null);
+  const [programLoading, setProgramLoading] = useState(false);
+  const [programError, setProgramError] = useState<string | null>(null);
+
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [participationModalOpen, setParticipationModalOpen] = useState(false);
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const loadEvent = useCallback(async () => {
+    if (!eventId) return;
+    await Promise.resolve();
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
+      setEvent(ev);
+      setNowMs(Date.now());
+    } catch (err) {
+      setLoadError(getFriendlyErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [eventId]);
+
+  const loadProgram = useCallback(async () => {
+    if (!eventId) return;
+    await Promise.resolve();
+    setProgramLoading(true);
+    setProgramError(null);
+    try {
+      const res = await apiFetch<ListResponse<PublicProgramItemView>>(
+        `/api/v1/events/${encodeURIComponent(eventId)}/program`,
+        { query: { page: programPage, page_size: 20 } },
+      );
+      setProgram(res);
+    } catch (err) {
+      setProgramError(getFriendlyErrorMessage(err));
+    } finally {
+      setProgramLoading(false);
+    }
+  }, [eventId, programPage]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadEvent();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadEvent]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadProgram();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadProgram]);
+
+  const handleRegisterAttendee = async () => {
+    if (!event) return;
+    setActionError(null);
+    setActionSuccess(null);
+    setActionBusy(true);
+    try {
+      await apiFetch(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
+        method: 'POST',
+      });
+      setParticipationModalOpen(false);
+      setActionSuccess('Đăng ký tham dự sự kiện thành công!');
+      await loadEvent();
+    } catch (err) {
+      setParticipationModalOpen(false);
+      setActionError(getFriendlyErrorMessage(err));
+      if (
+        err instanceof ApiError &&
+        (err.code === 'participation_conflict' ||
+          err.code === 'already_registered' ||
+          err.code === 'event_full')
+      ) {
+        await loadEvent();
+      }
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleCancelRegistration = async () => {
+    const regId = event?.viewer?.participation?.registration_id;
+    if (!regId) return;
+    setActionError(null);
+    setActionSuccess(null);
+    setActionBusy(true);
+    try {
+      await apiFetch(`/api/v1/me/registrations/${encodeURIComponent(regId)}/cancel`, {
+        method: 'POST',
+      });
+      setCancelConfirmOpen(false);
+      setActionSuccess('Đã hủy đăng ký tham dự sự kiện.');
+      await loadEvent();
+    } catch (err) {
+      setCancelConfirmOpen(false);
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  if (loading && !event) {
+    return <LoadingState label="Đang tải thông tin sự kiện..." />;
+  }
+
+  if (loadError || !event) {
+    return (
+      <Card>
+        <Alert tone="destructive">{loadError || 'Không tìm thấy sự kiện.'}</Alert>
+        <div className="mt-4">
+          <Link to="/events" className="btn btn-primary">
+            Quay lại danh sách sự kiện
+          </Link>
+        </div>
+      </Card>
+    );
+  }
+
+  const regWindowClosed =
+    Boolean(event.registration_closes_at) && new Date(event.registration_closes_at!).getTime() <= nowMs;
+  const cancelWindowClosed =
+    Boolean(event.cancellation_deadline) && new Date(event.cancellation_deadline!).getTime() <= nowMs;
+  const speakerQuotaFull =
+    event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
+
+  const isPublished = event.status === 'published';
+  const canAttend = isPublished && event.seats_remaining > 0 && !regWindowClosed;
+  const canSpeak = isPublished && event.speaker_application_window.is_open && !speakerQuotaFull;
+
+  const participation = event.viewer?.participation ?? null;
+  const hasActiveAttendee =
+    participation?.type === 'attendee' && participation.status === 'registered';
+  const hasActiveSpeaker =
+    participation?.type === 'speaker' &&
+    (participation.status === 'pending' || participation.status === 'approved');
+
+  const programCount = program?.meta.total_items ?? event.approved_speaker_count;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <Link to="/events" className="text-sm text-subtle" style={{ textDecoration: 'underline' }}>
+          ← Quay lại danh sách sự kiện
+        </Link>
+
+        {event.viewer?.can_manage ? (
+          <Link to={`/admin/events/${event.id}`} className="btn btn-outline btn-sm">
+            <Shield size={14} />
+            Quản lý sự kiện (Admin)
+          </Link>
+        ) : null}
+      </div>
+
+      {event.status === 'cancelled' ? (
+        <Alert tone="destructive" title="Sự kiện đã bị hủy">
+          {event.cancellation_reason
+            ? `Lý do: ${event.cancellation_reason}`
+            : 'Ban tổ chức đã hủy sự kiện này.'}
+          {event.cancelled_at
+            ? ` (${formatEventDateTime(event.cancelled_at, event.timezone)})`
+            : ''}
+        </Alert>
+      ) : null}
+
+      {event.status === 'completed' ? (
+        <Alert tone="info">Sự kiện này đã kết thúc.</Alert>
+      ) : null}
+
+      {event.status === 'draft' ? (
+        <Alert tone="warning">
+          Sự kiện đang ở trạng thái Bản nháp (chỉ Admin có thể xem trước).
+        </Alert>
+      ) : null}
+
+      {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
+      {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
+
+      <div className="grid-3" style={{ alignItems: 'start' }}>
+        <div style={{ gridColumn: 'span 2' }} className="flex flex-col gap-5">
+          <Card>
+            <div className="flex items-center gap-2 flex-wrap">
+              <Badge tone={eventStatusBadgeTone(event.status)}>
+                {eventStatusLabel(event.status)}
+              </Badge>
+              {event.speaker_application_window.is_open ? (
+                <Badge tone="outline">Đang nhận đề xuất diễn giả</Badge>
+              ) : null}
+            </div>
+
+            <h1 className="page-title mt-4">{event.title}</h1>
+
+            <div className="flex flex-col gap-2 mt-4 text-sm text-muted">
+              <div className="flex items-start gap-2">
+                <Calendar size={16} style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
+                <span className="tabular-nums">
+                  {formatDateRange(event.starts_at, event.ends_at, event.timezone)}
+                </span>
+              </div>
+              <div className="flex items-start gap-2">
+                <MapPin size={16} style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
+                <span>{formatLocationLabel(event.location)}</span>
+              </div>
+              {event.location.online_url ? (
+                <div className="flex items-center gap-2">
+                  <ExternalLink size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
+                  <a
+                    href={event.location.online_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ textDecoration: 'underline', fontWeight: 500 }}
+                  >
+                    Liên kết tham dự trực tuyến
+                  </a>
+                </div>
+              ) : null}
+            </div>
+          </Card>
+
+          <div className="tabs" role="tablist" aria-label="Thông tin sự kiện">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'overview'}
+              className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
+              onClick={() => setActiveTab('overview')}
+            >
+              Tổng quan sự kiện
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'program'}
+              className={`tab-btn ${activeTab === 'program' ? 'active' : ''}`}
+              onClick={() => setActiveTab('program')}
+            >
+              Chương trình &amp; Diễn giả ({programCount})
+            </button>
+          </div>
+
+          {activeTab === 'overview' ? (
+            <Card>
+              <h2 className="section-title">Giới thiệu sự kiện</h2>
+              <div style={{ whiteSpace: 'pre-line', color: 'var(--text-secondary)' }}>
+                {event.description}
+              </div>
+            </Card>
+          ) : (
+            <ProgramTab
+              program={program}
+              loading={programLoading}
+              error={programError}
+              onPageChange={setProgramPage}
+            />
+          )}
+        </div>
+
+        <aside className="flex flex-col gap-4">
+          <Card>
+            <h2 className="section-title">Tham gia sự kiện</h2>
+
+            <div className="flex flex-col gap-2 text-sm text-muted tabular-nums">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-2">
+                  <Users size={15} aria-hidden="true" />
+                  Số chỗ còn lại
+                </span>
+                <strong>
+                  {event.seats_remaining} / {event.capacity}
+                </strong>
+              </div>
+
+              {event.registration_closes_at ? (
+                <div className="flex items-center justify-between text-xs text-subtle">
+                  <span>Hạn đăng ký</span>
+                  <span>{formatEventDateTime(event.registration_closes_at, event.timezone)}</span>
+                </div>
+              ) : null}
+
+              {event.cancellation_deadline ? (
+                <div className="flex items-center justify-between text-xs text-subtle">
+                  <span>Hạn hủy đăng ký</span>
+                  <span>{formatEventDateTime(event.cancellation_deadline, event.timezone)}</span>
+                </div>
+              ) : null}
+
+              {event.speaker_application_window.enabled ? (
+                <div className="flex items-center justify-between text-xs text-subtle">
+                  <span>Hạn nộp đề xuất diễn giả</span>
+                  <span>
+                    {event.speaker_application_window.closes_at
+                      ? formatEventDateTime(
+                          event.speaker_application_window.closes_at,
+                          event.timezone,
+                        )
+                      : 'Tới khi bắt đầu'}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+
+            <hr className="divider" />
+
+            {!user ? (
+              isPublished ? (
+                <div className="flex flex-col gap-2">
+                  <Link
+                    to="/login"
+                    state={{ from: `${location.pathname}${location.search}` }}
+                    className="btn btn-primary"
+                  >
+                    Đăng nhập để đăng ký
+                  </Link>
+                  <p className="text-xs text-subtle" style={{ margin: 0 }}>
+                    Bạn cần đăng nhập để đăng ký tham dự hoặc gửi đề xuất diễn giả.
+                  </p>
+                </div>
+              ) : (
+                <p className="text-sm text-subtle" style={{ margin: 0 }}>
+                  Sự kiện hiện không mở đăng ký.
+                </p>
+              )
+            ) : hasActiveAttendee ? (
+              <div className="flex flex-col gap-3">
+                <Badge tone="ink">
+                  <Ticket size={13} aria-hidden="true" />
+                  Bạn đã đăng ký tham dự
+                </Badge>
+                <p className="text-xs text-subtle" style={{ margin: 0 }}>
+                  Mỗi người dùng chỉ tham gia với 1 vai trò (Người tham dự hoặc Diễn giả) cho mỗi sự kiện.
+                </p>
+                {isPublished && !cancelWindowClosed ? (
+                  <Button
+                    variant="destructive-outline"
+                    onClick={() => setCancelConfirmOpen(true)}
+                  >
+                    Hủy đăng ký tham dự
+                  </Button>
+                ) : (
+                  <span className="text-xs text-subtle">
+                    Đã quá hạn hủy đăng ký hoặc sự kiện không còn mở.
+                  </span>
+                )}
+                <Link to="/me/participations" className="btn btn-secondary">
+                  Xem vé trong Tham gia của tôi
+                </Link>
+              </div>
+            ) : hasActiveSpeaker ? (
+              <div className="flex flex-col gap-3">
+                <Badge tone={submissionStatusBadgeTone(participation!.status)}>
+                  <Mic size={13} aria-hidden="true" />
+                  Diễn giả: {submissionStatusLabel(participation!.status)}
+                </Badge>
+                <p className="text-xs text-subtle" style={{ margin: 0 }}>
+                  Bạn đã gửi đề xuất diễn giả cho sự kiện này nên không cần đăng ký vé tham dự.
+                </p>
+                {participation?.submission_id ? (
+                  <Link
+                    to={`/me/submissions/${participation.submission_id}`}
+                    className="btn btn-primary"
+                  >
+                    Xem / Quản lý đề xuất &amp; Slide
+                  </Link>
+                ) : null}
+              </div>
+            ) : !isPublished ? (
+              <p className="text-sm text-subtle" style={{ margin: 0 }}>
+                Sự kiện hiện không ở trạng thái mở đăng ký.
+              </p>
+            ) : (
+              <div className="flex flex-col gap-3">
+                {canAttend ? (
+                  <Button loading={actionBusy} onClick={handleRegisterAttendee}>
+                    <Ticket size={15} />
+                    Đăng ký tham dự
+                  </Button>
+                ) : (
+                  <Button disabled>
+                    {event.seats_remaining <= 0 ? 'Sự kiện đã hết chỗ' : 'Đã đóng đăng ký tham dự'}
+                  </Button>
+                )}
+
+                {event.speaker_application_window.enabled ? (
+                  canSpeak ? (
+                    <Link to={`/events/${event.id}/apply`} className="btn btn-outline">
+                      <Mic size={15} />
+                      Đăng ký làm diễn giả
+                    </Link>
+                  ) : (
+                    <Button variant="outline" disabled>
+                      {speakerQuotaFull ? 'Đã đủ diễn giả' : 'Đã đóng nhận đề xuất diễn giả'}
+                    </Button>
+                  )
+                ) : null}
+
+                {canAttend && canSpeak ? (
+                  <button
+                    type="button"
+                    className="text-xs text-subtle"
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      textAlign: 'left',
+                      textDecoration: 'underline',
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setParticipationModalOpen(true)}
+                  >
+                    Phân vân giữa Tham dự và Diễn giả? Xem so sánh vai trò
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </Card>
+        </aside>
+      </div>
+
+      <ParticipationModal
+        open={participationModalOpen}
+        eventTitle={event.title}
+        canAttend={canAttend}
+        canSpeak={canSpeak}
+        registering={actionBusy}
+        onClose={() => setParticipationModalOpen(false)}
+        onRegisterAttendee={handleRegisterAttendee}
+        onGoApplySpeaker={() => {
+          setParticipationModalOpen(false);
+          navigate(`/events/${event.id}/apply`);
+        }}
+      />
+
+      <Modal
+        open={cancelConfirmOpen}
+        title="Hủy đăng ký tham dự"
+        onClose={() => !actionBusy && setCancelConfirmOpen(false)}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCancelConfirmOpen(false)} disabled={actionBusy}>
+              Giữ vé
+            </Button>
+            <Button variant="destructive" loading={actionBusy} onClick={handleCancelRegistration}>
+              Xác nhận hủy đăng ký
+            </Button>
+          </>
+        }
+      >
+        <p className="text-muted" style={{ margin: 0 }}>
+          Sau khi hủy đăng ký tham dự <strong>{event.title}</strong>, chỗ ngồi của bạn sẽ được giải phóng và bạn có thể đăng ký lại (nếu còn chỗ) hoặc gửi đề xuất làm diễn giả nếu cổng còn mở.
+        </p>
+      </Modal>
+    </div>
+  );
+}
