@@ -1,4 +1,4 @@
--- Operational monitoring & reconciliation queries (design 10.10, 19.3).
+-- Operational monitoring & reconciliation queries (design 10.10, 19.3, 19.6, NFR-AV-03).
 -- Run as `app_owner` (which has read access to both `public` and `loco_queue`, and
 -- `search_path = public, loco_queue`). Read-only; takes no locks.
 
@@ -83,16 +83,21 @@ SELECT
      HAVING e.approved_speaker_count <> COUNT(r.id) FILTER (WHERE r.status = 'approved')
    ) AS speaker_drift) AS approved_speaker_count_drift;
 
--- 7. Fan-out completeness (design 19.3, fifth query) [INFORMATIONAL ONLY: not an alert]
+-- 7. Fan-out completeness (design 19.3 + v1.5 Q63, fifth query) [INFORMATIONAL ONLY: not an alert]
 -- Processed outbox rows whose id range still has an eligible user without an email_notifications
 -- row. Users/preferences can commit or change after the batch that covered them ran (10.5.1), so
--- a non-empty result needs a look but is not necessarily a defect. Returns ids only.
+-- a non-empty result needs a look but is not necessarily a defect. Requires email_ownership_verified_at
+-- per v1.5 Q63 so legacy/admin_manual accounts without mailbox proof do not cause false positives.
 SELECT o.id AS outbox_id, p.user_id
   FROM outbox_events o
   JOIN notification_preferences p
     ON p.notification_type = 'event_published' AND p.email_enabled
    AND p.user_id <= o.fanout_upper_bound AND p.consented_at < o.created_at
-  JOIN users u ON u.id = p.user_id AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+  JOIN users u
+    ON u.id = p.user_id
+   AND u.status = 'active'
+   AND u.email_verified_at IS NOT NULL
+   AND u.email_ownership_verified_at IS NOT NULL
  WHERE o.event_type = 'event.published' AND o.status = 'processed'
    AND NOT EXISTS (SELECT 1 FROM email_notifications n
                     WHERE n.dedupe_key = 'event_published:' || o.aggregate_id::text || ':' || p.user_id::text);
@@ -166,3 +171,112 @@ SELECT event_id, user_id, count(*) AS attempts
  WHERE participation_type = 'attendee'
  GROUP BY event_id, user_id
 HAVING count(*) > 5;
+
+-- 12. User avatars operational health & section 19.6 / NFR-AV-03 invariants (v1.5) [Target: 0 across all counts]
+-- Note (design 19.6): DB-only queries cannot prove missing active objects or late PUTs on already-marked
+-- retired objects; run `avatar_cleanup mode:inventory` for storage HEAD/LIST reconciliation with error classification.
+SELECT
+  (SELECT COUNT(*) FROM (
+     SELECT user_id
+       FROM user_avatars
+      WHERE status = 'active'
+      GROUP BY user_id
+     HAVING count(*) > 1
+   ) AS dup_active) AS duplicate_active_avatars,
+  (SELECT COUNT(*) FROM (
+     SELECT user_id
+       FROM user_avatars
+      WHERE status = 'pending'
+      GROUP BY user_id
+     HAVING count(*) > 1
+   ) AS dup_pending) AS duplicate_pending_avatars,
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'active'
+      AND (activated_at IS NULL OR object_deleted_at IS NOT NULL OR object_key IS NULL)) AS active_missing_activated_or_marked_deleted,
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'retired'
+      AND (purge_after IS NULL OR retired_at IS NULL OR retired_reason IS NULL)) AS retired_missing_purge_after,
+  (SELECT COUNT(*) FROM user_avatars a
+     JOIN users u ON u.id = a.user_id
+    WHERE (a.object_key IS NULL AND NOT (a.status = 'retired' AND a.retired_reason = 'abandoned'))
+       OR (a.object_key IS NOT NULL AND a.object_key <> 'avatars/' || u.pid::text || '/' || a.pid::text || '.webp')) AS avatar_key_or_prefix_violation,
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'pending'
+      AND upload_expires_at < now() - interval '15 minutes') AS stale_pending_avatars,
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'retired'
+      AND object_key IS NOT NULL
+      AND object_deleted_at IS NULL
+      AND purge_after < now() - interval '1 hour') AS retired_unpurged_avatars_1h;
+
+-- 13. Account verification, email ownership & audit parity invariants (v1.5, design 7.14 & 19.6) [Target: 0 across all counts]
+-- Legacy/CLI accounts verified before v1.5 have account_verification_method IS NULL and are NOT flagged for missing audits.
+SELECT
+  (SELECT COUNT(*) FROM users
+    WHERE account_verification_method IS NOT NULL
+      AND email_verified_at IS NULL) AS method_without_verified_at,
+  (SELECT COUNT(*) FROM users
+    WHERE email_ownership_verified_at IS NOT NULL
+      AND email_verified_at IS NULL) AS ownership_without_account_verified,
+  (SELECT COUNT(*) FROM users u
+    WHERE u.account_verification_method IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM account_verification_audits a
+         WHERE a.target_user_id = u.id
+           AND a.event_kind = 'account_verified'
+      )) AS missing_account_verified_audit,
+  (SELECT COUNT(*) FROM users u
+    WHERE u.email_ownership_verified_at IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM account_verification_audits a
+         WHERE a.target_user_id = u.id
+           AND a.event_kind = 'ownership_established'
+      )) AS missing_ownership_established_audit,
+  (SELECT COUNT(*) FROM account_verification_audits a
+     JOIN users u ON u.id = a.target_user_id
+    WHERE (a.event_kind = 'account_verified'
+           AND (u.email_verified_at IS NULL
+                OR u.account_verification_method IS NULL
+                OR a.method <> u.account_verification_method
+                OR a.verified_at <> u.email_verified_at
+                OR (a.method = 'email_link' AND (a.source <> 'verify_email' OR a.actor_user_id IS NOT NULL))
+                OR (a.method = 'admin_manual' AND (a.source <> 'admin_manual' OR a.actor_user_id IS NULL OR a.actor_user_id = a.target_user_id))))
+       OR (a.event_kind = 'ownership_established'
+           AND (u.email_ownership_verified_at IS NULL
+                OR a.method <> 'email_link'
+                OR a.verified_at <> u.email_ownership_verified_at
+                OR (a.source = 'verify_email' AND (a.actor_user_id IS NOT NULL OR u.account_verification_method IS DISTINCT FROM 'email_link' OR u.email_ownership_verified_at IS DISTINCT FROM u.email_verified_at))
+                OR (a.source = 'establish_email_ownership' AND (a.actor_user_id IS NULL OR a.actor_user_id <> a.target_user_id))
+                OR a.source NOT IN ('verify_email', 'establish_email_ownership')))) AS audit_parity_mismatch,
+  (SELECT COUNT(*) FROM users
+    WHERE (
+      email_verified_at IS NOT NULL
+      AND email_verification_purpose IS DISTINCT FROM 'email_ownership'
+      AND (
+        email_verification_token IS NOT NULL
+        OR email_verification_sent_at IS NOT NULL
+        OR email_verification_purpose IS NOT NULL
+        OR email_ownership_request_tv IS NOT NULL
+      )
+    ) OR (
+      email_ownership_verified_at IS NOT NULL
+      AND (
+        email_verification_token IS NOT NULL
+        OR email_verification_sent_at IS NOT NULL
+        OR email_verification_purpose IS NOT NULL
+        OR email_ownership_request_tv IS NOT NULL
+      )
+    ) OR (
+      email_verified_at IS NULL
+      AND email_verification_purpose = 'email_ownership'
+    )) AS completed_verification_leftover_tokens;
+
+-- 14. Account verification & email ownership breakdown (v1.5, design 7.14 / Q63 / Q65) [INFORMATIONAL ONLY: not an alert]
+SELECT
+  COUNT(*) AS total_users,
+  COUNT(*) FILTER (WHERE email_verified_at IS NULL) AS unverified_accounts,
+  COUNT(*) FILTER (WHERE email_verified_at IS NOT NULL AND account_verification_method IS NULL) AS verified_legacy_unknown_method,
+  COUNT(*) FILTER (WHERE account_verification_method = 'admin_manual') AS verified_admin_manual,
+  COUNT(*) FILTER (WHERE account_verification_method = 'email_link') AS verified_email_link,
+  COUNT(*) FILTER (WHERE email_verified_at IS NOT NULL AND email_ownership_verified_at IS NULL) AS verified_without_ownership_proof
+FROM users;

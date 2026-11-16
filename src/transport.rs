@@ -437,7 +437,7 @@ mod tests {
             "default-src 'self'",
             "script-src 'self'",
             "connect-src 'self' https://storage.example.com",
-            "img-src 'self' data:",
+            "img-src 'self' blob:",
             "style-src 'self'",
             "font-src 'self'",
             "object-src 'none'",

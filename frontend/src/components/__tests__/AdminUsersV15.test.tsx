@@ -1,0 +1,792 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { AuthProvider } from '../../context/AuthContext';
+import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
+import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
+import { clearAvatarCache } from '../../lib/avatarCache';
+import { clearSession, saveSession } from '../../lib/storage';
+import type { AdminUserDetailView, AdminUserView } from '../../types/api';
+
+function makeAdminMe(): AdminUserView {
+  return {
+    id: 'admin-1',
+    email: 'admin@example.com',
+    name: 'Quản Trị Viên',
+    role: 'admin',
+    status: 'active',
+    email_verified: true,
+    created_at: '2026-11-01T02:00:00Z',
+    status_reason: null,
+    status_changed_at: null,
+    last_login_at: '2026-11-16T01:00:00Z',
+    email_verified_at: '2026-11-01T02:05:00Z',
+    email_ownership: { status: 'proven', verified_at: '2026-11-01T02:05:00Z' },
+    verification: {
+      status: 'verified',
+      method: 'email_link',
+      verified_at: '2026-11-01T02:05:00Z',
+    },
+    avatar_version: '0',
+    avatar: null,
+  };
+}
+
+function makeUnverifiedUser(overrides: Partial<AdminUserView> = {}): AdminUserView {
+  return {
+    id: 'user-unv',
+    email: 'unverified@example.com',
+    name: 'Nguyễn Chưa Xác Minh',
+    role: 'user',
+    status: 'active',
+    email_verified: false,
+    created_at: '2026-11-16T03:00:00Z',
+    status_reason: null,
+    status_changed_at: null,
+    last_login_at: null,
+    email_verified_at: null,
+    email_ownership: { status: 'unproven', verified_at: null },
+    verification: { status: 'unverified', method: null, verified_at: null },
+    avatar_version: '0',
+    avatar: null,
+    ...overrides,
+  };
+}
+
+function makeLegacyVerifiedUser(overrides: Partial<AdminUserView> = {}): AdminUserView {
+  return {
+    id: 'user-legacy',
+    email: 'legacy@example.com',
+    name: 'Trần Legacy',
+    role: 'user',
+    status: 'active',
+    email_verified: true,
+    created_at: '2026-10-01T03:00:00Z',
+    status_reason: null,
+    status_changed_at: null,
+    last_login_at: '2026-11-10T03:00:00Z',
+    email_verified_at: '2026-10-01T03:10:00Z',
+    email_ownership: { status: 'unproven', verified_at: null },
+    verification: {
+      status: 'verified',
+      method: null,
+      verified_at: '2026-10-01T03:10:00Z',
+    },
+    avatar_version: '0',
+    avatar: null,
+    ...overrides,
+  };
+}
+
+describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', () => {
+  beforeEach(() => {
+    clearSession();
+    clearAvatarCache();
+  });
+
+  afterEach(() => {
+    clearAvatarCache();
+    vi.restoreAllMocks();
+  });
+
+  it('lists all users by default, applies verification/role/status filters, shows badges & legacy method without timezone labels', async () => {
+    saveSession('admin-jwt', 3600);
+    const adminMe = makeAdminMe();
+    const unverifiedUser = makeUnverifiedUser({
+      avatar_version: '1',
+      avatar: {
+        id: 'av-unv',
+        url: '/api/v1/users/user-unv/avatar/av-unv',
+        content_type: 'image/webp',
+        width: 256,
+        height: 256,
+        size_bytes: 12000,
+        updated_at: '2026-11-16T03:05:00Z',
+      },
+    });
+    const legacyUser = makeLegacyVerifiedUser();
+    const suspendedUser = makeUnverifiedUser({
+      id: 'user-susp',
+      email: 'susp@example.com',
+      name: 'Lê Bị Khóa',
+      status: 'suspended',
+      status_reason: 'Vi phạm nội quy',
+      status_changed_at: '2026-11-15T05:00:00Z',
+    });
+
+    const allUsers = [adminMe, unverifiedUser, legacyUser, suspendedUser];
+    const requestedUrls: string[] = [];
+
+    if (!URL.createObjectURL) {
+      URL.createObjectURL = vi.fn(() => 'blob:mock-avatar-url');
+    } else {
+      vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-avatar-url');
+    }
+    if (!URL.revokeObjectURL) {
+      URL.revokeObjectURL = vi.fn();
+    } else {
+      vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    }
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(adminMe), { status: 200 });
+      }
+      if (url === '/api/v1/users/user-unv/avatar/av-unv') {
+        return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }), {
+          status: 200,
+          headers: { 'content-type': 'image/webp' },
+        });
+      }
+      if (url.startsWith('/api/v1/admin/users?')) {
+        const parsed = new URL(url, 'https://example.test');
+        const ver = parsed.searchParams.get('verification');
+        const st = parsed.searchParams.get('status');
+        const role = parsed.searchParams.get('role');
+        let filtered = [...allUsers];
+        if (ver === 'verified') filtered = filtered.filter((u) => u.email_verified);
+        if (ver === 'unverified') filtered = filtered.filter((u) => !u.email_verified);
+        if (st) filtered = filtered.filter((u) => u.status === st);
+        if (role) filtered = filtered.filter((u) => u.role === role);
+        return new Response(
+          JSON.stringify({
+            data: filtered,
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: filtered.length },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Nguyễn Chưa Xác Minh')).toBeInTheDocument();
+    expect(screen.getByText('Trần Legacy')).toBeInTheDocument();
+    expect(screen.getByText('Lê Bị Khóa')).toBeInTheDocument();
+    expect(screen.getByText(/Không rõ \(dữ liệu trước revision\)/i)).toBeInTheDocument();
+
+    // Default filter is 'all' (omitted from query string) and shows all 4 accounts.
+    expect(
+      requestedUrls.some((u) => u.startsWith('/api/v1/admin/users?') && !u.includes('verification=')),
+    ).toBe(true);
+    expect(screen.getByText(/Tổng cộng:/i)).toHaveTextContent('Tổng cộng: 4 tài khoản');
+
+    // Mobile-ready data-label attributes & no hover-only action buttons.
+    const tableBody = document.querySelector('tbody')!;
+    expect(within(tableBody).getAllByText('Đã xác minh').length).toBeGreaterThanOrEqual(1);
+    expect(tableBody.querySelector('td[data-label="Xác minh tài khoản"]')).not.toBeNull();
+
+    // Contextual verify button ONLY appears for unverified non-self rows (2 rows).
+    expect(screen.getAllByRole('button', { name: 'Xác minh tài khoản' })).toHaveLength(2);
+
+    // Date presentation never leaks raw timezone identifiers.
+    const bodyText = document.body.textContent ?? '';
+    expect(bodyText).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
+
+    // Filter by unverified + suspended.
+    fireEvent.change(screen.getByLabelText('Lọc xác minh'), { target: { value: 'unverified' } });
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('verification=unverified'))).toBe(true);
+    });
+    expect(screen.queryByText('Trần Legacy')).not.toBeInTheDocument();
+    expect(screen.getByText('Nguyễn Chưa Xác Minh')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Lọc trạng thái'), { target: { value: 'suspended' } });
+    await waitFor(() => {
+      expect(
+        requestedUrls.some(
+          (u) => u.includes('verification=unverified') && u.includes('status=suspended'),
+        ),
+      ).toBe(true);
+    });
+    expect(screen.queryByText('Nguyễn Chưa Xác Minh')).not.toBeInTheDocument();
+    expect(screen.getByText('Lê Bị Khóa')).toBeInTheDocument();
+
+    // Reset back to all.
+    fireEvent.change(screen.getByLabelText('Lọc xác minh'), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('Lọc trạng thái'), { target: { value: 'all' } });
+    await waitFor(() => {
+      expect(screen.getByText('Trần Legacy')).toBeInTheDocument();
+    });
+  });
+
+  it('opens accessible confirmation dialog with suspended notice, validates reason, verifies in-place, and clamps page', async () => {
+    saveSession('admin-jwt', 3600);
+    const adminMe = makeAdminMe();
+    const suspUnverified = makeUnverifiedUser({
+      id: 'user-susp-unv',
+      email: 'susp-unv@example.com',
+      name: 'Phạm Bị Khóa',
+      status: 'suspended',
+      status_reason: 'Spam tài khoản',
+    });
+
+    let verifiedOnServer = false;
+    const postBodies: unknown[] = [];
+    const listQueries: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(adminMe), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/users?')) {
+        listQueries.push(url);
+        const parsed = new URL(url, 'https://example.test');
+        const ver = parsed.searchParams.get('verification');
+        const pageNum = Number(parsed.searchParams.get('page') ?? '1');
+
+        if (ver === 'unverified') {
+          if (verifiedOnServer) {
+            return new Response(
+              JSON.stringify({
+                data: pageNum === 1 ? [makeUnverifiedUser({ id: 'u-p1', name: 'Trang Một' })] : [],
+                meta: { page: pageNum, page_size: 20, total_pages: 1, total_items: 20 },
+              }),
+              { status: 200 },
+            );
+          }
+          const rows =
+            pageNum === 2
+              ? [suspUnverified]
+              : Array.from({ length: 20 }, (_, i) =>
+                  makeUnverifiedUser({ id: `u-${i}`, name: `Người dùng ${i}` }),
+                );
+          return new Response(
+            JSON.stringify({
+              data: rows,
+              meta: { page: pageNum, page_size: 20, total_pages: 2, total_items: 21 },
+            }),
+            { status: 200 },
+          );
+        }
+
+        const currentSusp = verifiedOnServer
+          ? {
+              ...suspUnverified,
+              email_verified: true,
+              email_verified_at: '2026-11-16T05:00:00Z',
+              verification: {
+                status: 'verified' as const,
+                method: 'admin_manual' as const,
+                verified_at: '2026-11-16T05:00:00Z',
+              },
+            }
+          : suspUnverified;
+        return new Response(
+          JSON.stringify({
+            data: [adminMe, currentSusp],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 2 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (
+        url === '/api/v1/admin/users/user-susp-unv/verify-account' &&
+        init?.method === 'POST'
+      ) {
+        postBodies.push(JSON.parse(String(init.body ?? '{}')));
+        verifiedOnServer = true;
+        return new Response(
+          JSON.stringify({
+            ...suspUnverified,
+            email_verified: true,
+            email_verified_at: '2026-11-16T05:00:00Z',
+            verification: {
+              status: 'verified',
+              method: 'admin_manual',
+              verified_at: '2026-11-16T05:00:00Z',
+            },
+            verification_audit: {
+              id: 'audit-1',
+              actor_user_id: adminMe.id,
+              method: 'admin_manual',
+              source: 'admin_manual',
+              verified_at: '2026-11-16T05:00:00Z',
+              reason: 'Đối chiếu qua hỗ trợ',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    // Filter unverified & move to page 2 (only 1 item on page 2).
+    await screen.findByText('Phạm Bị Khóa');
+    fireEvent.change(screen.getByLabelText('Lọc xác minh'), { target: { value: 'unverified' } });
+    const nextBtn = await screen.findByRole('button', { name: /Sau/i });
+    fireEvent.click(nextBtn);
+    await screen.findByText('Phạm Bị Khóa');
+
+    const verifyTrigger = screen.getByRole('button', { name: 'Xác minh tài khoản' });
+    fireEvent.click(verifyTrigger);
+
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAttribute('aria-modal', 'true');
+    expect(dialog).toHaveAttribute('aria-labelledby', 'verify-account-modal-title');
+    expect(dialog).toHaveAttribute('aria-describedby', 'verify-account-modal-desc');
+
+    // Shows target identity, scope warning, and suspended notice.
+    expect(within(dialog).getByText('Phạm Bị Khóa')).toBeInTheDocument();
+    expect(within(dialog).getByText('susp-unv@example.com')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        /Admin xác minh tài khoản; không chứng minh sở hữu hộp thư; không duyệt đăng ký sự kiện\./i,
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText(/Tài khoản đang bị tạm khóa/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/không thể đăng nhập sau khi xác minh/i)).toBeInTheDocument();
+
+    // Cancel via Escape restores focus and does NOT call POST.
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(postBodies).toHaveLength(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(verifyTrigger);
+    });
+
+    // Re-open, test over-1000-char reason validation, then valid submit.
+    fireEvent.click(verifyTrigger);
+    const activeDialog = await screen.findByRole('dialog');
+    const reasonBox = within(activeDialog).getByLabelText(/Lý do xác minh/i);
+
+    fireEvent.change(reasonBox, { target: { value: 'a'.repeat(1001) } });
+    fireEvent.click(within(activeDialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+    expect(within(activeDialog).getByText(/tối đa 1000 ký tự/i)).toBeInTheDocument();
+    expect(postBodies).toHaveLength(0);
+
+    fireEvent.change(reasonBox, { target: { value: '  Đối chiếu qua hỗ trợ  ' } });
+    fireEvent.click(within(activeDialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+
+    await waitFor(() => {
+      expect(postBodies).toEqual([
+        { confirm: true, reason: 'Đối chiếu qua hỗ trợ' },
+      ]);
+    });
+
+    // Page clamps down from 2 to 1 and fetches page=1 after page 2 becomes empty!
+    await waitFor(() => {
+      expect(screen.getByText('Trang Một')).toBeInTheDocument();
+    });
+    expect(listQueries.some((q) => q.includes('page=1') && q.includes('verification=unverified'))).toBe(
+      true,
+    );
+    expect(screen.getByText(/Tổng cộng:/i)).toHaveTextContent('Tổng cộng: 20 tài khoản');
+    // Row disappeared -> focus moved to list heading (not lost to document.body).
+    await waitFor(() => {
+      expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
+    });
+  });
+
+  it('prevents stale in-flight GET from overwriting a newer verify mutation and handles 403/503 cleanly', async () => {
+    saveSession('admin-jwt', 3600);
+    const adminMe = makeAdminMe();
+    const target = makeUnverifiedUser({ id: 'u-race', name: 'Trần Đua Lệnh' });
+
+    let releaseStaleList!: (res: Response) => void;
+    let listCallCount = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(adminMe), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/users?')) {
+        listCallCount += 1;
+        if (listCallCount === 1) {
+          return new Response(
+            JSON.stringify({
+              data: [target],
+              meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+            }),
+            { status: 200 },
+          );
+        }
+        if (listCallCount === 2) {
+          return new Promise<Response>((resolve) => {
+            releaseStaleList = resolve;
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                ...target,
+                email_verified: true,
+                email_verified_at: '2026-11-16T06:00:00Z',
+                verification: {
+                  status: 'verified',
+                  method: 'admin_manual',
+                  verified_at: '2026-11-16T06:00:00Z',
+                },
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/users/u-race/verify-account' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ...target,
+            email_verified: true,
+            email_verified_at: '2026-11-16T06:00:00Z',
+            verification: {
+              status: 'verified',
+              method: 'admin_manual',
+              verified_at: '2026-11-16T06:00:00Z',
+            },
+            verification_audit: {
+              id: 'aud-race',
+              actor_user_id: adminMe.id,
+              method: 'admin_manual',
+              source: 'admin_manual',
+              verified_at: '2026-11-16T06:00:00Z',
+              reason: null,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Trần Đua Lệnh');
+    // Trigger a slow GET via sort change.
+    fireEvent.change(screen.getByLabelText('Sắp xếp người dùng'), { target: { value: 'email' } });
+    await waitFor(() => {
+      expect(listCallCount).toBe(2);
+    });
+
+    // While the old GET is still pending, verify the user.
+    fireEvent.click(screen.getByRole('button', { name: 'Xác minh tài khoản' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Đã xác minh tài khoản cho Trần Đua Lệnh/i)).toBeInTheDocument();
+    });
+
+    // Now resolve the stale GET with old unverified data: it MUST NOT overwrite verified state!
+    await act(async () => {
+      releaseStaleList(
+        new Response(
+          JSON.stringify({
+            data: [target],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+
+    expect(screen.queryByRole('button', { name: 'Xác minh tài khoản' })).not.toBeInTheDocument();
+    const tbody = document.querySelector('tbody')!;
+    expect(within(tbody).getByText('Đã xác minh')).toBeInTheDocument();
+  });
+
+  it('closes dialog and refreshes permissions on 403 error during verify without faking success', async () => {
+    saveSession('admin-jwt', 3600);
+    const adminMe = makeAdminMe();
+    const target = makeUnverifiedUser({ id: 'u-err', name: 'Hoàng Lỗi Quyền' });
+    let meCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        meCalls += 1;
+        const role = meCalls >= 2 ? 'user' : 'admin';
+        return new Response(JSON.stringify({ ...adminMe, role }), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/users?')) {
+        return new Response(
+          JSON.stringify({
+            data: [target],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/users/u-err/verify-account' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            error: 'forbidden',
+            description: 'Bạn không có quyền thực hiện thao tác này.',
+          }),
+          { status: 403 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Hoàng Lỗi Quyền');
+    fireEvent.click(screen.getByRole('button', { name: 'Xác minh tài khoản' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText('Bạn không có quyền thực hiện thao tác này.')).toBeInTheDocument();
+    expect(meCalls).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(/Đã xác minh tài khoản cho/i)).not.toBeInTheDocument();
+  });
+
+  it('keeps dialog open with friendly error on 503 and traps keyboard focus inside dialog', async () => {
+    saveSession('admin-jwt', 3600);
+    const adminMe = makeAdminMe();
+    const target = makeUnverifiedUser({ id: 'u-503', name: 'Đặng Tạm Bận' });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(adminMe), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/users?')) {
+        return new Response(
+          JSON.stringify({
+            data: [target],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/users/u-503/verify-account' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            error: 'service_unavailable',
+            description: 'Dịch vụ tạm thời không khả dụng.',
+          }),
+          { status: 503, headers: { 'retry-after': '0' } },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users" element={<AdminUsersPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('Đặng Tạm Bận');
+    fireEvent.click(screen.getByRole('button', { name: 'Xác minh tài khoản' }));
+    const dialog = await screen.findByRole('dialog');
+
+    const closeBtn = within(dialog).getByRole('button', {
+      name: 'Đóng hộp thoại xác minh tài khoản',
+    });
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Xác nhận xác minh' });
+
+    // Tab wrap from last focusable element back to first, and Shift+Tab back to last.
+    confirmBtn.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(confirmBtn);
+
+    fireEvent.click(confirmBtn);
+    await waitFor(() => {
+      expect(
+        within(dialog).getByText('Hệ thống tạm thời bận. Vui lòng thử lại sau giây lát.'),
+      ).toBeInTheDocument();
+    });
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    expect(screen.queryByText(/Đã xác minh tài khoản cho/i)).not.toBeInTheDocument();
+  });
+
+  it('renders AdminUserDetailPage with read-only avatar, audits, legacy fallback, and in-place manual verify', async () => {
+    saveSession('admin-jwt', 3600);
+    const adminMe = makeAdminMe();
+    const baseDetail: AdminUserDetailView = {
+      id: 'user-det-1',
+      email: 'detail@example.com',
+      name: 'Đỗ Chi Tiết',
+      role: 'user',
+      status: 'active',
+      email_verified: false,
+      created_at: '2026-11-16T03:00:00Z',
+      status_reason: null,
+      status_changed_at: null,
+      last_login_at: null,
+      email_verified_at: null,
+      email_ownership: { status: 'unproven', verified_at: null },
+      verification: { status: 'unverified', method: null, verified_at: null },
+      avatar_version: '0',
+      avatar: null,
+      registration_count: 3,
+      pending_application_count: 1,
+      speaker_submission_count: 2,
+      verification_audit: null,
+      ownership_audit: null,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(adminMe), { status: 200 });
+      }
+      if (url === '/api/v1/admin/users/user-det-1' && (!init?.method || init.method === 'GET')) {
+        return new Response(JSON.stringify(baseDetail), { status: 200 });
+      }
+      if (url === '/api/v1/admin/users/user-det-1/verify-account' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            ...baseDetail,
+            email_verified: true,
+            email_verified_at: '2026-11-16T07:00:00Z',
+            verification: {
+              status: 'verified',
+              method: 'admin_manual',
+              verified_at: '2026-11-16T07:00:00Z',
+            },
+            verification_audit: {
+              id: 'audit-det-1',
+              actor_user_id: adminMe.id,
+              method: 'admin_manual',
+              source: 'admin_manual',
+              verified_at: '2026-11-16T07:00:00Z',
+              reason: 'Xác nhận trực tiếp tại bàn đón tiếp',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users/user-det-1']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users/:userId" element={<AdminUserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Đỗ Chi Tiết')).toBeInTheDocument();
+    expect(screen.getByText('Chưa chứng minh sở hữu hộp thư')).toBeInTheDocument();
+    // Read-only avatar: no file input or avatar edit/delete buttons exist on admin detail page.
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Xóa ảnh/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Thay ảnh/i })).not.toBeInTheDocument();
+
+    // Participation counts shown.
+    expect(screen.getByText('3')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
+    expect(screen.getByText('2')).toBeInTheDocument();
+
+    // Verify account in-place.
+    const verifyBtns = screen.getAllByRole('button', { name: 'Xác minh tài khoản' });
+    fireEvent.click(verifyBtns[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText(/Lý do xác minh/i), {
+      target: { value: 'Xác nhận trực tiếp tại bàn đón tiếp' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByText(/Đã xác minh tài khoản cho Đỗ Chi Tiết/i)).toBeInTheDocument();
+    expect(screen.getByText('Xác nhận trực tiếp tại bàn đón tiếp')).toBeInTheDocument();
+    expect(screen.getByText(adminMe.id)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Xác minh tài khoản' })).not.toBeInTheDocument();
+    // Email ownership stays unproven after manual verification.
+    expect(screen.getByText('Chưa chứng minh sở hữu hộp thư')).toBeInTheDocument();
+
+    // Date presentation has no raw timezone labels.
+    const detailText = document.body.textContent ?? '';
+    expect(detailText).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
+  });
+
+  it('displays legacy unknown verification label when method is null and audit is null on detail page', async () => {
+    saveSession('admin-jwt', 3600);
+    const adminMe = makeAdminMe();
+    const legacyDetail: AdminUserDetailView = {
+      ...makeLegacyVerifiedUser(),
+      registration_count: 0,
+      pending_application_count: 0,
+      speaker_submission_count: 0,
+      verification_audit: null,
+      ownership_audit: null,
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(adminMe), { status: 200 });
+      }
+      if (url === '/api/v1/admin/users/user-legacy') {
+        return new Response(JSON.stringify(legacyDetail), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users/user-legacy']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users/:userId" element={<AdminUserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Trần Legacy')).toBeInTheDocument();
+    expect(screen.getAllByText('Không rõ (dữ liệu trước revision)').length).toBeGreaterThanOrEqual(
+      1,
+    );
+    expect(screen.queryByRole('button', { name: 'Xác minh tài khoản' })).not.toBeInTheDocument();
+  });
+});

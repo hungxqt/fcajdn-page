@@ -31,6 +31,16 @@ pub enum AppError {
     CannotReviewOwnSubmission,
     /// 404 `not_found`.
     NotFound,
+    /// 404 `avatar_unavailable`. Active avatar row exists, but object is missing in storage.
+    AvatarUnavailable,
+    /// 412 `avatar_version_conflict`.
+    AvatarVersionConflict,
+    /// 413 `payload_too_large`.
+    PayloadTooLarge,
+    /// 415 `unsupported_media_type`.
+    UnsupportedMediaType,
+    /// 428 `precondition_required`.
+    PreconditionRequired,
     /// 409 `already_speaker`.
     AlreadySpeaker,
     /// 409 `application_already_pending`.
@@ -90,8 +100,23 @@ pub enum AppError {
     UploadNotPending,
     /// 409 `last_admin_protected`.
     LastAdminProtected,
+    /// 409 `avatar_upload_in_progress`. `errors.upload = { attempt_id, upload_expires_at }`.
+    AvatarUploadInProgress {
+        attempt_id: Uuid,
+        upload_expires_at: String,
+    },
+    /// 409 `avatar_upload_expired`. When `attempt_id` is present, carries
+    /// `errors.upload = { attempt_id, state: "retired", retry: "new_attempt" }`.
+    AvatarUploadExpired { attempt_id: Option<Uuid> },
+    /// 409 `avatar_upload_retired`.
+    AvatarUploadRetired,
+    /// 409 `avatar_already_committed`.
+    AvatarAlreadyCommitted,
     /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
     StoragePermissionDenied(String),
+    /// 503 `service_unavailable` after definite post-insert avatar upload retirement.
+    /// Carries `errors.upload = { attempt_id, state: "retired", retry: "new_attempt" }`.
+    ServiceUnavailableUploadRetired { attempt_id: Uuid, detail: String },
     /// 503 `service_unavailable`. The string is an internal detail.
     ServiceUnavailable(String),
     /// 500 `internal_server_error`. The string is logged and never reaches the body.
@@ -110,7 +135,11 @@ impl AppError {
             | Self::AccountSuspended
             | Self::Forbidden
             | Self::CannotReviewOwnSubmission => StatusCode::FORBIDDEN,
-            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::NotFound | Self::AvatarUnavailable => StatusCode::NOT_FOUND,
+            Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            Self::PreconditionRequired => StatusCode::PRECONDITION_REQUIRED,
             Self::AlreadySpeaker
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
@@ -135,10 +164,14 @@ impl AppError {
             | Self::UploadLimitReached { .. }
             | Self::UploadExpired
             | Self::UploadNotPending
-            | Self::LastAdminProtected => StatusCode::CONFLICT,
-            Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
-                StatusCode::SERVICE_UNAVAILABLE
-            }
+            | Self::LastAdminProtected
+            | Self::AvatarUploadInProgress { .. }
+            | Self::AvatarUploadExpired { .. }
+            | Self::AvatarUploadRetired
+            | Self::AvatarAlreadyCommitted => StatusCode::CONFLICT,
+            Self::StoragePermissionDenied(_)
+            | Self::ServiceUnavailableUploadRetired { .. }
+            | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -156,6 +189,11 @@ impl AppError {
             Self::Forbidden => "forbidden",
             Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
             Self::NotFound => "not_found",
+            Self::AvatarUnavailable => "avatar_unavailable",
+            Self::AvatarVersionConflict => "avatar_version_conflict",
+            Self::PayloadTooLarge => "payload_too_large",
+            Self::UnsupportedMediaType => "unsupported_media_type",
+            Self::PreconditionRequired => "precondition_required",
             Self::AlreadySpeaker => "already_speaker",
             Self::ApplicationAlreadyPending => "application_already_pending",
             Self::ApplicationNotPending => "application_not_pending",
@@ -183,7 +221,13 @@ impl AppError {
             Self::UploadExpired => "upload_expired",
             Self::UploadNotPending => "upload_not_pending",
             Self::LastAdminProtected => "last_admin_protected",
-            Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => "service_unavailable",
+            Self::AvatarUploadInProgress { .. } => "avatar_upload_in_progress",
+            Self::AvatarUploadExpired { .. } => "avatar_upload_expired",
+            Self::AvatarUploadRetired => "avatar_upload_retired",
+            Self::AvatarAlreadyCommitted => "avatar_already_committed",
+            Self::StoragePermissionDenied(_)
+            | Self::ServiceUnavailableUploadRetired { .. }
+            | Self::ServiceUnavailable(_) => "service_unavailable",
             Self::Internal(_) => "internal_server_error",
         }
     }
@@ -204,6 +248,13 @@ impl AppError {
                 "Bạn không thể tự duyệt đề xuất diễn giả của chính mình."
             }
             Self::NotFound => "Resource was not found",
+            Self::AvatarUnavailable => "Ảnh đại diện hiện không khả dụng.",
+            Self::AvatarVersionConflict => {
+                "Phiên bản ảnh đại diện đã thay đổi. Vui lòng tải lại trang và thử lại."
+            }
+            Self::PayloadTooLarge => "Tệp hoặc dữ liệu tải lên vượt quá giới hạn cho phép.",
+            Self::UnsupportedMediaType => "Định dạng tệp không được hỗ trợ.",
+            Self::PreconditionRequired => "Thiếu tiêu đề điều kiện tiên quyết (If-Match).",
             Self::AlreadySpeaker => "Bạn đã là diễn giả.",
             Self::ApplicationAlreadyPending => "Bạn đã có một đơn đăng ký đang chờ duyệt.",
             Self::ApplicationNotPending => "Đơn đăng ký không còn ở trạng thái chờ duyệt.",
@@ -249,6 +300,17 @@ impl AppError {
             Self::UploadExpired => "Phiên tải tệp lên đã hết hạn.",
             Self::UploadNotPending => "Tệp không còn ở trạng thái chờ.",
             Self::LastAdminProtected => "Không thể hạ vai trò của Admin hoạt động cuối cùng.",
+            Self::AvatarUploadInProgress { .. } => {
+                "Đang có một lần tải ảnh đại diện khác chưa hoàn tất."
+            }
+            Self::AvatarUploadExpired { .. } => "Phiên tải ảnh đại diện đã hết hạn.",
+            Self::AvatarUploadRetired => {
+                "Phiên tải ảnh đại diện này đã kết thúc và không thể tiếp tục."
+            }
+            Self::AvatarAlreadyCommitted => "Ảnh đại diện của lần tải này đã được lưu thành công.",
+            Self::ServiceUnavailableUploadRetired { .. } => {
+                "Không lưu được ảnh. Ảnh cũ vẫn giữ nguyên, bạn có thể thử lại ngay."
+            }
             Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
                 "Dịch vụ tạm thời không khả dụng, vui lòng thử lại."
             }
@@ -329,6 +391,7 @@ impl std::fmt::Display for AppError {
         match self {
             Self::InvalidRequest(detail)
             | Self::ServiceUnavailable(detail)
+            | Self::ServiceUnavailableUploadRetired { detail, .. }
             | Self::Internal(detail) => write!(f, ": {detail}"),
             _ => Ok(()),
         }
@@ -350,6 +413,13 @@ impl From<AppError> for loco_rs::Error {
                 match &other {
                     AppError::ServiceUnavailable(detail) => {
                         tracing::warn!(detail = %detail, "service unavailable");
+                    }
+                    AppError::ServiceUnavailableUploadRetired { attempt_id, detail } => {
+                        tracing::warn!(
+                            attempt_id = %attempt_id,
+                            detail = %detail,
+                            "service unavailable (avatar upload retired)"
+                        );
                     }
                     AppError::StoragePermissionDenied(detail) => {
                         tracing::error!(detail = %detail, "storage_permission_denied");
@@ -423,6 +493,25 @@ impl From<AppError> for loco_rs::Error {
                         "window_seconds": window_seconds,
                     })),
                     AppError::UploadExpired => Some(json!({ "reason": "expired" })),
+                    AppError::AvatarUploadInProgress {
+                        attempt_id,
+                        upload_expires_at,
+                    } => Some(json!({
+                        "upload": {
+                            "attempt_id": attempt_id,
+                            "upload_expires_at": upload_expires_at,
+                        }
+                    })),
+                    AppError::AvatarUploadExpired {
+                        attempt_id: Some(attempt_id),
+                    }
+                    | AppError::ServiceUnavailableUploadRetired { attempt_id, .. } => Some(json!({
+                        "upload": {
+                            "attempt_id": attempt_id,
+                            "state": "retired",
+                            "retry": "new_attempt",
+                        }
+                    })),
                     _ => None,
                 };
                 Self::CustomError(
@@ -520,6 +609,13 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "review_note",
             "length",
             "Ghi chú đánh giá phải từ 1 đến 1000 ký tự.",
+        )
+    }),
+    ("23514", "ck_account_verification_audits_reason", || {
+        AppError::validation(
+            "reason",
+            "length",
+            "Lý do xác minh phải từ 1 đến 1000 ký tự.",
         )
     }),
 ];
@@ -859,6 +955,62 @@ mod tests {
                 "last_admin_protected",
             ),
             (
+                AppError::AvatarUnavailable,
+                StatusCode::NOT_FOUND,
+                "avatar_unavailable",
+            ),
+            (
+                AppError::AvatarVersionConflict,
+                StatusCode::PRECONDITION_FAILED,
+                "avatar_version_conflict",
+            ),
+            (
+                AppError::PayloadTooLarge,
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "payload_too_large",
+            ),
+            (
+                AppError::UnsupportedMediaType,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+            ),
+            (
+                AppError::PreconditionRequired,
+                StatusCode::PRECONDITION_REQUIRED,
+                "precondition_required",
+            ),
+            (
+                AppError::AvatarUploadInProgress {
+                    attempt_id: Uuid::nil(),
+                    upload_expires_at: "2026-11-16T05:00:00Z".into(),
+                },
+                StatusCode::CONFLICT,
+                "avatar_upload_in_progress",
+            ),
+            (
+                AppError::AvatarUploadExpired { attempt_id: None },
+                StatusCode::CONFLICT,
+                "avatar_upload_expired",
+            ),
+            (
+                AppError::AvatarUploadRetired,
+                StatusCode::CONFLICT,
+                "avatar_upload_retired",
+            ),
+            (
+                AppError::AvatarAlreadyCommitted,
+                StatusCode::CONFLICT,
+                "avatar_already_committed",
+            ),
+            (
+                AppError::ServiceUnavailableUploadRetired {
+                    attempt_id: Uuid::nil(),
+                    detail: "put timeout".into(),
+                },
+                StatusCode::SERVICE_UNAVAILABLE,
+                "service_unavailable",
+            ),
+            (
                 AppError::StoragePermissionDenied("403".into()),
                 StatusCode::SERVICE_UNAVAILABLE,
                 "service_unavailable",
@@ -1038,9 +1190,9 @@ mod tests {
             let expected_status = match *name {
                 "uq_attendee_applications_participation"
                 | "fk_attendee_applications_participation" => StatusCode::INTERNAL_SERVER_ERROR,
-                "ck_attendee_applications_reason" | "ck_attendee_applications_note" => {
-                    StatusCode::BAD_REQUEST
-                }
+                "ck_attendee_applications_reason"
+                | "ck_attendee_applications_note"
+                | "ck_account_verification_audits_reason" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
             assert_eq!(build().status(), expected_status, "{name}");
@@ -1319,5 +1471,78 @@ mod tests {
         assert!(!ok.headers().contains_key("retry-after"));
         let bad = retry_after_on_503(StatusCode::BAD_REQUEST.into_response()).await;
         assert!(!bad.headers().contains_key("retry-after"));
+    }
+
+    #[test]
+    fn avatar_upload_errors_fill_errors_upload_payload() {
+        let id = Uuid::new_v4();
+        let loco_rs::Error::CustomError(status, detail) =
+            loco_rs::Error::from(AppError::AvatarUploadInProgress {
+                attempt_id: id,
+                upload_expires_at: "2026-11-16T05:05:00Z".into(),
+            })
+        else {
+            panic!("expected CustomError");
+        };
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(detail.error.as_deref(), Some("avatar_upload_in_progress"));
+        assert_eq!(
+            detail.errors,
+            Some(json!({
+                "upload": {
+                    "attempt_id": id,
+                    "upload_expires_at": "2026-11-16T05:05:00Z"
+                }
+            }))
+        );
+
+        let loco_rs::Error::CustomError(status, detail) =
+            loco_rs::Error::from(AppError::ServiceUnavailableUploadRetired {
+                attempt_id: id,
+                detail: "storage timeout".into(),
+            })
+        else {
+            panic!("expected CustomError");
+        };
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(detail.error.as_deref(), Some("service_unavailable"));
+        assert_eq!(
+            detail.errors,
+            Some(json!({
+                "upload": {
+                    "attempt_id": id,
+                    "state": "retired",
+                    "retry": "new_attempt"
+                }
+            }))
+        );
+
+        let loco_rs::Error::CustomError(status, detail) =
+            loco_rs::Error::from(AppError::AvatarUploadExpired {
+                attempt_id: Some(id),
+            })
+        else {
+            panic!("expected CustomError");
+        };
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(detail.error.as_deref(), Some("avatar_upload_expired"));
+        assert_eq!(
+            detail.errors,
+            Some(json!({
+                "upload": {
+                    "attempt_id": id,
+                    "state": "retired",
+                    "retry": "new_attempt"
+                }
+            }))
+        );
+
+        let loco_rs::Error::CustomError(status, detail) =
+            loco_rs::Error::from(AppError::AvatarUploadExpired { attempt_id: None })
+        else {
+            panic!("expected CustomError");
+        };
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(detail.errors.is_none());
     }
 }

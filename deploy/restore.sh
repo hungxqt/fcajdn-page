@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Restore a custom-format pg_dump archive into a separate database, reapply hardening and
-# per-DB search_path settings, verify design 19.3 invariants, and run the sweeps + ops_report.
+# per-DB search_path settings, verify design 19.3, 19.3.6, and 19.6 invariants, and run the sweeps + ops_report.
 #
 #   deploy/restore.sh <dump-file> [--env-file deploy/.env.prod.local] [--target-db event_platform_restore] [--allow-overwrite-primary]
 set -euo pipefail
@@ -180,7 +180,7 @@ for t in outbox_sweep email_notification_sweep; do
   run_task "$t"
 done
 
-echo "restore: running section 19.3 + 19.3.6 reconciliation invariants against '$target_db'"
+echo "restore: running section 19.3 + 19.3.6 + 19.6 reconciliation invariants against '$target_db'"
 inv_output="$(psql_owner "$target_db" -t -A -F '|' <<'SQL'
 SELECT
   (SELECT COUNT(*) FROM (
@@ -211,10 +211,11 @@ SELECT
       GROUP BY event_id, user_id
      HAVING count(*) > 1
    ) AS dupes),
-  (SELECT to_regclass('attendee_applications') IS NOT NULL);
+  (SELECT to_regclass('attendee_applications') IS NOT NULL),
+  (SELECT to_regclass('account_verification_audits') IS NOT NULL AND to_regclass('user_avatars') IS NOT NULL);
 SQL
 )"
-IFS='|' read -r drift missing_outbox speaker_count_drift expired_leases active_dupes has_attendee_apps <<<"$inv_output"
+IFS='|' read -r drift missing_outbox speaker_count_drift expired_leases active_dupes has_attendee_apps has_v15_tables <<<"$inv_output"
 
 orphan_attendee=0
 decision_mismatch=0
@@ -251,11 +252,122 @@ SQL
 )"
   IFS='|' read -r orphan_attendee decision_mismatch pending_missing_app self_review <<<"$v14_inv_output"
 fi
+
+v15_dup_active=0
+v15_dup_pending=0
+v15_active_invalid=0
+v15_retired_no_purge=0
+v15_key_violation=0
+v15_method_unverified=0
+v15_ownership_unverified=0
+v15_missing_acc_audit=0
+v15_missing_own_audit=0
+v15_audit_mismatch=0
+v15_leftover_tokens=0
+v15_stale_pending=0
+v15_retired_unpurged_1h=0
+if [ "$has_v15_tables" = "t" ]; then
+  v15_inv_output="$(psql_owner "$target_db" -t -A -F '|' <<'SQL'
+SELECT
+  (SELECT COUNT(*) FROM (
+     SELECT user_id FROM user_avatars
+      WHERE status = 'active'
+      GROUP BY user_id
+     HAVING count(*) > 1
+   ) AS dup_active),
+  (SELECT COUNT(*) FROM (
+     SELECT user_id FROM user_avatars
+      WHERE status = 'pending'
+      GROUP BY user_id
+     HAVING count(*) > 1
+   ) AS dup_pending),
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'active'
+      AND (activated_at IS NULL OR object_deleted_at IS NOT NULL OR object_key IS NULL)),
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'retired'
+      AND (purge_after IS NULL OR retired_at IS NULL OR retired_reason IS NULL)),
+  (SELECT COUNT(*) FROM user_avatars a
+     JOIN users u ON u.id = a.user_id
+    WHERE (a.object_key IS NULL AND NOT (a.status = 'retired' AND a.retired_reason = 'abandoned'))
+       OR (a.object_key IS NOT NULL AND a.object_key <> 'avatars/' || u.pid::text || '/' || a.pid::text || '.webp')),
+  (SELECT COUNT(*) FROM users
+    WHERE account_verification_method IS NOT NULL
+      AND email_verified_at IS NULL),
+  (SELECT COUNT(*) FROM users
+    WHERE email_ownership_verified_at IS NOT NULL
+      AND email_verified_at IS NULL),
+  (SELECT COUNT(*) FROM users u
+    WHERE u.account_verification_method IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM account_verification_audits a
+         WHERE a.target_user_id = u.id
+           AND a.event_kind = 'account_verified'
+      )),
+  (SELECT COUNT(*) FROM users u
+    WHERE u.email_ownership_verified_at IS NOT NULL
+      AND NOT EXISTS (
+        SELECT 1 FROM account_verification_audits a
+         WHERE a.target_user_id = u.id
+           AND a.event_kind = 'ownership_established'
+      )),
+  (SELECT COUNT(*) FROM account_verification_audits a
+     JOIN users u ON u.id = a.target_user_id
+    WHERE (a.event_kind = 'account_verified'
+           AND (u.email_verified_at IS NULL
+                OR u.account_verification_method IS NULL
+                OR a.method <> u.account_verification_method
+                OR a.verified_at <> u.email_verified_at
+                OR (a.method = 'email_link' AND (a.source <> 'verify_email' OR a.actor_user_id IS NOT NULL))
+                OR (a.method = 'admin_manual' AND (a.source <> 'admin_manual' OR a.actor_user_id IS NULL OR a.actor_user_id = a.target_user_id))))
+       OR (a.event_kind = 'ownership_established'
+           AND (u.email_ownership_verified_at IS NULL
+                OR a.method <> 'email_link'
+                OR a.verified_at <> u.email_ownership_verified_at
+                OR (a.source = 'verify_email' AND (a.actor_user_id IS NOT NULL OR u.account_verification_method IS DISTINCT FROM 'email_link' OR u.email_ownership_verified_at IS DISTINCT FROM u.email_verified_at))
+                OR (a.source = 'establish_email_ownership' AND (a.actor_user_id IS NULL OR a.actor_user_id <> a.target_user_id))
+                OR a.source NOT IN ('verify_email', 'establish_email_ownership')))),
+  (SELECT COUNT(*) FROM users
+    WHERE (
+      email_verified_at IS NOT NULL
+      AND email_verification_purpose IS DISTINCT FROM 'email_ownership'
+      AND (
+        email_verification_token IS NOT NULL
+        OR email_verification_sent_at IS NOT NULL
+        OR email_verification_purpose IS NOT NULL
+        OR email_ownership_request_tv IS NOT NULL
+      )
+    ) OR (
+      email_ownership_verified_at IS NOT NULL
+      AND (
+        email_verification_token IS NOT NULL
+        OR email_verification_sent_at IS NOT NULL
+        OR email_verification_purpose IS NOT NULL
+        OR email_ownership_request_tv IS NOT NULL
+      )
+    ) OR (
+      email_verified_at IS NULL
+      AND email_verification_purpose = 'email_ownership'
+    )),
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'pending'
+      AND upload_expires_at < now() - interval '15 minutes'),
+  (SELECT COUNT(*) FROM user_avatars
+    WHERE status = 'retired'
+      AND object_key IS NOT NULL
+      AND object_deleted_at IS NULL
+      AND purge_after < now() - interval '1 hour');
+SQL
+)"
+  IFS='|' read -r v15_dup_active v15_dup_pending v15_active_invalid v15_retired_no_purge v15_key_violation v15_method_unverified v15_ownership_unverified v15_missing_acc_audit v15_missing_own_audit v15_audit_mismatch v15_leftover_tokens v15_stale_pending v15_retired_unpurged_1h <<<"$v15_inv_output"
+fi
+
 echo "restore: 19.3+19.3.6 invariant counts (counter_drift|missing_outbox|speaker_count_drift|expired_leases|active_dupes|has_v14_apps|orphan_attendee|decision_mismatch|pending_missing_app|self_review) = ${drift:-x}|${missing_outbox:-x}|${speaker_count_drift:-x}|${expired_leases:-x}|${active_dupes:-x}|${has_attendee_apps:-x}|${orphan_attendee:-x}|${decision_mismatch:-x}|${pending_missing_app:-x}|${self_review:-x}"
+echo "restore: 19.6 invariant counts (has_v15|dup_active|dup_pending|active_invalid|retired_no_purge|key_violation|method_unverified|ownership_unverified|missing_acc_audit|missing_own_audit|audit_mismatch|leftover_tokens|stale_pending|retired_unpurged_1h) = ${has_v15_tables:-x}|${v15_dup_active:-x}|${v15_dup_pending:-x}|${v15_active_invalid:-x}|${v15_retired_no_purge:-x}|${v15_key_violation:-x}|${v15_method_unverified:-x}|${v15_ownership_unverified:-x}|${v15_missing_acc_audit:-x}|${v15_missing_own_audit:-x}|${v15_audit_mismatch:-x}|${v15_leftover_tokens:-x}|${v15_stale_pending:-x}|${v15_retired_unpurged_1h:-x}"
 
 # Hard gate: only the data-integrity invariants. A consistent pg_dump snapshot must satisfy them.
-if [ "${drift:-x}" != "0" ] || [ "${missing_outbox:-x}" != "0" ] || [ "${speaker_count_drift:-x}" != "0" ] || [ "${active_dupes:-x}" != "0" ] || [ "${orphan_attendee:-x}" != "0" ] || [ "${decision_mismatch:-x}" != "0" ] || [ "${pending_missing_app:-x}" != "0" ] || [ "${self_review:-x}" != "0" ]; then
-  echo "restore FAILED: section 19.3/19.3.6 data-integrity invariant violation ($inv_output | ${v14_inv_output:-skip_pre_v14})" >&2
+if [ "${drift:-x}" != "0" ] || [ "${missing_outbox:-x}" != "0" ] || [ "${speaker_count_drift:-x}" != "0" ] || [ "${active_dupes:-x}" != "0" ] || [ "${orphan_attendee:-x}" != "0" ] || [ "${decision_mismatch:-x}" != "0" ] || [ "${pending_missing_app:-x}" != "0" ] || [ "${self_review:-x}" != "0" ] || [ "${v15_dup_active:-x}" != "0" ] || [ "${v15_dup_pending:-x}" != "0" ] || [ "${v15_active_invalid:-x}" != "0" ] || [ "${v15_retired_no_purge:-x}" != "0" ] || [ "${v15_key_violation:-x}" != "0" ] || [ "${v15_method_unverified:-x}" != "0" ] || [ "${v15_ownership_unverified:-x}" != "0" ] || [ "${v15_missing_acc_audit:-x}" != "0" ] || [ "${v15_missing_own_audit:-x}" != "0" ] || [ "${v15_audit_mismatch:-x}" != "0" ] || [ "${v15_leftover_tokens:-x}" != "0" ]; then
+  echo "restore FAILED: section 19.3/19.3.6/19.6 data-integrity invariant violation ($inv_output | ${v14_inv_output:-skip_pre_v14} | ${v15_inv_output:-skip_pre_v15})" >&2
   exit 1
 fi
 # Report only: leases that were in flight at dump time expire naturally once a worker runs
@@ -263,6 +375,12 @@ fi
 if [ "${expired_leases:-0}" != "0" ]; then
   echo "restore: NOTE ${expired_leases} outbox/email lease(s) were in flight when the dump was taken and are expired." >&2
   echo "restore: NOTE expected on restored data; a worker reclaims them after cutover (design 12.5)." >&2
+fi
+# Report only: pending/retired avatar cleanup timers look aged on historical snapshots and
+# must NOT auto-purge against live storage during a restore drill (design 14.9, db-restore.md).
+if [ "${v15_stale_pending:-0}" != "0" ] || [ "${v15_retired_unpurged_1h:-0}" != "0" ]; then
+  echo "restore: NOTE ${v15_stale_pending} stale pending and ${v15_retired_unpurged_1h} retired unpurged (>1h past grace) avatar row(s) in snapshot." >&2
+  echo "restore: NOTE expected on aged snapshots; do not run avatar_cleanup before storage reconciliation/quarantine (docs/runbooks/db-restore.md)." >&2
 fi
 
 echo "restore: running task 'check_registration_counters' against '$target_db'"
@@ -274,4 +392,4 @@ echo "restore: running task 'ops_report' (allow_degraded) against '$target_db'"
 run_task ops_report allow_degraded:true
 
 end_epoch="$(date +%s)"
-echo "RESTORE DRILL PASSED: database '$target_db' verified in $((end_epoch - start_epoch))s (integrity invariants 0; expired_leases=${expired_leases:-0}, informational)"
+echo "RESTORE DRILL PASSED: database '$target_db' verified in $((end_epoch - start_epoch))s (integrity invariants 0; expired_leases=${expired_leases:-0}, stale_pending_avatars=${v15_stale_pending:-0}, retired_unpurged_1h=${v15_retired_unpurged_1h:-0}, informational)"

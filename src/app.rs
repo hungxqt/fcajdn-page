@@ -16,9 +16,10 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        attendee_applications, email_notifications, event_participations, events,
-        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
-        speaker_submission_files, speaker_submissions, users,
+        account_verification_audits, attendee_applications, email_notifications,
+        event_participations, events, notification_preferences, outbox_events,
+        speaker_applications, speaker_profiles, speaker_submission_files, speaker_submissions,
+        user_avatars, users,
     },
     services::rate_limiter::RateLimiter,
     settings::AppSettings,
@@ -73,7 +74,7 @@ impl Hooks for App {
         Ok(vec![])
     }
 
-    fn routes(_ctx: &AppContext) -> AppRoutes {
+    fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
@@ -89,6 +90,7 @@ impl Hooks for App {
             .add_route(controllers::admin_users::routes())
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
+            .add_route(controllers::avatars::routes(ctx))
             .add_route(api_fallback_routes())
     }
 
@@ -138,6 +140,7 @@ impl Hooks for App {
         tasks.register(tasks::email_notification_sweep::EmailNotificationSweep);
         tasks.register(tasks::purge_history::PurgeHistory);
         tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);
+        tasks.register(tasks::avatar_cleanup::AvatarCleanup);
         tasks.register(tasks::ops_report::OpsReport);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
@@ -152,7 +155,8 @@ impl Hooks for App {
         // 8. events references users (speaker_id, created_by)
         // 9. speaker_profiles references speaker_applications and users
         // 10. speaker_applications references users
-        // 11. users is the root parent
+        // 11. user_avatars and account_verification_audits reference users (ON DELETE RESTRICT)
+        // 12. users is the root parent
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
@@ -163,6 +167,8 @@ impl Hooks for App {
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
+        truncate_table(&ctx.db, user_avatars::Entity).await?;
+        truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;
         Ok(())
     }

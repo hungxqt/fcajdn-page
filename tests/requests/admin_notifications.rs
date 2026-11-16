@@ -750,7 +750,7 @@ async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it()
             assert_eq!(r.status_code().as_u16(), 202);
             execute(
                 &ctx,
-                "UPDATE users SET email_verified_at = now() WHERE email = $1",
+                "UPDATE users SET email_verified_at = now(), account_verification_method = 'email_link', email_ownership_verified_at = now() WHERE email = $1",
                 vec![email.into()],
             )
             .await;

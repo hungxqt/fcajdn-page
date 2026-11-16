@@ -214,8 +214,8 @@ RETURNING id, pid, user_id, event_id, attempts, message_id, send_started_at",
 pub enum Prepared {
     /// Everything still holds: the mail to send (never log or store it).
     Ready(Box<Email>),
-    /// The recipient is no longer eligible: `event_not_published`, `user_inactive`, `opted_out`,
-    /// or `application_status_changed`.
+    /// The recipient is no longer eligible: `event_not_published`, `user_inactive`,
+    /// `email_ownership_unproven`, `opted_out`, or `application_status_changed`.
     Skip(&'static str),
     /// Retrying cannot help (`render_error`).
     Permanent(&'static str),
@@ -223,6 +223,7 @@ pub enum Prepared {
 
 pub const SKIP_EVENT_NOT_PUBLISHED: &str = "event_not_published";
 pub const SKIP_USER_INACTIVE: &str = "user_inactive";
+pub const SKIP_EMAIL_OWNERSHIP_UNPROVEN: &str = "email_ownership_unproven";
 pub const SKIP_OPTED_OUT: &str = "opted_out";
 pub const SKIP_APPLICATION_STATUS_CHANGED: &str = "application_status_changed";
 
@@ -328,6 +329,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
        e.venue_name AS event_venue_name, e.status AS event_status,
        u.pid AS user_pid, u.name AS user_name, u.email AS user_email,
        u.status AS user_status, (u.email_verified_at IS NOT NULL) AS user_verified,
+       (u.email_ownership_verified_at IS NOT NULL) AS user_ownership_verified,
        COALESCE(p.email_enabled, false) AS pref_enabled
   FROM email_notifications n
   JOIN users u ON u.id = n.user_id
@@ -367,6 +369,10 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
     let verified: bool = r.try_get("", "user_verified")?;
     if user_status != "active" || !verified {
         return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
+    }
+    let ownership_verified: bool = r.try_get("", "user_ownership_verified")?;
+    if !ownership_verified {
+        return Ok(Prepared::Skip(SKIP_EMAIL_OWNERSHIP_UNPROVEN));
     }
 
     let user_name: String = r.try_get("", "user_name")?;

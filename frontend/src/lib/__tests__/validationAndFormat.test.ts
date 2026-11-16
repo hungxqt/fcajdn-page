@@ -79,14 +79,12 @@ describe('validation, errors, and formatting helpers', () => {
     expect(extractFieldErrors(storageSigErr).topic_title).toBe('Too short');
   });
 
-  it('computes effective submission status and formats timezone & size', () => {
+  it('computes effective submission status and formats local time & size', () => {
     expect(computeEffectiveSubmissionStatus('pending', 'cancelled')).toBe('event_cancelled');
     expect(computeEffectiveSubmissionStatus('approved', 'completed')).toBe('event_completed');
     expect(computeEffectiveSubmissionStatus('rejected', 'cancelled')).toBe('rejected');
 
     expect(formatFileSize(1024 * 1024)).toBe('1.00 MB');
-    expect(formatEventDateTime('2026-06-15T10:00:00Z', 'Asia/Ho_Chi_Minh')).toContain(
-      'Asia/Ho_Chi_Minh',
-    );
+    expect(formatEventDateTime('2026-06-15T10:00:00Z')).toBe('15/06/2026, 17:00');
   });
 });

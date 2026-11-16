@@ -3,7 +3,7 @@
 Matches design section 14.6 and section 16.3.3.
 
 - **Backward-compatible (additive) schema changes** can run online using the **expand -> migrate -> contract** pattern via `deploy/release.sh` while existing `api` and `worker` containers drain cleanly during rolling recreation.
-- **Non-backward-compatible / cutover transitions (`m20261301..m20261303`, `m20261305`, `m20261401_000001_attendee_applications`, or any schema contraction)** MUST use **Stop-then-Migrate (`--maintenance`)**. `deploy/release.sh` fails closed if any of these migrations are pending on an initialized database without `--maintenance` (`TC-MIG-09`, `V56`: prevents a v1.3 binary from writing unapproved `'registered'` rows after `m20261401` applies).
+- **Non-backward-compatible / cutover transitions (`m20261301..m20261303`, `m20261305`, `m20261401_000001_attendee_applications`, `m20261501_000001_account_verification_and_ownership`, or any schema contraction)** MUST use **Stop-then-Migrate (`--maintenance`)**. `deploy/release.sh` automatically enforces `--maintenance` for M1–M3/M5 and `m20261401..m20261402`, and operators MUST also pass `--maintenance` explicitly for the v1.5 cutover (`m20261501` / `m20261502`, design `10.16` & `14.9`) so pre-v1.5 `api`/`worker`/`scheduler` binaries cannot issue unpurposed verification tokens, skip `email_ownership_verified_at` checks, or fail deserializing `AuthEmailKind::EmailOwnership`.
 
 ---
 
@@ -25,11 +25,29 @@ Use for application deploys and strictly additive migrations (for example, addin
 5. Run `doctor --environment production`.
 6. Force-recreate `worker` (1 replica), then `api` (wait `/_readiness`), then `proxy`, and run `deploy/smoke.sh`.
 
+### 1.1 Pre-Built Image Deploy Without Server Source (`deploy/remote-deploy.sh`)
+
+To deploy to a remote VM **without** pulling GitHub source code or compiling Rust/Node on the server:
+
+```bash
+# Option A: pass target flags directly
+./deploy/remote-deploy.sh \
+  --host <server-ip> --user ec2-user --key ./<key>.pem \
+  --remote-dir fcajdn-page --env-file deploy/.env.prod \
+  --minio [--maintenance]
+
+# Option B: store non-secret host defaults in gitignored deploy/.env.remote.local
+cp deploy/.env.remote.example deploy/.env.remote.local
+./deploy/remote-deploy.sh --maintenance
+```
+
+`deploy/remote-deploy.sh` detects the server architecture (`linux/amd64` or `linux/arm64`), builds `event-platform:<sha>` locally via [`Dockerfile`](../../Dockerfile) (containing only compiled binary + embedded migrations/mailers + built SPA + `config/production.yaml`), syncs only runtime `deploy/` scripts and Compose files (never overwriting `.env*`, backups, or M5 artifacts), transfers the compressed image over SSH (`docker save | gzip | docker load`), and runs `deploy/release.sh --no-build --image-tag <sha>` on the server (including replaying `deploy/postgres/harden.sql`). Pass `--with-infra` only when `deploy/postgres/` or `deploy/nginx/` changes require rebuilding infra images.
+
 ---
 
 ## 2. Maintenance / Stop-then-Migrate Release (`--maintenance`)
 
-Mandatory whenever applying `M1..M5` cutover steps, `m20261401_000001_attendee_applications` (v1.4 approval-based attendee registration, `V54`/`V56`), or any destructive/renaming migration. Note: `m20261305_000001_contract_legacy_speaker` still triggers the M5 manifest gate when `events` is present and M5 has not yet run; once on v1.3, upgrading to v1.4 skips `m5_gate` and still enforces `--maintenance` for `m20261401` (`deploy/rehearsals/test_m5_gate_and_release.sh`).
+Mandatory whenever applying `M1..M5` cutover steps, `m20261401_000001_attendee_applications` (v1.4 approval-based attendee registration, `V54`/`V56`), **v1.5 cutover (`m20261501_000001_account_verification_and_ownership`, `m20261502_000001_user_avatars`)**, or any destructive/renaming migration. Note: `m20261305_000001_contract_legacy_speaker` still triggers the M5 manifest gate when `events` is present and M5 has not yet run; once on v1.3, upgrading to v1.4/v1.5 skips `m5_gate` (while still requiring `--maintenance` on the command line for v1.5).
 
 ### 2.1 Pre-Release M5 Manifest & Legacy Archive (`deploy/m5_gate.sh`)
 
@@ -82,13 +100,35 @@ For `m20261402_000001_attendee_notification_types` (which expands `ck_outbox_eve
 - In standard `--maintenance` v1.4 cutover, `m20261401` and `m20261402` run before `worker` starts, so only the new binary handles the new event types.
 - If rolling out `m20261402` independently in an incremental deployment (`10.15`), always deploy workers that understand `attendee_application.*` **before** activating outbox inserts on `api`. If an older worker ever claims an unknown `event_type`, it fails that row cleanly with `last_error = 'unknown_event_type'` without losing data; upgrade `worker` and re-arm any such row per [`docs/runbooks/stuck-outbox.md`](./stuck-outbox.md).
 
+### 2.4 v1.5 Maintenance Cutover, Feature Toggles & Q63/Q65/Q66 Operations (`m20261501`–`m20261502`, design 7.14, 10.16, 13.6, 14.9)
+
+#### Stop-then-Migrate Cutover
+Run `./deploy/release.sh --maintenance ...` so all pre-v1.5 `api`, `worker`, and scheduler containers drain cleanly before `m20261501_000001_account_verification_and_ownership` and `m20261502_000001_user_avatars` run:
+1. **Token & generation invalidation at cutover (`m20261501`)**: `m20261501` atomically clears all pre-v1.5 `email_verification_token` / `email_verification_sent_at` (and bumps `email_verification_generation + 1`) and clears all legacy `reset_token` / `reset_sent_at` (and bumps `password_reset_generation + 1`) before adding `ck_users_verification_purpose`, `ck_users_ownership_request_tv`, and `ck_users_verification_token_requires_purpose`. Any pre-cutover verification or password-reset job still queued in `pg_loco_queue` becomes stale cleanly (`stale_or_ineligible`) when the new `worker` starts. Unverified users request a fresh link via `POST /api/v1/auth/resend-verification`.
+2. **Hardened grants (`harden.sql`)**: `db-grants` / `deploy/postgres/harden.sql` revokes `UPDATE, DELETE` on `account_verification_audits` and `DELETE` on `user_avatars` from `app_runtime`.
+3. **Proxy body limit & storage IAM**: `deploy/nginx/nginx.conf.template` adds `location = /api/v1/me/avatar` with `client_max_body_size 2162688` (`settings.avatars.max_body_bytes`, keeping `1m` server-wide) and `proxy_request_buffering on`. Ensure the app storage IAM policy grants `GetObject`/`PutObject`/`DeleteObject` on `arn:aws:s3:::<bucket>/avatars/*` alongside `submission-files/*` plus bucket `s3:ListBucket`. `config/production.yaml` enforces `Content-Security-Policy: ... img-src 'self' blob:; ...` (no public storage origin).
+4. **Post-cutover verification**: Run `deploy/monitoring/queries.sql` Queries **12–13** (`0` integrity violations; Query **14** shows legacy unverified/unproven ownership distribution) and run `api task avatar_cleanup` (`--profile tools`) as a sanity check.
+
+#### Mutation Feature-Flag Toggles (Preferred Rollback Over Writer Downgrade)
+If a v1.5 mutation workflow needs to be halted after rollout, **disable the feature flag in `config/production.yaml` and restart `worker` and `api`**, keeping v1.5 binaries, readers, and cleanup active:
+- `settings.avatars.enabled: false` — fails closed (`503`) on avatar upload/abandon/remove mutations (`POST/DELETE /api/v1/me/avatar*`), while keeping `GET /api/v1/users/{id}/avatar`, `UserView.avatar`, and `avatar_cleanup` / `avatar_cleanup mode:inventory` working for already-committed rows.
+- `settings.account_verification.manual_enabled: false` — fails closed (`503`) on manual Admin verification (`POST /api/v1/admin/users/{id}/verify-account`, API-57), while preserving `email_ownership_verified_at` enforcement, API-58/59 ownership confirmation, `UserView.verification`, and `account_verification_audits` inspection.
+
+> **Important:** Never downgrade `api` or `worker` binaries back to pre-v1.5 after `m20261501` or any manual verification data exists (`design 14.9`). Pre-v1.5 binaries ignore `email_ownership_verified_at`, `email_verification_purpose`, and `account_verification_audits`, and cannot handle `AuthEmailKind::EmailOwnership`.
+
+#### Operational Policies (`Q63`, `Q65`, `Q66`)
+- **Q63 (Email notifications gate)**: Event-published fan-out (`OutboxDispatchWorker`) and transactional attendee notification emails (`SendEmailNotificationWorker`) require `email_ownership_verified_at IS NOT NULL`. Verified users without ownership proof (legacy pre-v1.5 users or `admin_manual` users before API-58/59) are skipped at dispatch with `skipped_reason = 'email_ownership_unproven'` and are **not** auto-replayed if ownership is confirmed later; in-app event registration and status APIs keep working normally.
+- **Q65 (Legacy verified accounts fail-closed)**: `m20261501` leaves `account_verification_method = NULL` and `email_ownership_verified_at = NULL` for pre-v1.5 verified accounts (no backfill). Those accounts keep logging in and using the app normally; the SPA prompts them to prove mailbox ownership via `POST /api/v1/me/email-ownership/requests` (`API-58`, requires current password) -> `${FRONTEND_URL}/me/email-ownership?token=...` -> `POST /api/v1/me/email-ownership/confirm` (`API-59`), which unblocks self-service password reset (`API-05`/`06`) and event email notifications.
+- **Q66 (Assisted recovery without ownership proof)**: MVP intentionally exposes **no** Admin self-service password-recovery endpoint (`design 7.14`, `19.6`). Users without ownership proof who know their password use API-58/59; any future operator-assisted recovery SOP requires formal Product/Security/Ops approval, independent identity evidence beyond the unverified mailbox, second-person approval, secret-free audit logging, full credential rotation + `token_version + 1` + both verification/reset `generation + 1`, clearing challenge tokens, and leaving `email_ownership_verified_at = NULL` so the user completes API-58/59 afterward.
+
 ---
 
 ## 3. Rollback Procedure
 
-SeaORM migrations in this application are **forward-only**. Never run `db down` in production after M1–M3 (`event_participations`, backfill, role normalization + `token_version` increment) or v1.4 (`m20261401` / `m20261402`).
+SeaORM migrations in this application are **forward-only**. Never run `db down` in production after M1–M3 (`event_participations`, backfill, role normalization + `token_version` increment), v1.4 (`m20261401` / `m20261402`), or v1.5 (`m20261501` / `m20261502`).
 
-### 3.1 Code-Only Rollback (No Incompatible Schema Change)
+### 3.1 Code-Only Rollback or v1.5 Flag Toggle (No Incompatible Schema Change)
+For v1.5 post-cutover incidents, **first disable the affected mutation toggle (`settings.avatars.enabled: false` and/or `settings.account_verification.manual_enabled: false`) per section 2.4** rather than rolling back binaries past `m20261501`. For patch-level rollbacks **within** the same schema generation (for example v1.5.1 -> v1.5.0):
 1. Identify the previous working `event-platform:<prev_sha>` image tag.
 2. Check out the matching commit or override the image tag, then recreate `worker`, `api`, and `proxy`:
    ```bash

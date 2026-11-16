@@ -112,7 +112,8 @@ DELETE FROM events
 -- 1. Load-test speaker user (regular 'user' role in v1.3; speaker status is per-event)
 INSERT INTO users (
   pid, email, password, api_key, name, role, status,
-  email_verified_at, token_version, failed_login_attempts,
+  email_verified_at, account_verification_method, email_ownership_verified_at,
+  token_version, failed_login_attempts,
   email_verification_generation, password_reset_generation,
   created_at, updated_at
 )
@@ -125,6 +126,8 @@ VALUES (
   'user',
   'active',
   now(),
+  'email_link',
+  now(),
   0,
   0,
   0,
@@ -136,13 +139,16 @@ ON CONFLICT (email) DO UPDATE
   SET role = 'user',
       status = 'active',
       email_verified_at = COALESCE(users.email_verified_at, now()),
+      account_verification_method = COALESCE(users.account_verification_method, 'email_link'),
+      email_ownership_verified_at = COALESCE(users.email_ownership_verified_at, COALESCE(users.email_verified_at, now())),
       token_version = 0,
       updated_at = now();
 
 -- 2. Load-test admins (2 distinct admins for multi-admin approval contention V55)
 INSERT INTO users (
   pid, email, password, api_key, name, role, status,
-  email_verified_at, token_version, failed_login_attempts,
+  email_verified_at, account_verification_method, email_ownership_verified_at,
+  token_version, failed_login_attempts,
   email_verification_generation, password_reset_generation,
   created_at, updated_at
 )
@@ -154,6 +160,8 @@ VALUES (
   'Load Test Admin',
   'admin',
   'active',
+  now(),
+  'email_link',
   now(),
   0,
   0,
@@ -170,6 +178,8 @@ VALUES (
   'admin',
   'active',
   now(),
+  'email_link',
+  now(),
   0,
   0,
   0,
@@ -181,13 +191,16 @@ ON CONFLICT (email) DO UPDATE
   SET role = 'admin',
       status = 'active',
       email_verified_at = COALESCE(users.email_verified_at, now()),
+      account_verification_method = COALESCE(users.account_verification_method, 'email_link'),
+      email_ownership_verified_at = COALESCE(users.email_ownership_verified_at, COALESCE(users.email_verified_at, now())),
       token_version = 0,
       updated_at = now();
 
--- 3. 60 active verified users opted in for `event_published` fan-out
+-- 3. 60 active verified users (with email ownership proof per v1.5 Q63) opted in for `event_published` fan-out
 INSERT INTO users (
   pid, email, password, api_key, name, role, status,
-  email_verified_at, token_version, failed_login_attempts,
+  email_verified_at, account_verification_method, email_ownership_verified_at,
+  token_version, failed_login_attempts,
   email_verification_generation, password_reset_generation,
   created_at, updated_at
 )
@@ -200,6 +213,8 @@ SELECT
   'user',
   'active',
   now(),
+  'email_link',
+  now(),
   0,
   0,
   0,
@@ -210,8 +225,36 @@ FROM generate_series(1, 60) AS s(i)
 ON CONFLICT (email) DO UPDATE
   SET status = 'active',
       email_verified_at = COALESCE(users.email_verified_at, now()),
+      account_verification_method = COALESCE(users.account_verification_method, 'email_link'),
+      email_ownership_verified_at = COALESCE(users.email_ownership_verified_at, COALESCE(users.email_verified_at, now())),
       token_version = 0,
       updated_at = now();
+
+-- Record v1.5 account_verified + ownership_established audits for design 19.6 parity.
+INSERT INTO account_verification_audits (
+  pid, target_user_id, event_kind, actor_user_id, method, source, verified_at, reason, created_at
+)
+SELECT
+  gen_random_uuid(),
+  u.id,
+  k.event_kind,
+  NULL,
+  'email_link',
+  'verify_email',
+  CASE
+    WHEN k.event_kind = 'account_verified' THEN u.email_verified_at
+    ELSE u.email_ownership_verified_at
+  END,
+  NULL,
+  now()
+FROM users u
+CROSS JOIN (VALUES ('account_verified'), ('ownership_established')) AS k(event_kind)
+WHERE (u.email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local', 'load-admin2@loadtest.local')
+       OR u.email LIKE 'loaduser%@loadtest.local')
+  AND u.account_verification_method = 'email_link'
+  AND u.email_verified_at IS NOT NULL
+  AND u.email_ownership_verified_at IS NOT NULL
+ON CONFLICT (target_user_id, event_kind) DO NOTHING;
 
 INSERT INTO notification_preferences (
   user_id, notification_type, email_enabled, consented_at, created_at, updated_at

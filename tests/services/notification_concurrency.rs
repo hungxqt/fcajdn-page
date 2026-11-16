@@ -587,7 +587,7 @@ async fn acceptance_kill_the_dispatcher_mid_fan_out_and_restart() {
             &live,
             "SELECT p.user_id FROM notification_preferences p JOIN users u ON u.id = p.user_id \
              WHERE u.email LIKE 'ki%@bulk.test' AND u.email NOT LIKE 'kilate%' AND p.email_enabled \
-             AND u.status = 'active' AND u.email_verified_at IS NOT NULL \
+             AND u.status = 'active' AND u.email_verified_at IS NOT NULL AND u.email_ownership_verified_at IS NOT NULL \
              ORDER BY p.user_id OFFSET 5 LIMIT 1",
         )
         .await[0];

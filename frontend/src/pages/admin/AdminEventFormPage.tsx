@@ -7,13 +7,14 @@ import { Alert } from '../../components/ui/Alert';
 import { LoadingState } from '../../components/ui/Feedback';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { toDatetimeLocalValue, toIsoUtcOrNull } from '../../lib/format';
+import { DEFAULT_DISPLAY_TIME_ZONE, toDatetimeLocalValue, toIsoUtcOrNull } from '../../lib/format';
 import type { EventMutationPayload, EventView, LocationType } from '../../types/api';
 
 export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
 
+  const [originalEvent, setOriginalEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(mode === 'edit');
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -21,7 +22,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const [description, setDescription] = useState('');
   const [startsAt, setStartsAt] = useState('');
   const [endsAt, setEndsAt] = useState('');
-  const [timezone, setTimezone] = useState('Asia/Ho_Chi_Minh');
+  const [timezone, setTimezone] = useState(DEFAULT_DISPLAY_TIME_ZONE);
   const [locationType, setLocationType] = useState<LocationType>('in_person');
   const [venueName, setVenueName] = useState('');
   const [venueAddress, setVenueAddress] = useState('');
@@ -45,21 +46,22 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
     apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`)
       .then((ev) => {
         if (!active) return;
+        setOriginalEvent(ev);
         setTitle(ev.title);
         setDescription(ev.description);
-        setStartsAt(toDatetimeLocalValue(ev.starts_at));
-        setEndsAt(toDatetimeLocalValue(ev.ends_at));
-        setTimezone(ev.timezone || 'Asia/Ho_Chi_Minh');
+        setStartsAt(toDatetimeLocalValue(ev.starts_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+        setEndsAt(toDatetimeLocalValue(ev.ends_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+        setTimezone(ev.timezone || DEFAULT_DISPLAY_TIME_ZONE);
         setLocationType(ev.location.type);
         setVenueName(ev.location.venue_name ?? '');
         setVenueAddress(ev.location.venue_address ?? '');
         setOnlineUrl(ev.location.online_url ?? '');
         setCapacity(String(ev.capacity));
-        setRegistrationClosesAt(toDatetimeLocalValue(ev.registration_closes_at));
-        setCancellationDeadline(toDatetimeLocalValue(ev.cancellation_deadline));
+        setRegistrationClosesAt(toDatetimeLocalValue(ev.registration_closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+        setCancellationDeadline(toDatetimeLocalValue(ev.cancellation_deadline, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
         setSpeakerApplicationsEnabled(ev.speaker_application_window.enabled);
-        setSpeakerAppClosesAt(toDatetimeLocalValue(ev.speaker_application_window.closes_at));
-        setSpeakerMaterialsClosesAt(toDatetimeLocalValue(ev.speaker_materials_closes_at));
+        setSpeakerAppClosesAt(toDatetimeLocalValue(ev.speaker_application_window.closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+        setSpeakerMaterialsClosesAt(toDatetimeLocalValue(ev.speaker_materials_closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
         setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : '');
       })
       .catch((err) => {
@@ -72,6 +74,25 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       active = false;
     };
   }, [mode, eventId]);
+
+  const changeTimezone = (nextZone: string) => {
+    const fields = [
+      [startsAt, setStartsAt, originalEvent?.starts_at],
+      [endsAt, setEndsAt, originalEvent?.ends_at],
+      [registrationClosesAt, setRegistrationClosesAt, originalEvent?.registration_closes_at],
+      [cancellationDeadline, setCancellationDeadline, originalEvent?.cancellation_deadline],
+      [speakerAppClosesAt, setSpeakerAppClosesAt, originalEvent?.speaker_application_window.closes_at],
+      [speakerMaterialsClosesAt, setSpeakerMaterialsClosesAt, originalEvent?.speaker_materials_closes_at],
+    ] as const;
+    const instants = fields.map(([value, , original]) => value ? toIsoUtcOrNull(value, timezone, original) : null);
+    if (fields.some(([value], index) => value && !instants[index])) {
+      setFieldErrors({ timezone: 'Hãy sửa thời gian không hợp lệ trước khi đổi múi giờ.' });
+      return;
+    }
+    fields.forEach(([, setter], index) => setter(toDatetimeLocalValue(instants[index], nextZone)));
+    setTimezone(nextZone);
+    setFieldErrors({});
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -87,10 +108,10 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       errs.description = 'Mô tả sự kiện cần từ 1 đến 10000 ký tự.';
     }
 
-    const startIso = toIsoUtcOrNull(startsAt);
-    const endIso = toIsoUtcOrNull(endsAt);
-    if (!startIso) errs.starts_at = 'Vui lòng chọn thời gian bắt đầu.';
-    if (!endIso) errs.ends_at = 'Vui lòng chọn thời gian kết thúc.';
+    const startIso = toIsoUtcOrNull(startsAt, timezone, originalEvent?.starts_at);
+    const endIso = toIsoUtcOrNull(endsAt, timezone, originalEvent?.ends_at);
+    if (!startIso) errs.starts_at = 'Vui lòng chọn thời gian bắt đầu hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
+    if (!endIso) errs.ends_at = 'Vui lòng chọn thời gian kết thúc hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
     if (startIso && endIso && new Date(endIso) <= new Date(startIso)) {
       errs.ends_at = 'Thời gian kết thúc phải sau thời gian bắt đầu.';
     }
@@ -117,6 +138,19 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       }
     }
 
+    for (const [key, value, original] of [
+      ['registration_closes_at', registrationClosesAt, originalEvent?.registration_closes_at],
+      ['cancellation_deadline', cancellationDeadline, originalEvent?.cancellation_deadline],
+      ...(speakerApplicationsEnabled ? [
+        ['speaker_application_closes_at', speakerAppClosesAt, originalEvent?.speaker_application_window.closes_at],
+        ['speaker_materials_closes_at', speakerMaterialsClosesAt, originalEvent?.speaker_materials_closes_at],
+      ] : []),
+    ]) {
+      if (value && !toIsoUtcOrNull(value, timezone, original)) {
+        errs[key!] = 'Thời gian không hợp lệ hoặc không xác định duy nhất trong múi giờ đã chọn.';
+      }
+    }
+
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0 || !startIso || !endIso) return;
 
@@ -125,7 +159,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       description: cleanDesc,
       starts_at: startIso,
       ends_at: endIso,
-      timezone: timezone.trim() || 'Asia/Ho_Chi_Minh',
+      timezone: timezone.trim() || DEFAULT_DISPLAY_TIME_ZONE,
       location: {
         type: locationType,
         venue_name: locationType === 'online' ? null : venueName.trim() || null,
@@ -133,14 +167,14 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
         online_url: locationType === 'in_person' ? null : onlineUrl.trim() || null,
       },
       capacity: capNum,
-      registration_closes_at: toIsoUtcOrNull(registrationClosesAt),
-      cancellation_deadline: toIsoUtcOrNull(cancellationDeadline),
+      registration_closes_at: toIsoUtcOrNull(registrationClosesAt, timezone, originalEvent?.registration_closes_at),
+      cancellation_deadline: toIsoUtcOrNull(cancellationDeadline, timezone, originalEvent?.cancellation_deadline),
       speaker_applications_enabled: speakerApplicationsEnabled,
       speaker_application_closes_at: speakerApplicationsEnabled
-        ? toIsoUtcOrNull(speakerAppClosesAt)
+        ? toIsoUtcOrNull(speakerAppClosesAt, timezone, originalEvent?.speaker_application_window.closes_at)
         : null,
       speaker_materials_closes_at: speakerApplicationsEnabled
-        ? toIsoUtcOrNull(speakerMaterialsClosesAt)
+        ? toIsoUtcOrNull(speakerMaterialsClosesAt, timezone, originalEvent?.speaker_materials_closes_at)
         : null,
       max_speakers: speakerApplicationsEnabled ? maxSpeakersNum : null,
     };
@@ -213,6 +247,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             <TextInput
               id="ev-starts-at"
               type="datetime-local"
+              step="any"
               label="Thời gian bắt đầu"
               required
               value={startsAt}
@@ -223,6 +258,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             <TextInput
               id="ev-ends-at"
               type="datetime-local"
+              step="any"
               label="Thời gian kết thúc"
               required
               value={endsAt}
@@ -232,12 +268,16 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
 
             <SelectField
               id="ev-timezone"
-              label="Múi giờ hiển thị (IANA)"
+              label="Múi giờ sự kiện"
+              hint="Các giờ nhập dùng múi giờ này. Đổi lựa chọn giữ nguyên thời điểm diễn ra."
               value={timezone}
-              onChange={(e) => setTimezone(e.target.value)}
+              onChange={(e) => changeTimezone(e.target.value)}
               error={fieldErrors.timezone}
             >
               <option value="Asia/Ho_Chi_Minh">Asia/Ho_Chi_Minh (GMT+7)</option>
+              {!['Asia/Ho_Chi_Minh', 'UTC', 'Asia/Tokyo', 'Asia/Singapore', 'America/Los_Angeles'].includes(timezone) && (
+                <option value={timezone}>{timezone}</option>
+              )}
               <option value="UTC">UTC</option>
               <option value="Asia/Tokyo">Asia/Tokyo (GMT+9)</option>
               <option value="Asia/Singapore">Asia/Singapore (GMT+8)</option>
@@ -314,6 +354,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             <TextInput
               id="ev-reg-close"
               type="datetime-local"
+              step="any"
               label="Hạn đóng đăng ký tham dự (tùy chọn)"
               value={registrationClosesAt}
               onChange={(e) => setRegistrationClosesAt(e.target.value)}
@@ -322,6 +363,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             <TextInput
               id="ev-cancel-close"
               type="datetime-local"
+              step="any"
               label="Hạn chót hủy đăng ký (tùy chọn)"
               value={cancellationDeadline}
               onChange={(e) => setCancellationDeadline(e.target.value)}
@@ -349,6 +391,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
               <TextInput
                 id="ev-spk-close"
                 type="datetime-local"
+                step="any"
                 label="Hạn đóng nộp đề xuất diễn giả"
                 value={speakerAppClosesAt}
                 onChange={(e) => setSpeakerAppClosesAt(e.target.value)}
@@ -358,6 +401,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
               <TextInput
                 id="ev-mat-close"
                 type="datetime-local"
+                step="any"
                 label="Hạn chót nộp & sửa slide"
                 value={speakerMaterialsClosesAt}
                 onChange={(e) => setSpeakerMaterialsClosesAt(e.target.value)}

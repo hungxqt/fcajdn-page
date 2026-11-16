@@ -500,7 +500,7 @@ async fn skip_reasons_cover_event_account_and_preference() {
         sql(
             &env.ctx,
             &format!(
-                "UPDATE users SET email_verified_at = NULL WHERE id = {}",
+                "UPDATE users SET email_verified_at = NULL, account_verification_method = NULL, email_ownership_verified_at = NULL WHERE id = {}",
                 b.user_id
             ),
         )
@@ -2435,6 +2435,75 @@ async fn tc_noti_13_privacy_html_escaping_crlf_and_tx_rollback_atomicity() {
             before_emails
         );
         assert_eq!(env.smtp.messages().len(), before_smtp);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn q63_recheck_skips_manual_and_legacy_users_with_email_ownership_unproven_without_replay() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+
+        // Pending notification queued before cutover or race for a manually verified user.
+        let manual_row = rcpt(&env, "q63-man", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users \
+                 SET account_verification_method = 'admin_manual', email_ownership_verified_at = NULL \
+                 WHERE id = {}",
+                manual_row.user_id
+            ),
+        )
+        .await;
+
+        // Pending notification for a legacy verified user (`method = NULL`, `ownership = NULL`).
+        let legacy_row = rcpt(&env, "q63-leg", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users \
+                 SET account_verification_method = NULL, email_ownership_verified_at = NULL \
+                 WHERE id = {}",
+                legacy_row.user_id
+            ),
+        )
+        .await;
+
+        for target in [&manual_row, &legacy_row] {
+            run_worker(&env.ctx, target.id).await;
+            let after = email(&env.ctx, target.id).await;
+            assert_eq!(after.status, "skipped", "{}", target.email);
+            assert_eq!(
+                after.skipped_reason.as_deref(),
+                Some("email_ownership_unproven"),
+                "{}",
+                target.email
+            );
+            assert!(after.lease_token.is_none() && after.lease_expires_at.is_none());
+        }
+        assert!(env.smtp.messages().is_empty());
+
+        // Proving ownership later does NOT auto-replay previously skipped notifications.
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET email_ownership_verified_at = now() WHERE id IN ({}, {})",
+                manual_row.user_id, legacy_row.user_id
+            ),
+        )
+        .await;
+        for target in [&manual_row, &legacy_row] {
+            run_worker(&env.ctx, target.id).await;
+            let after = email(&env.ctx, target.id).await;
+            assert_eq!(after.status, "skipped");
+            assert_eq!(
+                after.skipped_reason.as_deref(),
+                Some("email_ownership_unproven")
+            );
+        }
+        assert!(env.smtp.messages().is_empty());
     })
     .await;
 }

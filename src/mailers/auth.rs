@@ -14,6 +14,7 @@ use crate::{errors::AppError, settings::AppSettings, workers::auth_email::AuthEm
 
 static welcome: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/welcome");
 static forgot: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/forgot");
+static ownership: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/ownership");
 
 #[allow(clippy::module_name_repetitions)]
 pub struct AuthMailer {}
@@ -45,6 +46,12 @@ impl AuthMailer {
                 "reset-password",
                 "ttl_minutes",
                 settings.auth.password_reset_ttl_minutes,
+            ),
+            AuthEmailKind::EmailOwnership => (
+                &ownership,
+                "me/email-ownership",
+                "ttl_hours",
+                settings.auth.email_verification_ttl_hours,
             ),
         };
         let link = format!(
@@ -120,6 +127,8 @@ mod tests {
             notifications: NotificationSettings::default(),
             submission_files: Default::default(),
             registration: Default::default(),
+            avatars: Default::default(),
+            account_verification: Default::default(),
         }
     }
 
@@ -164,9 +173,32 @@ mod tests {
     }
 
     #[test]
+    fn ownership_mail_uses_ownership_path_and_hours() {
+        let email = AuthMailer::build_email(
+            &settings(),
+            AuthEmailKind::EmailOwnership,
+            "lan@example.test",
+            "Lan",
+            "tok_789",
+        )
+        .unwrap();
+        let link = "https://app.example.test/me/email-ownership?token=tok_789";
+        assert!(email.text.contains(link), "{}", email.text);
+        assert!(email.html.contains(link), "{}", email.html);
+        assert!(email.text.contains("24 giờ"));
+        assert!(email.html.contains("24 giờ"));
+        assert!(!email.subject.is_empty());
+        assert!(!email.subject.contains('\n'));
+    }
+
+    #[test]
     fn user_supplied_name_is_never_echoed_in_auth_mails() {
         // SEC-03: the address may not belong to the person who typed the name.
-        for kind in [AuthEmailKind::Verification, AuthEmailKind::PasswordReset] {
+        for kind in [
+            AuthEmailKind::Verification,
+            AuthEmailKind::PasswordReset,
+            AuthEmailKind::EmailOwnership,
+        ] {
             let email = AuthMailer::build_email(
                 &settings(),
                 kind,

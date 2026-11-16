@@ -45,7 +45,7 @@ export function EventCard({ event, to }: { event: EventSummaryView; to: string }
           <div className="flex items-start gap-2">
             <Calendar size={15} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
             <span className="tabular-nums">
-              {formatDateRange(event.starts_at, event.ends_at, event.timezone)}
+              {formatDateRange(event.starts_at, event.ends_at)}
             </span>
           </div>
 

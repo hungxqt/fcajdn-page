@@ -105,7 +105,7 @@ export function ApplyToSpeakPage() {
         <h1 className="page-title mt-2">Gửi đề xuất diễn giả</h1>
         <p className="page-subtitle">
           Sự kiện: <strong>{event.title}</strong> ·{' '}
-          {formatDateRange(event.starts_at, event.ends_at, event.timezone)}
+          {formatDateRange(event.starts_at, event.ends_at)}
         </p>
       </div>
 

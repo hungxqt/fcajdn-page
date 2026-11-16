@@ -1,4 +1,5 @@
 pub mod _entities;
+pub mod account_verification_audits;
 pub mod attendee_applications;
 pub mod email_notifications;
 pub mod event_participations;
@@ -10,4 +11,5 @@ pub mod speaker_applications;
 pub mod speaker_profiles;
 pub mod speaker_submission_files;
 pub mod speaker_submissions;
+pub mod user_avatars;
 pub mod users;

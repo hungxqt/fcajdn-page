@@ -76,6 +76,38 @@ const ERROR_MESSAGES: Record<string, string> = {
   too_many_requests: 'Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.',
   rate_limited: 'Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.',
   network_error: 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra đường truyền.',
+
+  // v1.5 Avatars, Manual Account Verification & Email Ownership
+  payload_too_large: 'Ảnh vượt quá dung lượng tối đa 2 MiB.',
+  unsupported_media_type: 'Định dạng ảnh không được hỗ trợ. Vui lòng chọn tệp JPEG, PNG hoặc WebP.',
+  precondition_required:
+    'Thiếu thông tin phiên bản ảnh đại diện hiện tại. Vui lòng đồng bộ lại và thử lại.',
+  avatar_version_conflict:
+    'Ảnh đại diện vừa được cập nhật ở nơi khác. Vui lòng kiểm tra trạng thái mới nhất trước khi tiếp tục.',
+  avatar_upload_in_progress: 'Đang có một lần tải ảnh đại diện chưa hoàn tất.',
+  avatar_upload_expired:
+    'Phiên tải ảnh đại diện đã hết hạn. Vui lòng thử lại bằng một lần tải mới.',
+  avatar_upload_retired:
+    'Lần tải ảnh đại diện này đã kết thúc và không thể tiếp tục. Vui lòng thử lại với lần tải mới.',
+  avatar_already_committed: 'Ảnh đại diện từ lần tải này đã được lưu thành công trước đó.',
+  avatar_unavailable: 'Ảnh đại diện hiện không khả dụng trên hệ thống lưu trữ.',
+  confirmation_required: 'Vui lòng xác nhận rõ ràng trước khi thực hiện thao tác.',
+  mime_mismatch: 'Nội dung tệp không khớp với định dạng ảnh JPEG, PNG hoặc WebP.',
+  invalid_image: 'Tệp ảnh bị hỏng hoặc không phải ảnh hợp lệ. Vui lòng chọn tệp khác.',
+  dimensions_out_of_range: 'Kích thước mỗi chiều của ảnh phải nằm trong khoảng từ 32 đến 4096 pixel.',
+  animated_image: 'Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh JPEG, PNG hoặc WebP.',
+  invalid_precondition: 'Thông tin phiên bản ảnh đại diện (If-Match) không hợp lệ.',
+
+  // Raw HTTP status fallbacks (e.g. non-JSON proxy responses like 413/408/502/504)
+  http_408: 'Yêu cầu quá thời gian chờ. Vui lòng kiểm tra lại trạng thái trước khi thử lại.',
+  http_413: 'Ảnh vượt quá dung lượng tối đa 2 MiB.',
+  http_415: 'Định dạng ảnh không được hỗ trợ. Vui lòng chọn tệp JPEG, PNG hoặc WebP.',
+  http_428:
+    'Thiếu thông tin phiên bản ảnh đại diện hiện tại. Vui lòng đồng bộ lại và thử lại.',
+  http_429: 'Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.',
+  http_502: 'Máy chủ tạm thời gián đoạn phản hồi. Vui lòng kiểm tra lại trạng thái.',
+  http_503: 'Hệ thống tạm thời bận. Vui lòng thử lại sau giây lát.',
+  http_504: 'Máy chủ phản hồi quá thời gian chờ. Vui lòng kiểm tra lại trạng thái.',
 };
 
 const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {
@@ -122,6 +154,23 @@ function getContextualErrorMessage(err: ApiError): string | null {
     const limit = err.errors && typeof err.errors.limit === 'number' ? err.errors.limit : null;
     if (limit !== null) {
       return `Bạn đã đạt giới hạn tối đa ${limit} lần nộp đơn đăng ký cho sự kiện này.`;
+    }
+  }
+
+  if (err.code === 'invalid_request' && err.errors) {
+    const ifMatch = err.errors.if_match;
+    if (Array.isArray(ifMatch) && ifMatch.length > 0) {
+      const first = ifMatch[0] as Partial<FieldValidationError> | undefined;
+      if (first?.code && ERROR_MESSAGES[first.code]) {
+        return ERROR_MESSAGES[first.code];
+      }
+    }
+  }
+
+  if (err.code === 'service_unavailable' && err.errors && typeof err.errors.upload === 'object' && err.errors.upload) {
+    const uploadInfo = err.errors.upload as Record<string, unknown>;
+    if (uploadInfo.state === 'retired') {
+      return 'Không lưu được ảnh. Ảnh cũ vẫn giữ nguyên, bạn có thể thử lại ngay.';
     }
   }
 

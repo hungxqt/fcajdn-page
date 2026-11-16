@@ -4,8 +4,13 @@
 #
 #   deploy/release.sh [--env-file deploy/.env.prod.local] [--base-url https://localhost:8443]
 #                     [--skip-smoke] [--local] [--minio|--s3] [--maintenance]
+#                     [--no-build] [--image-tag <sha>]
 #                     [--m5-dir deploy/artifacts/m5] [--m5-gate auto|always|off]
 #                     [--backup-dir deploy/backups]
+#
+# --no-build     skip local docker builds; expect pre-loaded `event-platform:<tag>` (and optional infra
+#                images) and apply on-disk `deploy/postgres/harden.sql` as app_owner.
+# --image-tag    explicit image tag (defaults to `git rev-parse --short HEAD` when omitted).
 #
 # --local        the local stack: `--profile local` (starts Mailpit) and a smoke test that registers and
 #                verifies a user through it. Without it nothing local is started and smoke needs no inbox
@@ -34,6 +39,8 @@ smoke=1
 local_profile=0
 storage_provider=""
 maintenance=0
+no_build="${RELEASE_SKIP_BUILD:-0}"
+image_tag="${RELEASE_IMAGE_TAG:-}"
 m5_dir="deploy/artifacts/m5"
 m5_gate="auto"
 backup_dir="deploy/backups"
@@ -48,13 +55,15 @@ while [ $# -gt 0 ]; do
     --minio) storage_provider="minio"; shift ;;
     --s3) storage_provider="s3"; shift ;;
     --maintenance) maintenance=1; shift ;;
+    --no-build) no_build=1; shift ;;
+    --image-tag) image_tag="$2"; shift 2 ;;
     --m5-dir) m5_dir="$2"; [ "$m5_gate" = "auto" ] && m5_gate="always"; shift 2 ;;
     --m5-gate) m5_gate="$2"; shift 2 ;;
     --backup-dir) backup_dir="$2"; shift 2 ;;
     --stop-timeout) stop_timeout="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,15p' "$0"
-      echo "  [--maintenance] [--m5-dir DIR] [--m5-gate auto|always] [--backup-dir DIR] [--stop-timeout SEC]"
+      sed -n '2,18p' "$0"
+      echo "  [--maintenance] [--no-build] [--image-tag TAG] [--m5-dir DIR] [--m5-gate auto|always] [--backup-dir DIR] [--stop-timeout SEC]"
       exit 0
       ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
@@ -79,8 +88,12 @@ case "$storage_provider" in
 esac
 
 log() { printf '\n==> %s\n' "$*"; }
-sha="$(git rev-parse --short HEAD)"
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+if [ -n "$image_tag" ]; then
+  sha="$image_tag"
+else
+  sha="$(git rev-parse --short HEAD)"
+fi
+if [ -d "$root/.git" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "warning: working tree has uncommitted changes; the image is tagged $sha but contains them" >&2
 fi
 export IMAGE_TAG="$sha" # the shell wins over IMAGE_TAG in the env file
@@ -114,10 +127,18 @@ calc_sha256_file() {
 previous="$(compose ps --format '{{.Image}}' api 2>/dev/null | head -n1 || true)"
 echo "release: $sha   storage: $storage_provider   maintenance: $maintenance   previous api image: ${previous:-none}"
 
-log "1/6 build image event-platform:$sha"
-docker build -t "event-platform:$sha" --build-arg "BUILD_SHA=$sha" .
-# Infrastructure images have their own tag (INFRA_TAG): this is a cached no-op unless their files changed.
-compose build postgres proxy
+if [ "$no_build" = 1 ]; then
+  log "1/6 verifying pre-loaded image event-platform:$sha (--no-build)"
+  docker image inspect "event-platform:$sha" >/dev/null 2>&1 || {
+    echo "missing pre-loaded image event-platform:$sha (load it first or omit --no-build)" >&2
+    exit 1
+  }
+else
+  log "1/6 build image event-platform:$sha"
+  docker build -t "event-platform:$sha" --build-arg "BUILD_SHA=$sha" .
+  # Infrastructure images have their own tag (INFRA_TAG): this is a cached no-op unless their files changed.
+  compose build postgres proxy
+fi
 
 log "2/6 backing services up (postgres, certs${storage_provider:+", storage=$storage_provider"}), pre-migrate gates, migrate as app_owner, harden grants"
 compose run --rm --no-deps proxy-certs
@@ -230,6 +251,10 @@ if [ "$has_queue_table" != "1" ]; then
   fi
 fi
 compose run --rm --no-deps db-grants
+if [ "$no_build" = 1 ] && [ -f "$root/deploy/postgres/harden.sql" ]; then
+  # Pre-built deploys do not rebuild postgres/db-grants by default; replay on-disk harden.sql idempotently.
+  psql_owner < "$root/deploy/postgres/harden.sql"
+fi
 
 log "3/6 doctor --environment production"
 compose run --rm --no-deps doctor

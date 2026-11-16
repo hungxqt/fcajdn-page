@@ -1,15 +1,20 @@
 //! Endpoints #1 to #7 (design 8.3) and TC-AUTH-01..05.
 
 use chrono::Utc;
-use event_platform::{app::App, services::tokens};
+use event_platform::{
+    app::App,
+    models::{_entities::account_verification_audits, account_verification_audits::EventKind},
+    services::tokens,
+};
 use loco_rs::{testing::prelude::*, TestServer};
-use sea_orm::ConnectionTrait;
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
 
 use crate::support::{
-    by_email, create_user, login, plant_reset_token, plant_verification_token, reload,
-    TEST_PASSWORD,
+    by_email, create_legacy_verified_user, create_manual_verified_user, create_user, login,
+    plant_ownership_token, plant_reset_token, plant_verification_token, reload,
+    request_was_accepted_seconds_ago, TEST_PASSWORD,
 };
 
 fn json_body(text: &str) -> Value {
@@ -58,6 +63,11 @@ async fn register_creates_an_unverified_user_and_returns_202() {
         assert_eq!(user.status, "active");
         assert!(user.email_verified_at.is_none());
         assert_eq!(user.email_verification_generation, 1);
+        assert_eq!(
+            user.email_verification_purpose.as_deref(),
+            Some("account_verification")
+        );
+        assert!(user.email_ownership_request_tv.is_none());
         assert!(user.email_verification_requested_at.is_some());
         // ForegroundBlocking runs the worker inline: it has issued the first token (hash only).
         assert_eq!(
@@ -199,10 +209,47 @@ async fn verify_email_succeeds_once_and_clears_the_token() {
 
         let after = reload(&ctx, user.id).await;
         assert!(after.email_verified_at.is_some());
+        assert_eq!(
+            after.account_verification_method.as_deref(),
+            Some("email_link")
+        );
+        assert_eq!(after.email_ownership_verified_at, after.email_verified_at);
         assert!(
             after.email_verification_token.is_none(),
             "token is single use"
         );
+        assert!(after.email_verification_sent_at.is_none());
+        assert!(after.email_verification_purpose.is_none());
+        assert!(after.email_ownership_request_tv.is_none());
+
+        let audits = account_verification_audits::Entity::find()
+            .filter(account_verification_audits::Column::TargetUserId.eq(user.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(audits.len(), 2);
+        let acct = audits
+            .iter()
+            .find(|a| a.event_kind == EventKind::AccountVerified.as_str())
+            .expect("account_verified audit");
+        let own = audits
+            .iter()
+            .find(|a| a.event_kind == EventKind::OwnershipEstablished.as_str())
+            .expect("ownership_established audit");
+        assert_eq!(
+            (
+                acct.actor_user_id,
+                acct.method.as_str(),
+                acct.source.as_str()
+            ),
+            (None, "email_link", "verify_email")
+        );
+        assert_eq!(
+            (own.actor_user_id, own.method.as_str(), own.source.as_str()),
+            (None, "email_link", "verify_email")
+        );
+        assert_eq!(Some(acct.verified_at), after.email_verified_at);
+        assert_eq!(Some(own.verified_at), after.email_ownership_verified_at);
 
         let again = post(&request, "/api/v1/auth/verify-email", json!({"token": raw})).await;
         assert_error(&again, 400, "invalid_token");
@@ -360,6 +407,10 @@ async fn resend_verification_bumps_generation_clears_token_and_honours_cooldown(
         post(&request, path, json!({"email": "resend@example.com"})).await;
         let after = reload(&ctx, user.id).await;
         assert_eq!(after.email_verification_generation, 1);
+        assert_eq!(
+            after.email_verification_purpose.as_deref(),
+            Some("account_verification")
+        );
         // The request revoked the planted link; the inline worker then issued a new token.
         assert_ne!(after.email_verification_token.as_deref(), Some(planted.as_str()));
         assert!(after.email_verification_requested_at.is_some());
@@ -452,6 +503,19 @@ async fn login_returns_token_and_public_user_view() {
         assert_eq!(view["role"], "user");
         assert_eq!(view["status"], "active");
         assert_eq!(view["email_verified"], true);
+        assert_eq!(view["avatar_version"], "0");
+        assert!(view["avatar"].is_null());
+        assert_eq!(view["verification"]["status"], "verified");
+        assert_eq!(view["verification"]["method"], "email_link");
+        assert!(view["verification"]["verified_at"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z'));
+        assert_eq!(view["email_ownership"]["status"], "proven");
+        assert!(view["email_ownership"]["verified_at"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z'));
         let created = view["created_at"].as_str().unwrap();
         assert!(created.ends_with('Z') && created.len() == 20, "{created}");
         let mut keys: Vec<&str> = view.keys().map(String::as_str).collect();
@@ -459,13 +523,17 @@ async fn login_returns_token_and_public_user_view() {
         assert_eq!(
             keys,
             [
+                "avatar",
+                "avatar_version",
                 "created_at",
                 "email",
+                "email_ownership",
                 "email_verified",
                 "id",
                 "name",
                 "role",
-                "status"
+                "status",
+                "verification"
             ],
             "no password, api_key, numeric id or counters in the view"
         );
@@ -667,7 +735,7 @@ async fn tc_auth_03_old_token_is_revoked_by_password_reset() {
 #[serial]
 async fn reset_password_updates_counters_clears_state_and_is_single_use() {
     request::<App, _, _>(|request, ctx| async move {
-        let user = create_user(&ctx, "state@example.com", TEST_PASSWORD, false).await;
+        let user = create_user(&ctx, "state@example.com", TEST_PASSWORD, true).await;
         ctx.db
             .execute_unprepared(&format!(
                 "UPDATE users SET failed_login_attempts = 3, locked_until = now() + interval '10 minutes' WHERE id = {}",
@@ -691,10 +759,9 @@ async fn reset_password_updates_counters_clears_state_and_is_single_use() {
         assert!(after.reset_token.is_none() && after.reset_sent_at.is_none());
         assert_eq!(after.failed_login_attempts, 0);
         assert!(after.locked_until.is_none());
-        assert!(
-            after.email_verified_at.is_some(),
-            "a reset proves control of the mailbox"
-        );
+        assert_eq!(after.email_verified_at, user.email_verified_at);
+        assert_eq!(after.account_verification_method, user.account_verification_method);
+        assert_eq!(after.email_ownership_verified_at, user.email_ownership_verified_at);
         assert!(after.updated_at > user.updated_at);
 
         let again = post(
@@ -862,6 +929,143 @@ async fn invalid_tokens_get_the_error_detail_shape() {
             .authorization_bearer(&wrong_type)
             .await;
         assert_eq!(response.status_code(), 401);
+    })
+    .await;
+}
+
+// ---- v1.5 purpose isolation & fail-closed password reset --------------------------------
+
+#[tokio::test]
+#[serial]
+async fn verify_email_rejects_email_ownership_challenge_tokens() {
+    request::<App, _, _>(|request, ctx| async move {
+        let manual =
+            create_manual_verified_user(&ctx, "manual-no-api02@example.com", TEST_PASSWORD).await;
+        let ownership_tok = plant_ownership_token(&ctx, &manual, 0).await;
+
+        let res = post(
+            &request,
+            "/api/v1/auth/verify-email",
+            json!({"token": ownership_tok}),
+        )
+        .await;
+        assert_error(&res, 400, "invalid_token");
+
+        let after = reload(&ctx, manual.id).await;
+        assert!(after.email_ownership_verified_at.is_none());
+        assert_eq!(
+            after.account_verification_method.as_deref(),
+            Some("admin_manual")
+        );
+        assert!(after.email_verification_token.is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn forgot_and_reset_password_require_proven_email_ownership() {
+    use event_platform::workers::auth_email::AuthEmailKind;
+
+    request::<App, _, _>(|request, ctx| async move {
+        let unverified = create_user(&ctx, "unv-reset@example.com", TEST_PASSWORD, false).await;
+        let manual =
+            create_manual_verified_user(&ctx, "man-reset@example.com", TEST_PASSWORD).await;
+        let legacy =
+            create_legacy_verified_user(&ctx, "leg-reset@example.com", TEST_PASSWORD).await;
+        let suspended = create_user(&ctx, "sus-reset@example.com", TEST_PASSWORD, true).await;
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET status = 'suspended', status_reason = 'test' WHERE id = {}",
+                suspended.id
+            ))
+            .await
+            .unwrap();
+
+        for target in [&unverified, &manual, &legacy, &suspended] {
+            request_was_accepted_seconds_ago(&ctx, target.id, AuthEmailKind::PasswordReset, 3600)
+                .await;
+            let gen_before = reload(&ctx, target.id).await.password_reset_generation;
+
+            let forgot = post(
+                &request,
+                "/api/v1/auth/forgot-password",
+                json!({"email": target.email}),
+            )
+            .await;
+            assert_eq!(forgot.0, 202, "{}", forgot.1);
+
+            let after_forgot = reload(&ctx, target.id).await;
+            assert_eq!(
+                after_forgot.password_reset_generation, gen_before,
+                "ineligible user {} must not mint or rotate reset generation",
+                target.email
+            );
+            assert!(after_forgot.reset_token.is_none());
+
+            // Even if a reset token existed in DB (e.g., race/pre-cutover), redeem must fail closed.
+            let planted = plant_reset_token(&ctx, target, 1).await;
+            let reset = post(
+                &request,
+                "/api/v1/auth/reset-password",
+                json!({"token": planted, "password": "brand new passphrase 99"}),
+            )
+            .await;
+            assert_error(&reset, 400, "invalid_token");
+
+            let after_reset = reload(&ctx, target.id).await;
+            assert_eq!(after_reset.password, target.password);
+            assert_eq!(after_reset.email_verified_at, target.email_verified_at);
+            assert_eq!(
+                after_reset.email_ownership_verified_at,
+                target.email_ownership_verified_at
+            );
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn resend_verification_sets_purpose_and_is_noop_for_manual_and_legacy_accounts() {
+    use event_platform::{services::identity, workers::auth_email::AuthEmailKind};
+
+    request::<App, _, _>(|request, ctx| async move {
+        let manual =
+            create_manual_verified_user(&ctx, "manual-resend@example.com", TEST_PASSWORD).await;
+        let legacy =
+            create_legacy_verified_user(&ctx, "legacy-resend@example.com", TEST_PASSWORD).await;
+
+        for target in [&manual, &legacy] {
+            request_was_accepted_seconds_ago(&ctx, target.id, AuthEmailKind::Verification, 3600)
+                .await;
+            let res = post(
+                &request,
+                "/api/v1/auth/resend-verification",
+                json!({"email": target.email}),
+            )
+            .await;
+            assert_eq!(res.0, 202, "{}", res.1);
+
+            let after = reload(&ctx, target.id).await;
+            assert_eq!(
+                after.email_verification_generation,
+                target.email_verification_generation
+            );
+            assert!(after.email_verification_token.is_none());
+            assert!(after.email_verification_purpose.is_none());
+        }
+
+        // `grant_admin` (`create_admin` task) must keep method=NULL and ownership=NULL.
+        let unv_admin =
+            create_user(&ctx, "bootstrap-admin@example.com", TEST_PASSWORD, false).await;
+        let promoted = identity::grant_admin(&ctx, "bootstrap-admin@example.com")
+            .await
+            .unwrap();
+        assert_eq!(promoted.role, "admin");
+        assert!(promoted.account_verification_method.is_none());
+        assert!(promoted.email_ownership_verified_at.is_none());
+        assert_eq!(promoted.email_verified_at, unv_admin.email_verified_at);
     })
     .await;
 }

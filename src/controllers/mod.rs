@@ -4,6 +4,7 @@ pub mod admin_registrations;
 pub mod admin_speaker_submissions;
 pub mod admin_users;
 pub mod auth;
+pub mod avatars;
 pub mod events;
 pub mod me;
 pub mod notification_preferences;

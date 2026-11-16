@@ -264,7 +264,7 @@ export function AdminEventDetailPage() {
             </Badge>
             <h1 className="page-title mt-3">{event.title}</h1>
             <div className="text-sm text-muted mt-2 tabular-nums">
-              {formatDateRange(event.starts_at, event.ends_at, event.timezone)} ·{' '}
+              {formatDateRange(event.starts_at, event.ends_at)} ·{' '}
               {formatLocationLabel(event.location)}
             </div>
             {event.location.online_url ? (
@@ -492,11 +492,11 @@ export function AdminEventDetailPage() {
                           </td>
                           <td className="tabular-nums text-xs text-muted">
                             {row.applied_at ? (
-                              <div>Nộp: {formatEventDateTime(row.applied_at, event.timezone)}</div>
+                              <div>Nộp: {formatEventDateTime(row.applied_at)}</div>
                             ) : null}
                             {row.registered_at ? (
                               <div>
-                                Duyệt: {formatEventDateTime(row.registered_at, event.timezone)}
+                                Duyệt: {formatEventDateTime(row.registered_at)}
                               </div>
                             ) : (
                               <div>Duyệt: —</div>

@@ -31,19 +31,20 @@ What `restore.sh` does:
 3. Re-applies database-scoped `search_path` (which `pg_dump` does not back up!):
    - `ALTER ROLE app_queue IN DATABASE <db> SET search_path = loco_queue;`
    - `ALTER ROLE app_owner IN DATABASE <db> SET search_path = public, loco_queue;`
-4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` on `users`, `speaker_applications`, `event_participations`, `attendee_applications`, `speaker_submissions`, `speaker_submission_files`; M3 freeze `REVOKE INSERT, UPDATE, DELETE` on legacy `speaker_applications` and `speaker_profiles`; and read-only `seaql_migrations` protection).
-5. Runs `outbox_sweep` and `email_notification_sweep` against the restored database (design 12.5), before any report.
-6. Computes the section 19.3 and 19.3.6 counts: the data-integrity invariants are a **hard gate** (any non-zero count fails the drill: registration/speaker counter drift, missing `event.published` outbox row, post-`m20261401` `attendee` rows missing `attendee_applications`, `pending` rows missing applications, and review decision/status mismatches), while the expired-lease count is reported only.
+4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` on `users`, `speaker_applications`, `event_participations`, `attendee_applications`, `speaker_submissions`, `speaker_submission_files`, and `user_avatars`; append-only `REVOKE UPDATE, DELETE` on `account_verification_audits`; M3 freeze `REVOKE INSERT, UPDATE, DELETE` on legacy `speaker_applications` and `speaker_profiles`; and read-only `seaql_migrations` protection).
+5. Runs `outbox_sweep` and `email_notification_sweep` against the restored database (design 12.5), before any report. (`submission_file_cleanup` and `avatar_cleanup` are intentionally **not** run during a restore drill because they touch object storage.)
+6. Computes the section 19.3, 19.3.6, and 19.6 counts: the data-integrity invariants are a **hard gate** (any non-zero count fails the drill: registration/speaker counter drift, missing `event.published` outbox row, post-`m20261401` `attendee` rows missing `attendee_applications`, `pending` rows missing applications, review decision/status mismatches, duplicate active/pending avatars, active avatars missing `activated_at` or marked deleted, retired avatars missing `purge_after`/`retired_at`/`retired_reason`, avatar key mismatches, method/ownership vs `email_verified_at` mismatches, missing/mismatched `account_verification_audits`, and completed-verification leftover tokens), while expired leases and aged `stale_pending_avatars` / `retired_unpurged_avatars_1h` counts are reported as informational `NOTE`s only.
 7. Runs `check_registration_counters`, then `ops_report allow_degraded:true` (prints the JSON, never fails the drill).
 
 Database passwords and URLs are handed to the containers through the environment (`-e NAME`, no value), so they never appear on a host command line.
 
 ### What `RESTORE DRILL PASSED` means
 
-It means: the archive is readable, restores cleanly under the right owners, ACLs and `search_path`, and the restored data satisfies both section 19.3 and section 19.3.6 integrity invariants (zero registration/speaker counter drift on `event_participations`, no published/cancelled/completed event in the last 30 days without its `event.published` outbox row, zero post-cutover orphan `attendee` rows without `attendee_applications`, and zero application decision/status mismatches; historical pre-v1.4 `attendee` rows remain valid without fabricated applications). A consistent `pg_dump` snapshot must satisfy these, so a violation means a bad backup or data corruption and exits 1 with `restore FAILED`.
+It means: the archive is readable, restores cleanly under the right owners, ACLs and `search_path`, and the restored data satisfies sections 19.3, 19.3.6, and 19.6 integrity invariants (zero registration/speaker counter drift on `event_participations`, no published/cancelled/completed event in the last 30 days without its `event.published` outbox row, zero post-cutover orphan `attendee` rows without `attendee_applications`, zero application decision/status mismatches, valid `user_avatars` lifecycle/key states, valid `account_verification_method` / `email_ownership_verified_at` / leftover-token invariants, and `account_verification_audits` parity; historical pre-v1.4 `attendee` rows and pre-v1.5 legacy verified accounts with `account_verification_method IS NULL` remain valid without fabricated rows). A consistent `pg_dump` snapshot must satisfy these, so a violation means a bad backup or data corruption and exits 1 with `restore FAILED`.
 
 It does **not** mean the restored data is operationally quiet. These are expected on restored data and are never a drill failure; read them in the printed `ops_report` JSON and the `NOTE` lines:
 - Expired leases (`expired_leases` in the invariant line, `expired_*_leases_gt_0`): rows that were `processing` or `sending` when the dump was taken. No worker runs against the drill database (it would send real email), so they stay expired; a worker reclaims them after a real cutover (design 12.5).
+- Aged avatar cleanup timers (`stale_pending`, `retired_unpurged_1h` `NOTE` lines): pending/retired avatar timers look overdue against `now()` on historical dumps, and cleanup is deliberately skipped during the drill so restored metadata never deletes live storage objects.
 - `outbox_oldest_unfinished_gt_600s`, `queue_backlog_5m_gt_0`, `email_pending_stale_1h_gt_0`: the data is as old as the dump, so queued and pending work looks stale.
 - `email_failed_1h_gt_5pct`, `outbox_failed_gt_0`, `queue_failed_1h_gt_3`: failures that were already in the dump (note the 1 h windows are relative to now, so old failures age out of them).
 
@@ -128,3 +129,28 @@ When recovering Postgres to a backup or PITR timestamp `T`:
      ```
      Confirm the structured JSON log shows `"probe":"Ok"` (and zero `storage_probe_failed` events).
    - Run `deploy/monitoring/queries.sql` (as `app_owner`) and verify **Query 6** (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`), **Query 8** (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`), and **Queries 9–11** (section 19.3.6 attendee-application invariants) all return `0` before resuming traffic.
+
+## 6. v1.5 Object Storage (`user_avatars`) Restore Quarantine & Audit Synchronization
+
+In v1.5, avatar lifecycle metadata lives in `user_avatars` (with optimistic version `users.avatar_version` and append-only `account_verification_audits`), while transcoded WebP object bytes live in `STORAGE_BUCKET` under `avatars/<owner_pid>/<avatar_pid>.webp` (`settings.avatars.object_prefix = "avatars/"`, design 4.6, 6.15, 14.9). Because Postgres dumps/PITR and bucket versioning/replication are not atomic across a restore boundary:
+
+1. **Keep `api` and `worker` stopped until reconciliation finishes** (so neither `avatar_cleanup` nor `avatar_inventory_sweep` runs against an un-reconciled bucket or deletes objects written after `T`).
+2. **Never purge or rewrite `account_verification_audits`**: the table is append-only (`REVOKE UPDATE, DELETE` in `harden.sql`, no `purge_history` cleanup per design 14.9). Do not manually fabricate audits for pre-v1.5 legacy verified users (`account_verification_method IS NULL`).
+3. **Reconcile `active` avatars against object storage**:
+   - Restoring Postgres to timestamp `T` can revive an `active` `user_avatars` row whose underlying object was later replaced and purged after `T`:
+     ```sql
+     SELECT a.pid AS avatar_pid, u.pid AS owner_pid, a.object_key, a.activated_at
+     FROM user_avatars a
+     JOIN users u ON u.id = a.user_id
+     WHERE a.status = 'active'
+     ORDER BY a.id;
+     ```
+   - Verify each `object_key` exists via storage `HEAD`/`stat` (`aws s3api head-object` / `mc stat`), distinguishing `NotFound` from `403 PermissionDenied` / `5xx` (never treat IAM/transient failures as object loss, design 19.6).
+   - For any genuine `NotFound`, restore the object version valid at `T` from bucket versioning or cross-region replication. If permanently lost, keep DB/storage consistent cleanly rather than letting `avatar_cleanup` alter unrelated rows.
+4. **Restore Quarantine & `avatar_cleanup` / `avatar_inventory_sweep` Safety**:
+   - Scheduled `avatar_cleanup` (every 10 minutes) expires timed-out `pending` uploads (`pending_ttl_seconds = 300`) and purges `retired` rows past `purge_after` (`purge_grace_seconds = 3600` = 1h), retrying transient/permission failures with exponential backoff (`1..60` minutes) and alerting after 1h (`avatar cleanup purge overdue (>= 1h)`, `NFR-AV-03`).
+   - Scheduled `avatar_inventory_sweep` (`avatar_cleanup mode:inventory`, daily at `03:30 UTC` in `config/production.yaml`) scans **only** `avatars/` (never touches `submission-files/`), re-deletes objects belonging to `retired` rows past `purge_after` (even if `object_deleted_at` is already populated, catching late PUTs), and **quarantines unindexed objects** lacking a `user_avatars` row (for example uploads created after restore point `T`) with warning log `"unindexed object under avatars/ quarantined for restore reconciliation"` (`age_hours`, `eligible_after_quarantine` with `>= 24h` quarantine floor, `design 4.6, 14.9`).
+   - **Never auto-delete newly quarantined objects immediately after restore.** Keep unindexed `avatars/` objects quarantined for at least **24 hours**, reconcile their `LastModified` timestamps against restore timestamp `T` and pre-incident backups, and only remove confirmed post-`T` orphan objects (or re-verify the chosen restore timestamp `T`) manually.
+5. **Run verification queries and cleanup**:
+   - Run `deploy/monitoring/queries.sql` as `app_owner` and confirm **Query 12** (`user_avatars` / `NFR-AV-03`) and **Query 13** (`19.6` verification & audit parity) return `0` across all integrity columns.
+   - Start `worker` and `api`, run `api task avatar_cleanup` (`--profile tools`) and optionally `api task avatar_cleanup mode:inventory`, and confirm `pending_oldest_age_secs` / `retired_unpurged_count` settle and no `storage_permission_denied` errors occur.

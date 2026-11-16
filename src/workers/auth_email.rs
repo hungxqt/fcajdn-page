@@ -22,6 +22,7 @@ use crate::{
 pub enum AuthEmailKind {
     Verification,
     PasswordReset,
+    EmailOwnership,
 }
 
 impl AuthEmailKind {
@@ -30,6 +31,7 @@ impl AuthEmailKind {
         match self {
             Self::Verification => "verification",
             Self::PasswordReset => "password_reset",
+            Self::EmailOwnership => "email_ownership",
         }
     }
 }
@@ -273,6 +275,12 @@ mod tests {
             generation: 1,
         };
         assert_eq!(args.unique_key(), "auth:verification:7:1");
+        let args = AuthEmailArgs {
+            user_id: 11,
+            kind: AuthEmailKind::EmailOwnership,
+            generation: 4,
+        };
+        assert_eq!(args.unique_key(), "auth:email_ownership:11:4");
     }
 
     #[test]

@@ -1,5 +1,13 @@
+import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
 import { clearSession, getAccessToken } from './storage';
-import type { ErrorDetailBody } from '../types/api';
+import type {
+  AvatarUploadErrorPayload,
+  AvatarUploadStatusView,
+  EmailOwnershipConfirmResponse,
+  ErrorDetailBody,
+  MessageResponse,
+  UserView,
+} from '../types/api';
 
 export class ApiError extends Error {
   status: number;
@@ -38,6 +46,7 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
+  headers?: Record<string, string>;
   query?: Record<string, string | number | boolean | undefined | null>;
   signal?: AbortSignal;
   /** Skip triggering the global 401 handler (e.g. during login/refresh probes). */
@@ -45,6 +54,21 @@ export interface ApiRequestOptions {
   /** Enable Retry-After backoff on 408 / 429 / 503 (defaults true for GET or idempotent POSTs when set). */
   retryOnTransient?: boolean;
   maxAttempts?: number;
+}
+
+function isNonRetryableMutation(method: string, path: string): boolean {
+  if (method === 'GET' || method === 'HEAD') return false;
+  const cleanPath = path.replace(/\/+$/, '');
+  if (cleanPath === '/api/v1/me/avatar' && (method === 'PUT' || method === 'DELETE')) {
+    return true;
+  }
+  if (method === 'POST' && /^\/api\/v1\/me\/avatar\/uploads\/[^/]+\/abandon$/.test(cleanPath)) {
+    return true;
+  }
+  if (method === 'POST' && cleanPath.startsWith('/api/v1/me/email-ownership/')) {
+    return true;
+  }
+  return false;
 }
 
 const MAX_RETRY_DELAY_MS = 10_000;
@@ -111,12 +135,14 @@ async function parseErrorBody(res: Response): Promise<ErrorDetailBody | null> {
 export async function apiFetch<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
   const method = options.method ?? 'GET';
   const url = buildUrl(path, options.query);
-  const canRetry = options.retryOnTransient ?? method === 'GET';
-  const maxAttempts = Math.max(1, options.maxAttempts ?? (canRetry ? 3 : 1));
+  const nonRetryable = isNonRetryableMutation(method, path);
+  const canRetry = nonRetryable ? false : (options.retryOnTransient ?? method === 'GET');
+  const maxAttempts = nonRetryable ? 1 : Math.max(1, options.maxAttempts ?? (canRetry ? 3 : 1));
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     const headers: Record<string, string> = {
       Accept: 'application/json',
+      ...options.headers,
     };
     // Only attach bearer token to same-origin relative /api/* paths.
     const token = getAccessToken();
@@ -181,8 +207,9 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     const code = body?.error || `http_${res.status}`;
     const description = body?.description || `Yêu cầu thất bại (${res.status})`;
 
-    if (res.status === 401 && !options.skipAuthRedirect) {
+    if (res.status === 401 && !options.skipAuthRedirect && code !== 'invalid_credentials') {
       clearSession();
+      clearAvatarCache();
       unauthorizedHandler?.();
     }
 
@@ -200,5 +227,321 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     status: 503,
     code: 'service_unavailable',
     description: 'Dịch vụ tạm thời không khả dụng.',
+  });
+}
+
+function parseRawErrorBody(text: string): ErrorDetailBody | null {
+  if (!text) return null;
+  try {
+    return JSON.parse(text) as ErrorDetailBody;
+  } catch {
+    return { description: text };
+  }
+}
+
+function parseRetryAfterSeconds(header: string | null): number | null {
+  if (!header) return null;
+  const num = Number(header);
+  if (Number.isFinite(num) && num >= 0) return num;
+  const ts = Date.parse(header);
+  if (Number.isFinite(ts)) {
+    return Math.max(0, Math.ceil((ts - Date.now()) / 1000));
+  }
+  return null;
+}
+
+function extractUploadErrorPayload(
+  errors: Record<string, unknown> | undefined,
+): AvatarUploadErrorPayload | null {
+  if (!errors || typeof errors.upload !== 'object' || errors.upload === null) {
+    return null;
+  }
+  const upload = errors.upload as Record<string, unknown>;
+  if (typeof upload.attempt_id !== 'string' || !upload.attempt_id) {
+    return null;
+  }
+  return {
+    attempt_id: upload.attempt_id,
+    upload_expires_at:
+      typeof upload.upload_expires_at === 'string' ? upload.upload_expires_at : undefined,
+    state: typeof upload.state === 'string' ? upload.state : undefined,
+    retry: typeof upload.retry === 'string' ? upload.retry : undefined,
+  };
+}
+
+export type AvatarUploadOutcome =
+  | { kind: 'success'; user: UserView; etag: string | null }
+  | { kind: 'aborted' }
+  | { kind: 'version_conflict'; error: ApiError }
+  | { kind: 'in_progress'; error: ApiError; pendingUpload: AvatarUploadErrorPayload | null }
+  | { kind: 'rate_limited'; error: ApiError; retryAfterSeconds: number | null }
+  | { kind: 'retired_failure'; error: ApiError; attemptId: string }
+  | { kind: 'validation_rejected'; error: ApiError }
+  | { kind: 'unauthorized'; error: ApiError }
+  | { kind: 'forbidden'; error: ApiError }
+  | { kind: 'uncertain'; error: ApiError };
+
+export interface UploadAvatarOptions {
+  file: File;
+  avatarVersion: string;
+  attemptId: string;
+  onProgress?: (percent: number) => void;
+  onUploadBytesComplete?: () => void;
+  signal?: AbortSignal;
+}
+
+export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUploadOutcome> {
+  const path = '/api/v1/me/avatar';
+  if (!isSafeSameOriginApiUrl(path)) {
+    return Promise.resolve({
+      kind: 'validation_rejected',
+      error: new ApiError({
+        status: 400,
+        code: 'invalid_request',
+        description: 'Đường dẫn tải ảnh không hợp lệ.',
+      }),
+    });
+  }
+
+  const token = getAccessToken();
+  if (!token) {
+    clearSession();
+    clearAvatarCache();
+    unauthorizedHandler?.();
+    return Promise.resolve({
+      kind: 'unauthorized',
+      error: new ApiError({
+        status: 401,
+        code: 'unauthorized',
+        description: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+      }),
+    });
+  }
+
+  if (options.signal?.aborted) {
+    return Promise.resolve({ kind: 'aborted' });
+  }
+
+  return new Promise<AvatarUploadOutcome>((resolve) => {
+    const xhr = new XMLHttpRequest();
+    let settled = false;
+
+    const cleanup = () => {
+      options.signal?.removeEventListener('abort', onSignalAbort);
+    };
+
+    const finish = (outcome: AvatarUploadOutcome) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(outcome);
+    };
+
+    const onSignalAbort = () => {
+      xhr.abort();
+    };
+
+    options.signal?.addEventListener('abort', onSignalAbort, { once: true });
+
+    xhr.open('PUT', path, true);
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.setRequestHeader('If-Match', `"avatar-${options.avatarVersion}"`);
+    xhr.setRequestHeader('Upload-Attempt-ID', options.attemptId);
+
+    xhr.upload.onprogress = (evt) => {
+      if (evt.lengthComputable && evt.total > 0) {
+        const pct = Math.min(100, Math.round((evt.loaded / evt.total) * 100));
+        options.onProgress?.(pct);
+        if (pct >= 100) {
+          options.onUploadBytesComplete?.();
+        }
+      }
+    };
+
+    xhr.upload.onload = () => {
+      options.onProgress?.(100);
+      options.onUploadBytesComplete?.();
+    };
+
+    xhr.onabort = () => {
+      finish({ kind: 'aborted' });
+    };
+
+    xhr.onerror = () => {
+      finish({
+        kind: 'uncertain',
+        error: new ApiError({
+          status: 0,
+          code: 'network_error',
+          description: 'Không thể kết nối máy chủ khi tải ảnh lên. Vui lòng kiểm tra lại trạng thái.',
+        }),
+      });
+    };
+
+    xhr.ontimeout = () => {
+      finish({
+        kind: 'uncertain',
+        error: new ApiError({
+          status: 408,
+          code: 'http_408',
+          description: 'Quá thời gian tải ảnh lên máy chủ. Vui lòng kiểm tra lại trạng thái.',
+        }),
+      });
+    };
+
+    xhr.onload = () => {
+      const requestId = xhr.getResponseHeader('x-request-id');
+      const retryAfterSeconds = parseRetryAfterSeconds(xhr.getResponseHeader('retry-after'));
+      const etag = xhr.getResponseHeader('etag');
+
+      if (xhr.status >= 200 && xhr.status < 300) {
+        try {
+          const parsed = JSON.parse(xhr.responseText) as UserView;
+          if (!parsed || typeof parsed !== 'object' || typeof parsed.id !== 'string') {
+            throw new Error('Malformed UserView');
+          }
+          finish({ kind: 'success', user: parsed, etag });
+          return;
+        } catch {
+          finish({
+            kind: 'uncertain',
+            error: new ApiError({
+              status: xhr.status,
+              code: 'invalid_response',
+              description: 'Phản hồi từ máy chủ không hợp lệ. Vui lòng kiểm tra lại trạng thái.',
+              requestId,
+            }),
+          });
+          return;
+        }
+      }
+
+      const body = parseRawErrorBody(xhr.responseText);
+      const code = body?.error || `http_${xhr.status}`;
+      const description = body?.description || `Yêu cầu thất bại (${xhr.status})`;
+      const apiError = new ApiError({
+        status: xhr.status,
+        code,
+        description,
+        errors: body?.errors,
+        requestId,
+        retryAfterSeconds,
+      });
+
+      if (xhr.status === 401) {
+        clearSession();
+        clearAvatarCache();
+        unauthorizedHandler?.();
+        finish({ kind: 'unauthorized', error: apiError });
+        return;
+      }
+
+      if (xhr.status === 403) {
+        finish({ kind: 'forbidden', error: apiError });
+        return;
+      }
+
+      if (xhr.status === 412) {
+        finish({ kind: 'version_conflict', error: apiError });
+        return;
+      }
+
+      if (xhr.status === 429) {
+        finish({ kind: 'rate_limited', error: apiError, retryAfterSeconds });
+        return;
+      }
+
+      if (xhr.status === 409) {
+        const uploadPayload = extractUploadErrorPayload(body?.errors);
+        if (code === 'avatar_upload_in_progress') {
+          finish({ kind: 'in_progress', error: apiError, pendingUpload: uploadPayload });
+          return;
+        }
+        if (code === 'avatar_upload_expired' || code === 'avatar_upload_retired') {
+          finish({
+            kind: 'retired_failure',
+            error: apiError,
+            attemptId: uploadPayload?.attempt_id ?? options.attemptId,
+          });
+          return;
+        }
+        if (code === 'avatar_already_committed') {
+          finish({ kind: 'uncertain', error: apiError });
+          return;
+        }
+        finish({ kind: 'validation_rejected', error: apiError });
+        return;
+      }
+
+      if (xhr.status === 400 || xhr.status === 413 || xhr.status === 415 || xhr.status === 428) {
+        finish({ kind: 'validation_rejected', error: apiError });
+        return;
+      }
+
+      if (xhr.status === 503) {
+        const uploadPayload = extractUploadErrorPayload(body?.errors);
+        if (uploadPayload?.state === 'retired') {
+          finish({
+            kind: 'retired_failure',
+            error: apiError,
+            attemptId: uploadPayload.attempt_id,
+          });
+          return;
+        }
+        finish({ kind: 'uncertain', error: apiError });
+        return;
+      }
+
+      finish({ kind: 'uncertain', error: apiError });
+    };
+
+    const formData = new FormData();
+    formData.append('file', options.file);
+    xhr.send(formData);
+  });
+}
+
+export function deleteMyAvatar(avatarVersion: string): Promise<UserView> {
+  return apiFetch<UserView>('/api/v1/me/avatar', {
+    method: 'DELETE',
+    headers: {
+      'If-Match': `"avatar-${avatarVersion}"`,
+    },
+  });
+}
+
+export function getAvatarUploadStatus(attemptId: string): Promise<AvatarUploadStatusView> {
+  return apiFetch<AvatarUploadStatusView>(
+    `/api/v1/me/avatar/uploads/${encodeURIComponent(attemptId)}`,
+  );
+}
+
+export function abandonAvatarUpload(
+  attemptId: string,
+  avatarVersion: string,
+): Promise<AvatarUploadStatusView> {
+  return apiFetch<AvatarUploadStatusView>(
+    `/api/v1/me/avatar/uploads/${encodeURIComponent(attemptId)}/abandon`,
+    {
+      method: 'POST',
+      headers: {
+        'If-Match': `"avatar-${avatarVersion}"`,
+      },
+    },
+  );
+}
+
+export function requestEmailOwnershipVerification(currentPassword: string): Promise<MessageResponse> {
+  return apiFetch<MessageResponse>('/api/v1/me/email-ownership/requests', {
+    method: 'POST',
+    body: { current_password: currentPassword },
+  });
+}
+
+export function confirmEmailOwnership(token: string): Promise<EmailOwnershipConfirmResponse> {
+  return apiFetch<EmailOwnershipConfirmResponse>('/api/v1/me/email-ownership/confirm', {
+    method: 'POST',
+    body: { token },
   });
 }

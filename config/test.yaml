@@ -113,3 +113,22 @@ settings:
     reason_max_length: 1000
     review_note_max_length: 1000
     max_applications_per_event: 5
+  avatars:
+    enabled: true
+    max_size_bytes: 2097152
+    max_body_bytes: 2162688
+    min_dimension: 32
+    max_dimension: 4096
+    max_pixels: 16777216
+    output_max_dimension: 512
+    decode_memory_bytes: 134217728
+    decode_concurrency: 2
+    storage_timeout_seconds: 3
+    pending_ttl_seconds: 300
+    purge_grace_seconds: 3600
+    handler_budget_ms: 8000
+    max_uploads_per_hour: 10
+    cleanup_batch_size: 100
+    object_prefix: "avatars/"
+  account_verification:
+    manual_enabled: true

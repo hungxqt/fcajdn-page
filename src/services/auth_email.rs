@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     authz::AccountStatus,
     errors::AppError,
-    models::users::Model,
+    models::users::{Model, VerificationPurpose},
     services::{begin_locking_tx, tokens, tokens::RawToken},
     settings::AppSettings,
     workers::auth_email::{AuthEmailArgs, AuthEmailKind},
@@ -50,6 +50,11 @@ pub enum StaleReason {
     GenerationMismatch,
     NotActive,
     AlreadyVerified,
+    NotVerified,
+    OwnershipAlreadyProven,
+    OwnershipUnproven,
+    PurposeMismatch,
+    TokenVersionMismatch,
     RequestTooOld,
 }
 
@@ -61,6 +66,11 @@ impl StaleReason {
             Self::GenerationMismatch => "generation_mismatch",
             Self::NotActive => "not_active",
             Self::AlreadyVerified => "already_verified",
+            Self::NotVerified => "not_verified",
+            Self::OwnershipAlreadyProven => "ownership_already_proven",
+            Self::OwnershipUnproven => "ownership_unproven",
+            Self::PurposeMismatch => "purpose_mismatch",
+            Self::TokenVersionMismatch => "token_version_mismatch",
             Self::RequestTooOld => "request_too_old",
         }
     }
@@ -94,19 +104,54 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
     };
 
     let (current_generation, requested_at) = match args.kind {
-        AuthEmailKind::Verification => (
+        AuthEmailKind::Verification | AuthEmailKind::EmailOwnership => (
             user.email_verification_generation,
             user.email_verification_requested_at,
         ),
         AuthEmailKind::PasswordReset => (user.password_reset_generation, user.reset_requested_at),
     };
     let max_age = Duration::minutes(settings.auth.auth_request_max_age_minutes);
+    let kind_stale = match args.kind {
+        AuthEmailKind::Verification => {
+            if user.email_verified_at.is_some() {
+                Some(StaleReason::AlreadyVerified)
+            } else if user.email_verification_purpose.as_deref()
+                != Some(VerificationPurpose::AccountVerification.as_str())
+            {
+                Some(StaleReason::PurposeMismatch)
+            } else {
+                None
+            }
+        }
+        AuthEmailKind::PasswordReset => {
+            if user.email_ownership_verified_at.is_none() {
+                Some(StaleReason::OwnershipUnproven)
+            } else {
+                None
+            }
+        }
+        AuthEmailKind::EmailOwnership => {
+            if user.email_verified_at.is_none() {
+                Some(StaleReason::NotVerified)
+            } else if user.email_ownership_verified_at.is_some() {
+                Some(StaleReason::OwnershipAlreadyProven)
+            } else if user.email_verification_purpose.as_deref()
+                != Some(VerificationPurpose::EmailOwnership.as_str())
+            {
+                Some(StaleReason::PurposeMismatch)
+            } else if user.email_ownership_request_tv != Some(user.token_version) {
+                Some(StaleReason::TokenVersionMismatch)
+            } else {
+                None
+            }
+        }
+    };
     let stale = if args.generation != current_generation {
         Some(StaleReason::GenerationMismatch)
     } else if user.account_status()? != AccountStatus::Active {
         Some(StaleReason::NotActive)
-    } else if args.kind == AuthEmailKind::Verification && user.email_verified_at.is_some() {
-        Some(StaleReason::AlreadyVerified)
+    } else if let Some(reason) = kind_stale {
+        Some(reason)
     } else if requested_at.is_none_or(|t| Utc::now().fixed_offset() - t > max_age) {
         Some(StaleReason::RequestTooOld)
     } else {
@@ -133,7 +178,7 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
     let sent_at = Utc::now().fixed_offset();
     let mut active = user.into_active_model();
     match args.kind {
-        AuthEmailKind::Verification => {
+        AuthEmailKind::Verification | AuthEmailKind::EmailOwnership => {
             active.email_verification_token = Set(Some(digest));
             active.email_verification_sent_at = Set(Some(sent_at));
         }
@@ -174,7 +219,9 @@ pub struct SweepReport {
 /// A database error while selecting candidates. Enqueue failures are counted, not returned.
 pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
     use crate::{models::_entities::users, workers::auth_email::enqueue_auth_email};
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+    use sea_orm::{
+        sea_query::Expr, ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    };
 
     let settings = AppSettings::get(ctx)?;
     let now = Utc::now();
@@ -186,6 +233,26 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         .filter(users::Column::Status.eq("active"))
         .filter(users::Column::EmailVerifiedAt.is_null())
         .filter(users::Column::EmailVerificationSentAt.is_null())
+        .filter(
+            users::Column::EmailVerificationPurpose
+                .eq(VerificationPurpose::AccountVerification.as_str()),
+        )
+        .filter(users::Column::EmailVerificationRequestedAt.between(oldest, newest))
+        .order_by_asc(users::Column::EmailVerificationRequestedAt)
+        .limit(SWEEP_BATCH)
+        .all(&ctx.db)
+        .await?;
+    let ownership = users::Entity::find()
+        .filter(users::Column::Status.eq("active"))
+        .filter(users::Column::EmailVerifiedAt.is_not_null())
+        .filter(users::Column::EmailOwnershipVerifiedAt.is_null())
+        .filter(users::Column::EmailVerificationSentAt.is_null())
+        .filter(
+            users::Column::EmailVerificationPurpose
+                .eq(VerificationPurpose::EmailOwnership.as_str()),
+        )
+        .filter(users::Column::EmailOwnershipRequestTv.is_not_null())
+        .filter(Expr::cust("email_ownership_request_tv = token_version"))
         .filter(users::Column::EmailVerificationRequestedAt.between(oldest, newest))
         .order_by_asc(users::Column::EmailVerificationRequestedAt)
         .limit(SWEEP_BATCH)
@@ -193,6 +260,7 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         .await?;
     let reset = users::Entity::find()
         .filter(users::Column::Status.eq("active"))
+        .filter(users::Column::EmailOwnershipVerifiedAt.is_not_null())
         .filter(users::Column::ResetSentAt.is_null())
         .filter(users::Column::ResetRequestedAt.between(oldest, newest))
         .order_by_asc(users::Column::ResetRequestedAt)
@@ -208,6 +276,11 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
             generation: u.email_verification_generation,
         })
         .collect();
+    jobs.extend(ownership.iter().map(|u| AuthEmailArgs {
+        user_id: u.id,
+        kind: AuthEmailKind::EmailOwnership,
+        generation: u.email_verification_generation,
+    }));
     jobs.extend(reset.iter().map(|u| AuthEmailArgs {
         user_id: u.id,
         kind: AuthEmailKind::PasswordReset,

@@ -1,15 +1,49 @@
-//! Admin-only views (design 7.12, PLAN 1.6).
+//! Admin-only views (design 7.12, 8.14, 8.15, PLAN 1.6).
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 use crate::{
-    models::_entities::users,
+    models::{
+        _entities::{account_verification_audits, user_avatars, users},
+        account_verification_audits::AuditWithActor,
+    },
     views::{common::rfc3339, users::UserView},
 };
 
+/// Admin-only view of an `account_verification_audits` record (design 8.14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerificationAuditView {
+    pub id: Uuid,
+    pub actor_user_id: Option<Uuid>,
+    pub method: String,
+    pub source: String,
+    pub verified_at: String,
+    pub reason: Option<String>,
+}
+
+impl VerificationAuditView {
+    #[must_use]
+    pub fn new(audit: &account_verification_audits::Model, actor_pid: Option<Uuid>) -> Self {
+        Self {
+            id: audit.pid,
+            actor_user_id: actor_pid,
+            method: audit.method.clone(),
+            source: audit.source.clone(),
+            verified_at: rfc3339(audit.verified_at),
+            reason: audit.reason.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn from_with_actor(entry: &AuditWithActor) -> Self {
+        Self::new(&entry.audit, entry.actor_pid)
+    }
+}
+
 /// A user as an admin sees it: every `UserView` field plus the status audit fields. Never carries
 /// the numeric id, password hash, api key, tokens, `token_version` or lockout counters.
-/// Counts live on [`AdminUserDetailView`] (detail only).
+/// Counts and verification audits live on [`AdminUserDetailView`] (detail only).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminUserView {
     #[serde(flatten)]
@@ -21,21 +55,27 @@ pub struct AdminUserView {
 }
 
 impl AdminUserView {
+    /// Build an `AdminUserView` with an optional active avatar attached.
     #[must_use]
-    pub fn new(user: &users::Model) -> Self {
+    pub fn with_avatar(user: &users::Model, avatar: Option<&user_avatars::Model>) -> Self {
         Self {
-            base: UserView::new(user),
+            base: UserView::with_avatar(user, avatar),
             status_reason: user.status_reason.clone(),
             status_changed_at: user.status_changed_at.map(rfc3339),
             last_login_at: user.last_login_at.map(rfc3339),
             email_verified_at: user.email_verified_at.map(rfc3339),
         }
     }
+
+    /// Build an `AdminUserView` without attaching an avatar (`avatar: None`).
+    #[must_use]
+    pub fn new(user: &users::Model) -> Self {
+        Self::with_avatar(user, None)
+    }
 }
 
-/// `GET /admin/users/{id}`: the admin view plus `speaker_submission_count` (all speaker
-/// participations, any status), `registration_count` (all attendee participations, any status),
-/// and `pending_application_count` (attendee participations currently `pending`).
+/// `GET /admin/users/{id}` (API-44): the admin view plus participation counts and verification
+/// audits (design 8.14, 8.15).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminUserDetailView {
     #[serde(flatten)]
@@ -43,9 +83,33 @@ pub struct AdminUserDetailView {
     pub speaker_submission_count: u64,
     pub registration_count: u64,
     pub pending_application_count: u64,
+    pub verification_audit: Option<VerificationAuditView>,
+    pub ownership_audit: Option<VerificationAuditView>,
 }
 
 impl AdminUserDetailView {
+    /// Build an `AdminUserDetailView` with active avatar and verification/ownership audits.
+    #[must_use]
+    pub fn with_details(
+        user: &users::Model,
+        avatar: Option<&user_avatars::Model>,
+        speaker_submission_count: u64,
+        registration_count: u64,
+        pending_application_count: u64,
+        verification_audit: Option<VerificationAuditView>,
+        ownership_audit: Option<VerificationAuditView>,
+    ) -> Self {
+        Self {
+            base: AdminUserView::with_avatar(user, avatar),
+            speaker_submission_count,
+            registration_count,
+            pending_application_count,
+            verification_audit,
+            ownership_audit,
+        }
+    }
+
+    /// Build an `AdminUserDetailView` without avatar or audits (compatibility helper).
     #[must_use]
     pub fn new(
         user: &users::Model,
@@ -53,11 +117,36 @@ impl AdminUserDetailView {
         registration_count: u64,
         pending_application_count: u64,
     ) -> Self {
-        Self {
-            base: AdminUserView::new(user),
+        Self::with_details(
+            user,
+            None,
             speaker_submission_count,
             registration_count,
             pending_application_count,
+            None,
+            None,
+        )
+    }
+}
+
+/// Response of `POST /api/v1/admin/users/{user_id}/verify-account` (API-57, design 8.14).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminVerifyAccountView {
+    #[serde(flatten)]
+    pub base: AdminUserView,
+    pub verification_audit: Option<VerificationAuditView>,
+}
+
+impl AdminVerifyAccountView {
+    #[must_use]
+    pub fn new(
+        user: &users::Model,
+        avatar: Option<&user_avatars::Model>,
+        verification_audit: Option<VerificationAuditView>,
+    ) -> Self {
+        Self {
+            base: AdminUserView::with_avatar(user, avatar),
+            verification_audit,
         }
     }
 }

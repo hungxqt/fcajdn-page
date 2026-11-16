@@ -13,6 +13,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { AccountSuspendedPage } from './pages/auth/AccountSuspendedPage';
 import { AccountPage } from './pages/me/AccountPage';
 import { ApplyToSpeakPage } from './pages/me/ApplyToSpeakPage';
+import { EmailOwnershipConfirmPage } from './pages/me/EmailOwnershipConfirmPage';
 import { MyParticipationsPage } from './pages/me/MyParticipationsPage';
 import { MySubmissionDetailPage } from './pages/me/MySubmissionDetailPage';
 import { AdminEventsPage } from './pages/admin/AdminEventsPage';
@@ -22,6 +23,7 @@ import { AdminRegistrationDetailPage } from './pages/admin/AdminRegistrationDeta
 import { AdminRegistrationsQueuePage } from './pages/admin/AdminRegistrationsQueuePage';
 import { AdminReviewQueuePage } from './pages/admin/AdminReviewQueuePage';
 import { AdminSubmissionDetailPage } from './pages/admin/AdminSubmissionDetailPage';
+import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
 import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -61,6 +63,14 @@ export function AppRoutes() {
           element={
             <RequireAuth>
               <AccountPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/me/email-ownership"
+          element={
+            <RequireAuth>
+              <EmailOwnershipConfirmPage />
             </RequireAuth>
           }
         />
@@ -174,6 +184,14 @@ export function AppRoutes() {
           element={
             <RequireAdmin>
               <AdminUsersPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/users/:userId"
+          element={
+            <RequireAdmin>
+              <AdminUserDetailPage />
             </RequireAdmin>
           }
         />

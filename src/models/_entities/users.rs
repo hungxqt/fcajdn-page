@@ -39,6 +39,11 @@ pub struct Model {
     pub email_verification_requested_at: Option<DateTimeWithTimeZone>,
     pub password_reset_generation: i32,
     pub reset_requested_at: Option<DateTimeWithTimeZone>,
+    pub avatar_version: i64,
+    pub account_verification_method: Option<String>,
+    pub email_ownership_verified_at: Option<DateTimeWithTimeZone>,
+    pub email_verification_purpose: Option<String>,
+    pub email_ownership_request_tv: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -57,6 +62,8 @@ pub enum Relation {
     SpeakerSubmissionFiles,
     #[sea_orm(has_many = "super::speaker_submissions::Entity")]
     SpeakerSubmissions,
+    #[sea_orm(has_many = "super::user_avatars::Entity")]
+    UserAvatars,
     #[sea_orm(
         belongs_to = "Entity",
         from = "Column::StatusChangedBy",
@@ -106,5 +113,11 @@ impl Related<super::speaker_submission_files::Entity> for Entity {
 impl Related<super::speaker_submissions::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSubmissions.def()
+    }
+}
+
+impl Related<super::user_avatars::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::UserAvatars.def()
     }
 }

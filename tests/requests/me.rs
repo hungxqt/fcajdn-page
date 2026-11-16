@@ -1,12 +1,16 @@
 //! Endpoints #8 to #10 (design 8.4).
 
-use event_platform::app::App;
+use event_platform::{app::App, models::_entities::user_avatars};
 use loco_rs::{testing::prelude::*, TestServer};
-use sea_orm::ConnectionTrait;
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait};
 use serde_json::{json, Value};
 use serial_test::serial;
+use uuid::Uuid;
 
-use crate::support::{create_user, login, plant_reset_token, reload, TEST_PASSWORD};
+use crate::support::{
+    create_legacy_verified_user, create_manual_verified_user, create_user, login,
+    plant_reset_token, reload, TEST_PASSWORD,
+};
 
 fn json_body(text: &str) -> Value {
     serde_json::from_str(text).unwrap_or_else(|e| panic!("not JSON ({e}): {text}"))
@@ -31,6 +35,13 @@ async fn get_me_returns_the_public_view() {
         assert_eq!(body["role"], "user");
         assert_eq!(body["status"], "active");
         assert_eq!(body["email_verified"], true);
+        assert_eq!(body["avatar_version"], "0");
+        assert!(body["avatar"].is_null());
+        assert_eq!(body["verification"]["status"], "verified");
+        assert_eq!(body["verification"]["method"], "email_link");
+        assert!(body["verification"]["verified_at"].as_str().is_some());
+        assert_eq!(body["email_ownership"]["status"], "proven");
+        assert!(body["email_ownership"]["verified_at"].as_str().is_some());
         assert!(body["created_at"].as_str().unwrap().ends_with('Z'));
         for secret in ["password", "api_key", "token_version", "locked_until"] {
             assert!(body.get(secret).is_none(), "{secret} leaked: {body}");
@@ -210,6 +221,125 @@ async fn change_password_rejects_wrong_current_same_and_weak_passwords() {
             .json(&json!({"current_password": TEST_PASSWORD, "new_password": "a long new passphrase"}))
             .await;
         assert_eq!(anonymous.status_code(), 401);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn me_login_and_password_change_include_active_avatar_and_verification_badges() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "avatar-me@example.com", TEST_PASSWORD, true).await;
+        ctx.db
+            .execute_unprepared(&format!(
+                "UPDATE users SET avatar_version = 3 WHERE id = {}",
+                user.id
+            ))
+            .await
+            .unwrap();
+
+        let retired_pid = Uuid::new_v4();
+        let now = chrono::Utc::now().fixed_offset();
+        user_avatars::ActiveModel {
+            pid: Set(retired_pid),
+            user_id: Set(user.id),
+            attempt_id: Set(Uuid::new_v4()),
+            status: Set("retired".to_string()),
+            retired_reason: Set(Some("abandoned".to_string())),
+            base_version: Set(0),
+            retired_at: Set(Some(now)),
+            purge_after: Set(Some(now + chrono::Duration::hours(1))),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+
+        let active_pid = Uuid::new_v4();
+        user_avatars::ActiveModel {
+            pid: Set(active_pid),
+            user_id: Set(user.id),
+            attempt_id: Set(Uuid::new_v4()),
+            object_key: Set(Some(format!("avatars/{}/{}.webp", user.pid, active_pid))),
+            content_type: Set(Some("image/webp".to_string())),
+            size_bytes: Set(Some(1024)),
+            width: Set(Some(256)),
+            height: Set(Some(256)),
+            sha256: Set(Some("0".repeat(64))),
+            status: Set("active".to_string()),
+            base_version: Set(2),
+            upload_expires_at: Set(Some(now + chrono::Duration::minutes(5))),
+            activated_at: Set(Some(now)),
+            ..Default::default()
+        }
+        .insert(&ctx.db)
+        .await
+        .unwrap();
+
+        let login_res = request
+            .post("/api/v1/auth/login")
+            .json(&json!({"email": "avatar-me@example.com", "password": TEST_PASSWORD}))
+            .await;
+        assert_eq!(login_res.status_code(), 200, "{}", login_res.text());
+        let login_body = json_body(&login_res.text());
+        let token = login_body["access_token"].as_str().unwrap().to_string();
+
+        let expected_url = format!("/api/v1/users/{}/avatar/{}", user.pid, active_pid);
+        let assert_avatar = |view: &Value| {
+            assert_eq!(view["avatar_version"], "3");
+            let av = view["avatar"].as_object().expect("active avatar");
+            assert_eq!(av["id"], active_pid.to_string());
+            assert_eq!(av["url"], expected_url);
+            assert_eq!(av["content_type"], "image/webp");
+            assert_eq!(av["width"], 256);
+            assert_eq!(av["height"], 256);
+            assert_eq!(av["size_bytes"], 1024);
+            assert!(av["updated_at"].as_str().unwrap().ends_with('Z'));
+            assert!(!av.contains_key("object_key"));
+            assert!(!av.contains_key("sha256"));
+        };
+        assert_avatar(&login_body["user"]);
+
+        let (me_status, me_body) = me(&request, &token).await;
+        assert_eq!(me_status, 200);
+        assert_avatar(&me_body);
+
+        let patch_res = request
+            .patch("/api/v1/me")
+            .authorization_bearer(&token)
+            .json(&json!({"name": "Updated Name"}))
+            .await;
+        assert_eq!(patch_res.status_code(), 200);
+        assert_avatar(&json_body(&patch_res.text()));
+
+        let pw_res = request
+            .post("/api/v1/me/password")
+            .authorization_bearer(&token)
+            .json(&json!({"current_password": TEST_PASSWORD, "new_password": "new long passphrase 42"}))
+            .await;
+        assert_eq!(pw_res.status_code(), 200);
+        assert_avatar(&json_body(&pw_res.text())["user"]);
+
+        // Manual & legacy users show verified account gate + unproven ownership.
+        let manual =
+            create_manual_verified_user(&ctx, "manual-view@example.com", TEST_PASSWORD).await;
+        let manual_token = login(&request, "manual-view@example.com", TEST_PASSWORD).await;
+        let (_, manual_me) = me(&request, &manual_token).await;
+        assert_eq!(manual_me["id"], manual.pid.to_string());
+        assert_eq!(manual_me["email_verified"], true);
+        assert_eq!(manual_me["verification"]["status"], "verified");
+        assert_eq!(manual_me["verification"]["method"], "admin_manual");
+        assert_eq!(manual_me["email_ownership"]["status"], "unproven");
+        assert!(manual_me["email_ownership"]["verified_at"].is_null());
+
+        let legacy =
+            create_legacy_verified_user(&ctx, "legacy-view@example.com", TEST_PASSWORD).await;
+        let legacy_token = login(&request, "legacy-view@example.com", TEST_PASSWORD).await;
+        let (_, legacy_me) = me(&request, &legacy_token).await;
+        assert_eq!(legacy_me["id"], legacy.pid.to_string());
+        assert_eq!(legacy_me["verification"]["status"], "verified");
+        assert!(legacy_me["verification"]["method"].is_null());
+        assert_eq!(legacy_me["email_ownership"]["status"], "unproven");
     })
     .await;
 }

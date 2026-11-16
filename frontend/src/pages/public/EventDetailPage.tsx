@@ -299,7 +299,7 @@ export function EventDetailPage() {
             ? `Lý do: ${event.cancellation_reason}`
             : 'Ban tổ chức đã hủy sự kiện này.'}
           {event.cancelled_at
-            ? ` (${formatEventDateTime(event.cancelled_at, event.timezone)})`
+            ? ` (${formatEventDateTime(event.cancelled_at)})`
             : ''}
         </Alert>
       ) : null}
@@ -335,7 +335,7 @@ export function EventDetailPage() {
               <div className="flex items-start gap-2">
                 <Calendar size={16} style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
                 <span className="tabular-nums">
-                  {formatDateRange(event.starts_at, event.ends_at, event.timezone)}
+                  {formatDateRange(event.starts_at, event.ends_at)}
                 </span>
               </div>
               <div className="flex items-start gap-2">
@@ -417,14 +417,14 @@ export function EventDetailPage() {
               {event.registration_closes_at ? (
                 <div className="flex items-center justify-between text-xs text-subtle">
                   <span>Hạn đăng ký</span>
-                  <span>{formatEventDateTime(event.registration_closes_at, event.timezone)}</span>
+                  <span>{formatEventDateTime(event.registration_closes_at)}</span>
                 </div>
               ) : null}
 
               {event.cancellation_deadline ? (
                 <div className="flex items-center justify-between text-xs text-subtle">
                   <span>Hạn hủy đăng ký</span>
-                  <span>{formatEventDateTime(event.cancellation_deadline, event.timezone)}</span>
+                  <span>{formatEventDateTime(event.cancellation_deadline)}</span>
                 </div>
               ) : null}
 
@@ -433,10 +433,7 @@ export function EventDetailPage() {
                   <span>Hạn nộp đề xuất diễn giả</span>
                   <span>
                     {event.speaker_application_window.closes_at
-                      ? formatEventDateTime(
-                          event.speaker_application_window.closes_at,
-                          event.timezone,
-                        )
+                      ? formatEventDateTime(event.speaker_application_window.closes_at)
                       : 'Tới khi bắt đầu'}
                   </span>
                 </div>

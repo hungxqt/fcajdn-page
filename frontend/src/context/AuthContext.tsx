@@ -1,5 +1,20 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { apiFetch, ApiError, setUnauthorizedHandler } from '../lib/api';
+import {
+  clearAvatarCache,
+  clearPendingAvatarAttempt,
+  revokeUserPreviousAvatar,
+  setAvatarUnauthorizedHandler,
+} from '../lib/avatarCache';
 import { clearSession, loadSession, saveSession } from '../lib/storage';
 import type { LoginResponse, MessageResponse, UserView } from '../types/api';
 
@@ -29,98 +44,172 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState<boolean>(() => Boolean(loadSession()));
   const [suspendedReason, setSuspendedReason] = useState<string | null>(null);
 
-  const logout = useCallback(() => {
-    clearSession();
-    setUser(null);
+  const userRef = useRef<UserView | null>(null);
+  const stateEpochRef = useRef(0);
+  const activeMeAbortRef = useRef<AbortController | null>(null);
+
+  const applyUserState = useCallback((nextUser: UserView | null) => {
+    const prevAvatarId = userRef.current?.avatar?.id;
+    const nextAvatarId = nextUser?.avatar?.id;
+    if (prevAvatarId && prevAvatarId !== nextAvatarId) {
+      revokeUserPreviousAvatar(prevAvatarId, nextAvatarId);
+    }
+    userRef.current = nextUser;
+    setUser(nextUser);
   }, []);
+
+  const cancelPendingMeFetch = useCallback(() => {
+    stateEpochRef.current += 1;
+    activeMeAbortRef.current?.abort();
+    activeMeAbortRef.current = null;
+  }, []);
+
+  const setUserDirectly = useCallback(
+    (nextUser: UserView | null) => {
+      cancelPendingMeFetch();
+      if (!nextUser) {
+        clearAvatarCache();
+      }
+      applyUserState(nextUser);
+      setLoading(false);
+    },
+    [applyUserState, cancelPendingMeFetch],
+  );
+
+  const logout = useCallback(() => {
+    cancelPendingMeFetch();
+    clearSession();
+    clearAvatarCache();
+    clearPendingAvatarAttempt();
+    applyUserState(null);
+    setLoading(false);
+  }, [applyUserState, cancelPendingMeFetch]);
 
   const refreshUser = useCallback(async (): Promise<UserView | null> => {
     const session = loadSession();
     if (!session) {
-      setUser(null);
+      cancelPendingMeFetch();
+      clearAvatarCache();
+      applyUserState(null);
       setLoading(false);
       return null;
     }
+
+    activeMeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeMeAbortRef.current = controller;
+    const requestEpoch = ++stateEpochRef.current;
+
     try {
-      const me = await apiFetch<UserView>('/api/v1/me', { skipAuthRedirect: true });
+      const me = await apiFetch<UserView>('/api/v1/me', {
+        skipAuthRedirect: true,
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted || stateEpochRef.current !== requestEpoch) {
+        return null;
+      }
       if (me.status === 'suspended') {
         clearSession();
-        setUser(null);
+        clearAvatarCache();
+        applyUserState(null);
         setSuspendedReason('Tài khoản của bạn đã bị tạm khóa.');
         return null;
       }
-      setUser(me);
+      applyUserState(me);
       setSuspendedReason(null);
       return me;
     } catch (err) {
+      if (
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        controller.signal.aborted ||
+        stateEpochRef.current !== requestEpoch
+      ) {
+        return null;
+      }
       if (err instanceof ApiError && err.code === 'account_suspended') {
         clearSession();
-        setUser(null);
+        clearAvatarCache();
+        applyUserState(null);
         setSuspendedReason(err.description);
         return null;
       }
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
         clearSession();
-        setUser(null);
+        clearAvatarCache();
+        applyUserState(null);
       }
       return null;
     } finally {
-      setLoading(false);
+      if (activeMeAbortRef.current === controller) {
+        activeMeAbortRef.current = null;
+      }
+      if (stateEpochRef.current === requestEpoch) {
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [applyUserState, cancelPendingMeFetch]);
 
   useEffect(() => {
-    setUnauthorizedHandler(() => {
-      setUser(null);
-    });
-    return () => setUnauthorizedHandler(null);
-  }, []);
+    const handleUnauthorized = () => {
+      cancelPendingMeFetch();
+      clearAvatarCache();
+      applyUserState(null);
+      setLoading(false);
+    };
+    setUnauthorizedHandler(handleUnauthorized);
+    setAvatarUnauthorizedHandler(handleUnauthorized);
+    return () => {
+      setUnauthorizedHandler(null);
+      setAvatarUnauthorizedHandler(null);
+    };
+  }, [applyUserState, cancelPendingMeFetch]);
 
   useEffect(() => {
-    if (!loadSession()) return;
     let active = true;
-    apiFetch<UserView>('/api/v1/me', { skipAuthRedirect: true })
-      .then((me) => {
-        if (!active) return;
-        if (me.status === 'suspended') {
-          clearSession();
-          setUser(null);
-          setSuspendedReason('Tài khoản của bạn đã bị tạm khóa.');
-          return;
+    if (loadSession()) {
+      Promise.resolve().then(() => {
+        if (active) {
+          void refreshUser();
         }
-        setUser(me);
-        setSuspendedReason(null);
-      })
-      .catch((err) => {
-        if (!active) return;
-        if (err instanceof ApiError && err.code === 'account_suspended') {
-          clearSession();
-          setUser(null);
-          setSuspendedReason(err.description);
-        } else if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          clearSession();
-          setUser(null);
-        }
-      })
-      .finally(() => {
-        if (active) setLoading(false);
       });
+    }
     return () => {
       active = false;
+      activeMeAbortRef.current?.abort();
+      activeMeAbortRef.current = null;
+      clearAvatarCache();
     };
-  }, []);
+  }, [refreshUser]);
 
-  const login = useCallback(async (email: string, password: string): Promise<UserView> => {
-    setSuspendedReason(null);
-    const data = await apiFetch<LoginResponse>('/api/v1/auth/login', {
-      method: 'POST',
-      body: { email: email.trim(), password },
-      skipAuthRedirect: true,
-    });
-    saveSession(data.access_token, data.expires_in);
-    setUser(data.user);
-    return data.user;
-  }, []);
+  useEffect(() => {
+    const handleFocus = () => {
+      if (userRef.current && loadSession()) {
+        void refreshUser();
+      }
+    };
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, [refreshUser]);
+
+  const login = useCallback(
+    async (email: string, password: string): Promise<UserView> => {
+      setSuspendedReason(null);
+      const data = await apiFetch<LoginResponse>('/api/v1/auth/login', {
+        method: 'POST',
+        body: { email: email.trim(), password },
+        skipAuthRedirect: true,
+      });
+      cancelPendingMeFetch();
+      clearAvatarCache();
+      saveSession(data.access_token, data.expires_in);
+      applyUserState(data.user);
+      setLoading(false);
+      return data.user;
+    },
+    [applyUserState, cancelPendingMeFetch],
+  );
 
   const register = useCallback(
     async (params: {
@@ -147,10 +236,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await apiFetch<void>('/api/v1/auth/logout-all', { method: 'POST', skipAuthRedirect: true });
     } finally {
+      cancelPendingMeFetch();
       clearSession();
-      setUser(null);
+      clearAvatarCache();
+      clearPendingAvatarAttempt();
+      applyUserState(null);
+      setLoading(false);
     }
-  }, []);
+  }, [applyUserState, cancelPendingMeFetch]);
 
   const clearSuspendedFlag = useCallback(() => {
     setSuspendedReason(null);
@@ -167,10 +260,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       logoutAll,
       refreshUser,
-      setUserDirectly: setUser,
+      setUserDirectly,
       clearSuspendedFlag,
     }),
-    [user, loading, suspendedReason, login, register, logout, logoutAll, refreshUser, clearSuspendedFlag],
+    [
+      user,
+      loading,
+      suspendedReason,
+      login,
+      register,
+      logout,
+      logoutAll,
+      refreshUser,
+      setUserDirectly,
+      clearSuspendedFlag,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

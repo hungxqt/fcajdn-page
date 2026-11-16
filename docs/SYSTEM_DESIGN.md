@@ -8,6 +8,7 @@
 | Trạng thái | **Baseline Implementation = Implemented; Post-`ce151f1` Remediation (`BL-01..BL-17`) = Implemented & Locally Verified (PG-17 / MinIO / Vitest / stub-compose rehearsal); External & Decision Gates = Pending (AWS S3 thật `V27/V28/V35`, release `V11`, live Compose `V51`, `Q47–Q51`/`Q39`/`Q44`/`V26`); Phase 6 Acceptance = Pending (điều kiện ở 16.2 và 18.4).** v1.3 thay mô hình Speaker toàn cục của v1.2 bằng mô hình event do Admin quản lý, trong đó Attendee và Speaker là loại tham gia theo từng event; thêm đơn trình bày, duyệt đơn, chương trình công khai và tệp trình bày trên object storage riêng tư; giữ nguyên xác thực, outbox, retry, lease và fencing của v1.2; đã hiện thực lộ trình chuyển đổi M1–M6, Vite SPA cùng origin, P6-R và toàn bộ khắc phục `F01–F12` + `V37` + `V52` trên `main` (working tree atop `ce151f1`). Chi tiết ở "Lịch sử phiên bản" và 18.3–18.4. **Đề xuất v1.4 (2026-11-16): Đăng ký tham dự dựa trên duyệt (Approval-Based Attendee Registration) = Proposed — chỉ là thiết kế, chưa Implemented, chưa Verified; không làm thay đổi trạng thái Implemented/Verified của v1.3 hay nghiệm thu Phase 6 (xem 0.11, 16.7, 18.2.3).** |
 | Ngày | 2026-11-15 (bản thiết kế v1.3 ngày 2026-11-14; đường cơ sở `ce151f1` và đợt khắc phục Phase 6 trên `main` ngày 2026-11-15) |
 | Phạm vi | MVP |
+| Revision đề xuất bổ sung | **v1.5 (2026-11-16): Proposed / Pending implementation**, avatar và account verification; không thay trạng thái baseline/v1.4 (0.12) |
 | Đường cơ sở hiện thực | `main` (2026-11-15, working tree atop `ce151f1`): **Đã hiện thực (Implemented)** mô hình v1.3 (Milestones M1–M6) + toàn bộ khắc phục Phase 6 (`BL-01..BL-17` / `F01–F12` / `V27–V52`); **Xác minh cục bộ: Verified on PG-17 / MinIO / Vitest / stub-compose rehearsal** (`153` lib / `1` ignored, `442` mod, `312` e2e, `24` frontend Vitest, `0` thất bại sau lần sửa mã cuối); **Phụ thuộc ngoài & quyết định mở: Pending** (AWS S3 thật `V27/V28/V35`, release Argon2 `V11`, diễn tập Compose đa container `V51`, `Q47–Q51`/`Q39`/`Q44`); **Nghiệm thu Phase 6: Pending** |
 | Phiên bản Loco tham chiếu | `loco-rs` 1.3.1 (phát hành 2026-11-05). Hành vi queue/mailer/storage đối chiếu với mã nguồn tại tag `v1.3.1` (commit `3ddc279`) của https://github.com/loco-rs/loco. Bản v1.0 tham chiếu `master` tại commit `0fce092`; các file liên quan không khác về hành vi đã dùng. |
 | Thành phần đi kèm Loco 1.3.1 | SeaORM 2.0, Axum 0.8, sqlx 0.9, lettre 0.11, OpenDAL (`storage_aws_s3`), Rust MSRV 1.94 (dự án dùng 1.95.0) |
@@ -23,8 +24,11 @@
 | v1.3 (rà soát tài liệu) | 2026-11-15 | Rà soát thiết kế v1.3 tại `ce151f1` | Bản rà soát tài liệu lịch sử theo `SYSTEM_DESIGN_v1.3_REVIEW` F01–F12, tách MinIO và AWS S3, bổ sung API-49, V27–V53, Q47–Q51, ADR-022 `Risk Acceptance Proposed`, cổng Phase 6 ở 18.4 |
 | v1.3 (hiện thực & kiểm chứng Phase 6) | 2026-11-15 | **Implemented & Locally Verified; External/Decision Gates Pending; Phase 6 Acceptance = Pending** | Hiện thực & kiểm chứng cục bộ toàn bộ backlog `BL-01..BL-17` atop `ce151f1`: `V52` (`API-49` `409 last_admin_protected` + khóa tăng dần + deadlock-free `events.rs`), `V43`/`V44` (`can_view_own_participation` + test `/me/*`), `V31`–`V33` (quota `(user, event)` + advisory lock + M6 `ix_event_participations_user_event`), `V34`–`V38` (`SubmissionStorage::RawS3` bỏ `RetryLayer`, remaining TTL, grace purge, retention `completed`+`pending`, `Barrier` race tests), `V39`/`V40`/`V46`/`V47` (lọc SQL `time`/`event_id`/`sort` + UI), `V41`/`V42`/`V45`/`V49`/`V51` (`auth_timing`, `db_roles` PG-17, `deploy/m5_gate.sh`, `deploy/release.sh --maintenance`, `tc_mig_01..08`); đồng bộ ánh xạ 15.7 (V30) và các trạng thái ở 18.3–18.4 |
 | v1.4 (đề xuất) | 2026-11-16 | **Proposed (chỉ thiết kế); không Implemented; không Verified; mọi hạng mục là Pending implementation** | Đăng ký tham dự dựa trên duyệt: đơn đăng ký `pending` kèm lý do bắt buộc không chiếm sức chứa; Admin duyệt (`registered`) hoặc từ chối (`rejected`); chỉ `registered` tiêu thụ `registered_count`; bảng mới `attendee_applications` (1:1 với bản ghi tham gia `attendee`); đăng ký lại sau `cancelled`/`rejected` tạo bản ghi mới và phải được duyệt lại; API-17..20 và API-36 đổi hợp đồng, API-50..53 mới; thông báo giao dịch qua outbox; ADR-025..027; Q52..Q60; V54..V60; test TC-APP; pha R1..R5 (16.7). Giữ nguyên v1.2, v1.3, các phát hiện khắc phục và trạng thái Phase 6 |
+| v1.5 (đề xuất) | 2026-11-16 | **Proposed; Pending implementation; chưa Implemented, chưa Verified** | Avatar, manual account verification và danh sách mọi tài khoản; API-54..61; ADR-028..030; Q61..67; V61..68. Độc lập với đề xuất attendee v1.4; xem 0.12, 16.8. **Tinh chỉnh r2 (2026-11-16, vẫn Proposed):** tách account verification và email ownership (7.14), recovery/If-Match avatar (8.18), body limit theo route khớp Loco/nginx thực tế (13.6.1), trình bày thời gian frontend không nhãn múi giờ (8.17 — phần duy nhất có mã, chỉ frontend) |
 
 **Quy ước trong tài liệu**
+
+- **Đề xuất v1.5:** chỉ các khối mang nhãn v1.5 mô tả hợp đồng mới; mọi phần baseline, bằng chứng và trạng thái v1.2/v1.3/v1.4 giữ nguyên. Chưa cho phép triển khai. Khi có khác biệt, khối v1.5 là đặc tả đề xuất thay thế đúng phần được chỉ rõ, không phải mô tả mã đang chạy.
 
 - **[Loco]**: tính năng framework cung cấp sẵn, đã được kiểm tra trong tài liệu hoặc mã nguồn Loco 1.3.1.
 - **[App]**: thành phần ứng dụng phải tự phát triển.
@@ -308,6 +312,16 @@ Bảng này là bản đồ đối chiếu nhanh giữa đường cơ sở lịc
 
 ---
 
+### 0.12. Đề xuất v1.5: avatar và account verification
+
+Revision riêng ngày 2026-11-16, **Proposed / Pending implementation**, không Implemented/Verified/Accepted; không đổi nghiệm thu Phase 6. Bản đồ tác động: FR 2.9; storage 4.6; transaction 5.9; schema 6.15; auth 7.14; API/SPA 8.13..16; workflow 9.11; worker 10.16; security 11.19; reliability 12.6; config 13.6; rollout 14.9; test 15.8; roadmap 16.8; ADR-028..030; gates 18.5; đối soát 19.6.
+
+Danh mục kết hợp có **61 endpoint nghiệp vụ: 49 baseline v1.3 + 4 Proposed v1.4 (API-50..53) + 8 Proposed v1.5 (API-54..61)**, không tính health/fallback/alias. Xác minh **tài khoản** độc lập hoàn toàn với duyệt **đơn tham dự event**; không đổi participation, counter, role hay status khi xác minh.
+
+**Nguồn thẩm quyền khi đọc v1.5 (tinh chỉnh r2).** Account verification, email ownership, reset/recovery và email eligibility: **7.14** (API ở 8.14, 8.19; worker 10.16). If-Match, attempt, retry và recovery avatar: **8.18**. Body limit/proxy: **13.6.1**. Trình bày thời gian: **8.17**. Các khối v1.5 khác tóm tắt và tham chiếu về đây; khi chênh lệch, nguồn thẩm quyền thắng. Đoạn baseline nào bị v1.5 thay đều có ghi chú tại chỗ nêu đúng nhánh bị thay; phần còn lại của baseline v1.3 vẫn áp dụng.
+
+**Trạng thái mã trong revision này.** Chỉ thay đổi trình bày thời gian ở frontend (8.17) được hiện thực và kiểm thử (Vitest, build, lint; 2026-11-16). Không có mã backend, migration, avatar hay account verification; API-54..61, N1/N2 và V61..V68 vẫn **Pending**.
+
 ## 1. System Overview
 
 **Hiện trạng v1.2.** Hệ thống đang chạy trên `main` cho phép Speaker toàn cục (vai trò `speaker`, được Admin duyệt qua đơn Speaker) tự tạo, sửa và publish event của mình; mỗi event có đúng một Speaker (`events.speaker_id`). **Đích v1.3.** Chỉ Admin quản lý event; người dùng tham gia từng event với tư cách Người tham dự (Attendee) hoặc Speaker, và Speaker được duyệt theo từng event. **Chuyển đổi** ở 16.3 và 16.4. Mục này mô tả đích v1.3. **Đề xuất v1.4 (Proposed).** Ở v1.3 đăng ký tham dự được xác nhận ngay; v1.4 đề xuất đổi thành đơn đăng ký có lý do bắt buộc, chỉ chiếm suất sau khi Admin duyệt (0.11, 2.3.5, 2.5). Các đoạn của mục 1 không gắn nhãn v1.4 mô tả đường cơ sở v1.3.
@@ -323,7 +337,7 @@ Xây dựng nền tảng cho phép Admin tổ chức event (offline, online, hyb
 | Trong phạm vi | Ngoài phạm vi MVP |
 |---|---|
 | Đăng ký, đăng nhập email + mật khẩu, xác minh email, quên mật khẩu | OAuth/SSO, magic link, 2FA/MFA |
-| Hồ sơ cá nhân (xem, sửa tên, đổi mật khẩu) | Đổi email, xóa tài khoản theo yêu cầu (GDPR), avatar |
+| Hồ sơ cá nhân (xem, sửa tên, đổi mật khẩu) | Đổi email, xóa tài khoản theo yêu cầu (GDPR); avatar ngoài baseline v1.3, được đề xuất riêng ở v1.5 (1.7) |
 | Admin tạo, sửa, xóa draft, publish, hủy event; cấu hình sức chứa, các hạn đăng ký và nộp đơn, giới hạn Speaker; tự động `completed` | Vé có phí, thanh toán, mã giảm giá, waitlist, check-in, recurring event, đồng tổ chức |
 | Đăng ký/hủy đăng ký tham dự (Attendee), kiểm soát sức chứa (v1.3: xác nhận ngay; **Đề xuất v1.4**: nộp đơn kèm một lý do bắt buộc, Admin duyệt hoặc từ chối, người nộp xem trạng thái và kết quả, chỉ đơn đã duyệt chiếm suất) | Đăng ký hộ, đăng ký nhóm, bộ câu hỏi tùy biến (v1.4 chỉ có đúng một trường lý do cố định), waitlist, duyệt hàng loạt, tự động duyệt |
 | Đơn trình bày theo event (chủ đề, mô tả, tiểu sử, tag, thời lượng, ghi chú gửi Admin), sửa khi chờ duyệt, rút đơn; Admin duyệt/từ chối có ghi chú; nhiều Speaker đã duyệt mỗi event; chương trình công khai | Nhiều chủ đề cho một Speaker trong một event (Q33), trạng thái yêu cầu chỉnh sửa riêng, Admin gỡ Speaker đã duyệt (Q42), xếp lịch phiên trình bày |
@@ -364,7 +378,7 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 - A3. Event chỉ publish **một lần**. Không có "unpublish". Event đã publish chỉ có thể cancel hoặc completed.
 - A4. Chỉ gửi thông báo cho người dùng **đã đồng ý** nhận loại email tương ứng: preference `event_published` dạng opt-in, mặc định tắt. Cách thu thập đồng ý chờ Product (Q27).
 - A5. Hủy đăng ký tham dự được phép tới `cancellation_deadline` của event, mặc định là `starts_at`.
-- A6. Quyền Admin chỉ cấp qua CLI task, không cấp qua API.
+- A6. Baseline v1.3 hiện hành: Operator cấp Admin qua CLI; Admin active cấp/thu hồi qua API-49 cho người khác, bảo vệ Admin active cuối cùng (7.9.1). Quy tắc chỉ CLI thuộc lịch sử trước API-49.
 - Mỗi user có tối đa **một** tham gia đang hoạt động cho mỗi event, bất kể loại (Q32); mỗi Speaker có một đơn đang hoạt động cho mỗi event (Q33); duyệt Speaker là bắt buộc (Q31); Speaker không tính vào sức chứa Attendee (Q35); tệp trình bày là tùy chọn khi nộp đơn (Q34) và luôn riêng tư (Q37).
 - A16. Phạm vi người nhận của một lần publish được giới hạn theo **ID**: user có `id <= fanout_upper_bound`, với `fanout_upper_bound` là `max(users.id)` mà transaction publish nhìn thấy. Đây là giới hạn ID, **không** phải ranh giới "đã commit trước publish". Điều kiện nhận được đánh giá khi fan-out xét tới user và kiểm tra lại ngay trước khi gửi (10.5.1, Q28, Q29).
 - **Đề xuất v1.4.** A23. Nộp đơn đăng ký tham dự không bao giờ giữ suất; chỉ Admin duyệt mới tiêu thụ suất (ADR-025). A24. Người nộp đơn phải nêu lý do (bắt buộc, 10–1000 ký tự, Q52); lý do và ghi chú duyệt là dữ liệu riêng tư của chủ đơn và Admin. A25. Hủy đăng ký đã xác nhận vẫn theo A5 (`cancellation_deadline`); rút đơn `pending` được phép tới `starts_at` (Q56). Đăng ký lại sau `cancelled`/`rejected` tạo đơn mới và phải được duyệt lại (ADR-026, Q55).
@@ -396,6 +410,14 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 | Không dùng | Redis, Kafka, RabbitMQ, Kubernetes, microservices trong MVP | ADR-009, ADR-010 |
 
 ---
+
+### 1.7. MVP bổ sung — Đề xuất v1.5
+
+Avatar trong bảng ngoài phạm vi 1.2 chỉ còn là quyết định baseline; v1.5 đưa upload/thay/xóa ảnh của chính user vào MVP. Avatar hiện ở hồ sơ, header và Admin list/detail. Admin được xem, không sửa ảnh người khác. Không cần đăng xuất/đăng nhập để cập nhật ảnh.
+
+**Mặc định đề xuất Q61:** chưa đưa avatar vào chương trình công khai API-16; không khôi phục hồ sơ Speaker toàn cục đã bỏ ở v1.3. Công khai ảnh Speaker cần quyết định consent/quyền đọc riêng; duyệt đơn không tự công khai ảnh. Đây chưa là quyết định Product được chấp thuận.
+
+Admin thấy mọi tài khoản commit thành công, kể cả không có email/job/token. Admin có thể xác minh tài khoản không cần email/token, nhưng người chưa được xác minh vẫn không được đăng nhập. Manual verification không cấp JWT thay user, không chứng minh mailbox ownership. **Account verification** (cổng đăng nhập, `email_verified_at`) và **email ownership** (bằng chứng người giữ tài khoản kiểm soát hộp thư, `email_ownership_verified_at`, điều kiện cho reset mật khẩu) là hai khái niệm riêng (7.14). Bảng 1.2 vẫn mô tả baseline v1.3 (không có avatar); 1.7 là phạm vi đề xuất v1.5, chỉ có hiệu lực khi G2 (16.8) được thông qua.
 
 ## 2. Functional Requirements
 
@@ -916,6 +938,29 @@ Tệp riêng tư với chủ đơn và Admin; chưa bao giờ công khai (Q37). 
 
 ---
 
+### 2.9. Functional requirements — Đề xuất v1.5
+
+| ID | Yêu cầu | API / test / gate |
+|---|---|---|
+| FR-AV-01 | Own upload JPEG/PNG/WebP ≤2 MiB, validate và normalize backend | API-54; TC-AV-01/02; V61 |
+| FR-AV-02 | Atomic replacement, giữ ảnh cũ khi lỗi, chống ghi đè từ tab cũ | API-54; TC-AV-03/04; V62 |
+| FR-AV-03 | Own removal về placeholder; cleanup upload bỏ dở/ảnh cũ có retry | API-55; TC-AV-05/06; V62 |
+| FR-AV-04 | Profile/header/Admin cùng ảnh hiện hành, không login lại, private delivery | API-08/43/44/56; TC-AV-07/08; V63 |
+| FR-ACV-01 | Admin active xác nhận rõ ràng để verify account; không cần email/token | API-57; TC-ACV-01/02; V64 |
+| FR-ACV-02 | No-op nếu đã account verified; không đổi role/status/password/event; suspended không login | API-57; TC-ACV-03/04; V64 |
+| FR-ACV-03 | Transactional reauthorization, clear token, tăng generation, chống verify/resend/job races | API-02/03/57; TC-ACV-05/06; V65 |
+| FR-ACV-04 | Audit nguyên tử, phân biệt email/manual/legacy unknown, không ghi credential | API-44/57; TC-ACV-07/08; V64 |
+| FR-AUL-01 | All users mặc định, kể cả unverified/no-email/expired-token | API-43/44; TC-AUL-01; V66 |
+| FR-AUL-02 | Verification filter độc lập role/status, SQL search/sort/page/count kết hợp đúng | API-43; TC-AUL-02/03; V66 |
+| FR-AUL-03 | Badge, detail, contextual Verify Account + confirmation, UI update tại chỗ | API-43/44/57; TC-AUL-04/05; V66 |
+| FR-AV-05 | Thất bại xác định trả attempt đã retire để thử lại ngay bằng UUID mới; kết quả không rõ được đối soát/hủy qua API-61/60; không chờ hết TTL; request trễ không ghi đè hay khôi phục ảnh | API-54/55/60/61; TC-AV-09..15; V62/V63 |
+| FR-OWN-01 | Account verification và email ownership là hai bằng chứng riêng; manual/legacy/CLI không đặt ownership | API-02/57; TC-OWN-01/02; V68 |
+| FR-OWN-02 | Reset mật khẩu (mint và redeem) chỉ khi ownership đã chứng minh; reset không đặt account gate hay ownership | API-05/06; TC-OWN-01; V68 |
+| FR-OWN-03 | User active đã account verified chứng minh ownership bằng mật khẩu hiện tại + token, trong phiên của đúng tài khoản | API-58/59; TC-OWN-03; V68 |
+| FR-OWN-04 | Email event theo predicate ownership nếu Q63 chấp thuận; recovery khi chưa có ownership theo quy trình Q66 (không có endpoint) | 10.16; TC-OWN-04/05; V68 |
+
+Mở rộng FR-ADM-01 bằng FR-AUL. `users.status` vẫn chỉ `active | suspended`; **không thêm pending_verification**. Verification suy ra từ timestamp, không suy luận queued/sent/delivered từ trạng thái này.
+
 ## 3. Non-Functional Requirements
 
 Các con số dưới đây là **[Target]**: mục tiêu thiết kế cần Product/Ops xác nhận, đặc biệt sau khi có ước lượng tải thực tế (xem Q1 mục 18). Các mục tiêu của v1.2 được giữ; v1.3 bổ sung yêu cầu cho đơn trình bày và tệp trình bày. Kết quả load test của Phase 6 WS-C (`docs/load-test-report.md`) đo trên mô hình v1.2 và phải chạy lại ở P6-R (16.5).
@@ -1004,6 +1049,14 @@ Các biện pháp: index theo truy vấn chính (mục 6), phân trang bắt bu�
 Job queue nằm trong cùng database nên được backup cùng lúc. Sau khi khôi phục về một thời điểm cũ, chạy sweep để enqueue lại outbox/email chưa hoàn tất (xem 12.5). Metadata tệp ở DB và object ở storage được sao lưu riêng; sau khi khôi phục, chạy truy vấn đối soát tệp (19.3.2) để phát hiện dòng `active` thiếu object và object không có dòng (4.5.10).
 
 ---
+
+### 3.10. NFR — Đề xuất v1.5
+
+- NFR-AV-01: input tối đa 2,097,152 byte; mỗi chiều 32..4096px, tổng ≤16,777,216 pixels; decoder memory ≤128 MiB/request, tối đa 2 decode/API process. Decoder phải có giới hạn nội tại; timeout async không có nghĩa CPU decode đã dừng. Output một frame WebP ≤512×512, ≤2 MiB, giữ tỉ lệ/alpha, không phóng to.
+- NFR-AV-02: mục tiêu decode ≤2s và upload processing p95 <3s (không gồm mạng client); request timeout vẫn 10s, handler budget nội bộ 8 s (8.18.4). Chưa benchmark; V61/V67 cần đo tài nguyên và tải.
+- NFR-ACV-01: audit + account transition atomic, lock_timeout 3s, không SMTP/storage trong transaction; lỗi audit rollback.
+- NFR-AUL-01: list/count cùng snapshot, không N+1; mục tiêu p95 <500ms trên 100.000 tài khoản ở staging có cấu hình được ghi nhận, V66.
+- NFR-AV-03: cảnh báo pending quá hạn, retired chưa purge >1h, codec/storage/audit failures; log ID/kết quả, không bytes/tên file gốc/reason/token/credential.
 
 ## 4. System Architecture
 
@@ -1427,6 +1480,32 @@ Object storage là một kho dữ liệu thứ hai ngoài PostgreSQL. Sao lưu v
 
 ---
 
+### 4.6. Avatar storage — Đề xuất v1.5
+
+| Phương án | Đánh giá |
+|---|---|
+| Presigned PUT như presentation | Giảm băng thông API nhưng thêm init/complete, expiry/late PUT và vẫn phải tải ảnh về để decode; validation presentation không đủ cho ảnh |
+| **Backend-mediated PUT (chọn MVP)** | Một request nhỏ ≤2 MiB, kiểm byte và normalize trước lưu; thêm CPU/băng thông có giới hạn, ít trạng thái client hơn. Reuse Loco/OpenDAL storage, không SDK/dịch vụ mới |
+
+```mermaid
+flowchart LR
+    SPA[SPA cùng origin] -->|PUT multipart và GET Bearer| API[Avatar service: validate/normalize]
+    API -->|transaction ngắn| DB[(users/user_avatars)]
+    API -->|PUT/GET ngoài transaction| S3[(Bucket private: avatars/)]
+    Task[avatar_cleanup: scheduler hiện có] --> DB
+    Task -->|DELETE ngoài transaction| S3
+```
+
+**Validation:** đúng một multipart part `file`; declared MIME image/jpeg, image/png hoặc image/webp phải khớp signature và decoder tương ứng. Không tin filename/extension/Content-Length, đếm byte khi streaming kể cả chunked. Reject SVG/GIF/HTML/executable, signature giả, ảnh truncated/malformed, animation/multiple frames, trailing data ngoài container, dimension/decompression bomb trước cấp phát lớn. Decode đầy đủ rồi encode mới, tuyệt đối không trả bytes nguồn. Apply EXIF orientation, chuyển sRGB, bỏ EXIF/GPS/XMP/comment/profile thừa; giữ alpha, resize giữ tỉ lệ. Không lưu bản gốc/tên file gốc. Codec cần spike/dependency review V61, không giả định Loco có image processor. MVP không crop editor, hiển thị vòng tròn object-fit cover.
+
+**Lifecycle:** normalize có giới hạn trong memory → tx khóa owner users, kiểm auth/version/quota, tạo pending với key server sinh `avatars/<user_pid>/<avatar_pid>.webp` và UUID mới → commit → PUT WebP ngoài tx → tx khóa users rồi avatar, kiểm lại auth/version/pending/deadline, retire active cũ và activate mới + avatar_version tăng một → commit. Không rename/copy, không overwrite/reuse key, không nhận object_key/bucket/URL/user_id từ client. Pending không được delivery; partial unique bảo đảm một pending và một active/user. Old active chỉ retired cùng commit new active, nên mọi lỗi trước commit giữ ảnh cũ.
+
+Recovery/attempt fence theo 8.18 thay quy tắc chờ pending của bản v1.5 trước. Pending TTL 5 phút chỉ fallback crash; request timeout 10s, storage timeout 3s, **không retry PUT tự động** sau timeout. Finalize sau TTL/retire không thành công. DELETE retire active và pending, tăng version khi có thay đổi; upload đang chạy không hồi sinh được sau DELETE. Replacement/remove đặt purge_after = retired_at + 1h. Lỗi PUT/finalize handler còn sống retire đúng attempt sớm theo 8.18; nếu không xác định commit dùng status/abandon; không xóa ảnh cũ để bù lỗi.
+
+**Cleanup:** task avatar_cleanup mỗi 10 phút, batch 100; khóa users rồi avatar, retire pending hết hạn; chọn retired tới purge_after, DELETE ngoài tx; success/NotFound mới ghi object_deleted_at. 403/timeout/5xx giữ marker NULL, retry backoff 1,2,4… tối đa 60 phút, cảnh báo sau 1h, không bỏ việc vĩnh viễn. Task trùng xóa cùng immutable key an toàn. Row có attempt_id tạo trước PUT nên crash sau PUT luôn có dấu vết; explicit abandon khi chưa insert tạo tombstone không key theo 8.18. Giữ tombstone; inventory `avatars/` hằng ngày xóa lại object của retired quá grace kể cả marker đã có, bắt PUT cực muộn sau lần purge trước. Object không có row sau restore cách ly ≥24h và đối soát backup trước xóa; cleanup không chạm `submission-files/`.
+
+**Delivery:** API-56 chỉ đọc active đúng owner, caller là chủ hoặc Admin active. Bucket/ACL private, không public hosting, không redirect/presigned URL. Trả WebP chuẩn hóa, `nosniff`, `Content-Disposition: inline; filename="avatar.webp"`, `Cache-Control: private, no-store`. URL chứa UUID ảnh, không TTL nhưng hết khả dụng khi retired/xóa, JWT kiểm mỗi read. SPA fetch Bearer rồi tạo blob URL; `<img>` dùng blob, không JWT query/cookie mới. HTTP/browser/shared cache tắt; memory cache theo (session, avatar.id), revoke blob khi thay/logout/unmount. URL mới thay cache cũ, lỗi dùng placeholder local, không Gravatar. Read đã bắt đầu trước remove có thể hoàn tất, bytes đã tải không thu hồi được. Delivery không nhận arbitrary key và không thể đọc presentation.
+
 ## 5. Backend Architecture
 
 ### 5.1. Cấu trúc thư mục
@@ -1709,6 +1788,12 @@ Validation errors ───────────────┘              
 | Sinh code | `cargo loco generate` với `model`, `migration`, `controller`, `worker`, `mailer`, `task` để có khung, sau đó chỉnh. Không dùng `scaffold` vì handler sinh ra không có phân quyền theo tài nguyên. |
 
 ---
+
+### 5.9. Backend và khóa — Đề xuất v1.5
+
+Controller mỏng parse multipart/If-Match/JSON, gọi use case, render DTO. Model giữ validation/chuyển trạng thái; service avatars điều phối storage; identity/users helper hoàn tất verification và audit. Dự kiến model/entity user_avatars, account_verification_audits; service avatars; task avatar_cleanup; policies can_manage_own_avatar, can_view_avatar, can_verify_account. Chưa tạo file. `services → ctx.storage` ở 5.5 mở rộng từ submission_files sang avatars, không dùng chung key resolver/policy delivery.
+
+Thêm bậc **users (id tăng dần) → user_avatars (id tăng dần) → INSERT audit (lá)** vào 5.6. Không transaction mới nào khóa events/participations sau users. Manual verify khóa hợp actor+target **một lần FOR UPDATE theo id tăng dần**, deduplicate, không khóa actor riêng trước; cùng thứ tự với role/suspend. Recheck role/status/email_verified_at và JWT tv trên dòng đã khóa. Avatar init/finalize/delete khóa owner users trước avatars, recheck auth/tv/version. Cleanup cũng users trước avatars, SKIP LOCKED ở users; không khóa avatar rồi quay lại user. lock_timeout 3s; codec/network luôn ngoài tx. Thứ tự event/attendee v1.4 giữ nguyên.
 
 ## 6. Database Design
 
@@ -2897,6 +2982,71 @@ Test chuyển đổi: TC-MIG-10..12 (15.3.9); kiểm chứng và đối soát: 1
 
 ---
 
+### 6.15. Schema/migration — Đề xuất v1.5
+
+Chọn method nullable trên users để list đơn giản; actor/reason/source trong audit riêng thay vì nhiều nullable cột trên users hoặc chỉ log. `email_verified_at` là nguồn trạng thái duy nhất. Không backfill phương thức từ phỏng đoán; legacy method NULL = không rõ, không mặc định email_link.
+
+| Bảng/cột mới | Kiểu/default/constraint |
+|---|---|
+| users.avatar_version | bigint NOT NULL DEFAULT 0, CHECK >=0 |
+| users.email_ownership_verified_at | timestamptz NULL, không default; độc lập account method; NULL = chưa có bằng chứng (kể cả legacy) |
+| users.email_verification_purpose | varchar(24) NULL CHECK account_verification/email_ownership; NULL khi không challenge; API-02 chỉ nhận purpose account_verification |
+| users.email_ownership_request_tv | integer NULL CHECK >=0; bắt buộc cho purpose email_ownership, NULL với purpose khác; snapshot token_version sau reauthentication |
+| users.account_verification_method | varchar(24) NULL, không default; CHECK NULL hoặc email_link/admin_manual; khác NULL chỉ khi email_verified_at NOT NULL |
+| user_avatars.id, pid | bigint identity PK; uuid NOT NULL UNIQUE |
+| user_avatars.user_id | bigint NOT NULL FK users(id) ON DELETE RESTRICT, owner bất biến |
+| attempt_id | uuid NOT NULL; `uq_user_avatars_attempt` UNIQUE(user_id, attempt_id); client sinh mỗi lần gửi (8.18.2), không dùng làm key hay quyền |
+| object_key | varchar(200) NULL UNIQUE; server sinh đúng avatars/owner-pid/avatar-pid.webp, bất biến; NULL chỉ ở tombstone (API-60 trước khi attempt được insert) |
+| status, retired_reason, base_version | varchar(16) NOT NULL CHECK pending/active/retired, không default; varchar(16) NULL CHECK failed/abandoned/expired/replaced/removed, NOT NULL ⇔ status retired; bigint NOT NULL CHECK >=0 (version lúc init/abandon) |
+| content_type, size_bytes, width, height, sha256 | varchar(32) CHECK image/webp; bigint 1..2097152; integers 1..512; char(64) CHECK lowercase hex; NOT NULL trừ tombstone (đồng loạt NULL); từ bytes encoder, không dựa S3 ETag |
+| created_at, updated_at, upload_expires_at | timestamptz; created_at/updated_at NOT NULL default now, updated_at app cập nhật; upload_expires_at = init + 5 phút, > created_at, NULL chỉ ở tombstone |
+| activated_at, retired_at, purge_after, object_deleted_at, next_cleanup_at | timestamptz NULL; các mốc lifecycle/retry |
+| cleanup_attempts | integer NOT NULL DEFAULT 0 CHECK >=0 |
+| account_verification_audits.id, pid | bigint identity PK; uuid NOT NULL UNIQUE |
+| target_user_id | bigint NOT NULL FK users(id) RESTRICT; UNIQUE(target_user_id,event_kind), MVP không unverify/change-email |
+| event_kind | varchar(32) NOT NULL CHECK account_verified/ownership_established |
+| actor_user_id | bigint NULL FK users(id) RESTRICT; Admin với manual account event, target với authenticated ownership event, NULL cho public initial email link |
+| method, source | varchar(24) NOT NULL; method email_link/admin_manual; source verify_email/establish_email_ownership/admin_manual |
+| verified_at, created_at | timestamptz NOT NULL; verified_at trùng timestamp tương ứng event_kind của users; created_at thời điểm insert |
+| reason | varchar(1000) NULL; trim 1..1000 nếu có, không NUL; chỉ manual |
+
+Tên constraint: `ck_users_avatar_version`, `ck_users_verification_method`; `ck_user_avatars_status`, `ck_user_avatars_metadata` (type/size/dim/hash/base_version/attempts), `ck_user_avatars_lifecycle`: pending có activated/retired/purge/deleted NULL; active có activated, retired/purge/deleted NULL; retired có retired_at và purge_after >= retired_at, activated nullable; object_deleted_at chỉ ở retired và >= purge_after. `uq_user_avatars_one_active` UNIQUE(user_id) WHERE status='active'; `uq_user_avatars_one_pending` tương tự pending. `ix_user_avatars_user_created(user_id,created_at)` cho quota; `ix_user_avatars_cleanup(status,purge_after,next_cleanup_at)` cho sweep. `ck_user_avatars_tombstone`: object_key NULL ⇔ content_type/size/width/height/sha256/upload_expires_at đều NULL; khi đó status retired, retired_reason abandoned, activated_at và object_deleted_at NULL (không có object để xóa). Cleanup/inventory chỉ xét object_key NOT NULL. `ck_user_avatars_retired_reason`: retired_reason NOT NULL ⇔ status retired.
+
+`ck_account_verification_audits_method_source`: manual chỉ event_kind account_verified, source admin_manual, actor khác target; email_link/source verify_email cho initial link có actor/reason NULL (hai event_kind); ownership_established/source establish_email_ownership có actor=target và reason NULL. Không audit password_reset như một proof mới. CHECK email_ownership_verified_at khác NULL chỉ khi account gate khác NULL; token/purpose/request_tv pair constraints cùng challenge lifecycle. FK RESTRICT giữ actor dù bị suspend/demote; không yêu cầu actor hiện tại còn Admin khi đọc lịch sử. Runtime chỉ SELECT/INSERT audit, thu hồi UPDATE/DELETE từ default grants; không purge_history. Không lưu email/password/JWT/token/hash token. Audit reason riêng tư, chỉ Admin đọc, không log. users/audit method-timestamp khớp bằng cùng transaction và đối soát, không CHECK chéo bảng.
+
+Index mới `ix_users_verification_created(created_at DESC,id DESC) WHERE email_verified_at IS NULL`; reuse role/status index; thêm index khác chỉ sau EXPLAIN V66. Không thay ck_users_status/role hay enum participation v1.4.
+
+```mermaid
+erDiagram
+    users ||--o{ user_avatars : owns
+    users ||--o| account_verification_audits : target
+    users o|--o{ account_verification_audits : admin_actor
+    users {
+        bigint avatar_version
+        timestamptz email_verified_at
+        varchar account_verification_method "nullable email_link/admin_manual"
+        timestamptz email_ownership_verified_at "nullable, mailbox proof"
+    }
+    user_avatars {
+        bigint user_id FK
+        uuid pid UK
+        varchar status "pending/active/retired"
+        uuid attempt_id "UK cùng user_id"
+        varchar object_key UK "NULL ở tombstone"
+        varchar retired_reason
+    }
+    account_verification_audits {
+        bigint target_user_id FK
+        bigint actor_user_id FK
+        varchar method
+        varchar source
+        varchar event_kind
+        timestamptz verified_at
+    }
+```
+
+ERD delta bổ sung 6.2.2 và delta attendee 6.5.1, không thay lịch sử. Migration dự kiến N1 (users + audit), N2 (avatars + indices); tên file sinh trong lần implementation sau migration cuối thực tế (kể cả R1/R4 nếu đã áp dụng), forward-only/additive, không sửa migration cũ. User cũ version=0/avatar=null; verified_at giữ nguyên, method NULL, không audit giả. create_admin/CLI giữ bootstrap hiện có với method NULL khi không chứng minh mailbox, không tạo manual audit giả. Thêm bảng con vào thứ tự truncate trước users, grants/constraints/indices trong migration mới. Expand schema trước, cập nhật mọi writer verify/reset/CLI và workers trước bật tính năng (14.9); rollback bằng tắt mutation, giữ dữ liệu, không destructive down. Q51 audit đổi role vẫn độc lập, chưa được giải quyết bởi audit này.
+
 ## 7. Authentication & Authorization
 
 > **Phạm vi v1.3.** Mục này giữ nguyên mô hình xác thực đã được kiểm chứng ở v1.2 (JWT HS512, `token_version`, request generation cho email xác minh và reset mật khẩu, ADR-012, ADR-014) và thay mô hình phân quyền. **Hiện trạng v1.2** (đã hiện thực trên `main`): ba vai trò nền tảng `user`, `speaker`, `admin`; Speaker là vai trò toàn cục, sở hữu event qua `events.speaker_id`. **Đích v1.3** (đã hiện thực ở M3, `m20261303_000001_transition_user_roles`): hai vai trò nền tảng `user`, `admin`; Speaker và Attendee là loại tham gia theo từng event (`event_participations.participation_type`); chỉ Admin quản lý event. **Chuyển đổi**: Phase M3 (đã hoàn thành 2026-11-15; vai trò, policy, endpoint), chi tiết ở 16.3. Sau M3, Admin có thể đổi vai trò `user`/`admin` của tài khoản khác qua API (commit `ce151f1`, xem ghi chú ở 7.9.1).
@@ -2916,7 +3066,7 @@ Một JWT hợp lệ chỉ chứng minh danh tính. Nó **không** cho quyền t
 
 | Trục | Nguồn dữ liệu | Giá trị | Quyết định điều gì | Cấp bằng cách nào |
 |---|---|---|---|---|
-| Vai trò nền tảng | `users.role` | `user`, `admin` | Truy cập chức năng quản trị: quản lý event, duyệt đơn, quản lý user, xem email người tham dự | Mặc định `user`; `admin` chỉ qua CLI (7.9) |
+| Vai trò nền tảng | `users.role` | `user`, `admin` | Truy cập chức năng quản trị: quản lý event, duyệt đơn, quản lý user, xem email người tham dự | Mặc định `user`; Admin qua CLI hoặc API-49 (7.9.1) |
 | Loại tham gia | `event_participations.participation_type` và `status` của từng bản ghi | `attendee`, `speaker` (theo từng event) | Quyền của chính bản ghi tham gia đó và dữ liệu gắn với nó: xem/hủy đăng ký, sửa đơn, quản lý tệp, xuất hiện trong chương trình công khai | Tự đăng ký (Attendee) hoặc nộp đơn rồi Admin duyệt (Speaker); **không** đổi `users` |
 
 Loại tham gia không bao giờ là vai trò: một user là Speaker của event A và Attendee của event B mà không có thay đổi nào ở tài khoản, và việc được duyệt làm Speaker không cấp thêm quyền nào ngoài chính đơn và chủ đề của event đó. Không có vai trò Speaker toàn cục dưới bất kỳ tên nào, và không có cơ chế tự động nâng vai trò.
@@ -2997,6 +3147,8 @@ Chi phí: một truy vấn `users` theo `pid` mỗi request đã xác thực. Ch
 
 ### 7.7. Password reset
 
+> **Đề xuất v1.5 (Proposed, 7.14) thay đúng các nhánh sau; phần còn lại giữ nguyên.** Bước 1 chỉ tăng G/enqueue khi user `active` **và** `email_ownership_verified_at IS NOT NULL` (vẫn luôn `202`). Bước 2: worker kiểm lại ownership dưới khóa trước khi mint. Bước 3: kiểm lại ownership trên dòng đã khóa (NULL → `400 invalid_token`) và **không còn đặt `email_verified_at`** (ở v1.5 reset không phải đường xác minh tài khoản hay hộp thư). Bước 5: thêm manual verification (API-57) vào các thao tác thu hồi reset (G+1, xóa reset token). Mã hiện tại (`src/services/identity.rs`: reset đặt `email_verified_at` nếu NULL) là baseline v1.3 đã hiện thực.
+
 1. `POST /auth/forgot-password`: luôn `202`. Trong transaction khóa user `FOR UPDATE`: nếu user tồn tại, `active`, và `reset_requested_at` NULL hoặc cách hơn 60 giây thì tăng `password_reset_generation` (gọi giá trị mới là `G`), xóa `reset_token`/`reset_sent_at`, đặt `reset_requested_at = now()`, commit; sau commit enqueue `AuthEmailArgs { user_id, kind: password_reset, generation: G }`. API không phát hành token.
 2. Worker khóa user, kiểm tra `G = password_reset_generation` và `status = active`, phát hành token, lưu hash vào `reset_token`, đặt `reset_sent_at = now()`, commit, rồi gửi email có link `${FRONTEND_URL}/reset-password?token=<raw>` (10.4.6). `FRONTEND_URL` ở đích v1.3 chính là origin công khai của ứng dụng (SPA và API cùng origin, 8.11). Nếu thế hệ không khớp: job lỗi thời, kết thúc không gửi.
 3. `POST /auth/reset-password`: token khớp hash và `reset_sent_at + 30 phút >= now` (`password_reset_ttl_minutes`). Trong một transaction: khóa user `FOR UPDATE`, kiểm tra lại token trên dòng đã khóa, đặt mật khẩu mới, xóa `reset_token`/`reset_sent_at`, tăng `token_version`, **tăng `password_reset_generation`**, reset `failed_login_attempts`/`locked_until`, đặt `email_verified_at` nếu đang NULL.
@@ -3007,11 +3159,25 @@ Các thao tác thay đổi thế hệ và worker phát hành token đều khóa 
 
 ### 7.8. Trạng thái tài khoản
 
+> **Đề xuất v1.5 (Proposed, 7.14).** Bảng đầu là baseline v1.3. Ở v1.5, "đã/chưa xác minh" là **account verification** (`email_verified_at`, do link email hoặc Admin API-57) và không chứng minh hộp thư; bảng v1.5 ngay sau bảng baseline thay nó khi v1.5 bật.
+
 | Trạng thái | Đăng nhập | Request với JWT cũ | Nhận email thông báo | Ai đổi |
 |---|---|---|---|---|
 | `active` + đã xác minh | Được | Được | Theo preference | — |
 | `active` + chưa xác minh | `403 email_not_verified` | Không có token | Không | User tự xác minh |
 | `suspended` | `403 account_suspended` | `403 account_suspended` (và token đã bị thu hồi) | Không | Admin |
+
+**Đề xuất v1.5 (Proposed):**
+
+| Account verification | Email ownership | `status` | Đăng nhập | Reset mật khẩu (API-05/06) | Email event | Email xác minh/ownership |
+|---|---|---|---|---|---|---|
+| Chưa | NULL (luôn) | `active` | `403 email_not_verified` | Không (`202`, không gửi) | Không | Link xác minh ban đầu (API-03) |
+| Đã, `email_link` | Đã chứng minh (cùng lúc) | `active` | Được | Được | Theo preference | — |
+| Đã, `admin_manual` hoặc legacy/không rõ | Chưa | `active` | Được | Không (`202`, không gửi); quên mật khẩu → Q66 | Không nếu Q63 theo mặc định (`skipped email_ownership_unproven`) | Challenge ownership (API-58, cần mật khẩu) |
+| Đã, `admin_manual` hoặc legacy | Đã chứng minh qua API-58/59 | `active` | Được | Được | Theo preference | — |
+| Bất kỳ | Bất kỳ | `suspended` | `403 account_suspended` | Không | Không | Không |
+
+Mã lỗi `email_not_verified` giữ tên lịch sử, nghĩa là tài khoản chưa được xác minh. Manual verification không đổi `status`: tài khoản bị khóa vẫn bị khóa.
 
 Khóa tài khoản **không** tự đổi trạng thái các bản ghi tham gia của user đó. Hệ quả ở đích v1.3:
 
@@ -3183,12 +3349,14 @@ Sơ đồ trình tự của R2 nằm ở 9.7. Với R1 trở đi, "trước/sau"
 
 - Không có quyền Speaker toàn cục. Speaker đã duyệt của một event không tạo, sửa, publish, hủy event, không quản lý Speaker hay Attendee khác, không xem email người tham dự, không có quyền Admin nào.
 - Speaker chỉ chạm tới đơn và tệp của chính mình, ở event của đơn đó, và chỉ trong cửa sổ thời hạn của event (hạn nộp đơn, hạn cập nhật tệp).
-- Admin không có API để tạo Admin khác hay khóa Admin khác; Admin không thể duyệt đơn của chính mình.
+- Admin được cấp/thu hồi role qua API-49 theo 7.9.1; không được khóa Admin khác; không thể duyệt đơn event của chính mình. Manual account verification theo 7.14 không đổi role.
 - Response DTO không chứa `password`, `api_key`, token, `failed_login_attempts`, `locked_until`, `object_key`, URL ký trước ngoài hai endpoint cấp URL (API-29, API-42).
 - Email người tham dự và email người nộp đơn chỉ hiện với Admin. Chương trình công khai không chứa `notes_to_admin`, `review_note`, tệp, email, đơn `pending`/`rejected`/`withdrawn`.
 - Kết nối DB runtime dùng role chỉ có quyền DML trên bảng ứng dụng, các bảng v1.2 bị đóng băng chỉ còn `SELECT` (mục 11.15). Khóa truy cập object storage chỉ có quyền trên tiền tố `submission-files/` (11.18).
 
 ### 7.13. Ma trận phân quyền
+
+> **Đề xuất v1.5 (Proposed):** ma trận baseline giữ nguyên; các dòng v1.5 nằm ở bảng bổ sung cuối 7.13.1. Manual verification (API-57) là quyền Admin riêng, không liên quan duyệt đơn tham dự (API-50/51) hay đổi vai trò (API-49).
 
 Ký hiệu: ✅ được phép, ❌ không, **Own** chỉ dữ liệu của chính mình. Trục vai trò nền tảng chỉ có `user` và `admin`; quyền theo loại tham gia nằm ở bảng 7.13.2.
 
@@ -3219,6 +3387,18 @@ Ký hiệu: ✅ được phép, ❌ không, **Own** chỉ dữ liệu của chí
 | Xem thống kê email, xem / retry email lỗi | ❌ | ❌ | ✅ |
 | Đổi vai trò user ↔ admin (API-49) | ❌ | ❌ | ✅ (Admin `active`, trừ chính mình; hạ Admin `active` cuối cùng trả `409 last_admin_protected` — V52 đã hiện thực & kiểm chứng `tc_role_07..09`) |
 | Cấp Admin bằng CLI | ❌ | ❌ | ❌ (chỉ Operator trên server) |
+
+**Bổ sung Đề xuất v1.5 (Proposed, chưa hiện thực):**
+
+| Thao tác | Guest | User | Admin |
+|---|---|---|---|
+| Tải lên, thay, xóa, hủy/đối soát upload avatar (API-54/55/60/61) | ❌ | Own (active, account verified) | Own (không sửa avatar người khác) |
+| Xem bytes avatar (API-56) | ❌ | Own | ✅ (Admin active) |
+| Chứng minh email ownership (API-58/59) | ❌ | Own (active, account verified, cần mật khẩu hiện tại) | Own |
+| Reset mật khẩu qua email (API-05/06) có hiệu lực | Chỉ khi tài khoản đích đã chứng minh ownership; API-05 luôn `202` | — | — |
+| Xác minh tài khoản thủ công (API-57) | ❌ | ❌ | ✅ (Admin active, trừ chính mình; kể cả đích bị khóa; không đổi role/status/tham gia/counter) |
+| Xem danh sách/chi tiết user kèm verification, ownership, audit (API-43/44) | ❌ | ❌ | ✅ (mặc định mọi tài khoản, kể cả chưa xác minh) |
+| Recovery hỗ trợ khi chưa có ownership | ❌ | ❌ | ❌ (không có API; quy trình Operator Q66 chưa được duyệt) |
 
 #### 7.13.2. Theo quan hệ với một event (loại tham gia)
 
@@ -3253,6 +3433,39 @@ Mọi ô "sửa, publish, hủy, duyệt, xem danh sách" chỉ thuộc về Adm
 
 ---
 
+### 7.14. Manual account verification — Đề xuất v1.5
+
+**Nguồn thẩm quyền v1.5 cho account verification và email ownership (Proposed/Pending; thay bản v1.5 đầu tiên).** Nhãn **[Bắt buộc]** là bất biến bảo mật mọi phương án phải giữ; **[Mặc định Qxx]** là đề xuất chờ Product/Security chấp thuận (18.5), chưa phải yêu cầu đã duyệt.
+
+- **[Bắt buộc] Hai bằng chứng độc lập.** `email_verified_at` giữ tên lịch sử nhưng là cổng **account verification** (được đăng nhập). `users.email_ownership_verified_at` (mới) là bằng chứng người giữ tài khoản kiểm soát hộp thư. `account_verification_method` chỉ ghi nguồn của account gate (`email_link`/`admin_manual`/NULL không rõ) và **không đủ** làm căn cứ recovery: một giá trị method không biểu diễn được trường hợp tài khoản manual về sau chứng minh hộp thư, và NULL legacy không phân biệt được nguồn. Thiết kế nhỏ nhất nhất quán là đúng một timestamp riêng; không thêm cột cờ nào khác.
+- **[Bắt buộc] Manual không là mailbox proof.** API-57 đặt account gate (method `admin_manual`), không đặt ownership. User active đã manual verified đăng nhập bằng mật khẩu hiện có bình thường; Admin không cấp JWT thay user; không đổi role/status/token_version/counter/đơn tham dự. Boolean `email_verified` trong DTO là account gate, không phải mailbox proof.
+
+API-57 RequireAdmin trước lookup, khóa hợp actor/target FOR UPDATE theo id tăng dần, recheck active/admin/account gate/JWT tv, self→403. Đã account verified→200 no-op giữ metadata/audit/G. Nếu chưa: timestamp DB sau khóa, method admin_manual, clear verification token/sent_at/purpose/request_tv, verification generation+1, updated_at, audit account_verified cùng tx. **Đồng thời clear reset_token/reset_sent_at, password_reset_generation+1** để vô hiệu hóa reset request đã phát hành trước khi manual; đây là thay đổi cần thiết so với v1.5 trước, không đổi token_version/password/failed_login_attempts/locked_until. Giữ requested_at làm lịch sử, không giả sent/delivered. Audit lỗi rollback toàn bộ.
+
+**[Bắt buộc] Password reset/recovery:** API-05 luôn 202 generic nhưng chỉ enqueue/mint khi active và email_ownership_verified_at NOT NULL. API-06 khóa user và kiểm lại ownership, status, reset hash/TTL, không chỉ kiểm token; ownership NULL thì 400 invalid_token kể cả token cũ đúng. Worker password_reset kiểm ownership dưới cùng lock trước mint; retry/reaper không bỏ qua. Reset thành công giữ token_version+1, reset_generation+1 và clear reset token như baseline; **không thiết lập account gate hoặc ownership mới**. API-05 không là đường bootstrap unverified user ở v1.5. Old queued/in-flight reset link không bypass được API-06. Account gate manual không thay đổi sau reset.
+
+**[Bắt buộc] Thiết lập ownership về sau:** user mới chưa account verified dùng API-02 purpose account_verification theo flow đăng ký hiện có; lần đầu token hợp lệ ghi cả account gate/method email_link và ownership timestamp, hai audit events cùng tx. Khi account đã verified nhưng ownership NULL (manual/legacy/CLI), API-02 public không được nâng trust; phải dùng API-58/59: authenticated active account, current_password reauthentication tại request, challenge purpose email_ownership gắn actor + JWT tv + generation, rồi confirm trong phiên cùng account/tv bằng token. Claim từ email một mình không đủ. Request không thay email và không thu hồi phiên; confirm không đổi account timestamp/method/audit, role/status hay token_version, chỉ ownership và audit ownership_established. Password change/reset/logout-all/suspend làm tv thay đổi, request_tv mismatch khiến challenge invalid. Resend rotation cùng verification generation, không reuse reset token cho ownership.
+
+**[Mặc định Q65] Legacy (method không rõ).** Bằng chứng mã: ở baseline v1.3 chỉ hai writer đặt `email_verified_at` là verify-email (API-02) và reset-password (API-06), cả hai đòi token gửi tới chính địa chỉ đó (`src/services/identity.rs`); `create_admin` chỉ đổi role, và không có chức năng đổi email. Tuy vậy DB không ghi phương thức và không loại trừ được seed/SQL vận hành/khôi phục dữ liệu, nên thiết kế **không** suy ownership từ `email_verified_at`, `email_verification_sent_at`, role hay method NULL. Mặc định khuyến nghị (fail-closed): migration để `email_ownership_verified_at = NULL` cho mọi row hiện có; account gate và đăng nhập giữ nguyên; reset mật khẩu bị chặn tới khi user chứng minh ownership qua API-58/59 (SPA hiện lời nhắc không chặn thao tác cho user đã đăng nhập). Phương án thay thế chỉ khi Security ký duyệt: backfill ownership = `email_verified_at` trừ danh sách ngoại lệ do Operator lập (seed/SQL/restore đã biết), kèm audit `ownership_established` với source riêng (chưa có trong schema 6.15; chỉ thêm nếu được chọn). Không fallback âm thầm sang reset không proof.
+
+**[Mặc định Q66] Assisted recovery:** MVP không endpoint Admin reset/recovery tự phục vụ. Khuyến nghị Operator runbook được phê duyệt: xác minh danh tính độc lập với mailbox bị khai báo (không chỉ tên/email/yêu cầu của Admin), người thứ hai phê duyệt, audit case/actor/target/outcome không secrets; khóa user theo thứ tự chuẩn, rotation password qua kênh đã xác minh, token_version+1, cả hai generation+1, clear mọi challenge/reset token; không đổi role/status/account gate/ownership. Không đặt ownership bằng xác nhận hỗ trợ; sau recovery user phải làm API-58/59. Nếu thiếu chứng cứ độc lập thì không recovery; tài khoản vẫn login được nếu nhớ mật khẩu. Quy trình/kênh cụ thể chưa được phê duyệt, là gate triển khai, không phải functionality có sẵn.
+
+**Email notifications.** **[Bắt buộc]** Không gửi vật liệu kiểm soát tài khoản (link reset, recovery) tới hộp thư chưa chứng minh ownership; ngoại lệ duy nhất là email xác minh ban đầu (API-01/03, tài khoản chưa verified) và challenge ownership (API-58, đã xác thực bằng mật khẩu), đều có cooldown/rate limit. **[Mặc định Q63]** Mọi email event (quảng bá lẫn attendee/speaker transaction) cũng yêu cầu active + account gate + ownership và preference nếu có, vì chúng lộ thông tin tham gia cho chủ hộp thư; kết hợp với mặc định Q65, user legacy ngừng nhận email event tới khi chứng minh ownership — Product phải chấp thuận tác động này trước cutover. Fan-out/dispatch kiểm predicate; worker recheck ngay trước gửi; thiếu proof→skipped email_ownership_unproven, không tự replay khi proof có sau. In-app registration/approval hoạt động độc lập, không bị chặn bởi ownership; API-50..53/counter giữ nguyên. Pending legacy event emails được recheck khi cutover; drain mail senders trước bật policy, không hứa thu hồi SMTP đã gửi.
+
+| Race | Kết quả dưới khóa users |
+|---|---|
+| Hai manual requests | Một account audit/transition/G increment; request sau 200 no-op |
+| Email verify trước manual | Cả hai proof từ email; manual no-op giữ metadata |
+| Manual trước API-02 | Clear challenge; public link 400 invalid_token, ownership vẫn NULL |
+| Resend trước/sau manual | Trước: job G stale; sau: API-03 202 generic không enqueue khi account verified |
+| Worker mint trước manual/SMTP muộn | Clear token/G+1; thư có thể tới, link invalid; retry/reaper recheck |
+| Reset API-06/worker vs manual | Ownership NULL chặn cả mint và redeem; manual clear reset/G+1; không takeover bằng mailbox |
+| Ownership confirm vs password/tv change | Nếu tv change trước thì 400 invalid_token; confirm trước hợp lệ, password change sau vẫn thu hồi JWT như cũ |
+| Actor demote/suspend/logout-all khi verify chờ | Recheck role/status/tv từ chối; commit trước thay đổi quyền hợp lệ tại commit |
+| Target suspend | Verification không reactivate; sau cả hai commit vẫn suspended, login bị chặn |
+
+Generation không wrap; overflow rollback 503 + alert. Mutation avatar không đổi token_version. Ma trận 7.8/7.13 được mở rộng: active account verified có thể login/Own avatar/ownership challenge dù chưa ownership; email recovery/notifications cần ownership; Admin verify chỉ người khác, kể cả suspended target, không đổi role hoặc event approval. Frontend không authority.
+
 ## 8. REST API Design
 
 Toàn bộ route dưới đây là **thiết kế** của ứng dụng. Route duy nhất Loco cung cấp sẵn là `/_ping`, `/_health`, `/_readiness`. Route auth của starter (`/api/auth/*`) được đổi prefix và chỉnh hành vi như mô tả.
@@ -3269,8 +3482,9 @@ Toàn bộ route dưới đây là **thiết kế** của ứng dụng. Route du
 | ID | Trường `id` trong JSON và `{..._id}` trong path là UUID (`pid`). ID số nội bộ không bao giờ xuất hiện. Với bản ghi tham gia, `registration_id` và `submission_id` là `pid` của `event_participations` và `speaker_submissions` tương ứng. |
 | Thời gian | RFC 3339, UTC, có hậu tố `Z`, ví dụ `2026-12-20T02:00:00Z`. Đầu vào có offset khác được chuyển về UTC. |
 | Request id | Response luôn có header `x-request-id` [Loco]. Client nên gửi kèm khi báo lỗi. |
-| Body tối đa | 1 MB (`limit_payload`). **Tệp trình bày không đi qua API**: trình duyệt tải trực tiếp lên object storage bằng URL ký trước (8.8, 11.18), nên giới hạn 1 MB, `timeout_request` 10 giây và `client_max_body_size 1m` của nginx không đổi. |
+| Body tối đa | 1 MB (`limit_payload: 1mb`; Loco hiểu `mb` là 10^6 nên là 1.000.000 byte; nginx `client_max_body_size 1m` là 1.048.576 byte). **Tệp trình bày không đi qua API**: trình duyệt tải trực tiếp lên object storage bằng URL ký trước (8.8, 11.18), nên giới hạn 1 MB, `timeout_request` 10 giây và `client_max_body_size 1m` của nginx không đổi. **Đề xuất v1.5:** ngoại lệ duy nhất là `PUT /api/v1/me/avatar` (API-54), tổng body 2.162.688 byte, cấu hình theo route ở cả Loco và nginx (13.6.1); mọi route khác giữ nguyên |
 | Timeout | 10 giây (`timeout_request`), quá hạn trả `408` [Loco] |
+| Precondition (Đề xuất v1.5) | Chỉ API-54/55/60 dùng `If-Match: "avatar-<n>"`: thiếu → `428 precondition_required`; sai dạng, `*`, weak → `400 invalid_request`; lệch → `412 avatar_version_conflict`, kiểm **trước** mọi no-op (8.18.1) |
 | Lỗi ngoài `ErrorDetail` | Đã xác minh ở Phase 1 (V12): JSON, query và validation luôn trả `ErrorDetail` qua `ValidJson`/`ValidQuery`. Ba đường không qua ứng dụng nên không có shape này: route không tồn tại (`404`, trang HTML của middleware `fallback`), sai method (`405`, body rỗng), `408` (body rỗng). Client phân nhánh theo status. |
 | Null | Trường không có giá trị trả `null`, không bỏ trường. |
 | Trường lạ trong body | Bị bỏ qua. DTO không có trường `status`, `participation_type`, `reviewed_by`, `reviewed_at`, `approved_speaker_count`, `registered_count`, nên không thể ghi các giá trị đó qua body (chống mass assignment, test ở `tests/security`). |
@@ -3342,6 +3556,8 @@ Danh mục mã lỗi ở [mục 12.2](#122-danh-mục-mã-lỗi).
 | `404` | Không tồn tại hoặc không được phép biết là tồn tại (7.10) |
 | `408` | Request quá thời gian [Loco `timeout_request`] |
 | `409` | Xung đột với trạng thái hoặc thời hạn hiện tại (đầy chỗ, đã đăng ký, xung đột loại tham gia, đơn không còn `pending`, hết hạn, giới hạn Speaker) |
+| `412` / `428` | **Đề xuất v1.5**, chỉ API-54/55/60: version avatar lệch / thiếu `If-Match` (8.18.1) |
+| `413` / `415` | **Đề xuất v1.5**, chỉ API-54: body/tệp quá lớn (proxy có thể trả `413` không phải JSON) / loại ảnh không hỗ trợ |
 | `429` | Vượt giới hạn tần suất; kèm `Retry-After` |
 | `500` | Lỗi không mong đợi |
 | `503` | Tạm thời không xử lý được (lock timeout, DB không sẵn sàng, object storage tạm thời lỗi khi xác minh object ở API-27); kèm `Retry-After`. Lỗi ký URL hoặc cấu hình storage là `500` |
@@ -3367,10 +3583,16 @@ Không dùng `PUT` cho cập nhật một phần; dùng `PATCH` với body chỉ
 | Xóa tệp đã `deleted` (API-28) | `204` |
 | `PUT /me/notification-preferences` (API-12) | Idempotent theo định nghĩa |
 | `POST /auth/register`, `forgot-password`, `resend-verification` | Luôn `202`; lặp lại không tạo user thứ hai, email bị giới hạn bởi cooldown |
+| **[v1.5]** `DELETE /me/avatar` lặp lại (API-55) | Gửi lại cùng `If-Match` sau khi lần đầu đã commit → `412` (version đã tăng); client GET /me, avatar null nghĩa là đã đạt. Version đúng mà không có avatar → `200`, không đổi |
+| **[v1.5]** Gửi lại upload (API-54) | Không retry cùng attempt: cùng `Upload-Attempt-ID` → `409` theo trạng thái attempt, không PUT lần hai; retry dùng UUID mới sau khi kết quả cũ đã xác định (8.18.4, 8.18.5) |
+| **[v1.5]** Abandon attempt đã retired (API-60) | `200` nếu version khớp, không đổi; attempt đã active → `409 avatar_already_committed` |
+| **[v1.5]** Xác minh tài khoản đã xác minh (API-57) | `200` no-op, metadata/audit/generation giữ nguyên |
 
 Header `Idempotency-Key` tổng quát không có trong MVP (Q9): các thao tác có tác dụng phụ quan trọng đã idempotent tự nhiên nhờ trạng thái và unique constraint (đặc biệt `uq_event_participations_active`).
 
 ### 8.2. Danh mục endpoint
+
+**Đề xuất v1.5:** danh mục kết hợp 61 endpoint (49 baseline + 4 v1.4 + 8 v1.5), health riêng; endpoint mới chưa Implemented/Verified. API-43/44 mở rộng theo 8.15, UserView API-08/09/login/password theo 8.13. API-58..61 là các bổ sung Proposed tinh chỉnh ở 8.18/8.19; API-54 là ngoại lệ multipart/body limit cho 8.1; API-56 trả WebP, các JSON endpoint khác giữ hợp đồng baseline.
 
 Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.2 (— là mới hoàn toàn); xem 16.3 cho số phận từng endpoint.
 
@@ -3418,8 +3640,8 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | API-40 | POST | `/api/v1/admin/speaker-submissions/{submission_id}/approve` | Duyệt | `can_review_submission` | 200 | — |
 | API-41 | POST | `/api/v1/admin/speaker-submissions/{submission_id}/reject` | Từ chối (bắt buộc ghi chú) | `can_review_submission` | 200 | — |
 | API-42 | GET | `/api/v1/admin/speaker-submissions/{submission_id}/files/{file_id}/download-url` | URL tải xuống cho Admin | `can_download_submission_file` | 200 | — |
-| API-43 | GET | `/api/v1/admin/users` | Danh sách user | `RequireAdmin` | 200 | 37 |
-| API-44 | GET | `/api/v1/admin/users/{user_id}` | Chi tiết user | `RequireAdmin` | 200 | 38 |
+| API-43 | GET | `/api/v1/admin/users` | Danh sách user; **v1.5:** avatar/verification/all/filter (8.15) | `RequireAdmin` | 200 | 37 |
+| API-44 | GET | `/api/v1/admin/users/{user_id}` | Chi tiết user; **v1.5:** avatar/verification/audit (8.15) | `RequireAdmin` | 200 | 38 |
 | API-45 | POST | `/api/v1/admin/users/{user_id}/suspend` | Khóa tài khoản | `can_change_user_status` | 200 | 39 |
 | API-46 | POST | `/api/v1/admin/users/{user_id}/reactivate` | Mở khóa | `can_change_user_status` | 200 | 40 |
 | API-47 | GET | `/api/v1/admin/email-notifications` | Danh sách email (lọc `failed`) | `RequireAdmin` | 200 | 44 |
@@ -3429,6 +3651,15 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | API-51 | POST | `/api/v1/admin/registrations/{registration_id}/reject` | **Đề xuất v1.4:** Từ chối đơn đăng ký (bắt buộc ghi chú) | `can_review_attendee_application` | 200 | — |
 | API-52 | GET | `/api/v1/admin/registrations` | **Đề xuất v1.4:** Hàng đợi duyệt đơn đăng ký xuyên event (lọc `event_id`, `status`) | `can_review_attendee_applications` | 200 | — |
 | API-53 | GET | `/api/v1/admin/registrations/{registration_id}` | **Đề xuất v1.4:** Chi tiết đơn đăng ký (lý do, người nộp, số liệu sức chứa) | `can_review_attendee_applications` | 200 | — |
+| API-54 | PUT | `/api/v1/me/avatar` | **Proposed v1.5:** upload/thay avatar | CurrentUser + Own + If-Match | 200 | — |
+| API-55 | DELETE | `/api/v1/me/avatar` | **Proposed v1.5:** remove avatar | CurrentUser + Own + If-Match | 200 | — |
+| API-56 | GET | `/api/v1/users/{user_id}/avatar/{avatar_id}` | **Proposed v1.5:** bytes avatar active riêng tư | CurrentUser + Own hoặc Admin active | 200 | — |
+| API-57 | POST | `/api/v1/admin/users/{user_id}/verify-account` | **Proposed v1.5:** xác minh tài khoản, không duyệt event | RequireAdmin + can_verify_account trong tx | 200 | — |
+| API-58 | POST | `/api/v1/me/email-ownership/requests` | **Proposed v1.5:** yêu cầu chứng minh mailbox, reauthenticate | CurrentUser active + current_password | 202 | — |
+| API-59 | POST | `/api/v1/me/email-ownership/confirm` | **Proposed v1.5:** confirm bound challenge | CurrentUser + token/tv binding | 200 | — |
+| API-60 | POST | `/api/v1/me/avatar/uploads/{attempt_id}/abandon` | **Proposed v1.5:** retire pending attempt, giữ active | CurrentUser Own + If-Match | 200 | — |
+| API-61 | GET | `/api/v1/me/avatar/uploads/{attempt_id}` | **Proposed v1.5:** reconcile upload result | CurrentUser Own | 200 | — |
+
 | — | GET | `/_ping`, `/_health`, `/_readiness` | Health check [Loco] | Public (chỉ mở trong mạng nội bộ/LB) | 200 / 503 | — |
 
 Mọi route `/api/v1/admin/*` dùng `RequireAdmin` ở controller; service vẫn gọi policy trên dữ liệu đã khóa (7.10). Route `GET /api/v1/events/...`, `.../program` dùng `OptionalUser`.
@@ -4161,6 +4392,8 @@ Quy tắc duyệt (chi tiết trình tự và khóa ở 9.7):
 | `POST /admin/email-notifications/{notification_id}/retry` (API-48) | — | `202` bản ghi với `status: "pending"`. Một `UPDATE ... WHERE status = 'failed'`: `attempts = 0`, `available_at = now()`, `queued_at = now()`, xóa lỗi; sau commit enqueue unique `email:<id>` (nếu lỗi, sweep enqueue sau `requeue_after`) | `409 invalid_state_transition` nếu không phải `failed` |
 | `PATCH /admin/users/{user_id}/role` (API-49) | `{"role": "user" \| "admin"}` (phân biệt hoa thường; một dòng; thiếu, `null` hoặc sai kiểu: `400 invalid_request`) | `200 AdminUserView` (trường `role` là giá trị mới). Đổi vai trò thật: 1 transaction, khóa `users` của actor và target theo `id` tăng dần (`lock_actor_and_target_for_update`), khóa tập Admin `active` theo `id` tăng dần khi hạ vai trò Admin (`change_role`), đổi `role` và tăng `token_version + 1` (mọi JWT cũ của đích nhận `401`); log `user_role_changed` (`actor_pid`, `target_pid`, `previous_role`, `new_role`, không có email); không ghi audit trong DB. Cùng vai trò hiện tại: `200`, không đổi dữ liệu, không tăng `token_version` | `400 validation_failed` (`errors.role[0].code = invalid_role`, ví dụ `superadmin`, rỗng, `ADMIN`); `400 invalid_request`; `401`; `403 forbidden` (không phải Admin `active`, hoặc đích là chính mình); `404 not_found` (id lạ hoặc sai định dạng); `409 last_admin_protected` (hạ Admin `active` cuối cùng — **V52 đã hiện thực & kiểm chứng**); `503 service_unavailable` khi vượt `lock_timeout` |
 
+**Danh sách gồm mọi tài khoản.** Baseline v1.3 (đã hiện thực) không lọc theo xác minh: API-43 trả mọi user đã commit, kể cả chưa xác minh hoặc bị khóa, chỉ lọc theo `role`, `status`, `q`. **Đề xuất v1.5** (8.15) thêm `verification=all|verified|unverified` với mặc định `all`, nên mặc định vẫn gồm mọi tài khoản; tài khoản chưa xác minh chỉ bị ẩn khi Admin chủ động chọn `verified`.
+
 Khóa tài khoản (API-45) tăng `token_version` và thu hồi yêu cầu reset (7.7), nhưng không đổi trạng thái bản ghi tham gia của user (7.8).
 
 Đổi vai trò (API-49) không động tới bản ghi tham gia, đơn trình bày hay event của đích (chúng gắn `user_id`, không gắn vai trò). Policy `can_demote_active_admin` cùng khóa `users` theo thứ tự `id` tăng dần (`lock_actor_and_target_for_update` + khóa danh sách Admin `active` trong `src/services/admin_users.rs`, và `lock_actor_and_optional_speaker_for_share` ở `src/services/events.rs`) bảo đảm bất biến "luôn còn ít nhất một Admin `active`" (I6, V52, Q51) kể cả khi hai hoặc ba Admin gọi hạ vai trò lẫn nhau hoặc đan xen `suspend`/`reactivate` đồng thời (kiểm chứng bởi `tc_role_07..09` và `role_concurrency::*`).
@@ -4194,7 +4427,7 @@ flowchart LR
 | CORS của API | Không có: tắt hoàn toàn. `FRONTEND_URL` giữ lại cho link trong email và bằng origin công khai của ứng dụng |
 | Lưu JWT | `sessionStorage` kèm CSP chặt (11.2); không `localStorage`, không cookie xác thực (do đó không CSRF, 11.8) |
 | Gắn `Authorization` | Chỉ qua một wrapper `fetch` duy nhất, chỉ cho URL cùng origin bắt đầu `/api/`. **Không bao giờ** gắn vào URL object storage: header này làm hỏng chữ ký URL ký trước và làm lộ JWT cho origin khác |
-| Thời gian hiển thị | API trả UTC; SPA định dạng theo `event.timezone` của từng event, kèm múi giờ |
+| Thời gian hiển thị | API trả UTC kèm `event.timezone`. SPA hiển thị mọi timestamp read-only theo **một** múi giờ `Asia/Ho_Chi_Minh`, định dạng vi-VN `dd/MM/yyyy, HH:mm`, **không** kèm định danh IANA hay hậu tố múi giờ; Admin editor dùng `event.timezone` để nhập và chuyển đổi (8.17; đã hiện thực ở frontend 2026-11-16). Thay quy tắc baseline "định dạng theo `event.timezone` của từng event, kèm múi giờ" |
 | Khóa lưu trữ phía client | Chỉ `access_token` và `expires_at`; thông tin user (`GET /me`) giữ trong bộ nhớ và nạp lại sau khi tải trang |
 
 #### 8.11.2. Hợp đồng gọi API và xử lý lỗi
@@ -4477,6 +4710,261 @@ Trả `{ "data": [AdminRegistrationView], "meta": {...} }`; không có `summary`
 **Idempotency và đồng thời.** Duyệt/từ chối lặp lại theo 8.1; hai Admin cùng quyết định cho một đơn cho một kết quả nhất quán (R10, R12); nhiều Admin duyệt khi còn một suất: một thành công, còn lại `event_full` (R11); không có duyệt hàng loạt ở MVP (Q60). Ví dụ lỗi đúng shape `ErrorDetail` ở 8.1.
 
 ---
+
+### 8.13. Avatar contracts — Đề xuất v1.5
+
+API-08/09 và user trong login/password response thêm email_ownership ({status: proven|unproven, verified_at: timestamp|null}), avatar_version (chuỗi thập phân, tránh mất chính xác bigint trong JS), avatar nullable và verification. AdminUserView ở API-43/44/45/46/49 dùng cùng fields; PATCH /me vẫn chỉ sửa tên, không mass-assign ảnh/verification. Ví dụ UserView đầy đủ:
+
+```json
+{
+  "id":"3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70",
+  "email":"lan.nguyen@example.com","name":"Nguyễn Lan","role":"user","status":"active",
+  "email_verified":true,"created_at":"2026-11-16T03:00:00Z",
+  "email_ownership":{"status":"unproven","verified_at":null},
+  "verification":{"status":"verified","method":"admin_manual","verified_at":"2026-11-16T04:00:00Z"},
+  "avatar_version":"1",
+  "avatar":{
+    "id":"b1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+    "url":"/api/v1/users/3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70/avatar/b1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+    "content_type":"image/webp","width":512,"height":512,"size_bytes":32000,
+    "updated_at":"2026-11-16T05:00:00Z"
+  }
+}
+```
+
+URL same-origin cần fetch Bearer, không signed URL, không expires_at vì không TTL. Chưa có ảnh avatar:null/version "0" ban đầu. Không trả object_key/hash. Unverified trả verification status unverified, method/verified_at null; legacy verified có timestamp và method null.
+
+**API-54 PUT /api/v1/me/avatar:** thay toàn bộ avatar, CurrentUser active/verified; owner từ JWT. Multipart đúng một file; If-Match và Upload-Attempt-ID bắt buộc theo 8.18. Precondition/version được kiểm dưới user lock trước codec/storage và kiểm lại khi init/finalize; precheck không giữ khóa trong decode.
+
+```http
+PUT /api/v1/me/avatar
+Authorization: Bearer <access_token>
+If-Match: "avatar-0"
+Upload-Attempt-ID: 8d566a79-7c31-4a5c-9c95-0a4527af13fe
+Content-Type: multipart/form-data; boundary=avatar-boundary
+
+--avatar-boundary
+Content-Disposition: form-data; name="file"; filename="portrait.png"
+Content-Type: image/png
+
+<binary PNG bytes>
+--avatar-boundary--
+```
+
+200 UserView sau finalize commit, ETag mới và Cache-Control no-store. Exact concurrency/recovery contract 8.18 thay v1.5 ban đầu: dùng attempt UUID, status read/abandon khi kết quả không rõ, không retry PUT mù. Active cũ giữ nguyên cho tới commit replacement.
+
+**API-55 DELETE /api/v1/me/avatar:** không body, Bearer + If-Match. Kiểm quyền/header/version **trước mọi no-op** dưới users lock. Version lệch luôn 412, kể cả avatar đã null; version đúng và không active/pending thì 200 UserView avatar:null, version nguyên. Có active/pending thì retire cả hai, version+1, 200 UserView/ETag mới; physical cleanup async. Repeated DELETE với version cũ→412; client GET /me, nếu avatar null coi intent đã đạt và không tự DELETE lại. Old DELETE sau upload mới không thể xóa ảnh mới. Không route Admin sửa/xóa avatar target.
+
+**API-56 GET /api/v1/users/{user_id}/avatar/{avatar_id}:** Bearer, owner hoặc Admin active/verified; UUID avatar phải active và thuộc user trong path. 200 WebP với headers 4.6. Non-owner thường/sai UUID/retired/not found →404 not_found không phân biệt tồn tại; storage NotFound →404 avatar_unavailable + reconciliation; storage 403/timeout/5xx →503 service_unavailable, không provider detail. Missing/invalid JWT 401; suspended 403 hoặc stale tv 401 như baseline. Không redirect/public/key tùy ý.
+
+**Lỗi API-54/55 (precondition/recovery source of truth 8.18):** 400 invalid_request (multipart/If-Match hỏng, thiếu/nhiều/lạ part); 400 validation_failed, errors.file codes mime_mismatch/invalid_image/dimensions_out_of_range/animated_image; 413 payload_too_large (file >2097152 hoặc body >2162688 byte); 415 unsupported_media_type; 428 precondition_required (thiếu If-Match); 412 avatar_version_conflict; 409 avatar_upload_in_progress (kèm `errors.upload` của pending hiện có)/avatar_upload_expired/avatar_upload_retired/avatar_already_committed; 429 too_many_requests với Retry-After; 401/403 auth; 503 service_unavailable (DB/lock/storage/permit timeout, Retry-After:1; có `errors.upload.state=retired` là thất bại **xác định**, không có là **không xác định**, 8.18.4); 500 internal_server_error (config/encoder lỗi bất ngờ). Trước commit active cũ không đổi. Proxy 413/408 có thể không JSON, frontend xử lý status.
+
+```json
+{"error":"validation_failed","description":"Ảnh không hợp lệ.","errors":{"file":[{"code":"dimensions_out_of_range","message":"Mỗi chiều phải từ 32 đến 4096 pixel."}]}}
+```
+
+### 8.14. Manual account verification API — Đề xuất v1.5
+
+**API-57 POST /api/v1/admin/users/{user_id}/verify-account:** RequireAdmin + 7.14. JSON confirm:true bắt buộc; reason tùy chọn/null, trim ≤1000, rỗng→NULL, không NUL. Confirm biểu đạt ý định, không thay auth. Không nhận email/token/role/status/timestamp làm dữ liệu ghi.
+
+```http
+POST /api/v1/admin/users/3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70/verify-account
+Authorization: Bearer <admin_access_token>
+Content-Type: application/json
+
+{"confirm":true,"reason":"Đã đối chiếu tài khoản qua kênh hỗ trợ."}
+```
+
+```json
+{
+  "id":"3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70",
+  "name":"Nguyễn Lan","email":"lan.nguyen@example.com","role":"user","status":"active",
+  "status_reason":null,"last_login_at":null,"created_at":"2026-11-16T03:00:00Z",
+  "email_verified":true,"email_verified_at":"2026-11-16T04:00:00Z",
+  "avatar_version":"0","avatar":null,
+  "verification":{"status":"verified","method":"admin_manual","verified_at":"2026-11-16T04:00:00Z"},
+  "verification_audit":{
+    "id":"a1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+    "actor_user_id":"d1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+    "method":"admin_manual","source":"admin_manual","verified_at":"2026-11-16T04:00:00Z",
+    "reason":"Đã đối chiếu tài khoản qua kênh hỗ trợ."
+  }
+}
+```
+
+200 AdminUserView + verification_audit, Cache-Control no-store. Target audit là id bao ngoài; actor_user_id là UUID công khai. Already verified →200 cùng shape, metadata cũ giữ nguyên, không audit/generation mới, không cần Idempotency-Key. Audit NULL nếu không có lịch sử. API-44 thêm email_ownership và ownership_audit nullable; verification_audit chỉ event_kind account_verified, ownership_audit chỉ ownership_established. Giữ counts hiện có và pending_application_count nếu v1.4 bật; list không trả actor/reason.
+
+| HTTP/error | Điều kiện |
+|---|---|
+| 400 invalid_request | JSON sai/thiếu confirm/null/sai kiểu |
+| 400 validation_failed | confirm false (errors.confirm code confirmation_required), reason dài/NUL |
+| 401 unauthorized | JWT thiếu/hết hạn/thu hồi hoặc tv lệch sau khóa |
+| 403 forbidden/account_suspended | Không Admin active, mất quyền lúc chờ, tự xác minh; suspended theo extractor |
+| 404 not_found | Target UUID sai/không tồn tại, chỉ sau kiểm Admin |
+| 429 too_many_requests | Rate limit hiện có, Retry-After |
+| 503 service_unavailable | DB/lock timeout/generation overflow, Retry-After:1 |
+| 500 internal_server_error | Audit/constraint bất ngờ; rollback toàn bộ |
+
+```json
+{"error":"validation_failed","description":"Cần xác nhận thao tác.","errors":{"confirm":[{"code":"confirmation_required","message":"Hãy xác nhận xác minh tài khoản."}]}}
+```
+
+### 8.15. Admin list/detail — Đề xuất v1.5
+
+API-43/44 route và RequireAdmin giữ nguyên; account verification filter không dùng email_ownership. AdminUserView thêm email_ownership nhưng không suy mail delivery. Một user có hai loại audit dùng subquery riêng, không nhân hàng. Users commit thành công là nguồn danh sách, không INNER JOIN mail/job/token/avatar/audit để quyết định tồn tại. LEFT JOIN active avatar tối đa một dòng/user; audit chỉ detail. No-job/no-token/expired-token/manual/email/legacy đều xuất hiện mặc định, kể cả suspended. Không suy luận queued/sent/delivered từ verification_sent_at.
+
+API-43 query mới `verification=all|verified|unverified` mặc định all; verified→email_verified_at IS NOT NULL, unverified→IS NULL. Kết hợp AND với role user/admin, status active/suspended, q, sort created_at/-created_at/email; default -created_at, id tie-break cùng chiều. Pagination/LIKE escape theo 8.1. Enum/sort sai→400 validation_failed; không pending_verification. Page và count cùng predicate SQL trên users trong read-only REPEATABLE READ snapshot, không count sau LIMIT, không lọc JS, không N+1/join duplicate. Các request khác nhau có thể thấy dữ liệu mới theo offset pagination bình thường. Detail counts bằng subquery riêng để không nhân hàng.
+
+```http
+GET /api/v1/admin/users?verification=unverified&role=user&status=active&q=lan&sort=-created_at&page=1&page_size=25
+Authorization: Bearer <admin_access_token>
+```
+
+```json
+{
+  "data":[{
+    "id":"3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70","name":"Nguyễn Lan","email":"lan.nguyen@example.com",
+    "role":"user","status":"active","status_reason":null,"last_login_at":null,
+    "created_at":"2026-11-16T03:00:00Z","email_verified":false,"email_verified_at":null,
+    "avatar_version":"0","avatar":null,
+    "verification":{"status":"unverified","method":null,"verified_at":null}
+  }],
+  "meta":{"page":1,"page_size":25,"total_pages":1,"total_items":1}
+}
+```
+
+API-44 trả AdminUserView + audit 8.14 + counts 8.10, không chặn target unverified/suspended; 401/403/404 baseline. API-01 giữ **nguyên 202 generic** cho email mới/cũ, không trả exists/verification/avatar; duplicate không tạo account thứ hai.
+
+### 8.16. SPA/UX — Đề xuất v1.5
+
+Bám docs/UI_DESIGN/DESIGN.md, tokens.json, theme.css/variables.css: Geist, neutral surfaces/hairline, pill/button 18px, card 24px; reuse components. Không dùng màu làm tín hiệu duy nhất. Bản đồ 8.11.5 mở rộng profile `/me` hiện có (không thêm alias), AppShell header, `/admin/users` và `/admin/users/:userId` detail.
+
+- AvatarEditor: ảnh 96px, Chọn ảnh/Thay ảnh/Xóa ảnh, file input có label và accept JPEG/PNG/WebP, preview local + Lưu/Hủy, helper 2 MiB/32..4096px/ảnh tĩnh. Không crop MVP. Header/list ảnh 32px; placeholder initials/icon local. UserAvatar dùng cùng cache avatar.id, lazy-load list với giới hạn fetch đồng thời.
+- Upload qua XHR/transport hỗ trợ progress Bearer cùng origin, để browser tạo multipart boundary; gửi `If-Match` từ `avatar_version` của cache /me và `Upload-Attempt-ID` mới (lưu sessionStorage trước khi gửi). 100% bytes chuyển “Đang xử lý ảnh”, chỉ 200 là success. Disable submit trùng/aria-busy. Mọi nhánh lỗi/retry theo đúng bảng 8.18.4 và quy trình 8.18.5: 400/413/415 thông báo cụ thể; 412 refetch và yêu cầu chọn lại, không âm thầm overwrite; 409 in_progress đưa lựa chọn hủy lần tải đang chờ; 503 có `errors.upload.state=retired` cho thử lại ngay bằng UUID mới; 408/502/504/503 khác/mất kết nối/reload thì đối soát API-61/60 trước khi cho gửi lại. Wrapper retry chung (12.4) không áp dụng cho API-54/55/60. Hủy XHR không phải hủy server; nút Hủy sau khi đã gửi gọi API-60. Remove success→placeholder; image error fallback một lần, không retry loop.
+- Admin list: avatar, tên/email, role, account status, verification badge, registration date, method/time khi có, actions. Filters All mặc định/Verified/Unverified cùng role/status/search/sort/page. Detail thêm audit actor/reason/time/method và controls; legacy method NULL hiển thị “Không rõ (dữ liệu trước revision)”. Không thể sửa avatar người khác.
+- Nút **Verify Account / Xác minh tài khoản** chỉ hiện unverified và viewer Admin. Confirmation dialog có tên/email target, reason tùy chọn, “Admin xác minh tài khoản; không chứng minh sở hữu hộp thư; không duyệt đăng ký sự kiện”. Suspended target vẫn có nút, cảnh báo vẫn bị khóa sau xác minh. Hủy/Xác minh rõ ràng; chỉ submit confirm:true sau xác nhận.
+- PUT/DELETE update UserView cache profile/header ngay, invalidate Admin caches nếu mở; tab khác refetch /me khi focus. Verify update detail/row, ẩn nút, invalidate/refetch mọi admin-users query key liên quan gồm count/filter; unverified row biến mất, page lùi nếu vượt trang cuối. Không reload ứng dụng. Cancel/stamp GET cũ để không ghi đè mutation mới. 401 xóa session/blob; 403 đóng dialog/refetch quyền; lỗi không success giả.
+- Keyboard Tab/Enter cho file input; dialog focus trap, aria-labelledby/describedby, Escape/Hủy trước submit, restore focus trigger hoặc list heading nếu row mất. Progress/status aria-live polite, errors aria-describedby; spinner có nhãn. Avatar cạnh tên alt rỗng, đứng riêng alt có tên. Mobile stack/card giữ tên, hai badge và action, không hover-only. Frontend không là authority.
+
+### 8.17. Trình bày thời gian ở frontend (Implemented — chỉ frontend, 2026-11-16)
+
+Thay đổi trình bày độc lập với backend Proposed; **không** phải bằng chứng hiện thực v1.5 backend. Thay quy tắc baseline "SPA định dạng theo `event.timezone` của từng event, kèm múi giờ" (8.11.1). `docs/UI_DESIGN/` không quy định múi giờ nên không cần sửa.
+
+| Chủ đề | Quy tắc |
+|---|---|
+| Formatter | Duy nhất `frontend/src/lib/format.ts`: `formatEventDateTime` (mọi timestamp) và `formatDateRange` (khoảng thời gian event). Component không tự định dạng hay cắt chuỗi |
+| Múi giờ hiển thị | Mọi màn hình read-only dùng **một** múi giờ `Asia/Ho_Chi_Minh` (`DEFAULT_DISPLAY_TIME_ZONE`), không phụ thuộc timezone trình duyệt hay `event.timezone`. Lý do: khi bỏ nhãn, trộn múi giờ khiến cùng một thời điểm hiện khác nhau giữa các trang (ví dụ event lưu `UTC` — default của DB/API — trên thẻ event so với "Tham gia của tôi") mà người dùng không thể nhận ra. Điều kiện xem lại: Q67 |
+| Định dạng | `dd/MM/yyyy, HH:mm` (24 giờ, nửa đêm là `00:00`), ví dụ `20/12/2026, 09:00`. Khoảng cùng ngày: `20/12/2026, 09:00 – 11:00`; khác ngày: `31/12/2026, 23:30 – 01/01/2027, 00:30`. Ghép từ `formatToParts` của `Intl.DateTimeFormat('vi-VN')` nên thứ tự không phụ thuộc dữ liệu ICU của runtime. So sánh ngày **sau** khi chuyển sang giờ Việt Nam |
+| Không hiển thị | Định danh IANA, hậu tố trong ngoặc, `GMT+7`/`UTC`/`ICT` trong mọi timestamp read-only: thẻ event, chi tiết, đăng ký, chương trình, Admin event/user/registration/submission, dialog, thông báo. Badge trạng thái (event, đơn, verification) giữ nguyên |
+| Giá trị thiếu/sai | `—`, không hiển thị chuỗi thô |
+| Admin editor | Giữ bộ chọn IANA "Múi giờ sự kiện" (cấu hình, được phép hiện định danh). Các ô `datetime-local` là wall time của múi giờ đang chọn, chuyển về UTC bằng chính múi giờ đó (không dùng timezone máy). Đổi bộ chọn đổi wall time để **giữ nguyên instant**. Trường không sửa gửi lại đúng timestamp gốc (kể cả giây/phần nghìn giây). Wall time mới rơi vào DST gap/overlap bị từ chối (editor không có chọn offset); timestamp cũ ở overlap vẫn round-trip nguyên. Giữ timezone hợp lệ của event kể cả ngoài danh sách mặc định |
+| Không đổi | API (UTC RFC 3339 + `timezone`), dữ liệu lưu, validation, scheduler, email backend (vẫn định dạng theo `event.timezone`, 10.6), mọi quy tắc nghiệp vụ theo thời gian (hạn đăng ký/hủy/nộp đơn so sánh instant) |
+
+Kiểm chứng (đã chạy 2026-11-16 trên working tree; không phải gate V61..V68): `frontend/src/lib/__tests__/dateTime.test.ts`, `frontend/src/components/__tests__/DateTimePresentation.test.tsx`, `frontend/src/lib/__tests__/validationAndFormat.test.ts` (TC-TZ-01..03, 15.8.1); `vitest run` 8 file/56 test đạt; `npm run build` (gồm `tsc -b`) và `npm run lint` đạt.
+
+### 8.18. Avatar recovery và preconditions — Proposed v1.5 (nguồn thẩm quyền)
+
+Mục này là nguồn duy nhất cho If-Match, attempt identity, retry và recovery của API-54/55/60/61, thay mọi contract avatar trước đó; 4.6, 8.13, 8.16, 9.11, 12.6 và 15.8 tóm tắt và tham chiếu về đây.
+
+#### 8.18.1. Phiên bản avatar và If-Match
+
+- Entity tag của tài nguyên `/me/avatar` là strong tag `"avatar-<avatar_version>"`. `avatar_version` (chuỗi thập phân, 8.13) có trong mọi UserView (API-08/09, login, đổi mật khẩu) và trong response API-54/55/60/61; API-54/55/60 thành công gửi thêm header `ETag`. GET /me không gửi `ETag` vì representation gồm cả trường khác.
+- Frontend lấy version hiện hành từ cache UserView mới nhất; cập nhật từ mọi response thành công của API-54/55/60/61 và GET /me; tab khác refetch /me khi focus. Không tự tăng version phía client, không đọc version từ response lỗi.
+- API-54, API-55, API-60 bắt buộc `If-Match`; API-56/61 (đọc) không dùng.
+
+| `If-Match` | Kết quả |
+|---|---|
+| Thiếu | `428 precondition_required` |
+| Đúng một strong tag `"avatar-N"`, N là bigint không dấu dạng chuẩn (`0` hoặc không có số 0 đứng đầu) | So sánh với version dưới khóa `users` |
+| `*`, weak `W/"…"`, nhiều tag, sai prefix, số âm, số 0 đứng đầu, tràn bigint, cú pháp hỏng | `400 invalid_request`, `errors.if_match[0].code = invalid_precondition` (chặt hơn RFC 9110 có chủ đích: `*` sẽ bỏ qua fence) |
+| N khác version hiện hành | `412 avatar_version_conflict` |
+
+Thứ tự xử lý chung: authenticate (`401`/`403` baseline) → parse header (`428`/`400`, trước khi đọc body) → transaction khóa `users FOR UPDATE`, recheck status/tv → so version (`412`) → kiểm trạng thái/no-op → mutation. **`412` luôn đứng trước no-op**: DELETE khi đã không có avatar nhưng version lệch vẫn `412`; version đúng + no-op → `200`, version không đổi. Body `412` chỉ là `ErrorDetail`, không kèm version; client GET /me rồi hỏi lại người dùng, không tự gửi lại với version mới. API-54 so version ba lần: precheck (transaction ngắn, trước decode, không giữ khóa qua decode), init và finalize.
+
+- DELETE lặp với cùng version sau khi lần đầu đã commit → version đã tăng → `412`; SPA GET /me, avatar null nghĩa là mục tiêu đã đạt, không DELETE lại.
+- DELETE cũ (`"avatar-3"`) tới sau khi upload mới đã commit (version 4) → `412`, ảnh mới nguyên vẹn. Không request mang version cũ nào xóa hay thay được ảnh mới hơn.
+- PUT cũ tới sau DELETE → `412` ở precheck/init, hoặc finalize thất bại vì version/pending đã đổi.
+
+#### 8.18.2. Attempt identity
+
+- API-54 bắt buộc header `Upload-Attempt-ID`: UUID v4 do client sinh **cho mỗi lần gửi** (không dùng lại, kể cả khi thử lại cùng tệp); thiếu/sai → `400 invalid_request`. SPA lưu attempt_id vào `sessionStorage` trước khi gửi và xóa khi có kết quả xác định, để đối soát được sau reload.
+- `user_avatars.attempt_id` UNIQUE(user_id, attempt_id) (6.15); `object_key`/pid vẫn là UUID server sinh, độc lập attempt_id. attempt_id không cấp quyền: mọi lookup scope theo user_id của actor; attempt của user khác → `404`.
+- attempt_id đã tồn tại (sau khi version khớp): pending → `409 avatar_upload_in_progress`; retired → `409 avatar_upload_retired`; active → `409 avatar_already_committed`. Không bao giờ có storage PUT thứ hai cho cùng attempt.
+- Mỗi user tối đa một pending (partial unique). Attempt mới khi đang có pending của attempt khác → `409 avatar_upload_in_progress` với `errors.upload = {"attempt_id": "<pending>", "upload_expires_at": "<RFC 3339>"}` (chỉ trả cho chính chủ). Server không tự retire pending khác; client quyết định qua API-60.
+
+#### 8.18.3. Khi nào pending được retire (danh sách đầy đủ)
+
+| Ai | Điều kiện | `retired_reason` | Version |
+|---|---|---|---|
+| Handler API-54 của chính attempt | Sau insert: storage PUT bị từ chối (`403`/`4xx`), timeout hoặc `5xx`; hết budget nội bộ trước PUT/finalize; finalize thấy auth mất (`401`/`403`) | `failed` | Không đổi |
+| Handler API-54 của chính attempt | Finalize thấy `upload_expires_at` đã qua (trả `409 avatar_upload_expired`) | `expired` | Không đổi |
+| Owner, API-60 | Version khớp, attempt pending hoặc chưa insert (tombstone) | `abandoned` | +1 |
+| Owner, API-55 | Retire active và pending cùng lúc | `removed` | +1 nếu có thay đổi |
+| Finalize thành công | Active cũ (pending duy nhất là chính attempt) | `replaced` | +1 |
+| `avatar_cleanup` | `upload_expires_at < now` (TTL 5 phút, chỉ là fallback khi crash/mất kết nối) | `expired` | Không đổi |
+
+Không retire chỉ vì request chậm, vì có attempt mới, hay vì client hủy XHR cục bộ. Handler chỉ retire row có đúng attempt_id của mình và còn pending (`UPDATE … WHERE status = 'pending' AND attempt_id = $1` dưới khóa users → user_avatars); row đã active/retired không bị chạm. Retire không tăng version khi chỉ xử lý lỗi của chính attempt: không còn finalize nào có thể activate row đã retired, và retry mới dùng đúng version người dùng đã thấy. Mọi retire đặt `retired_at = now`, `purge_after = now + purge_grace` (1 giờ) và giữ `object_key` để cleanup/inventory tìm thấy object, kể cả object do PUT trễ tạo ra.
+
+#### 8.18.4. Kết quả API-54 và hành động client
+
+Handler có budget nội bộ 8 s (`handler_budget_ms`, 13.6), dưới `timeout_request` 10 s: trước mỗi bước (init, PUT, finalize) nếu thời gian còn lại không đủ cho timeout của bước đó thì không bắt đầu bước, retire attempt của mình (nếu đã insert) và trả `503` xác định. `408` vì vậy chỉ còn là đường bất thường.
+
+| Kết quả | HTTP / body | Trạng thái server | Client |
+|---|---|---|---|
+| Thành công | `200` UserView + `ETag` | Active mới, version +1 | Cập nhật cache, revoke blob cũ, xóa attempt khỏi sessionStorage |
+| Header/multipart/validation/codec (trước insert) | `400`/`413`/`415`/`428` | Không có row, không có object | Báo lỗi cụ thể; người dùng sửa tệp; lần gửi sau dùng UUID mới |
+| Version lệch | `412` | Không đổi | GET /me, hỏi lại người dùng |
+| Đang có pending khác | `409 avatar_upload_in_progress` + `errors.upload` | Không đổi | Attempt do tab này tạo (sessionStorage) → đối soát 8.18.5. Attempt khác → hiện "Đang có một lần tải ảnh chưa hoàn tất" với lựa chọn hủy (API-60 với attempt trong body lỗi) rồi thử lại; không tự động hủy attempt không do tab này tạo |
+| Quota | `429` + `Retry-After` | — | Chờ, không tự retry |
+| Thất bại xác định, đã retire | `503 service_unavailable` + `errors.upload = {"attempt_id": "…", "state": "retired", "retry": "new_attempt"}` hoặc `409 avatar_upload_expired` (cùng `errors.upload`) | Attempt retired, active cũ nguyên, version không đổi | Cho thử lại **ngay** bằng UUID mới với cùng version (không chờ TTL); tối đa một lần tự động, sau đó chờ người dùng bấm |
+| Không xác định | `408`, `502`/`504` từ proxy, `500`/`503` không có `errors.upload`, mất kết nối, reload giữa chừng | Pending, active, retired hoặc chưa có row | Đối soát 8.18.5 trước khi cho gửi lại; không gửi lại PUT mù |
+
+Timeout của storage PUT nghĩa là **object có thể đã tồn tại**, nhưng khi retire đã commit thì kết quả **trong DB là xác định** (attempt không bao giờ active); object nếu có là orphan có row dẫn đường cho cleanup.
+
+```json
+{"error":"service_unavailable","description":"Không lưu được ảnh. Ảnh cũ vẫn giữ nguyên, bạn có thể thử lại ngay.","errors":{"upload":{"attempt_id":"8d566a79-7c31-4a5c-9c95-0a4527af13fe","state":"retired","retry":"new_attempt"}}}
+```
+
+#### 8.18.5. Đối soát: API-61 và API-60
+
+**API-61 GET /api/v1/me/avatar/uploads/{attempt_id}:** Own, 200 `{attempt_id,status:pending|active|retired,retired_reason:null|failed|abandoned|expired|replaced|removed,avatar_version:"n",avatar:<current active metadata|null>}`, snapshot dưới cùng user lock, no-store. 404 not_found nếu chưa insert hoặc thuộc user khác; 401/403 theo auth, DB 503. Status active/retired chỉ là trạng thái row; current avatar có thể là ảnh khác. GET 404 không chứng minh request gốc đã chết: nếu client muốn retry thì abandon attempt trước.
+
+**API-60 POST /api/v1/me/avatar/uploads/{attempt_id}/abandon**, Bearer, If-Match, không body. Version đúng và pending→retired reason abandoned, version+1 (fence cả old init/finalize), active hiện hành giữ nguyên; 200 cùng shape API-61. **Chưa có row:** insert tombstone cho attempt_id, status retired/reason abandoned, base_version=current, version+1 để delayed init không thể xuất hiện sau abandon. Vì không có bytes metadata, schema cho riêng tombstone object_key/content_type/size/width/height/hash/upload_expires_at nullable đồng loạt, activated_at NULL; không storage deletion cho tombstone không key. Existing retired với đúng version→200 no-op; existing active→409 avatar_already_committed, không retire ảnh active (user muốn remove dùng API-55). Failed/expired retirement không tăng version; explicit abandon/mutation có thay đổi tăng version đúng một lần. 412 luôn trước trạng thái. 400/401/403/428/503 như shared contract. Tombstone không key tính quota init; không tự reuse attempt_id.
+
+```http
+POST /api/v1/me/avatar/uploads/8d566a79-7c31-4a5c-9c95-0a4527af13fe/abandon
+Authorization: Bearer <access_token>
+If-Match: "avatar-3"
+```
+
+```json
+{"attempt_id":"8d566a79-7c31-4a5c-9c95-0a4527af13fe","status":"retired","retired_reason":"abandoned","avatar_version":"4","avatar":null}
+```
+
+Quy trình đối soát của SPA (có giới hạn, không lặp vô hạn):
+
+1. GET API-61 cho attempt_id đã lưu và GET /me để lấy version.
+2. `active` → mutation đã commit: dùng kết quả, xóa attempt khỏi sessionStorage.
+3. `retired` → attempt không bao giờ active; cho phép gửi ngay UUID mới với version mới nhất.
+4. `pending` hoặc `404` → API-60 với version mới nhất. `200` retired → bước 3; `409 avatar_already_committed` → bước 2; `412` → quay lại bước 1, tối đa 2 vòng rồi báo lỗi.
+5. Lỗi mạng/`503` trong khi đối soát → hiện lỗi kèm nút "Kiểm tra lại", giữ attempt_id, không gửi upload mới cho tới khi đối soát xong (sau TTL 5 phút attempt đã/đang bị expire, nhưng vẫn chạy lại bước 1).
+
+#### 8.18.6. Đồng thời và request trễ
+
+- **Hai retry đồng thời** (hai UUID, cùng version): tuần tự hóa bởi khóa `users`; một attempt insert pending, attempt kia nhận `409 avatar_upload_in_progress`. Không bao giờ có hai pending hay hai active.
+- **Abandon và finalize:** cùng thứ tự khóa users → user_avatars. Abandon commit trước → finalize thấy version/pending đổi, không activate (handler trả `409 avatar_upload_retired`). Finalize commit trước → abandon nhận `412` (version đã tăng) hoặc `409 avatar_already_committed`.
+- **DELETE và finalize:** DELETE trước → pending retired `removed`, finalize thất bại. Finalize trước → DELETE mang version cũ nhận `412`; DELETE mang version mới retire ảnh mới (đúng ý định mới nhất).
+- **PUT storage hoàn tất trễ** (sau retire/abandon/DELETE/expire/purge): chỉ ghi bytes vào immutable key của attempt đó, không đổi được DB (finalize luôn kiểm row còn pending + version + deadline dưới khóa). Cleanup xóa key sau `purge_after`; inventory hằng ngày xóa lại key của row retired quá grace kể cả khi `object_deleted_at` đã có, để bắt PUT tới sau lần purge. Tombstone không có key, không có object.
+- **Cleanup và handler:** cleanup chỉ retire pending đã quá `upload_expires_at` (cùng thứ tự khóa, `SKIP LOCKED` ở users) và chỉ DELETE object của row retired đã qua `purge_after`; xóa trùng hoặc `NotFound` là thành công, nên idempotent khi chạy song song.
+- **Auth đổi giữa chừng** (JWT tv đổi, suspend): recheck dưới khóa ở init/finalize → `401`/`403`; handler retire attempt của mình (`failed`); active cũ nguyên.
+
+### 8.19. Email ownership APIs — Proposed v1.5
+
+**API-58 POST /api/v1/me/email-ownership/requests**, CurrentUser active/account verified, body `{"current_password":"<current password>"}`. Verify password snapshot ngoài tx, dưới users lock recheck hash/tv, ownership và cooldown. Ownership proven→202 no-op; sai mật khẩu→401 invalid_credentials (rate limit/Argon2 baseline), cooldown→202 generic không rotate. Eligible→clear verification token/sent_at, G+1, purpose=email_ownership/request_tv=current tv/requested_at=now; enqueue AuthEmailWorker kind email_ownership sau commit. 202 `{"message":"Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký."}`; body thiếu/sai kiểu 400 invalid_request, invalid data 400 validation_failed, auth 401/403, limiter 429, DB 503. Không nhận email mới, không token trong job/log, TTL/cooldown/max-age theo email verification hiện có.
+
+**API-59 POST /api/v1/me/email-ownership/confirm**, CurrentUser + body `{"token":"<43-character base64url>"}`; user từ JWT, không tìm target từ token. Khóa user, kiểm active/account gate/tv, purpose=email_ownership/request_tv=JWT.tv=current tv, hash/TTL/G current. Success→ownership timestamp + audit ownership_established/source establish_email_ownership/actor=target, clear challenge/purpose/request_tv, G+1 cùng commit. 200 `{"email_ownership":{"status":"proven","verified_at":"2026-11-16T04:00:00Z"}}`; account method/timestamp vẫn manual nếu manual. Reuse/mismatch/expired/old tv→400 invalid_token hoặc 401 stale JWT, không idempotent replay consumed token (client GET /me reconcile). Missing/malformed JSON 400, auth 401/403, DB 503. Confirmation page phải login đúng account, không public auto-submit; dùng route SPA `/me/email-ownership`, token query được xóa khỏi history sau đọc, không analytics/log, gửi API qua POST body.
+
+API-03 public resend sau manual/legacy account gate vẫn 202 no-op; không phát hành purpose ownership. Worker/consumer check purpose chống dùng chéo API-02/59/reset; response API-01 luôn generic. Admin detail có ownership badge riêng, không đổi verification filter và không diễn giải ownership là delivery status.
 
 ## 9. Business Workflows
 
@@ -5608,6 +6096,66 @@ Mỗi dòng là một kết quả **xác định**; không có trạng thái nà
 
 ---
 
+### 9.11. Workflow v1.5 (Proposed)
+
+```mermaid
+sequenceDiagram
+    participant FE as SPA
+    participant API as Avatar service
+    participant DB as PostgreSQL
+    participant S3 as Private storage
+    FE->>FE: Sinh Upload-Attempt-ID, lưu sessionStorage
+    FE->>API: PUT multipart + JWT + If-Match + Upload-Attempt-ID
+    API->>DB: Precheck version (tx ngắn, không giữ khóa qua decode)
+    API->>API: Bounded validation/decode/normalize
+    API->>DB: Tx1 users lock, recheck auth/version/quota/attempt, insert pending, commit
+    API->>S3: PUT immutable WebP (no DB lock, timeout 3s)
+    alt PUT success và còn budget
+        API->>DB: Tx2 users rồi avatars lock, recheck auth/version/pending/deadline
+        API->>DB: Retire old (replaced), activate new, version+1, commit
+        API-->>FE: 200 UserView + ETag
+        FE->>API: GET avatar với Bearer
+        API-->>FE: WebP, no-store
+    else PUT lỗi/timeout hoặc hết budget
+        API->>DB: Retire đúng attempt (failed), version giữ nguyên, commit
+        API-->>FE: 503 errors.upload.state=retired, ảnh cũ giữ nguyên
+        FE->>API: Thử lại ngay bằng UUID mới, cùng If-Match
+    else Mất response, 408 hoặc reload
+        FE->>API: GET /me/avatar/uploads/{attempt_id} (API-61)
+        FE->>API: Nếu pending/404: POST abandon (API-60)
+        Note over DB,S3: Object trễ (nếu có) bị cleanup/inventory xóa sau grace
+    end
+```
+
+DELETE retire active/pending dưới users→avatars lock, tăng version khi đổi; 200 placeholder, cleanup async. Upload đang chạy sau DELETE không finalize được. Error/retry contract ở 8.18 (tóm tắt 12.6).
+
+```mermaid
+sequenceDiagram
+    actor A as Admin
+    participant FE as Admin SPA
+    participant API as Account verification
+    participant DB as PostgreSQL
+    participant W as AuthEmailWorker
+    A->>FE: Chọn unverified user, xác nhận dialog
+    FE->>API: POST verify-account confirm:true, reason?
+    API->>DB: BEGIN, actor/target FOR UPDATE theo id tăng dần
+    API->>API: Recheck Admin active/verified và JWT tv
+    alt Unverified
+        API->>DB: Set verified_at, method admin_manual; clear verification token/sent_at/purpose, verification G+1
+        API->>DB: Clear reset token/sent_at, reset G+1; ownership vẫn NULL
+        API->>DB: INSERT audit cùng transaction
+    else Already verified
+        Note over API,DB: No-op giữ metadata đầu tiên
+    end
+    API->>DB: COMMIT
+    API-->>FE: 200 AdminUserView + audit
+    FE->>FE: Update detail, refetch filtered lists/counts
+    W->>DB: Job cũ khóa target, recheck generation/verified_at
+    DB-->>W: Stale/ineligible, không mint token
+```
+
+Không attendee approval/counter/outbox trong workflow này. SMTP đã bắt đầu có thể hoàn tất với link invalid, không hứa hủy thư đã gửi.
+
 ## 10. Background Jobs & Email Architecture
 
 Phạm vi thay đổi của v1.3 đối với mục này rất hẹp. Các cơ chế tin cậy dưới đây là **Hiện trạng v1.2** đã hiện thực ở Phase 5 (`src/services/{outbox,email_notifications,rate_limiter}.rs`, `src/workers/*`, `src/tasks/*`) và được giữ nguyên ở **Đích v1.3**: transactional outbox (10.3), retry do database điều khiển với lease và fencing token (10.4, ADR-013), fan-out keyset với `fanout_cursor` / `fanout_upper_bound` (10.5, ADR-015), quy tắc worker email thông báo (10.4.5, ADR-016), request generation của `AuthEmailWorker` (10.4.6, ADR-014), timeout SMTP và xử lý chuyển phát trùng (10.8), tùy chọn đồng ý nhận email (opt-in, 10.5, 10.6). Mục 10.4 (10.4.1 đến 10.4.8) không có thay đổi nào.
@@ -6000,6 +6548,8 @@ Không có bước hủy SMTP giữa chừng: một khi lệnh `DATA` đã gửi
 
 #### 10.4.6. `AuthEmailWorker` (email xác minh và reset mật khẩu)
 
+> **Đề xuất v1.5 (Proposed, 10.16):** worker thêm kind `email_ownership`; job `password_reset` chỉ mint khi ownership NOT NULL dưới khóa; job `verification` chỉ khi purpose `account_verification` và account gate còn NULL. Phần còn lại của mục này là baseline v1.3.
+
 So sánh hai phương án cho email xác thực (giữ nguyên từ v1.1):
 
 | Tiêu chí | A. Giữ `MailerWorker` của Loco | B. `AuthEmailWorker` của app (chọn) |
@@ -6110,6 +6660,8 @@ Ràng buộc (kiểm tra lúc boot, 13.4):
 Với outbox và email thông báo, reaper chỉ là vệ sinh queue: khi reaper requeue một job cũ, job đó chạy claim, thấy dòng đã có chủ hoặc đã xong, và kết thúc no-op. Tính đúng không phụ thuộc vào reaper.
 
 ### 10.5. Fan-out và chọn người nhận
+
+> **Đề xuất v1.5 (Proposed, Q63 chưa chốt):** nếu Q63 được chấp thuận theo mặc định khuyến nghị, predicate người nhận ở 10.5.1/10.5.2 thêm `email_ownership_verified_at IS NOT NULL` và worker kiểm lại trước SMTP (10.16). Tới khi đó predicate baseline (`email_verified_at IS NOT NULL`) là quy tắc hiện hành.
 
 #### 10.5.1. Phạm vi người nhận
 
@@ -6552,6 +7104,14 @@ RETURNING id;
 
 ---
 
+### 10.16. Worker/task delta — Đề xuất v1.5
+
+7.14 thay quy tắc v1.5 cũ về reset/notification: account và mailbox là hai gates. AuthEmailWorker thêm kind email_ownership (payload chỉ user_id/kind/generation), so purpose/request_tv/current tv dưới user lock. Existing verification jobs chỉ chấp nhận purpose account_verification và account gate NULL. Reset jobs cần ownership NOT NULL khi mint và API-06 recheck khi redeem. Không ghi token sau SMTP. Manual clear verification + reset tokens và tăng cả hai generation cùng audit; late SMTP link invalid. Enqueue sau commit, retry/reaper luôn recheck, không dựa cancel queue.
+
+Cutover dừng API/workers/scheduler cũ, clear legacy verification/reset tokens, purpose/request_tv, tăng cả hai generations để mọi queued challenge cũ stale; deploy mọi writer/consumer mới trước mở traffic. User unverified yêu cầu lại link qua API-03; legacy verified vẫn login nhưng reset cần proof. Không deserialize payload mới ở worker cũ. Thêm predicate ownership vào fan-out/dispatch và SendEmailNotificationWorker recheck; skipped_reason email_ownership_unproven, không replay tự động. Không thay retry/lease/fencing, không gửi confirmation mail sau manual (Q63), không giả mail delivered.
+
+Task avatar_cleanup theo 4.6/8.18.3: chỉ retire pending đã quá `upload_expires_at` (failed/abandoned do handler/API-60 retire), purge object của mọi row retired sau grace; inventory vẫn bắt late PUT. Không queue/outbox mới, không chung prefix presentation. Metrics pending age, retired unpurged, audit failure, recovery/ownership attempts, không log tokens/reason/credentials.
+
 ## 11. Security Architecture
 
 Mục tiêu: kiểm soát phù hợp với MVP, không bỏ qua rủi ro có thể khai thác trực tiếp. Mỗi mục ghi rõ phần Loco lo và phần app phải làm.
@@ -6617,7 +7177,7 @@ Test BOLA mới ở họ TC-FILE, TC-SUB, TC-REV, TC-PRG (15.3): user A không x
 - `tags`: tối đa 10, mỗi thẻ 2–50 ký tự, cùng quy tắc ký tự điều khiển; `estimated_duration_minutes` 5–480.
 - **Đề xuất v1.4:** `reason` (đơn đăng ký tham dự) bắt buộc, sau `trim` dài 10–1000 ký tự, chỉ văn bản thuần (NUL bị từ chối; ký tự điều khiển bị loại trừ xuống dòng); `review_note` 1–1000 ký tự (bắt buộc khi từ chối). Lớp 4 của DB: `ck_attendee_applications_reason`, `ck_attendee_applications_note`.
 - Metadata tệp (`filename`, `content_type`, `size_bytes`): quy tắc và làm sạch ở 11.18.4.
-- `limit_payload` 1 MB [Loco]. Nội dung tệp không đi qua API nên không chịu giới hạn này.
+- `limit_payload` 1 MB [Loco]. Nội dung tệp không đi qua API nên không chịu giới hạn này. **Đề xuất v1.5:** ngoại lệ theo route duy nhất cho API-54 (13.6.1).
 
 ### 11.6. SQL injection
 
@@ -6674,7 +7234,7 @@ Loco không có middleware rate limit (F13). Ba lớp:
 - IP thật của client: bật `remote_ip` [Loco] với `source` khớp proxy (ví dụ `XRealIp` hoặc `RightmostXForwardedFor`) chỉ khi API **chỉ** nhận traffic từ proxy đó; nếu không, header có thể bị giả mạo.
 - Nếu không có proxy hỗ trợ rate limit, có thể thêm limiter in-process (ví dụ crate `tower_governor`) qua `Hooks::middlewares`; nhược điểm là giới hạn tính riêng từng instance. **[Verify]** tương thích Axum 0.8 trước khi chọn.
 - Giới hạn tần suất không áp dụng được cho lượt `PUT` lên storage (không qua nginx của ứng dụng); kiểm soát ở đó dựa vào TTL ngắn (remaining TTL, V37), giới hạn số lần khởi tạo mỗi `(user, event)` (tối đa 5 URL PUT còn hiệu lực mỗi `(user, event)` qua `count_inits_since_for_user_event` và `acquire_user_event_upload_quota_lock`, 4.5.3; đã hiện thực & kiểm chứng V31/V32) và kiểm tra kích thước ở bước hoàn tất (11.18.3).
-- `client_max_body_size 1m` của nginx và `limit_payload` 1 MB giữ nguyên: tệp không đi qua API.
+- `client_max_body_size 1m` của nginx và `limit_payload` 1 MB giữ nguyên: tệp không đi qua API. Đề xuất v1.5 chỉ thêm exact location cho API-54 (13.6.1), không nới giới hạn chung.
 
 ### 11.11. Email verification abuse
 
@@ -6900,6 +7460,12 @@ Task `submission_file_cleanup` (scheduler, mỗi 10 phút [Target]): (1) `pendin
 
 ---
 
+### 11.19. Security delta — Đề xuất v1.5
+
+Avatar validation/normalization/private delivery và IAM isolation 4.6 giữ nguyên. API-54 là ngoại lệ multipart giới hạn 13.6, các API JSON khác vẫn 1 MB. Browser không storage credential; CSP img-src self blob:, không public ACL/CDN/presentation exposure. Quota 10 init/user/giờ dưới users lock, gồm failed/retired, 429 Retry-After tới slot tiếp theo; edge/codec limiter chặn malformed CPU abuse, không Redis.
+
+Policy can_verify_account riêng với attendee approval; tx reauthorization/tv và audit append-only. **Email account method không phải recovery factor:** chỉ ownership evidence mới cho phép reset/notifications (7.14), legacy unknown fail closed. API-58 cần current password + JWT, API-59 cần bound JWT/tv + email token; API-02/reset không dùng được để bypass binding. Password verification Argon2 ngoài lock trên snapshot, rồi trong tx recheck password hash và tv chưa đổi; thay đổi thì 401, không mint (không giữ DB lock trong Argon2). Constant-time/timing protections baseline giữ nguyên. Operator recovery không chỉ tin mailbox, cần phê duyệt Q66 trước triển khai. Audit append-only không tuyên bố tamper-proof với DB owner; Q51 role-change audit vẫn riêng.
+
 ## 12. Error Handling & Reliability
 
 ### 12.1. Nguyên tắc
@@ -7005,6 +7571,8 @@ Mã validation thường gặp trong `errors.<field>[i].code`: `length`, `range`
 
 Phía SPA: chỉ tự động retry `408`, `429`, `503` và lỗi mạng, tối đa 3 lần, backoff có jitter, tôn trọng `Retry-After`. `POST` đăng ký tham dự và nộp đơn an toàn để retry vì trùng sẽ nhận `409 already_registered`, `409 already_applied` (v1.4) hoặc `409 participation_conflict` kèm id của bản ghi đã tạo; duyệt, từ chối, rút đơn và hoàn tất tải lên lặp lại trả `200` không đổi gì (8.1).
 
+**Đề xuất v1.5:** wrapper retry chung **không** áp dụng cho API-54, API-55, API-60 (mutation có `If-Match`/attempt): `503`/`408`/lỗi mạng ở các route này đi theo 8.18.4 và 8.18.5 (thất bại xác định → attempt mới; không xác định → đối soát). API-57 (no-op khi đã xác minh) và API-61 (đọc) dùng retry chung. API-58/59 không tự retry (rate limit, token một lần).
+
 ### 12.5. Reliability theo thành phần
 
 | Thành phần | Cơ chế |
@@ -7017,6 +7585,26 @@ Phía SPA: chỉ tự động retry `408`, `429`, `503` và lỗi mạng, tối 
 | Sau khi khôi phục backup | Chạy `outbox_sweep` và `email_notification_sweep` thủ công (`event_platform-cli task outbox_sweep`); job trong `pg_loco_queue` được khôi phục cùng thời điểm và được xử lý lại. Fan-out tiếp tục từ `fanout_cursor` tại thời điểm khôi phục. Email có thể bị gửi lại cho bản ghi đã `sent` sau thời điểm khôi phục. Lease còn trong dữ liệu khôi phục sẽ hết hạn tự nhiên (tối đa `outbox_lease_seconds`). Chạy đối soát tệp (19.3.2) vì DB và object storage có thể được khôi phục về hai thời điểm khác nhau (4.5.10). |
 
 ---
+
+### 12.6. Failure/recovery — Đề xuất v1.5
+
+Bổ sung catalog 12.2: payload_too_large 413; unsupported_media_type 415; precondition_required 428; avatar_version_conflict 412; avatar_upload_retired/avatar_already_committed 409; avatar_upload_in_progress/avatar_upload_expired 409; avatar_unavailable 404. Dùng lại invalid_request/validation_failed/unauthorized/forbidden/account_suspended/not_found/invalid_token/too_many_requests/service_unavailable/internal_server_error. Codes errors.file/confirm ở 8.13/14 là validation codes, không top-level errors. SQLSTATE lock theo 5.7; unique pending conflict→409 avatar_upload_in_progress; active unique conflict bất ngờ→500 rollback/invariant alert.
+
+| Failure point | Kết quả và recovery |
+|---|---|
+| Validation/decode failure | Không PUT, không đổi active, lỗi cụ thể |
+| Storage PUT bị từ chối/timeout/5xx hoặc hết budget 8 s (sau insert) | Handler retire attempt (`failed`) và commit trước khi trả `503` + `errors.upload.state=retired`; client thử lại ngay bằng UUID mới; object có thể tồn tại → cleanup sau grace |
+| Retire của handler không commit được, `408`, mất response | Không xác định: API-61 rồi API-60 (8.18.5); không gửi lại PUT cùng attempt |
+| Đang có pending khác (tab khác, attempt bị mất) | `409 avatar_upload_in_progress` kèm attempt_id; người dùng chọn hủy qua API-60 rồi thử lại, không chờ TTL |
+| PUT trễ sau retire/abandon/DELETE/purge | Không đổi DB; key bất biến bị cleanup/inventory xóa |
+| Crash sau PUT/DB rollback finalize | Old active nguyên; pending metadata dẫn cleanup |
+| Finalize commit nhưng mất response | GET /me; retry version cũ không tạo hiệu ứng thứ hai |
+| DELETE storage lỗi | UI ảnh mới/placeholder đúng; retired không delivery; retry/backoff/cảnh báo/inventory late PUT |
+| Active object mất sau restore | 404 avatar_unavailable, fallback; reconcile backup, không bật public access |
+| Audit failure/actor mất quyền/G overflow | Rollback verification, không success trước commit |
+| Manual commit nhưng mất response | Retry 200 no-op, audit đúng một, refetch list/detail |
+
+Restore dừng cleanup và đối soát DB/storage trước mở lại (14.9). Không tự set verified_at để chữa email lỗi hoặc xóa audit. Không cam kết dừng SMTP đã in-flight.
 
 ## 13. Configuration & Environment
 
@@ -7094,7 +7682,7 @@ server:
   ident: ""
   middlewares:
     limit_payload:
-      body_limit: 1mb          # không đổi: tệp trình bày không đi qua API
+      body_limit: 1mb          # = 1.000.000 byte; không đổi: tệp trình bày không đi qua API. v1.5 Proposed: chỉ API-54 ghi đè ở route (13.6.1)
     timeout_request:
       enable: true
       timeout: 10000
@@ -7347,6 +7935,54 @@ Ngân sách connection PostgreSQL: `(DB_MAX_CONNECTIONS + QUEUE_MAX_CONNECTIONS)
 
 ---
 
+### 13.6. Settings/proxy delta — Đề xuất v1.5
+
+Tất cả qua YAML/AppSettings, không env trực tiếp trong handler; reuse STORAGE_* và adapter, không secret/dịch vụ mới. Namespace dự kiến settings.avatars (chưa tạo config):
+
+| Setting | Default/validation |
+|---|---|
+| enabled; settings.account_verification.manual_enabled | false khi rollout; bật sau gate 16.8 |
+| max_size_bytes, max_body_bytes | 2097152, 2162688 (2 MiB +64 KiB multipart), không vượt trần |
+| min_dimension, max_dimension, max_pixels | 32,4096,16777216 |
+| output_max_dimension, decode_memory_bytes, decode_concurrency | 512,134217728,2; dương, không nới trần input |
+| storage_timeout_seconds, pending_ttl_seconds, purge_grace_seconds | 3,300,3600; grace > pending TTL > request timeout 10s |
+| handler_budget_ms | 8000; phải nhỏ hơn `timeout_request` (10 000 ms) để handler kịp retire attempt và trả kết quả xác định (8.18.4) |
+| max_uploads_per_hour, cleanup_batch_size | 10,100; positive bounded |
+| object_prefix | avatars/ cố định, không trùng submission-files/ |
+
+Body limit **route-scoped API-54** ở Loco và nginx: tổng 2.162.688 byte (tệp 2 MiB + 64 KiB multipart overhead), tệp 2.097.152 byte. Mọi route khác giữ giới hạn hiện hành; không tăng giới hạn chung. Đặc tả và lý do ở 13.6.1; V67 kiểm qua proxy thật kể cả chunked/client chậm. Giữ `timeout_request` 10 s; proxy không log body; memory API bounded.
+
+CSP img-src self blob:; không storage public img origin cho avatar. avatar_cleanup 10 phút/inventory hằng ngày, tính thêm subprocess/connection theo 13.5, không thêm replica. Config fail-closed khi sai; thiếu storage permission không fallback public bucket/credential khác.
+
+#### 13.6.1. Route-scoped body limits: đặc tả triển khai (Proposed, chưa đổi config)
+
+**Hiện trạng đã kiểm tra trong mã và cấu hình (2026-11-16):**
+
+| Lớp | Cấu hình | Giới hạn thực | Cơ chế |
+|---|---|---|---|
+| nginx | `client_max_body_size 1m` ở mức `server` (`deploy/nginx/nginx.conf.template`) | 1.048.576 byte | Từ chối `413` (HTML, không JSON) theo `Content-Length` hoặc khi đọc chunked. `proxy_request_buffering` mặc định bật: nginx nhận đủ body rồi mới chuyển tới app. `client_body_timeout 10s` là thời gian chờ **giữa hai lần đọc**, không phải tổng |
+| Loco `limit_payload` | `body_limit: 1mb` (`config/*.yaml`) | 1.000.000 byte (`loco_rs::byte_size`: `MB` = 10^6) | Loco 1.3.1 áp `axum::extract::DefaultBodyLimit::max` bằng `app.layer(...)` cho cả router. `DefaultBodyLimit` chỉ đặt giới hạn vào request extensions; extractor (`Json`, `Bytes`, `Multipart`…) đọc và áp giới hạn đó. Nó **không** phải hard cap trên luồng body thô |
+| Loco `timeout_request` | 10 000 ms | Toàn bộ handler, gồm đọc body từ nginx | Quá hạn trả `408` body rỗng; future của handler bị hủy |
+| Avatar đề xuất | Tệp 2.097.152, tổng 2.162.688 | Lớn hơn cả hai giới hạn trên | Cần ngoại lệ ở cả hai lớp |
+
+Vì `DefaultBodyLimit` là extension, layer gắn ở route chạy **bên trong** layer toàn cục và ghi đè giá trị (layer trong cùng thắng; V67 kiểm bằng test). Không cần và không được tắt `limit_payload` toàn cục. Bản trước của mục này (bỏ layer toàn cục, dựng dispatcher riêng, tắt request buffering) dựa trên giả định sai về cơ chế và được thay.
+
+**Loco/axum, chỉ API-54:**
+
+1. Giữ `server.middlewares.limit_payload.body_limit: 1mb` cho mọi route.
+2. Gắn trên chính `MethodRouter` của `PUT /api/v1/me/avatar` (không trên `Routes` hay router cha): `DefaultBodyLimit::max(settings.avatars.max_body_bytes)` (2.162.688) và hard cap `tower_http::limit::RequestBodyLimitLayer` cùng giá trị. `tower-http` đã có trong cây phụ thuộc qua Loco; V67 xác nhận feature `limit` — nếu thiếu chỉ bật feature, không thêm crate. Hard cap từ chối sớm theo `Content-Length` và cắt luồng chunked vượt giới hạn.
+3. Trong handler: đúng một part `file`, đếm byte khi stream, vượt 2.097.152 → `413 payload_too_large`; không tin `Content-Length` của part.
+4. `DELETE`/`GET`/method khác trên cùng path, alias, trailing slash và mọi route khác không có layer này nên vẫn 1.000.000 byte. Mỗi method trên path này đăng ký riêng để layer không lan sang.
+5. Thứ tự hiệu lực: `timeout_request` (ngoài) → `limit_payload` toàn cục (extension 1 MB) → layer route (ghi đè 2.162.688 + hard cap) → extractor auth/multipart → handler. `413` do app trả phải là `ErrorDetail` `payload_too_large`.
+
+**nginx:** giữ `client_max_body_size 1m` ở mức `server`. Thêm exact `location = /api/v1/me/avatar` lặp lại đúng nội dung của `location /api/` (`limit_req zone=api`, `error_page 429`, `include api-headers.conf`, `proxy_pass`) cộng `client_max_body_size 2162688;`. **Giữ request buffering mặc định (bật):** nếu tắt, thời gian upload của client chậm bị tính vào `timeout_request` 10 s của app và giữ kết nối app; khi bật, nginx hấp thụ client chậm (giới hạn bởi `client_body_timeout` giữa các lần đọc) và chuyển 2 MiB tới app qua mạng nội bộ trong thời gian không đáng kể. Body lớn hơn `client_body_buffer_size` được ghi tạm ra đĩa: dự trù dung lượng tạm khoảng 2,1 MB × số upload đồng thời. Location không phân biệt method nên 2.162.688 áp cho mọi method trên URI này ở nginx; app vẫn giữ 1 MB cho method khác (bước 4). `proxy_read_timeout 15s` lớn hơn 10 s của app nên app luôn trả lời trước proxy; `502`/`504` từ proxy được SPA coi là không xác định (8.18.4).
+
+**Ngân sách thời gian trong 10 s:** nhận body từ nginx + precheck + decode (≤ 2 s) + init (`lock_timeout` 3 s) + PUT (3 s) + finalize (`lock_timeout` 3 s) có thể vượt 10 s ở trường hợp xấu nhất, nên handler dùng budget 8 s (`handler_budget_ms`, 8.18.4): bước nào không còn đủ thời gian thì không bắt đầu, attempt được retire và trả `503` xác định.
+
+**Multipart overhead:** 64 KiB đủ cho boundary, header part và filename dài với đúng một part. `client_max_body_size 2m` (2.097.152) là sai vì không chừa overhead.
+
+**Kiểm chứng (V67, TC-AV-13):** request thô qua nginx và trực tiếp tới app: tệp đúng 2.097.152 byte đạt; tổng 2.162.689 byte → `413`; chunked không `Content-Length` vượt giới hạn; client chậm; `DELETE`/`POST` trên cùng path và `PUT /api/v1/me/avatar/` vẫn giới hạn 1 MB; các JSON route vẫn từ chối body > 1.000.000 byte. Revision này không sửa `config/*.yaml`, `deploy/nginx/*` hay mã backend.
+
 ## 14. Deployment Architecture
 
 **Hiện trạng v1.2.** Phase 6 WS-A đã dựng trên `main` một mô hình triển khai cho máy ảo trung lập về nền tảng (Q8 đã quyết): `Dockerfile` một image, `deploy/docker-compose.prod.yml` với các service `postgres` (image riêng có TLS và vai trò `app_owner`, `app_runtime`, `app_queue`), `migrate`, `db-grants` (`harden.sql`), `doctor`, `api`, `worker`, `proxy` (nginx) và `mailpit` chỉ cho profile cục bộ; `deploy/release.sh`, `smoke.sh`, `backup.sh`, `restore.sh`. Image chưa chứa SPA (chưa có mã frontend), chưa có object storage, CORS của API còn bật cho `FRONTEND_ORIGIN`. Bản v1.2 của mục này còn mô tả frontend trên CDN hoặc Next.js ở nền tảng riêng với hai domain `app.example.com`/`api.example.com`; mô tả đó **đã bỏ**. **Đích v1.3** như dưới đây. **Chuyển đổi.** Storage và CSP ở M4; SPA, `static` middleware và gỡ CORS của API ở release đầu tiên đưa SPA vào image; các sản phẩm Phase 6 được đánh giá lại ở P6-R (16.3.10, 16.5).
@@ -7514,6 +8150,19 @@ Theo thứ tự, chỉ khi số liệu đo được yêu cầu:
 Phục vụ SPA qua CDN **cùng origin** (CDN đứng trước proxy cho `/assets/*`) là tối ưu khả thi về sau mà không đổi ADR-024; SPA trên origin khác thì không.
 
 ---
+
+### 14.9. Rollout v1.5 — Proposed
+
+Giữ một image, SPA same-origin, PostgreSQL, scheduler/worker và private S3-compatible bucket. Diagram 14.2 bổ sung avatar PUT/GET cho API↔storage, browser↔storage vẫn chỉ presentation. MinIO và AWS S3 có gate riêng, không dùng kết quả môi trường này làm bằng chứng môi trường kia.
+
+1. Backup DB/bucket, N1/N2 expand + grants với owner, flags false; kiểm dữ liệu cũ/role/status/participation giữ nguyên.
+2. Deploy mọi verification writer (verify-email/reset/CLI), workers/task, proxy/body/CSP; drain/restart mọi API/worker/scheduler cũ trước bật. Additive schema không chứng minh behavioral compatibility; không còn writer cũ bỏ qua ownership/reset/purpose/audit. Cutover maintenance theo 10.16: clear legacy tokens và tăng generations, ownership NULL không auto-backfill; thông báo hỗ trợ/reenrollment theo Q65 trước release.
+3. Smoke upload/replace/remove/private GET/denied public và presentation isolation/cleanup; manual account test + audit/G/login/suspended/list filters/counts. Bật flags và UI sau V61..68; flag off mutation trả 503, readers vẫn hiểu dữ liệu đã có.
+4. Rollback tắt mutation mới, giữ binary readers/helpers/audit tương thích và cleanup; không quay về writer cũ sau manual data. Fix-forward, không down/drop schema.
+
+Proxy khi bật v1.5: thêm exact location ở 13.6.1 (giữ request buffering), không đổi `client_max_body_size 1m` ở mức server. Sơ đồ 4.2/14.2 và các ghi chú `client_max_body_size 1m` vẫn đúng cho mọi route trừ API-54.
+
+Backup gồm audit/avatar metadata/objects theo retention DB/bucket hiện có. Restore tắt cleanup, khôi phục DB+object tương ứng, đối soát active missing/retired, kiểm generations/queue theo auth runbook trước mở traffic, rồi chạy cleanup. Không purge unknown key vừa restore. Audit không purge_history. Scripts/runbooks/config chỉ được sửa ở implementation sau này; chưa diễn tập.
 
 ## 15. Testing Strategy
 
@@ -8010,7 +8659,58 @@ Bảng cho biết test v1.3 nào đổi kỳ vọng hoặc bị thay khi R2/R3 �
 
 ---
 
-## 16. Development Roadmap
+### 15.8. Test specification v1.5 — Pending implementation
+
+Các test dưới đây **chưa được viết/chạy**. PG thật cho locks/constraints, MinIO cho lifecycle, provider production riêng; BackgroundQueue thật cho queued/retry/reaper (ForegroundBlocking không chứng minh queue). Race dùng barrier và blocked-lock assertion xác định, không chỉ sleep. Giữ regression JWT/auth/role/status/presentation/outbox/v1.4.
+
+| ID | Tình huống và assertion | FR / gate |
+|---|---|---|
+| TC-AV-01 | JPEG/PNG/WebP success, EXIF orientation/alpha, output sạch metadata ≤512, DB MIME/size/hash khớp GET | AV-01; V61 |
+| TC-AV-02 | Oversize/chunked/body overhead/MIME mismatch/SVG/executable/polyglot/trailing/truncated/animation/bomb/dimensions; 400/413/415, không đổi active | AV-01; V61 |
+| TC-AV-03 | Replacement atomic; PUT 403/timeout/5xx, crash sau PUT, DB finalize fail; old active giữ, pending cleanup | AV-02; V62 |
+| TC-AV-04 | Hai PUT cùng version, PUT/DELETE, cleanup/finalize, suspend trong upload; tối đa một active, version fence, không deadlock | AV-02; V62 |
+| TC-AV-05 | Remove/repeat/remove retry sau ảnh mới; placeholder và version đúng, không xóa ảnh mới bởi stale request | AV-03; V62 |
+| TC-AV-06 | Abandoned pending, late PUT sau purge, storage delete fail/retry, task trùng, tombstone inventory/restore orphan; không purge active/presentation | AV-03; V62/V67 |
+| TC-AV-07 | Guest/unverified/suspended/stale JWT, A sửa B/Admin sửa B, mixed IDs/key/presentation; mọi mutation chéo bị chặn; private headers/old URL 404 | AV-04; V63 |
+| TC-AV-08 | Profile/header/Admin cập nhật không login, progress/error/412/fallback, blob revoke/logout, GET cũ không overwrite, keyboard/mobile | AV-04; V63 |
+| TC-ACV-01 | Verify user không email/job/token: audit/time/method/G+1/token NULL đúng, login được; role/password/event không đổi | ACV-01; V64 |
+| TC-ACV-02 | Guest/non-Admin/inactive/self/missing hoặc false confirm; không ghi; actor demote/suspend/tv đổi khi chờ | ACV-01; V64/V65 |
+| TC-ACV-03 | Already verified email/manual/legacy, reason khác: 200 no-op timestamp/G/audit nguyên | ACV-02; V64 |
+| TC-ACV-04 | Target suspended/locked_until vẫn không login, không reactivation/JWT/role mới | ACV-02; V64 |
+| TC-ACV-05 | Concurrent Admin, email verify/resend/reset hai thứ tự: một audit/transition, invalid token hoặc no-op đúng 7.14, không deadlock | ACV-03; V65 |
+| TC-ACV-06 | Queued/in-flight sau mint-trước SMTP/retry/reaper sau manual: không token hợp lệ mới, late link invalid, payload/log sạch | ACV-03; V65 |
+| TC-ACV-07 | Audit insert fail rollback; grants chống sửa/xóa; actor/target/method/reason privacy; G overflow fail closed | ACV-04; V64/V67 |
+| TC-ACV-08 | Initial API-02 ghi hai proof/audit; reset không bootstrap proof; legacy/CLI ownership NULL, method cũ giữ nguyên | ACV-04; V64 |
+| TC-AUL-01 | Fixture no-job/no-token/expired/unverified/manual/email/legacy/suspended: all chứa mỗi user một lần, detail đọc được | AUL-01; V66 |
+| TC-AUL-02 | All/verified/unverified × role × status × q × sort; invalid filter 400, escaped LIKE/tie-break, không email-delivery claim | AUL-02; V66 |
+| TC-AUL-03 | Count/page cùng snapshot khi verify race; zero/out-of-range pages; không join duplicate/N+1; EXPLAIN/load 100k | AUL-02; V66 |
+| TC-AUL-04 | Confirm/loading/error/a11y/mobile, immediate detail/list/count update, unverified row mất/page clamp; không app refresh | AUL-03; V66 |
+| TC-AUL-05 | Suspend/reactivate/role/search/page regression; API-01 202 mới/cũ body giống, không exists/verification | AUL-03; V66 |
+| TC-V15-MIG-01 | N1/N2 trên legacy/rỗng, rerun migrations, method NULL/avatar null, dữ liệu cũ/grants/index/constraints nguyên, không sửa migration cũ | Tất cả; V67 |
+| TC-V15-REL-01 | Cutover hết writer cũ, flags/rollback, proxy limits/CSP, backup/restore/orphan, AWS và MinIO evidence riêng | Tất cả; V67 |
+
+#### 15.8.1. Test refinement (Proposed, chưa thực thi trừ TC-TZ)
+
+| ID | Assertions bắt buộc | Gate |
+|---|---|---|
+| TC-AV-09 | Thất bại xác định sau insert (PUT `403`/`5xx`/timeout giả lập, hết budget): retirement commit trước response; `503` có `errors.upload.state=retired`; gửi **ngay** UUID mới cùng version thành công, không chờ TTL; active cũ nguyên tới commit mới; nếu retirement DB lỗi thì response không có `state=retired` | V62 |
+| TC-AV-10 | Timeout/mất response tại từng điểm (trước insert, sau insert trước PUT, sau PUT trước finalize, sau finalize commit): API-61 + API-60 cho kết quả đúng 8.18.5; abandon trước insert tạo tombstone và init trễ của attempt đó bị `412`/`409`; `408` của `timeout_request` được xử lý như không xác định | V62 |
+| TC-AV-11 | If-Match: thiếu `428`; `*`/weak/nhiều tag/số 0 đứng đầu/âm/tràn `400`; lệch `412` **trước** no-op ở DELETE khi không có avatar; DELETE lặp với version cũ `412`; DELETE cũ tới sau upload mới `412` và ảnh mới còn; abandon attempt đã active `409 avatar_already_committed`, không gỡ ảnh | V62 |
+| TC-AV-12 | PUT storage hoàn tất trễ (barrier giữ PUT) sau abandon/DELETE/replace/expire/purge: không active lại, version không đổi bởi request trễ, key bị cleanup/inventory xóa; gửi lại cùng attempt_id → `409`, không PUT lần hai | V62 |
+| TC-AV-13 | Body limit 13.6.1 qua nginx và trực tiếp: đúng 2.097.152 byte đạt; 2.162.689 → `413`; chunked/client chậm; DELETE/method khác/trailing slash/JSON route vẫn 1.000.000 byte; layer route ghi đè extension toàn cục; nginx giữ request buffering | V67 |
+| TC-AV-14 | Retry đồng thời (barrier): hai attempt mới cùng version → đúng một pending, request kia `409 avatar_upload_in_progress` kèm attempt_id; hủy attempt đó qua API-60 rồi retry thành công; abandon song song finalize/DELETE/cleanup không deadlock, tối đa một active và một pending, không mất ảnh active | V62 |
+| TC-AV-15 | Frontend: lưu/khôi phục attempt qua reload, đối soát có giới hạn vòng, wrapper chung không tự retry `503`/`408` của API-54/55/60, `412` không ghi đè âm thầm, nút hủy sau khi gửi gọi API-60 | V63 |
+| TC-OWN-01 | Manual active login nhưng ownership NULL; mailbox attacker không reset qua API-05/06 hoặc old job/link; role/status/events nguyên | V68 |
+| TC-OWN-02 | Legacy/CLI unknown không backfill; API-02 chỉ initial account purpose; valid public token không nâng ownership manual | V68 |
+| TC-OWN-03 | API-58 correct password + authenticated binding, API-59 same user/tv/token; wrong password/user/purpose, replay/expired/resend/password change/suspend races bị chặn | V68 |
+| TC-OWN-04 | Initial email hai audit events; later ownership không đổi manual account audit; notification fan-out/worker skip thiếu proof, no auto replay, preference giữ | V68 |
+| TC-OWN-05 | Rehearsal recovery Q66 với độc lập evidence/second approval, audit không secrets, tv và cả G rotate, không ownership/role/status tự tăng | V68 |
+| TC-TZ-01 | **Implemented & passing (frontend, 2026-11-16)** `frontend/src/lib/__tests__/dateTime.test.ts`: UTC → giờ Việt Nam, cùng instant với offset khác nhau, nửa đêm/chuyển ngày/tháng/năm, khoảng cùng/khác ngày, giá trị thiếu/sai → `—`, không hậu tố múi giờ | Frontend Vitest |
+| TC-TZ-02 | **Implemented & passing** `DateTimePresentation.test.tsx` + `dateTime.test.ts`: editor đổi múi giờ giữ instant cho cả sáu trường kể cả giây/ms; không sửa gửi nguyên timestamp và timezone; sửa một trường gửi UTC đúng; DST gap/overlap | Frontend Vitest |
+| TC-TZ-03 | **Implemented & passing** `DateTimePresentation.test.tsx`: event lưu `UTC`/`Asia/Tokyo`/`America/Los_Angeles` hiện cùng wall time Việt Nam trên thẻ event, trang chi tiết (kể cả hạn đăng ký/hủy) và danh sách Admin, không nhãn múi giờ; badge trạng thái còn; các bộ test hồi quy registration/submission/Admin hiện có vẫn đạt | Frontend Vitest |
+
+TC-TZ chỉ kiểm chứng trình bày ở frontend, không là bằng chứng avatar/account/backend cho V61..68. A2 phải gồm API-58..61, purpose/ownership/reset/notification helpers và body limit route; A4 gồm maintenance reenrollment/grants/recovery rehearsal. G2 cần Q61..Q66 có quyết định (Q63/Q65/Q66 bắt buộc trước khi bật v1.5); Q67 không chặn G2.
+
 ---
 
 ## 16. Development Roadmap
@@ -8454,6 +9154,19 @@ R1..R3 phát hành **cùng một lần** (14.6: binary v1.3 không được còn
 
 ---
 
+### 16.8. Roadmap v1.5 — Proposed, chưa thực hiện
+
+G2: yêu cầu implementation riêng và Q61..66 có quyết định/chấp thuận mặc định bằng văn bản; không suy luận sửa tài liệu là cho phép code/deploy. G1/v1.4 và Phase 6 riêng. Trình bày thời gian 8.17 đã hiện thực ở frontend ngoài các pha A1..A4 và không phụ thuộc G2.
+
+| Pha | Deliverables dự kiến | Acceptance / trạng thái |
+|---|---|---|
+| A1 | N1/N2, models/entities/grants/constraints/đối soát/fixtures | TC-V15-MIG-01, V67; Pending |
+| A2 (sau A1) | Codec/avatar lifecycle/task/API-54..56 + recovery API-60/61 và body limit route (13.6.1); verification helper/audit/API-57/writers/worker races; ownership API-58/59, purpose/reset/notification predicates; filters/views | TC-AV-01..14/ACV/AUL/OWN API, V61/62/64/65/66/68; Pending |
+| A3 (sau A2) | AvatarEditor/UserAvatar/cache + đối soát upload, VerificationBadge/dialog, ownership prompt và route `/me/email-ownership`, Admin list/detail/accessibility | TC-AV-08/15, TC-AUL-04/05, V63/66; Pending |
+| A4 (sau A3) | Proxy/CSP/flags/CI/provider/load/restore/runbook/release/security review | TC-V15-REL-01, V67; Pending |
+
+Acceptance: mọi FR 2.9 có test đạt; một active avatar/user và không cross-user mutation/public presentation; verification+audit atomic, stale jobs không mint token hợp lệ; role/status/event độc lập, không mailbox claim sai; Admin all/filter/count/UI đúng; forward-only/recovery diễn tập; V61..68 có bằng chứng theo môi trường và Q61..66 được quyết định. Implementation mới chạy cargo fmt --all, cargo clippy --all-targets -- -D warnings, cargo test và frontend checks; docs revision không tạo bằng chứng code test.
+
 ## 17. Architecture Decision Records
 
 Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận định về hiệu năng/độ tin cậy chỉ dựa trên đặc tính đã biết của công nghệ, không dựa trên benchmark chưa thực hiện.
@@ -8478,6 +9191,8 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | ADR-025 | Đăng ký tham dự dựa trên duyệt: đơn `pending` không tiêu thụ sức chứa | **Proposed (v1.4)** | Chưa có (Pending, 16.7) | Mở rộng ADR-011 (không thay); thay **hành vi** xác nhận ngay của v1.3 |
 | ADR-026 | `attendee_applications` 1:1 với bản ghi `attendee`; mỗi đơn là một bản ghi tham gia mới (không kích hoạt lại) | **Proposed (v1.4)** | Chưa có (Pending) | Mở rộng ADR-018; thay quy tắc "kích hoạt lại bản ghi `cancelled`" của v1.3 (6.5), không thay văn bản ADR-018 |
 | ADR-027 | Thông báo giao dịch của đơn đăng ký qua outbox, tách khỏi email quảng bá | **Proposed (v1.4)** | Chưa có (Pending) | Mở rộng ADR-008, ADR-013..016; cùng khuôn mẫu 10.13.1 |
+
+**Index bổ sung v1.5:** ADR-028 (avatar), ADR-029 (account verification/audit), ADR-030 (Admin verification filters) đều **Proposed**, xác minh **Pending**; xem các ADR cuối mục 17.
 
 ### ADR-001: Dùng Loco thay vì Axum thuần
 
@@ -8745,6 +9460,18 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 - **Consequences**: 10.15, 6.14 (bước 2), 15.3.9 (TC-NOTI-10..13), V58.
 
 ---
+
+### ADR-028: Backend-mediated avatar, private delivery
+
+**Proposed (v1.5); Implementation/Verification Pending.** Chọn PUT ≤2 MiB, decode/normalize WebP, immutable keys, pending/active/retired và version preconditions; GET Bearer Own/Admin no-store, blob memory cache. Reuse storage/scheduler, không service/CDN/public bucket. Presigned upload giảm băng thông nhưng vẫn cần normalize và lifecycle client phức tạp; thêm CPU backend phải đo V61/V67. Không thay ADR-021 presentation. Public Speaker avatar còn Q61.
+
+### ADR-029: Account verification với audit nguyên tử
+
+**Proposed (v1.5); Implementation/Verification Pending.** Giữ email_verified_at cho login, nullable account method và email_ownership_verified_at riêng + audit event_kind; legacy ownership NULL. Reset không thiết lập proof; policy tinh chỉnh 7.14 thay v1.5 ban đầu. Manual không mailbox proof. Ordered actor/target locks, transaction auth, clear token/G+1/audit cùng commit; reuse AuthEmailWorker, không dựa cancel SMTP. Manual không đổi token_version/role/status/event; thu hồi reset token bằng password_reset_generation+1; recovery thật vẫn token_version+1. Mở rộng ADR-014, không giải quyết Q51 audit role-change.
+
+### ADR-030: Verification là chiều lọc độc lập
+
+**Proposed (v1.5); Implementation/Verification Pending.** Users là nguồn list all mặc định; verification derived từ timestamp, method nullable, không pending_verification status. SQL combined filters/count snapshot, UI invalidation sau mutation, không suy luận mail delivery. Giữ API-01 generic và attendee API-50..53 riêng.
 
 ## 18. Assumptions & Open Questions
 
@@ -9042,6 +9769,33 @@ Các hạng mục dưới đây gắn với thiết kế đề xuất v1.4; **t�
 **Chuẩn Closed.** Một dòng chỉ chuyển sang Closed (hậu kiểm cục bộ hoặc toàn diện) khi cột bằng chứng đã đính kèm (đường dẫn test/lệnh/biên bản, trạng thái đổi sang **Verified** hoặc **Risk Accepted** kèm văn bản chấp nhận). Verified cục bộ trên MinIO, PG 17 hoặc stub `docker compose` **không** tự động đóng các cổng môi trường thực tế ngoài cục bộ: **AWS S3 thật (`V27`, `V28` AWS leg, `V35` AWS leg), diễn tập Compose đa container sống (`V51`), benchmark `--release` (`V11`), phê duyệt rủi ro `V26`/`ADR-022`/`Q44`, và các câu hỏi mở `Q39`, `Q47–Q51`**. Vì vậy **nghiệm thu Phase 6 giữ ở Pending** cho đến khi các cổng còn lại được khép.
 
 ---
+
+### 18.5. Câu hỏi/gates v1.5 — Pending
+
+Mặc định dưới đây phục vụ review, **chưa được Product/Security/Ops chấp thuận**; không đổi Q1..60 hoặc V1..60. Quy tắc gắn nhãn [Mặc định Qxx] ở 7.14 chỉ có hiệu lực khi câu hỏi tương ứng được chốt; quy tắc [Bắt buộc] không phải câu hỏi mở.
+
+| ID | Câu hỏi | Mặc định khuyến nghị / người quyết định | Chặn |
+|---|---|---|---|
+| Q61 | Công khai avatar Speaker/program? | Không ở MVP v1.5, chỉ profile/header/Admin; Product chốt consent trước public API | Không chặn G2 |
+| Q62 | Retention audit/reason/tombstone? | Audit theo vòng đời account; tombstone giữ để chống PUT trễ và tái sử dụng attempt, không bytes gốc; chưa auto purge audit; Product/Ops | G2 |
+| Q63 | Email event cho hộp thư chưa chứng minh ownership; có gửi mail sau manual verification? | Reset/recovery luôn cần ownership ([Bắt buộc], không thuộc câu hỏi). Khuyến nghị: email event cũng cần ownership (`skipped email_ownership_unproven`, không replay); không gửi mail sau manual. Product/Security | G2 |
+| Q64 | Codec/tài nguyên/giới hạn ảnh? | Defaults 3.10/13.6, WebP 512, không crop; codec bounded memory, review advisory/license ở V61; Engineering/Ops đo V67 | G2 |
+| Q65 | Tài khoản legacy (method không rõ): fail-closed hay backfill ownership? | Khuyến nghị fail-closed: ownership NULL cho mọi row hiện có; đăng nhập giữ nguyên; reset (và email event nếu Q63) bị chặn tới khi chứng minh qua API-58/59; SPA nhắc. Phương án thay thế có bằng chứng mã (7.14): backfill trừ danh sách ngoại lệ của Operator, cần Security ký duyệt và audit source riêng. Product/Security, kèm kế hoạch hỗ trợ trước cutover | G2 |
+| Q66 | Hỗ trợ người quên mật khẩu khi chưa có ownership? | Operator recovery hai người phê duyệt, chứng cứ độc lập với hộp thư, audit không secret, xoay credential/tv/cả hai generation, không đặt ownership; không có Admin self-service API. Product/Security/Ops chốt runbook/kênh. Tới khi chốt: không có recovery, chỉ đăng nhập nếu nhớ mật khẩu | G2 |
+| Q67 | Frontend hiển thị mọi thời gian theo giờ Việt Nam, không nhãn (8.17): khi nào xem lại? | Giữ một múi giờ hiển thị `Asia/Ho_Chi_Minh` cho UI tiếng Việt. Xem lại nếu có event ngoài Việt Nam dành cho người dự ở múi giờ khác (khi đó dùng nhãn thân thiện như "giờ Tokyo", không dùng IANA), hoặc nếu email backend (định dạng theo `event.timezone`) lệch với UI cho event không dùng giờ Việt Nam. Product | Không chặn G2 (đã hiện thực ở frontend) |
+
+| Gate | Bằng chứng cần có (chưa có) | Trạng thái |
+|---|---|---|
+| V61 | TC-AV-01/02, image validation/bomb/metadata/resource bounds/performance/dependency review | Pending |
+| V62 | TC-AV-03..06, TC-AV-09..12, TC-AV-14; PG concurrency, MinIO storage faults, crash, PUT trễ, cleanup, recovery; provider production riêng | Pending |
+| V63 | TC-AV-07/08/15, auth/private delivery/cache/presentation isolation/UI đối soát/a11y/mobile | Pending |
+| V64 | TC-ACV-01..04/07/08, audit/idempotency/metadata/legacy/reset semantics | Pending |
+| V65 | TC-ACV-02/05/06, ordered locks + BackgroundQueue/retry/reaper/in-flight SMTP, không deadlock/token revival | Pending |
+| V66 | TC-AUL-01..05, SQL/filter/snapshot/count/load và UI/regression | Pending |
+| V67 | TC-V15-MIG-01/REL-01, TC-AV-13; migration/grants/cutover/writers/proxy body limit/CSP/restore; AWS S3 và MinIO riêng | Pending |
+| V68 | TC-OWN-01..05, tách account/ownership, chính sách legacy/recovery Q65/Q66, race job cũ/purpose/tv/reset | Pending |
+
+Không suy nghiệm thu v1.5 từ test xanh lịch sử hay từ test frontend TC-TZ; baseline Phase 6, AWS gates và Q51 giữ nguyên.
 
 ## 19. Phụ lục
 
@@ -9906,3 +10660,28 @@ Bảng dưới là kết quả rà soát chéo của Draft v1.3 (đích v1.3). C
 - SeaORM `QuerySelect` (`lock_exclusive`, `lock_shared`, `lock_with_behavior`): https://docs.rs/sea-orm/latest/sea_orm/query/trait.QuerySelect.html
 - Amazon SES SMTP endpoints và cổng: https://docs.aws.amazon.com/ses/latest/dg/smtp-connect.html
 - Repository của dự án (đường cơ sở v1.2): `.agents/HANDOFF.md`, `.agents/tasks/phase1..phase6/` (kế hoạch, báo cáo, ghi chú xác minh, review), `migration/src/*`, `src/authz/policies.rs`, `src/services/*`, `src/controllers/*`, `tests/**`
+
+### 19.6. Delta/consistency review v1.5 (chỉ thiết kế)
+
+Schema/constraint 6.15 cùng attempt/tombstone delta 8.18 và ownership delta 7.14 là nguồn N1/N2, không sửa DDL lịch sử 19.2.1..4. Loco cung cấp auth/ORM/storage/scheduler/queue/config; App bổ sung codec/lifecycle/DTO/policy/audit/helper/filter/SPA. Không tạo migration thực thi trong lượt này.
+
+Đối soát dự kiến sau triển khai: >1 active/pending per user; active thiếu activated_at hoặc có deleted marker; retired thiếu purge_after; key lệch owner_pid/avatar_pid; method khác NULL nhưng verified_at NULL; audit không khớp timestamp theo event_kind/method/source (actor=self hợp lệ chỉ authenticated ownership); account method khác NULL mà thiếu account_verified audit, ownership khác NULL mà thiếu ownership_established audit; user mới completed verification còn token — tất cả phải rỗng. Legacy/CLI unknown không bị coi là thiếu audit. Kiểm active missing object/retired tồn tại quá grace cần storage HEAD/GET có phân loại lỗi, không kết luận từ DB-only query; đây là cảnh báo phục hồi, không auto chữa. Counter/participation queries 19.3 giữ nguyên.
+
+| Review | Kết luận đặc tả, không phải runtime Verified |
+|---|---|
+| API IDs/count | 01..49 baseline, 50..53 v1.4, 54..61 v1.5; tổng 61 endpoint nghiệp vụ (khớp 0.12, 8.2), health riêng |
+| Auth | Avatar mutation Own kể cả Admin; read Own/Admin; verify active Admin + tx recheck; backend authority |
+| Verification state | Account và ownership timestamp riêng; status active/suspended; manual/legacy không mailbox proof; reset/notification fail closed, API-58/59 authenticated proof, recovery Q66 chưa Accepted |
+| Migration safety | Additive forward-only, không backfill giả; schema→mọi writer→flags, không downgrade writer sau manual |
+| Worker races | Clear verification và reset token/cả G+1/account audit atomic khi manual; verify/resend/worker khóa user; late SMTP link invalid |
+| Storage/cache | Immutable key, pending trước PUT, active swap atomic, version fence; retire/grace/inventory; private no-store Bearer/blob; không presentation leak |
+| UI | Profile/header/Admin list/detail, all default, filters/counts, confirmation/loading/error/a11y/mobile, update tại chỗ |
+| Ownership/recovery | Account gate ≠ mailbox proof; reset mint/redeem cần ownership, reset không đặt gate; manual xóa reset token + G+1; [Bắt buộc] tách khỏi [Mặc định Q63/Q65/Q66] (7.14) |
+| Avatar recovery | 8.18 là nguồn duy nhất: If-Match chặt, `412` trước no-op, attempt UUID một lần, danh sách retire đầy đủ, `503` có `state=retired` là xác định, đối soát API-61/60, budget 8 s |
+| Body limit | Loco `DefaultBodyLimit` là extension nên layer route ghi đè; nginx exact location 2.162.688 giữ buffering; 1 MB chung giữ nguyên (13.6.1) |
+| Time presentation | 8.11.1/8.17 khớp frontend đã hiện thực: một múi giờ Việt Nam, không nhãn, editor giữ IANA; TC-TZ đạt, không là bằng chứng v1.5 backend |
+| Admin list | API-43 baseline và v1.5 đều mặc định gồm mọi tài khoản, kể cả chưa xác minh (8.10, 8.15) |
+| Traceability | FR-AV/ACV/AUL/OWN → TC-AV/ACV/AUL/OWN/TC-V15 → V61..68 → A1..A4; Proposed/Pending, Q61..67 chưa phê duyệt |
+| Compatibility | Không sửa attendee state/counters/outbox/API-50..53; historical status và Phase 6 nguyên; Q51 không đóng |
+
+Rà soát này không chạy migrations/tests hoặc cung cấp bằng chứng implementation. Các bảng lịch sử 19.4 giữ nguyên.

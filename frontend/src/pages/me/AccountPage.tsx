@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { AvatarEditor } from '../../components/account/AvatarEditor';
+import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
 import { Badge, Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { Modal } from '../../components/ui/Modal';
 import { LoadingState } from '../../components/ui/Feedback';
+import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { saveSession } from '../../lib/storage';
@@ -144,6 +147,16 @@ export function AccountPage() {
 
   if (!user) return null;
 
+  const isAccountVerified =
+    user.verification?.status === 'verified' || user.email_verified;
+  const verificationMethodLabel =
+    user.verification?.method === 'admin_manual'
+      ? 'Admin xác minh'
+      : user.verification?.method === 'email_link'
+        ? 'Liên kết email'
+        : null;
+  const isOwnershipProven = user.email_ownership?.status === 'proven';
+
   return (
     <div className="flex flex-col gap-6" style={{ maxWidth: 820 }}>
       <div className="page-header" style={{ marginBottom: 0 }}>
@@ -155,18 +168,34 @@ export function AccountPage() {
 
       <Card>
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <div className="font-semibold" style={{ fontSize: 16 }}>
-              {user.name}
+          <div className="flex items-center gap-3">
+            <UserAvatar
+              avatar={user.avatar ?? null}
+              name={user.name}
+              userId={user.id}
+              size={40}
+              decorative
+            />
+            <div>
+              <div className="font-semibold" style={{ fontSize: 16 }}>
+                {user.name}
+              </div>
+              <div className="text-sm text-muted mt-1">{user.email}</div>
             </div>
-            <div className="text-sm text-muted mt-1">{user.email}</div>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <Badge tone={user.role === 'admin' ? 'ink' : 'neutral'}>
               {user.role === 'admin' ? 'Quản trị viên' : 'Thành viên'}
             </Badge>
-            <Badge tone="outline">
-              {user.email_verified ? 'Email đã xác nhận' : 'Chưa xác nhận email'}
+            <Badge tone={isAccountVerified ? 'outline' : 'neutral'}>
+              {isAccountVerified
+                ? verificationMethodLabel
+                  ? `Tài khoản đã xác minh (${verificationMethodLabel})`
+                  : 'Tài khoản đã xác minh'
+                : 'Chưa xác minh tài khoản'}
+            </Badge>
+            <Badge tone={isOwnershipProven ? 'ink' : 'neutral'}>
+              {isOwnershipProven ? 'Đã chứng minh hộp thư' : 'Chưa chứng minh hộp thư'}
             </Badge>
           </div>
         </div>
@@ -174,6 +203,10 @@ export function AccountPage() {
           Ngày tham gia: {formatEventDateTime(user.created_at)}
         </div>
       </Card>
+
+      <AvatarEditor />
+
+      <EmailOwnershipSection />
 
       <Card>
         <h2 className="section-title">Cập nhật tên hiển thị</h2>

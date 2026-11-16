@@ -157,6 +157,40 @@ pub fn can_download_submission_file(
         && file_status == "active"
 }
 
+/// Managing own avatar (API-54, API-55, API-60, API-61): active owner whose account is verified
+/// (`email_verified_at` is present). Global role never grants access to manage another user's
+/// avatar (design 7.13.1, 8.13, 8.18).
+#[must_use]
+pub fn can_manage_own_avatar(actor: &Actor, owner_id: i64, email_verified: bool) -> bool {
+    actor.status == AccountStatus::Active && actor.id == owner_id && email_verified
+}
+
+/// Viewing avatar bytes (API-56): active, account-verified caller who is either an Admin or the
+/// avatar's owner, and the avatar row belongs to `owner_id` with status `active` (design 7.13.1,
+/// 8.13).
+#[must_use]
+pub fn can_view_avatar(
+    actor: &Actor,
+    actor_email_verified: bool,
+    owner_id: i64,
+    avatar_user_id: i64,
+    avatar_status: &str,
+) -> bool {
+    actor.status == AccountStatus::Active
+        && actor_email_verified
+        && (actor.role == Role::Admin || actor.id == owner_id)
+        && avatar_user_id == owner_id
+        && avatar_status == "active"
+}
+
+/// Manual account verification (API-57): active Admin acting on another user (never self).
+/// Independent of target status (suspended targets can be verified without reactivating them)
+/// and independent of event participations (design 7.13.1, 7.14).
+#[must_use]
+pub fn can_verify_account(actor: &Actor, target_id: i64) -> bool {
+    actor.role == Role::Admin && actor.status == AccountStatus::Active && actor.id != target_id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -448,12 +482,92 @@ mod tests {
                                 && same_sub
                                 && file_status == "active";
                             assert_eq!(
-                                can_download_submission_file(&a, owner_id, 10, file_sub_id, file_status),
+                                can_download_submission_file(
+                                    &a,
+                                    owner_id,
+                                    10,
+                                    file_sub_id,
+                                    file_status
+                                ),
                                 expected,
                                 "{role:?} {acc_status:?} own={own} same_sub={same_sub} {file_status}"
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn manage_own_avatar_truth_table() {
+        for role in ROLES {
+            for acc_status in STATUSES {
+                for own in [false, true] {
+                    for email_verified in [false, true] {
+                        let a = actor(7, role, acc_status);
+                        let owner_id = if own { 7 } else { 8 };
+                        let expected = acc_status == AccountStatus::Active && own && email_verified;
+                        assert_eq!(
+                            can_manage_own_avatar(&a, owner_id, email_verified),
+                            expected,
+                            "role={role:?} status={acc_status:?} own={own} verified={email_verified}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn view_avatar_truth_table() {
+        for role in ROLES {
+            for acc_status in STATUSES {
+                for actor_verified in [false, true] {
+                    for own in [false, true] {
+                        for same_owner in [false, true] {
+                            for avatar_status in ["pending", "active", "retired"] {
+                                let a = actor(7, role, acc_status);
+                                let owner_id = if own { 7 } else { 8 };
+                                let avatar_user_id = if same_owner { owner_id } else { 9 };
+                                let expected = acc_status == AccountStatus::Active
+                                    && actor_verified
+                                    && (role == Role::Admin || own)
+                                    && same_owner
+                                    && avatar_status == "active";
+                                assert_eq!(
+                                    can_view_avatar(
+                                        &a,
+                                        actor_verified,
+                                        owner_id,
+                                        avatar_user_id,
+                                        avatar_status,
+                                    ),
+                                    expected,
+                                    "role={role:?} status={acc_status:?} verified={actor_verified} own={own} same_owner={same_owner} {avatar_status}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn verify_account_truth_table() {
+        for role in ROLES {
+            for acc_status in STATUSES {
+                for same_id in [false, true] {
+                    let a = actor(7, role, acc_status);
+                    let target_id = if same_id { 7 } else { 8 };
+                    let expected =
+                        role == Role::Admin && acc_status == AccountStatus::Active && !same_id;
+                    assert_eq!(
+                        can_verify_account(&a, target_id),
+                        expected,
+                        "role={role:?} status={acc_status:?} same_id={same_id}"
+                    );
                 }
             }
         }

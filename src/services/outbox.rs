@@ -234,6 +234,7 @@ pub async fn fan_out_batch_in_tx(
        AND p.email_enabled
        AND u.status = 'active'
        AND u.email_verified_at IS NOT NULL
+       AND u.email_ownership_verified_at IS NOT NULL
        AND p.user_id >  $1::bigint
        AND p.user_id <= $2::bigint
      ORDER BY p.user_id ASC
@@ -754,7 +755,10 @@ pub async fn create_single_recipient_in_tx(
     let row = tx
         .query_one_raw(stmt(
             r"WITH target AS (
-    SELECT p.user_id, p.event_id, u.email
+    SELECT p.user_id, p.event_id, u.email,
+           (u.status = 'active'
+            AND u.email_verified_at IS NOT NULL
+            AND u.email_ownership_verified_at IS NOT NULL) AS eligible
       FROM attendee_applications a
       JOIN event_participations p ON p.id = a.participation_id
       JOIN users u ON u.id = p.user_id
@@ -767,6 +771,7 @@ ins AS (
     SELECT gen_random_uuid(), $2::text, t.user_id, t.event_id, $3::bigint,
            t.email, $4::text, 'pending', now(), now()
       FROM target t
+     WHERE t.eligible
     ON CONFLICT (dedupe_key) DO NOTHING
     RETURNING id
 )

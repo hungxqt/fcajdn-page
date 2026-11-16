@@ -24,7 +24,7 @@ use serde_json::json;
 use serial_test::serial;
 
 use crate::support::{
-    by_email, create_user,
+    by_email, create_manual_verified_user, create_user,
     fake_smtp::{FakeSmtp, ReceivedMessage, Reply},
     reload, TEST_PASSWORD,
 };
@@ -54,10 +54,20 @@ pub async fn open_request(
     minutes_ago: i64,
 ) -> users::Model {
     let requested = (Utc::now() - chrono::Duration::minutes(minutes_ago)).fixed_offset();
-    let mut am = reload(ctx, user.id).await.into_active_model();
+    let current = reload(ctx, user.id).await;
+    let current_tv = current.token_version;
+    let mut am = current.into_active_model();
     match kind {
         AuthEmailKind::Verification => {
             am.email_verification_generation = Set(generation);
+            am.email_verification_purpose = Set(Some("account_verification".to_string()));
+            am.email_ownership_request_tv = Set(None);
+            am.email_verification_requested_at = Set(Some(requested));
+        }
+        AuthEmailKind::EmailOwnership => {
+            am.email_verification_generation = Set(generation);
+            am.email_verification_purpose = Set(Some("email_ownership".to_string()));
+            am.email_ownership_request_tv = Set(Some(current_tv));
             am.email_verification_requested_at = Set(Some(requested));
         }
         AuthEmailKind::PasswordReset => {
@@ -78,7 +88,9 @@ pub fn args(user: &users::Model, kind: AuthEmailKind, generation: i32) -> AuthEm
 
 fn stored_hash(user: &users::Model, kind: AuthEmailKind) -> Option<String> {
     match kind {
-        AuthEmailKind::Verification => user.email_verification_token.clone(),
+        AuthEmailKind::Verification | AuthEmailKind::EmailOwnership => {
+            user.email_verification_token.clone()
+        }
         AuthEmailKind::PasswordReset => user.reset_token.clone(),
     }
 }
@@ -376,6 +388,8 @@ async fn open_request_secs_ago(ctx: &AppContext, user: &users::Model, secs: i64)
     let requested = (Utc::now() - chrono::Duration::seconds(secs)).fixed_offset();
     let mut am = reload(ctx, user.id).await.into_active_model();
     am.email_verification_generation = Set(1);
+    am.email_verification_purpose = Set(Some("account_verification".to_string()));
+    am.email_ownership_request_tv = Set(None);
     am.email_verification_requested_at = Set(Some(requested));
     am.update(&ctx.db).await.expect("open request");
 }
@@ -426,4 +440,195 @@ async fn sweep_skips_young_old_verified_and_already_attempted_requests() {
     let report = sweep_unsent(ctx).await.expect("sweep");
     assert_eq!(report.found, 0);
     assert!(stub_deliveries(ctx).is_empty());
+}
+
+// ---------------------------------------------------------------------------------------------
+// v1.5: AuthEmailKind::EmailOwnership, purpose checks, ownership gate on reset
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn email_ownership_job_mints_link_and_rejects_tv_mismatch_purpose_or_already_proven() {
+    let boot = boot_test::<App>().await.unwrap();
+    let user =
+        create_manual_verified_user(&boot.app_context, "own-worker@example.test", TEST_PASSWORD)
+            .await;
+    open_request(
+        &boot.app_context,
+        &user,
+        AuthEmailKind::EmailOwnership,
+        1,
+        0,
+    )
+    .await;
+
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Accept250]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+
+    AuthEmailWorker::build(&ctx)
+        .perform(args(&user, AuthEmailKind::EmailOwnership, 1))
+        .await
+        .unwrap();
+
+    let messages = smtp.messages();
+    assert_eq!(messages.len(), 1);
+    assert!(
+        messages[0]
+            .decoded_text()
+            .contains("http://localhost:3000/me/email-ownership?token="),
+        "expected /me/email-ownership link:\n{}",
+        messages[0].decoded_text()
+    );
+
+    let after = reload(&ctx, user.id).await;
+    let hash = after
+        .email_verification_token
+        .clone()
+        .expect("token digest stored");
+    let path_tok = messages[0].token();
+    assert_eq!(tokens::hash(&path_tok), hash);
+
+    // TokenVersionMismatch: bumping token_version invalidates queued EmailOwnership job before mint.
+    open_request(
+        &boot.app_context,
+        &after,
+        AuthEmailKind::EmailOwnership,
+        2,
+        0,
+    )
+    .await;
+    let bumped_tv = after.token_version + 1;
+    let mut am = reload(&boot.app_context, user.id).await.into_active_model();
+    am.token_version = Set(bumped_tv);
+    am.email_verification_token = Set(None);
+    am.email_verification_sent_at = Set(None);
+    am.update(&boot.app_context.db).await.unwrap();
+
+    let after_bump = reload(&boot.app_context, user.id).await;
+    assert_no_send(
+        &boot.app_context,
+        &after_bump,
+        AuthEmailKind::EmailOwnership,
+        2,
+    )
+    .await;
+
+    // AlreadyProven: once ownership is proven, worker refuses to mint.
+    let mut am = reload(&boot.app_context, user.id).await.into_active_model();
+    am.email_ownership_request_tv = Set(Some(bumped_tv));
+    am.email_ownership_verified_at = Set(Some(Utc::now().fixed_offset()));
+    am.update(&boot.app_context.db).await.unwrap();
+    let after_proven = reload(&boot.app_context, user.id).await;
+    assert_no_send(
+        &boot.app_context,
+        &after_proven,
+        AuthEmailKind::EmailOwnership,
+        2,
+    )
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn password_reset_job_is_stale_when_email_ownership_unproven() {
+    let boot = boot_test::<App>().await.unwrap();
+    let manual = create_manual_verified_user(
+        &boot.app_context,
+        "manual-no-reset-worker@example.test",
+        TEST_PASSWORD,
+    )
+    .await;
+    let opened = open_request(
+        &boot.app_context,
+        &manual,
+        AuthEmailKind::PasswordReset,
+        1,
+        0,
+    )
+    .await;
+
+    assert_no_send(&boot.app_context, &opened, AuthEmailKind::PasswordReset, 1).await;
+    assert!(reload(&boot.app_context, manual.id)
+        .await
+        .reset_token
+        .is_none());
+}
+
+#[tokio::test]
+#[serial]
+async fn verification_job_is_stale_on_purpose_mismatch() {
+    let boot = boot_test::<App>().await.unwrap();
+    let unverified = create_user(
+        &boot.app_context,
+        "purpose-mismatch@example.test",
+        TEST_PASSWORD,
+        false,
+    )
+    .await;
+    // Generation 1 exists with requested_at recent, but purpose = NULL -> Verification job stale.
+    let mut am = reload(&boot.app_context, unverified.id)
+        .await
+        .into_active_model();
+    am.email_verification_generation = Set(1);
+    am.email_verification_purpose = Set(None);
+    am.email_verification_requested_at = Set(Some(Utc::now().fixed_offset()));
+    let prepared = am.update(&boot.app_context.db).await.unwrap();
+
+    assert_no_send(&boot.app_context, &prepared, AuthEmailKind::Verification, 1).await;
+    assert!(reload(&boot.app_context, unverified.id)
+        .await
+        .email_verification_token
+        .is_none());
+}
+
+#[tokio::test]
+#[serial]
+async fn sweep_recovers_lost_email_ownership_and_skips_stale_tv_or_unproven_reset() {
+    use event_platform::services::auth_email::sweep_unsent;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+
+    // 1. Eligible lost ownership request -> recovered once.
+    let eligible =
+        create_manual_verified_user(ctx, "sweep-own-ok@example.test", TEST_PASSWORD).await;
+    let requested = (Utc::now() - chrono::Duration::seconds(180)).fixed_offset();
+    let mut am = reload(ctx, eligible.id).await.into_active_model();
+    am.email_verification_generation = Set(2);
+    am.email_verification_purpose = Set(Some("email_ownership".to_string()));
+    am.email_ownership_request_tv = Set(Some(eligible.token_version));
+    am.email_verification_requested_at = Set(Some(requested));
+    am.update(&ctx.db).await.unwrap();
+
+    // 2. Stale request_tv != token_version -> skipped by sweep.
+    let stale_tv =
+        create_manual_verified_user(ctx, "sweep-own-stale@example.test", TEST_PASSWORD).await;
+    let mut am = reload(ctx, stale_tv.id).await.into_active_model();
+    am.email_verification_generation = Set(2);
+    am.email_verification_purpose = Set(Some("email_ownership".to_string()));
+    am.email_ownership_request_tv = Set(Some(stale_tv.token_version));
+    am.token_version = Set(stale_tv.token_version + 1);
+    am.email_verification_requested_at = Set(Some(requested));
+    am.update(&ctx.db).await.unwrap();
+
+    // 3. Unproven manual user with pending reset_requested_at -> skipped by sweep.
+    let unproven_reset =
+        create_manual_verified_user(ctx, "sweep-reset-unproven@example.test", TEST_PASSWORD).await;
+    let mut am = reload(ctx, unproven_reset.id).await.into_active_model();
+    am.password_reset_generation = Set(2);
+    am.reset_requested_at = Set(Some(requested));
+    am.update(&ctx.db).await.unwrap();
+
+    let report = sweep_unsent(ctx).await.expect("sweep");
+    assert_eq!(report.found, 1);
+    assert_eq!(stub_deliveries(ctx).len(), 1);
+    assert!(reload(ctx, eligible.id)
+        .await
+        .email_verification_sent_at
+        .is_some());
+    assert!(reload(ctx, stale_tv.id)
+        .await
+        .email_verification_sent_at
+        .is_none());
+    assert!(reload(ctx, unproven_reset.id).await.reset_sent_at.is_none());
 }

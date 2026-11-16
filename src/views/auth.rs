@@ -19,7 +19,7 @@ impl LoginResponse {
             access_token: result.access_token.clone(),
             token_type: "Bearer".to_string(),
             expires_in: result.expires_in,
-            user: UserView::new(&result.user),
+            user: UserView::with_avatar(&result.user, result.avatar.as_ref()),
         }
     }
 }

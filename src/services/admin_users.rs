@@ -1,14 +1,16 @@
-//! Admin user management: list, detail, suspend, reactivate, change role (design 7.8-7.10.1).
+//! Admin user management: list, detail, suspend, reactivate, change role (design 7.8-7.10.1,
+//! 7.14, 8.10, 8.14, 8.15).
 //!
 //! Lock order: `users` rows locked in ascending `id` order (active admins + target + actor) to
-//! prevent deadlocks and serialize concurrent role changes (V52 / BL-09).
+//! prevent deadlocks and serialize concurrent role changes (V52 / BL-09), followed by
+//! `user_avatars` and leaf `account_verification_audits` (design 5.9).
 //! Every service checks its policy itself on values read from the freshly locked rows.
 
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition,
-    DatabaseTransaction, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder,
-    QuerySelect,
+    sea_query::Expr, AccessMode, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition,
+    DatabaseTransaction, DbBackend, EntityTrait, FromQueryResult, IntoActiveModel, IsolationLevel,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -16,8 +18,12 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::AppError,
     extractors::listing::{ilike_pattern, invalid_sort, PageParams},
-    models::_entities::{event_participations, users},
+    models::{
+        _entities::{event_participations, user_avatars, users},
+        account_verification_audits, user_avatars as user_avatars_model,
+    },
     services::{begin_locking_tx, fetch_page, identity},
+    views::admin::VerificationAuditView,
 };
 
 /// `sort` of the user list.
@@ -44,11 +50,40 @@ impl UserSort {
     }
 }
 
+/// `verification` filter of the user list (design 8.15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VerificationFilter {
+    #[default]
+    All,
+    Verified,
+    Unverified,
+}
+
+impl VerificationFilter {
+    /// `all` (default), `verified` or `unverified`.
+    ///
+    /// # Errors
+    /// `validation_failed` on `verification` for any other value.
+    pub fn parse(value: Option<&str>) -> Result<Self, AppError> {
+        match value {
+            None | Some("all") => Ok(Self::All),
+            Some("verified") => Ok(Self::Verified),
+            Some("unverified") => Ok(Self::Unverified),
+            Some(_) => Err(AppError::validation(
+                "verification",
+                "invalid_verification",
+                "Giá trị verification không hợp lệ.",
+            )),
+        }
+    }
+}
+
 /// Filters of the user list, already parsed.
 #[derive(Debug, Default)]
 pub struct UserFilter {
     pub role: Option<Role>,
     pub status: Option<AccountStatus>,
+    pub verification: VerificationFilter,
     /// Raw search text (2-100 chars); escaped here.
     pub q: Option<String>,
     pub sort: UserSort,
@@ -86,6 +121,14 @@ pub fn parse_status_filter(value: Option<&str>) -> Result<Option<AccountStatus>,
         .transpose()
 }
 
+/// Parse the `verification` filter (`all`, `verified`, `unverified`).
+///
+/// # Errors
+/// `validation_failed` on `verification` for an unknown value.
+pub fn parse_verification_filter(value: Option<&str>) -> Result<VerificationFilter, AppError> {
+    VerificationFilter::parse(value)
+}
+
 fn now() -> chrono::DateTime<chrono::FixedOffset> {
     chrono::Utc::now().fixed_offset()
 }
@@ -103,7 +146,15 @@ fn require_admin(actor: &Actor) -> Result<(), AppError> {
     }
 }
 
-/// Page through users.
+/// One row of the admin user list together with its optional active avatar.
+#[derive(Debug, Clone)]
+pub struct AdminUserListItem {
+    pub user: users::Model,
+    pub avatar: Option<user_avatars::Model>,
+}
+
+/// Page through users inside a `REPEATABLE READ READ ONLY` snapshot so `total_items`,
+/// `page` rows, and active avatars come from the exact same MVCC snapshot (design 8.15).
 ///
 /// # Errors
 /// `forbidden` for a non-admin, database errors.
@@ -112,7 +163,7 @@ pub async fn list(
     actor: &Actor,
     filter: UserFilter,
     page: &PageParams,
-) -> Result<PageResponse<users::Model>, AppError> {
+) -> Result<PageResponse<AdminUserListItem>, AppError> {
     require_admin(actor)?;
     let mut select = users::Entity::find();
     if let Some(role) = filter.role {
@@ -120,6 +171,15 @@ pub async fn list(
     }
     if let Some(status) = filter.status {
         select = select.filter(users::Column::Status.eq(status.as_str()));
+    }
+    match filter.verification {
+        VerificationFilter::All => {}
+        VerificationFilter::Verified => {
+            select = select.filter(users::Column::EmailVerifiedAt.is_not_null());
+        }
+        VerificationFilter::Unverified => {
+            select = select.filter(users::Column::EmailVerifiedAt.is_null());
+        }
     }
     if let Some(q) = filter.q.as_deref() {
         // Bind parameters only; `\`, `%` and `_` in `q` are literal thanks to `ESCAPE '\'`.
@@ -146,7 +206,31 @@ pub async fn list(
             .order_by_asc(users::Column::Email)
             .order_by_asc(users::Column::Id),
     };
-    fetch_page(&ctx.db, select, page).await
+
+    let tx = ctx
+        .db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let page_res = fetch_page(&tx, select, page).await?;
+    let user_ids: Vec<i64> = page_res.page.iter().map(|u| u.id).collect();
+    let mut avatars = user_avatars_model::Model::find_active_map_for_users(&tx, &user_ids).await?;
+    tx.commit().await?;
+
+    let items = page_res
+        .page
+        .into_iter()
+        .map(|user| {
+            let avatar = avatars.remove(&user.id);
+            AdminUserListItem { user, avatar }
+        })
+        .collect();
+    Ok(PageResponse {
+        page: items,
+        meta: page_res.meta,
+    })
 }
 
 /// One user by `pid`.
@@ -191,17 +275,27 @@ pub async fn get_detail(
     Ok((user, speaker_submissions, registrations))
 }
 
-/// Admin user detail counts for `GET /api/v1/admin/users/{id}` (API-44 v1.4).
+/// Admin user detail counts, active avatar, and audits for `GET /api/v1/admin/users/{id}` (API-44).
 #[derive(Debug, Clone)]
 pub struct AdminUserDetail {
     pub user: users::Model,
+    pub avatar: Option<user_avatars::Model>,
     pub speaker_submission_count: u64,
     pub registration_count: u64,
     pub pending_application_count: i64,
+    pub verification_audit: Option<VerificationAuditView>,
+    pub ownership_audit: Option<VerificationAuditView>,
 }
 
-/// One user by `pid` with `speaker_submission_count`, `registration_count`, and
-/// `pending_application_count` (design 2.8 FR-ADM-01, API-44).
+#[derive(Debug, FromQueryResult)]
+struct UserParticipationCounts {
+    speaker_submission_count: i64,
+    registration_count: i64,
+    pending_application_count: i64,
+}
+
+/// One user by `pid` with active avatar, counts via scalar subqueries (no join row
+/// multiplication), and `verification_audit` / `ownership_audit` (design 2.8, 8.14, 8.15, API-44).
 ///
 /// # Errors
 /// `forbidden` for a non-admin, `not_found` for an unknown or malformed id.
@@ -210,18 +304,56 @@ pub async fn get_detail_with_pending(
     actor: &Actor,
     user_pid: &str,
 ) -> Result<AdminUserDetail, AppError> {
-    let (user, speaker_submission_count, registration_count) =
-        get_detail(ctx, actor, user_pid).await?;
-    let pending_application_count =
-        crate::models::event_participations::Model::pending_application_count_for_user(
-            &ctx.db, user.id,
+    require_admin(actor)?;
+    let pid = parse_pid(user_pid)?;
+    let tx = ctx
+        .db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
         )
         .await?;
+
+    let user = users::Entity::find()
+        .filter(users::Column::Pid.eq(pid))
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let counts = UserParticipationCounts::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT
+           (SELECT count(*)::bigint FROM event_participations WHERE user_id = $1 AND participation_type = 'speaker') AS speaker_submission_count,
+           (SELECT count(*)::bigint FROM event_participations WHERE user_id = $1 AND participation_type = 'attendee') AS registration_count,
+           (SELECT count(*)::bigint FROM event_participations WHERE user_id = $1 AND participation_type = 'attendee' AND status = 'pending') AS pending_application_count",
+        [user.id.into()],
+    ))
+    .one(&tx)
+    .await?
+    .unwrap_or(UserParticipationCounts {
+        speaker_submission_count: 0,
+        registration_count: 0,
+        pending_application_count: 0,
+    });
+
+    let avatar = user_avatars_model::Model::find_active_for_user(&tx, user.id).await?;
+    let (ver_audit, own_audit) =
+        account_verification_audits::Model::find_with_actor_for_target(&tx, user.id).await?;
+    tx.commit().await?;
+
     Ok(AdminUserDetail {
         user,
-        speaker_submission_count,
-        registration_count,
-        pending_application_count,
+        avatar,
+        speaker_submission_count: u64::try_from(counts.speaker_submission_count.max(0))
+            .unwrap_or(0),
+        registration_count: u64::try_from(counts.registration_count.max(0)).unwrap_or(0),
+        pending_application_count: counts.pending_application_count,
+        verification_audit: ver_audit
+            .as_ref()
+            .map(VerificationAuditView::from_with_actor),
+        ownership_audit: own_audit
+            .as_ref()
+            .map(VerificationAuditView::from_with_actor),
     })
 }
 
@@ -261,11 +393,43 @@ async fn lock_actor_and_target_for_update(
     Ok((fresh_actor, target))
 }
 
+/// Suspend an account (7.9) and return `(user, active_avatar)` for `AdminUserView`.
+/// Already suspended: returned unchanged, no second `token_version` bump.
+///
+/// # Errors
+/// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target, TC-AZ-09),
+/// database errors.
+pub async fn suspend_with_avatar(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+    reason: String,
+) -> Result<(users::Model, Option<user_avatars::Model>), AppError> {
+    require_admin(actor)?;
+    let pid = parse_pid(user_pid)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let (fresh_actor, target) = lock_actor_and_target_for_update(&tx, actor.id, pid).await?;
+    if !policies::can_change_user_status(&fresh_actor, target.id, target.role()?) {
+        return Err(AppError::Forbidden);
+    }
+    if target.account_status()? == AccountStatus::Suspended {
+        let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
+        return Ok((target, avatar));
+    }
+    let updated = identity::suspend_in_tx(&tx, target.id, Some(fresh_actor.id), &reason).await?;
+    let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
+    tx.commit().await?;
+    tracing::info!(
+        actor_pid = %fresh_actor.pid,
+        target_pid = %updated.pid,
+        reason_len = reason.chars().count(),
+        "user_suspended"
+    );
+    Ok((updated, avatar))
+}
+
 /// Suspend an account (7.9). Already suspended: returned unchanged, no second `token_version`
 /// bump.
-///
-/// Locks `{actor, target}` in ascending `id` order inside `begin_locking_tx` and re-verifies the
-/// freshly locked `actor` is an active admin so concurrent demotion aborts cleanly (`403`).
 ///
 /// # Errors
 /// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target, TC-AZ-09),
@@ -276,40 +440,21 @@ pub async fn suspend(
     user_pid: &str,
     reason: String,
 ) -> Result<users::Model, AppError> {
-    require_admin(actor)?;
-    let pid = parse_pid(user_pid)?;
-    let tx = begin_locking_tx(&ctx.db).await?;
-    let (fresh_actor, target) = lock_actor_and_target_for_update(&tx, actor.id, pid).await?;
-    if !policies::can_change_user_status(&fresh_actor, target.id, target.role()?) {
-        return Err(AppError::Forbidden);
-    }
-    if target.account_status()? == AccountStatus::Suspended {
-        return Ok(target);
-    }
-    let updated = identity::suspend_in_tx(&tx, target.id, Some(fresh_actor.id), &reason).await?;
-    tx.commit().await?;
-    tracing::info!(
-        actor_pid = %fresh_actor.pid,
-        target_pid = %updated.pid,
-        reason_len = reason.chars().count(),
-        "user_suspended"
-    );
-    Ok(updated)
+    suspend_with_avatar(ctx, actor, user_pid, reason)
+        .await
+        .map(|(user, _)| user)
 }
 
-/// Reactivate a suspended account (7.9). `token_version` stays unchanged. Already active:
-/// returned unchanged.
-///
-/// Locks `{actor, target}` in ascending `id` order inside `begin_locking_tx` and re-verifies the
-/// freshly locked `actor` is an active admin so concurrent demotion aborts cleanly (`403`).
+/// Reactivate a suspended account (7.9) and return `(user, active_avatar)` for `AdminUserView`.
+/// `token_version` stays unchanged. Already active: returned unchanged.
 ///
 /// # Errors
 /// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target), database errors.
-pub async fn reactivate(
+pub async fn reactivate_with_avatar(
     ctx: &AppContext,
     actor: &Actor,
     user_pid: &str,
-) -> Result<users::Model, AppError> {
+) -> Result<(users::Model, Option<user_avatars::Model>), AppError> {
     require_admin(actor)?;
     let pid = parse_pid(user_pid)?;
     let tx = begin_locking_tx(&ctx.db).await?;
@@ -318,7 +463,8 @@ pub async fn reactivate(
         return Err(AppError::Forbidden);
     }
     if target.account_status()? == AccountStatus::Active {
-        return Ok(target);
+        let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
+        return Ok((target, avatar));
     }
     let mut am = target.into_active_model();
     am.status = Set(AccountStatus::Active.as_str().to_string());
@@ -326,26 +472,39 @@ pub async fn reactivate(
     am.status_changed_at = Set(Some(now()));
     am.status_changed_by = Set(Some(fresh_actor.id));
     let updated = am.update(&tx).await?;
+    let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
     tracing::info!(actor_pid = %fresh_actor.pid, target_pid = %updated.pid, "user_reactivated");
-    Ok(updated)
+    Ok((updated, avatar))
 }
 
-/// Change a user's global role (`user` <-> `admin`). Same role: returned unchanged with no
-/// `token_version` bump. A real role change increments `token_version` to invalidate stale JWTs.
-///
-/// Serializes all active-admin transitions by locking `(active admins) ∪ {target, actor}` in
-/// ascending `id` order so concurrent mutual demotions cannot leave zero active admins.
+/// Reactivate a suspended account (7.9). `token_version` stays unchanged. Already active:
+/// returned unchanged.
 ///
 /// # Errors
-/// `not_found`, `forbidden` (non-admin/suspended actor or self target), `last_admin_protected`
-/// (`409` when demoting the last active admin), database errors.
-pub async fn change_role(
+/// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target), database errors.
+pub async fn reactivate(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+) -> Result<users::Model, AppError> {
+    reactivate_with_avatar(ctx, actor, user_pid)
+        .await
+        .map(|(user, _)| user)
+}
+
+/// Change a user's global role (`user` <-> `admin`) and return `(user, active_avatar)` for
+/// `AdminUserView`. Same role: returned unchanged with no `token_version` bump.
+///
+/// # Errors
+/// `not_found`, `forbidden` (non-admin/suspended actor or self target), `last_admin_protected`,
+/// `service_unavailable` on lock timeout or `token_version` overflow, database errors.
+pub async fn change_role_with_avatar(
     ctx: &AppContext,
     actor: &Actor,
     user_pid: &str,
     new_role: Role,
-) -> Result<users::Model, AppError> {
+) -> Result<(users::Model, Option<user_avatars::Model>), AppError> {
     require_admin(actor)?;
     let pid = parse_pid(user_pid)?;
     let tx = begin_locking_tx(&ctx.db).await?;
@@ -379,7 +538,8 @@ pub async fn change_role(
 
     let previous_role = target.role()?;
     if previous_role == new_role {
-        return Ok(target);
+        let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
+        return Ok((target, avatar));
     }
 
     let target_status = target.account_status()?;
@@ -396,11 +556,15 @@ pub async fn change_role(
         return Err(AppError::LastAdminProtected);
     }
 
-    let token_version = target.token_version + 1;
+    let token_version = target
+        .token_version
+        .checked_add(1)
+        .ok_or_else(|| AppError::ServiceUnavailable("token_version overflow".to_string()))?;
     let mut am = target.into_active_model();
     am.role = Set(new_role.as_str().to_string());
     am.token_version = Set(token_version);
     let updated = am.update(&tx).await?;
+    let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
     tracing::info!(
         actor_pid = %fresh_actor.pid,
@@ -409,5 +573,41 @@ pub async fn change_role(
         new_role = new_role.as_str(),
         "user_role_changed"
     );
-    Ok(updated)
+    Ok((updated, avatar))
+}
+
+/// Change a user's global role (`user` <-> `admin`). Same role: returned unchanged with no
+/// `token_version` bump. A real role change increments `token_version` to invalidate stale JWTs.
+///
+/// # Errors
+/// `not_found`, `forbidden` (non-admin/suspended actor or self target), `last_admin_protected`,
+/// database errors.
+pub async fn change_role(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+    new_role: Role,
+) -> Result<users::Model, AppError> {
+    change_role_with_avatar(ctx, actor, user_pid, new_role)
+        .await
+        .map(|(user, _)| user)
+}
+
+/// Manually verify a user's account gate (`admin_manual`) without establishing email ownership
+/// (API-57, design 7.14, 8.14).
+///
+/// # Errors
+/// `not_found`, `forbidden` (non-admin, suspended, demoted under lock, or self target),
+/// `unauthorized` (actor `tv` changed under lock), `validation_failed`, `service_unavailable`
+/// (manual verification disabled, lock timeout, or generation overflow).
+pub async fn verify_account(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    user_pid: &str,
+    reason: Option<&str>,
+) -> Result<identity::ManualVerifyResult, AppError> {
+    require_admin(actor)?;
+    let pid = parse_pid(user_pid)?;
+    identity::verify_account_manual(ctx, actor, actor_tv, pid, reason).await
 }

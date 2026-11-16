@@ -21,25 +21,75 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, 
 
 pub const TEST_PASSWORD: &str = "correct horse battery staple";
 
-/// Insert a user directly (no API, no email). `verified` sets `email_verified_at`.
+/// Insert a user directly (no API, no email). `verified` sets `email_verified_at`,
+/// `account_verification_method = 'email_link'`, and `email_ownership_verified_at`.
 pub async fn create_user(
     ctx: &AppContext,
     email: &str,
     password: &str,
     verified: bool,
 ) -> users::Model {
+    let now = Utc::now().fixed_offset();
     users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Test User".to_string()),
         role: Set("user".to_string()),
         status: Set("active".to_string()),
-        email_verified_at: Set(verified.then(|| Utc::now().fixed_offset())),
+        email_verified_at: Set(verified.then_some(now)),
+        account_verification_method: Set(verified.then(|| "email_link".to_string())),
+        email_ownership_verified_at: Set(verified.then_some(now)),
         ..Default::default()
     }
     .insert(&ctx.db)
     .await
     .expect("insert user")
+}
+
+/// Insert an active user whose account is verified (`admin_manual`) with unproven mailbox ownership.
+pub async fn create_manual_verified_user(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+) -> users::Model {
+    let now = Utc::now().fixed_offset();
+    users::ActiveModel {
+        email: Set(email.to_string()),
+        password: Set(hash::hash_password(password).expect("hash password")),
+        name: Set("Manual User".to_string()),
+        role: Set("user".to_string()),
+        status: Set("active".to_string()),
+        email_verified_at: Set(Some(now)),
+        account_verification_method: Set(Some("admin_manual".to_string())),
+        email_ownership_verified_at: Set(None),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .expect("insert manual-verified user")
+}
+
+/// Insert an active legacy-verified user (`method = NULL`, `email_ownership_verified_at = NULL`).
+pub async fn create_legacy_verified_user(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+) -> users::Model {
+    let now = Utc::now().fixed_offset();
+    users::ActiveModel {
+        email: Set(email.to_string()),
+        password: Set(hash::hash_password(password).expect("hash password")),
+        name: Set("Legacy User".to_string()),
+        role: Set("user".to_string()),
+        status: Set("active".to_string()),
+        email_verified_at: Set(Some(now)),
+        account_verification_method: Set(None),
+        email_ownership_verified_at: Set(None),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .expect("insert legacy-verified user")
 }
 
 /// Log in through the API and return the access token.
@@ -87,11 +137,33 @@ pub async fn plant_verification_token(
 ) -> String {
     let (raw, digest) = tokens::generate();
     let mut am = reload(ctx, user.id).await.into_active_model();
+    am.email_verification_purpose = Set(Some("account_verification".to_string()));
+    am.email_ownership_request_tv = Set(None);
     am.email_verification_token = Set(Some(digest));
     am.email_verification_sent_at = Set(Some(
         (Utc::now() - chrono::Duration::hours(sent_hours_ago)).fixed_offset(),
     ));
     am.update(&ctx.db).await.expect("plant verification token");
+    raw.expose().to_string()
+}
+
+/// Plant an email ownership challenge token bound to `user.token_version`. Returns the raw token.
+pub async fn plant_ownership_token(
+    ctx: &AppContext,
+    user: &users::Model,
+    sent_hours_ago: i64,
+) -> String {
+    let (raw, digest) = tokens::generate();
+    let current = reload(ctx, user.id).await;
+    let tv = current.token_version;
+    let mut am = current.into_active_model();
+    am.email_verification_purpose = Set(Some("email_ownership".to_string()));
+    am.email_ownership_request_tv = Set(Some(tv));
+    am.email_verification_token = Set(Some(digest));
+    am.email_verification_sent_at = Set(Some(
+        (Utc::now() - chrono::Duration::hours(sent_hours_ago)).fixed_offset(),
+    ));
+    am.update(&ctx.db).await.expect("plant ownership token");
     raw.expose().to_string()
 }
 

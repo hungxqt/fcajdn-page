@@ -52,7 +52,9 @@ pub async fn request_was_accepted_seconds_ago(
     seconds: i64,
 ) {
     let column = match kind {
-        AuthEmailKind::Verification => "email_verification_requested_at",
+        AuthEmailKind::Verification | AuthEmailKind::EmailOwnership => {
+            "email_verification_requested_at"
+        }
         AuthEmailKind::PasswordReset => "reset_requested_at",
     };
     execute(

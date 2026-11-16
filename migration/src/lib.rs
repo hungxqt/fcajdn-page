@@ -16,6 +16,8 @@ mod m20261305_000001_contract_legacy_speaker;
 mod m20261306_000001_add_participation_user_event_index;
 mod m20261401_000001_attendee_applications;
 mod m20261402_000001_attendee_notification_types;
+mod m20261501_000001_account_verification_and_ownership;
+mod m20261502_000001_user_avatars;
 
 pub struct Migrator;
 
@@ -37,6 +39,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261306_000001_add_participation_user_event_index::Migration),
             Box::new(m20261401_000001_attendee_applications::Migration),
             Box::new(m20261402_000001_attendee_notification_types::Migration),
+            Box::new(m20261501_000001_account_verification_and_ownership::Migration),
+            Box::new(m20261502_000001_user_avatars::Migration),
             // inject-above (do not remove this comment)
         ]
     }

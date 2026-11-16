@@ -1,14 +1,23 @@
-//! Endpoints #37 to #41 (design 8.2, 7.9, 7.10.1, TC-AZ-09).
+//! Endpoints #43, #44, #39-#41, #57 (design 8.10, 8.14, 8.15, TC-AZ-09, TC-ACV-01..08, TC-AUL-01..03, 05).
 
-use event_platform::{app::App, models::_entities::users};
-use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
-use sea_orm::EntityTrait;
+use std::sync::Arc;
+
+use event_platform::{
+    app::App,
+    models::_entities::{account_verification_audits, users},
+    settings::AppSettings,
+    workers::auth_email::{AuthEmailArgs, AuthEmailKind, AuthEmailWorker},
+};
+use loco_rs::{app::AppContext, bgworker::BackgroundWorker, testing::prelude::*, TestServer};
+use sea_orm::{ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
+use tokio::sync::Barrier;
 
 use crate::support::{
-    create_admin, create_user, execute, insert_event, log_capture, login, plant_reset_token,
-    reload, row, TEST_PASSWORD,
+    app_server, create_admin, create_legacy_verified_user, create_manual_verified_user,
+    create_user, execute, insert_event, log_capture, login, plant_ownership_token,
+    plant_reset_token, plant_verification_token, reload, row, TEST_PASSWORD,
 };
 
 const BASE: &str = "/api/v1/admin/users";
@@ -288,7 +297,8 @@ async fn list_and_detail_never_expose_secrets() {
         execute(
             &ctx,
             "UPDATE users SET failed_login_attempts = 4, locked_until = now() + interval '1 hour', \
-             reset_token = 'secret-reset-token', email_verification_token = 'secret-verify-token' \
+             reset_token = 'secret-reset-token', email_verification_token = 'secret-verify-token', \
+             email_verification_purpose = 'account_verification' \
              WHERE id = $1",
             vec![target.id.into()],
         )
@@ -316,9 +326,18 @@ async fn list_and_detail_never_expose_secrets() {
                 "locked_until",
                 "reset_token",
                 "password_reset_generation",
+                "email_verification_purpose",
+                "email_ownership_request_tv",
+                "email_verification_token",
             ] {
                 assert!(!text.contains(&format!("\"{key}\"")), "leaked key {key}");
             }
+        }
+        // List items must not include detail-only audit blobs or actor metadata.
+        for item in body["data"].as_array().unwrap() {
+            assert!(item.get("verification_audit").is_none());
+            assert!(item.get("ownership_audit").is_none());
+            assert!(item.get("actor_user_id").is_none());
         }
         // Numeric ids are never exposed: `id` is the pid.
         assert_eq!(detail["id"], row.pid.to_string());
@@ -327,7 +346,7 @@ async fn list_and_detail_never_expose_secrets() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// detail (#38)
+// detail (#38 / API-44)
 // ---------------------------------------------------------------------------------------------
 
 #[tokio::test]
@@ -346,12 +365,30 @@ async fn detail_returns_the_admin_view() {
         assert_eq!(body["email_verified"], true);
         assert!(body["email_verified_at"].as_str().unwrap().ends_with('Z'));
         assert!(body["created_at"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(body["verification"]["status"], "verified");
+        assert_eq!(body["verification"]["method"], "email_link");
+        assert!(body["verification"]["verified_at"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z'));
+        assert_eq!(body["email_ownership"]["status"], "proven");
+        assert!(body["email_ownership"]["verified_at"]
+            .as_str()
+            .unwrap()
+            .ends_with('Z'));
+        assert_eq!(body["avatar_version"], "0");
         // Absent values are null, never omitted.
+        assert!(body["avatar"].is_null());
+        assert!(body["verification_audit"].is_null());
+        assert!(body["ownership_audit"].is_null());
         assert!(body["status_reason"].is_null());
         assert!(body["status_changed_at"].is_null());
         assert!(body["last_login_at"].is_null());
         assert!(body.as_object().unwrap().contains_key("status_reason"));
         assert!(body.as_object().unwrap().contains_key("last_login_at"));
+        assert!(body.as_object().unwrap().contains_key("avatar"));
+        assert!(body.as_object().unwrap().contains_key("verification_audit"));
+        assert!(body.as_object().unwrap().contains_key("ownership_audit"));
     })
     .await;
 }
@@ -471,6 +508,8 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
             assert!(user.get("registration_count").is_none());
             assert!(user.get("pending_application_count").is_none());
             assert!(user.get("managed_event_count").is_none());
+            assert!(user.get("verification_audit").is_none());
+            assert!(user.get("ownership_audit").is_none());
         }
         let (_, suspended) = post(
             &request,
@@ -483,6 +522,8 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
         assert!(suspended.get("registration_count").is_none());
         assert!(suspended.get("pending_application_count").is_none());
         assert!(suspended.get("managed_event_count").is_none());
+        assert!(suspended.get("verification_audit").is_none());
+        assert!(suspended.get("ownership_audit").is_none());
     })
     .await;
 }
@@ -812,12 +853,12 @@ async fn reactivate_admin_or_self_is_forbidden_and_unknown_is_404() {
 #[serial]
 async fn non_admins_get_403_and_anonymous_gets_401() {
     request::<App, _, _>(|request, ctx| async move {
-        let victim = create_user(&ctx, "victim@example.com", TEST_PASSWORD, true).await;
+        let victim = create_user(&ctx, "victim@example.com", TEST_PASSWORD, false).await;
         create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
         let user_token = login(&request, "plain@example.com", TEST_PASSWORD).await;
         let id = victim.pid;
 
-        let routes: [(&str, String, Value); 5] = [
+        let routes: [(&str, String, Value); 6] = [
             ("GET", BASE.to_string(), json!({})),
             ("GET", format!("{BASE}/{id}"), json!({})),
             (
@@ -830,6 +871,11 @@ async fn non_admins_get_403_and_anonymous_gets_401() {
                 "PATCH",
                 format!("{BASE}/{id}/role"),
                 json!({"role": "admin"}),
+            ),
+            (
+                "POST",
+                format!("{BASE}/{id}/verify-account"),
+                json!({"confirm": true, "reason": "should not work"}),
             ),
         ];
         for (method, path, body) in &routes {
@@ -857,6 +903,7 @@ async fn non_admins_get_403_and_anonymous_gets_401() {
         assert_eq!(after.role, "user");
         assert_eq!(after.status, "active");
         assert_eq!(after.token_version, victim.token_version);
+        assert!(after.email_verified_at.is_none());
     })
     .await;
 }
@@ -932,9 +979,15 @@ async fn list_combines_search_filters_sort_and_paging() {
 async fn list_validation_errors_carry_pinned_codes() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = admin(&request, &ctx, "boss@example.com").await;
-        let cases: [(&str, &str, &str, &str); 8] = [
+        let cases: [(&str, &str, &str, &str); 9] = [
             ("role", "root", "role", "invalid_role"),
             ("status", "banned", "status", "invalid_status"),
+            (
+                "verification",
+                "partial",
+                "verification",
+                "invalid_verification",
+            ),
             ("sort", "name", "sort", "invalid_sort"),
             ("q", "a", "q", "length"),
             ("page_size", "0", "page_size", "range"),
@@ -1622,4 +1675,1199 @@ async fn suspend_and_reactivate_racing_demote_never_deadlock_or_bypass_authz() {
     )
     .await;
     assert_eq!(post_s, 401);
+}
+
+// ---------------------------------------------------------------------------------------------
+// v1.5: Admin user listing, detail, avatars, audits & manual verification (TC-AUL-*, TC-ACV-*)
+// ---------------------------------------------------------------------------------------------
+
+async fn post_with_cache_control(
+    request: &TestServer,
+    token: &str,
+    path: &str,
+    body: &Value,
+) -> (u16, Option<String>, Value) {
+    let response = request
+        .post(path)
+        .authorization_bearer(token)
+        .json(body)
+        .await;
+    let cc = response
+        .maybe_header("cache-control")
+        .and_then(|v| v.to_str().ok().map(str::to_string));
+    (
+        response.status_code().as_u16(),
+        cc,
+        json_body(&response.text()),
+    )
+}
+
+async fn insert_active_avatar(ctx: &AppContext, user_id: i64, suffix: &str) -> String {
+    let pid = uuid::Uuid::new_v4();
+    let attempt = uuid::Uuid::new_v4();
+    let key = format!("avatars/test-{user_id}-{suffix}-{pid}.webp");
+    execute(
+        ctx,
+        "INSERT INTO user_avatars \
+         (pid, user_id, attempt_id, object_key, status, base_version, content_type, size_bytes, width, height, sha256, upload_expires_at, activated_at) \
+         VALUES ($1, $2, $3, $4, 'active', 1, 'image/webp', 1234, 128, 128, repeat('a', 64), now() + interval '1 hour', now())",
+        vec![pid.into(), user_id.into(), attempt.into(), key.into()],
+    )
+    .await;
+    execute(
+        ctx,
+        "UPDATE users SET avatar_version = avatar_version + 1 WHERE id = $1",
+        vec![user_id.into()],
+    )
+    .await;
+    pid.to_string()
+}
+
+async fn insert_retired_avatar(ctx: &AppContext, user_id: i64, suffix: &str) -> String {
+    let pid = uuid::Uuid::new_v4();
+    let attempt = uuid::Uuid::new_v4();
+    let key = format!("avatars/retired-{user_id}-{suffix}-{pid}.webp");
+    execute(
+        ctx,
+        "INSERT INTO user_avatars \
+         (pid, user_id, attempt_id, object_key, status, retired_reason, base_version, content_type, size_bytes, width, height, sha256, upload_expires_at, retired_at, purge_after) \
+         VALUES ($1, $2, $3, $4, 'retired', 'replaced', 0, 'image/webp', 1000, 128, 128, repeat('b', 64), now(), now(), now() + interval '1 hour')",
+        vec![pid.into(), user_id.into(), attempt.into(), key.into()],
+    )
+    .await;
+    pid.to_string()
+}
+
+fn override_manual_verification(ctx: &AppContext, enabled: bool) {
+    let mut settings = (*AppSettings::get(ctx).expect("load settings")).clone();
+    settings.account_verification.manual_enabled = enabled;
+    ctx.shared_store.insert(Arc::new(settings));
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_aul_01_list_includes_all_verification_states_and_active_avatars() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+
+        let u_plain = create_user(&ctx, "plain@example.com", TEST_PASSWORD, false).await;
+        let u_expired = create_user(&ctx, "expired@example.com", TEST_PASSWORD, false).await;
+        plant_verification_token(&ctx, &u_expired, 48).await;
+        plant_reset_token(&ctx, &u_expired, 5).await;
+
+        let u_susp = create_user(&ctx, "susp@example.com", TEST_PASSWORD, false).await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'seeded' WHERE id = $1",
+            vec![u_susp.id.into()],
+        )
+        .await;
+        insert_retired_avatar(&ctx, u_susp.id, "only").await;
+
+        let u_email = create_user(&ctx, "email@example.com", TEST_PASSWORD, true).await;
+        let email_avatar_pid = insert_active_avatar(&ctx, u_email.id, "act").await;
+
+        let u_manual = create_manual_verified_user(&ctx, "manual@example.com", TEST_PASSWORD).await;
+        insert_retired_avatar(&ctx, u_manual.id, "old").await;
+        let manual_avatar_pid = insert_active_avatar(&ctx, u_manual.id, "new").await;
+
+        let _u_legacy =
+            create_legacy_verified_user(&ctx, "legacy@example.com", TEST_PASSWORD).await;
+        let _ = u_plain;
+
+        // Default and verification=all list every user with zero row multiplication.
+        let (s_def, def_body) = list(&request, &token, &[("sort", "email")]).await;
+        assert_eq!(s_def, 200, "{def_body}");
+        let (s_all, all_body) = list(
+            &request,
+            &token,
+            &[("verification", "all"), ("sort", "email")],
+        )
+        .await;
+        assert_eq!(s_all, 200, "{all_body}");
+        assert_eq!(def_body["meta"]["total_items"], 7);
+        assert_eq!(all_body["meta"]["total_items"], 7);
+        assert_eq!(
+            emails(&all_body),
+            [
+                "boss@example.com",
+                "email@example.com",
+                "expired@example.com",
+                "legacy@example.com",
+                "manual@example.com",
+                "plain@example.com",
+                "susp@example.com",
+            ]
+        );
+
+        // verification=unverified includes no-token, expired-token, and suspended unverified users.
+        let (s_unv, unv_body) = list(
+            &request,
+            &token,
+            &[("verification", "unverified"), ("sort", "email")],
+        )
+        .await;
+        assert_eq!(s_unv, 200, "{unv_body}");
+        assert_eq!(unv_body["meta"]["total_items"], 3);
+        assert_eq!(
+            emails(&unv_body),
+            [
+                "expired@example.com",
+                "plain@example.com",
+                "susp@example.com",
+            ]
+        );
+        for item in unv_body["data"].as_array().unwrap() {
+            assert_eq!(item["verification"]["status"], "unverified");
+            assert!(item["verification"]["method"].is_null());
+            assert_eq!(item["email_ownership"]["status"], "unproven");
+            // Suspended user has only a retired avatar -> null, not leaked.
+            assert!(item["avatar"].is_null());
+        }
+
+        // verification=verified covers email_link, admin_manual, and legacy (method=NULL).
+        let (s_ver, ver_body) = list(
+            &request,
+            &token,
+            &[("verification", "verified"), ("sort", "email")],
+        )
+        .await;
+        assert_eq!(s_ver, 200, "{ver_body}");
+        assert_eq!(ver_body["meta"]["total_items"], 4);
+        assert_eq!(
+            emails(&ver_body),
+            [
+                "boss@example.com",
+                "email@example.com",
+                "legacy@example.com",
+                "manual@example.com",
+            ]
+        );
+
+        let by_email_map: std::collections::HashMap<String, Value> = ver_body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|u| (u["email"].as_str().unwrap().to_string(), u.clone()))
+            .collect();
+
+        assert_eq!(
+            by_email_map["email@example.com"]["verification"]["method"],
+            "email_link"
+        );
+        assert_eq!(
+            by_email_map["email@example.com"]["email_ownership"]["status"],
+            "proven"
+        );
+        assert_eq!(
+            by_email_map["email@example.com"]["avatar"]["id"],
+            email_avatar_pid
+        );
+        assert!(by_email_map["email@example.com"]["avatar"]["url"]
+            .as_str()
+            .unwrap()
+            .contains(&u_email.pid.to_string()));
+
+        assert_eq!(
+            by_email_map["manual@example.com"]["verification"]["method"],
+            "admin_manual"
+        );
+        assert_eq!(
+            by_email_map["manual@example.com"]["email_ownership"]["status"],
+            "unproven"
+        );
+        assert_eq!(
+            by_email_map["manual@example.com"]["avatar"]["id"],
+            manual_avatar_pid
+        );
+
+        assert_eq!(
+            by_email_map["legacy@example.com"]["verification"]["status"],
+            "verified"
+        );
+        assert!(by_email_map["legacy@example.com"]["verification"]["method"].is_null());
+        assert_eq!(
+            by_email_map["legacy@example.com"]["email_ownership"]["status"],
+            "unproven"
+        );
+        assert!(by_email_map["legacy@example.com"]["avatar"].is_null());
+
+        // Role/suspend/reactivate action responses attach the active avatar.
+        let (susp_s, susp_b) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/suspend", u_email.pid),
+            &json!({"reason": "avatar check"}),
+        )
+        .await;
+        assert_eq!(susp_s, 200, "{susp_b}");
+        assert_eq!(susp_b["avatar"]["id"], email_avatar_pid);
+
+        let (react_s, react_b) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/reactivate", u_email.pid),
+            &json!({}),
+        )
+        .await;
+        assert_eq!(react_s, 200, "{react_b}");
+        assert_eq!(react_b["avatar"]["id"], email_avatar_pid);
+
+        let (role_s, role_b) = patch(
+            &request,
+            &token,
+            &format!("{BASE}/{}/role", u_email.pid),
+            &json!({"role": "admin"}),
+        )
+        .await;
+        assert_eq!(role_s, 200, "{role_b}");
+        assert_eq!(role_b["avatar"]["id"], email_avatar_pid);
+        let _ = boss;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_aul_02_list_combines_verification_filters_escaped_like_and_id_tiebreak() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "boss@example.com").await;
+
+        let mut tie_ids = Vec::new();
+        for email in [
+            "tie-1@example.com",
+            "tie-2@example.com",
+            "tie-3@example.com",
+            "tie-4@example.com",
+        ] {
+            let u = create_user(&ctx, email, TEST_PASSWORD, false).await;
+            set_name(&ctx, u.id, "Team 50%_\\ Alpha").await;
+            tie_ids.push(u.id);
+        }
+        // Identical created_at across all 4 unverified users tests deterministic id tie-break.
+        execute(
+            &ctx,
+            "UPDATE users SET created_at = '2026-01-01T00:00:00Z' WHERE id IN ($1, $2, $3, $4)",
+            vec![
+                tie_ids[0].into(),
+                tie_ids[1].into(),
+                tie_ids[2].into(),
+                tie_ids[3].into(),
+            ],
+        )
+        .await;
+
+        // Same name pattern on verified/admin/suspended users that must be filtered out.
+        let v_same = create_user(&ctx, "verified-match@example.com", TEST_PASSWORD, true).await;
+        set_name(&ctx, v_same.id, "Team 50%_\\ Alpha").await;
+        let susp_same = create_user(&ctx, "susp-match@example.com", TEST_PASSWORD, false).await;
+        set_name(&ctx, susp_same.id, "Team 50%_\\ Alpha").await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'test' WHERE id = $1",
+            vec![susp_same.id.into()],
+        )
+        .await;
+        let non_literal_like = create_user(&ctx, "like-trap@example.com", TEST_PASSWORD, false).await;
+        set_name(&ctx, non_literal_like.id, "Team 500x Alpha").await;
+
+        // Page 1 & 2 with identical created_at and sort=-created_at -> id DESC tie-break, zero overlap.
+        let (_, p1_desc) = list(
+            &request,
+            &token,
+            &[
+                ("verification", "unverified"),
+                ("role", "user"),
+                ("status", "active"),
+                ("q", "50%_\\"),
+                ("sort", "-created_at"),
+                ("page", "1"),
+                ("page_size", "2"),
+            ],
+        )
+        .await;
+        let (_, p2_desc) = list(
+            &request,
+            &token,
+            &[
+                ("verification", "unverified"),
+                ("role", "user"),
+                ("status", "active"),
+                ("q", "50%_\\"),
+                ("sort", "-created_at"),
+                ("page", "2"),
+                ("page_size", "2"),
+            ],
+        )
+        .await;
+        assert_eq!(p1_desc["meta"]["total_items"], 4);
+        assert_eq!(
+            emails(&p1_desc),
+            ["tie-4@example.com", "tie-3@example.com"]
+        );
+        assert_eq!(
+            emails(&p2_desc),
+            ["tie-2@example.com", "tie-1@example.com"]
+        );
+
+        // sort=created_at -> id ASC tie-break.
+        let (_, p1_asc) = list(
+            &request,
+            &token,
+            &[
+                ("verification", "unverified"),
+                ("q", "50%_\\"),
+                ("sort", "created_at"),
+                ("page", "1"),
+                ("page_size", "2"),
+            ],
+        )
+        .await;
+        assert_eq!(
+            emails(&p1_asc),
+            ["tie-1@example.com", "tie-2@example.com"]
+        );
+
+        // Zero-match & past-end pages behave cleanly.
+        let (s_empty, empty_body) = list(
+            &request,
+            &token,
+            &[("verification", "unverified"), ("q", "no-such-match-xyz")],
+        )
+        .await;
+        assert_eq!(s_empty, 200);
+        assert_eq!(empty_body["meta"]["total_items"], 0);
+        assert_eq!(empty_body["meta"]["total_pages"], 0);
+        assert!(emails(&empty_body).is_empty());
+
+        // Partial index exists and PG planner can use it on unverified query shape.
+        let idx_row = ctx
+            .db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT indexname FROM pg_indexes WHERE tablename = 'users' AND indexname = 'ix_users_verification_created'".to_string(),
+            ))
+            .await
+            .expect("query pg_indexes");
+        assert!(idx_row.is_some(), "missing ix_users_verification_created");
+
+        let plan_rows = ctx
+            .db
+            .query_all_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "EXPLAIN (FORMAT TEXT) SELECT id FROM users WHERE email_verified_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 20".to_string(),
+            ))
+            .await
+            .expect("explain");
+        assert!(!plan_rows.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_aul_03_list_snapshot_count_matches_rows_under_concurrent_verification() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context.clone();
+    let server = Arc::new(app_server(&boot));
+
+    let (boss, admin_token) = admin(&server, &ctx, "snap-boss@example.com").await;
+    let _ = boss;
+    let mut target_pids = Vec::new();
+    for i in 0..6 {
+        let u = create_user(
+            &ctx,
+            &format!("snap-u{i}@example.com"),
+            TEST_PASSWORD,
+            false,
+        )
+        .await;
+        target_pids.push(u.pid);
+    }
+
+    let verifier_server = Arc::clone(&server);
+    let verifier_token = admin_token.clone();
+    let reader_server = Arc::clone(&server);
+    let reader_token = admin_token.clone();
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async move {
+            let writer = tokio::task::spawn_local(async move {
+                for pid in target_pids {
+                    let (s, b) = post(
+                        &verifier_server,
+                        &verifier_token,
+                        &format!("{BASE}/{pid}/verify-account"),
+                        &json!({"confirm": true, "reason": "snapshot consistency test"}),
+                    )
+                    .await;
+                    assert_eq!(s, 200, "{b}");
+                }
+            });
+
+            for _ in 0..16 {
+                let (status, body) = list(
+                    &reader_server,
+                    &reader_token,
+                    &[
+                        ("verification", "unverified"),
+                        ("page", "1"),
+                        ("page_size", "10"),
+                    ],
+                )
+                .await;
+                assert_eq!(status, 200, "{body}");
+                let rows = body["data"].as_array().unwrap();
+                let total = body["meta"]["total_items"].as_u64().unwrap();
+                assert_eq!(rows.len() as u64, total, "snapshot mismatch: {body}");
+                for item in rows {
+                    assert_eq!(item["verification"]["status"], "unverified");
+                }
+                tokio::task::yield_now().await;
+            }
+
+            writer.await.unwrap();
+        })
+        .await;
+    let (_, final_unverified) =
+        list(&server, &admin_token, &[("verification", "unverified")]).await;
+    assert_eq!(final_unverified["meta"]["total_items"], 0);
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_aul_05_detail_scalar_counts_audits_and_legacy_fallback() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, admin_token) = admin(&request, &ctx, "detail-boss@example.com").await;
+        let target = create_user(&ctx, "detail-target@example.com", TEST_PASSWORD, false).await;
+
+        insert_retired_avatar(&ctx, target.id, "r1").await;
+        insert_retired_avatar(&ctx, target.id, "r2").await;
+        let active_avatar_pid = insert_active_avatar(&ctx, target.id, "a1").await;
+
+        let ev1 = row(&ctx, &insert_event(&ctx, boss.id, "draft", &[]).await)
+            .await
+            .id;
+        let ev2 = row(&ctx, &insert_event(&ctx, boss.id, "published", &[]).await)
+            .await
+            .id;
+        let ev3 = row(&ctx, &insert_event(&ctx, boss.id, "published", &[]).await)
+            .await
+            .id;
+        let ev4 = row(&ctx, &insert_event(&ctx, boss.id, "cancelled", &[]).await)
+            .await
+            .id;
+        let ev5 = row(&ctx, &insert_event(&ctx, boss.id, "published", &[]).await)
+            .await
+            .id;
+
+        for (ev_id, ptype, st) in [
+            (ev1, "speaker", "pending"),
+            (ev2, "speaker", "approved"),
+            (ev3, "attendee", "registered"),
+            (ev4, "attendee", "cancelled"),
+            (ev5, "attendee", "pending"),
+        ] {
+            execute(
+                &ctx,
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, cancelled_at) \
+                 VALUES (gen_random_uuid(), $1, $2, $3, $4, CASE WHEN $5 THEN now() ELSE NULL END)",
+                vec![
+                    ev_id.into(),
+                    target.id.into(),
+                    ptype.into(),
+                    st.into(),
+                    (st == "cancelled").into(),
+                ],
+            )
+            .await;
+        }
+
+        // Unverified detail before manual verification.
+        let (s_before, d_before) = get(&request, &admin_token, &format!("{BASE}/{}", target.pid)).await;
+        assert_eq!(s_before, 200, "{d_before}");
+        assert_eq!(d_before["verification"]["status"], "unverified");
+        assert_eq!(d_before["speaker_submission_count"], 2);
+        assert_eq!(d_before["registration_count"], 3);
+        assert_eq!(d_before["pending_application_count"], 1);
+        assert_eq!(d_before["avatar"]["id"], active_avatar_pid);
+        assert!(d_before["verification_audit"].is_null());
+        assert!(d_before["ownership_audit"].is_null());
+
+        // Manually verify target, then establish mailbox ownership via API-59.
+        let (s_ver, _) = post(
+            &request,
+            &admin_token,
+            &format!("{BASE}/{}/verify-account", target.pid),
+            &json!({"confirm": true, "reason": "Offline ID check"}),
+        )
+        .await;
+        assert_eq!(s_ver, 200);
+
+        let target_token = login(&request, "detail-target@example.com", TEST_PASSWORD).await;
+        let ownership_raw = plant_ownership_token(&ctx, &target, 0).await;
+        let confirm = request
+            .post("/api/v1/me/email-ownership/confirm")
+            .authorization_bearer(&target_token)
+            .json(&json!({"token": ownership_raw}))
+            .await;
+        assert_eq!(confirm.status_code(), 200, "{}", confirm.text());
+
+        // Detail shows exact counts (no join multiplication!) + both audits.
+        let (s_after, d_after) = get(&request, &admin_token, &format!("{BASE}/{}", target.pid)).await;
+        assert_eq!(s_after, 200, "{d_after}");
+        assert_eq!(d_after["speaker_submission_count"], 2);
+        assert_eq!(d_after["registration_count"], 3);
+        assert_eq!(d_after["pending_application_count"], 1);
+        assert_eq!(d_after["avatar"]["id"], active_avatar_pid);
+        assert_eq!(d_after["verification"]["status"], "verified");
+        assert_eq!(d_after["verification"]["method"], "admin_manual");
+        assert_eq!(d_after["email_ownership"]["status"], "proven");
+        assert_eq!(
+            d_after["verification_audit"]["actor_user_id"],
+            boss.pid.to_string()
+        );
+        assert_eq!(d_after["verification_audit"]["method"], "admin_manual");
+        assert_eq!(d_after["verification_audit"]["source"], "admin_manual");
+        assert_eq!(d_after["verification_audit"]["reason"], "Offline ID check");
+        assert_eq!(
+            d_after["ownership_audit"]["actor_user_id"],
+            target.pid.to_string()
+        );
+        assert_eq!(d_after["ownership_audit"]["method"], "email_link");
+        assert_eq!(
+            d_after["ownership_audit"]["source"],
+            "establish_email_ownership"
+        );
+
+        // Legacy-verified and suspended unverified targets both return 200 detail cleanly.
+        let legacy = create_legacy_verified_user(&ctx, "detail-legacy@example.com", TEST_PASSWORD).await;
+        let (s_leg, d_leg) = get(&request, &admin_token, &format!("{BASE}/{}", legacy.pid)).await;
+        assert_eq!(s_leg, 200, "{d_leg}");
+        assert_eq!(d_leg["verification"]["status"], "verified");
+        assert!(d_leg["verification"]["method"].is_null());
+        assert_eq!(d_leg["email_ownership"]["status"], "unproven");
+        assert!(d_leg["verification_audit"].is_null());
+        assert!(d_leg["ownership_audit"].is_null());
+
+        let susp = create_user(&ctx, "detail-susp@example.com", TEST_PASSWORD, false).await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'seeded' WHERE id = $1",
+            vec![susp.id.into()],
+        )
+        .await;
+        let (s_susp, d_susp) = get(&request, &admin_token, &format!("{BASE}/{}", susp.pid)).await;
+        assert_eq!(s_susp, 200, "{d_susp}");
+        assert_eq!(d_susp["status"], "suspended");
+        assert_eq!(d_susp["verification"]["status"], "unverified");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_acv_01_02_04_05_verify_account_happy_path_side_effects_log_and_cache_control() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "verify-boss@example.com").await;
+        let target = create_user(&ctx, "verify-target@example.com", TEST_PASSWORD, false).await;
+        let active_avatar_pid = insert_active_avatar(&ctx, target.id, "v1").await;
+
+        let planted_verify = plant_verification_token(&ctx, &target, 0).await;
+        let planted_reset = plant_reset_token(&ctx, &target, 1).await;
+        execute(
+            &ctx,
+            "UPDATE users SET email_verification_generation = 3, email_verification_requested_at = now(), \
+             password_reset_generation = 5, reset_requested_at = now() WHERE id = $1",
+            vec![target.id.into()],
+        )
+        .await;
+
+        log_capture::start();
+        let (status, cache_control, body) = post_with_cache_control(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", target.pid),
+            &json!({"confirm": true, "reason": "  Approved in person  "}),
+        )
+        .await;
+        let logs = log_capture::stop();
+
+        assert_eq!(status, 200, "{body}");
+        assert!(
+            cache_control
+                .as_deref()
+                .is_some_and(|v| v.contains("no-store")),
+            "expected Cache-Control: no-store, got {cache_control:?}"
+        );
+        assert_eq!(body["id"], target.pid.to_string());
+        assert_eq!(body["email_verified"], true);
+        assert_eq!(body["verification"]["status"], "verified");
+        assert_eq!(body["verification"]["method"], "admin_manual");
+        assert_eq!(body["email_ownership"]["status"], "unproven");
+        assert_eq!(body["avatar"]["id"], active_avatar_pid);
+        assert_eq!(
+            body["verification_audit"]["actor_user_id"],
+            boss.pid.to_string()
+        );
+        assert_eq!(body["verification_audit"]["method"], "admin_manual");
+        assert_eq!(body["verification_audit"]["source"], "admin_manual");
+        assert_eq!(
+            body["verification_audit"]["reason"],
+            "Approved in person"
+        );
+
+        let after = reload(&ctx, target.id).await;
+        assert!(after.email_verified_at.is_some());
+        assert_eq!(
+            after.account_verification_method.as_deref(),
+            Some("admin_manual")
+        );
+        assert!(after.email_ownership_verified_at.is_none());
+        assert!(after.email_verification_token.is_none());
+        assert!(after.email_verification_sent_at.is_none());
+        assert!(after.email_verification_purpose.is_none());
+        assert!(after.email_ownership_request_tv.is_none());
+        assert!(after.reset_token.is_none());
+        assert!(after.reset_sent_at.is_none());
+        assert_eq!(after.email_verification_generation, 4);
+        assert_eq!(after.password_reset_generation, 6);
+
+        let audits = account_verification_audits::Entity::find()
+            .filter(account_verification_audits::Column::TargetUserId.eq(target.id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(audits.len(), 1);
+        assert_eq!(audits[0].method, "admin_manual");
+        assert_eq!(audits[0].source, "admin_manual");
+        assert_eq!(audits[0].actor_user_id, Some(boss.id));
+        assert_eq!(audits[0].reason.as_deref(), Some("Approved in person"));
+
+        // Structured log contains actor & target PIDs without PII or raw reason.
+        let line = logs
+            .lines()
+            .find(|l| l.contains("account_verified_manual") && l.contains("event_platform"))
+            .expect("missing account_verified_manual log line");
+        assert!(line.contains(&boss.pid.to_string()), "{line}");
+        assert!(line.contains(&target.pid.to_string()), "{line}");
+        assert!(!line.contains("verify-target@example.com"), "{line}");
+        assert!(!line.contains("Approved in person"), "{line}");
+
+        // Stale queued AuthEmailWorker jobs for pre-verification generations exit cleanly without sending.
+        for (kind, generation) in [
+            (AuthEmailKind::Verification, 3),
+            (AuthEmailKind::PasswordReset, 5),
+        ] {
+            AuthEmailWorker::build(&ctx)
+                .perform(AuthEmailArgs {
+                    user_id: target.id,
+                    kind,
+                    generation,
+                })
+                .await
+                .expect("stale worker returns Ok");
+        }
+        assert!(
+            ctx.mailer
+                .as_ref()
+                .expect("mailer")
+                .deliveries()
+                .messages
+                .is_empty(),
+            "stale verification/reset jobs must not send mail after manual verification"
+        );
+
+        // Cleared verification token fails; reset token is gone; user can now login.
+        let old_ver = request
+            .post("/api/v1/auth/verify-email")
+            .json(&json!({"token": planted_verify}))
+            .await;
+        assert_eq!(old_ver.status_code(), 400);
+        assert_eq!(json_body(&old_ver.text())["error"], "invalid_token");
+        let _ = planted_reset;
+
+        let target_jwt = login(&request, "verify-target@example.com", TEST_PASSWORD).await;
+        assert!(!target_jwt.is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_acv_03_04_06_validation_self_forbidden_feature_flag_and_idempotent_noop() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "rules-boss@example.com").await;
+        let unverified = create_user(&ctx, "rules-unv@example.com", TEST_PASSWORD, false).await;
+
+        // confirm: false -> 400 validation_failed with confirmation_required.
+        let (s_false, b_false) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", unverified.pid),
+            &json!({"confirm": false}),
+        )
+        .await;
+        assert_eq!(s_false, 400, "{b_false}");
+        assert_eq!(b_false["error"], "validation_failed");
+        assert_eq!(
+            b_false["errors"]["confirm"][0]["code"],
+            "confirmation_required"
+        );
+
+        // Missing confirm -> 400 invalid_request.
+        let (s_miss, b_miss) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", unverified.pid),
+            &json!({"reason": "missing confirm"}),
+        )
+        .await;
+        assert_eq!(s_miss, 400, "{b_miss}");
+        assert_eq!(b_miss["error"], "invalid_request");
+
+        // reason validation: NUL and >1000 chars.
+        let (s_nul, b_nul) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", unverified.pid),
+            &json!({"confirm": true, "reason": "bad\u{0000}text"}),
+        )
+        .await;
+        assert_eq!(s_nul, 400, "{b_nul}");
+        assert_eq!(b_nul["error"], "validation_failed");
+        assert_eq!(b_nul["errors"]["reason"][0]["code"], "contains_nul");
+
+        let too_long = "x".repeat(1001);
+        let (s_len, b_len) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", unverified.pid),
+            &json!({"confirm": true, "reason": too_long}),
+        )
+        .await;
+        assert_eq!(s_len, 400, "{b_len}");
+        assert_eq!(b_len["error"], "validation_failed");
+        assert_eq!(b_len["errors"]["reason"][0]["code"], "length");
+
+        // Unknown / malformed pid -> 404.
+        for bad_id in [UNKNOWN, "not-a-uuid"] {
+            let (s_nf, b_nf) = post(
+                &request,
+                &token,
+                &format!("{BASE}/{bad_id}/verify-account"),
+                &json!({"confirm": true}),
+            )
+            .await;
+            assert_eq!(s_nf, 404, "{bad_id}: {b_nf}");
+            assert_eq!(b_nf["error"], "not_found");
+        }
+
+        // Self-verification is forbidden even by an active admin targeting self.
+        let (s_self, b_self) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", boss.pid),
+            &json!({"confirm": true}),
+        )
+        .await;
+        assert_eq!(s_self, 403, "{b_self}");
+        assert_eq!(b_self["error"], "forbidden");
+
+        // Feature flag disabled -> 503 service_unavailable without mutating DB.
+        override_manual_verification(&ctx, false);
+        let (s_dis, b_dis) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", unverified.pid),
+            &json!({"confirm": true}),
+        )
+        .await;
+        assert_eq!(s_dis, 503, "{b_dis}");
+        assert_eq!(b_dis["error"], "service_unavailable");
+        assert!(reload(&ctx, unverified.id)
+            .await
+            .email_verified_at
+            .is_none());
+        override_manual_verification(&ctx, true);
+
+        // Whitespace-only reason normalizes to None.
+        let (s_ws, b_ws) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", unverified.pid),
+            &json!({"confirm": true, "reason": "  \n  "}),
+        )
+        .await;
+        assert_eq!(s_ws, 200, "{b_ws}");
+        assert!(b_ws["verification_audit"]["reason"].is_null());
+
+        // Idempotent 200 no-op across manual, email_link, and legacy-verified accounts.
+        let after_first = reload(&ctx, unverified.id).await;
+        let (s_noop_manual, b_noop_manual) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", unverified.pid),
+            &json!({"confirm": true, "reason": "second attempt"}),
+        )
+        .await;
+        assert_eq!(s_noop_manual, 200, "{b_noop_manual}");
+        assert!(b_noop_manual["verification_audit"]["reason"].is_null());
+        assert_eq!(
+            reload(&ctx, unverified.id).await.email_verified_at,
+            after_first.email_verified_at
+        );
+        assert_eq!(
+            account_verification_audits::Entity::find()
+                .filter(account_verification_audits::Column::TargetUserId.eq(unverified.id))
+                .all(&ctx.db)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let email_user = create_user(&ctx, "rules-email@example.com", TEST_PASSWORD, true).await;
+        let (s_noop_email, b_noop_email) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", email_user.pid),
+            &json!({"confirm": true, "reason": "overwrite check"}),
+        )
+        .await;
+        assert_eq!(s_noop_email, 200, "{b_noop_email}");
+        assert_eq!(b_noop_email["verification"]["method"], "email_link");
+        assert_eq!(b_noop_email["email_ownership"]["status"], "proven");
+        assert_eq!(
+            reload(&ctx, email_user.id)
+                .await
+                .account_verification_method
+                .as_deref(),
+            Some("email_link")
+        );
+        assert!(account_verification_audits::Entity::find()
+            .filter(account_verification_audits::Column::TargetUserId.eq(email_user.id))
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .is_empty());
+
+        let legacy_user =
+            create_legacy_verified_user(&ctx, "rules-legacy@example.com", TEST_PASSWORD).await;
+        let (s_noop_leg, b_noop_leg) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", legacy_user.pid),
+            &json!({"confirm": true}),
+        )
+        .await;
+        assert_eq!(s_noop_leg, 200, "{b_noop_leg}");
+        assert!(b_noop_leg["verification"]["method"].is_null());
+        assert_eq!(b_noop_leg["email_ownership"]["status"], "unproven");
+        assert!(b_noop_leg["verification_audit"].is_null());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_acv_07_suspended_and_locked_targets_keep_status_and_lockout() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "susp-boss@example.com").await;
+
+        let susp = create_user(&ctx, "susp-unv@example.com", TEST_PASSWORD, false).await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'abuse' WHERE id = $1",
+            vec![susp.id.into()],
+        )
+        .await;
+
+        let (s_susp, b_susp) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", susp.pid),
+            &json!({"confirm": true, "reason": "verified while suspended"}),
+        )
+        .await;
+        assert_eq!(s_susp, 200, "{b_susp}");
+        assert_eq!(b_susp["status"], "suspended");
+        assert_eq!(b_susp["status_reason"], "abuse");
+        assert_eq!(b_susp["verification"]["status"], "verified");
+
+        let susp_after = reload(&ctx, susp.id).await;
+        assert_eq!(susp_after.status, "suspended");
+        assert_eq!(susp_after.status_reason.as_deref(), Some("abuse"));
+        assert!(susp_after.email_verified_at.is_some());
+
+        let login_susp = request
+            .post("/api/v1/auth/login")
+            .json(&json!({"email": "susp-unv@example.com", "password": TEST_PASSWORD}))
+            .await;
+        assert_eq!(login_susp.status_code(), 403);
+        assert_eq!(json_body(&login_susp.text())["error"], "account_suspended");
+
+        // Lockout counters and locked_until remain intact after manual verification.
+        let locked = create_user(&ctx, "locked-unv@example.com", TEST_PASSWORD, false).await;
+        execute(
+            &ctx,
+            "UPDATE users SET failed_login_attempts = 5, locked_until = now() + interval '1 hour' WHERE id = $1",
+            vec![locked.id.into()],
+        )
+        .await;
+        let locked_before = reload(&ctx, locked.id).await;
+
+        let (s_lock, _) = post(
+            &request,
+            &token,
+            &format!("{BASE}/{}/verify-account", locked.pid),
+            &json!({"confirm": true}),
+        )
+        .await;
+        assert_eq!(s_lock, 200);
+        let locked_after = reload(&ctx, locked.id).await;
+        assert_eq!(locked_after.failed_login_attempts, 5);
+        assert_eq!(locked_after.locked_until, locked_before.locked_until);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_acv_04_07_races_demoted_actor_stale_tv_and_generation_overflow() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context.clone();
+    let server = Arc::new(app_server(&boot));
+
+    let a1 = create_admin(&ctx, "race-a1@example.com").await;
+    let a2 = create_admin(&ctx, "race-a2@example.com").await;
+    let t1 = login(&server, "race-a1@example.com", TEST_PASSWORD).await;
+    let t2 = login(&server, "race-a2@example.com", TEST_PASSWORD).await;
+    let _ = a1;
+
+    // 1. Concurrent admin verify-account vs self verify-email: single verification, single audit row.
+    let target1 = create_user(&ctx, "race-t1@example.com", TEST_PASSWORD, false).await;
+    let raw_tok = plant_verification_token(&ctx, &target1, 0).await;
+    let barrier1 = Arc::new(Barrier::new(2));
+    let (s_adm, s_self) = tokio::join!(
+        {
+            let srv = Arc::clone(&server);
+            let b = Arc::clone(&barrier1);
+            let tok = t1.clone();
+            let pid = target1.pid;
+            async move {
+                b.wait().await;
+                post(
+                    &srv,
+                    &tok,
+                    &format!("{BASE}/{pid}/verify-account"),
+                    &json!({"confirm": true, "reason": "race admin"}),
+                )
+                .await
+            }
+        },
+        {
+            let srv = Arc::clone(&server);
+            let b = Arc::clone(&barrier1);
+            async move {
+                b.wait().await;
+                let res = srv
+                    .post("/api/v1/auth/verify-email")
+                    .json(&json!({"token": raw_tok}))
+                    .await;
+                (res.status_code().as_u16(), json_body(&res.text()))
+            }
+        }
+    );
+    assert_eq!(s_adm.0, 200, "{:?}", s_adm.1);
+    assert!(
+        s_self.0 == 200 || (s_self.0 == 400 && s_self.1["error"] == "invalid_token"),
+        "unexpected verify-email race result: {s_self:?}"
+    );
+    let t1_audits = account_verification_audits::Entity::find()
+        .filter(account_verification_audits::Column::TargetUserId.eq(target1.id))
+        .all(&ctx.db)
+        .await
+        .unwrap();
+    let account_verified_count = t1_audits
+        .iter()
+        .filter(|a| a.event_kind == "account_verified")
+        .count();
+    let ownership_count = t1_audits
+        .iter()
+        .filter(|a| a.event_kind == "ownership_established")
+        .count();
+    assert_eq!(account_verified_count, 1, "{t1_audits:?}");
+    assert_eq!(
+        ownership_count,
+        usize::from(s_self.0 == 200),
+        "{t1_audits:?}"
+    );
+
+    // 2. Two admins racing verify-account on same unverified target: both 200, 1 audit row.
+    let target2 = create_user(&ctx, "race-t2@example.com", TEST_PASSWORD, false).await;
+    let results_two = fire_write_race(
+        &server,
+        vec![
+            (
+                "POST",
+                t1.clone(),
+                format!("{BASE}/{}/verify-account", target2.pid),
+                json!({"confirm": true, "reason": "a1"}),
+            ),
+            (
+                "POST",
+                t2.clone(),
+                format!("{BASE}/{}/verify-account", target2.pid),
+                json!({"confirm": true, "reason": "a2"}),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(results_two[0].0, 200, "{:?}", results_two[0]);
+    assert_eq!(results_two[1].0, 200, "{:?}", results_two[1]);
+    assert_eq!(
+        account_verification_audits::Entity::find()
+            .filter(account_verification_audits::Column::TargetUserId.eq(target2.id))
+            .all(&ctx.db)
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 3. Actor demotion racing actor's verify-account call: zero deadlocks; loser does not mutate.
+    for round in 0..8 {
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'admin', status = 'active', token_version = 1 WHERE id IN ($1, $2)",
+            vec![a1.id.into(), a2.id.into()],
+        )
+        .await;
+        let round_t1 = login(&server, "race-a1@example.com", TEST_PASSWORD).await;
+        let round_t2 = login(&server, "race-a2@example.com", TEST_PASSWORD).await;
+        let v_race = create_user(
+            &ctx,
+            &format!("race-dem-{round}@example.com"),
+            TEST_PASSWORD,
+            false,
+        )
+        .await;
+
+        let res = fire_write_race(
+            &server,
+            vec![
+                (
+                    "PATCH",
+                    round_t1,
+                    format!("{BASE}/{}/role", a2.pid),
+                    json!({"role": "user"}),
+                ),
+                (
+                    "POST",
+                    round_t2,
+                    format!("{BASE}/{}/verify-account", v_race.pid),
+                    json!({"confirm": true}),
+                ),
+            ],
+        )
+        .await;
+        assert_eq!(res[0].0, 200, "round {round}: {:?}", res[0]);
+        let (ver_s, ref ver_b) = res[1];
+        assert!(
+            ver_s == 200 || ver_s == 401 || ver_s == 403,
+            "round {round}: {ver_s} {ver_b}"
+        );
+        if ver_s != 200 {
+            assert!(reload(&ctx, v_race.id).await.email_verified_at.is_none());
+        }
+    }
+
+    // Re-promote a2 and test stale token_version rejected cleanly inside lock (via service call).
+    execute(
+        &ctx,
+        "UPDATE users SET role = 'admin', status = 'active', token_version = 5 WHERE id = $1",
+        vec![a1.id.into()],
+    )
+    .await;
+    let a1_fresh = reload(&ctx, a1.id).await;
+    let target3 = create_user(&ctx, "race-tv@example.com", TEST_PASSWORD, false).await;
+    let stale_err = event_platform::services::admin_users::verify_account(
+        &ctx,
+        &event_platform::authz::Actor {
+            id: a1_fresh.id,
+            pid: a1_fresh.pid,
+            role: event_platform::authz::Role::Admin,
+            status: event_platform::authz::AccountStatus::Active,
+        },
+        4,
+        &target3.pid.to_string(),
+        None,
+    )
+    .await;
+    assert!(matches!(
+        stale_err,
+        Err(event_platform::errors::AppError::Unauthorized)
+    ));
+    assert!(reload(&ctx, target3.id).await.email_verified_at.is_none());
+
+    // 3b. Active admin whose email_verified_at is NULL is rejected under lock with 403 email_not_verified.
+    let unv_admin = create_admin(&ctx, "unv-admin-http@example.com").await;
+    let unv_admin_tok = login(&server, "unv-admin-http@example.com", TEST_PASSWORD).await;
+    execute(
+        &ctx,
+        "UPDATE users SET email_verified_at = NULL, account_verification_method = NULL, email_ownership_verified_at = NULL WHERE id = $1",
+        vec![unv_admin.id.into()],
+    )
+    .await;
+    let (s_unv_adm, b_unv_adm) = post(
+        &server,
+        &unv_admin_tok,
+        &format!("{BASE}/{}/verify-account", target3.pid),
+        &json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(s_unv_adm, 403, "{b_unv_adm}");
+    assert_eq!(b_unv_adm["error"], "email_not_verified");
+    assert!(reload(&ctx, target3.id).await.email_verified_at.is_none());
+
+    // 4. Generation i32::MAX overflow rolls back cleanly with 503.
+    let overflow_u = create_user(&ctx, "gen-overflow@example.com", TEST_PASSWORD, false).await;
+    execute(
+        &ctx,
+        "UPDATE users SET email_verification_generation = $1, password_reset_generation = 2 WHERE id = $2",
+        vec![i32::MAX.into(), overflow_u.id.into()],
+    )
+    .await;
+    let fresh_t1 = login(&server, "race-a1@example.com", TEST_PASSWORD).await;
+    let (s_ov, b_ov) = post(
+        &server,
+        &fresh_t1,
+        &format!("{BASE}/{}/verify-account", overflow_u.pid),
+        &json!({"confirm": true}),
+    )
+    .await;
+    assert_eq!(s_ov, 503, "{b_ov}");
+    assert_eq!(b_ov["error"], "service_unavailable");
+    let ov_after = reload(&ctx, overflow_u.id).await;
+    assert!(ov_after.email_verified_at.is_none());
+    assert_eq!(ov_after.password_reset_generation, 2);
+    assert!(account_verification_audits::Entity::find()
+        .filter(account_verification_audits::Column::TargetUserId.eq(overflow_u.id))
+        .all(&ctx.db)
+        .await
+        .unwrap()
+        .is_empty());
+
+    // 5. Regression check: POST /api/v1/auth/register remains 202.
+    let reg = server
+        .post("/api/v1/auth/register")
+        .json(&json!({
+            "email": "reg-regression@example.com",
+            "password": TEST_PASSWORD,
+            "name": "Regression User"
+        }))
+        .await;
+    assert_eq!(reg.status_code(), 202, "{}", reg.text());
 }

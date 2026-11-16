@@ -772,6 +772,65 @@ textarea {
   .hide-mobile {
     display: none;
   }
+
+  .table-wrap:has(.admin-users-table) {
+    border: none;
+    background: transparent;
+    overflow: visible;
+  }
+
+  .admin-users-table thead {
+    display: none;
+  }
+
+  .admin-users-table,
+  .admin-users-table tbody,
+  .admin-users-table tr,
+  .admin-users-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .admin-users-table tr {
+    background: var(--bg-surface);
+    border: 1px solid var(--border-hairline);
+    border-radius: var(--radius-card);
+    padding: var(--space-4);
+    margin-bottom: var(--space-3);
+    box-shadow: var(--shadow-card);
+  }
+
+  .admin-users-table td {
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    flex-wrap: wrap;
+  }
+
+  .admin-users-table td:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+  }
+
+  .admin-users-table td::before {
+    content: attr(data-label);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-subtle);
+  }
+
+  .admin-users-table td:first-child {
+    padding-top: 0;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .admin-users-table td:first-child::before {
+    display: none;
+  }
 }
 
 @keyframes spin {
@@ -782,4 +841,52 @@ textarea {
 
 .spin {
   animation: spin 0.8s linear infinite;
+}
+
+/* User Avatars */
+.user-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  user-select: none;
+}
+
+.user-avatar-32 {
+  width: 32px;
+  height: 32px;
+  font-size: 12px;
+}
+
+.user-avatar-40 {
+  width: 40px;
+  height: 40px;
+  font-size: 14px;
+}
+
+.user-avatar-96 {
+  width: 96px;
+  height: 96px;
+  font-size: 28px;
+}
+
+.user-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.user-avatar-fallback {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.user-avatar-initials {
+  line-height: 1;
 }

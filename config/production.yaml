@@ -50,7 +50,7 @@ server:
       # Strict policy the sessionStorage token decision relies on (design 11.2, 11.7, SEC-01).
       # Add the exact asset origins the SPA needs here; never a bare `https:`.
       overrides:
-        Content-Security-Policy: "default-src 'self'; script-src 'self'; connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>; img-src 'self' data:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Content-Security-Policy: "default-src 'self'; script-src 'self'; connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>; img-src 'self' blob:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
         Referrer-Policy: "no-referrer"
         X-Frame-Options: "DENY"
         Cross-Origin-Opener-Policy: "same-origin"
@@ -147,6 +147,12 @@ scheduler:
     submission_file_cleanup:
       run: "submission_file_cleanup"
       schedule: "run every 10 minutes"
+    avatar_cleanup:
+      run: "avatar_cleanup"
+      schedule: "run every 10 minutes"
+    avatar_inventory_sweep:
+      run: "avatar_cleanup mode:inventory"
+      schedule: "0 30 3 * * * *"
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
@@ -206,3 +212,22 @@ settings:
     reason_max_length: 1000
     review_note_max_length: 1000
     max_applications_per_event: 5
+  avatars:
+    enabled: true
+    max_size_bytes: 2097152
+    max_body_bytes: 2162688
+    min_dimension: 32
+    max_dimension: 4096
+    max_pixels: 16777216
+    output_max_dimension: 512
+    decode_memory_bytes: 134217728
+    decode_concurrency: 2
+    storage_timeout_seconds: 3
+    pending_ttl_seconds: 300
+    purge_grace_seconds: 3600
+    handler_budget_ms: 8000
+    max_uploads_per_hour: 10
+    cleanup_batch_size: 100
+    object_prefix: "avatars/"
+  account_verification:
+    manual_enabled: true

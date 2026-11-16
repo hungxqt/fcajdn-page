@@ -24,6 +24,7 @@ target/
 config/*.local.yaml
 
 !.env.prod.example
+!.env.remote.example
 
 # Certificates, keys and dumps are never committed (design 11.12; backups come with WS-B)
 *.pem

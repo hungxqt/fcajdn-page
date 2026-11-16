@@ -192,7 +192,7 @@ export function AdminEventsPage() {
                       </Badge>
                     </td>
                     <td className="tabular-nums text-xs text-muted">
-                      {formatDateRange(ev.starts_at, ev.ends_at, ev.timezone)}
+                      {formatDateRange(ev.starts_at, ev.ends_at)}
                     </td>
                     <td className="tabular-nums">
                       <div>

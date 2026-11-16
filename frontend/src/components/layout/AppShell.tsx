@@ -7,12 +7,12 @@ import {
   Mail,
   Shield,
   Ticket,
-  User,
   UserCheck,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../ui/Button';
+import { UserAvatar } from '../ui/UserAvatar';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { user, isAdmin, logout } = useAuth();
@@ -80,9 +80,16 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <NavLink
                   to="/me"
                   className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                  aria-label={user.name}
                   title={user.email}
                 >
-                  <User size={15} />
+                  <UserAvatar
+                    avatar={user.avatar ?? null}
+                    name={user.name}
+                    userId={user.id}
+                    size={32}
+                    decorative
+                  />
                   <span className="hide-mobile">{user.name}</span>
                 </NavLink>
                 <Button variant="secondary" size="sm" onClick={handleLogout} aria-label="Đăng xuất">

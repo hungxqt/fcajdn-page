@@ -835,8 +835,8 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         let stmts = split_sql_statements(&queries_sql);
         assert_eq!(
             stmts.len(),
-            11,
-            "expected 11 monitoring queries, found {}",
+            14,
+            "expected 14 monitoring queries, found {}",
             stmts.len()
         );
         let tx = db.begin().await.unwrap();
@@ -925,6 +925,69 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         );
         assert_eq!(q10.try_get::<i64>("", "pending_oldest_age_secs").unwrap(), 0);
         assert!(results[10].is_empty(), "Query 11: expected 0 over-limit rows on FX-V12");
+
+        // Queries 12-14 (§19.6 / NFR-AV-03 v1.5 invariants & verification breakdown) on migrated FX-V12 DB:
+        let q12 = &results[11][0];
+        assert_eq!(q12.try_get::<i64>("", "duplicate_active_avatars").unwrap(), 0);
+        assert_eq!(q12.try_get::<i64>("", "duplicate_pending_avatars").unwrap(), 0);
+        assert_eq!(
+            q12.try_get::<i64>("", "active_missing_activated_or_marked_deleted")
+                .unwrap(),
+            0
+        );
+        assert_eq!(q12.try_get::<i64>("", "retired_missing_purge_after").unwrap(), 0);
+        assert_eq!(
+            q12.try_get::<i64>("", "avatar_key_or_prefix_violation")
+                .unwrap(),
+            0
+        );
+        assert_eq!(q12.try_get::<i64>("", "stale_pending_avatars").unwrap(), 0);
+        assert_eq!(
+            q12.try_get::<i64>("", "retired_unpurged_avatars_1h")
+                .unwrap(),
+            0
+        );
+
+        let q13 = &results[12][0];
+        assert_eq!(q13.try_get::<i64>("", "method_without_verified_at").unwrap(), 0);
+        assert_eq!(
+            q13.try_get::<i64>("", "ownership_without_account_verified")
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            q13.try_get::<i64>("", "missing_account_verified_audit")
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            q13.try_get::<i64>("", "missing_ownership_established_audit")
+                .unwrap(),
+            0
+        );
+        assert_eq!(q13.try_get::<i64>("", "audit_parity_mismatch").unwrap(), 0);
+        assert_eq!(
+            q13.try_get::<i64>("", "completed_verification_leftover_tokens")
+                .unwrap(),
+            0
+        );
+
+        let q14 = &results[13][0];
+        let total_users = q14.try_get::<i64>("", "total_users").unwrap();
+        let unverified_accounts = q14.try_get::<i64>("", "unverified_accounts").unwrap();
+        let verified_legacy = q14
+            .try_get::<i64>("", "verified_legacy_unknown_method")
+            .unwrap();
+        let verified_manual = q14.try_get::<i64>("", "verified_admin_manual").unwrap();
+        let verified_email_link = q14.try_get::<i64>("", "verified_email_link").unwrap();
+        let without_ownership = q14
+            .try_get::<i64>("", "verified_without_ownership_proof")
+            .unwrap();
+        assert!(total_users >= 1, "expected seeded users in FX-V12");
+        assert_eq!(verified_manual, 0);
+        assert_eq!(verified_email_link, 0);
+        assert_eq!(total_users, unverified_accounts + verified_legacy);
+        assert_eq!(without_ownership, verified_legacy);
 
         db.execute_unprepared(
             "UPDATE events SET completed_at = now() - interval '32 days' WHERE id = 2; \
@@ -1272,7 +1335,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         drop(parity_db);
         parity_guard.cleanup_now().await;
 
-        // Forward-only invariant: all 14 versions recorded in `seaql_migrations`, none modified or duplicated.
+        // Forward-only invariant: all 16 versions recorded in `seaql_migrations`, none modified or duplicated.
         let expected_versions = [
             "m20220101_000001_users",
             "m20261201_000001_extend_users",
@@ -1288,6 +1351,8 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "m20261306_000001_add_participation_user_event_index",
             "m20261401_000001_attendee_applications",
             "m20261402_000001_attendee_notification_types",
+            "m20261501_000001_account_verification_and_ownership",
+            "m20261502_000001_user_avatars",
         ];
         let applied_versions: Vec<String> = query_all(
             &db,
@@ -1368,20 +1433,71 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             .await,
             "app_runtime must retain UPDATE privilege on attendee_applications"
         );
-
-        let tx = db.begin().await.unwrap();
-        tx.execute_unprepared(&format!("SET LOCAL ROLE {runtime_role};"))
-            .await
-            .unwrap();
-        let delete_err = tx
-            .execute_unprepared("DELETE FROM attendee_applications WHERE id = -1")
-            .await
-            .expect_err("DELETE on attendee_applications by runtime role must be denied");
         assert!(
-            delete_err.to_string().to_lowercase().contains("permission denied"),
-            "{delete_err}"
+            !query_scalar_bool(
+                &db,
+                &format!("SELECT has_table_privilege('{runtime_role}', 'account_verification_audits', 'UPDATE')"),
+            )
+            .await,
+            "app_runtime must NOT have UPDATE privilege on account_verification_audits"
         );
-        tx.rollback().await.unwrap();
+        assert!(
+            !query_scalar_bool(
+                &db,
+                &format!("SELECT has_table_privilege('{runtime_role}', 'account_verification_audits', 'DELETE')"),
+            )
+            .await,
+            "app_runtime must NOT have DELETE privilege on account_verification_audits"
+        );
+        assert!(
+            query_scalar_bool(
+                &db,
+                &format!("SELECT has_table_privilege('{runtime_role}', 'account_verification_audits', 'INSERT')"),
+            )
+            .await,
+            "app_runtime must retain INSERT privilege on account_verification_audits"
+        );
+        assert!(
+            !query_scalar_bool(
+                &db,
+                &format!("SELECT has_table_privilege('{runtime_role}', 'user_avatars', 'DELETE')"),
+            )
+            .await,
+            "app_runtime must NOT have DELETE privilege on user_avatars"
+        );
+        assert!(
+            query_scalar_bool(
+                &db,
+                &format!("SELECT has_table_privilege('{runtime_role}', 'user_avatars', 'INSERT')"),
+            )
+            .await && query_scalar_bool(
+                &db,
+                &format!("SELECT has_table_privilege('{runtime_role}', 'user_avatars', 'UPDATE')"),
+            )
+            .await,
+            "app_runtime must retain INSERT and UPDATE privileges on user_avatars"
+        );
+
+        for sql in [
+            "DELETE FROM attendee_applications WHERE id = -1",
+            "UPDATE account_verification_audits SET reason = 'tamper' WHERE id = -1",
+            "DELETE FROM account_verification_audits WHERE id = -1",
+            "DELETE FROM user_avatars WHERE id = -1",
+        ] {
+            let tx = db.begin().await.unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL ROLE {runtime_role};"))
+                .await
+                .unwrap();
+            let err = tx
+                .execute_unprepared(sql)
+                .await
+                .expect_err(&format!("{sql} by runtime role must be denied"));
+            assert!(
+                err.to_string().to_lowercase().contains("permission denied"),
+                "{sql}: {err}"
+            );
+            tx.rollback().await.unwrap();
+        }
 
         db.execute_unprepared(&format!(
             "REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM {runtime_role}; \
@@ -1392,6 +1508,205 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         .unwrap();
         drop(db);
         cleanup_roles(admin_url).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_v15_mig_01_cutover_constraints_audits_and_avatars() {
+    with_isolated_migration_db(|db, _db_url, _admin_url| async move {
+        seed_v12_fixture(&db).await;
+        // M1..M6 + v1.4 (m20261401..m20261402) = 8 migrations, stopping right before v1.5 N1/N2.
+        Migrator::up(&db, Some(8))
+            .await
+            .expect("M1..v1.4 migrations succeed");
+
+        // Plant legacy users with unredeemed verification & reset tokens prior to v1.5 cutover.
+        db.execute_unprepared(
+            "INSERT INTO users (pid, email, password, api_key, name, role, status, \
+                                email_verified_at, email_verification_token, email_verification_sent_at, \
+                                email_verification_generation, password_reset_generation) \
+             VALUES \
+               (gen_random_uuid(), 'v15-unv@mig.test', 'x', gen_random_uuid()::text, 'Unv', 'user', 'active', \
+                NULL, repeat('a', 64), now(), 2, 1), \
+               (gen_random_uuid(), 'v15-leg@mig.test', 'x', gen_random_uuid()::text, 'Leg', 'user', 'active', \
+                now(), NULL, NULL, 1, 4)",
+        )
+        .await
+        .unwrap();
+        db.execute_unprepared(&format!(
+            "UPDATE users SET reset_token = '{}', reset_sent_at = now() WHERE email = 'v15-leg@mig.test'",
+            "b".repeat(64)
+        ))
+        .await
+        .unwrap();
+
+        Migrator::up(&db, None)
+            .await
+            .expect("v1.5 N1 and N2 migrations succeed");
+
+        // Pre-cutover cleanup verified: old tokens cleared, generations incremented, Q65 legacy ownership stays NULL.
+        let unv_row = query_one(
+            &db,
+            "SELECT email_verified_at IS NOT NULL AS has_ver, \
+                    account_verification_method, \
+                    email_ownership_verified_at IS NOT NULL AS has_own, \
+                    email_verification_token IS NOT NULL AS has_vtok, \
+                    email_verification_sent_at IS NOT NULL AS has_vsent, \
+                    email_verification_purpose, \
+                    email_verification_generation, \
+                    password_reset_generation \
+               FROM users WHERE email = 'v15-unv@mig.test'",
+        )
+        .await;
+        assert!(!unv_row.try_get::<bool>("", "has_ver").unwrap());
+        assert!(unv_row
+            .try_get::<Option<String>>("", "account_verification_method")
+            .unwrap()
+            .is_none());
+        assert!(!unv_row.try_get::<bool>("", "has_own").unwrap());
+        assert!(!unv_row.try_get::<bool>("", "has_vtok").unwrap());
+        assert!(!unv_row.try_get::<bool>("", "has_vsent").unwrap());
+        assert!(unv_row
+            .try_get::<Option<String>>("", "email_verification_purpose")
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            unv_row
+                .try_get::<i32>("", "email_verification_generation")
+                .unwrap(),
+            3
+        );
+        assert_eq!(
+            unv_row
+                .try_get::<i32>("", "password_reset_generation")
+                .unwrap(),
+            1
+        );
+
+        let leg_row = query_one(
+            &db,
+            "SELECT id, email_verified_at IS NOT NULL AS has_ver, \
+                    account_verification_method, \
+                    email_ownership_verified_at IS NOT NULL AS has_own, \
+                    reset_token IS NOT NULL AS has_rtok, \
+                    reset_sent_at IS NOT NULL AS has_rsent, \
+                    password_reset_generation, \
+                    avatar_version \
+               FROM users WHERE email = 'v15-leg@mig.test'",
+        )
+        .await;
+        let leg_id: i64 = leg_row.try_get("", "id").unwrap();
+        assert!(leg_row.try_get::<bool>("", "has_ver").unwrap());
+        assert!(leg_row
+            .try_get::<Option<String>>("", "account_verification_method")
+            .unwrap()
+            .is_none());
+        assert!(!leg_row.try_get::<bool>("", "has_own").unwrap());
+        assert!(!leg_row.try_get::<bool>("", "has_rtok").unwrap());
+        assert!(!leg_row.try_get::<bool>("", "has_rsent").unwrap());
+        assert_eq!(
+            leg_row
+                .try_get::<i32>("", "password_reset_generation")
+                .unwrap(),
+            5
+        );
+        assert_eq!(leg_row.try_get::<i64>("", "avatar_version").unwrap(), 0);
+
+        // N1 users CHECK constraints fail closed.
+        for bad_sql in [
+            format!("UPDATE users SET avatar_version = -1 WHERE id = {leg_id}"),
+            format!("UPDATE users SET account_verification_method = 'cli' WHERE id = {leg_id}"),
+            "UPDATE users SET email_ownership_verified_at = now() WHERE email = 'v15-unv@mig.test'".to_string(),
+            format!("UPDATE users SET email_verification_purpose = 'reset' WHERE id = {leg_id}"),
+            format!("UPDATE users SET email_ownership_request_tv = 0 WHERE id = {leg_id}"),
+            format!("UPDATE users SET email_verification_token = repeat('c', 64) WHERE id = {leg_id}"),
+        ] {
+            assert!(
+                db.execute_unprepared(&bad_sql).await.is_err(),
+                "constraint should reject: {bad_sql}"
+            );
+        }
+
+        // N1 account_verification_audits CHECK & unique constraints.
+        assert!(db
+            .execute_unprepared(&format!(
+                "INSERT INTO account_verification_audits \
+                 (pid, target_user_id, event_kind, method, source, verified_at) \
+                 VALUES (gen_random_uuid(), {leg_id}, 'account_verified', 'admin_manual', 'verify_email', now())"
+            ))
+            .await
+            .is_err());
+        assert!(db
+            .execute_unprepared(&format!(
+                "INSERT INTO account_verification_audits \
+                 (pid, target_user_id, event_kind, actor_user_id, method, source, verified_at) \
+                 VALUES (gen_random_uuid(), {leg_id}, 'ownership_established', {leg_id}, 'admin_manual', 'establish_email_ownership', now())"
+            ))
+            .await
+            .is_err());
+        db.execute_unprepared(&format!(
+            "INSERT INTO account_verification_audits \
+             (pid, target_user_id, event_kind, method, source, verified_at) \
+             VALUES (gen_random_uuid(), {leg_id}, 'account_verified', 'email_link', 'verify_email', now())"
+        ))
+        .await
+        .expect("valid account_verification_audits row succeeds");
+        // Duplicate (target_user_id, event_kind) must fail uq_account_verification_audits_target_kind.
+        assert!(db
+            .execute_unprepared(&format!(
+                "INSERT INTO account_verification_audits \
+                 (pid, target_user_id, event_kind, method, source, verified_at) \
+                 VALUES (gen_random_uuid(), {leg_id}, 'account_verified', 'email_link', 'verify_email', now())"
+            ))
+            .await
+            .is_err());
+
+        // N2 user_avatars partial unique indexes & lifecycle/tombstone checks.
+        db.execute_unprepared(&format!(
+            "INSERT INTO user_avatars (pid, user_id, attempt_id, object_key, content_type, size_bytes, width, height, sha256, status, base_version, upload_expires_at, activated_at) \
+             VALUES (gen_random_uuid(), {leg_id}, gen_random_uuid(), 'avatars/a/1.webp', 'image/webp', 100, 64, 64, repeat('a', 64), 'active', 0, now() + interval '5 minutes', now())"
+        ))
+        .await
+        .unwrap();
+        // Second active avatar for same user rejected by uq_user_avatars_one_active.
+        assert!(db
+            .execute_unprepared(&format!(
+                "INSERT INTO user_avatars (pid, user_id, attempt_id, object_key, content_type, size_bytes, width, height, sha256, status, base_version, upload_expires_at, activated_at) \
+                 VALUES (gen_random_uuid(), {leg_id}, gen_random_uuid(), 'avatars/a/2.webp', 'image/webp', 100, 64, 64, repeat('b', 64), 'active', 1, now() + interval '5 minutes', now())"
+            ))
+            .await
+            .is_err());
+        // Second pending avatar rejected by uq_user_avatars_one_pending.
+        db.execute_unprepared(&format!(
+            "INSERT INTO user_avatars (pid, user_id, attempt_id, object_key, content_type, size_bytes, width, height, sha256, status, base_version, upload_expires_at) \
+             VALUES (gen_random_uuid(), {leg_id}, gen_random_uuid(), 'avatars/a/p1.webp', 'image/webp', 100, 64, 64, repeat('c', 64), 'pending', 1, now() + interval '5 minutes')"
+        ))
+        .await
+        .unwrap();
+        assert!(db
+            .execute_unprepared(&format!(
+                "INSERT INTO user_avatars (pid, user_id, attempt_id, object_key, content_type, size_bytes, width, height, sha256, status, base_version, upload_expires_at) \
+                 VALUES (gen_random_uuid(), {leg_id}, gen_random_uuid(), 'avatars/a/p2.webp', 'image/webp', 100, 64, 64, repeat('d', 64), 'pending', 1, now() + interval '5 minutes')"
+            ))
+            .await
+            .is_err());
+        // Retired tombstone (object_key NULL) requires retired_at + purge_after >= retired_at and object_deleted_at NULL.
+        assert!(db
+            .execute_unprepared(&format!(
+                "INSERT INTO user_avatars (pid, user_id, attempt_id, status, retired_reason, base_version, retired_at, purge_after, object_deleted_at) \
+                 VALUES (gen_random_uuid(), {leg_id}, gen_random_uuid(), 'retired', 'abandoned', 1, now(), now() + interval '1 hour', now())"
+            ))
+            .await
+            .is_err());
+        assert!(db
+            .execute_unprepared(&format!(
+                "INSERT INTO user_avatars (pid, user_id, attempt_id, status, retired_reason, base_version, retired_at, purge_after) \
+                 VALUES (gen_random_uuid(), {leg_id}, gen_random_uuid(), 'retired', 'abandoned', 1, now(), now() + interval '1 hour')"
+            ))
+            .await
+            .is_ok());
     })
     .await;
 }

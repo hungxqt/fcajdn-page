@@ -7,56 +7,49 @@ import type {
   SubmissionStatus,
 } from '../types/api';
 
-export function formatEventDateTime(iso: string | null | undefined, timeZone?: string | null): string {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  try {
-    const formatter = new Intl.DateTimeFormat('vi-VN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone: timeZone || undefined,
-    });
-    const text = formatter.format(date);
-    return timeZone ? `${text} (${timeZone})` : text;
-  } catch {
-    return date.toLocaleString('vi-VN');
-  }
+/**
+ * The single zone every read-only view renders in (design 8.11.1, 8.17). It is also the default
+ * event timezone in the Admin editor. Event `timezone` values stay in the API, the editor and
+ * backend-rendered emails; read-only views never show an IANA identifier, so they must not mix zones.
+ */
+export const DEFAULT_DISPLAY_TIME_ZONE = 'Asia/Ho_Chi_Minh';
+
+const displayParts = new Intl.DateTimeFormat('vi-VN', {
+  timeZone: DEFAULT_DISPLAY_TIME_ZONE,
+  year: 'numeric', month: '2-digit', day: '2-digit',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
+
+// Composed from parts so the order and separators do not depend on the runtime's ICU data.
+function displayDayAndTime(date: Date): { day: string; time: string } {
+  const p = Object.fromEntries(displayParts.formatToParts(date).map(({ type, value }) => [type, value]));
+  return { day: `${p.day}/${p.month}/${p.year}`, time: `${p.hour}:${p.minute}` };
 }
 
-export function formatDateRange(startsAt: string, endsAt: string, timeZone?: string | null): string {
-  const start = new Date(startsAt);
-  const end = new Date(endsAt);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-    return `${startsAt} – ${endsAt}`;
-  }
-  try {
-    const tz = timeZone || 'Asia/Ho_Chi_Minh';
-    const dayFmt = new Intl.DateTimeFormat('vi-VN', {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      timeZone: tz,
-    });
-    const timeFmt = new Intl.DateTimeFormat('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      hour12: false,
-      timeZone: tz,
-    });
-    const startDay = dayFmt.format(start);
-    const endDay = dayFmt.format(end);
-    if (startDay === endDay) {
-      return `${startDay}, ${timeFmt.format(start)} – ${timeFmt.format(end)} (${tz})`;
-    }
-    return `${startDay} ${timeFmt.format(start)} – ${endDay} ${timeFmt.format(end)} (${tz})`;
-  } catch {
-    return `${start.toLocaleString('vi-VN')} – ${end.toLocaleString('vi-VN')}`;
-  }
+function parseInstant(iso: string | null | undefined): Date | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** `20/12/2026, 09:00` in Vietnam time; `—` when missing or unparseable. */
+export function formatEventDateTime(iso: string | null | undefined): string {
+  const date = parseInstant(iso);
+  if (!date) return '—';
+  const { day, time } = displayDayAndTime(date);
+  return `${day}, ${time}`;
+}
+
+/** Same day: `20/12/2026, 09:00 – 11:00`; otherwise both ends in full. Days compare after conversion. */
+export function formatDateRange(startsAt: string, endsAt: string): string {
+  const start = parseInstant(startsAt);
+  const end = parseInstant(endsAt);
+  if (!start || !end) return '—';
+  const s = displayDayAndTime(start);
+  const e = displayDayAndTime(end);
+  return s.day === e.day
+    ? `${s.day}, ${s.time} – ${e.time}`
+    : `${s.day}, ${s.time} – ${e.day}, ${e.time}`;
 }
 
 export function formatFileSize(bytes: number): string {
@@ -66,20 +59,65 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-export function toDatetimeLocalValue(iso: string | null | undefined): string {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+// Editor conversion is strict: invalid zones must never silently shift submitted instants.
+function zonedParts(date: Date, timeZone: string): Record<string, string> {
+  return Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(date).map(({ type, value }) => [type, value]));
 }
 
-export function toIsoUtcOrNull(localValue: string): string | null {
-  const trimmed = localValue.trim();
-  if (!trimmed) return null;
-  const d = new Date(trimmed);
-  if (Number.isNaN(d.getTime())) return null;
-  return d.toISOString();
+export function toDatetimeLocalValue(
+  iso: string | null | undefined, timeZone = DEFAULT_DISPLAY_TIME_ZONE,
+): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  try {
+    const p = zonedParts(date, timeZone);
+    const milliseconds = date.getUTCMilliseconds();
+    const seconds = p.second !== '00' || milliseconds ? `:${p.second}` : '';
+    const fraction = milliseconds ? `.${String(milliseconds).padStart(3, '0')}` : '';
+    return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}${seconds}${fraction}`;
+  } catch {
+    return '';
+  }
+}
+
+export function toIsoUtcOrNull(
+  localValue: string, timeZone = DEFAULT_DISPLAY_TIME_ZONE, originalIso?: string | null,
+): string | null {
+  const value = localValue.trim();
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(value);
+  if (!match) return null;
+  const [, y, mo, d, h, mi, sec = '0', ms = '0'] = match;
+  const wall = Date.UTC(+y, +mo - 1, +d, +h, +mi, +sec, +ms.padEnd(3, '0'));
+  const date = new Date(wall);
+  if (date.getUTCFullYear() !== +y || date.getUTCMonth() !== +mo - 1 ||
+      date.getUTCDate() !== +d || +h > 23 || +mi > 59 || +sec > 59) return null;
+  const sameWallTime = (iso: string) => {
+    const rendered = toDatetimeLocalValue(iso, timeZone);
+    // Compare wall values including optional seconds, never parse them in the host timezone.
+    return rendered && new Date(`${rendered}Z`).getTime() === wall;
+  };
+  // Preserve precision and the chosen side of a DST overlap when editing an unchanged field.
+  if (originalIso && sameWallTime(originalIso)) return originalIso;
+  try {
+    const offsets = new Set<number>();
+    // Probe both sides of possible timezone transitions, then validate each candidate by round trip.
+    for (let hours = -36; hours <= 36; hours += 6) {
+      const probe = new Date(wall + hours * 3_600_000);
+      const p = zonedParts(probe, timeZone);
+      offsets.add(Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) -
+        (probe.getTime() - probe.getUTCMilliseconds()));
+    }
+    const candidates = [...offsets].map((offset) => new Date(wall - offset).toISOString())
+      .filter(sameWallTime);
+    // A gap has no candidate; an overlap needs an explicit offset (not offered by this editor).
+    return candidates.length === 1 ? candidates[0] : null;
+  } catch {
+    return null;
+  }
 }
 
 export function formatLocationLabel(loc: LocationView): string {

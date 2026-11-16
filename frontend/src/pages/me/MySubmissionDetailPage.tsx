@@ -45,7 +45,7 @@ export function MySubmissionDetailPage() {
         `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}`,
       );
       setSubmission(sub);
-      // Fetch event details best-effort to show speaker_materials_closes_at / timezone.
+      // Fetch event details best-effort to show speaker_materials_closes_at.
       apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(sub.event.id)}`)
         .then((ev) => setEventInfo(ev))
         .catch(() => undefined);
@@ -200,7 +200,7 @@ export function MySubmissionDetailPage() {
             <h1 className="page-title mt-3">{submission.topic_title}</h1>
             <p className="page-subtitle">
               Sự kiện: <strong>{submission.event.title}</strong> · Bắt đầu{' '}
-              {formatEventDateTime(submission.event.starts_at, eventInfo?.timezone)}
+              {formatEventDateTime(submission.event.starts_at)}
             </p>
           </div>
 

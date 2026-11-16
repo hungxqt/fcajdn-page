@@ -3,7 +3,9 @@ mod admin_registrations;
 
 mod admin_users;
 mod auth;
+mod avatars;
 mod client_ip;
+mod email_ownership;
 mod errors;
 mod events_read;
 mod events_write;

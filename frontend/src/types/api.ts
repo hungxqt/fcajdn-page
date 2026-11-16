@@ -1,6 +1,69 @@
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
 
+export interface AvatarView {
+  id: string;
+  url: string;
+  content_type: string;
+  width: number;
+  height: number;
+  size_bytes: number;
+  updated_at: string;
+}
+
+export type EmailOwnershipStatus = 'proven' | 'unproven';
+
+export interface EmailOwnershipView {
+  status: EmailOwnershipStatus;
+  verified_at: string | null;
+}
+
+export interface EmailOwnershipConfirmResponse {
+  email_ownership: EmailOwnershipView;
+}
+
+export type AccountVerificationStatus = 'verified' | 'unverified';
+export type AccountVerificationMethod = 'email_link' | 'admin_manual' | null;
+
+export interface AccountVerificationView {
+  status: AccountVerificationStatus;
+  method: AccountVerificationMethod;
+  verified_at: string | null;
+}
+
+export interface VerificationAuditView {
+  id: string;
+  actor_user_id: string | null;
+  method: 'email_link' | 'admin_manual' | string;
+  source: 'verify_email' | 'establish_email_ownership' | 'admin_manual' | string;
+  verified_at: string;
+  reason: string | null;
+}
+
+export type AvatarUploadStatus = 'pending' | 'active' | 'retired';
+export type AvatarRetiredReason =
+  | 'failed'
+  | 'abandoned'
+  | 'expired'
+  | 'replaced'
+  | 'removed'
+  | null;
+
+export interface AvatarUploadStatusView {
+  attempt_id: string;
+  status: AvatarUploadStatus;
+  retired_reason: AvatarRetiredReason;
+  avatar_version: string;
+  avatar: AvatarView | null;
+}
+
+export interface AvatarUploadErrorPayload {
+  attempt_id: string;
+  upload_expires_at?: string;
+  state?: string;
+  retry?: string;
+}
+
 export interface UserView {
   id: string;
   email: string;
@@ -9,6 +72,10 @@ export interface UserView {
   status: UserStatus;
   email_verified: boolean;
   created_at: string;
+  email_ownership?: EmailOwnershipView;
+  verification?: AccountVerificationView;
+  avatar_version?: string;
+  avatar?: AvatarView | null;
 }
 
 export interface LoginResponse {
@@ -366,14 +433,14 @@ export interface UnsubscribeResponse {
   email_enabled: boolean;
 }
 
-export interface AdminUserView {
-  id: string;
-  email: string;
-  name: string;
-  role: UserRole;
-  status: UserStatus;
-  email_verified: boolean;
-  created_at: string;
+export type AdminVerificationFilter = 'all' | 'verified' | 'unverified';
+
+export interface AdminVerifyAccountPayload {
+  confirm: boolean;
+  reason?: string | null;
+}
+
+export interface AdminUserView extends UserView {
   status_reason: string | null;
   status_changed_at: string | null;
   last_login_at: string | null;
@@ -384,7 +451,13 @@ export interface AdminUserDetailView extends AdminUserView {
   registration_count: number;
   speaker_submission_count?: number;
   pending_application_count?: number;
+  verification_audit?: VerificationAuditView | null;
+  ownership_audit?: VerificationAuditView | null;
 }
+
+export type AdminVerifyAccountResult = AdminUserView & {
+  verification_audit: VerificationAuditView | null;
+};
 
 export interface NotificationSummaryView {
   event_id: string;

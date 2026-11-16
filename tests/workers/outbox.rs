@@ -44,7 +44,8 @@ use serial_test::serial;
 use uuid::Uuid;
 
 use crate::support::{
-    create_admin, create_user, insert_event, log_capture, outbox_insert_sql, row, TEST_PASSWORD,
+    create_admin, create_legacy_verified_user, create_manual_verified_user, create_user,
+    insert_event, log_capture, outbox_insert_sql, row, TEST_PASSWORD,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -152,18 +153,20 @@ pub(crate) async fn add_outbox(ctx: &AppContext, event_id: i64, overrides: &[(&s
 
 /// Insert users `tag1..tagN` (ids ascending) and a preference row for each, in one statement.
 /// `kind` is a SQL expression over `i` yielding `ok`, `opted_out` (preference disabled),
-/// `unverified` or `suspended`.
+/// `unverified`, `manual_unproven`, or `suspended`.
 pub(crate) async fn bulk_users(ctx: &AppContext, tag: &str, from: i64, to: i64, kind: &str) {
     sql(
         ctx,
         &format!(
             r"WITH src AS (SELECT i, ({kind}) AS kind FROM generate_series({from}, {to}) AS i),
 u AS (
-  INSERT INTO users (pid, email, password, api_key, name, status, status_reason, email_verified_at)
+  INSERT INTO users (pid, email, password, api_key, name, status, status_reason, email_verified_at, account_verification_method, email_ownership_verified_at)
   SELECT gen_random_uuid(), '{tag}' || i || '@bulk.test', 'x', gen_random_uuid()::text, 'Bulk',
          CASE WHEN kind = 'suspended' THEN 'suspended' ELSE 'active' END,
          CASE WHEN kind = 'suspended' THEN 'bulk' END,
-         CASE WHEN kind = 'unverified' THEN NULL ELSE now() END
+         CASE WHEN kind = 'unverified' THEN NULL ELSE now() END,
+         CASE WHEN kind = 'manual_unproven' THEN 'admin_manual' WHEN kind = 'unverified' THEN NULL ELSE 'email_link' END,
+         CASE WHEN kind IN ('unverified', 'manual_unproven') THEN NULL ELSE now() END
     FROM src ORDER BY i
   RETURNING id, email)
 INSERT INTO notification_preferences (user_id, notification_type, email_enabled, consented_at)
@@ -181,7 +184,7 @@ pub(crate) async fn eligible_count(ctx: &AppContext, tag: &str) -> i64 {
         &format!(
             "SELECT count(*) FROM users u JOIN notification_preferences p ON p.user_id = u.id \
              WHERE u.email LIKE '{tag}%@bulk.test' AND p.email_enabled AND u.status = 'active' \
-             AND u.email_verified_at IS NOT NULL"
+             AND u.email_verified_at IS NOT NULL AND u.email_ownership_verified_at IS NOT NULL"
         ),
     )
     .await
@@ -673,8 +676,8 @@ async fn bound_setup(
     let k = t1
         .query_one_raw(Statement::from_string(
             DbBackend::Postgres,
-            "INSERT INTO users (pid, email, password, api_key, name, email_verified_at) \
-             VALUES (gen_random_uuid(), 'bound-u@bulk.test', 'x', gen_random_uuid()::text, 'U', now()) \
+            "INSERT INTO users (pid, email, password, api_key, name, email_verified_at, account_verification_method, email_ownership_verified_at) \
+             VALUES (gen_random_uuid(), 'bound-u@bulk.test', 'x', gen_random_uuid()::text, 'U', now(), 'email_link', now()) \
              RETURNING id",
         ))
         .await
@@ -1484,8 +1487,7 @@ impl Drop for Undo {
 }
 
 /// Restores `ck_outbox_events_type` (and removes any row that would violate it).
-const RESTORE_TYPE_CHECK: &str =
-    "DELETE FROM outbox_events WHERE event_type NOT IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed'); \
+const RESTORE_TYPE_CHECK: &str = "DELETE FROM outbox_events WHERE event_type NOT IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed'); \
      ALTER TABLE outbox_events DROP CONSTRAINT IF EXISTS ck_outbox_events_type; \
      ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_type \
      CHECK (event_type IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed'))";
@@ -1866,6 +1868,91 @@ async fn single_recipient_dispatch_handles_lease_loss_dedupe_invalid_payload_and
         assert_eq!(v58_after.status, "failed");
         assert_eq!(v58_after.last_error.as_deref(), Some("unknown_event_type"));
         undo.finish(ctx).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn q63_fanout_and_single_recipient_dispatch_skip_users_without_proven_email_ownership() {
+    use event_platform::services::events;
+
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = &boot.app_context;
+        let reg_settings = AppSettings::get(ctx).unwrap().registration.clone();
+
+        let admin_user = create_admin(ctx, "q63-admin@test.local").await;
+        let admin = Actor {
+            id: admin_user.id,
+            pid: admin_user.pid,
+            role: Role::Admin,
+            status: AccountStatus::Active,
+        };
+
+        // 1. Fan-out skips manual_unproven users even with email_enabled = true.
+        bulk_users(ctx, "q63ok", 1, 2, "'ok'").await;
+        bulk_users(ctx, "q63man", 1, 2, "'manual_unproven'").await;
+        let event_pid = insert_event(ctx, admin.id, "draft", &[]).await;
+        let event_id = row(ctx, &event_pid).await.id;
+        events::publish_in_tx(ctx, &admin, &event_pid).await.unwrap();
+        let pub_ob_id = int(
+            ctx,
+            &format!("SELECT id FROM outbox_events WHERE aggregate_id = {event_id} AND event_type = 'event.published'"),
+        )
+        .await;
+        perform(&queue_down(ctx), pub_ob_id).await;
+        assert_eq!(email_count(ctx, event_id).await, 2);
+
+        // 2. Single-recipient dispatch skips manual & legacy users cleanly (no error, 0 email rows).
+        let manual =
+            create_manual_verified_user(ctx, "q63-app-man@test.local", TEST_PASSWORD).await;
+        let legacy =
+            create_legacy_verified_user(ctx, "q63-app-leg@test.local", TEST_PASSWORD).await;
+        let event_pid_str = event_pid.to_string();
+
+        for target in [&manual, &legacy] {
+            let actor = Actor {
+                id: target.id,
+                pid: target.pid,
+                role: Role::User,
+                status: AccountStatus::Active,
+            };
+            let tx = begin_locking_tx(&ctx.db).await.unwrap();
+            let (part, _, _, ob_recv) = participation::apply_in_tx_with_outbox(
+                &tx,
+                &actor,
+                &reg_settings,
+                &event_pid_str,
+                "Excited for the technical sessions",
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let ob_recv = ob_recv.unwrap();
+            perform(&queue_down(ctx), ob_recv).await;
+            let recv_after = outbox_row(ctx, ob_recv).await;
+            assert_eq!(recv_after.status, "processed");
+            assert_eq!(recv_after.recipients_created, 0);
+
+            let tx = begin_locking_tx(&ctx.db).await.unwrap();
+            let (_, ob_approve) = participation::approve_in_tx_with_outbox(
+                &tx,
+                &admin,
+                &reg_settings,
+                &part.pid.to_string(),
+                None,
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let ob_approve = ob_approve.unwrap();
+            perform(&queue_down(ctx), ob_approve).await;
+            let app_after = outbox_row(ctx, ob_approve).await;
+            assert_eq!(app_after.status, "processed");
+            assert_eq!(app_after.recipients_created, 0);
+        }
+        assert_eq!(email_count(ctx, event_id).await, 2);
     })
     .await;
 }

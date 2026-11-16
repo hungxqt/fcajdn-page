@@ -1,5 +1,6 @@
 //! Profile endpoints #8 to #10 (design 8.4).
 
+use axum::{http::StatusCode, Json as AxumJson};
 use loco_rs::prelude::*;
 use serde::Deserialize;
 use validator::Validate;
@@ -9,10 +10,19 @@ use crate::{
         current_user::CurrentUser,
         valid_json::{single_line_opt, ValidJson},
     },
-    models::users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
+    models::{
+        user_avatars,
+        users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
+    },
     services::identity,
-    views::{auth::LoginResponse, users::UserView},
+    views::{
+        auth::{LoginResponse, MessageResponse},
+        users::{EmailOwnershipConfirmResponse, UserView},
+    },
 };
+
+const EMAIL_OWNERSHIP_REQUEST_MESSAGE: &str =
+    "Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký.";
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateMeParams {
@@ -38,10 +48,24 @@ pub struct ChangePasswordParams {
     pub new_password: String,
 }
 
+/// No `Debug` derive: holds the caller's current password.
+#[derive(Deserialize, Validate)]
+pub struct EmailOwnershipRequestParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct EmailOwnershipConfirmParams {
+    #[validate(length(min = 1, max = 256))]
+    pub token: String,
+}
+
 /// `GET /api/v1/me` (#8).
 #[debug_handler]
-async fn show(State(_ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
-    format::json(UserView::new(&current.user))
+async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+    let avatar = user_avatars::Model::find_active_for_user(&ctx.db, current.user.id).await?;
+    format::json(UserView::with_avatar(&current.user, avatar.as_ref()))
 }
 
 /// `PATCH /api/v1/me` (#9).
@@ -52,7 +76,8 @@ async fn update(
     ValidJson(params): ValidJson<UpdateMeParams>,
 ) -> Result<Response> {
     let user = identity::update_profile(&ctx, &current.actor, params.name).await?;
-    format::json(UserView::new(&user))
+    let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
+    format::json(UserView::with_avatar(&user, avatar.as_ref()))
 }
 
 /// `POST /api/v1/me/password` (#10). Returns a new session; every other session is revoked.
@@ -72,10 +97,53 @@ async fn change_password(
     format::json(LoginResponse::new(&result))
 }
 
+/// `POST /api/v1/me/email-ownership/requests` (API-58).
+#[debug_handler]
+async fn request_email_ownership(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<EmailOwnershipRequestParams>,
+) -> Result<Response> {
+    identity::request_email_ownership(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.current_password,
+    )
+    .await?;
+    Ok((
+        StatusCode::ACCEPTED,
+        AxumJson(MessageResponse::new(EMAIL_OWNERSHIP_REQUEST_MESSAGE)),
+    )
+        .into_response())
+}
+
+/// `POST /api/v1/me/email-ownership/confirm` (API-59).
+#[debug_handler]
+async fn confirm_email_ownership(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<EmailOwnershipConfirmParams>,
+) -> Result<Response> {
+    let user = identity::confirm_email_ownership(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.token,
+    )
+    .await?;
+    format::json(EmailOwnershipConfirmResponse::from_user(&user))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1")
         .add("/me", get(show))
         .add("/me", patch(update))
         .add("/me/password", post(change_password))
+        .add(
+            "/me/email-ownership/requests",
+            post(request_email_ownership),
+        )
+        .add("/me/email-ownership/confirm", post(confirm_email_ownership))
 }

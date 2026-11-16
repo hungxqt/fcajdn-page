@@ -21,6 +21,23 @@ pub const PASSWORD_MAX_LENGTH: u64 = 128;
 pub const NAME_MIN_LENGTH: u64 = 2;
 pub const NAME_MAX_LENGTH: u64 = 100;
 
+/// Purpose of the `email_verification_token` challenge on `users` (design 6.15, 7.14).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VerificationPurpose {
+    AccountVerification,
+    EmailOwnership,
+}
+
+impl VerificationPurpose {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AccountVerification => "account_verification",
+            Self::EmailOwnership => "email_ownership",
+        }
+    }
+}
+
 /// Body of `POST /api/v1/auth/register`. No `Debug` derive: it holds a password.
 #[derive(Deserialize, Validate)]
 pub struct RegisterParams {

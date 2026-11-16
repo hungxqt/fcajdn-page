@@ -5,6 +5,9 @@
 -- src/tasks/purge_history.rs.
 \set ON_ERROR_STOP on
 REVOKE DELETE ON users, speaker_applications, event_participations, attendee_applications, speaker_submissions, speaker_submission_files FROM app_runtime;
+-- v1.5: account_verification_audits is append-only; user_avatars are soft-retired for async purge (design 6.15, 11.19).
+REVOKE UPDATE, DELETE ON account_verification_audits FROM app_runtime;
+REVOKE DELETE ON user_avatars FROM app_runtime;
 -- v1.3 M3+: legacy v1.2 speaker tables are frozen read-only for the runtime role (design 19.2.2, 19.3.4).
 REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime;
 -- Migration bookkeeping is read-only for the runtime role.

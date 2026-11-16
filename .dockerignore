@@ -12,6 +12,12 @@ deploy/
 .env
 .env.*
 **/*.local.yaml
+*.pem
+*.key
+*.crt
+*.p12
+*.dump
+backups/
 *.md
 Dockerfile
 .dockerignore

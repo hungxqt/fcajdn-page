@@ -29,6 +29,10 @@ pub struct AppSettings {
     pub submission_files: SubmissionFilesSettings,
     #[serde(default)]
     pub registration: RegistrationSettings,
+    #[serde(default)]
+    pub avatars: AvatarsSettings,
+    #[serde(default)]
+    pub account_verification: AccountVerificationSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -481,6 +485,159 @@ impl RegistrationSettings {
     }
 }
 
+pub const AVATAR_MAX_SIZE_BYTES_CAP: i64 = 2_097_152;
+pub const AVATAR_MAX_BODY_BYTES_CAP: usize = 2_162_688;
+pub const AVATAR_MIN_DIMENSION_FLOOR: u32 = 32;
+pub const AVATAR_MAX_DIMENSION_CAP: u32 = 4096;
+pub const AVATAR_MAX_PIXELS_CAP: u64 = 16_777_216;
+pub const AVATAR_OUTPUT_MAX_DIMENSION_CAP: u32 = 512;
+pub const AVATAR_DECODE_MEMORY_CAP: usize = 134_217_728;
+pub const AVATAR_REQUEST_TIMEOUT_MS: u64 = 10_000;
+pub const AVATAR_OBJECT_PREFIX: &str = "avatars/";
+
+/// `settings.avatars` (design 13.6, 13.6.1).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AvatarsSettings {
+    pub enabled: bool,
+    pub max_size_bytes: i64,
+    pub max_body_bytes: usize,
+    pub min_dimension: u32,
+    pub max_dimension: u32,
+    pub max_pixels: u64,
+    pub output_max_dimension: u32,
+    pub decode_memory_bytes: usize,
+    pub decode_concurrency: usize,
+    pub storage_timeout_seconds: u64,
+    pub pending_ttl_seconds: u64,
+    pub purge_grace_seconds: u64,
+    pub handler_budget_ms: u64,
+    pub max_uploads_per_hour: i64,
+    pub cleanup_batch_size: i64,
+    pub object_prefix: String,
+}
+
+impl Default for AvatarsSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            max_size_bytes: AVATAR_MAX_SIZE_BYTES_CAP,
+            max_body_bytes: AVATAR_MAX_BODY_BYTES_CAP,
+            min_dimension: AVATAR_MIN_DIMENSION_FLOOR,
+            max_dimension: AVATAR_MAX_DIMENSION_CAP,
+            max_pixels: AVATAR_MAX_PIXELS_CAP,
+            output_max_dimension: AVATAR_OUTPUT_MAX_DIMENSION_CAP,
+            decode_memory_bytes: AVATAR_DECODE_MEMORY_CAP,
+            decode_concurrency: 2,
+            storage_timeout_seconds: 3,
+            pending_ttl_seconds: 300,
+            purge_grace_seconds: 3600,
+            handler_budget_ms: 8000,
+            max_uploads_per_hour: 10,
+            cleanup_batch_size: 100,
+            object_prefix: AVATAR_OBJECT_PREFIX.to_string(),
+        }
+    }
+}
+
+impl AvatarsSettings {
+    /// Validate `settings.avatars` bounds and timing ordering (design 13.6, 13.6.1).
+    ///
+    /// # Errors
+    /// A message containing `settings.avatars.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=AVATAR_MAX_SIZE_BYTES_CAP).contains(&self.max_size_bytes) {
+            return Err(format!(
+                "settings.avatars.max_size_bytes must be between 1 and {AVATAR_MAX_SIZE_BYTES_CAP}"
+            ));
+        }
+        let min_body = usize::try_from(self.max_size_bytes).unwrap_or(usize::MAX);
+        if self.max_body_bytes < min_body || self.max_body_bytes > AVATAR_MAX_BODY_BYTES_CAP {
+            return Err(format!(
+                "settings.avatars.max_body_bytes must be between {min_body} and {AVATAR_MAX_BODY_BYTES_CAP}"
+            ));
+        }
+        if self.min_dimension < AVATAR_MIN_DIMENSION_FLOOR {
+            return Err(format!(
+                "settings.avatars.min_dimension must be at least {AVATAR_MIN_DIMENSION_FLOOR}"
+            ));
+        }
+        if self.max_dimension > AVATAR_MAX_DIMENSION_CAP || self.max_dimension < self.min_dimension
+        {
+            return Err(format!(
+                "settings.avatars.max_dimension must be between min_dimension and {AVATAR_MAX_DIMENSION_CAP}"
+            ));
+        }
+        if !(1..=AVATAR_MAX_PIXELS_CAP).contains(&self.max_pixels) {
+            return Err(format!(
+                "settings.avatars.max_pixels must be between 1 and {AVATAR_MAX_PIXELS_CAP}"
+            ));
+        }
+        if !(1..=AVATAR_OUTPUT_MAX_DIMENSION_CAP).contains(&self.output_max_dimension) {
+            return Err(format!(
+                "settings.avatars.output_max_dimension must be between 1 and {AVATAR_OUTPUT_MAX_DIMENSION_CAP}"
+            ));
+        }
+        if !(1..=AVATAR_DECODE_MEMORY_CAP).contains(&self.decode_memory_bytes) {
+            return Err(format!(
+                "settings.avatars.decode_memory_bytes must be between 1 and {AVATAR_DECODE_MEMORY_CAP}"
+            ));
+        }
+        if !(1..=16).contains(&self.decode_concurrency) {
+            return Err("settings.avatars.decode_concurrency must be between 1 and 16".to_string());
+        }
+        if self.storage_timeout_seconds == 0 {
+            return Err(
+                "settings.avatars.storage_timeout_seconds must be greater than 0".to_string(),
+            );
+        }
+        let req_timeout_secs = AVATAR_REQUEST_TIMEOUT_MS / 1000;
+        if self.pending_ttl_seconds <= req_timeout_secs {
+            return Err(format!(
+                "settings.avatars.pending_ttl_seconds must be greater than {req_timeout_secs}"
+            ));
+        }
+        if self.purge_grace_seconds <= self.pending_ttl_seconds {
+            return Err(
+                "settings.avatars.purge_grace_seconds must be greater than pending_ttl_seconds"
+                    .to_string(),
+            );
+        }
+        if self.handler_budget_ms == 0
+            || self.handler_budget_ms >= AVATAR_REQUEST_TIMEOUT_MS
+            || u128::from(self.storage_timeout_seconds) * 1000 >= u128::from(self.handler_budget_ms)
+        {
+            return Err(format!(
+                "settings.avatars.handler_budget_ms must be between storage_timeout_seconds*1000+1 and {}",
+                AVATAR_REQUEST_TIMEOUT_MS - 1
+            ));
+        }
+        if !(1..=100).contains(&self.max_uploads_per_hour) {
+            return Err(
+                "settings.avatars.max_uploads_per_hour must be between 1 and 100".to_string(),
+            );
+        }
+        if !(1..=1000).contains(&self.cleanup_batch_size) {
+            return Err(
+                "settings.avatars.cleanup_batch_size must be between 1 and 1000".to_string(),
+            );
+        }
+        if self.object_prefix != AVATAR_OBJECT_PREFIX {
+            return Err(format!(
+                "settings.avatars.object_prefix must be exactly '{AVATAR_OBJECT_PREFIX}'"
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// `settings.account_verification` (design 13.6).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct AccountVerificationSettings {
+    pub manual_enabled: bool,
+}
+
 /// What is wrong with the production secrets and URLs (an empty list means all fine). The
 /// messages never include the values.
 #[must_use]
@@ -656,6 +813,10 @@ impl AppSettings {
             .registration
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .avatars
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
     }
 
@@ -705,8 +866,7 @@ mod tests {
         assert_eq!(s.registration.max_applications_per_event, 5);
     }
 
-    const GOOD_JWT: &str =
-        "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==";
+    const GOOD_JWT: &str = "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==";
     const GOOD_UNSUB: &str = "test-only-fake-unsubscribe-secret-0123456789";
     const GOOD_URL: &str = "https://events.example.com";
 
@@ -1194,5 +1354,66 @@ mod tests {
         narrowed.validate().unwrap();
         narrowed.max_applications_per_event = 20;
         narrowed.validate().unwrap();
+    }
+
+    #[test]
+    fn avatars_settings_validation_rejects_out_of_bounds_and_invalid_timings() {
+        let valid = AvatarsSettings::default();
+        assert!(!valid.enabled);
+        assert!(valid.validate().is_ok());
+
+        let reject = |edit: fn(&mut AvatarsSettings), key: &str| {
+            let mut a = AvatarsSettings::default();
+            edit(&mut a);
+            let err = a.validate().expect_err("expected avatar settings error");
+            assert!(
+                err.contains(&format!("settings.avatars.{key}")),
+                "missing {key} in: {err}"
+            );
+        };
+
+        reject(|a| a.max_size_bytes = 0, "max_size_bytes");
+        reject(
+            |a| a.max_size_bytes = AVATAR_MAX_SIZE_BYTES_CAP + 1,
+            "max_size_bytes",
+        );
+        reject(
+            |a| a.max_body_bytes = usize::try_from(a.max_size_bytes).unwrap() - 1,
+            "max_body_bytes",
+        );
+        reject(
+            |a| a.max_body_bytes = AVATAR_MAX_BODY_BYTES_CAP + 1,
+            "max_body_bytes",
+        );
+        reject(|a| a.min_dimension = 31, "min_dimension");
+        reject(|a| a.max_dimension = 4097, "max_dimension");
+        reject(
+            |a| {
+                a.min_dimension = 200;
+                a.max_dimension = 100;
+            },
+            "max_dimension",
+        );
+        reject(|a| a.max_pixels = 0, "max_pixels");
+        reject(|a| a.max_pixels = AVATAR_MAX_PIXELS_CAP + 1, "max_pixels");
+        reject(|a| a.output_max_dimension = 0, "output_max_dimension");
+        reject(|a| a.output_max_dimension = 513, "output_max_dimension");
+        reject(|a| a.decode_memory_bytes = 0, "decode_memory_bytes");
+        reject(
+            |a| a.decode_memory_bytes = AVATAR_DECODE_MEMORY_CAP + 1,
+            "decode_memory_bytes",
+        );
+        reject(|a| a.decode_concurrency = 0, "decode_concurrency");
+        reject(|a| a.storage_timeout_seconds = 0, "storage_timeout_seconds");
+        reject(|a| a.pending_ttl_seconds = 10, "pending_ttl_seconds");
+        reject(|a| a.purge_grace_seconds = 300, "purge_grace_seconds");
+        reject(|a| a.handler_budget_ms = 10_000, "handler_budget_ms");
+        reject(|a| a.handler_budget_ms = 3_000, "handler_budget_ms");
+        reject(|a| a.max_uploads_per_hour = 0, "max_uploads_per_hour");
+        reject(|a| a.cleanup_batch_size = 0, "cleanup_batch_size");
+        reject(
+            |a| a.object_prefix = "submission-files/".into(),
+            "object_prefix",
+        );
     }
 }

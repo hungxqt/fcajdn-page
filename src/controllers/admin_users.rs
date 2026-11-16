@@ -1,20 +1,24 @@
-//! Admin user management endpoints #37 to #41 (design 8.2, 7.9, 7.10.1).
+//! Admin user management endpoints (API-43..API-46, API-49, API-57; design 8.2, 8.10, 8.14, 8.15).
 
 use loco_rs::prelude::{
     debug_handler, format, get, patch, post, AppContext, Path, Response, Result, Routes, State,
 };
 use serde::Deserialize;
-use validator::Validate;
+use validator::{Validate, ValidationError};
 
 use crate::{
     extractors::{
         current_user::RequireAdmin,
         listing::PageParams,
-        valid_json::{single_line, single_line_opt, ValidJson, ValidQuery},
+        valid_json::{
+            multi_line_nonempty_opt, single_line, single_line_opt, ValidJson, ValidQuery,
+        },
     },
     services::admin_users::{self, UserFilter, UserSort},
     views::{
-        admin::{AdminUserDetailView, AdminUserView},
+        admin::{
+            AdminUserDetailView, AdminUserView, AdminVerifyAccountView, VerificationAuditView,
+        },
         common::ListResponse,
     },
 };
@@ -23,6 +27,7 @@ use crate::{
 pub struct UserListQuery {
     pub role: Option<String>,
     pub status: Option<String>,
+    pub verification: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
     pub q: Option<String>,
@@ -45,7 +50,26 @@ pub struct ChangeRoleParams {
     pub role: String,
 }
 
-/// `GET /api/v1/admin/users` (#37).
+fn require_confirm(confirm: &bool) -> std::result::Result<(), ValidationError> {
+    if *confirm {
+        Ok(())
+    } else {
+        let mut err = ValidationError::new("confirmation_required");
+        err.message = Some("Hãy xác nhận xác minh tài khoản.".into());
+        Err(err)
+    }
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct VerifyAccountParams {
+    #[validate(custom(function = "require_confirm"))]
+    pub confirm: bool,
+    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
+    #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
+    pub reason: Option<String>,
+}
+
+/// `GET /api/v1/admin/users` (API-43).
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
@@ -55,11 +79,14 @@ async fn index(
     let filter = UserFilter {
         role: admin_users::parse_role_filter(query.role.as_deref())?,
         status: admin_users::parse_status_filter(query.status.as_deref())?,
+        verification: admin_users::parse_verification_filter(query.verification.as_deref())?,
         q: query.q,
         sort: UserSort::parse(query.sort.as_deref())?,
     };
     let page = admin_users::list(&ctx, &admin.actor, filter, &query.page).await?;
-    format::json(ListResponse::from_page(page, |u| AdminUserView::new(&u)))
+    format::json(ListResponse::from_page(page, |item| {
+        AdminUserView::with_avatar(&item.user, item.avatar.as_ref())
+    }))
 }
 
 /// `GET /api/v1/admin/users/{id}` (API-44).
@@ -71,15 +98,18 @@ async fn show(
 ) -> Result<Response> {
     let detail = admin_users::get_detail_with_pending(&ctx, &admin.actor, &id).await?;
     let pending = u64::try_from(detail.pending_application_count.max(0)).unwrap_or(0);
-    format::json(AdminUserDetailView::new(
+    format::json(AdminUserDetailView::with_details(
         &detail.user,
+        detail.avatar.as_ref(),
         detail.speaker_submission_count,
         detail.registration_count,
         pending,
+        detail.verification_audit,
+        detail.ownership_audit,
     ))
 }
 
-/// `POST /api/v1/admin/users/{id}/suspend` (#39).
+/// `POST /api/v1/admin/users/{id}/suspend` (API-45).
 #[debug_handler]
 async fn suspend(
     State(ctx): State<AppContext>,
@@ -87,22 +117,23 @@ async fn suspend(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<SuspendParams>,
 ) -> Result<Response> {
-    let user = admin_users::suspend(&ctx, &admin.actor, &id, params.reason).await?;
-    format::json(AdminUserView::new(&user))
+    let (user, avatar) =
+        admin_users::suspend_with_avatar(&ctx, &admin.actor, &id, params.reason).await?;
+    format::json(AdminUserView::with_avatar(&user, avatar.as_ref()))
 }
 
-/// `POST /api/v1/admin/users/{id}/reactivate` (#40).
+/// `POST /api/v1/admin/users/{id}/reactivate` (API-46).
 #[debug_handler]
 async fn reactivate(
     State(ctx): State<AppContext>,
     RequireAdmin(admin): RequireAdmin,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let user = admin_users::reactivate(&ctx, &admin.actor, &id).await?;
-    format::json(AdminUserView::new(&user))
+    let (user, avatar) = admin_users::reactivate_with_avatar(&ctx, &admin.actor, &id).await?;
+    format::json(AdminUserView::with_avatar(&user, avatar.as_ref()))
 }
 
-/// `PATCH /api/v1/admin/users/{id}/role`.
+/// `PATCH /api/v1/admin/users/{id}/role` (API-49).
 #[debug_handler]
 async fn update_role(
     State(ctx): State<AppContext>,
@@ -111,8 +142,38 @@ async fn update_role(
     ValidJson(params): ValidJson<ChangeRoleParams>,
 ) -> Result<Response> {
     let role = admin_users::parse_role(&params.role)?;
-    let user = admin_users::change_role(&ctx, &admin.actor, &id, role).await?;
-    format::json(AdminUserView::new(&user))
+    let (user, avatar) =
+        admin_users::change_role_with_avatar(&ctx, &admin.actor, &id, role).await?;
+    format::json(AdminUserView::with_avatar(&user, avatar.as_ref()))
+}
+
+/// `POST /api/v1/admin/users/{id}/verify-account` (API-57).
+#[debug_handler]
+async fn verify_account(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<VerifyAccountParams>,
+) -> Result<Response> {
+    let res = admin_users::verify_account(
+        &ctx,
+        &admin.actor,
+        admin.user.token_version,
+        &id,
+        params.reason.as_deref(),
+    )
+    .await?;
+    let audit = res
+        .verification_audit
+        .as_ref()
+        .map(VerificationAuditView::from_with_actor);
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(AdminVerifyAccountView::new(
+            &res.user,
+            res.avatar.as_ref(),
+            audit,
+        ))
 }
 
 pub fn routes() -> Routes {
@@ -123,4 +184,5 @@ pub fn routes() -> Routes {
         .add("/{id}/suspend", post(suspend))
         .add("/{id}/reactivate", post(reactivate))
         .add("/{id}/role", patch(update_role))
+        .add("/{id}/verify-account", post(verify_account))
 }
