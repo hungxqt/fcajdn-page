@@ -271,7 +271,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
           resolve();
         });
       });
-      return new Response(new Blob(['webp-bytes'], { type: 'image/webp' }), {
+      return new Response('webp-bytes', {
         status: 200,
         headers: { 'Content-Type': 'image/webp' },
       });
@@ -382,7 +382,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
         return new Response(JSON.stringify({ data: [] }), { status: 200 });
       }
       if (url === '/api/v1/users/user-1/avatar/av-new-1') {
-        return new Response(new Blob(['img'], { type: 'image/webp' }), {
+        return new Response('img', {
           status: 200,
           headers: { 'Content-Type': 'image/webp' },
         });
@@ -477,7 +477,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
         return new Response(JSON.stringify({ data: [] }), { status: 200 });
       }
       if (url.startsWith('/api/v1/users/user-1/avatar/')) {
-        return new Response(new Blob(['img'], { type: 'image/webp' }), { status: 200 });
+        return new Response('img', { status: 200, headers: { 'Content-Type': 'image/webp' } });
       }
       return new Response('{}', { status: 404 });
     });
@@ -584,7 +584,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
         return new Response(JSON.stringify({ data: [] }), { status: 200 });
       }
       if (url.startsWith('/api/v1/users/user-1/avatar/')) {
-        return new Response(new Blob(['img'], { type: 'image/webp' }), { status: 200 });
+        return new Response('img', { status: 200, headers: { 'Content-Type': 'image/webp' } });
       }
       if (url.endsWith('/abandon') && init?.method === 'POST') {
         const headers = init.headers as Record<string, string>;
@@ -737,7 +737,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
         });
       }
       if (url === '/api/v1/users/user-1/avatar/av-fresh') {
-        return new Response(new Blob(['webp'], { type: 'image/webp' }), {
+        return new Response('webp', {
           status: 200,
           headers: { 'Content-Type': 'image/webp' },
         });

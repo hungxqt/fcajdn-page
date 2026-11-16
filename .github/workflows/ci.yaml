@@ -73,8 +73,9 @@ jobs:
         ports:
           - 1025:1025
           - 8025:8025
+      # Same pinned image as deploy/docker-compose.prod.yml (minio/minio is no longer pullable from Docker Hub).
       minio:
-        image: minio/minio
+        image: cgr.dev/chainguard/minio@sha256:634c989a2f1029162fc2676c263caa181213b9410449968532f750a6fb77532d
         command: server /data
         env:
           MINIO_ROOT_USER: minioadmin
@@ -111,8 +112,10 @@ jobs:
         run: PGPASSWORD=loco psql -h localhost -U loco -d postgres -c "CREATE DATABASE event_platform_test_queue"
       - name: Create MinIO test bucket
         run: >-
-          docker run --rm --network host --entrypoint /bin/sh minio/mc -c
-          "mc alias set local http://127.0.0.1:9000 minioadmin minioadmin && mc mb --ignore-existing local/event-platform-test"
+          docker run --rm --network host
+          -e MC_HOST_local=http://minioadmin:minioadmin@127.0.0.1:9000
+          cgr.dev/chainguard/minio-client@sha256:0eb48929846b3d61effcde76d44b651cd9b5e500f7e26445ec7378b528c69e8e
+          mb --ignore-existing local/event-platform-test
       - run: cargo test --workspace
 
   security:

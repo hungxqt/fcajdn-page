@@ -135,7 +135,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         return new Response(JSON.stringify(adminMe), { status: 200 });
       }
       if (url === '/api/v1/users/user-unv/avatar/av-unv') {
-        return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }), {
+        return new Response(new Uint8Array([1, 2, 3]), {
           status: 200,
           headers: { 'content-type': 'image/webp' },
         });
