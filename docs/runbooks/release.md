@@ -25,6 +25,13 @@ Use for application deploys and strictly additive migrations (for example, addin
 5. Run `doctor --environment production`.
 6. Force-recreate `worker` (1 replica), then `api` (wait `/_readiness`), then `proxy`, and run `deploy/smoke.sh`.
 
+### 1.0 Automated Release (GitHub Actions → ECR → SSM)
+
+Pushes to `main` that change backend/frontend source deploy automatically after CI passes
+(`.github/workflows/deploy.yml`). The pipeline runs the same `release.sh --no-build` on the host.
+For `--maintenance`, rollback (`ref = <older SHA>`) or a forced deploy, use **Actions → Deploy → Run
+workflow**. Full design: [`docs/CI_CD_PIPELINE.md`](../CI_CD_PIPELINE.md).
+
 ### 1.1 Pre-Built Image Deploy Without Server Source (`deploy/remote-deploy.sh`)
 
 To deploy to a remote VM **without** pulling GitHub source code or compiling Rust/Node on the server:

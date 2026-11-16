@@ -1,0 +1,212 @@
+# Continuous delivery to the production EC2 host (docs/CI_CD_PIPELINE.md).
+#
+#   CI (ci.yaml) green on main ──► plan ──► build (ECR) ──► deploy (SSM ► release.sh) ──► record SHA
+#
+# Builds and deploys ONLY when backend or frontend source changed since the last successful deploy
+# (deploy/ci/deploy-paths.sh). Docs/tests/CI/deploy-script-only pushes stop at `plan`.
+# Manual run (Actions ► Deploy ► Run workflow) deploys any commit — use it for rollbacks,
+# `--maintenance` releases, or to force a deploy.
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Commit SHA to deploy (empty = current main). An older SHA = rollback."
+        required: false
+        default: ""
+      maintenance:
+        description: "Stop-then-migrate release (release.sh --maintenance)"
+        type: boolean
+        default: false
+      force:
+        description: "Deploy even when no backend/frontend source changed"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# One production deploy at a time; a newer queued run supersedes an older queued one, never a running one.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
+  DEPLOYED_SHA_PARAM: ${{ vars.DEPLOYED_SHA_PARAM }}
+
+jobs:
+  plan:
+    name: Plan
+    # Auto path: only a successful CI run for a push to main. Manual path: main only.
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      deploy: ${{ steps.decide.outputs.deploy }}
+      sha: ${{ steps.resolve.outputs.sha }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve target commit
+        id: resolve
+        env:
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          target="${RUN_SHA:-${INPUT_REF:-$GITHUB_SHA}}"
+          sha="$(git rev-parse --verify "${target}^{commit}")"
+          git merge-base --is-ancestor "$sha" origin/main \
+            || { echo "::error::$sha is not on main"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "tag=${sha:0:12}" >> "$GITHUB_OUTPUT"
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Decide
+        id: decide
+        env:
+          SHA: ${{ steps.resolve.outputs.sha }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          last="$(aws ssm get-parameter --name "$DEPLOYED_SHA_PARAM" --query Parameter.Value --output text 2>/dev/null || true)"
+          [ "$last" = "none" ] && last=""
+          echo "last deployed: ${last:-<none>}   target: $SHA"
+          if [ "$MANUAL" = "true" ] && { [ "$FORCE" = "true" ] || ! git merge-base --is-ancestor "${last:-$SHA}" "$SHA" 2>/dev/null; }; then
+            # Forced, or a rollback to a commit older than what runs now.
+            deploy=true
+          elif [ -n "$last" ] && [ "$last" != "$SHA" ] && git cat-file -e "${last}^{commit}" 2>/dev/null \
+               && git merge-base --is-ancestor "$SHA" "$last"; then
+            echo "target is older than the deployed commit (a later run already shipped it); skipping"
+            deploy=false
+          else
+            deploy="$(bash deploy/ci/deploy-paths.sh "$last" "$SHA")"
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Deploy plan"
+            echo "- target: \`$SHA\`"
+            echo "- last deployed: \`${last:-none}\`"
+            echo "- deploy: **$deploy**"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    name: Build image
+    needs: plan
+    if: needs.plan.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image: ${{ steps.meta.outputs.image }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_BUILD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Image reference
+        id: meta
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          echo "image=${REGISTRY}/${ECR_REPOSITORY}:${TAG}" >> "$GITHUB_OUTPUT"
+          # Tags are immutable: a re-run or rollback reuses the image already in ECR.
+          if aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$TAG" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "image ${TAG} already in ECR; skipping build"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.meta.outputs.exists != 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - if: steps.meta.outputs.exists != 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.image }}
+          build-args: BUILD_SHA=${{ needs.plan.outputs.tag }}
+          labels: |
+            org.opencontainers.image.revision=${{ needs.plan.outputs.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=event-platform
+          cache-to: type=gha,scope=event-platform,mode=max
+
+  deploy:
+    name: Deploy to EC2
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: ${{ vars.PUBLIC_URL }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      # Deploy scripts come from current main (so a rollback still uses the fixed tooling);
+      # only the image is pinned to the target commit.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: deploy
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Release on EC2 via SSM
+        env:
+          EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
+          DEPLOY_USER: ${{ vars.DEPLOY_USER }}
+          DEPLOY_REMOTE_DIR: ${{ vars.DEPLOY_REMOTE_DIR }}
+          DEPLOY_ENV_FILE: ${{ vars.DEPLOY_ENV_FILE }}
+          DEPLOY_STORAGE_PROVIDER: ${{ vars.DEPLOY_STORAGE_PROVIDER }}
+          DEPLOY_BASE_URL: ${{ vars.DEPLOY_BASE_URL }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          MAINTENANCE: ${{ inputs.maintenance || false }}
+        run: bash deploy/ci/ssm-deploy.sh
+
+      - name: Record deployed commit
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          aws ssm put-parameter --name "$DEPLOYED_SHA_PARAM" --type String --overwrite --value "$SHA" >/dev/null
+          echo "deployed \`$SHA\` as \`${{ needs.plan.outputs.tag }}\`" >> "$GITHUB_STEP_SUMMARY"
