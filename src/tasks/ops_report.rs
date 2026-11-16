@@ -36,6 +36,8 @@ cargo loco task ops_report [allow_degraded:true]"
                 outbox_pending = snapshot.outbox_pending,
                 email_pending = snapshot.email_pending,
                 queue_queued = snapshot.queue_queued,
+                pending_application_count = snapshot.pending_application_count,
+                pending_oldest_age_secs = snapshot.pending_oldest_age_secs,
                 "ops_report finished"
             );
             return Ok(());
@@ -59,6 +61,12 @@ cargo loco task ops_report [allow_degraded:true]"
             registration_counter_drift = snapshot.registration_counter_drift,
             approved_speaker_count_drift = snapshot.approved_speaker_count_drift,
             published_without_outbox = snapshot.published_without_outbox,
+            attendee_without_application = snapshot.attendee_without_application,
+            attendee_decision_mismatch = snapshot.attendee_decision_mismatch,
+            attendee_self_review = snapshot.attendee_self_review,
+            active_participation_duplicates = snapshot.active_participation_duplicates,
+            pending_application_count = snapshot.pending_application_count,
+            pending_oldest_age_secs = snapshot.pending_oldest_age_secs,
             "ops_report threshold breach"
         );
 

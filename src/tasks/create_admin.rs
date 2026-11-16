@@ -2,7 +2,7 @@ use loco_rs::prelude::*;
 
 use crate::services::identity;
 
-/// Operator-only way to grant the `admin` role (design 7.9). There is no API for it.
+/// Operator CLI fallback to grant the `admin` role alongside `API-49` (design 7.9).
 pub struct CreateAdmin;
 
 #[async_trait]

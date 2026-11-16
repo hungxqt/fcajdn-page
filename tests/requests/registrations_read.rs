@@ -197,6 +197,8 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
         assert_eq!(
             sorted_keys(&data[0]),
             [
+                "application",
+                "applied_at",
                 "can_cancel_until",
                 "cancelled_at",
                 "effective_status",
@@ -210,8 +212,12 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
             sorted_keys(&data[0]["event"]),
             ["ends_at", "id", "starts_at", "status", "title"]
         );
+        assert!(data[0]["application"].is_null());
+        assert!(data[0]["applied_at"].is_string());
+        assert!(data[0]["registered_at"].is_string());
         assert!(data[0]["cancelled_at"].is_null());
         assert!(data[2]["cancelled_at"].is_string());
+        assert!(data[2]["can_cancel_until"].is_null());
         // The wire status stays the registration's own.
         assert_eq!(data[1]["status"], "registered");
         assert_eq!(data[1]["event"]["status"], "cancelled");
@@ -258,12 +264,14 @@ async fn list_filters_by_status() {
         let owner = create_admin(&ctx, "owner@example.com").await;
         let e1 = event_at(&ctx, &owner, "published", 24, &[]).await;
         let e2 = event_at(&ctx, &owner, "published", 25, &[]).await;
+        let e3 = event_at(&ctx, &owner, "published", 26, &[]).await;
+        let e4 = event_at(&ctx, &owner, "published", 27, &[]).await;
         let reg = seed(
             &ctx,
             &e1,
             me.id,
             "registered",
-            "now() - interval '2 minutes'",
+            "now() - interval '4 minutes'",
         )
         .await;
         let can = seed(
@@ -271,17 +279,30 @@ async fn list_filters_by_status() {
             &e2,
             me.id,
             "cancelled",
-            "now() - interval '1 minutes'",
+            "now() - interval '3 minutes'",
         )
         .await;
+        let pend = seed(&ctx, &e3, me.id, "pending", "now() - interval '2 minutes'").await;
+        let rej = seed(&ctx, &e4, me.id, "rejected", "now() - interval '1 minutes'").await;
 
         let (_, body) = get(&request, Some(&token), ME, &[("status", "registered")]).await;
         assert_eq!(ids(&body), [reg.as_str()]);
         let (_, body) = get(&request, Some(&token), ME, &[("status", "cancelled")]).await;
         assert_eq!(ids(&body), [can.as_str()]);
-        // No default filter.
+        let (_, body) = get(&request, Some(&token), ME, &[("status", "pending")]).await;
+        assert_eq!(ids(&body), [pend.as_str()]);
+        let (_, body) = get(&request, Some(&token), ME, &[("status", "rejected")]).await;
+        assert_eq!(ids(&body), [rej.as_str()]);
+        let (_, body) = get(&request, Some(&token), ME, &[("event_id", &e3)]).await;
+        assert_eq!(ids(&body), [pend.as_str()]);
+        // No default filter: newest first.
         let (_, body) = get(&request, Some(&token), ME, &[]).await;
-        assert_eq!(ids(&body), [can, reg]);
+        assert_eq!(ids(&body), [rej, pend, can, reg]);
+
+        let (status, body) = get(&request, Some(&token), ME, &[("event_id", "bad-uuid")]).await;
+        assert_eq!(status, 400);
+        assert_eq!(body["error"], "validation_failed");
+        assert_eq!(body["errors"]["event_id"][0]["code"], "invalid_event_id");
 
         for bad in ["event_cancelled", "REGISTERED", "", "all"] {
             let (status, body) = get(&request, Some(&token), ME, &[("status", bad)]).await;
@@ -401,6 +422,10 @@ async fn list_sorts_with_an_id_tiebreak() {
         .await;
 
         let sorted = |sort: &'static str| [("sort", sort)];
+        let (_, body) = get(&request, Some(&token), ME, &sorted("applied_at")).await;
+        assert_eq!(ids(&body), [r_far.clone(), r_mid.clone(), r_near.clone()]);
+        let (_, body) = get(&request, Some(&token), ME, &sorted("-applied_at")).await;
+        assert_eq!(ids(&body), [r_near.clone(), r_mid.clone(), r_far.clone()]);
         let (_, body) = get(&request, Some(&token), ME, &sorted("registered_at")).await;
         assert_eq!(ids(&body), [r_far.clone(), r_mid.clone(), r_near.clone()]);
         let (_, body) = get(&request, Some(&token), ME, &sorted("-registered_at")).await;
@@ -600,15 +625,38 @@ async fn attendees_admin_sees_registered_list_with_emails() {
 
         let (status, body) = get(&request, Some(&admin_token), &path, &[]).await;
         assert_eq!(status, 200, "{body}");
-        assert_eq!(sorted_keys(&body), ["data", "meta"]);
+        assert_eq!(sorted_keys(&body), ["data", "meta", "summary"]);
+        assert_eq!(
+            sorted_keys(&body["summary"]),
+            [
+                "cancelled",
+                "capacity",
+                "pending",
+                "registered",
+                "rejected",
+                "seats_remaining"
+            ]
+        );
         assert_eq!(ids(&body), [ra.clone(), rb.clone()]);
         let item = &body["data"][0];
         assert_eq!(
             sorted_keys(item),
-            ["attendee", "id", "registered_at", "status"]
+            [
+                "application",
+                "applied_at",
+                "attendee",
+                "effective_status",
+                "id",
+                "registered_at",
+                "status"
+            ]
         );
         assert_eq!(sorted_keys(&item["attendee"]), ["email", "id", "name"]);
         assert_eq!(item["status"], "registered");
+        assert_eq!(item["effective_status"], "registered");
+        assert!(item["applied_at"].is_string());
+        assert!(item["registered_at"].is_string());
+        assert!(item["application"].is_null());
         assert_eq!(item["attendee"]["id"], a.pid.to_string());
         assert_eq!(item["attendee"]["name"], "Tran Minh");
         assert_eq!(body["meta"]["total_items"], 2);
@@ -721,13 +769,19 @@ async fn attendees_filter_sort_and_paginate() {
         let (_, body) = get(&request, Some(&token), &path, &[]).await;
         assert_eq!(ids(&body), regs);
         assert_eq!(body["meta"]["total_items"], 5);
-        let (_, body) = get(&request, Some(&token), &path, &[("sort", "-registered_at")]).await;
+        let (_, body) = get(&request, Some(&token), &path, &[("sort", "-applied_at")]).await;
         let mut rev = regs.clone();
         rev.reverse();
+        assert_eq!(ids(&body), rev);
+        let (_, body) = get(&request, Some(&token), &path, &[("sort", "-registered_at")]).await;
         assert_eq!(ids(&body), rev);
         let (_, body) = get(&request, Some(&token), &path, &[("status", "cancelled")]).await;
         assert_eq!(ids(&body), [cancelled]);
         assert_eq!(body["data"][0]["status"], "cancelled");
+        let (_, body) = get(&request, Some(&token), &path, &[("status", "pending")]).await;
+        assert!(ids(&body).is_empty());
+        let (_, body) = get(&request, Some(&token), &path, &[("status", "rejected")]).await;
+        assert!(ids(&body).is_empty());
 
         let page = |p: &'static str| [("page_size", "2"), ("page", p)];
         let (_, body) = get(&request, Some(&token), &path, &page("2")).await;
@@ -824,6 +878,8 @@ async fn tc_az_08_registered_viewer_sees_the_online_url_and_lists_never_do() {
     request::<App, _, _>(|request, ctx| async move {
         let (owner, _) = admin(&request, &ctx, "owner@example.com").await;
         let (registered, t_registered) = plain(&request, &ctx, "reg@example.com").await;
+        let (pending, t_pending) = plain(&request, &ctx, "pend@example.com").await;
+        let (rejected, t_rejected) = plain(&request, &ctx, "rej@example.com").await;
         let (cancelled, t_cancelled) = plain(&request, &ctx, "can@example.com").await;
         let (_, t_none) = plain(&request, &ctx, "none@example.com").await;
         let event = event_at(
@@ -839,6 +895,8 @@ async fn tc_az_08_registered_viewer_sees_the_online_url_and_lists_never_do() {
         )
         .await;
         seed(&ctx, &event, registered.id, "registered", "now()").await;
+        let pend_pid = seed(&ctx, &event, pending.id, "pending", "now()").await;
+        seed(&ctx, &event, rejected.id, "rejected", "now()").await;
         seed(&ctx, &event, cancelled.id, "cancelled", "now()").await;
         let path = format!("{EVENTS}/{event}");
 
@@ -848,6 +906,21 @@ async fn tc_az_08_registered_viewer_sees_the_online_url_and_lists_never_do() {
             body["location"]["online_url"],
             "https://meet.example.com/room"
         );
+        // Pending user sees viewer.participation = pending, but NEVER online_url.
+        let (_, pend_body) = get(&request, Some(&t_pending), &path, &[]).await;
+        assert_eq!(pend_body["viewer"]["participation"]["status"], "pending");
+        assert_eq!(
+            pend_body["viewer"]["participation"]["registration_id"],
+            pend_pid
+        );
+        assert!(pend_body["location"]["online_url"].is_null());
+        assert!(!pend_body.to_string().contains("meet.example.com"));
+
+        // Rejected user has viewer.participation = null and NEVER online_url.
+        let (_, rej_body) = get(&request, Some(&t_rejected), &path, &[]).await;
+        assert!(rej_body["viewer"]["participation"].is_null());
+        assert!(rej_body["location"]["online_url"].is_null());
+
         for token in [&t_cancelled, &t_none] {
             let (_, body) = get(&request, Some(token), &path, &[]).await;
             assert!(body["location"]["online_url"].is_null());
@@ -885,11 +958,14 @@ async fn admin_user_detail_counts_registered_registrations() {
         let e1 = event_at(&ctx, &owner, "published", 24, &[]).await;
         let e2 = event_at(&ctx, &owner, "published", 25, &[]).await;
         let e3 = event_at(&ctx, &owner, "cancelled", 26, &[]).await;
+        let e4 = event_at(&ctx, &owner, "published", 27, &[]).await;
         seed(&ctx, &e1, me.id, "registered", "now()").await;
         seed(&ctx, &e2, me.id, "cancelled", "now()").await;
         seed(&ctx, &e3, me.id, "registered", "now()").await;
+        seed(&ctx, &e4, me.id, "pending", "now()").await;
         let (_, body) = get(&request, Some(&admin_token), &path, &[]).await;
-        assert_eq!(body["registration_count"], 3);
+        assert_eq!(body["registration_count"], 4);
+        assert_eq!(body["pending_application_count"], 1);
         assert_eq!(body["speaker_submission_count"], 0);
         assert!(body.get("managed_event_count").is_none());
         // Another user's registrations do not count.
@@ -903,6 +979,236 @@ async fn admin_user_detail_counts_registered_registrations() {
         assert_eq!(body["registration_count"], 0);
         assert_eq!(body["speaker_submission_count"], 0);
         assert!(body.get("managed_event_count").is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_az_10_admin_on_me_registrations_gets_404_while_admin_attendee_route_returns_200() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, admin_token) = admin(&request, &ctx, "az10-admin@example.com").await;
+        let (u1, _u1_token) = plain(&request, &ctx, "az10-u1@example.com").await;
+        let e1 = event_at(&ctx, &owner, "published", 24, &[]).await;
+        let e2 = event_at(&ctx, &owner, "published", 48, &[]).await;
+
+        let u1_reg = seed(
+            &ctx,
+            &e1,
+            u1.id,
+            "registered",
+            "now() - interval '2 minutes'",
+        )
+        .await;
+        let admin_reg = seed(
+            &ctx,
+            &e2,
+            owner.id,
+            "registered",
+            "now() - interval '1 minute'",
+        )
+        .await;
+
+        // API-18 (/me/registrations): Admin sees ONLY their own registration (`admin_reg`).
+        let (list_s, list_body) = get(&request, Some(&admin_token), ME, &[]).await;
+        assert_eq!(list_s, 200, "{list_body}");
+        assert_eq!(ids(&list_body), std::slice::from_ref(&admin_reg));
+
+        // API-19 & API-20 (/me/registrations/{other_id}*): Admin gets 404 identical to unknown UUID.
+        let (s_foreign, b_foreign) =
+            get(&request, Some(&admin_token), &format!("{ME}/{u1_reg}"), &[]).await;
+        let (s_unknown, b_unknown) = get(
+            &request,
+            Some(&admin_token),
+            &format!("{ME}/{UNKNOWN}"),
+            &[],
+        )
+        .await;
+        assert_eq!(s_foreign, 404);
+        assert_eq!(s_unknown, 404);
+        assert_eq!(b_foreign, b_unknown);
+
+        let cancel_foreign = request
+            .post(&format!("{ME}/{u1_reg}/cancel"))
+            .authorization_bearer(&admin_token)
+            .await;
+        assert_eq!(cancel_foreign.status_code().as_u16(), 404);
+        assert_eq!(json_body(&cancel_foreign.text()), b_unknown);
+
+        // Admin route (API-36) DOES expose `u1_reg` on `e1`, while wrong event `e2` does not.
+        let (admin_e1_s, admin_e1_b) = get(
+            &request,
+            Some(&admin_token),
+            &format!("/api/v1/admin/events/{e1}/registrations"),
+            &[],
+        )
+        .await;
+        assert_eq!(admin_e1_s, 200, "{admin_e1_b}");
+        assert_eq!(ids(&admin_e1_b), [u1_reg]);
+
+        let (admin_e2_s, admin_e2_b) = get(
+            &request,
+            Some(&admin_token),
+            &format!("/api/v1/admin/events/{e2}/registrations"),
+            &[],
+        )
+        .await;
+        assert_eq!(admin_e2_s, 200, "{admin_e2_b}");
+        assert_eq!(ids(&admin_e2_b), [admin_reg]);
+    })
+    .await;
+}
+
+/// TC-APP-24: API-18 full history (legacy + v1.4 reapplication), `event_id` filter, and API-36
+/// `summary` + `application` metadata (`reviewed_by`, `reason`, `review_note`).
+#[tokio::test]
+#[serial]
+async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, admin_token) = admin(&request, &ctx, "a24-admin@example.com").await;
+        let (u1, u1_token) = plain(&request, &ctx, "a24-u1@example.com").await;
+        let (_, u2_token) = plain(&request, &ctx, "a24-u2@example.com").await;
+        let e1 = event_at(&ctx, &owner, "published", 24, &[("capacity", "10")]).await;
+        let e2 = event_at(&ctx, &owner, "published", 48, &[("capacity", "10")]).await;
+
+        // Pre-v1.4 legacy registered row on E1 (no attendee_applications row).
+        let legacy_pid = seed(&ctx, &e1, u1.id, "registered", "now() - interval '3 hours'").await;
+        let ev1 = row(&ctx, &e1).await;
+        execute(
+            &ctx,
+            "UPDATE events SET registered_count = 1 WHERE id = $1",
+            vec![ev1.id.into()],
+        )
+        .await;
+
+        // Post-v1.4 flow on E2: u1 applies, is rejected, applies again (pending); u2 approved.
+        let r_rej = request
+            .post(&format!("{EVENTS}/{e2}/registrations"))
+            .authorization_bearer(&u1_token)
+            .json(&serde_json::json!({ "reason": "First try motivation statement." }))
+            .await;
+        assert_eq!(r_rej.status_code(), 201);
+        let r_rej_id = json_body(&r_rej.text())["id"].as_str().unwrap().to_string();
+        let rej_resp = request
+            .post(&format!("/api/v1/admin/registrations/{r_rej_id}/reject"))
+            .authorization_bearer(&admin_token)
+            .json(&serde_json::json!({ "review_note": "Add more context please." }))
+            .await;
+        assert_eq!(rej_resp.status_code(), 200);
+
+        let r_pend = request
+            .post(&format!("{EVENTS}/{e2}/registrations"))
+            .authorization_bearer(&u1_token)
+            .json(&serde_json::json!({ "reason": "Second try with detailed motivation." }))
+            .await;
+        assert_eq!(r_pend.status_code(), 201);
+        let r_pend_id = json_body(&r_pend.text())["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let r_u2 = request
+            .post(&format!("{EVENTS}/{e2}/registrations"))
+            .authorization_bearer(&u2_token)
+            .json(&serde_json::json!({ "reason": "Confirmed attendee motivation." }))
+            .await;
+        assert_eq!(r_u2.status_code(), 201);
+        let r_u2_id = json_body(&r_u2.text())["id"].as_str().unwrap().to_string();
+        let app_resp = request
+            .post(&format!("/api/v1/admin/registrations/{r_u2_id}/approve"))
+            .authorization_bearer(&admin_token)
+            .json(&serde_json::json!({ "review_note": "Approved for E2." }))
+            .await;
+        assert_eq!(app_resp.status_code(), 200);
+
+        // API-18 unfiltered: returns all 3 in newest-first order.
+        let (st, body) = get(&request, Some(&u1_token), ME, &[]).await;
+        assert_eq!(st, 200, "{body}");
+        assert_eq!(
+            ids(&body),
+            [r_pend_id.clone(), r_rej_id.clone(), legacy_pid.clone()]
+        );
+        // Most recent (pending) has application and null registered_at.
+        assert_eq!(body["data"][0]["status"], "pending");
+        assert!(body["data"][0]["registered_at"].is_null());
+        assert_eq!(
+            body["data"][0]["application"]["reason"],
+            "Second try with detailed motivation."
+        );
+        // Rejected has application.review_note and null registered_at.
+        assert_eq!(body["data"][1]["status"], "rejected");
+        assert!(body["data"][1]["registered_at"].is_null());
+        assert_eq!(
+            body["data"][1]["application"]["review_note"],
+            "Add more context please."
+        );
+        // Legacy E1 row has application = null and non-null registered_at.
+        assert_eq!(body["data"][2]["status"], "registered");
+        assert!(body["data"][2]["application"].is_null());
+        assert!(body["data"][2]["registered_at"].is_string());
+
+        // API-18 filtered by event_id=E2 returns only E2 history.
+        let (_, by_e2) = get(&request, Some(&u1_token), ME, &[("event_id", &e2)]).await;
+        assert_eq!(ids(&by_e2), [r_pend_id.clone(), r_rej_id.clone()]);
+
+        // API-19 detail for legacy row keeps application = null.
+        let (st_det, det_legacy) = get(
+            &request,
+            Some(&u1_token),
+            &format!("{ME}/{legacy_pid}"),
+            &[],
+        )
+        .await;
+        assert_eq!(st_det, 200);
+        assert!(det_legacy["application"].is_null());
+        assert!(det_legacy["registered_at"].is_string());
+
+        // API-36 summary & status tabs on E2.
+        let path_e2 = format!("/api/v1/admin/events/{e2}/registrations");
+        let (_, reg_tab) = get(&request, Some(&admin_token), &path_e2, &[]).await;
+        assert_eq!(ids(&reg_tab), [r_u2_id]);
+        assert_eq!(
+            reg_tab["summary"],
+            serde_json::json!({
+                "pending": 1,
+                "registered": 1,
+                "rejected": 1,
+                "cancelled": 0,
+                "capacity": 10,
+                "seats_remaining": 9
+            })
+        );
+        assert_eq!(
+            reg_tab["data"][0]["application"]["reviewed_by"]["id"],
+            owner.pid.to_string()
+        );
+        assert_eq!(
+            reg_tab["data"][0]["application"]["review_note"],
+            "Approved for E2."
+        );
+
+        let (_, rej_tab) = get(
+            &request,
+            Some(&admin_token),
+            &path_e2,
+            &[("status", "rejected")],
+        )
+        .await;
+        assert_eq!(ids(&rej_tab), [r_rej_id]);
+        assert_eq!(
+            rej_tab["data"][0]["application"]["review_note"],
+            "Add more context please."
+        );
+
+        let (_, pend_tab) = get(
+            &request,
+            Some(&admin_token),
+            &path_e2,
+            &[("status", "pending")],
+        )
+        .await;
+        assert_eq!(ids(&pend_tab), [r_pend_id]);
+        assert!(pend_tab["data"][0]["registered_at"].is_null());
     })
     .await;
 }

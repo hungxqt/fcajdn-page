@@ -195,7 +195,14 @@ export function AdminEventsPage() {
                       {formatDateRange(ev.starts_at, ev.ends_at, ev.timezone)}
                     </td>
                     <td className="tabular-nums">
-                      {ev.registered_count} / {ev.capacity}
+                      <div>
+                        {ev.registered_count} / {ev.capacity}
+                      </div>
+                      {(ev.pending_application_count ?? 0) > 0 ? (
+                        <div className="mt-1">
+                          <Badge tone="neutral">{ev.pending_application_count} chờ duyệt</Badge>
+                        </div>
+                      ) : null}
                     </td>
                     <td className="tabular-nums">
                       {ev.speaker_application_window.enabled

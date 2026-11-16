@@ -272,18 +272,55 @@ impl Model {
             .await?)
     }
 
-    /// Count file upload initializations created for a submission since `since`.
-    pub async fn count_inits_since_for_submission(
+    /// Acquire the transaction-scoped advisory lock serializing upload-init quota checks
+    /// for `(user_id, event_id)` (design 4.5.3 & 5.6, BL-01 / V32).
+    ///
+    /// Must be called inside `begin_locking_tx` (`lock_timeout = '3s'`) AFTER locking
+    /// `events FOR SHARE -> event_participations FOR SHARE -> speaker_submissions FOR UPDATE`
+    /// and BEFORE querying or modifying `speaker_submission_files`.
+    pub async fn acquire_user_event_upload_quota_lock(
         tx: &DatabaseTransaction,
-        submission_id: i64,
+        user_id: i64,
+        event_id: i64,
+    ) -> ModelResult<()> {
+        let lock_key = format!("submission_file_quota:{user_id}:{event_id}");
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            [lock_key.into()],
+        ))
+        .await?;
+        Ok(())
+    }
+
+    /// Count all file upload initializations created by `(user_id, event_id)` since `since`,
+    /// spanning all submissions for that user at that event regardless of file or submission
+    /// status (design 4.5.3, BL-01 / V31).
+    pub async fn count_inits_since_for_user_event(
+        tx: &DatabaseTransaction,
+        user_id: i64,
+        event_id: i64,
         since: DateTimeWithTimeZone,
     ) -> ModelResult<i64> {
-        let count = Entity::find()
-            .filter(Column::SubmissionId.eq(submission_id))
-            .filter(Column::CreatedAt.gte(since))
-            .count(tx)
-            .await?;
-        Ok(i64::try_from(count).unwrap_or(i64::MAX))
+        #[derive(Debug, FromQueryResult)]
+        struct CountRow {
+            count: i64,
+        }
+
+        let row = CountRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT count(*)::bigint AS count
+               FROM speaker_submission_files f
+               JOIN speaker_submissions s ON s.id = f.submission_id
+               JOIN event_participations p ON p.id = s.participation_id
+              WHERE p.user_id = $1
+                AND p.event_id = $2
+                AND f.created_at >= $3",
+            [user_id.into(), event_id.into(), since.into()],
+        ))
+        .one(tx)
+        .await?;
+        Ok(row.map_or(0, |r| r.count))
     }
 
     /// Transition any prior `pending` file on a submission to `deleted`.
@@ -324,7 +361,8 @@ impl Model {
     }
 
     /// Cleanup step 2: soft-delete `active` files past `ended_file_retention_days` after
-    /// rejection, withdrawal, or event cancellation.
+    /// rejection, withdrawal, event cancellation, or event completion while the submission is
+    /// still `pending` (design 4.5.6, BL-05 / V38; `approved` submissions are retained).
     pub async fn soft_delete_expired_retention(
         db: &DatabaseConnection,
         retention_days: i64,
@@ -344,18 +382,20 @@ impl Model {
                     AND f.status = 'active'
                     AND ((p.status = 'rejected'  AND s.reviewed_at  < now() - make_interval(days => $1))
                       OR (p.status = 'withdrawn' AND p.cancelled_at < now() - make_interval(days => $1))
-                      OR (e.status = 'cancelled' AND e.cancelled_at < now() - make_interval(days => $1)))",
+                      OR (e.status = 'cancelled' AND e.cancelled_at < now() - make_interval(days => $1))
+                      OR (e.status = 'completed' AND p.status = 'pending' AND e.completed_at < now() - make_interval(days => $1)))",
                 [days.into()],
             ))
             .await?;
         Ok(res.rows_affected())
     }
 
-    /// Cleanup step 3a: claim up to `limit` non-active files whose upload URL has expired
-    /// and whose storage object has not yet been purged.
+    /// Cleanup step 3a: claim up to `limit` non-active files whose upload URL plus
+    /// `grace_seconds` has expired and whose storage object has not yet been purged.
     pub async fn claim_purge_batch(
         tx: &DatabaseTransaction,
         limit: i64,
+        grace_seconds: i64,
     ) -> ModelResult<Vec<PurgeCandidate>> {
         Ok(
             PurgeCandidate::find_by_statement(Statement::from_sql_and_values(
@@ -364,11 +404,11 @@ impl Model {
                FROM speaker_submission_files
               WHERE status IN ('superseded', 'rejected', 'expired', 'deleted')
                 AND object_deleted_at IS NULL
-                AND greatest(ended_at, upload_expires_at) <= now()
+                AND greatest(ended_at, upload_expires_at + ($2::bigint * interval '1 second')) <= now()
               ORDER BY id ASC
               LIMIT $1
               FOR UPDATE SKIP LOCKED",
-                [limit.into()],
+                [limit.into(), grace_seconds.into()],
             ))
             .all(tx)
             .await?,

@@ -15,7 +15,7 @@ use crate::{
     extractors::listing::{invalid_sort, PageParams},
     models::{
         _entities::{email_notifications, events, outbox_events},
-        email_notifications::{EmailStatus, Model as Email},
+        email_notifications::{EmailStatus, Model as Email, TYPE_EVENT_PUBLISHED},
         outbox_events::event_published_dedupe_key,
     },
     services::{email_notifications as emails, fetch_page},
@@ -54,7 +54,8 @@ pub struct EventSummary {
     pub counts: StatusCounts,
 }
 
-/// `GET /admin/events/{id}/notification-summary`. Drafts are fine for admins.
+/// `GET /admin/events/{id}/notification-summary` (#43): `event_published` fan-out delivery
+/// summary (excludes transactional `attendee_application_*` rows). Drafts are fine for admins.
 ///
 /// # Errors
 /// `forbidden`, `not_found` (unknown or malformed id), database errors.
@@ -79,6 +80,7 @@ pub async fn event_summary(
         .column(email_notifications::Column::Status)
         .column_as(email_notifications::Column::Id.count(), "n")
         .filter(email_notifications::Column::EventId.eq(event.id))
+        .filter(email_notifications::Column::NotificationType.eq(TYPE_EVENT_PUBLISHED))
         .group_by(email_notifications::Column::Status)
         .into_tuple()
         .all(&ctx.db)

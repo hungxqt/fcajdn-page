@@ -14,7 +14,8 @@ use serde::Deserialize;
 use validator::{Validate, ValidationError};
 
 use crate::{
-    controllers::events::{summary_list, EventListQuery, TITLE_MAX, TITLE_MIN},
+    authz::Actor,
+    controllers::events::{EventListQuery, TITLE_MAX, TITLE_MIN},
     errors::AppError,
     extractors::{
         current_user::RequireAdmin,
@@ -29,7 +30,11 @@ use crate::{
         events::{self, EventPatch, ListScope, LocationInput, NewEvent},
         registrations::{self, AttendeeFilter},
     },
-    views::{common::ListResponse, events::EventView, registrations::AttendeeView},
+    views::{
+        common::ListResponse,
+        events::{AdminEventSummaryView, AdminEventView},
+        registrations::{AttendeeView, AttendeesListResponse},
+    },
 };
 
 pub const DESCRIPTION_MAX: u64 = 20_000;
@@ -207,8 +212,13 @@ fn capacity_i32(value: i64) -> Result<i32> {
     i32::try_from(value).map_err(|_| loco_rs::Error::BadRequest("capacity out of range".into()))
 }
 
-fn admin_event_view(event: &crate::models::events::Model) -> EventView {
-    EventView::new(event, true, None, false)
+async fn admin_event_view(
+    ctx: &AppContext,
+    actor: &Actor,
+    event: &crate::models::events::Model,
+) -> Result<AdminEventView> {
+    let pending = events::pending_application_count_for_admin(ctx, actor, event.id).await?;
+    Ok(AdminEventView::new(event, pending))
 }
 
 /// `GET /api/v1/admin/events` (API-30): every event, drafts included.
@@ -219,8 +229,10 @@ async fn index(
     ValidQuery(query): ValidQuery<EventListQuery>,
 ) -> Result<Response> {
     let (filter, page) = query.into_filter(ListScope::Own)?;
-    let rows = events::list_admin(&ctx, &admin.actor, filter, &page).await?;
-    format::json(summary_list(rows))
+    let rows = events::list_admin_with_pending_counts(&ctx, &admin.actor, filter, &page).await?;
+    format::json(ListResponse::from_page(rows, |row| {
+        AdminEventSummaryView::new(&row.event, row.pending_application_count)
+    }))
 }
 
 /// `POST /api/v1/admin/events` (API-31).
@@ -298,7 +310,7 @@ async fn create(
         event
     };
 
-    let view = admin_event_view(&event);
+    let view = AdminEventView::new(&event, 0);
     format::render()
         .status(201)
         .header("Location", format!("/api/v1/admin/events/{}", event.pid))
@@ -349,7 +361,7 @@ async fn update(
         speaker_id: None,
     };
     let event = events::update(&ctx, &admin.actor, &event_id, patch).await?;
-    format::json(admin_event_view(&event))
+    format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
 /// `DELETE /api/v1/admin/events/{event_id}` (API-33).
@@ -371,7 +383,7 @@ async fn publish(
     Path(event_id): Path<String>,
 ) -> Result<Response> {
     let event = events::publish(&ctx, &admin.actor, &event_id).await?;
-    format::json(admin_event_view(&event))
+    format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
 /// `POST /api/v1/admin/events/{event_id}/cancel` (API-35).
@@ -383,7 +395,7 @@ async fn cancel(
     ValidJson(params): ValidJson<CancelParams>,
 ) -> Result<Response> {
     let event = events::cancel(&ctx, &admin.actor, &event_id, params.reason).await?;
-    format::json(admin_event_view(&event))
+    format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
 /// `GET /api/v1/admin/events/{event_id}/registrations` (API-36).
@@ -395,9 +407,22 @@ async fn attendees(
     ValidQuery(query): ValidQuery<AttendeesQuery>,
 ) -> Result<Response> {
     let filter = AttendeeFilter::parse(query.status.as_deref(), query.sort.as_deref())?;
-    let page =
-        registrations::list_attendees(&ctx, &admin.actor, &event_id, filter, &query.page).await?;
-    format::json(ListResponse::from_page(page, AttendeeView::new))
+    let (page, summary) =
+        registrations::list_attendees_v14(&ctx, &admin.actor, &event_id, filter, &query.page)
+            .await?;
+    let event = events::get_for_viewer(&ctx, Some(&admin.actor), &event_id)
+        .await?
+        .event;
+    let data = page
+        .page
+        .into_iter()
+        .map(|row| AttendeeView::new(row, &event))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    format::json(AttendeesListResponse {
+        data,
+        meta: page.meta,
+        summary: summary.into(),
+    })
 }
 
 pub fn routes() -> Routes {

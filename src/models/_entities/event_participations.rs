@@ -6,22 +6,25 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, DeriveEntityModel, Serialize, Deserialize)]
 #[sea_orm(table_name = "event_participations")]
 pub struct Model {
-    #[sea_orm(primary_key)]
+    #[sea_orm(primary_key, unique_key = "uq_event_participations_id_type")]
     pub id: i64,
     #[sea_orm(unique)]
     pub pid: Uuid,
     pub event_id: i64,
     pub user_id: i64,
-    pub participation_type: String,
     pub status: String,
     pub registered_at: DateTimeWithTimeZone,
     pub cancelled_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    #[sea_orm(unique_key = "uq_event_participations_id_type")]
+    pub participation_type: String,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::attendee_applications::Entity")]
+    AttendeeApplications,
     #[sea_orm(
         belongs_to = "super::events::Entity",
         from = "Column::EventId",
@@ -30,6 +33,8 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Events,
+    #[sea_orm(has_many = "super::speaker_submissions::Entity")]
+    SpeakerSubmissions,
     #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::UserId",
@@ -38,8 +43,12 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Users,
-    #[sea_orm(has_one = "super::speaker_submissions::Entity")]
-    SpeakerSubmissions,
+}
+
+impl Related<super::attendee_applications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AttendeeApplications.def()
+    }
 }
 
 impl Related<super::events::Entity> for Entity {
@@ -48,14 +57,14 @@ impl Related<super::events::Entity> for Entity {
     }
 }
 
-impl Related<super::users::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Users.def()
-    }
-}
-
 impl Related<super::speaker_submissions::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSubmissions.def()
+    }
+}
+
+impl Related<super::users::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Users.def()
     }
 }

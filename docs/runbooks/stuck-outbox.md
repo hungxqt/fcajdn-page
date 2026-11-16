@@ -26,22 +26,24 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exe
 Check query #1 (`outbox_events`), #3 (`pg_loco_queue`), #4 (`expired_*_leases_5m`), and #5 (fan-out cursor progress).
 
 ### Case A: `processing` Row with Expired Lease (`expired_outbox_leases_5m > 0`)
-A worker crashed mid-fan-out, or the scheduler stopped calling `outbox_sweep`. Verify `worker` is healthy, then run the sweep immediately:
+A worker crashed mid-fan-out or mid-dispatch, or the scheduler stopped calling `outbox_sweep`. Verify `worker` is healthy, then run the sweep immediately:
 ```sh
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
   --profile tools run --rm --no-deps api task outbox_sweep
 ```
-`outbox_sweep` reclaims rows whose `lease_expires_at < now()`, increments `attempts`, and resumes keyset fan-out safely from `fanout_cursor` without creating duplicate `email_notifications` (Q13 idempotency via `dedupe_key = 'event_published:' || event_id || ':' || user_id`).
+`outbox_sweep` reclaims rows whose `lease_expires_at < now()`, increments `attempts`, and safely resumes:
+- For `event.published` (`aggregate_type = 'event'`): resumes keyset fan-out from `fanout_cursor` without creating duplicate `email_notifications` (Q13 idempotency via `dedupe_key = 'event_published:' || event_id || ':' || user_id`).
+- For v1.4 transactional types (`attendee_application.received`, `attendee_application.reviewed`; `aggregate_type = 'attendee_application'`, `fanout_upper_bound IS NULL`): inserts or skips idempotently via `dedupe_key` (`attendee_application_received:<id>` / `attendee_application_reviewed:<id>:<decision>`) and sends no email if the application state changed before dispatch.
 
 ### Case B: `outbox_events` in `failed` State (`outbox_failed > 0`)
-The outbox row exhausted `outbox_max_attempts` (6). Inspect `last_error` first:
+The outbox row exhausted `outbox_max_attempts` (6) or failed permanently (`unknown_event_type`, e.g. an older worker binary claimed a `attendee_application.*` row before upgrade per `V58`). Inspect `last_error` first (do not log or copy any user PII):
 ```sql
-SELECT id, event_type, aggregate_id, attempts, fanout_cursor, fanout_upper_bound, last_error, failed_at
+SELECT id, event_type, aggregate_type, aggregate_id, attempts, fanout_cursor, fanout_upper_bound, last_error, failed_at
 FROM outbox_events
 WHERE status = 'failed'
 ORDER BY id;
 ```
-After resolving the underlying DB issue (for example lock contention or statement timeout), re-arm the row while preserving `fanout_cursor` so already-inserted recipients are skipped cleanly:
+After resolving the underlying DB or worker-version issue (for example upgrading `worker` for `unknown_event_type`, or fixing lock contention / statement timeout), re-arm the row while preserving `fanout_cursor` so already-inserted recipients are skipped cleanly:
 ```sql
 UPDATE outbox_events
    SET status = 'pending',

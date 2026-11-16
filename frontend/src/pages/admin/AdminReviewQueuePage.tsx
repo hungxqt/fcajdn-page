@@ -8,6 +8,7 @@ import { Pagination } from '../../components/ui/Pagination';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
+  computeEffectiveSubmissionStatus,
   formatEventDateTime,
   submissionStatusBadgeTone,
   submissionStatusLabel,
@@ -131,47 +132,62 @@ export function AdminReviewQueuePage() {
                 </tr>
               </thead>
               <tbody>
-                {result.data.map((item) => (
-                  <tr key={item.id}>
-                    <td>
-                      <Link
-                        to={`/admin/submissions/${item.id}`}
-                        className="font-semibold"
-                        style={{ textDecoration: 'underline' }}
-                      >
-                        {item.topic_title}
-                      </Link>
-                      <div className="text-xs text-subtle mt-1">{item.event.title}</div>
-                    </td>
-                    <td>
-                      <div className="font-medium">{item.applicant.name}</div>
-                      <div className="text-xs text-subtle">{item.applicant.email}</div>
-                    </td>
-                    <td>
-                      <Badge tone={submissionStatusBadgeTone(item.status)}>
-                        {submissionStatusLabel(item.status)}
-                      </Badge>
-                    </td>
-                    <td>
-                      {item.has_file ? (
-                        <Badge tone="outline">
-                          <FileText size={12} aria-hidden="true" />
-                          Có slide
+                {result.data.map((item) => {
+                  const effectiveStatus = computeEffectiveSubmissionStatus(
+                    item.status,
+                    item.event.status,
+                    item.effective_status,
+                  );
+                  const canReviewItem =
+                    item.status === 'pending' && item.event.status === 'published';
+
+                  return (
+                    <tr key={item.id}>
+                      <td>
+                        <Link
+                          to={`/admin/submissions/${item.id}`}
+                          className="font-semibold"
+                          style={{ textDecoration: 'underline' }}
+                        >
+                          {item.topic_title}
+                        </Link>
+                        <div className="text-xs text-subtle mt-1">{item.event.title}</div>
+                      </td>
+                      <td>
+                        <div className="font-medium">{item.applicant.name}</div>
+                        <div className="text-xs text-subtle">{item.applicant.email}</div>
+                      </td>
+                      <td>
+                        <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
+                          {submissionStatusLabel(effectiveStatus)}
                         </Badge>
-                      ) : (
-                        <span className="text-xs text-subtle">Chưa có</span>
-                      )}
-                    </td>
-                    <td className="tabular-nums text-xs text-muted">
-                      {formatEventDateTime(item.submitted_at)}
-                    </td>
-                    <td>
-                      <Link to={`/admin/submissions/${item.id}`} className="btn btn-primary btn-sm">
-                        Xem &amp; Xét duyệt
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td>
+                        {item.has_file ? (
+                          <Badge tone="outline">
+                            <FileText size={12} aria-hidden="true" />
+                            Có slide
+                          </Badge>
+                        ) : (
+                          <span className="text-xs text-subtle">Chưa có</span>
+                        )}
+                      </td>
+                      <td className="tabular-nums text-xs text-muted">
+                        {formatEventDateTime(item.submitted_at)}
+                      </td>
+                      <td>
+                        <Link
+                          to={`/admin/submissions/${item.id}`}
+                          className={
+                            canReviewItem ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'
+                          }
+                        >
+                          {canReviewItem ? 'Xem & Xét duyệt' : 'Xem chi tiết'}
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

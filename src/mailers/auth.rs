@@ -119,6 +119,7 @@ mod tests {
             },
             notifications: NotificationSettings::default(),
             submission_files: Default::default(),
+            registration: Default::default(),
         }
     }
 

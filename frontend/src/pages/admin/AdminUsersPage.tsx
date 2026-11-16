@@ -350,13 +350,16 @@ export function AdminUsersPage() {
             </div>
             <div className="text-sm tabular-nums">
               <strong>Lượt đăng ký tham dự:</strong> {selectedUser.registration_count}
+              {selectedUser.pending_application_count !== undefined
+                ? ` · Đơn chờ duyệt: ${selectedUser.pending_application_count}`
+                : ''}
               {selectedUser.speaker_submission_count !== undefined
                 ? ` · Đề xuất diễn giả: ${selectedUser.speaker_submission_count}`
                 : ''}
             </div>
             {selectedUser.status === 'suspended' ? (
               <Alert tone="destructive">
-                Đã bị khóa{selectedUser.suspended_reason ? `: ${selectedUser.suspended_reason}` : '.'}
+                Đã bị khóa{selectedUser.status_reason ? `: ${selectedUser.status_reason}` : '.'}
               </Alert>
             ) : (
               <TextareaField

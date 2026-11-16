@@ -2,6 +2,7 @@
 
 pub mod prelude;
 
+pub mod attendee_applications;
 pub mod email_notifications;
 pub mod event_participations;
 #[allow(deprecated)]

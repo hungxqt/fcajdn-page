@@ -13,6 +13,9 @@ mod m20261302_000001_backfill_speakers;
 mod m20261303_000001_transition_user_roles;
 mod m20261304_000001_speaker_submission_files;
 mod m20261305_000001_contract_legacy_speaker;
+mod m20261306_000001_add_participation_user_event_index;
+mod m20261401_000001_attendee_applications;
+mod m20261402_000001_attendee_notification_types;
 
 pub struct Migrator;
 
@@ -31,6 +34,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261303_000001_transition_user_roles::Migration),
             Box::new(m20261304_000001_speaker_submission_files::Migration),
             Box::new(m20261305_000001_contract_legacy_speaker::Migration),
+            Box::new(m20261306_000001_add_participation_user_event_index::Migration),
+            Box::new(m20261401_000001_attendee_applications::Migration),
+            Box::new(m20261402_000001_attendee_notification_types::Migration),
             // inject-above (do not remove this comment)
         ]
     }

@@ -1,6 +1,16 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Calendar, ClipboardCheck, LogOut, Mail, Shield, Ticket, User, Users } from 'lucide-react';
+import {
+  Calendar,
+  ClipboardCheck,
+  LogOut,
+  Mail,
+  Shield,
+  Ticket,
+  User,
+  UserCheck,
+  Users,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { Button } from '../ui/Button';
 
@@ -105,6 +115,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Calendar size={15} />
                 <span>Sự kiện</span>
+              </NavLink>
+              <NavLink
+                to="/admin/registrations"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <UserCheck size={15} />
+                <span>Duyệt tham dự</span>
               </NavLink>
               <NavLink
                 to="/admin/review"

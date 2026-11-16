@@ -4,7 +4,7 @@
 -- outbox_events and email_notifications (purge); see src/services/events.rs and
 -- src/tasks/purge_history.rs.
 \set ON_ERROR_STOP on
-REVOKE DELETE ON users, speaker_applications, event_participations, speaker_submissions, speaker_submission_files FROM app_runtime;
+REVOKE DELETE ON users, speaker_applications, event_participations, attendee_applications, speaker_submissions, speaker_submission_files FROM app_runtime;
 -- v1.3 M3+: legacy v1.2 speaker tables are frozen read-only for the runtime role (design 19.2.2, 19.3.4).
 REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime;
 -- Migration bookkeeping is read-only for the runtime role.

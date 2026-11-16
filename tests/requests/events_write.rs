@@ -126,7 +126,7 @@ async fn admin_creates_a_draft() {
             format!("/api/v1/admin/events/{id}")
         );
 
-        // The v1.3 key set, nulls present, no numeric ids.
+        // The v1.4 AdminEventView key set, nulls present, no numeric ids.
         let mut keys: Vec<&str> = body
             .as_object()
             .unwrap()
@@ -148,9 +148,11 @@ async fn admin_creates_a_draft() {
                 "id",
                 "location",
                 "max_speakers",
+                "pending_application_count",
                 "published_at",
                 "registered_count",
                 "registration_closes_at",
+                "registration_window",
                 "seats_remaining",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
@@ -162,6 +164,9 @@ async fn admin_creates_a_draft() {
                 "viewer"
             ]
         );
+        assert_eq!(body["pending_application_count"], 0);
+        assert_eq!(body["registration_window"]["is_open"], false);
+        assert!(body["registration_window"]["closes_at"].is_null());
         assert_eq!(body["status"], "draft");
         assert_eq!(body["title"], "Rust in production");
         assert_eq!(body["timezone"], "Asia/Ho_Chi_Minh");

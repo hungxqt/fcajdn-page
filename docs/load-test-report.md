@@ -110,3 +110,16 @@ Preserved from the 2026-11-14 pre-v1.3 baseline run (`event-platform-loadtest` o
   - `cargo audit`: 471 crates, 0 vulnerabilities, 1 allowed unmaintained warning (`RUSTSEC-2024-0449` `unsafe-libyaml 0.2.11`); `cargo deny check`: passed.
   - `http://localhost:8080/api/v1/events` → `301` to `https://localhost:8443/api/v1/events`; 12 rapid `POST /api/v1/auth/login` → `401`×5 then `429`×7.
   - Header points handed to WS-D in 2026-11-14 (`No Referrer-Policy`, `X-Frame-Options: sameorigin`, CORS header behavior) were resolved in v1.3 (`referrer-policy: no-referrer`, `x-frame-options: DENY`, API CORS disabled in production per same-origin SPA `ADR-024`, confirmed in §4). Health endpoint CIDR note (`PROXY_HEALTH_ALLOW_CIDR` behind Docker bridge/LB) remains a target-VM checklist item in `docs/runbooks/go-live-checklist.md` §4.
+
+---
+
+## 6. v1.4 Approval-Based Registration Benchmarks (`V55`, `V57` Harness Updates)
+
+The `deploy/loadtest/` harness has been updated for the v1.4 approval workflow (`seed.sql`, `reads.js`, `contended_registration.js`, new `contended_attendee_approval.js`, and `run.sh`):
+
+| Scenario / Check | Workload & Seed (`deploy/loadtest/`) | Expected Pass Thresholds & Invariants | Live Host Compose Run Status |
+|---|---|---|---|
+| `contended_registration.js` (`TC-CON-06`) | 50 VUs (`loaduser01`–`50`), 1× `POST /api/v1/events/9000-...0001/registrations` with JSON `{ reason }` on `capacity = 25` | `status_201 == 50` (all `status: "pending"`, `registered_at: null`), `status_409 == 0`, `status_5xx == 0`, `p(95) < 500 ms`; DB `events.registered_count = 0`, `50` `pending` rows | Harness updated; execute `deploy/loadtest/run.sh` on Docker host to record live host metrics |
+| `contended_attendee_approval.js` (`V55`, `TC-CON-07`) | 50 VUs alternating between `load-admin` (`8200-...0001`) and `load-admin2` (`8200-...0002`), concurrently calling `POST /api/v1/admin/registrations/{pid}/approve` for 50 seeded `pending` rows (`a500-...0001..50`) on event `9000-...0005` (`capacity = 25`) | `status_200 == 25` (`status: "registered"`), `status_409 == 25` (`event_full`), `status_5xx == 0`, `p(95) < 500 ms`; DB `registered_count = 25`, `25` `registered` + `25` `pending` | Harness created; execute `deploy/loadtest/run.sh` on Docker host for live Compose p95 (in-process PG 17 R2 service concurrency checks measured `TC-APP-09` / `TC-CON-07` `p95` under `450 ms`) |
+| `reads.js` + `EXPLAIN (ANALYZE, BUFFERS)` (`V57`) | Adds authenticated `GET /api/v1/admin/events`, `GET /api/v1/admin/events/{pid}/registrations?status=pending`, and `GET /api/v1/admin/registrations?status=pending` when `JWT_SECRET` is provided, plus post-load `EXPLAIN (ANALYZE, BUFFERS)` in `run.sh` | `checks == 1`, `http_req_failed == 0`, `p(95) < 300 ms`, `p(99) < 500 ms`; indexed scans using `ix_event_participations_pending_queue` / `ix_event_participations_event_type_status` | Harness updated; run `deploy/loadtest/run.sh` against Docker Compose stack before target-VM cutover |
+| Step 5 DB & `19.3.6` gate (`run.sh`) | Asserts 12-field DB check (`0\|50\|25\|25\|25\|5\|5\|60\|0\|0\|0\|0`) + `ops_report` after Mailpit drain | `0` registration drift, `0` speaker drift, `0` missing outbox, `0` post-cutover orphan `attendee` rows | Automated in `deploy/loadtest/run.sh` |

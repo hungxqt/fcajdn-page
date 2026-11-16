@@ -135,9 +135,14 @@ export function MySubmissionDetailPage() {
     submission.event.status,
     submission.effective_status,
   );
+  const isEventPublished = submission.event.status === 'published';
+  const canEdit = submission.can_edit && submission.status === 'pending' && isEventPublished;
   const canWithdraw =
+    (submission.status === 'pending' || submission.status === 'approved') && isEventPublished;
+  const canManageFiles =
+    submission.can_manage_files &&
     (submission.status === 'pending' || submission.status === 'approved') &&
-    submission.event.status === 'published';
+    isEventPublished;
 
   return (
     <div style={{ maxWidth: 860, margin: '0 auto' }} className="flex flex-col gap-5">
@@ -156,6 +161,27 @@ export function MySubmissionDetailPage() {
 
       {actionMsg ? <Alert tone="success">{actionMsg}</Alert> : null}
       {editError && !editing ? <Alert tone="destructive">{editError}</Alert> : null}
+
+      {effective === 'event_completed' ? (
+        <Alert
+          tone="info"
+          title={
+            submission.status === 'pending'
+              ? 'Sự kiện đã kết thúc — Đề xuất không được xét duyệt'
+              : 'Sự kiện đã kết thúc'
+          }
+        >
+          {submission.status === 'pending'
+            ? 'Sự kiện đã kết thúc khi đề xuất vẫn đang chờ duyệt, nên đề xuất giữ trạng thái hiệu lực "Sự kiện đã kết thúc" và không thể chỉnh sửa, rút hoặc tải lên/xóa slide mới. Tệp slide hiện có (nếu có) vẫn có thể tải xuống cho đến khi hệ thống dọn theo thời hạn lưu trữ sau khi sự kiện kết thúc.'
+            : 'Sự kiện này đã kết thúc nên không thể chỉnh sửa, rút đề xuất hoặc thay đổi tệp slide. Tệp slide đã duyệt vẫn có thể tải xuống.'}
+        </Alert>
+      ) : effective === 'event_cancelled' ? (
+        <Alert tone="warning" title="Sự kiện đã bị hủy">
+          Sự kiện này đã bị hủy nên đề xuất không còn hiệu lực xét duyệt và các thao tác chỉnh sửa,
+          rút đề xuất hoặc tải lên/xóa slide đã bị khóa. Tệp slide hiện có (nếu còn trong thời hạn
+          lưu trữ) vẫn có thể tải xuống trước khi hệ thống tự động dọn.
+        </Alert>
+      ) : null}
 
       <Card>
         <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -179,7 +205,7 @@ export function MySubmissionDetailPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {submission.can_edit && !editing ? (
+            {canEdit && !editing ? (
               <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                 <Edit3 size={14} />
                 Chỉnh sửa đề xuất
@@ -216,7 +242,7 @@ export function MySubmissionDetailPage() {
           </Alert>
         ) : null}
 
-        {editing ? (
+        {canEdit && editing ? (
           <div className="mt-6">
             <SubmissionForm
               initialValues={{
@@ -290,9 +316,12 @@ export function MySubmissionDetailPage() {
       </Card>
 
       <SlideUploader
+        key={submission.id}
         submissionId={submission.id}
         activeFile={submission.file}
-        canManageFiles={submission.can_manage_files}
+        canManageFiles={canManageFiles}
+        eventStatus={submission.event.status}
+        submissionStatus={submission.status}
         materialsClosesAt={eventInfo?.speaker_materials_closes_at}
         onChanged={loadSubmission}
       />

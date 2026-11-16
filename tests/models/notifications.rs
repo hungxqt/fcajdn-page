@@ -699,3 +699,114 @@ async fn boot_shares_the_rate_limiter_and_validated_settings() {
     assert_eq!(settings.notifications.max_sends_per_second, 1000);
     assert_eq!(settings.notifications.send_timeout_seconds, 2);
 }
+
+#[tokio::test]
+#[serial]
+async fn m20261402_constraints_are_validated_and_enforce_transactional_types() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let u = user(ctx, "noti-constraints@example.com").await;
+    let ev = event(ctx, u.id).await;
+
+    // 1. Both expanded CHECK constraints exist and are fully validated (convalidated = true).
+    for (table, constraint) in [
+        ("outbox_events", "ck_outbox_events_type"),
+        ("email_notifications", "ck_email_notifications_type"),
+        (
+            "notification_preferences",
+            "ck_notification_preferences_type",
+        ),
+    ] {
+        let row = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DbBackend::Postgres,
+                "SELECT c.convalidated
+                   FROM pg_constraint c
+                   JOIN pg_class t ON t.oid = c.conrelid
+                  WHERE t.relname = $1::text AND c.conname = $2::text",
+                vec![table.into(), constraint.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap_or_else(|| panic!("missing constraint {constraint} on {table}"));
+        let validated: bool = row.try_get("", "convalidated").unwrap();
+        assert!(validated, "{constraint} on {table} must be validated");
+    }
+
+    // 2. outbox_events accepts attendee_application.* (with fanout_upper_bound = NULL) and rejects unknown.
+    for (idx, event_type) in [
+        "attendee_application.received",
+        "attendee_application.reviewed",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let app_id = 100 + idx as i64;
+        ctx.db
+            .execute_unprepared(&format!(
+                "INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+                 VALUES ('{event_type}', 'attendee_application', {app_id}, 'test:{event_type}:{app_id}',
+                         jsonb_build_object('application_id', {app_id}))"
+            ))
+            .await
+            .unwrap_or_else(|e| panic!("{event_type} should be accepted: {e}"));
+    }
+    expect_violation(
+        &ctx.db,
+        "INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+         VALUES ('attendee_application.unknown', 'attendee_application', 1, 'test:unknown:1', '{}'::jsonb)",
+        "23514",
+        "ck_outbox_events_type",
+    )
+    .await;
+
+    // 3. email_notifications accepts attendee_application_* and rejects unknown.
+    for (idx, notif_type) in [
+        "attendee_application_received",
+        "attendee_application_reviewed",
+    ]
+    .iter()
+    .enumerate()
+    {
+        ctx.db
+            .execute_unprepared(&format!(
+                "INSERT INTO email_notifications
+                        (pid, notification_type, user_id, event_id, recipient_email, dedupe_key, status, available_at)
+                 VALUES (gen_random_uuid(), '{notif_type}', {}, {}, '{}', 'test:{notif_type}:{}', 'pending', now())",
+                u.id, ev.id, u.email, idx
+            ))
+            .await
+            .unwrap_or_else(|e| panic!("{notif_type} should be accepted: {e}"));
+    }
+    expect_violation(
+        &ctx.db,
+        &format!(
+            "INSERT INTO email_notifications
+                    (pid, notification_type, user_id, event_id, recipient_email, dedupe_key, status, available_at)
+             VALUES (gen_random_uuid(), 'attendee_application_unknown', {}, {}, '{}', 'test:bad:1', 'pending', now())",
+            u.id, ev.id, u.email
+        ),
+        "23514",
+        "ck_email_notifications_type",
+    )
+    .await;
+
+    // 4. notification_preferences STILL rejects transactional attendee types.
+    for notif_type in [
+        "attendee_application_received",
+        "attendee_application_reviewed",
+    ] {
+        expect_violation(
+            &ctx.db,
+            &format!(
+                "INSERT INTO notification_preferences (user_id, notification_type, email_enabled)
+                 VALUES ({}, '{notif_type}', true)",
+                u.id
+            ),
+            "23514",
+            "ck_notification_preferences_type",
+        )
+        .await;
+    }
+}

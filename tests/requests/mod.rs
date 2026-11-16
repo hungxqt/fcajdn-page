@@ -1,4 +1,5 @@
 mod admin_notifications;
+mod admin_registrations;
 
 mod admin_users;
 mod auth;
@@ -13,4 +14,5 @@ mod ops_report;
 mod registrations_read;
 mod registrations_write;
 mod security_fixes;
+mod speaker_submissions;
 mod submission_files;

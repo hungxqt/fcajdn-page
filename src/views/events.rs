@@ -5,14 +5,7 @@ use chrono::Utc;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::{
-    authz::policies,
-    models::{
-        _entities::events,
-        event_participations::{ParticipationType, RegistrationStatus, SpeakerParticipationStatus},
-    },
-    views::common::rfc3339,
-};
+use crate::{authz::policies, models::_entities::events, views::common::rfc3339};
 
 #[derive(Debug, Serialize)]
 pub struct LocationView {
@@ -28,6 +21,43 @@ pub struct SpeakerApplicationWindowView {
     pub enabled: bool,
     pub closes_at: Option<String>,
     pub is_open: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct RegistrationWindowView {
+    pub closes_at: Option<String>,
+    pub is_open: bool,
+}
+
+fn build_registration_window(
+    event: &events::Model,
+    now: chrono::DateTime<Utc>,
+) -> RegistrationWindowView {
+    let deadline = event
+        .registration_closes_at
+        .unwrap_or(event.starts_at)
+        .to_utc();
+    RegistrationWindowView {
+        closes_at: event.registration_closes_at.map(rfc3339),
+        is_open: event.status == "published" && now < deadline,
+    }
+}
+
+fn build_speaker_application_window(
+    event: &events::Model,
+    now: chrono::DateTime<Utc>,
+) -> SpeakerApplicationWindowView {
+    let deadline = event
+        .speaker_application_closes_at
+        .unwrap_or(event.starts_at)
+        .to_utc();
+    SpeakerApplicationWindowView {
+        enabled: event.speaker_applications_enabled,
+        closes_at: event.speaker_application_closes_at.map(rfc3339),
+        is_open: event.status == "published"
+            && event.speaker_applications_enabled
+            && now < deadline,
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,6 +89,7 @@ pub struct EventView {
     pub registered_count: i32,
     pub seats_remaining: i32,
     pub registration_closes_at: Option<String>,
+    pub registration_window: RegistrationWindowView,
     pub cancellation_deadline: Option<String>,
     pub speaker_application_window: SpeakerApplicationWindowView,
     pub speaker_materials_closes_at: Option<String>,
@@ -80,27 +111,16 @@ impl EventView {
         viewer_participation: Option<ViewerParticipationView>,
         is_guest: bool,
     ) -> Self {
-        let has_registered = viewer_participation.as_ref().is_some_and(|p| {
-            (p.kind == ParticipationType::Attendee.as_str()
-                && p.status == RegistrationStatus::Registered.as_str())
-                || (p.kind == ParticipationType::Speaker.as_str()
-                    && p.status == SpeakerParticipationStatus::Approved.as_str())
-        });
-        let show_online_url = policies::can_view_online_url(viewer_is_admin, has_registered);
+        let show_online_url = policies::can_view_online_url(
+            viewer_is_admin,
+            viewer_participation
+                .as_ref()
+                .map(|p| (p.kind.as_str(), p.status.as_str())),
+        );
 
-        let window_deadline = event
-            .speaker_application_closes_at
-            .unwrap_or(event.starts_at)
-            .to_utc();
-        let is_window_open = event.status == "published"
-            && event.speaker_applications_enabled
-            && Utc::now() < window_deadline;
-
-        let speaker_application_window = SpeakerApplicationWindowView {
-            enabled: event.speaker_applications_enabled,
-            closes_at: event.speaker_application_closes_at.map(rfc3339),
-            is_open: is_window_open,
-        };
+        let now = Utc::now();
+        let registration_window = build_registration_window(event, now);
+        let speaker_application_window = build_speaker_application_window(event, now);
 
         let viewer = if is_guest {
             None
@@ -129,6 +149,7 @@ impl EventView {
             registered_count: event.registered_count,
             seats_remaining: event.capacity - event.registered_count,
             registration_closes_at: event.registration_closes_at.map(rfc3339),
+            registration_window,
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),
             speaker_application_window,
             speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
@@ -159,6 +180,7 @@ pub struct EventSummaryView {
     pub registered_count: i32,
     pub seats_remaining: i32,
     pub registration_closes_at: Option<String>,
+    pub registration_window: RegistrationWindowView,
     pub cancellation_deadline: Option<String>,
     pub speaker_application_window: SpeakerApplicationWindowView,
     pub speaker_materials_closes_at: Option<String>,
@@ -174,19 +196,9 @@ pub struct EventSummaryView {
 impl EventSummaryView {
     #[must_use]
     pub fn new(event: &events::Model) -> Self {
-        let window_deadline = event
-            .speaker_application_closes_at
-            .unwrap_or(event.starts_at)
-            .to_utc();
-        let is_window_open = event.status == "published"
-            && event.speaker_applications_enabled
-            && Utc::now() < window_deadline;
-
-        let speaker_application_window = SpeakerApplicationWindowView {
-            enabled: event.speaker_applications_enabled,
-            closes_at: event.speaker_application_closes_at.map(rfc3339),
-            is_open: is_window_open,
-        };
+        let now = Utc::now();
+        let registration_window = build_registration_window(event, now);
+        let speaker_application_window = build_speaker_application_window(event, now);
 
         Self {
             id: event.pid,
@@ -205,6 +217,7 @@ impl EventSummaryView {
             registered_count: event.registered_count,
             seats_remaining: event.capacity - event.registered_count,
             registration_closes_at: event.registration_closes_at.map(rfc3339),
+            registration_window,
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),
             speaker_application_window,
             speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
@@ -215,6 +228,43 @@ impl EventSummaryView {
             cancellation_reason: event.cancellation_reason.clone(),
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
+        }
+    }
+}
+
+/// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`): `EventView` plus
+/// `pending_application_count` (never exposed on public `EventView` per design 8.5.1).
+#[derive(Debug, Serialize)]
+pub struct AdminEventView {
+    #[serde(flatten)]
+    pub event: EventView,
+    pub pending_application_count: i64,
+}
+
+impl AdminEventView {
+    #[must_use]
+    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
+        Self {
+            event: EventView::new(event, true, None, false),
+            pending_application_count,
+        }
+    }
+}
+
+/// Admin list item (`API-30`): `EventSummaryView` plus `pending_application_count`.
+#[derive(Debug, Serialize)]
+pub struct AdminEventSummaryView {
+    #[serde(flatten)]
+    pub event: EventSummaryView,
+    pub pending_application_count: i64,
+}
+
+impl AdminEventSummaryView {
+    #[must_use]
+    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
+        Self {
+            event: EventSummaryView::new(event),
+            pending_application_count,
         }
     }
 }

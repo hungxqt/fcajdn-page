@@ -1,0 +1,1 @@
+Đã nhận đơn đăng ký tham dự: {{ event.title }}

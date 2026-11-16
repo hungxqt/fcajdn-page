@@ -73,18 +73,31 @@ async fn admin(request: &TestServer, ctx: &AppContext, email: &str) -> (users::M
     (user, login(request, email, TEST_PASSWORD).await)
 }
 
-/// Register through the API; returns the registration id.
+/// Submit an attendee application through the API; returns the registration id (`pending`).
 async fn register(request: &TestServer, token: &str, event: &str) -> String {
     let answer = send(
         request,
         "POST",
         &format!("{EVENTS}/{event}/registrations"),
         Some(token),
-        None,
+        Some(&json!({ "reason": "Attending for production security review." })),
     )
     .await;
     assert_eq!(answer.status, 201, "{}", answer.text);
     answer.json()["id"].as_str().unwrap().to_string()
+}
+
+/// Approve a pending attendee application through API-50.
+async fn approve_reg(request: &TestServer, admin_token: &str, reg_id: &str) {
+    let answer = send(
+        request,
+        "POST",
+        &format!("/api/v1/admin/registrations/{reg_id}/approve"),
+        Some(admin_token),
+        None,
+    )
+    .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
 }
 
 async fn registrations_of(ctx: &AppContext) -> Vec<event_participations::Model> {
@@ -239,6 +252,7 @@ async fn attendee_email_is_visible_to_admins_only() {
         let (attendee, attendee_token) = user(&request, &ctx, ATTENDEE_EMAIL).await;
         let event = insert_event(&ctx, owner.id, "published", &[]).await;
         let reg = register(&request, &attendee_token, &event).await;
+        approve_reg(&request, &admin_token, &reg).await;
 
         // Positive control: the admins see the attendee email on the admin route.
         let list = format!("{ADMIN_EVENTS}/{event}/registrations");
@@ -285,10 +299,11 @@ async fn list_attendees_applies_the_email_policy_itself() {
     request::<App, _, _>(|request, ctx| async move {
         let (owner, _) = admin(&request, &ctx, "owner@example.test").await;
         let (plain_user, _) = user(&request, &ctx, "plain@example.test").await;
-        let (boss, _) = admin(&request, &ctx, "boss@example.test").await;
+        let (boss, boss_token) = admin(&request, &ctx, "boss@example.test").await;
         let (_, attendee_token) = user(&request, &ctx, ATTENDEE_EMAIL).await;
         let event = insert_event(&ctx, owner.id, "published", &[]).await;
-        register(&request, &attendee_token, &event).await;
+        let reg = register(&request, &attendee_token, &event).await;
+        approve_reg(&request, &boss_token, &reg).await;
         let page = event_platform::extractors::listing::PageParams::default();
         let filter = || AttendeeFilter::parse(None, None).unwrap();
 
@@ -385,12 +400,24 @@ async fn registration_views_carry_no_numeric_ids_or_secrets() {
             "POST",
             &format!("{EVENTS}/{event}/registrations"),
             Some(&token),
-            None,
+            Some(&json!({ "reason": "Attending for production security review." })),
         )
         .await;
-        assert_eq!(created.status, 201);
+        assert_eq!(created.status, 201, "{}", created.text);
         let id = created.json()["id"].as_str().unwrap().to_string();
         assert_clean(&created.json(), "register");
+        assert!(created.json()["application"].get("reviewed_by").is_none());
+
+        let approved = send(
+            &request,
+            "POST",
+            &format!("/api/v1/admin/registrations/{id}/approve"),
+            Some(&admin_token),
+            Some(&json!({ "review_note": "Approved after security check." })),
+        )
+        .await;
+        assert_eq!(approved.status, 200, "{}", approved.text);
+        assert_clean(&approved.json(), "approve");
 
         let mut answers = vec![
             (
@@ -423,6 +450,28 @@ async fn registration_views_carry_no_numeric_ids_or_secrets() {
                 )
                 .await,
             ),
+            (
+                "admin registrations list",
+                send(
+                    &request,
+                    "GET",
+                    "/api/v1/admin/registrations?status=registered",
+                    Some(&admin_token),
+                    None,
+                )
+                .await,
+            ),
+            (
+                "admin registration show",
+                send(
+                    &request,
+                    "GET",
+                    &format!("/api/v1/admin/registrations/{id}"),
+                    Some(&admin_token),
+                    None,
+                )
+                .await,
+            ),
         ];
         answers.push((
             "cancel",
@@ -444,10 +493,10 @@ async fn registration_views_carry_no_numeric_ids_or_secrets() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// No echo of submitted text
+// No echo of submitted text & TC-APP-18 reason/review_note privacy
 // ---------------------------------------------------------------------------------------------
 
-/// Rejected input (bad query values, bad ids, junk bodies) is never echoed back.
+/// Rejected input (bad query values, bad ids, junk bodies, bad reason/review_note) is never echoed.
 #[tokio::test]
 #[serial]
 async fn submitted_text_is_never_echoed() {
@@ -457,11 +506,19 @@ async fn submitted_text_is_never_echoed() {
         let event = insert_event(&ctx, owner.id, "published", &[]).await;
         let id = register(&request, &token, &event).await;
         let junk = json!({"status": MARKER, "note": MARKER, "user_id": MARKER});
+        let too_long_reason = json!({"reason": format!("{MARKER}{}", "a".repeat(1005))});
+        let too_long_note = json!({"review_note": format!("{MARKER}{}", "a".repeat(1005))});
 
         let attendees = format!("{ADMIN_EVENTS}/{event}/registrations");
         let cases: Vec<(String, &str, Option<&str>, Option<&Value>)> = vec![
             (format!("{MINE}?status={MARKER}"), "GET", Some(&token), None),
             (format!("{MINE}?time={MARKER}"), "GET", Some(&token), None),
+            (
+                format!("{MINE}?event_id={MARKER}"),
+                "GET",
+                Some(&token),
+                None,
+            ),
             (format!("{MINE}?sort={MARKER}"), "GET", Some(&token), None),
             (format!("{MINE}?page={MARKER}"), "GET", Some(&token), None),
             (format!("{MINE}/{MARKER}"), "GET", Some(&token), None),
@@ -490,6 +547,12 @@ async fn submitted_text_is_never_echoed() {
                 Some(&junk),
             ),
             (
+                format!("{EVENTS}/{event}/registrations"),
+                "POST",
+                Some(&token),
+                Some(&too_long_reason),
+            ),
+            (
                 format!("{attendees}?status={MARKER}"),
                 "GET",
                 Some(&owner_token),
@@ -507,6 +570,30 @@ async fn submitted_text_is_never_echoed() {
                 Some(&owner_token),
                 None,
             ),
+            (
+                format!("/api/v1/admin/registrations?event_id={MARKER}"),
+                "GET",
+                Some(&owner_token),
+                None,
+            ),
+            (
+                format!("/api/v1/admin/registrations?status={MARKER}"),
+                "GET",
+                Some(&owner_token),
+                None,
+            ),
+            (
+                format!("/api/v1/admin/registrations?sort={MARKER}"),
+                "GET",
+                Some(&owner_token),
+                None,
+            ),
+            (
+                format!("/api/v1/admin/registrations/{id}/reject"),
+                "POST",
+                Some(&owner_token),
+                Some(&too_long_note),
+            ),
         ];
         for (path, method, token, body) in cases {
             let answer = send(&request, method, &path, token, body).await;
@@ -521,12 +608,115 @@ async fn submitted_text_is_never_echoed() {
     .await;
 }
 
+/// TC-APP-18: private `reason` and `review_note` must never leak on public API-14/15/16 or to
+/// peer users on API-19/20.
+#[tokio::test]
+#[serial]
+async fn tc_app_18_reason_and_review_note_never_leak_to_public_or_peers() {
+    request::<App, _, _>(|request, ctx| async move {
+        let secret_reason = "Confidential attendee motivation SECRET_REASON_MARKER";
+        let secret_note = "Confidential admin review note SECRET_REVIEW_NOTE_MARKER";
+
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.test").await;
+        let (_, u1_token) = user(&request, &ctx, "u1@example.test").await;
+        let (_, u2_token) = user(&request, &ctx, "u2@example.test").await;
+        let event = insert_event(
+            &ctx,
+            owner.id,
+            "published",
+            &[
+                ("location_type", "'hybrid'"),
+                ("venue_name", "'Hall A'"),
+                ("online_url", "'https://meet.example.com/secret'"),
+            ],
+        )
+        .await;
+
+        let apply_resp = send(
+            &request,
+            "POST",
+            &format!("{EVENTS}/{event}/registrations"),
+            Some(&u1_token),
+            Some(&json!({ "reason": secret_reason })),
+        )
+        .await;
+        assert_eq!(apply_resp.status, 201);
+        let reg_id = apply_resp.json()["id"].as_str().unwrap().to_string();
+
+        // While pending, online_url must remain omitted (`null`).
+        let pending_detail = send(
+            &request,
+            "GET",
+            &format!("{EVENTS}/{event}"),
+            Some(&u1_token),
+            None,
+        )
+        .await;
+        assert_eq!(pending_detail.status, 200);
+        assert!(pending_detail.json()["location"]["online_url"].is_null());
+        assert!(!pending_detail.text.contains("meet.example.com/secret"));
+
+        // Rejecting or approving with a private note must never surface on public routes.
+        let approve_resp = send(
+            &request,
+            "POST",
+            &format!("/api/v1/admin/registrations/{reg_id}/approve"),
+            Some(&owner_token),
+            Some(&json!({ "review_note": secret_note })),
+        )
+        .await;
+        assert_eq!(approve_resp.status, 200);
+
+        for (label, tok) in [
+            ("guest", None),
+            ("owner_user", Some(u1_token.as_str())),
+            ("peer_user", Some(u2_token.as_str())),
+            ("admin", Some(owner_token.as_str())),
+        ] {
+            for path in [
+                EVENTS.to_string(),
+                format!("{EVENTS}/{event}"),
+                format!("{EVENTS}/{event}/program"),
+            ] {
+                let r = send(&request, "GET", &path, tok, None).await;
+                assert_eq!(r.status, 200, "{label} {path}: {}", r.text);
+                assert!(!r.text.contains("SECRET_REASON_MARKER"), "{label} {path}");
+                assert!(
+                    !r.text.contains("SECRET_REVIEW_NOTE_MARKER"),
+                    "{label} {path}"
+                );
+                if path == format!("{EVENTS}/{event}") && matches!(label, "guest" | "peer_user") {
+                    assert!(
+                        r.json()["location"]["online_url"].is_null(),
+                        "{label} must not see online_url"
+                    );
+                    assert!(!r.text.contains("meet.example.com/secret"), "{label}");
+                }
+            }
+        }
+
+        // Peer cannot read u1's registration detail (`POST /cancel` authz is verified above).
+        let peer_det = send(
+            &request,
+            "GET",
+            &format!("{MINE}/{reg_id}"),
+            Some(&u2_token),
+            None,
+        )
+        .await;
+        assert_eq!(peer_det.status, 404);
+        assert!(!peer_det.text.contains("SECRET_REASON_MARKER"));
+        assert!(!peer_det.text.contains("SECRET_REVIEW_NOTE_MARKER"));
+    })
+    .await;
+}
+
 // ---------------------------------------------------------------------------------------------
 // Mass assignment
 // ---------------------------------------------------------------------------------------------
 
-/// A POST body on register is ignored: the row belongs to the caller and the event in the path,
-/// is `registered` with a fresh server-made id and time, and nobody else gets a registration.
+/// A POST body on apply only uses `reason`: `status`, `user_id`, `event_id`, `reviewed_by`, etc.
+/// are ignored; the row starts as `pending` for the caller on the path's event.
 #[tokio::test]
 #[serial]
 async fn privileged_fields_in_a_register_body_are_ignored() {
@@ -540,14 +730,17 @@ async fn privileged_fields_in_a_register_body_are_ignored() {
         let other = row(&ctx, &other_event).await;
 
         let body = json!({
-            "status": "cancelled",
+            "reason": "Attending for production security review.",
+            "status": "registered",
             "user_id": victim.id,
             "event_id": other.id,
             "registered_at": "2000-01-01T00:00:00Z",
             "cancelled_at": "2000-01-01T00:00:00Z",
+            "reviewed_by": owner.id,
+            "reviewed_at": "2000-01-01T00:00:00Z",
             "id": forged,
             "pid": forged,
-            "registered_count": 0,
+            "registered_count": 1,
         });
         let answer = send(
             &request,
@@ -560,7 +753,8 @@ async fn privileged_fields_in_a_register_body_are_ignored() {
         assert_eq!(answer.status, 201, "{}", answer.text);
         let view = answer.json();
         assert_ne!(view["id"], forged);
-        assert_eq!(view["status"], "registered");
+        assert_eq!(view["status"], "pending");
+        assert!(view["registered_at"].is_null());
 
         let rows = registrations_of(&ctx).await;
         assert_eq!(rows.len(), 1, "exactly one registration");
@@ -571,15 +765,15 @@ async fn privileged_fields_in_a_register_body_are_ignored() {
             stored.event_id, target.id,
             "the path's event, not the body's"
         );
-        assert_eq!(stored.status, "registered");
+        assert_eq!(stored.status, "pending");
         assert!(stored.cancelled_at.is_none());
         assert_ne!(stored.pid.to_string(), forged);
         assert_eq!(stored.pid.to_string(), view["id"].as_str().unwrap());
         assert!(
             stored.registered_at.timestamp() > 1_700_000_000,
-            "registered_at is server time"
+            "applied_at is server time"
         );
-        assert_eq!(target.registered_count, 1);
+        assert_eq!(target.registered_count, 0);
         assert_eq!(row(&ctx, &other_event).await.registered_count, 0);
     })
     .await;
@@ -591,12 +785,14 @@ async fn privileged_fields_in_a_register_body_are_ignored() {
 #[serial]
 async fn privileged_fields_in_a_cancel_body_are_ignored() {
     request::<App, _, _>(|request, ctx| async move {
-        let (owner, _) = admin(&request, &ctx, "owner@example.test").await;
+        let (owner, owner_token) = admin(&request, &ctx, "owner@example.test").await;
         let (victim, victim_token) = user(&request, &ctx, "victim@example.test").await;
         let (actor, token) = user(&request, &ctx, "holder@example.test").await;
         let event = insert_event(&ctx, owner.id, "published", &[]).await;
         let victim_reg = register(&request, &victim_token, &event).await;
         let own_reg = register(&request, &token, &event).await;
+        approve_reg(&request, &owner_token, &victim_reg).await;
+        approve_reg(&request, &owner_token, &own_reg).await;
 
         let body = json!({
             "status": "registered",

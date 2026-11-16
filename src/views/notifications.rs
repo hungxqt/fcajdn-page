@@ -119,6 +119,7 @@ pub struct EmailEventView {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminEmailView {
     pub id: Uuid,
+    pub notification_type: String,
     pub status: String,
     /// Masked with `mask_email` (`l***@example.com`).
     pub recipient_email: String,
@@ -136,6 +137,7 @@ impl AdminEmailView {
     pub fn new(email: &Email, event: Option<(Uuid, String)>) -> Self {
         Self {
             id: email.pid,
+            notification_type: email.notification_type.clone(),
             status: email.status.clone(),
             recipient_email: mask_email(&email.recipient_email),
             attempts: email.attempts,

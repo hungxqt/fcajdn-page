@@ -1,7 +1,7 @@
 //! Event write side (design 2.4, 5.6, 7.10, 9.4).
 //!
-//! Lock order: event `FOR UPDATE`, then `users` `FOR SHARE` ascending by id (actor).
-//! Create locks only actor in `users FOR SHARE`. Every service checks its policy itself, on values
+//! Lock order: event `FOR UPDATE`, then `users` `FOR SHARE` ascending by id (actor and optional speaker).
+//! Create locks `actor` (and optional `speaker`) in `users FOR SHARE` ascending by id. Every service checks its policy itself, on values
 //! read from the locked rows, before it looks at the event's state (404/403 come before 409/400).
 //!
 //! Publish writes the `event.published` outbox row in the same transaction (design 10.4.4) and
@@ -15,8 +15,8 @@ use sea_orm::{
     sea_query::{Expr, NullOrdering},
     ActiveModelTrait,
     ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, IntoActiveModel,
-    Order, QueryFilter, QueryOrder, QuerySelect, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
+    IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect, Statement,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
@@ -181,6 +181,53 @@ pub struct Guarded {
     pub status: EventStatus,
 }
 
+/// Lock `actor.id` and optional `speaker_pid` in one ascending-`id` `users FOR SHARE` query so
+/// row lock order matches `admin_users` and `speaker_submissions` (preventing 40P01 deadlocks).
+async fn lock_actor_and_optional_speaker_for_share(
+    tx: &DatabaseTransaction,
+    actor_id: i64,
+    speaker_pid: Option<Uuid>,
+) -> Result<(users::Model, Option<users::Model>), AppError> {
+    let mut cond = Condition::any().add(users::Column::Id.eq(actor_id));
+    if let Some(pid) = speaker_pid {
+        cond = cond.add(users::Column::Pid.eq(pid));
+    }
+    let rows = users::Entity::find()
+        .filter(cond)
+        .order_by_asc(users::Column::Id)
+        .lock_shared()
+        .all(tx)
+        .await?;
+    let actor_row = rows
+        .iter()
+        .find(|u| u.id == actor_id)
+        .cloned()
+        .ok_or(AppError::Unauthorized)?;
+    let speaker_row = speaker_pid.and_then(|pid| rows.iter().find(|u| u.pid == pid).cloned());
+    Ok((actor_row, speaker_row))
+}
+
+async fn lock_and_guard_with_speaker(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    pid: &str,
+    speaker_pid: Option<Uuid>,
+) -> Result<(Guarded, Option<users::Model>), AppError> {
+    let pid = parse_pid(pid)?;
+    let event = Model::find_by_pid_for_update(tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let (actor_row, speaker_row) =
+        lock_actor_and_optional_speaker_for_share(tx, actor.id, speaker_pid).await?;
+    let role = actor_row.role()?;
+    let status = actor_row.account_status()?;
+    if !policies::can_manage_events(role, status) {
+        return Err(AppError::Forbidden);
+    }
+    let status = event.status_enum()?;
+    Ok((Guarded { event, status }, speaker_row))
+}
+
 /// Invariant I1: Lock the event `FOR UPDATE`, then actor `users FOR SHARE`.
 /// Verify actor is active admin via `policies::can_manage_events`.
 async fn lock_and_guard(
@@ -188,19 +235,8 @@ async fn lock_and_guard(
     actor: &Actor,
     pid: &str,
 ) -> Result<Guarded, AppError> {
-    let pid = parse_pid(pid)?;
-    let event = Model::find_by_pid_for_update(tx, pid)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    let rows = users::Model::find_by_ids_for_share(tx, &[actor.id]).await?;
-    let actor_row = rows.first().ok_or(AppError::Unauthorized)?;
-    let role = actor_row.role()?;
-    let status = actor_row.account_status()?;
-    if !policies::can_manage_events(role, status) {
-        return Err(AppError::Forbidden);
-    }
-    let status = event.status_enum()?;
-    Ok(Guarded { event, status })
+    let (guarded, _) = lock_and_guard_with_speaker(tx, actor, pid, None).await?;
+    Ok(guarded)
 }
 
 fn transition(from: EventStatus, to: &str) -> AppError {
@@ -214,14 +250,19 @@ fn transition(from: EventStatus, to: &str) -> AppError {
 // create
 // ---------------------------------------------------------------------------------------------
 
-/// Create a draft (FR-EVT-01). Locks only `users`: the actor `FOR SHARE`.
+/// Create a draft (FR-EVT-01). Locks `users` (`actor` and optional `speaker`) `FOR SHARE`
+/// in ascending `id` order.
 ///
 /// # Errors
 /// `forbidden`, `validation_failed`, database errors.
 pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Model, AppError> {
+    let valid_speaker_pid = p
+        .speaker_id
+        .as_deref()
+        .and_then(|raw| Uuid::parse_str(raw).ok());
     let tx = begin_locking_tx(&ctx.db).await?;
-    let rows = users::Model::find_by_ids_for_share(&tx, &[actor.id]).await?;
-    let actor_row = rows.first().ok_or(AppError::Unauthorized)?;
+    let (actor_row, speaker_row) =
+        lock_actor_and_optional_speaker_for_share(&tx, actor.id, valid_speaker_pid).await?;
     let role = actor_row.role()?;
     let status = actor_row.account_status()?;
     if !policies::can_manage_events(role, status) {
@@ -248,13 +289,8 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     errs.finish()?;
 
     let speaker_id = if let Some(spk_pid_str) = p.speaker_id {
-        let spk_pid = parse_pid(&spk_pid_str)?;
-        let spk = users::Entity::find()
-            .filter(users::Column::Pid.eq(spk_pid))
-            .lock_shared()
-            .one(&tx)
-            .await?;
-        spk.map(|u| u.id)
+        let _ = parse_pid(&spk_pid_str)?;
+        speaker_row.map(|u| u.id)
     } else {
         None
     };
@@ -304,8 +340,13 @@ pub async fn update(
     pid: &str,
     patch: EventPatch,
 ) -> Result<Model, AppError> {
+    let valid_speaker_pid = patch
+        .speaker_id
+        .as_ref()
+        .and_then(|opt| opt.as_deref())
+        .and_then(|raw| Uuid::parse_str(raw).ok());
     let tx = begin_locking_tx(&ctx.db).await?;
-    let g = lock_and_guard(&tx, actor, pid).await?;
+    let (g, speaker_row) = lock_and_guard_with_speaker(&tx, actor, pid, valid_speaker_pid).await?;
     if !matches!(g.status, EventStatus::Draft | EventStatus::Published) {
         return Err(transition(g.status, g.status.as_str()));
     }
@@ -434,13 +475,8 @@ pub async fn update(
     }
     if let Some(spk_opt) = patch.speaker_id {
         if let Some(spk_pid_str) = spk_opt {
-            let spk_pid = parse_pid(&spk_pid_str)?;
-            let spk = users::Entity::find()
-                .filter(users::Column::Pid.eq(spk_pid))
-                .lock_shared()
-                .one(&tx)
-                .await?;
-            am.speaker_id = Set(spk.map(|u| u.id));
+            let _ = parse_pid(&spk_pid_str)?;
+            am.speaker_id = Set(speaker_row.map(|u| u.id));
         } else {
             am.speaker_id = Set(None);
         }
@@ -616,6 +652,14 @@ pub struct EventWithContext {
     pub viewer_is_admin: bool,
     pub viewer_participation: Option<ViewerParticipationView>,
     pub is_guest: bool,
+    pub pending_application_count: Option<i64>,
+}
+
+/// Admin event list item including derived pending attendee application count (API-30, FR-EVT-11).
+#[derive(Debug, Clone)]
+pub struct AdminEventRow {
+    pub event: Model,
+    pub pending_application_count: i64,
 }
 
 /// Which list a filter is for (E11).
@@ -814,6 +858,63 @@ pub async fn list_admin(
     list_rows(ctx, filter, page).await
 }
 
+/// `GET /admin/events` (API-30 v1.4): every event with derived `pending_application_count`.
+///
+/// # Errors
+/// `forbidden` for a non-admin, database errors.
+pub async fn list_admin_with_pending_counts(
+    ctx: &AppContext,
+    actor: &Actor,
+    filter: EventFilter,
+    page: &PageParams,
+) -> Result<PageResponse<AdminEventRow>, AppError> {
+    if !policies::can_manage_events(actor.role, actor.status) {
+        return Err(AppError::Forbidden);
+    }
+    let fetched = list_rows(ctx, filter, page).await?;
+    let event_ids: Vec<i64> = fetched.page.iter().map(|e| e.id).collect();
+    let counts =
+        crate::models::event_participations::Model::pending_application_counts_by_event_ids(
+            &ctx.db, &event_ids,
+        )
+        .await?;
+    let rows = fetched
+        .page
+        .into_iter()
+        .map(|event| {
+            let pending_application_count = counts.get(&event.id).copied().unwrap_or(0);
+            AdminEventRow {
+                event,
+                pending_application_count,
+            }
+        })
+        .collect();
+    Ok(PageResponse {
+        page: rows,
+        meta: fetched.meta,
+    })
+}
+
+/// Derive `pending_application_count` for one event (admin-only helper for R3 admin handlers).
+///
+/// # Errors
+/// `forbidden` for a non-admin, database errors.
+pub async fn pending_application_count_for_admin(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_id: i64,
+) -> Result<i64, AppError> {
+    if !policies::can_manage_events(actor.role, actor.status) {
+        return Err(AppError::Forbidden);
+    }
+    Ok(
+        crate::models::event_participations::Model::pending_application_count_for_event(
+            &ctx.db, event_id,
+        )
+        .await?,
+    )
+}
+
 /// `GET /events/{id}` (#25). A draft the viewer cannot manage is `404`.
 ///
 /// # Errors
@@ -879,11 +980,23 @@ pub async fn get_for_viewer(
         None
     };
 
+    let pending_application_count = if viewer_is_admin {
+        Some(
+            crate::models::event_participations::Model::pending_application_count_for_event(
+                &ctx.db, event.id,
+            )
+            .await?,
+        )
+    } else {
+        None
+    };
+
     Ok(EventWithContext {
         event,
         viewer_is_admin,
         viewer_participation,
         is_guest,
+        pending_application_count,
     })
 }
 

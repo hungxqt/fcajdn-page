@@ -180,7 +180,7 @@ for t in outbox_sweep email_notification_sweep; do
   run_task "$t"
 done
 
-echo "restore: running section 19.3 reconciliation invariants against '$target_db'"
+echo "restore: running section 19.3 + 19.3.6 reconciliation invariants against '$target_db'"
 inv_output="$(psql_owner "$target_db" -t -A -F '|' <<'SQL'
 SELECT
   (SELECT COUNT(*) FROM (
@@ -203,15 +203,59 @@ SELECT
    ) AS speaker_drift),
   (SELECT
      (SELECT COUNT(*) FROM outbox_events WHERE status = 'processing' AND lease_expires_at < now() - interval '10 minutes')
-     + (SELECT COUNT(*) FROM email_notifications WHERE status = 'sending' AND lease_expires_at < now() - interval '10 minutes'));
+     + (SELECT COUNT(*) FROM email_notifications WHERE status = 'sending' AND lease_expires_at < now() - interval '10 minutes')),
+  (SELECT COUNT(*) FROM (
+     SELECT event_id, user_id
+       FROM event_participations
+      WHERE status IN ('registered', 'pending', 'approved')
+      GROUP BY event_id, user_id
+     HAVING count(*) > 1
+   ) AS dupes),
+  (SELECT to_regclass('attendee_applications') IS NOT NULL);
 SQL
 )"
-echo "restore: 19.3 invariant counts (counter_drift|missing_outbox|speaker_count_drift|expired_leases) = $inv_output"
-IFS='|' read -r drift missing_outbox speaker_count_drift expired_leases <<<"$inv_output"
+IFS='|' read -r drift missing_outbox speaker_count_drift expired_leases active_dupes has_attendee_apps <<<"$inv_output"
+
+orphan_attendee=0
+decision_mismatch=0
+pending_missing_app=0
+self_review=0
+if [ "$has_attendee_apps" = "t" ]; then
+  v14_inv_output="$(psql_owner "$target_db" -t -A -F '|' <<'SQL'
+WITH cutover AS (
+  SELECT COALESCE(
+    (SELECT to_timestamp(applied_at)
+       FROM seaql_migrations
+      WHERE version = 'm20261401_000001_attendee_applications'),
+    'infinity'::timestamptz
+  ) AS ts
+)
+SELECT
+  (SELECT COUNT(*) FROM event_participations p, cutover c
+    WHERE p.participation_type = 'attendee'
+      AND p.created_at >= c.ts
+      AND NOT EXISTS (SELECT 1 FROM attendee_applications a WHERE a.participation_id = p.id)),
+  (SELECT COUNT(*) FROM event_participations p
+    JOIN attendee_applications a ON a.participation_id = p.id
+    WHERE p.participation_type = 'attendee'
+      AND ((p.status = 'registered' AND (a.reviewed_at IS NULL OR a.reviewed_by IS NULL))
+        OR (p.status = 'rejected' AND (a.reviewed_at IS NULL OR a.reviewed_by IS NULL OR a.review_note IS NULL))
+        OR (p.status = 'pending' AND (a.reviewed_at IS NOT NULL OR a.reviewed_by IS NOT NULL OR a.review_note IS NOT NULL)))),
+  (SELECT COUNT(*) FROM event_participations p
+    WHERE p.participation_type = 'attendee' AND p.status = 'pending'
+      AND NOT EXISTS (SELECT 1 FROM attendee_applications a WHERE a.participation_id = p.id)),
+  (SELECT COUNT(*) FROM attendee_applications a
+    JOIN event_participations p ON p.id = a.participation_id
+    WHERE a.reviewed_by = p.user_id);
+SQL
+)"
+  IFS='|' read -r orphan_attendee decision_mismatch pending_missing_app self_review <<<"$v14_inv_output"
+fi
+echo "restore: 19.3+19.3.6 invariant counts (counter_drift|missing_outbox|speaker_count_drift|expired_leases|active_dupes|has_v14_apps|orphan_attendee|decision_mismatch|pending_missing_app|self_review) = ${drift:-x}|${missing_outbox:-x}|${speaker_count_drift:-x}|${expired_leases:-x}|${active_dupes:-x}|${has_attendee_apps:-x}|${orphan_attendee:-x}|${decision_mismatch:-x}|${pending_missing_app:-x}|${self_review:-x}"
 
 # Hard gate: only the data-integrity invariants. A consistent pg_dump snapshot must satisfy them.
-if [ "${drift:-x}" != "0" ] || [ "${missing_outbox:-x}" != "0" ] || [ "${speaker_count_drift:-x}" != "0" ]; then
-  echo "restore FAILED: section 19.3 data-integrity invariant violation ($inv_output)" >&2
+if [ "${drift:-x}" != "0" ] || [ "${missing_outbox:-x}" != "0" ] || [ "${speaker_count_drift:-x}" != "0" ] || [ "${active_dupes:-x}" != "0" ] || [ "${orphan_attendee:-x}" != "0" ] || [ "${decision_mismatch:-x}" != "0" ] || [ "${pending_missing_app:-x}" != "0" ] || [ "${self_review:-x}" != "0" ]; then
+  echo "restore FAILED: section 19.3/19.3.6 data-integrity invariant violation ($inv_output | ${v14_inv_output:-skip_pre_v14})" >&2
   exit 1
 fi
 # Report only: leases that were in flight at dump time expire naturally once a worker runs

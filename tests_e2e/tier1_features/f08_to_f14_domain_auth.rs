@@ -12,9 +12,10 @@
 //! Total: 35 tests
 
 use crate::common::{
-    assert_error_code, assert_status, assert_status_code, create_draft_event,
-    create_published_event, create_test_user, parse_json, run_test, send_get,
-    CreateTestEventParams, TestClient,
+    apply_and_approve, apply_body, apply_pending, apply_registration, approve_registration,
+    assert_error_code, assert_status, assert_status_code, cancel_registration, create_draft_event,
+    create_published_event, create_test_user, parse_json, registered_count, reject_registration,
+    run_test, send_get, CreateTestEventParams, TestClient, VALID_REASON,
 };
 use axum::http::StatusCode;
 use serde_json::{json, Value};
@@ -102,14 +103,16 @@ async fn test_f08_03_user_can_attend_one_event_and_speak_at_another() {
 
         let user_client = TestClient::new(&server, Some(&user.token));
 
-        // Register as attendee for Event A
+        // Submit attendee application for Event A (v1.4: starts as pending)
         let reg_res = user_client
             .post(
                 &format!("/api/v1/events/{event_a_pid}/registrations"),
-                &json!({}),
+                &apply_body(),
             )
             .await;
         assert_status_code(&reg_res, 201);
+        let reg_json: Value = parse_json(&reg_res);
+        assert_eq!(reg_json["status"], "pending");
 
         // Submit proposal as speaker for Event B
         let sub_payload = json!({
@@ -278,18 +281,23 @@ async fn test_f10_01_attendee_registers_successfully() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 201);
 
         let body: Value = parse_json(&reg_res);
-        assert_eq!(body["status"], "registered");
-        assert!(body["id"].is_string());
+        assert_eq!(body["status"], "pending");
+        assert_eq!(body["effective_status"], "pending");
+        assert!(body["registered_at"].is_null());
+        assert!(body["applied_at"].is_string());
+        assert_eq!(body["application"]["reason"], VALID_REASON);
+        let reg_id = body["id"].as_str().expect("id string");
+
+        // Admin approves the pending application -> registered
+        let app_res = approve_registration(&server, reg_id, &admin.token).await;
+        assert_status_code(&app_res, 200);
+        let approved: Value = parse_json(&app_res);
+        assert_eq!(approved["status"], "registered");
+        assert!(approved["registered_at"].is_string());
     })
     .await;
 }
@@ -303,20 +311,15 @@ async fn test_f10_02_registered_count_increments() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
+        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // Fetch event details
-        let get_res = send_get(&server, &format!("/api/v1/events/{event_pid}"), None).await;
-        assert_status_code(&get_res, 200);
-        let event_json: Value = parse_json(&get_res);
-        assert_eq!(event_json["registered_count"], 1);
+        // Pending application must NOT consume capacity or bump registered_count
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
+
+        // Approval confirms the seat and increments registered_count
+        let app_res = approve_registration(&server, &reg_id, &admin.token).await;
+        assert_status_code(&app_res, 200);
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
     })
     .await;
 }
@@ -326,35 +329,24 @@ async fn test_f10_02_registered_count_increments() {
 async fn test_f10_03_cancel_attendee_decrements_registered_count() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
-        let user = create_test_user(&ctx, "user").await;
+        let user1 = create_test_user(&ctx, "user").await;
+        let user2 = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        let reg_id = parse_json::<Value>(&reg_res)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        // User 1: approved then cancelled -> registered_count 1 -> 0
+        let reg_id1 = apply_and_approve(&server, &event_pid, &user1.token, &admin.token).await;
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
 
-        // Cancel registration
-        let cancel_res = user_client
-            .post(
-                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
-                &json!({}),
-            )
-            .await;
+        let cancel_res = cancel_registration(&server, &reg_id1, &user1.token).await;
         assert_status_code(&cancel_res, 200);
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
 
-        // Verify count decremented
-        let get_res = send_get(&server, &format!("/api/v1/events/{event_pid}"), None).await;
-        let event_json: Value = parse_json(&get_res);
-        assert_eq!(event_json["registered_count"], 0);
+        // User 2: pending withdrawal -> registered_count stays 0
+        let reg_id2 = apply_pending(&server, &event_pid, &user2.token).await;
+        let withdraw_res = cancel_registration(&server, &reg_id2, &user2.token).await;
+        assert_status_code(&withdraw_res, 200);
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
     })
     .await;
 }
@@ -368,42 +360,34 @@ async fn test_f10_04_re_register_cancelled_attendee() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
-        let reg1 = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        let reg_id1 = parse_json::<Value>(&reg1)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        let reg_id1 = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
 
-        // Cancel
-        user_client
-            .post(
-                &format!("/api/v1/me/registrations/{reg_id1}/cancel"),
-                &json!({}),
-            )
-            .await;
+        // Cancel confirmed registration
+        let cancel_res = cancel_registration(&server, &reg_id1, &user.token).await;
+        assert_status_code(&cancel_res, 200);
 
-        // Re-register
-        let reg2 = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // Re-apply in v1.4 -> creates a NEW pending application record (new ID, ADR-026)
+        let reg2 = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg2, 201);
-        let reg_id2 = parse_json::<Value>(&reg2)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(
+        let reg2_json: Value = parse_json(&reg2);
+        assert_eq!(reg2_json["status"], "pending");
+        let reg_id2 = reg2_json["id"].as_str().unwrap().to_string();
+        assert_ne!(
             reg_id1, reg_id2,
-            "Reactivation should preserve participation PID"
+            "v1.4 re-application must create a new pending row instead of reactivating cancelled row"
         );
+
+        // Rejected application can also re-apply with a new pending ID
+        let rej_res = reject_registration(
+            &server,
+            &reg_id2,
+            &admin.token,
+            "Please apply again with updated background.",
+        )
+        .await;
+        assert_status_code(&rej_res, 200);
+        let reg_id3 = apply_pending(&server, &event_pid, &user.token).await;
+        assert_ne!(reg_id3, reg_id2);
     })
     .await;
 }
@@ -415,30 +399,30 @@ async fn test_f10_05_event_capacity_limit_enforced() {
         let admin = create_test_user(&ctx, "admin").await;
         let user1 = create_test_user(&ctx, "user").await;
         let user2 = create_test_user(&ctx, "user").await;
+        let user3 = create_test_user(&ctx, "user").await;
 
         let params = CreateTestEventParams::default().with_capacity(1);
         let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
 
-        // User 1 registers (succeeds)
-        let client1 = TestClient::new(&server, Some(&user1.token));
-        let res1 = client1
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&res1, 201);
+        // Multiple users can apply while seats remain (pending apps do not consume capacity)
+        let reg_id1 = apply_pending(&server, &event_pid, &user1.token).await;
+        let reg_id2 = apply_pending(&server, &event_pid, &user2.token).await;
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
 
-        // User 2 registers (fails due to capacity)
-        let client2 = TestClient::new(&server, Some(&user2.token));
-        let res2 = client2
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&res2, 409);
-        assert_error_code(&res2, "event_full");
+        // Admin approves User 1 -> fills capacity = 1
+        let app1 = approve_registration(&server, &reg_id1, &admin.token).await;
+        assert_status_code(&app1, 200);
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
+
+        // Approving User 2's pending application -> 409 event_full
+        let app2 = approve_registration(&server, &reg_id2, &admin.token).await;
+        assert_status_code(&app2, 409);
+        assert_error_code(&app2, "event_full");
+
+        // New application by User 3 when capacity already full -> 409 event_full
+        let res3 = apply_registration(&server, &event_pid, &user3.token).await;
+        assert_status_code(&res3, 409);
+        assert_error_code(&res3, "event_full");
     })
     .await;
 }
@@ -458,14 +442,8 @@ async fn test_f11_01_active_attendee_cannot_apply_as_speaker() {
 
         let user_client = TestClient::new(&server, Some(&user.token));
 
-        // 1. Register as attendee
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
+        // 1. Submit attendee application (pending is active)
+        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // 2. Attempt to submit speaker proposal -> 409 participation_conflict
         let sub_payload = json!({
@@ -508,13 +486,8 @@ async fn test_f11_02_active_speaker_cannot_register_as_attendee() {
             .await;
         assert_status_code(&sub_res, 201);
 
-        // 2. Attempt to register as attendee -> 409 participation_conflict
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // 2. Attempt to apply as attendee -> 409 participation_conflict
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 409);
         assert_error_code(&reg_res, "participation_conflict");
     })
@@ -532,24 +505,10 @@ async fn test_f11_03_cancelled_attendee_can_apply_as_speaker() {
 
         let user_client = TestClient::new(&server, Some(&user.token));
 
-        // Register then cancel
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        let reg_id = parse_json::<Value>(&reg_res)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-
-        user_client
-            .post(
-                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
-                &json!({}),
-            )
-            .await;
+        // Apply, get approved, then cancel
+        let reg_id = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
+        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
+        assert_status_code(&cancel_res, 200);
 
         // Apply as speaker -> should succeed (201)
         let sub_payload = json!({
@@ -597,14 +556,10 @@ async fn test_f11_04_withdrawn_speaker_can_register_as_attendee() {
             )
             .await;
 
-        // Now register as attendee -> should succeed (201)
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // Now apply as attendee -> should succeed (201 pending)
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 201);
+        assert_eq!(parse_json::<Value>(&reg_res)["status"], "pending");
     })
     .await;
 }
@@ -640,14 +595,10 @@ async fn test_f11_05_rejected_speaker_can_register_as_attendee() {
             .await;
         assert_status_code(&rej_res, 200);
 
-        // Rejected speaker can now register as attendee -> 201
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // Rejected speaker can now apply as attendee -> 201 pending
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 201);
+        assert_eq!(parse_json::<Value>(&reg_res)["status"], "pending");
     })
     .await;
 }

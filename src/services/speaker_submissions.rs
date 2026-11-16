@@ -5,7 +5,10 @@
 //! `events FOR UPDATE` -> `event_participations FOR UPDATE` -> `speaker_submissions FOR UPDATE` -> `users FOR SHARE`.
 //! Self-review prevention: An admin who submitted a proposal cannot approve or reject it (returns 403 `cannot_review_own_submission`).
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    str::FromStr,
+};
 
 use chrono::Utc;
 use loco_rs::{app::AppContext, model::query::PageResponse};
@@ -17,21 +20,25 @@ use sea_orm::{
 use uuid::Uuid;
 
 use crate::{
-    authz::{AccountStatus, Actor},
+    authz::{policies, AccountStatus, Actor},
     errors::AppError,
     extractors::listing::{invalid_sort, PageParams},
     models::{
         _entities::{
-            event_participations, events,
+            event_participations::{self, Relation as ParticipationRelation},
+            events,
             speaker_submissions::{self, Relation as SubmissionRelation},
             users,
         },
-        event_participations::ParticipationType,
+        event_participations::{ParticipationType, SpeakerParticipationStatus},
         events::EventStatus,
         speaker_profiles,
         speaker_submissions::{MAX_TAGS_COUNT, REVIEW_NOTE_MAX_LENGTH, REVIEW_NOTE_MIN_LENGTH},
     },
-    services::{begin_locking_tx, fetch_page},
+    services::{
+        begin_locking_tx, fetch_page,
+        participation::{self, TimeFilter},
+    },
 };
 
 fn parse_pid(raw: &str) -> Result<Uuid, AppError> {
@@ -185,8 +192,23 @@ pub async fn submit_proposal(
         .one(&tx)
         .await?;
 
-    if active_part.is_some() {
-        return Err(AppError::ParticipationConflict);
+    if let Some(active) = active_part {
+        if active.participation_type == ParticipationType::Attendee.as_str() {
+            return Err(AppError::ParticipationConflict {
+                participation_type: Some("attendee"),
+                registration_id: Some(active.pid),
+                submission_id: None,
+            });
+        }
+        let sub = speaker_submissions::Entity::find()
+            .filter(speaker_submissions::Column::ParticipationId.eq(active.id))
+            .one(&tx)
+            .await?;
+        return Err(AppError::ParticipationConflict {
+            participation_type: Some("speaker"),
+            registration_id: None,
+            submission_id: sub.map(|s| s.pid),
+        });
     }
 
     // 3. Atomically insert event_participations and speaker_submissions
@@ -259,7 +281,7 @@ pub async fn edit_pending_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if part.user_id != actor.id {
+    if !policies::can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
 
@@ -362,7 +384,7 @@ pub async fn withdraw_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if part.user_id != actor.id {
+    if !policies::can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
 
@@ -756,7 +778,7 @@ pub async fn get_mine(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if part.user_id != actor.id {
+    if !policies::can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
 
@@ -768,10 +790,80 @@ pub async fn get_mine(
     Ok((sub, part, event))
 }
 
-/// Query filter for author's proposal list.
+/// `sort` of `GET /me/speaker-submissions` (API-22).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MySubmissionsSort {
+    SubmittedAtAsc,
+    #[default]
+    SubmittedAtDesc,
+    EventStartsAtAsc,
+    EventStartsAtDesc,
+}
+
+impl MySubmissionsSort {
+    /// `submitted_at`, `-submitted_at` (default), `event_starts_at`, or `-event_starts_at`.
+    ///
+    /// # Errors
+    /// `validation_failed` on `sort` (`invalid_sort`) for any other value.
+    pub fn parse(value: Option<&str>) -> Result<Self, AppError> {
+        match value {
+            None | Some("-submitted_at") => Ok(Self::SubmittedAtDesc),
+            Some("submitted_at") => Ok(Self::SubmittedAtAsc),
+            Some("event_starts_at") => Ok(Self::EventStartsAtAsc),
+            Some("-event_starts_at") => Ok(Self::EventStartsAtDesc),
+            Some(_) => Err(invalid_sort()),
+        }
+    }
+}
+
+/// Query filter for author's proposal list (API-22).
 #[derive(Debug, Default)]
 pub struct MySubmissionsFilter {
-    pub status: Option<String>,
+    pub status: Option<SpeakerParticipationStatus>,
+    pub time: TimeFilter,
+    pub event_id: Option<Uuid>,
+    pub sort: MySubmissionsSort,
+}
+
+impl MySubmissionsFilter {
+    /// Parse and validate API-22 filters before executing SQL pagination.
+    ///
+    /// # Errors
+    /// `validation_failed` on `status` (`invalid_status`), `time` (`invalid_time`),
+    /// `event_id` (`invalid_event_id`), or `sort` (`invalid_sort`).
+    pub fn parse(
+        status: Option<&str>,
+        time: Option<&str>,
+        event_id: Option<&str>,
+        sort: Option<&str>,
+    ) -> Result<Self, AppError> {
+        let status = status
+            .map(|raw| {
+                SpeakerParticipationStatus::from_str(raw).map_err(|_| {
+                    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+                })
+            })
+            .transpose()?;
+        let time = participation::parse_time_filter(time)?;
+        let event_id = event_id
+            .map(|raw| {
+                Uuid::parse_str(raw).map_err(|_| {
+                    AppError::validation(
+                        "event_id",
+                        "invalid_event_id",
+                        "Giá trị event_id không hợp lệ.",
+                    )
+                })
+            })
+            .transpose()?;
+        let sort = MySubmissionsSort::parse(sort)?;
+        Ok(Self {
+            status,
+            time,
+            event_id,
+            sort,
+        })
+    }
 }
 
 /// List applicant's own proposals (API-22).
@@ -793,17 +885,41 @@ pub async fn list_mine(
             JoinType::InnerJoin,
             SubmissionRelation::EventParticipations.def(),
         )
+        .join(JoinType::InnerJoin, ParticipationRelation::Events.def())
+        .filter(
+            event_participations::Column::ParticipationType.eq(ParticipationType::Speaker.as_str()),
+        )
         .filter(event_participations::Column::UserId.eq(actor.id));
 
     if let Some(status) = filter.status {
-        select = select.filter(event_participations::Column::Status.eq(status));
+        select = select.filter(event_participations::Column::Status.eq(status.as_str()));
     }
-
-    let select = select
-        .order_by_desc(speaker_submissions::Column::SubmittedAt)
-        .order_by_desc(speaker_submissions::Column::Id);
+    if let Some(event_pid) = filter.event_id {
+        select = select.filter(events::Column::Pid.eq(event_pid));
+    }
+    let select = participation::apply_event_time_filter(select, filter.time);
+    let select = match filter.sort {
+        MySubmissionsSort::SubmittedAtAsc => select
+            .order_by_asc(speaker_submissions::Column::SubmittedAt)
+            .order_by_asc(speaker_submissions::Column::Id),
+        MySubmissionsSort::SubmittedAtDesc => select
+            .order_by_desc(speaker_submissions::Column::SubmittedAt)
+            .order_by_desc(speaker_submissions::Column::Id),
+        MySubmissionsSort::EventStartsAtAsc => select
+            .order_by_asc(events::Column::StartsAt)
+            .order_by_asc(speaker_submissions::Column::Id),
+        MySubmissionsSort::EventStartsAtDesc => select
+            .order_by_desc(events::Column::StartsAt)
+            .order_by_desc(speaker_submissions::Column::Id),
+    };
 
     let fetched = fetch_page(&ctx.db, select, page).await?;
+    if fetched.page.is_empty() {
+        return Ok(PageResponse {
+            page: Vec::new(),
+            meta: fetched.meta,
+        });
+    }
 
     let part_ids: Vec<i64> = fetched.page.iter().map(|s| s.participation_id).collect();
     let participations = event_participations::Entity::find()

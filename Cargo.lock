@@ -1407,6 +1407,7 @@ dependencies = [
  "loco-rs",
  "mailparse",
  "migration",
+ "opendal",
  "rand 0.9.5",
  "regex",
  "reqwest 0.12.28",

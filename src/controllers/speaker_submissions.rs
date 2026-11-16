@@ -82,6 +82,9 @@ pub struct UpdateSubmissionParams {
 #[derive(Debug, Deserialize, Validate)]
 pub struct ListMySubmissionsQuery {
     pub status: Option<String>,
+    pub time: Option<String>,
+    pub event_id: Option<String>,
+    pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
@@ -151,15 +154,13 @@ async fn index(
     current: CurrentUser,
     ValidQuery(query): ValidQuery<ListMySubmissionsQuery>,
 ) -> Result<Response> {
-    let page = speaker_submissions::list_mine(
-        &ctx,
-        &current.actor,
-        MySubmissionsFilter {
-            status: query.status,
-        },
-        &query.page,
-    )
-    .await?;
+    let filter = MySubmissionsFilter::parse(
+        query.status.as_deref(),
+        query.time.as_deref(),
+        query.event_id.as_deref(),
+        query.sort.as_deref(),
+    )?;
+    let page = speaker_submissions::list_mine(&ctx, &current.actor, filter, &query.page).await?;
 
     let sub_ids: Vec<i64> = page.page.iter().map(|(s, _, _)| s.id).collect();
     let files_map = speaker_submissions::load_active_files_map(&ctx, &sub_ids).await?;

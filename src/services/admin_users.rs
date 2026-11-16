@@ -1,12 +1,14 @@
-//! Admin user management: list, detail, suspend, reactivate, revoke speaker (design 7.8-7.10.1).
+//! Admin user management: list, detail, suspend, reactivate, change role (design 7.8-7.10.1).
 //!
-//! Lock order: target `users` row only (design 5.6). The admin's own row is not re-locked (PLAN D7).
-//! Every service checks its policy itself, on values read from the locked target row.
+//! Lock order: `users` rows locked in ascending `id` order (active admins + target + actor) to
+//! prevent deadlocks and serialize concurrent role changes (V52 / BL-09).
+//! Every service checks its policy itself on values read from the freshly locked rows.
 
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, EntityTrait,
-    IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder,
+    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition,
+    DatabaseTransaction, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
 };
 use uuid::Uuid;
 
@@ -166,7 +168,7 @@ pub async fn get(
 }
 
 /// One user by `pid` with the number of events they are the speaker of, in any status (E13), and the number of
-/// their `registered` registrations (R8).
+/// their attendee participations (all statuses).
 ///
 /// # Errors
 /// `forbidden` for a non-admin, `not_found` for an unknown or malformed id.
@@ -189,32 +191,105 @@ pub async fn get_detail(
     Ok((user, speaker_submissions, registrations))
 }
 
+/// Admin user detail counts for `GET /api/v1/admin/users/{id}` (API-44 v1.4).
+#[derive(Debug, Clone)]
+pub struct AdminUserDetail {
+    pub user: users::Model,
+    pub speaker_submission_count: u64,
+    pub registration_count: u64,
+    pub pending_application_count: i64,
+}
+
+/// One user by `pid` with `speaker_submission_count`, `registration_count`, and
+/// `pending_application_count` (design 2.8 FR-ADM-01, API-44).
+///
+/// # Errors
+/// `forbidden` for a non-admin, `not_found` for an unknown or malformed id.
+pub async fn get_detail_with_pending(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+) -> Result<AdminUserDetail, AppError> {
+    let (user, speaker_submission_count, registration_count) =
+        get_detail(ctx, actor, user_pid).await?;
+    let pending_application_count =
+        crate::models::event_participations::Model::pending_application_count_for_user(
+            &ctx.db, user.id,
+        )
+        .await?;
+    Ok(AdminUserDetail {
+        user,
+        speaker_submission_count,
+        registration_count,
+        pending_application_count,
+    })
+}
+
+fn extract_active_admin_actor(rows: &[users::Model], actor_id: i64) -> Result<Actor, AppError> {
+    let fresh_actor = rows
+        .iter()
+        .find(|u| u.id == actor_id)
+        .ok_or(AppError::Forbidden)?
+        .to_actor()?;
+    if fresh_actor.role != Role::Admin || fresh_actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    Ok(fresh_actor)
+}
+
+async fn lock_actor_and_target_for_update(
+    tx: &DatabaseTransaction,
+    actor_id: i64,
+    target_pid: Uuid,
+) -> Result<(Actor, users::Model), AppError> {
+    let locked_rows = users::Entity::find()
+        .filter(
+            Condition::any()
+                .add(users::Column::Id.eq(actor_id))
+                .add(users::Column::Pid.eq(target_pid)),
+        )
+        .order_by_asc(users::Column::Id)
+        .lock_exclusive()
+        .all(tx)
+        .await?;
+    let fresh_actor = extract_active_admin_actor(&locked_rows, actor_id)?;
+    let target = locked_rows
+        .iter()
+        .find(|u| u.pid == target_pid)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    Ok((fresh_actor, target))
+}
+
 /// Suspend an account (7.9). Already suspended: returned unchanged, no second `token_version`
 /// bump.
 ///
+/// Locks `{actor, target}` in ascending `id` order inside `begin_locking_tx` and re-verifies the
+/// freshly locked `actor` is an active admin so concurrent demotion aborts cleanly (`403`).
+///
 /// # Errors
-/// `not_found`, `forbidden` (self or admin target, TC-AZ-09), database errors.
+/// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target, TC-AZ-09),
+/// database errors.
 pub async fn suspend(
     ctx: &AppContext,
     actor: &Actor,
     user_pid: &str,
     reason: String,
 ) -> Result<users::Model, AppError> {
+    require_admin(actor)?;
     let pid = parse_pid(user_pid)?;
     let tx = begin_locking_tx(&ctx.db).await?;
-    let target = users::Model::find_by_pid_for_update(&tx, pid)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if !policies::can_change_user_status(actor, target.id, target.role()?) {
+    let (fresh_actor, target) = lock_actor_and_target_for_update(&tx, actor.id, pid).await?;
+    if !policies::can_change_user_status(&fresh_actor, target.id, target.role()?) {
         return Err(AppError::Forbidden);
     }
     if target.account_status()? == AccountStatus::Suspended {
         return Ok(target);
     }
-    let updated = identity::suspend_in_tx(&tx, target.id, Some(actor.id), &reason).await?;
+    let updated = identity::suspend_in_tx(&tx, target.id, Some(fresh_actor.id), &reason).await?;
     tx.commit().await?;
     tracing::info!(
-        actor_pid = %actor.pid,
+        actor_pid = %fresh_actor.pid,
         target_pid = %updated.pid,
         reason_len = reason.chars().count(),
         "user_suspended"
@@ -225,19 +300,21 @@ pub async fn suspend(
 /// Reactivate a suspended account (7.9). `token_version` stays unchanged. Already active:
 /// returned unchanged.
 ///
+/// Locks `{actor, target}` in ascending `id` order inside `begin_locking_tx` and re-verifies the
+/// freshly locked `actor` is an active admin so concurrent demotion aborts cleanly (`403`).
+///
 /// # Errors
-/// `not_found`, `forbidden` (self or admin target), database errors.
+/// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target), database errors.
 pub async fn reactivate(
     ctx: &AppContext,
     actor: &Actor,
     user_pid: &str,
 ) -> Result<users::Model, AppError> {
+    require_admin(actor)?;
     let pid = parse_pid(user_pid)?;
     let tx = begin_locking_tx(&ctx.db).await?;
-    let target = users::Model::find_by_pid_for_update(&tx, pid)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    if !policies::can_change_user_status(actor, target.id, target.role()?) {
+    let (fresh_actor, target) = lock_actor_and_target_for_update(&tx, actor.id, pid).await?;
+    if !policies::can_change_user_status(&fresh_actor, target.id, target.role()?) {
         return Err(AppError::Forbidden);
     }
     if target.account_status()? == AccountStatus::Active {
@@ -247,18 +324,22 @@ pub async fn reactivate(
     am.status = Set(AccountStatus::Active.as_str().to_string());
     am.status_reason = Set(None);
     am.status_changed_at = Set(Some(now()));
-    am.status_changed_by = Set(Some(actor.id));
+    am.status_changed_by = Set(Some(fresh_actor.id));
     let updated = am.update(&tx).await?;
     tx.commit().await?;
-    tracing::info!(actor_pid = %actor.pid, target_pid = %updated.pid, "user_reactivated");
+    tracing::info!(actor_pid = %fresh_actor.pid, target_pid = %updated.pid, "user_reactivated");
     Ok(updated)
 }
 
 /// Change a user's global role (`user` <-> `admin`). Same role: returned unchanged with no
 /// `token_version` bump. A real role change increments `token_version` to invalidate stale JWTs.
 ///
+/// Serializes all active-admin transitions by locking `(active admins) ∪ {target, actor}` in
+/// ascending `id` order so concurrent mutual demotions cannot leave zero active admins.
+///
 /// # Errors
-/// `not_found`, `forbidden` (non-admin actor or self target), database errors.
+/// `not_found`, `forbidden` (non-admin/suspended actor or self target), `last_admin_protected`
+/// (`409` when demoting the last active admin), database errors.
 pub async fn change_role(
     ctx: &AppContext,
     actor: &Actor,
@@ -268,16 +349,53 @@ pub async fn change_role(
     require_admin(actor)?;
     let pid = parse_pid(user_pid)?;
     let tx = begin_locking_tx(&ctx.db).await?;
-    let target = users::Model::find_by_pid_for_update(&tx, pid)
-        .await?
+    let locked_rows = users::Entity::find()
+        .filter(
+            Condition::any()
+                .add(
+                    Condition::all()
+                        .add(users::Column::Role.eq(Role::Admin.as_str()))
+                        .add(users::Column::Status.eq(AccountStatus::Active.as_str())),
+                )
+                .add(users::Column::Pid.eq(pid))
+                .add(users::Column::Id.eq(actor.id)),
+        )
+        .order_by_asc(users::Column::Id)
+        .lock_exclusive()
+        .all(&tx)
+        .await?;
+
+    let fresh_actor = extract_active_admin_actor(&locked_rows, actor.id)?;
+
+    let target = locked_rows
+        .iter()
+        .find(|u| u.pid == pid)
+        .cloned()
         .ok_or(AppError::NotFound)?;
-    if !policies::can_change_user_role(actor, target.id) {
+
+    if !policies::can_change_user_role(&fresh_actor, target.id) {
         return Err(AppError::Forbidden);
     }
+
     let previous_role = target.role()?;
     if previous_role == new_role {
         return Ok(target);
     }
+
+    let target_status = target.account_status()?;
+    let active_admin_count = locked_rows
+        .iter()
+        .filter(|u| u.role == Role::Admin.as_str() && u.status == AccountStatus::Active.as_str())
+        .count();
+    if !policies::can_demote_active_admin(
+        previous_role,
+        target_status,
+        new_role,
+        active_admin_count,
+    ) {
+        return Err(AppError::LastAdminProtected);
+    }
+
     let token_version = target.token_version + 1;
     let mut am = target.into_active_model();
     am.role = Set(new_role.as_str().to_string());
@@ -285,7 +403,7 @@ pub async fn change_role(
     let updated = am.update(&tx).await?;
     tx.commit().await?;
     tracing::info!(
-        actor_pid = %actor.pid,
+        actor_pid = %fresh_actor.pid,
         target_pid = %updated.pid,
         previous_role = previous_role.as_str(),
         new_role = new_role.as_str(),

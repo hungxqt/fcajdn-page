@@ -17,10 +17,19 @@ use serde_json::json;
 use tera::{Context, Tera};
 use uuid::Uuid;
 
-use crate::{errors::AppError, services::unsubscribe_tokens, settings::AppSettings};
+use crate::{
+    errors::AppError, models::email_notifications::ApplicationDecision,
+    services::unsubscribe_tokens, settings::AppSettings,
+};
 
 static event_published: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_published");
+static attendee_application_received: Dir<'_> = include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_application_received"
+);
+static attendee_application_reviewed: Dir<'_> = include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_application_reviewed"
+);
 
 pub struct EventNotificationMailer {}
 
@@ -44,6 +53,27 @@ pub struct EventPublishedMail<'a> {
     /// `in_person`, `online` or `hybrid`.
     pub location_type: &'a str,
     pub venue_name: Option<&'a str>,
+}
+
+/// Transactional "application received" email (design 10.15, FR-NOTI-10).
+/// Never includes `reason`, `online_url`, or unsubscribe links.
+#[derive(Debug)]
+pub struct AttendeeApplicationReceivedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_title: &'a str,
+}
+
+/// Transactional "application reviewed" email (design 10.15, FR-NOTI-11).
+/// Never includes `reason`, `review_note`, `online_url`, or unsubscribe links.
+#[derive(Debug)]
+pub struct AttendeeApplicationReviewedMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_title: &'a str,
+    pub decision: ApplicationDecision,
 }
 
 /// `<en-<pid>@<domain>>`, the header value (angle brackets included).
@@ -119,29 +149,96 @@ impl EventNotificationMailer {
             &format!("{frontend}/unsubscribe?token={token}"),
         );
 
-        let tera = load_templates(&event_published)?;
-        let render = |file: &str| -> Result<String, AppError> {
-            tera.render(file, &context)
-                .map_err(|e| AppError::Internal(format!("render {file}: {e}")))
-        };
-
-        Ok(Email {
-            from: Some(settings.mail.from.clone()),
-            to: input.to.to_string(),
-            // A header must stay on one line, whatever the title contains.
-            subject: render("subject.t")?
-                .replace(['\r', '\n'], " ")
-                .trim()
-                .to_string(),
-            text: render("text.t")?,
-            html: render("html.t")?,
-            headers: Some(EmailHeaders {
-                message_id: Some(message_id(settings, input.email_pid)),
-                ..Default::default()
-            }),
-            ..Default::default()
-        })
+        render_from_dir(
+            settings,
+            &event_published,
+            &context,
+            input.to,
+            input.email_pid,
+        )
     }
+
+    /// Render the transactional `attendee_application_received` mail (design 10.15).
+    ///
+    /// # Errors
+    /// `AppError::Internal` when a template fails to render.
+    pub fn build_attendee_application_received(
+        settings: &AppSettings,
+        input: &AttendeeApplicationReceivedMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let mut context = Context::new();
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("event", &json!({ "title": input.event_title }));
+        context.insert("registration_url", &format!("{frontend}/me/participations"));
+
+        render_from_dir(
+            settings,
+            &attendee_application_received,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
+    /// Render the transactional `attendee_application_reviewed` mail (design 10.15).
+    ///
+    /// # Errors
+    /// `AppError::Internal` when a template fails to render.
+    pub fn build_attendee_application_reviewed(
+        settings: &AppSettings,
+        input: &AttendeeApplicationReviewedMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let mut context = Context::new();
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("event", &json!({ "title": input.event_title }));
+        context.insert("status_label", input.decision.status_label());
+        context.insert(
+            "approved",
+            &matches!(input.decision, ApplicationDecision::Approved),
+        );
+        context.insert("registration_url", &format!("{frontend}/me/participations"));
+
+        render_from_dir(
+            settings,
+            &attendee_application_reviewed,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+}
+
+fn render_from_dir(
+    settings: &AppSettings,
+    dir: &Dir<'_>,
+    context: &Context,
+    to: &str,
+    email_pid: Uuid,
+) -> Result<Email, AppError> {
+    let tera = load_templates(dir)?;
+    let render = |file: &str| -> Result<String, AppError> {
+        tera.render(file, context)
+            .map_err(|e| AppError::Internal(format!("render {file}: {e}")))
+    };
+
+    Ok(Email {
+        from: Some(settings.mail.from.clone()),
+        to: to.to_string(),
+        // A header must stay on one line, whatever the title contains.
+        subject: render("subject.t")?
+            .replace(['\r', '\n'], " ")
+            .trim()
+            .to_string(),
+        text: render("text.t")?,
+        html: render("html.t")?,
+        headers: Some(EmailHeaders {
+            message_id: Some(message_id(settings, email_pid)),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
 }
 
 fn load_templates(dir: &Dir<'_>) -> Result<Tera, AppError> {
@@ -195,6 +292,7 @@ mod tests {
             },
             notifications,
             submission_files: Default::default(),
+            registration: Default::default(),
         }
     }
 
@@ -277,5 +375,126 @@ mod tests {
         let mut i = input("t", "n");
         i.timezone = "Mars/Olympus";
         assert!(EventNotificationMailer::build_event_published(&settings(), &i).is_err());
+    }
+
+    #[test]
+    fn attendee_application_received_mail_renders_pending_notice_without_unsubscribe_or_online_url()
+    {
+        let email_pid = Uuid::new_v4();
+        let mail = EventNotificationMailer::build_attendee_application_received(
+            &settings(),
+            &AttendeeApplicationReceivedMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                email_pid,
+                event_title: "Rust Async Workshop",
+            },
+        )
+        .unwrap();
+
+        assert_eq!(
+            mail.subject,
+            "Đã nhận đơn đăng ký tham dự: Rust Async Workshop"
+        );
+        assert_eq!(
+            mail.headers.unwrap().message_id.unwrap(),
+            format!("<en-{email_pid}@example.test>")
+        );
+        for body in [&mail.text, &mail.html] {
+            assert!(body.contains("Rust Async Workshop"), "{body}");
+            assert!(
+                body.contains("https://app.example.test/me/participations"),
+                "{body}"
+            );
+            assert!(body.contains("chưa được giữ"), "{body}");
+            assert!(!body.contains("unsubscribe"), "{body}");
+            assert!(!body.contains("online_url"), "{body}");
+        }
+    }
+
+    #[test]
+    fn attendee_application_reviewed_mail_renders_approved_and_rejected() {
+        let email_pid = Uuid::new_v4();
+        let approved = EventNotificationMailer::build_attendee_application_reviewed(
+            &settings(),
+            &AttendeeApplicationReviewedMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                email_pid,
+                event_title: "Rust Async Workshop",
+                decision: ApplicationDecision::Approved,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            approved.subject,
+            "Kết quả đơn đăng ký tham dự: Rust Async Workshop"
+        );
+        for body in [&approved.text, &approved.html] {
+            assert!(body.contains("đã được duyệt"), "{body}");
+            assert!(body.contains("đã được xác nhận"), "{body}");
+            assert!(
+                body.contains("https://app.example.test/me/participations"),
+                "{body}"
+            );
+            assert!(!body.contains("unsubscribe"), "{body}");
+            assert!(!body.contains("online_url"), "{body}");
+        }
+
+        let rejected = EventNotificationMailer::build_attendee_application_reviewed(
+            &settings(),
+            &AttendeeApplicationReviewedMail {
+                to: "lan@example.test",
+                recipient_name: "Lan",
+                email_pid: Uuid::new_v4(),
+                event_title: "Rust Async Workshop",
+                decision: ApplicationDecision::Rejected,
+            },
+        )
+        .unwrap();
+        for body in [&rejected.text, &rejected.html] {
+            assert!(body.contains("bị từ chối"), "{body}");
+            assert!(!body.contains("đã được xác nhận"), "{body}");
+            assert!(!body.contains("unsubscribe"), "{body}");
+        }
+    }
+
+    #[test]
+    fn attendee_application_mails_escape_html_and_strip_subject_newlines() {
+        let received = EventNotificationMailer::build_attendee_application_received(
+            &settings(),
+            &AttendeeApplicationReceivedMail {
+                to: "lan@example.test",
+                recipient_name: "<b>Lan</b>",
+                email_pid: Uuid::new_v4(),
+                event_title: "<script>alert(1)</script>\r\nBcc: evil@example.test",
+            },
+        )
+        .unwrap();
+        assert!(!received.subject.contains(['\r', '\n']));
+        assert!(!received.html.contains("<script>"));
+        assert!(received
+            .html
+            .contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!received.html.contains("<b>Lan"));
+        assert!(received.html.contains("&lt;b&gt;Lan&lt;/b&gt;"));
+        assert!(received.text.contains("<script>alert(1)</script>"));
+
+        let reviewed = EventNotificationMailer::build_attendee_application_reviewed(
+            &settings(),
+            &AttendeeApplicationReviewedMail {
+                to: "lan@example.test",
+                recipient_name: "<img src=x>",
+                email_pid: Uuid::new_v4(),
+                event_title: "<script>xss()</script>\nHeader: bad",
+                decision: ApplicationDecision::Rejected,
+            },
+        )
+        .unwrap();
+        assert!(!reviewed.subject.contains(['\r', '\n']));
+        assert!(!reviewed.html.contains("<script>"));
+        assert!(!reviewed.html.contains("<img"));
+        assert!(reviewed.html.contains("&lt;script&gt;xss()&lt;/script&gt;"));
+        assert!(reviewed.html.contains("&lt;img src=x&gt;"));
     }
 }

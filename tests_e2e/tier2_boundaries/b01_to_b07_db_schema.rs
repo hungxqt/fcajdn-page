@@ -126,13 +126,13 @@ async fn test_b01_02_attendee_invalid_status_violates_check() {
         let event_id = insert_db_event(&ctx.db, admin.id, "published", Some(5)).await;
         let now = Utc::now();
 
-        // Attendee can only be 'registered' or 'cancelled'; 'pending' is invalid for attendee
+        // v1.4: Attendee allows 'pending', 'registered', 'rejected', 'cancelled'; 'approved' (speaker-only) is invalid for attendee.
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "INSERT INTO event_participations (
                 pid, event_id, user_id, participation_type, status,
                 registered_at, created_at, updated_at
-            ) VALUES ($1, $2, $3, 'attendee', 'pending', $4, $4, $4)",
+            ) VALUES ($1, $2, $3, 'attendee', 'approved', $4, $4, $4)",
             vec![
                 Uuid::new_v4().into(),
                 event_id.into(),
@@ -144,7 +144,52 @@ async fn test_b01_02_attendee_invalid_status_violates_check() {
         let res = ctx.db.execute_raw(stmt).await;
         assert!(
             res.is_err(),
-            "Requirement B1: Attendee with status 'pending' must violate ck_event_participations_status"
+            "Requirement B1: Attendee with status 'approved' must violate ck_event_participations_status"
+        );
+
+        // Verify v1.4 attendee statuses ('pending' and 'rejected') are now accepted by ck_event_participations_status.
+        let ok_pending = ctx
+            .db
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "INSERT INTO event_participations (
+                    pid, event_id, user_id, participation_type, status,
+                    registered_at, created_at, updated_at
+                ) VALUES ($1, $2, $3, 'attendee', 'pending', $4, $4, $4)",
+                vec![
+                    Uuid::new_v4().into(),
+                    event_id.into(),
+                    admin.id.into(),
+                    now.into(),
+                ],
+            ))
+            .await;
+        assert!(
+            ok_pending.is_ok(),
+            "v1.4: Attendee with status 'pending' must be accepted: {:?}",
+            ok_pending.err()
+        );
+        let other = create_test_user(&ctx, "user").await;
+        let ok_rejected = ctx
+            .db
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "INSERT INTO event_participations (
+                    pid, event_id, user_id, participation_type, status,
+                    registered_at, created_at, updated_at
+                ) VALUES ($1, $2, $3, 'attendee', 'rejected', $4, $4, $4)",
+                vec![
+                    Uuid::new_v4().into(),
+                    event_id.into(),
+                    other.id.into(),
+                    now.into(),
+                ],
+            ))
+            .await;
+        assert!(
+            ok_rejected.is_ok(),
+            "v1.4: Attendee with status 'rejected' must be accepted: {:?}",
+            ok_rejected.err()
         );
     })
     .await;

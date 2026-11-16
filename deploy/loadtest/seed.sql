@@ -10,7 +10,7 @@ BEGIN
   IF EXISTS (
     SELECT 1 FROM users
      WHERE (email LIKE 'loaduser%@loadtest.local'
-            OR email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local'))
+            OR email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local', 'load-admin2@loadtest.local'))
        AND pid::text NOT LIKE '00000000-0000-4000-8%'
   ) THEN
     RAISE EXCEPTION 'loadtest seed: a seeded address belongs to a non-loadtest account; refusing';
@@ -25,19 +25,43 @@ DELETE FROM email_notifications
        OR pid = '00000000-0000-4000-9000-000000000002'::uuid
        OR pid = '00000000-0000-4000-9000-000000000003'::uuid
        OR pid = '00000000-0000-4000-9000-000000000004'::uuid
+       OR pid = '00000000-0000-4000-9000-000000000005'::uuid
        OR pid::text LIKE '00000000-0000-4000-9100-%'
  );
 
 DELETE FROM outbox_events
- WHERE aggregate_type = 'event'
+ WHERE (aggregate_type = 'event'
    AND aggregate_id IN (
      SELECT id FROM events
       WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid
          OR pid = '00000000-0000-4000-9000-000000000002'::uuid
          OR pid = '00000000-0000-4000-9000-000000000003'::uuid
          OR pid = '00000000-0000-4000-9000-000000000004'::uuid
+         OR pid = '00000000-0000-4000-9000-000000000005'::uuid
          OR pid::text LIKE '00000000-0000-4000-9100-%'
-   );
+   ))
+   OR (aggregate_type = 'attendee_application'
+   AND aggregate_id IN (
+     SELECT aa.id
+       FROM attendee_applications aa
+       JOIN event_participations ep ON ep.id = aa.participation_id
+       JOIN events e ON e.id = ep.event_id
+      WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
+         OR e.pid = '00000000-0000-4000-9000-000000000005'::uuid
+   ));
+
+DELETE FROM attendee_applications
+ WHERE participation_id IN (
+   SELECT ep.id
+     FROM event_participations ep
+     JOIN events e ON e.id = ep.event_id
+    WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000002'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000003'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000005'::uuid
+       OR e.pid::text LIKE '00000000-0000-4000-9100-%'
+ );
 
 DELETE FROM speaker_submission_files
  WHERE submission_id IN (
@@ -49,6 +73,7 @@ DELETE FROM speaker_submission_files
        OR e.pid = '00000000-0000-4000-9000-000000000002'::uuid
        OR e.pid = '00000000-0000-4000-9000-000000000003'::uuid
        OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000005'::uuid
        OR e.pid::text LIKE '00000000-0000-4000-9100-%'
  );
 
@@ -61,6 +86,7 @@ DELETE FROM speaker_submissions
        OR e.pid = '00000000-0000-4000-9000-000000000002'::uuid
        OR e.pid = '00000000-0000-4000-9000-000000000003'::uuid
        OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
+       OR e.pid = '00000000-0000-4000-9000-000000000005'::uuid
        OR e.pid::text LIKE '00000000-0000-4000-9100-%'
  );
 
@@ -71,6 +97,7 @@ DELETE FROM event_participations
        OR pid = '00000000-0000-4000-9000-000000000002'::uuid
        OR pid = '00000000-0000-4000-9000-000000000003'::uuid
        OR pid = '00000000-0000-4000-9000-000000000004'::uuid
+       OR pid = '00000000-0000-4000-9000-000000000005'::uuid
        OR pid::text LIKE '00000000-0000-4000-9100-%'
  );
 
@@ -79,6 +106,7 @@ DELETE FROM events
     OR pid = '00000000-0000-4000-9000-000000000002'::uuid
     OR pid = '00000000-0000-4000-9000-000000000003'::uuid
     OR pid = '00000000-0000-4000-9000-000000000004'::uuid
+    OR pid = '00000000-0000-4000-9000-000000000005'::uuid
     OR pid::text LIKE '00000000-0000-4000-9100-%';
 
 -- 1. Load-test speaker user (regular 'user' role in v1.3; speaker status is per-event)
@@ -111,7 +139,7 @@ ON CONFLICT (email) DO UPDATE
       token_version = 0,
       updated_at = now();
 
--- 2. Load-test admin
+-- 2. Load-test admins (2 distinct admins for multi-admin approval contention V55)
 INSERT INTO users (
   pid, email, password, api_key, name, role, status,
   email_verified_at, token_version, failed_login_attempts,
@@ -124,6 +152,21 @@ VALUES (
   '$argon2id$v=19$m=19456,t=2,p=1$aaaaaaaaaaaaaaaaaaaaaa$bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
   'loadtest-api-key-admin',
   'Load Test Admin',
+  'admin',
+  'active',
+  now(),
+  0,
+  0,
+  0,
+  0,
+  now(),
+  now()
+), (
+  '00000000-0000-4000-8200-000000000002'::uuid,
+  'load-admin2@loadtest.local',
+  '$argon2id$v=19$m=19456,t=2,p=1$aaaaaaaaaaaaaaaaaaaaaa$bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+  'loadtest-api-key-admin2',
+  'Load Test Admin 2',
   'admin',
   'active',
   now(),
@@ -484,7 +527,73 @@ CROSS JOIN (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-0000000000
 WHERE ep.participation_type = 'speaker'
   AND e.pid = '00000000-0000-4000-9000-000000000004'::uuid;
 
--- Record settled outbox rows for all 23 seeded published events so 19.3 invariant #2 stays 0.
+-- 9. Contended attendee approval event (v1.4 V55: capacity = 25, 50 pending applications from loaduser01..50)
+INSERT INTO events (
+  pid, title, description, starts_at, ends_at, timezone,
+  location_type, venue_name, venue_address, online_url,
+  capacity, registered_count, registration_closes_at, cancellation_deadline,
+  speaker_id, created_by, status, published_at, created_at, updated_at
+)
+SELECT
+  '00000000-0000-4000-9000-000000000005'::uuid,
+  'Contended Attendee Approval Benchmark (Cap 25)',
+  'Published future event with capacity = 25 and 50 pending attendee applications targeted by concurrent multi-admin approvals.',
+  now() + interval '11 days',
+  now() + interval '11 days 3 hours',
+  'Asia/Ho_Chi_Minh',
+  'in_person',
+  'Hall D',
+  '123 Benchmark Street, Da Nang',
+  NULL,
+  25,
+  0,
+  now() + interval '11 days',
+  now() + interval '10 days',
+  NULL,
+  adm.id,
+  'published',
+  now() - interval '1 hour',
+  now(),
+  now()
+FROM (SELECT id FROM users WHERE pid = '00000000-0000-4000-8200-000000000001'::uuid) AS adm;
+
+INSERT INTO event_participations (
+  pid, event_id, user_id, participation_type, status, registered_at, cancelled_at, created_at, updated_at
+)
+SELECT
+  ('00000000-0000-4000-a500-' || lpad(s.i::text, 12, '0'))::uuid,
+  e.id,
+  u.id,
+  'attendee',
+  'pending',
+  now(),
+  NULL,
+  now(),
+  now()
+FROM generate_series(1, 50) AS s(i)
+JOIN events e ON e.pid = '00000000-0000-4000-9000-000000000005'::uuid
+JOIN users u ON u.pid = ('00000000-0000-4000-8000-' || lpad(s.i::text, 12, '0'))::uuid;
+
+INSERT INTO attendee_applications (
+  pid, participation_id, participation_type, reason,
+  reviewed_by, reviewed_at, review_note, created_at, updated_at
+)
+SELECT
+  replace(ep.pid::text, '00000000-0000-4000-a500-', '00000000-0000-4000-c500-')::uuid,
+  ep.id,
+  'attendee',
+  'Load-test attendee application #' || right(ep.pid::text, 2) || ' requesting admission for approval contention benchmark.',
+  NULL,
+  NULL,
+  NULL,
+  now(),
+  now()
+FROM event_participations ep
+JOIN events e ON e.id = ep.event_id
+WHERE ep.participation_type = 'attendee'
+  AND e.pid = '00000000-0000-4000-9000-000000000005'::uuid;
+
+-- Record settled outbox rows for all 24 seeded published events so 19.3 invariant #2 stays 0.
 INSERT INTO outbox_events (
   event_type, aggregate_type, aggregate_id, dedupe_key, payload,
   status, attempts, available_at, fanout_upper_bound, fanout_cursor,
@@ -509,6 +618,7 @@ FROM events e
 WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
    OR e.pid = '00000000-0000-4000-9000-000000000003'::uuid
    OR e.pid = '00000000-0000-4000-9000-000000000004'::uuid
+   OR e.pid = '00000000-0000-4000-9000-000000000005'::uuid
    OR e.pid::text LIKE '00000000-0000-4000-9100-%';
 
 COMMIT;

@@ -7,6 +7,8 @@ use sea_orm::{
 };
 use serde::Serialize;
 
+use crate::models::attendee_applications;
+
 /// Snapshot of operational health metrics (design 10.10) and reconciliation invariants (19.3).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct OpsSnapshot {
@@ -33,6 +35,12 @@ pub struct OpsSnapshot {
     pub registration_counter_drift: i64,
     pub approved_speaker_count_drift: i64,
     pub published_without_outbox: i64,
+    pub attendee_without_application: i64,
+    pub attendee_decision_mismatch: i64,
+    pub attendee_self_review: i64,
+    pub active_participation_duplicates: i64,
+    pub pending_application_count: i64,
+    pub pending_oldest_age_secs: i64,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -99,6 +107,18 @@ impl OpsSnapshot {
         }
         if self.published_without_outbox > 0 {
             list.push("published_without_outbox_gt_0");
+        }
+        if self.attendee_without_application > 0 {
+            list.push("attendee_without_application_gt_0");
+        }
+        if self.attendee_decision_mismatch > 0 {
+            list.push("attendee_decision_mismatch_gt_0");
+        }
+        if self.attendee_self_review > 0 {
+            list.push("attendee_self_review_gt_0");
+        }
+        if self.active_participation_duplicates > 0 {
+            list.push("active_participation_duplicates_gt_0");
         }
         list
     }
@@ -234,6 +254,8 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     .await?;
 
     let queue = collect_queue_metrics(ctx).await?;
+    let attendee_inv = attendee_applications::Model::reconcile_invariants(&ctx.db).await?;
+    let pending_metrics = attendee_applications::Model::pending_queue_metrics(&ctx.db).await?;
 
     Ok(OpsSnapshot {
         outbox_pending: col_i64(&outbox_row, "outbox_pending")?,
@@ -258,5 +280,11 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         registration_counter_drift: col_i64(&inv_row, "registration_counter_drift")?,
         approved_speaker_count_drift: col_i64(&inv_row, "approved_speaker_count_drift")?,
         published_without_outbox: col_i64(&inv_row, "published_without_outbox")?,
+        attendee_without_application: attendee_inv.attendee_without_application,
+        attendee_decision_mismatch: attendee_inv.attendee_decision_mismatch,
+        attendee_self_review: attendee_inv.attendee_self_review,
+        active_participation_duplicates: attendee_inv.active_participation_duplicates,
+        pending_application_count: pending_metrics.pending_application_count,
+        pending_oldest_age_secs: pending_metrics.pending_oldest_age_secs,
     })
 }

@@ -57,7 +57,7 @@ export function EventCard({ event, to }: { event: EventSummaryView; to: string }
           <div className="flex items-center justify-between gap-2 pt-2" style={{ borderTop: '1px solid var(--border-hairline)' }}>
             <span className="flex items-center gap-1 tabular-nums text-xs text-subtle">
               <Users size={14} aria-hidden="true" />
-              {event.registered_count}/{event.capacity} chỗ đã đặt
+              {event.registered_count}/{event.capacity} chỗ đã xác nhận
             </span>
             <span className="text-xs font-medium tabular-nums">
               {isFull ? 'Hết chỗ' : `Còn ${event.seats_remaining} chỗ`}

@@ -47,14 +47,14 @@ export function ParticipationModal({
             <div>
               <div className="font-semibold flex items-center gap-2">
                 <Ticket size={16} aria-hidden="true" />
-                Người tham dự
+                Người tham dự (cần xét duyệt)
               </div>
               <div className="text-xs text-subtle mt-1">
-                Đặt chỗ tham gia lắng nghe chương trình và nhận cập nhật sự kiện.
+                Gửi đơn kèm lý do tham gia để ban tổ chức xét duyệt. Suất chỉ được giữ sau khi được duyệt.
               </div>
             </div>
             <Button onClick={onRegisterAttendee} loading={registering}>
-              Đăng ký ngay
+              Nộp đơn tham dự
             </Button>
           </div>
         ) : null}

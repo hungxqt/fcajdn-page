@@ -140,7 +140,7 @@ async fn unique_constraints_map_to_domain_errors() {
     );
     assert!(matches!(
         AppError::from(err),
-        AppError::ParticipationConflict
+        AppError::ParticipationConflict { .. }
     ));
 
     // The same through the ActiveModel path the service uses.
@@ -156,7 +156,7 @@ async fn unique_constraints_map_to_domain_errors() {
     .expect_err("duplicate must fail");
     assert!(matches!(
         AppError::from(dup),
-        AppError::ParticipationConflict
+        AppError::ParticipationConflict { .. }
     ));
 
     // A different user, and the same user on another event, are fine.
@@ -222,7 +222,7 @@ async fn counter_bump_past_capacity_maps_to_event_full() {
         db_constraint(&err).as_deref(),
         Some("ck_events_registered_count_range")
     );
-    assert!(matches!(AppError::from(err), AppError::EventFull));
+    assert!(matches!(AppError::from(err), AppError::EventFull { .. }));
 
     // Going below zero violates the same constraint; that is the same domain mapping.
     db.execute_unprepared("UPDATE events SET registered_count = 0")
@@ -234,7 +234,7 @@ async fn counter_bump_past_capacity_maps_to_event_full() {
     )
     .await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
-    assert!(matches!(AppError::from(err), AppError::EventFull));
+    assert!(matches!(AppError::from(err), AppError::EventFull { .. }));
 }
 
 #[tokio::test]
@@ -277,83 +277,81 @@ async fn registration_hooks_set_pid_and_updated_at() {
 
 #[tokio::test]
 #[serial]
-async fn upsert_inserts_reactivates_and_refuses_a_registered_row() {
+async fn multiple_terminated_rows_coexist_with_one_active_and_keep_separate_pids() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let (event, a, b) = fixture(ctx).await;
 
-    // 1. No row yet: inserted, registered, fresh pid, no cancelled_at.
-    let tx = ctx.db.begin().await.unwrap();
-    let first = Registration::upsert_registered(&tx, event.id, a.id)
-        .await
-        .unwrap()
-        .expect("a new row is returned");
-    tx.commit().await.unwrap();
-    assert_eq!(first.status, "registered");
-    assert_eq!(first.event_id, event.id);
-    assert_eq!(first.user_id, a.id);
-    assert!(first.cancelled_at.is_none());
-    assert_eq!(first.pid.get_version_num(), 4);
+    // Cancelled / rejected attendee rows remain historical and do not block a fresh pending row.
+    let first = event_participations::ActiveModel {
+        event_id: Set(event.id),
+        user_id: Set(a.id),
+        participation_type: Set("attendee".into()),
+        status: Set("rejected".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let second = event_participations::ActiveModel {
+        event_id: Set(event.id),
+        user_id: Set(a.id),
+        participation_type: Set("attendee".into()),
+        status: Set("cancelled".into()),
+        cancelled_at: Set(Some(chrono::Utc::now().into())),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    let active = event_participations::ActiveModel {
+        event_id: Set(event.id),
+        user_id: Set(a.id),
+        participation_type: Set("attendee".into()),
+        status: Set("pending".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
 
-    // 2. Already registered: the WHERE filters the row out, nothing is returned or changed.
-    let tx = ctx.db.begin().await.unwrap();
-    let again = Registration::upsert_registered(&tx, event.id, a.id)
-        .await
-        .unwrap();
-    tx.commit().await.unwrap();
-    assert!(again.is_none());
-    let stored = event_participations::Entity::find_by_id(first.id)
-        .one(&ctx.db)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(stored, first, "a registered row must not change");
-
-    // 3. Cancelled: reactivated, same id and pid, registered_at moves, cancelled_at cleared.
-    ctx.db
-        .execute_unprepared(&format!(
-            "UPDATE event_participations SET status = 'cancelled', cancelled_at = now(), \
-             registered_at = now() - interval '1 day' WHERE id = {}",
-            first.id
-        ))
-        .await
-        .unwrap();
-    let cancelled = event_participations::Entity::find_by_id(first.id)
-        .one(&ctx.db)
-        .await
-        .unwrap()
-        .unwrap();
-    let tx = ctx.db.begin().await.unwrap();
-    let revived = Registration::upsert_registered(&tx, event.id, a.id)
-        .await
-        .unwrap()
-        .expect("a cancelled row is reactivated");
-    tx.commit().await.unwrap();
-    assert_eq!(revived.id, first.id);
-    assert_eq!(revived.pid, first.pid, "reactivation keeps the pid");
-    assert_eq!(revived.status, "registered");
-    assert!(revived.cancelled_at.is_none());
-    assert!(revived.registered_at > cancelled.registered_at);
-    assert!(revived.updated_at > cancelled.updated_at);
-    assert_eq!(revived.created_at, first.created_at);
+    assert_ne!(first.pid, second.pid);
+    assert_ne!(second.pid, active.pid);
     assert_eq!(
-        event_participations::Entity::find()
-            .all(&ctx.db)
+        Registration::count_attendee_for_event_user(&ctx.db, event.id, a.id)
             .await
-            .unwrap()
-            .len(),
-        1
+            .unwrap(),
+        3
     );
 
-    // 4. Another user on the same event gets its own row.
-    let tx = ctx.db.begin().await.unwrap();
-    let other = Registration::upsert_registered(&tx, event.id, b.id)
-        .await
-        .unwrap()
-        .expect("second user inserts");
-    tx.commit().await.unwrap();
-    assert_ne!(other.id, first.id);
-    assert_ne!(other.pid, first.pid);
+    // Another active row on the same (event, user) still collides on uq_event_participations_active.
+    let dup = event_participations::ActiveModel {
+        event_id: Set(event.id),
+        user_id: Set(a.id),
+        participation_type: Set("attendee".into()),
+        status: Set("pending".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .expect_err("duplicate active row must fail");
+    assert!(matches!(
+        AppError::from(dup),
+        AppError::ParticipationConflict { .. }
+    ));
+
+    // Another user gets their own pending row.
+    let other = event_participations::ActiveModel {
+        event_id: Set(event.id),
+        user_id: Set(b.id),
+        participation_type: Set("attendee".into()),
+        status: Set("pending".into()),
+        ..Default::default()
+    }
+    .insert(&ctx.db)
+    .await
+    .unwrap();
+    assert_ne!(other.pid, active.pid);
 }
 
 #[tokio::test]
@@ -405,19 +403,24 @@ async fn lock_helpers_really_lock() {
     // Each helper locks in its own transaction, and a second transaction probes the row with
     // FOR UPDATE NOWAIT (55P03 while locked), so neither helper can pass on the other's lock.
     let tx = ctx.db.begin().await.unwrap();
-    let by_pair = Registration::find_for_update(&tx, event.id, a.id)
+    let by_pair = Registration::find_attendee_rows_for_update(&tx, event.id, a.id)
         .await
         .unwrap();
-    assert_eq!(by_pair.map(|r| r.id), Some(reg.id));
+    assert_eq!(
+        by_pair.into_iter().map(|r| r.id).collect::<Vec<_>>(),
+        vec![reg.id]
+    );
     assert_eq!(
         probe(ctx, reg.id).await.as_deref(),
         Some("55P03"),
-        "find_for_update locks the row"
+        "find_attendee_rows_for_update locks the row"
     );
-    assert!(Registration::find_for_update(&tx, event.id, b.id)
-        .await
-        .unwrap()
-        .is_none());
+    assert!(
+        Registration::find_attendee_rows_for_update(&tx, event.id, b.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
     tx.commit().await.unwrap();
     assert_eq!(probe(ctx, reg.id).await, None, "released after commit");
 

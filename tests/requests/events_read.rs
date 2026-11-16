@@ -95,7 +95,7 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 23] = [
+const VIEW_KEYS: [&str; 24] = [
     "approved_speaker_count",
     "cancellation_deadline",
     "cancellation_reason",
@@ -110,6 +110,7 @@ const VIEW_KEYS: [&str; 23] = [
     "published_at",
     "registered_count",
     "registration_closes_at",
+    "registration_window",
     "seats_remaining",
     "speaker_application_window",
     "speaker_materials_closes_at",
@@ -287,6 +288,9 @@ async fn event_view_has_the_documented_shape() {
             keys(&body["location"]),
             ["online_url", "type", "venue_address", "venue_name"]
         );
+        assert_eq!(keys(&body["registration_window"]), ["closes_at", "is_open"]);
+        assert_eq!(body["registration_window"]["is_open"], true);
+        assert!(body["registration_window"]["closes_at"].is_null());
         assert_eq!(
             keys(&body["speaker_application_window"]),
             ["closes_at", "enabled", "is_open"]
@@ -857,6 +861,20 @@ async fn admin_list_returns_every_event_in_every_status_without_online_url() {
 
         let (status, body) = get(&request, Some(&admin_token), ADMIN, &[]).await;
         assert_eq!(status, 200, "{body}");
+        assert_eq!(body["data"][0]["pending_application_count"], 0);
+        // Public list/detail never include pending_application_count even for Admin.
+        let (_, pub_list) = get(&request, Some(&admin_token), BASE, &[]).await;
+        assert!(pub_list["data"][0]
+            .get("pending_application_count")
+            .is_none());
+        let (_, pub_detail) = get(
+            &request,
+            Some(&admin_token),
+            &format!("{BASE}/{}", body["data"][2]["id"].as_str().unwrap()),
+            &[],
+        )
+        .await;
+        assert!(pub_detail.get("pending_application_count").is_none());
         assert_eq!(
             titles(&body),
             [

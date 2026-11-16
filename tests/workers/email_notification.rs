@@ -23,21 +23,27 @@ use std::{
 
 use event_platform::{
     app::App,
+    authz::{AccountStatus, Actor, Role},
     errors::AppError,
     models::email_notifications::Model as Email,
     services::{
+        begin_locking_tx,
         email_notifications::{self as svc, Prepared, SendResult},
+        outbox, participation,
         rate_limiter::RateLimiter,
         unsubscribe_tokens,
     },
     settings::AppSettings,
-    workers::send_email_notification::{SendEmailArgs, SendEmailNotificationWorker},
+    workers::{
+        outbox_dispatch::{OutboxDispatchArgs, OutboxDispatchWorker},
+        send_email_notification::{SendEmailArgs, SendEmailNotificationWorker},
+    },
 };
 use loco_rs::{
     app::AppContext, bgworker::BackgroundWorker, boot::run_task, task, testing::prelude::*,
 };
 use regex::Regex;
-use sea_orm::{ConnectionTrait, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serial_test::serial;
 use uuid::Uuid;
 
@@ -46,7 +52,7 @@ use super::{
     outbox::{bulk_users, int, published_event, queue_down, sql, tune, within},
 };
 use crate::support::{
-    create_user, email_notification_insert_sql,
+    create_admin, create_user, email_notification_insert_sql,
     fake_smtp::{FakeSmtp, ReceivedMessage, Reply},
     insert_event, log_capture, preference_insert_sql, row, TEST_PASSWORD,
 };
@@ -1754,6 +1760,681 @@ async fn the_worker_job_and_the_sweep_share_the_unique_key() {
         assert_eq!(email(&env.ctx, r.id).await.status, "sent");
         assert_eq!(svc::unique_key(r.id), format!("email:{}", r.id));
         assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}
+
+fn actor_from(user: &event_platform::models::_entities::users::Model, role: Role) -> Actor {
+    Actor {
+        id: user.id,
+        pid: user.pid,
+        role,
+        status: AccountStatus::Active,
+    }
+}
+
+async fn run_outbox(ctx: &AppContext, outbox_id: i64) {
+    OutboxDispatchWorker::build(ctx)
+        .perform(OutboxDispatchArgs {
+            outbox_event_id: outbox_id,
+        })
+        .await
+        .expect("outbox perform returns Ok");
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_noti_10_apply_approve_reject_send_transactional_emails_ignoring_preferences() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE events SET location_type = 'online', online_url = 'https://meet.example.com/secret-room-10', capacity = 50 WHERE id = {}",
+                env.event_id
+            ),
+        )
+        .await;
+        let event_row = env
+            .ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid FROM events WHERE id = $1::bigint",
+                vec![env.event_id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let event_pid: Uuid = event_row.try_get("", "pid").unwrap();
+        let event_pid_str = event_pid.to_string();
+
+        let admin_user = create_admin(&env.ctx, "noti10-admin@test.local").await;
+        let admin = actor_from(&admin_user, Role::Admin);
+
+        // u1 explicitly opted OUT of event_published; u2 has NO notification_preferences row at all.
+        let u1 = create_user(&env.ctx, "noti10-u1@test.local", TEST_PASSWORD, true).await;
+        sql(
+            &env.ctx,
+            &preference_insert_sql(u1.id, &[("email_enabled", "false")]),
+        )
+        .await;
+        let a1 = actor_from(&u1, Role::User);
+
+        let u2 = create_user(&env.ctx, "noti10-u2@test.local", TEST_PASSWORD, true).await;
+        let a2 = actor_from(&u2, Role::User);
+
+        // 1. u1 applies -> immediate ForegroundBlocking dispatch + SMTP send.
+        let (p1, app1, _) = participation::apply(
+            &env.ctx,
+            &a1,
+            &event_pid_str,
+            "PRIVATE_REASON_U1_NOT_IN_EMAIL",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            int(
+                &env.ctx,
+                "SELECT count(*) FROM outbox_events WHERE event_type = 'event.published'"
+            )
+            .await,
+            0
+        );
+        assert_eq!(
+            int(
+                &env.ctx,
+                &format!(
+                    "SELECT count(*) FROM email_notifications WHERE event_id = {} AND status = 'sent'",
+                    env.event_id
+                )
+            )
+            .await,
+            1
+        );
+        assert_eq!(env.smtp.messages().len(), 1);
+        let msg_recv = &env.smtp.messages()[0];
+        assert_eq!(msg_recv.rcpt, vec![u1.email.clone()]);
+        let decoded_recv = msg_recv.decoded_text();
+        assert!(decoded_recv.contains("/me/participations"), "{decoded_recv}");
+        assert!(!decoded_recv.contains("unsubscribe"), "{decoded_recv}");
+        assert!(
+            !decoded_recv.contains("PRIVATE_REASON_U1_NOT_IN_EMAIL"),
+            "{decoded_recv}"
+        );
+        assert!(!decoded_recv.contains("secret-room-10"), "{decoded_recv}");
+
+        // 2. Admin approves u1.
+        let out_approve = participation::approve(
+            &env.ctx,
+            &admin,
+            &p1.pid.to_string(),
+            Some("PRIVATE_APPROVE_NOTE_U1".to_string()),
+        )
+        .await
+        .unwrap();
+        assert!(out_approve.transitioned);
+        assert_eq!(env.smtp.messages().len(), 2);
+        let msg_appr = &env.smtp.messages()[1];
+        assert_eq!(msg_appr.rcpt, vec![u1.email.clone()]);
+        let decoded_appr = msg_appr.decoded_text();
+        assert!(decoded_appr.contains("/me/participations"), "{decoded_appr}");
+        assert!(!decoded_appr.contains("PRIVATE_APPROVE_NOTE_U1"));
+        assert!(!decoded_appr.contains("PRIVATE_REASON_U1_NOT_IN_EMAIL"));
+        assert!(!decoded_appr.contains("secret-room-10"));
+        assert!(!decoded_appr.contains("unsubscribe"));
+
+        let appr_dedupe_count = int(
+            &env.ctx,
+            &format!(
+                "SELECT count(*) FROM email_notifications WHERE dedupe_key = 'attendee_application_reviewed:{}:approved' AND status = 'sent'",
+                app1.id
+            ),
+        )
+        .await;
+        assert_eq!(appr_dedupe_count, 1);
+
+        // 3. u2 (no preference row) applies and admin rejects.
+        let (p2, app2, _) = participation::apply(
+            &env.ctx,
+            &a2,
+            &event_pid_str,
+            "PRIVATE_REASON_U2_NOT_IN_EMAIL",
+        )
+        .await
+        .unwrap();
+        assert_eq!(env.smtp.messages().len(), 3);
+        let out_reject = participation::reject(
+            &env.ctx,
+            &admin,
+            &p2.pid.to_string(),
+            "PRIVATE_REJECT_NOTE_U2",
+        )
+        .await
+        .unwrap();
+        assert!(out_reject.transitioned);
+        assert_eq!(env.smtp.messages().len(), 4);
+        let msg_rej = &env.smtp.messages()[3];
+        assert_eq!(msg_rej.rcpt, vec![u2.email.clone()]);
+        let decoded_rej = msg_rej.decoded_text();
+        assert!(decoded_rej.contains("/me/participations"), "{decoded_rej}");
+        assert!(!decoded_rej.contains("PRIVATE_REJECT_NOTE_U2"));
+        assert!(!decoded_rej.contains("PRIVATE_REASON_U2_NOT_IN_EMAIL"));
+        assert!(!decoded_rej.contains("secret-room-10"));
+
+        let rej_dedupe_count = int(
+            &env.ctx,
+            &format!(
+                "SELECT count(*) FROM email_notifications WHERE dedupe_key = 'attendee_application_reviewed:{}:rejected' AND status = 'sent'",
+                app2.id
+            ),
+        )
+        .await;
+        assert_eq!(rej_dedupe_count, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_noti_11_idempotent_re_review_and_double_sweep_create_zero_duplicates() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let notif_settings = AppSettings::get(&env.ctx).unwrap().notifications.clone();
+        let event_pid_row = env
+            .ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid FROM events WHERE id = $1::bigint",
+                vec![env.event_id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let event_pid_str = event_pid_row
+            .try_get::<Uuid>("", "pid")
+            .unwrap()
+            .to_string();
+
+        let admin_user = create_admin(&env.ctx, "noti11-admin@test.local").await;
+        let admin = actor_from(&admin_user, Role::Admin);
+        let u1 = create_user(&env.ctx, "noti11-u1@test.local", TEST_PASSWORD, true).await;
+        let u2 = create_user(&env.ctx, "noti11-u2@test.local", TEST_PASSWORD, true).await;
+        let a1 = actor_from(&u1, Role::User);
+        let a2 = actor_from(&u2, Role::User);
+
+        let (p1, _, _) = participation::apply(&env.ctx, &a1, &event_pid_str, "reason one")
+            .await
+            .unwrap();
+        let first_appr = participation::approve(&env.ctx, &admin, &p1.pid.to_string(), None)
+            .await
+            .unwrap();
+        assert!(first_appr.transitioned);
+
+        let (p2, _, _) = participation::apply(&env.ctx, &a2, &event_pid_str, "reason two")
+            .await
+            .unwrap();
+        let first_rej = participation::reject(&env.ctx, &admin, &p2.pid.to_string(), "full")
+            .await
+            .unwrap();
+        assert!(first_rej.transitioned);
+
+        assert_eq!(int(&env.ctx, "SELECT count(*) FROM outbox_events").await, 4);
+        assert_eq!(
+            int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
+            4
+        );
+        assert_eq!(env.smtp.messages().len(), 4);
+
+        // Repeat approve and repeat reject -> idempotent no-op, 0 new outbox/email/SMTP rows.
+        let repeat_appr = participation::approve(&env.ctx, &admin, &p1.pid.to_string(), None)
+            .await
+            .unwrap();
+        assert!(!repeat_appr.transitioned);
+        let repeat_rej =
+            participation::reject(&env.ctx, &admin, &p2.pid.to_string(), "changed note")
+                .await
+                .unwrap();
+        assert!(!repeat_rej.transitioned);
+
+        // Run both sweeps twice.
+        for _ in 0..2 {
+            let ob_rep = outbox::sweep_and_enqueue(&env.ctx, &notif_settings)
+                .await
+                .unwrap();
+            assert!(ob_rep.marked.is_empty());
+            let em_rep = svc::sweep_and_enqueue(&env.ctx, &notif_settings)
+                .await
+                .unwrap();
+            assert!(em_rep.marked.is_empty());
+        }
+
+        assert_eq!(int(&env.ctx, "SELECT count(*) FROM outbox_events").await, 4);
+        assert_eq!(
+            int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
+            4
+        );
+        assert_eq!(env.smtp.messages().len(), 4);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_noti_12_stale_state_skips_with_status_precedence_and_post_purge_dedupe_resolution() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let reg_settings = AppSettings::get(&env.ctx).unwrap().registration.clone();
+        let event_pid_row = env
+            .ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid FROM events WHERE id = $1::bigint",
+                vec![env.event_id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let event_pid_str = event_pid_row.try_get::<Uuid>("", "pid").unwrap().to_string();
+
+        let admin_user = create_admin(&env.ctx, "noti12-admin@test.local").await;
+        let admin = actor_from(&admin_user, Role::Admin);
+        let u1 = create_user(&env.ctx, "noti12-u1@test.local", TEST_PASSWORD, true).await;
+        let u2 = create_user(&env.ctx, "noti12-u2@test.local", TEST_PASSWORD, true).await;
+        let u3 = create_user(&env.ctx, "noti12-u3@test.local", TEST_PASSWORD, true).await;
+        let u4 = create_user(&env.ctx, "noti12-u4@test.local", TEST_PASSWORD, true).await;
+        let a1 = actor_from(&u1, Role::User);
+        let a2 = actor_from(&u2, Role::User);
+        let a3 = actor_from(&u3, Role::User);
+        let a4 = actor_from(&u4, Role::User);
+
+        // Case A: u1 applies -> OutboxDispatchWorker inserts email (queue_down) -> u1 withdraws -> SendEmailNotificationWorker skips with application_status_changed.
+        let tx = begin_locking_tx(&env.ctx.db).await.unwrap();
+        let (p1, app1, _, ob1) = participation::apply_in_tx_with_outbox(
+            &tx,
+            &a1,
+            &reg_settings,
+            &event_pid_str,
+            "reason u1 long enough",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        run_outbox(&queue_down(&env.ctx), ob1.unwrap()).await;
+        let em1_id = int(
+            &env.ctx,
+            &format!(
+                "SELECT id FROM email_notifications WHERE dedupe_key = 'attendee_application_received:{}'",
+                app1.id
+            ),
+        )
+        .await;
+
+        participation::cancel(&env.ctx, &a1, &p1.pid.to_string())
+            .await
+            .unwrap();
+        run_worker(&env.ctx, em1_id).await;
+        let em1 = email(&env.ctx, em1_id).await;
+        assert_eq!(em1.status, "skipped");
+        assert_eq!(
+            em1.skipped_reason.as_deref(),
+            Some("application_status_changed")
+        );
+        assert_eq!(env.smtp.messages().len(), 0);
+
+        // Case B: u2 applies + approved -> OutboxDispatchWorker inserts reviewed email (queue_down) ->
+        // u2 cancels registered seat + outbox row purged (outbox_event_id = NULL) ->
+        // SendEmailNotificationWorker still resolves (app_id, Approved) from dedupe_key and marks skipped!
+        let tx = begin_locking_tx(&env.ctx.db).await.unwrap();
+        let (p2, _, _, ob2_r) = participation::apply_in_tx_with_outbox(
+            &tx,
+            &a2,
+            &reg_settings,
+            &event_pid_str,
+            "reason u2 long enough",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let tx = begin_locking_tx(&env.ctx.db).await.unwrap();
+        let (_, ob2_a) = participation::approve_in_tx_with_outbox(
+            &tx,
+            &admin,
+            &reg_settings,
+            &p2.pid.to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ob2_r = ob2_r.unwrap();
+        let ob2_a = ob2_a.unwrap();
+        run_outbox(&queue_down(&env.ctx), ob2_r).await;
+        run_outbox(&queue_down(&env.ctx), ob2_a).await;
+
+        let em2_id = int(
+            &env.ctx,
+            &format!("SELECT id FROM email_notifications WHERE outbox_event_id = {ob2_a}"),
+        )
+        .await;
+        participation::cancel(&env.ctx, &a2, &p2.pid.to_string())
+            .await
+            .unwrap();
+        sql(&env.ctx, &format!("DELETE FROM outbox_events WHERE id = {ob2_a}")).await;
+        assert_eq!(email(&env.ctx, em2_id).await.outbox_event_id, None);
+
+        run_worker(&env.ctx, em2_id).await;
+        let em2 = email(&env.ctx, em2_id).await;
+        assert_eq!(em2.status, "skipped");
+        assert_eq!(
+            em2.skipped_reason.as_deref(),
+            Some("application_status_changed")
+        );
+        assert_eq!(env.smtp.messages().len(), 0);
+
+        // Case C: valid approved email with outbox_event_id = NULL after purge still renders & sends!
+        let tx = begin_locking_tx(&env.ctx.db).await.unwrap();
+        let (p3, _, _, _) = participation::apply_in_tx_with_outbox(
+            &tx,
+            &a3,
+            &reg_settings,
+            &event_pid_str,
+            "reason u3 long enough",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let tx = begin_locking_tx(&env.ctx.db).await.unwrap();
+        let (_, ob3_a) = participation::approve_in_tx_with_outbox(
+            &tx,
+            &admin,
+            &reg_settings,
+            &p3.pid.to_string(),
+            None,
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ob3_a = ob3_a.unwrap();
+        run_outbox(&queue_down(&env.ctx), ob3_a).await;
+        let em3_id = int(
+            &env.ctx,
+            &format!("SELECT id FROM email_notifications WHERE outbox_event_id = {ob3_a}"),
+        )
+        .await;
+        sql(&env.ctx, &format!("DELETE FROM outbox_events WHERE id = {ob3_a}")).await;
+        run_worker(&env.ctx, em3_id).await;
+        assert_eq!(email(&env.ctx, em3_id).await.status, "sent");
+        assert_eq!(env.smtp.messages().len(), 1);
+
+        // Case D: skip precedence: user_inactive takes precedence over application_status_changed,
+        // and event_not_published takes precedence over user_inactive + application_status_changed.
+        let tx = begin_locking_tx(&env.ctx.db).await.unwrap();
+        let (p4, app4, _, ob4) = participation::apply_in_tx_with_outbox(
+            &tx,
+            &a4,
+            &reg_settings,
+            &event_pid_str,
+            "reason u4 long enough",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        run_outbox(&queue_down(&env.ctx), ob4.unwrap()).await;
+        let em4_id = int(
+            &env.ctx,
+            &format!(
+                "SELECT id FROM email_notifications WHERE dedupe_key = 'attendee_application_received:{}'",
+                app4.id
+            ),
+        )
+        .await;
+        // Both withdraw AND suspend user -> user_inactive wins over application_status_changed.
+        participation::cancel(&env.ctx, &a4, &p4.pid.to_string())
+            .await
+            .unwrap();
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET status = 'suspended', status_reason = 'suspended in test' WHERE id = {}",
+                u4.id
+            ),
+        )
+        .await;
+        run_worker(&env.ctx, em4_id).await;
+        assert_eq!(
+            email(&env.ctx, em4_id).await.skipped_reason.as_deref(),
+            Some("user_inactive")
+        );
+
+        // Reset email row to pending and cancel the event -> event_not_published wins over both.
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE email_notifications SET status = 'pending', skipped_reason = NULL WHERE id = {em4_id}"
+            ),
+        )
+        .await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE events SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'cancelled' WHERE id = {}",
+                env.event_id
+            ),
+        )
+        .await;
+        run_worker(&env.ctx, em4_id).await;
+        assert_eq!(
+            email(&env.ctx, em4_id).await.skipped_reason.as_deref(),
+            Some("event_not_published")
+        );
+        assert_eq!(env.smtp.messages().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_noti_13_privacy_html_escaping_crlf_and_tx_rollback_atomicity() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let admin_user = create_admin(&env.ctx, "noti13-admin@test.local").await;
+        let admin = actor_from(&admin_user, Role::Admin);
+
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE events
+                    SET title = E'<b>Rust</b>\\r\\nBcc: evil@attacker.test',
+                        location_type = 'hybrid',
+                        online_url = 'https://secret.invalid/meet-13'
+                  WHERE id = {}",
+                env.event_id
+            ),
+        )
+        .await;
+        let event_pid_row = env
+            .ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid FROM events WHERE id = $1::bigint",
+                vec![env.event_id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let event_pid_str = event_pid_row.try_get::<Uuid>("", "pid").unwrap().to_string();
+
+        let u1 = create_user(&env.ctx, "noti13-u1@test.local", TEST_PASSWORD, true).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET name = $q$<script>alert(1)</script>$q$ WHERE id = {}",
+                u1.id
+            ),
+        )
+        .await;
+        let a1 = actor_from(&u1, Role::User);
+
+        log_capture::start();
+        let (p1, app1, _) = participation::apply(
+            &env.ctx,
+            &a1,
+            &event_pid_str,
+            "CONFIDENTIAL_APPLICANT_REASON_13",
+        )
+        .await
+        .unwrap();
+        participation::approve(
+            &env.ctx,
+            &admin,
+            &p1.pid.to_string(),
+            Some("CONFIDENTIAL_REVIEW_NOTE_13".to_string()),
+        )
+        .await
+        .unwrap();
+        let logs = log_capture::stop();
+
+        // Outbox payloads carry strictly application_id (and decision for reviewed), never PII/reason/note/url.
+        let payload_keys_row = env
+            .ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT payload::text AS p_recv,
+                        (SELECT payload::text FROM outbox_events WHERE event_type = 'attendee_application.reviewed' AND aggregate_id = $1::bigint) AS p_rev
+                   FROM outbox_events
+                  WHERE event_type = 'attendee_application.received' AND aggregate_id = $1::bigint",
+                vec![app1.id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let p_recv: String = payload_keys_row.try_get("", "p_recv").unwrap();
+        let p_rev: String = payload_keys_row.try_get("", "p_rev").unwrap();
+        let v_recv: serde_json::Value = serde_json::from_str(&p_recv).unwrap();
+        let v_rev: serde_json::Value = serde_json::from_str(&p_rev).unwrap();
+        assert_eq!(v_recv, serde_json::json!({ "application_id": app1.id }));
+        assert_eq!(
+            v_rev,
+            serde_json::json!({ "application_id": app1.id, "decision": "approved" })
+        );
+
+        assert!(!logs.contains("CONFIDENTIAL_APPLICANT_REASON_13"));
+        assert!(!logs.contains("CONFIDENTIAL_REVIEW_NOTE_13"));
+        assert!(!logs.contains("https://secret.invalid/meet-13"));
+
+        let msgs = env.smtp.messages();
+        assert_eq!(msgs.len(), 2);
+        for msg in &msgs {
+            assert!(!msg.data.contains("CONFIDENTIAL_APPLICANT_REASON_13"));
+            assert!(!msg.data.contains("CONFIDENTIAL_REVIEW_NOTE_13"));
+            assert!(!msg.data.contains("https://secret.invalid/meet-13"));
+            let decoded = msg.decoded_text();
+            assert!(
+                !decoded.contains("CONFIDENTIAL_APPLICANT_REASON_13")
+                    && !decoded.contains("CONFIDENTIAL_REVIEW_NOTE_13")
+                    && !decoded.contains("https://secret.invalid/meet-13")
+            );
+            let (_, html_part) = decoded
+                .split_once("<!DOCTYPE html>")
+                .expect("decoded email should contain html part");
+            assert!(
+                html_part.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+                "{html_part}"
+            );
+            assert!(
+                !html_part.contains("<script>alert(1)</script>"),
+                "{html_part}"
+            );
+            assert!(html_part.contains("&lt;b&gt;Rust&lt;/b&gt;"), "{html_part}");
+            assert!(!html_part.contains("<b>Rust</b>"), "{html_part}");
+            let headers_block = msg.data.split("\r\n\r\n").next().unwrap_or(&msg.data);
+            assert!(
+                !headers_block.to_ascii_lowercase().contains("\nbcc:"),
+                "{headers_block}"
+            );
+            assert!(headers_block.contains("Subject:"), "{headers_block}");
+        }
+
+        // Transaction rollback atomicity: failure at outbox insert rolls back participation/application/counter too.
+        let u2 = create_user(&env.ctx, "noti13-u2@test.local", TEST_PASSWORD, true).await;
+        let a2 = actor_from(&u2, Role::User);
+        let (p2, _, _) = participation::apply(&env.ctx, &a2, &event_pid_str, "reason u2 long enough")
+            .await
+            .unwrap();
+        let before_count = int(
+            &env.ctx,
+            &format!("SELECT registered_count::bigint FROM events WHERE id = {}", env.event_id),
+        )
+        .await;
+        let before_outbox = int(&env.ctx, "SELECT count(*) FROM outbox_events").await;
+        let before_emails = int(&env.ctx, "SELECT count(*) FROM email_notifications").await;
+        let before_smtp = env.smtp.messages().len();
+
+        sql(
+            &env.ctx,
+            "CREATE OR REPLACE FUNCTION test_fail_outbox_insert() RETURNS trigger AS $$
+             BEGIN
+                 RAISE EXCEPTION 'simulated outbox failure';
+             END;
+             $$ LANGUAGE plpgsql;
+             DROP TRIGGER IF EXISTS tg_test_fail_outbox_insert ON outbox_events;
+             CREATE TRIGGER tg_test_fail_outbox_insert
+             BEFORE INSERT ON outbox_events
+             FOR EACH ROW EXECUTE FUNCTION test_fail_outbox_insert();",
+        )
+        .await;
+
+        let res = participation::approve(
+            &env.ctx,
+            &admin,
+            &p2.pid.to_string(),
+            Some("should rollback".to_string()),
+        )
+        .await;
+
+        sql(
+            &env.ctx,
+            "DROP TRIGGER IF EXISTS tg_test_fail_outbox_insert ON outbox_events;
+             DROP FUNCTION IF EXISTS test_fail_outbox_insert();",
+        )
+        .await;
+
+        assert!(res.is_err(), "approve must fail when outbox insert fails");
+        let tx_check = env
+            .ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT p.status, a.reviewed_at IS NOT NULL AS has_reviewed
+                   FROM event_participations p
+                   JOIN attendee_applications a ON a.participation_id = p.id
+                  WHERE p.id = $1::bigint",
+                vec![p2.id.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(tx_check.try_get::<String>("", "status").unwrap(), "pending");
+        assert!(!tx_check.try_get::<bool>("", "has_reviewed").unwrap());
+        assert_eq!(
+            int(
+                &env.ctx,
+                &format!("SELECT registered_count::bigint FROM events WHERE id = {}", env.event_id)
+            )
+            .await,
+            before_count
+        );
+        assert_eq!(int(&env.ctx, "SELECT count(*) FROM outbox_events").await, before_outbox);
+        assert_eq!(
+            int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
+            before_emails
+        );
+        assert_eq!(env.smtp.messages().len(), before_smtp);
     })
     .await;
 }

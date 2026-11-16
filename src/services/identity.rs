@@ -5,7 +5,10 @@
 //! row lock and returns the job to enqueue; the public wrapper enqueues after commit and never
 //! fails because of the queue (design 5.6, 7.2 step 4).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, OnceLock,
+};
 
 use chrono::{Duration, Utc};
 use loco_rs::{app::AppContext, hash, model::ModelError};
@@ -73,8 +76,43 @@ async fn acquire_permit(
     }
 }
 
+static HASH_CALLS: AtomicUsize = AtomicUsize::new(0);
+static VERIFY_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+/// Reset test-inspection counters for Argon2 hash and verify calls.
+#[doc(hidden)]
+pub fn reset_argon2_call_counts() {
+    HASH_CALLS.store(0, Ordering::SeqCst);
+    VERIFY_CALLS.store(0, Ordering::SeqCst);
+}
+
+/// Read `(hash_calls, verify_calls)` performed since the last reset.
+#[doc(hidden)]
+#[must_use]
+pub fn argon2_call_counts() -> (usize, usize) {
+    (
+        HASH_CALLS.load(Ordering::SeqCst),
+        VERIFY_CALLS.load(Ordering::SeqCst),
+    )
+}
+
+/// Acquire every currently available Argon2 semaphore permit (restored automatically on drop).
+/// Used by integration tests (`TC-AUTH-TIMING-01`) to test `503` saturation and inspect DB
+/// connections while Argon2 is gated without altering production configuration.
+#[doc(hidden)]
+#[must_use]
+pub fn drain_argon2_permits() -> Vec<OwnedSemaphorePermit> {
+    let sem = argon2_semaphore();
+    let mut permits = Vec::new();
+    while let Ok(permit) = Arc::clone(sem).try_acquire_owned() {
+        permits.push(permit);
+    }
+    permits
+}
+
 async fn hash_blocking(password: String) -> Result<String, AppError> {
     let permit = acquire_permit(argon2_semaphore(), ARGON2_WAIT).await?;
+    HASH_CALLS.fetch_add(1, Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         hash::hash_password(&password)
@@ -86,6 +124,7 @@ async fn hash_blocking(password: String) -> Result<String, AppError> {
 
 async fn verify_blocking(password: String, hashed: String) -> Result<bool, AppError> {
     let permit = acquire_permit(argon2_semaphore(), ARGON2_WAIT).await?;
+    VERIFY_CALLS.fetch_add(1, Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
         hash::verify_password(&password, &hashed)

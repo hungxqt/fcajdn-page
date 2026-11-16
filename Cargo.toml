@@ -14,6 +14,7 @@ loco-rs = { version = "=1.3.1", default-features = false }
 
 [dependencies]
 loco-rs = { workspace = true , features = ["auth", "cli", "with-db", "cache_inmem", "worker", "db-postgres", "compression", "generators", "mailer", "storage_aws_s3"] }
+opendal = { version = "0.58.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1" }
 tokio = { version = "1.45", default-features = false, features = [

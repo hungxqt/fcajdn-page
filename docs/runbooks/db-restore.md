@@ -31,16 +31,16 @@ What `restore.sh` does:
 3. Re-applies database-scoped `search_path` (which `pg_dump` does not back up!):
    - `ALTER ROLE app_queue IN DATABASE <db> SET search_path = loco_queue;`
    - `ALTER ROLE app_owner IN DATABASE <db> SET search_path = public, loco_queue;`
-4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` on `users`, `speaker_applications`, `event_participations`, `speaker_submissions`, `speaker_submission_files`; M3 freeze `REVOKE INSERT, UPDATE, DELETE` on legacy `speaker_applications` and `speaker_profiles`; and read-only `seaql_migrations` protection).
+4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` on `users`, `speaker_applications`, `event_participations`, `attendee_applications`, `speaker_submissions`, `speaker_submission_files`; M3 freeze `REVOKE INSERT, UPDATE, DELETE` on legacy `speaker_applications` and `speaker_profiles`; and read-only `seaql_migrations` protection).
 5. Runs `outbox_sweep` and `email_notification_sweep` against the restored database (design 12.5), before any report.
-6. Computes the section 19.3 counts: the three data-integrity invariants are a **hard gate** (any non-zero count fails the drill), the expired-lease count is reported only.
+6. Computes the section 19.3 and 19.3.6 counts: the data-integrity invariants are a **hard gate** (any non-zero count fails the drill: registration/speaker counter drift, missing `event.published` outbox row, post-`m20261401` `attendee` rows missing `attendee_applications`, `pending` rows missing applications, and review decision/status mismatches), while the expired-lease count is reported only.
 7. Runs `check_registration_counters`, then `ops_report allow_degraded:true` (prints the JSON, never fails the drill).
 
 Database passwords and URLs are handed to the containers through the environment (`-e NAME`, no value), so they never appear on a host command line.
 
 ### What `RESTORE DRILL PASSED` means
 
-It means: the archive is readable, restores cleanly under the right owners, ACLs and `search_path`, and the restored data satisfies the three integrity invariants (no registration counter drift on `event_participations`, no published/cancelled/completed event in the last 30 days without its `event.published` outbox row, and `approved_speaker_count` drift = 0 / `speaker_count_drift = 0`). A consistent `pg_dump` snapshot must satisfy these, so a violation means a bad backup or data corruption and exits 1 with `restore FAILED`.
+It means: the archive is readable, restores cleanly under the right owners, ACLs and `search_path`, and the restored data satisfies both section 19.3 and section 19.3.6 integrity invariants (zero registration/speaker counter drift on `event_participations`, no published/cancelled/completed event in the last 30 days without its `event.published` outbox row, zero post-cutover orphan `attendee` rows without `attendee_applications`, and zero application decision/status mismatches; historical pre-v1.4 `attendee` rows remain valid without fabricated applications). A consistent `pg_dump` snapshot must satisfy these, so a violation means a bad backup or data corruption and exits 1 with `restore FAILED`.
 
 It does **not** mean the restored data is operationally quiet. These are expected on restored data and are never a drill failure; read them in the printed `ops_report` JSON and the `NOTE` lines:
 - Expired leases (`expired_leases` in the invariant line, `expired_*_leases_gt_0`): rows that were `processing` or `sending` when the dump was taken. No worker runs against the drill database (it would send real email), so they stay expired; a worker reclaims them after a real cutover (design 12.5).
@@ -127,4 +127,4 @@ When recovering Postgres to a backup or PITR timestamp `T`:
        --profile tools run --rm --no-deps api task submission_file_cleanup
      ```
      Confirm the structured JSON log shows `"probe":"Ok"` (and zero `storage_probe_failed` events).
-   - Run `deploy/monitoring/queries.sql` (as `app_owner`) and verify **Query 6** (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`) and **Query 8** (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`) all return `0` before resuming traffic.
+   - Run `deploy/monitoring/queries.sql` (as `app_owner`) and verify **Query 6** (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`), **Query 8** (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`), and **Queries 9–11** (section 19.3.6 attendee-application invariants) all return `0` before resuming traffic.

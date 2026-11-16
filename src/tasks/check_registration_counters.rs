@@ -1,10 +1,11 @@
 use loco_rs::prelude::*;
 
-use crate::models::events;
+use crate::models::{attendee_applications, events};
 
-/// Counter reconciliation (design 19.3). Prints the number of events whose `registered_count`
-/// disagrees with their `registered` rows, then their public ids (no personal data). Returns an
-/// error, hence a non-zero exit code of `cargo loco task`, when any mismatch exists.
+/// Counter reconciliation (design 19.3.1 & 19.3.6). Checks that each event's
+/// `registered_count` matches its `attendee`+`registered` rows (excluding `pending`/`rejected`)
+/// and verifies the §19.3.6 attendee application invariants. Returns a non-zero error when any
+/// mismatch or invariant violation is found (no personal data logged or returned).
 pub struct CheckRegistrationCounters;
 
 #[async_trait]
@@ -13,7 +14,7 @@ impl Task for CheckRegistrationCounters {
         TaskInfo {
             name: "check_registration_counters".to_string(),
             detail: "Report events whose registered_count differs from the number of registered \
-rows; exits non-zero if any are found.
+attendee rows and verify §19.3.6 attendee application invariants; exits non-zero if any are found.
 Usage:
 cargo loco task check_registration_counters"
                 .to_string(),
@@ -22,31 +23,53 @@ cargo loco task check_registration_counters"
 
     async fn run(&self, app_context: &AppContext, _vars: &task::Vars) -> Result<()> {
         let mismatches = events::Model::registration_counter_mismatches(&app_context.db).await?;
-        if mismatches.is_empty() {
-            tracing::info!(
-                task = "check_registration_counters",
-                mismatches = 0,
-                "check_registration_counters finished"
-            );
-            return Ok(());
-        }
-        for (pid, stored, actual) in &mismatches {
+        if !mismatches.is_empty() {
+            for (pid, stored, actual) in &mismatches {
+                tracing::error!(
+                    task = "check_registration_counters",
+                    event_pid = %pid,
+                    registered_count = *stored,
+                    actual = *actual,
+                    "registration counter mismatch"
+                );
+            }
             tracing::error!(
                 task = "check_registration_counters",
-                event_pid = %pid,
-                registered_count = *stored,
-                actual = *actual,
-                "registration counter mismatch"
+                mismatches = mismatches.len(),
+                "check_registration_counters found mismatches"
             );
+            return Err(Error::string(&format!(
+                "registration counter mismatch on {} event(s)",
+                mismatches.len()
+            )));
         }
-        tracing::error!(
+
+        let report = attendee_applications::Model::reconcile_invariants(&app_context.db).await?;
+        if !report.is_clean() {
+            tracing::error!(
+                task = "check_registration_counters",
+                attendee_without_application = report.attendee_without_application,
+                attendee_decision_mismatch = report.attendee_decision_mismatch,
+                attendee_self_review = report.attendee_self_review,
+                active_participation_duplicates = report.active_participation_duplicates,
+                "19.3.6 attendee_application invariant violation"
+            );
+            return Err(Error::string(&format!(
+                "19.3.6 attendee_application invariant violation: \
+                 attendee_without_application={}, attendee_decision_mismatch={}, \
+                 attendee_self_review={}, active_participation_duplicates={}",
+                report.attendee_without_application,
+                report.attendee_decision_mismatch,
+                report.attendee_self_review,
+                report.active_participation_duplicates
+            )));
+        }
+
+        tracing::info!(
             task = "check_registration_counters",
-            mismatches = mismatches.len(),
-            "check_registration_counters found mismatches"
+            mismatches = 0,
+            "check_registration_counters finished"
         );
-        Err(Error::string(&format!(
-            "registration counter mismatch on {} event(s)",
-            mismatches.len()
-        )))
+        Ok(())
     }
 }

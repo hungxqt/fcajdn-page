@@ -125,6 +125,12 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     const registerBtn = screen.getByRole('button', { name: /Đăng ký tham dự/i });
     fireEvent.click(registerBtn);
 
+    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    fireEvent.change(reasonInput, {
+      target: { value: 'Tôi muốn tham dự để học hỏi về kiến trúc hệ thống.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn đăng ký/i }));
+
     await waitFor(() => {
       expect(screen.getByText(/chỉ có thể tham gia với một vai trò/i)).toBeInTheDocument();
     });

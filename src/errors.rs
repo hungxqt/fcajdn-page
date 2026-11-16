@@ -43,17 +43,29 @@ pub enum AppError {
     CapacityBelowRegistrations,
     /// 409 `already_registered`. `registration_id` becomes `errors.registration_id` when known.
     AlreadyRegistered { registration_id: Option<Uuid> },
-    /// 409 `event_full`.
-    EventFull,
+    /// 409 `already_applied`. `registration_id` becomes `errors.registration_id` when known.
+    AlreadyApplied { registration_id: Option<Uuid> },
+    /// 409 `registration_not_pending`. `status` becomes `errors.status` when known.
+    RegistrationNotPending { status: Option<String> },
+    /// 409 `registration_not_active`. `status` becomes `errors.status` when known.
+    RegistrationNotActive { status: Option<String> },
+    /// 409 `application_limit_reached`. `limit` becomes `errors.limit`.
+    ApplicationLimitReached { limit: u64 },
+    /// 409 `event_full`. `capacity` becomes `errors.capacity` when known.
+    EventFull { capacity: Option<i32> },
     /// 409 `event_not_open_for_registration`. `reason` becomes `errors.reason`
-    /// (`cancelled`, `completed` or `registration_closed`).
+    /// (`cancelled`, `completed`, `registration_closed`, or `started`).
     EventNotOpenForRegistration { reason: &'static str },
     /// 409 `cancellation_window_closed`.
     CancellationWindowClosed,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
     InvalidStateTransition { from: String, to: String },
-    /// 409 `participation_conflict`.
-    ParticipationConflict,
+    /// 409 `participation_conflict`. Present fields populate `errors.{participation_type,registration_id,submission_id}`.
+    ParticipationConflict {
+        participation_type: Option<&'static str>,
+        registration_id: Option<Uuid>,
+        submission_id: Option<Uuid>,
+    },
     /// 409 `event_not_open_for_speaker_applications`. `reason` becomes `errors.reason`
     /// (`cancelled`, `completed`, `disabled`, or `closed`).
     EventNotOpenForSpeakerApplications { reason: &'static str },
@@ -76,6 +88,8 @@ pub enum AppError {
     UploadExpired,
     /// 409 `upload_not_pending`.
     UploadNotPending,
+    /// 409 `last_admin_protected`.
+    LastAdminProtected,
     /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
     StoragePermissionDenied(String),
     /// 503 `service_unavailable`. The string is an internal detail.
@@ -103,11 +117,15 @@ impl AppError {
             | Self::ApplicantNotActive
             | Self::CapacityBelowRegistrations
             | Self::AlreadyRegistered { .. }
-            | Self::EventFull
+            | Self::AlreadyApplied { .. }
+            | Self::RegistrationNotPending { .. }
+            | Self::RegistrationNotActive { .. }
+            | Self::ApplicationLimitReached { .. }
+            | Self::EventFull { .. }
             | Self::EventNotOpenForRegistration { .. }
             | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. }
-            | Self::ParticipationConflict
+            | Self::ParticipationConflict { .. }
             | Self::EventNotOpenForSpeakerApplications { .. }
             | Self::SubmissionNotPending { .. }
             | Self::WithdrawalWindowClosed
@@ -116,7 +134,8 @@ impl AppError {
             | Self::MaterialsWindowClosed
             | Self::UploadLimitReached { .. }
             | Self::UploadExpired
-            | Self::UploadNotPending => StatusCode::CONFLICT,
+            | Self::UploadNotPending
+            | Self::LastAdminProtected => StatusCode::CONFLICT,
             Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
                 StatusCode::SERVICE_UNAVAILABLE
             }
@@ -143,11 +162,15 @@ impl AppError {
             Self::ApplicantNotActive => "applicant_not_active",
             Self::CapacityBelowRegistrations => "capacity_below_registrations",
             Self::AlreadyRegistered { .. } => "already_registered",
-            Self::EventFull => "event_full",
+            Self::AlreadyApplied { .. } => "already_applied",
+            Self::RegistrationNotPending { .. } => "registration_not_pending",
+            Self::RegistrationNotActive { .. } => "registration_not_active",
+            Self::ApplicationLimitReached { .. } => "application_limit_reached",
+            Self::EventFull { .. } => "event_full",
             Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
             Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
-            Self::ParticipationConflict => "participation_conflict",
+            Self::ParticipationConflict { .. } => "participation_conflict",
             Self::EventNotOpenForSpeakerApplications { .. } => {
                 "event_not_open_for_speaker_applications"
             }
@@ -159,6 +182,7 @@ impl AppError {
             Self::UploadLimitReached { .. } => "upload_limit_reached",
             Self::UploadExpired => "upload_expired",
             Self::UploadNotPending => "upload_not_pending",
+            Self::LastAdminProtected => "last_admin_protected",
             Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => "service_unavailable",
             Self::Internal(_) => "internal_server_error",
         }
@@ -188,13 +212,23 @@ impl AppError {
                 "Sức chứa không được nhỏ hơn số lượt đăng ký hiện có."
             }
             Self::AlreadyRegistered { .. } => "Bạn đã đăng ký sự kiện này.",
-            Self::EventFull => "Sự kiện đã hết chỗ.",
+            Self::AlreadyApplied { .. } => {
+                "Bạn đã có đơn đăng ký tham dự đang chờ duyệt cho sự kiện này."
+            }
+            Self::RegistrationNotPending { .. } => "Đơn đăng ký không còn ở trạng thái chờ duyệt.",
+            Self::RegistrationNotActive { .. } => {
+                "Đơn đăng ký không ở trạng thái có thể hủy hoặc rút."
+            }
+            Self::ApplicationLimitReached { .. } => {
+                "Bạn đã đạt giới hạn số đơn đăng ký cho sự kiện này."
+            }
+            Self::EventFull { .. } => "Sự kiện đã hết chỗ.",
             Self::EventNotOpenForRegistration { .. } => "Sự kiện hiện không nhận đăng ký.",
             Self::CancellationWindowClosed => "Đã quá thời hạn hủy đăng ký.",
             Self::InvalidStateTransition { .. } => {
                 "Trạng thái hiện tại không cho phép thao tác này."
             }
-            Self::ParticipationConflict => {
+            Self::ParticipationConflict { .. } => {
                 "Bạn đã có một lượt tham gia đang hoạt động ở sự kiện này."
             }
             Self::EventNotOpenForSpeakerApplications { .. } => {
@@ -214,6 +248,7 @@ impl AppError {
             }
             Self::UploadExpired => "Phiên tải tệp lên đã hết hạn.",
             Self::UploadNotPending => "Tệp không còn ở trạng thái chờ.",
+            Self::LastAdminProtected => "Không thể hạ vai trò của Admin hoạt động cuối cùng.",
             Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
                 "Dịch vụ tạm thời không khả dụng, vui lòng thử lại."
             }
@@ -328,7 +363,41 @@ impl From<AppError> for loco_rs::Error {
                     }
                     AppError::AlreadyRegistered {
                         registration_id: Some(id),
+                    }
+                    | AppError::AlreadyApplied {
+                        registration_id: Some(id),
                     } => Some(json!({ "registration_id": id })),
+                    AppError::RegistrationNotPending {
+                        status: Some(status),
+                    }
+                    | AppError::RegistrationNotActive {
+                        status: Some(status),
+                    } => Some(json!({ "status": status })),
+                    AppError::ApplicationLimitReached { limit } => Some(json!({ "limit": limit })),
+                    AppError::EventFull {
+                        capacity: Some(capacity),
+                    } => Some(json!({ "capacity": capacity })),
+                    AppError::ParticipationConflict {
+                        participation_type,
+                        registration_id,
+                        submission_id,
+                    } => {
+                        let mut map = serde_json::Map::new();
+                        if let Some(kind) = participation_type {
+                            map.insert("participation_type".to_string(), json!(kind));
+                        }
+                        if let Some(id) = registration_id {
+                            map.insert("registration_id".to_string(), json!(id));
+                        }
+                        if let Some(id) = submission_id {
+                            map.insert("submission_id".to_string(), json!(id));
+                        }
+                        if map.is_empty() {
+                            None
+                        } else {
+                            Some(Value::Object(map))
+                        }
+                    }
                     AppError::EventNotOpenForRegistration { reason } => {
                         Some(json!({ "reason": reason }))
                     }
@@ -415,10 +484,14 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         }
     }),
     ("23505", "uq_event_participations_active", || {
-        AppError::ParticipationConflict
+        AppError::ParticipationConflict {
+            participation_type: None,
+            registration_id: None,
+            submission_id: None,
+        }
     }),
     ("23514", "ck_events_registered_count_range", || {
-        AppError::EventFull
+        AppError::EventFull { capacity: None }
     }),
     ("23514", "ck_events_approved_speaker_count_range", || {
         AppError::SpeakerQuotaExceeded
@@ -428,6 +501,26 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     }),
     ("23505", "uq_speaker_submission_files_one_pending", || {
         AppError::UploadNotPending
+    }),
+    ("23505", "uq_attendee_applications_participation", || {
+        AppError::Internal("duplicate attendee_applications for participation".into())
+    }),
+    ("23503", "fk_attendee_applications_participation", || {
+        AppError::Internal("attendee_applications targets non-attendee participation".into())
+    }),
+    ("23514", "ck_attendee_applications_reason", || {
+        AppError::validation(
+            "reason",
+            "length",
+            "Lý do tham dự phải từ 10 đến 1000 ký tự.",
+        )
+    }),
+    ("23514", "ck_attendee_applications_note", || {
+        AppError::validation(
+            "review_note",
+            "length",
+            "Ghi chú đánh giá phải từ 1 đến 1000 ký tự.",
+        )
     }),
 ];
 
@@ -655,7 +748,37 @@ mod tests {
                 StatusCode::CONFLICT,
                 "already_registered",
             ),
-            (AppError::EventFull, StatusCode::CONFLICT, "event_full"),
+            (
+                AppError::AlreadyApplied {
+                    registration_id: None,
+                },
+                StatusCode::CONFLICT,
+                "already_applied",
+            ),
+            (
+                AppError::RegistrationNotPending {
+                    status: Some("rejected".into()),
+                },
+                StatusCode::CONFLICT,
+                "registration_not_pending",
+            ),
+            (
+                AppError::RegistrationNotActive {
+                    status: Some("rejected".into()),
+                },
+                StatusCode::CONFLICT,
+                "registration_not_active",
+            ),
+            (
+                AppError::ApplicationLimitReached { limit: 5 },
+                StatusCode::CONFLICT,
+                "application_limit_reached",
+            ),
+            (
+                AppError::EventFull { capacity: None },
+                StatusCode::CONFLICT,
+                "event_full",
+            ),
             (
                 AppError::EventNotOpenForRegistration {
                     reason: "cancelled",
@@ -669,7 +792,11 @@ mod tests {
                 "cancellation_window_closed",
             ),
             (
-                AppError::ParticipationConflict,
+                AppError::ParticipationConflict {
+                    participation_type: None,
+                    registration_id: None,
+                    submission_id: None,
+                },
                 StatusCode::CONFLICT,
                 "participation_conflict",
             ),
@@ -725,6 +852,11 @@ mod tests {
                 AppError::UploadNotPending,
                 StatusCode::CONFLICT,
                 "upload_not_pending",
+            ),
+            (
+                AppError::LastAdminProtected,
+                StatusCode::CONFLICT,
+                "last_admin_protected",
             ),
             (
                 AppError::StoragePermissionDenied("403".into()),
@@ -788,7 +920,61 @@ mod tests {
         });
         assert_eq!(d.error.as_deref(), Some("event_not_open_for_registration"));
         assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
-        assert!(detail(AppError::EventFull).errors.is_none());
+        assert!(detail(AppError::EventFull { capacity: None })
+            .errors
+            .is_none());
+        let d = detail(AppError::EventFull {
+            capacity: Some(100),
+        });
+        assert_eq!(d.errors, Some(json!({ "capacity": 100 })));
+
+        let d = detail(AppError::AlreadyApplied {
+            registration_id: Some(id),
+        });
+        assert_eq!(d.error.as_deref(), Some("already_applied"));
+        assert_eq!(d.errors, Some(json!({ "registration_id": id })));
+        assert!(detail(AppError::AlreadyApplied {
+            registration_id: None,
+        })
+        .errors
+        .is_none());
+
+        let d = detail(AppError::RegistrationNotPending {
+            status: Some("cancelled".into()),
+        });
+        assert_eq!(d.error.as_deref(), Some("registration_not_pending"));
+        assert_eq!(d.errors, Some(json!({ "status": "cancelled" })));
+        assert!(detail(AppError::RegistrationNotPending { status: None })
+            .errors
+            .is_none());
+
+        let d = detail(AppError::RegistrationNotActive {
+            status: Some("rejected".into()),
+        });
+        assert_eq!(d.error.as_deref(), Some("registration_not_active"));
+        assert_eq!(d.errors, Some(json!({ "status": "rejected" })));
+
+        let d = detail(AppError::ApplicationLimitReached { limit: 5 });
+        assert_eq!(d.error.as_deref(), Some("application_limit_reached"));
+        assert_eq!(d.errors, Some(json!({ "limit": 5 })));
+
+        let d = detail(AppError::ParticipationConflict {
+            participation_type: Some("speaker"),
+            registration_id: None,
+            submission_id: Some(id),
+        });
+        assert_eq!(d.error.as_deref(), Some("participation_conflict"));
+        assert_eq!(
+            d.errors,
+            Some(json!({ "participation_type": "speaker", "submission_id": id }))
+        );
+        assert!(detail(AppError::ParticipationConflict {
+            participation_type: None,
+            registration_id: None,
+            submission_id: None,
+        })
+        .errors
+        .is_none());
         assert!(detail(AppError::CancellationWindowClosed).errors.is_none());
     }
 
@@ -830,10 +1016,34 @@ mod tests {
     }
 
     #[test]
+    fn last_admin_protected_maps_to_conflict_without_errors() {
+        let loco_rs::Error::CustomError(status, detail) =
+            loco_rs::Error::from(AppError::LastAdminProtected)
+        else {
+            panic!("expected CustomError");
+        };
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(detail.error.as_deref(), Some("last_admin_protected"));
+        assert_eq!(
+            detail.description.as_deref(),
+            Some("Không thể hạ vai trò của Admin hoạt động cuối cùng.")
+        );
+        assert!(detail.errors.is_none());
+    }
+
+    #[test]
     fn constraint_rows_are_keyed_by_sqlstate_and_name() {
         for (state, name, build) in CONSTRAINT_ERRORS {
-            assert!(["23505", "23514"].contains(state), "{name}");
-            assert_eq!(build().status(), StatusCode::CONFLICT, "{name}");
+            assert!(["23503", "23505", "23514"].contains(state), "{name}");
+            let expected_status = match *name {
+                "uq_attendee_applications_participation"
+                | "fk_attendee_applications_participation" => StatusCode::INTERNAL_SERVER_ERROR,
+                "ck_attendee_applications_reason" | "ck_attendee_applications_note" => {
+                    StatusCode::BAD_REQUEST
+                }
+                _ => StatusCode::CONFLICT,
+            };
+            assert_eq!(build().status(), expected_status, "{name}");
         }
         let mut keys: Vec<_> = CONSTRAINT_ERRORS.iter().map(|(s, n, _)| (*s, *n)).collect();
         keys.sort_unstable();
@@ -857,11 +1067,28 @@ mod tests {
         ));
         assert!(matches!(
             find("23514", "ck_events_registered_count_range"),
-            Some(AppError::EventFull)
+            Some(AppError::EventFull { capacity: None })
+        ));
+        assert!(matches!(
+            find("23505", "uq_attendee_applications_participation"),
+            Some(AppError::Internal(_))
+        ));
+        assert!(matches!(
+            find("23503", "fk_attendee_applications_participation"),
+            Some(AppError::Internal(_))
+        ));
+        assert!(matches!(
+            find("23514", "ck_attendee_applications_reason"),
+            Some(AppError::ValidationFailed(_))
+        ));
+        assert!(matches!(
+            find("23514", "ck_attendee_applications_note"),
+            Some(AppError::ValidationFailed(_))
         ));
         // A known name under the wrong SQLSTATE does not match.
         assert!(find("23514", "uq_event_registrations_event_user").is_none());
         assert!(find("23505", "ck_events_registered_count_range").is_none());
+        assert!(find("23505", "fk_attendee_applications_participation").is_none());
     }
 
     #[test]

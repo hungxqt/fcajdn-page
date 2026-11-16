@@ -105,11 +105,11 @@ SELECT
   (SELECT COUNT(*) FROM speaker_submission_files
     WHERE status IN ('superseded', 'rejected', 'expired', 'deleted')
       AND object_deleted_at IS NULL
-      AND ended_at < now() - interval '1 hour') AS unpurged_ended_files_1h,
+      AND greatest(ended_at, upload_expires_at + interval '3600 seconds') < now() - interval '1 hour') AS unpurged_ended_files_1h,
   (SELECT COUNT(*) FROM speaker_submission_files
     WHERE status IN ('superseded', 'rejected', 'expired', 'deleted')
       AND object_deleted_at IS NULL
-      AND greatest(ended_at, upload_expires_at) < now() - interval '24 hours') AS unpurged_ended_files_24h,
+      AND greatest(ended_at, upload_expires_at + interval '3600 seconds') < now() - interval '24 hours') AS unpurged_ended_files_24h,
   (SELECT COUNT(*) FROM speaker_submission_files f
     JOIN speaker_submissions s ON s.id = f.submission_id
     JOIN event_participations p ON p.id = s.participation_id
@@ -122,4 +122,47 @@ SELECT
     WHERE f.status = 'active'
       AND ((p.status = 'rejected'  AND s.reviewed_at  < now() - interval '31 days')
         OR (p.status = 'withdrawn' AND p.cancelled_at < now() - interval '31 days')
-        OR (e.status = 'cancelled' AND e.cancelled_at < now() - interval '31 days'))) AS overdue_retention_active_files;
+        OR (e.status = 'cancelled' AND e.cancelled_at < now() - interval '31 days')
+        OR (e.status = 'completed' AND p.status = 'pending' AND e.completed_at < now() - interval '31 days'))) AS overdue_retention_active_files;
+
+-- 9. Section 19.3.6 attendee application invariants (v1.4) [Target: 0 across all four counts]
+SELECT
+  (SELECT COUNT(*) FROM event_participations p
+     LEFT JOIN attendee_applications a ON a.participation_id = p.id
+    WHERE p.participation_type = 'attendee' AND a.id IS NULL
+      AND p.created_at >= (SELECT to_timestamp(applied_at) FROM seaql_migrations
+                            WHERE version = 'm20261401_000001_attendee_applications')) AS attendee_without_application,
+  (SELECT COUNT(*) FROM event_participations p
+     JOIN attendee_applications a ON a.participation_id = p.id
+    WHERE p.participation_type = 'attendee'
+      AND ( (p.status = 'pending'    AND (a.reviewed_at IS NOT NULL OR a.reviewed_by IS NOT NULL OR a.review_note IS NOT NULL))
+         OR (p.status = 'rejected'   AND (a.reviewed_at IS NULL OR a.review_note IS NULL))
+         OR (p.status = 'registered' AND a.reviewed_at IS NULL) )) AS attendee_decision_mismatch,
+  (SELECT COUNT(*) FROM attendee_applications a
+     JOIN event_participations p ON p.id = a.participation_id
+    WHERE a.reviewed_by = p.user_id) AS attendee_self_review,
+  (SELECT COUNT(*) FROM (
+     SELECT event_id, user_id
+       FROM event_participations
+      WHERE status IN ('registered', 'pending', 'approved')
+      GROUP BY event_id, user_id
+     HAVING count(*) > 1
+   ) AS dupes) AS active_participation_duplicates;
+
+-- 10. Pending attendee application queue metrics (v1.4, design 10.14 & 19.3.6 (5))
+SELECT
+  COUNT(*) AS pending_application_count,
+  MIN(registered_at) AS oldest_pending_at,
+  COALESCE(
+    EXTRACT(EPOCH FROM (now() - MIN(registered_at)))::bigint,
+    0
+  ) AS pending_oldest_age_secs
+FROM event_participations
+WHERE participation_type = 'attendee' AND status = 'pending';
+
+-- 11. Attendee reapplication limit check (v1.4, design 19.3.6 (6)) [INFORMATIONAL ONLY: default limit = 5]
+SELECT event_id, user_id, count(*) AS attempts
+  FROM event_participations
+ WHERE participation_type = 'attendee'
+ GROUP BY event_id, user_id
+HAVING count(*) > 5;

@@ -22,9 +22,15 @@ use uuid::Uuid;
 
 use crate::{
     errors::AppError,
-    mailers::event_notifications::{EventNotificationMailer, EventPublishedMail},
+    mailers::event_notifications::{
+        AttendeeApplicationReceivedMail, AttendeeApplicationReviewedMail, EventNotificationMailer,
+        EventPublishedMail,
+    },
     models::{
-        email_notifications::{Entity, Model},
+        email_notifications::{
+            parse_attendee_application_dedupe_key, ApplicationDecision, EmailNotificationType,
+            Entity, Model,
+        },
         notification_preferences::NotificationType,
     },
     settings::{AppSettings, NotificationSettings},
@@ -208,7 +214,8 @@ RETURNING id, pid, user_id, event_id, attempts, message_id, send_started_at",
 pub enum Prepared {
     /// Everything still holds: the mail to send (never log or store it).
     Ready(Box<Email>),
-    /// The recipient is no longer eligible: `event_not_published`, `user_inactive`, `opted_out`.
+    /// The recipient is no longer eligible: `event_not_published`, `user_inactive`, `opted_out`,
+    /// or `application_status_changed`.
     Skip(&'static str),
     /// Retrying cannot help (`render_error`).
     Permanent(&'static str),
@@ -217,11 +224,92 @@ pub enum Prepared {
 pub const SKIP_EVENT_NOT_PUBLISHED: &str = "event_not_published";
 pub const SKIP_USER_INACTIVE: &str = "user_inactive";
 pub const SKIP_OPTED_OUT: &str = "opted_out";
+pub const SKIP_APPLICATION_STATUS_CHANGED: &str = "application_status_changed";
+
+fn resolve_application_target(
+    claimed_id: i64,
+    notif_type: EmailNotificationType,
+    dedupe_key: &str,
+    outbox_aggregate_id: Option<i64>,
+    outbox_decision: Option<&str>,
+) -> Option<(i64, Option<ApplicationDecision>)> {
+    if let Some(parsed) = parse_attendee_application_dedupe_key(notif_type.as_str(), dedupe_key) {
+        return Some(parsed);
+    }
+    let Some(app_id) = outbox_aggregate_id else {
+        tracing::error!(
+            email_notification_id = claimed_id,
+            error_code = "render_error",
+            "transactional email missing application_id in dedupe_key and outbox_events"
+        );
+        return None;
+    };
+    let decision = match notif_type {
+        EmailNotificationType::AttendeeApplicationReceived => None,
+        EmailNotificationType::AttendeeApplicationReviewed => {
+            let Some(dec) = outbox_decision.and_then(|d| d.parse::<ApplicationDecision>().ok())
+            else {
+                tracing::error!(
+                    email_notification_id = claimed_id,
+                    error_code = "render_error",
+                    "reviewed email missing valid decision in dedupe_key and outbox_events"
+                );
+                return None;
+            };
+            Some(dec)
+        }
+        EmailNotificationType::EventPublished => None,
+    };
+    Some((app_id, decision))
+}
+
+async fn check_application_status<C: ConnectionTrait>(
+    db: &C,
+    claimed_id: i64,
+    application_id: i64,
+    row_user_id: i64,
+    row_event_id: Option<i64>,
+    expected_status: &str,
+) -> Result<Result<(), Prepared>, DbErr> {
+    let app_row = db
+        .query_one_raw(stmt(
+            r"SELECT p.user_id, p.event_id, p.status
+  FROM attendee_applications a
+  JOIN event_participations p ON p.id = a.participation_id
+ WHERE a.id = $1::bigint",
+            vec![application_id.into()],
+        ))
+        .await?;
+    let Some(app_row) = app_row else {
+        tracing::error!(
+            email_notification_id = claimed_id,
+            error_code = "render_error",
+            "attendee application not found during recheck"
+        );
+        return Ok(Err(Prepared::Permanent("render_error")));
+    };
+    let p_user_id: i64 = app_row.try_get("", "user_id")?;
+    let p_event_id: i64 = app_row.try_get("", "event_id")?;
+    if p_user_id != row_user_id || row_event_id != Some(p_event_id) {
+        tracing::error!(
+            email_notification_id = claimed_id,
+            error_code = "render_error",
+            "attendee application user/event mismatch"
+        );
+        return Ok(Err(Prepared::Permanent("render_error")));
+    }
+    let current_status: String = app_row.try_get("", "status")?;
+    if current_status != expected_status {
+        return Ok(Err(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED)));
+    }
+    Ok(Ok(()))
+}
 
 /// Recheck the row against the current data and render the mail. Read-only autocommit selects,
 /// no locks. The recipient address is the user's **current** one, not `recipient_email`.
 ///
-/// Order of the skip reasons: event, then account, then preference.
+/// Order of the skip reasons: event, then account, then preference (`event_published`) or
+/// application status (`attendee_application_*`).
 ///
 /// # Errors
 /// A database error (the caller leaves the lease to expire).
@@ -232,7 +320,9 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
 ) -> Result<Prepared, DbErr> {
     let row = db
         .query_one_raw(stmt(
-            r"SELECT n.notification_type,
+            r"SELECT n.notification_type, n.dedupe_key, n.user_id, n.event_id,
+       o.aggregate_id AS outbox_aggregate_id,
+       o.payload ->> 'decision' AS outbox_decision,
        e.pid AS event_pid, e.title AS event_title, e.starts_at AS event_starts_at,
        e.timezone AS event_timezone, e.location_type AS event_location_type,
        e.venue_name AS event_venue_name, e.status AS event_status,
@@ -242,6 +332,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
   FROM email_notifications n
   JOIN users u ON u.id = n.user_id
   LEFT JOIN events e ON e.id = n.event_id
+  LEFT JOIN outbox_events o ON o.id = n.outbox_event_id
   LEFT JOIN notification_preferences p
          ON p.user_id = n.user_id AND p.notification_type = n.notification_type
  WHERE n.id = $1::bigint",
@@ -258,6 +349,16 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         );
         return Ok(Prepared::Permanent("render_error"));
     };
+    let notification_type_str: String = r.try_get("", "notification_type")?;
+    let Ok(notif_type) = notification_type_str.parse::<EmailNotificationType>() else {
+        tracing::error!(
+            email_notification_id = claimed.id,
+            error_code = "render_error",
+            "unknown notification_type"
+        );
+        return Ok(Prepared::Permanent("render_error"));
+    };
+
     let event_status: Option<String> = r.try_get("", "event_status")?;
     if event_status.as_deref() != Some("published") {
         return Ok(Prepared::Skip(SKIP_EVENT_NOT_PUBLISHED));
@@ -267,44 +368,117 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
     if user_status != "active" || !verified {
         return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
     }
-    if !r.try_get::<bool>("", "pref_enabled")? {
-        return Ok(Prepared::Skip(SKIP_OPTED_OUT));
-    }
 
-    let notification_type: String = r.try_get("", "notification_type")?;
-    let (Some(event_pid), Some(event_title), Some(starts_at), Some(timezone), Some(location)) = (
-        r.try_get::<Option<Uuid>>("", "event_pid")?,
-        r.try_get::<Option<String>>("", "event_title")?,
-        r.try_get::<Option<DateTimeWithTimeZone>>("", "event_starts_at")?,
-        r.try_get::<Option<String>>("", "event_timezone")?,
-        r.try_get::<Option<String>>("", "event_location_type")?,
-    ) else {
-        // The event is published (checked above), so its columns exist.
-        return Ok(Prepared::Permanent("render_error"));
-    };
-    let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
     let user_name: String = r.try_get("", "user_name")?;
     let user_email: String = r.try_get("", "user_email")?;
     let user_pid: Uuid = r.try_get("", "user_pid")?;
+    let Some(event_title) = r.try_get::<Option<String>>("", "event_title")? else {
+        return Ok(Prepared::Permanent("render_error"));
+    };
 
-    let built = notification_type.parse::<NotificationType>().and_then(|t| {
-        EventNotificationMailer::build_event_published(
-            settings,
-            &EventPublishedMail {
-                to: &user_email,
-                recipient_name: &user_name,
-                notification_type: t.as_str(),
-                user_pid,
-                email_pid: claimed.pid,
-                event_pid,
-                event_title: &event_title,
-                starts_at,
-                timezone: &timezone,
-                location_type: &location,
-                venue_name: venue_name.as_deref(),
-            },
-        )
-    });
+    let built = match notif_type {
+        EmailNotificationType::EventPublished => {
+            if !r.try_get::<bool>("", "pref_enabled")? {
+                return Ok(Prepared::Skip(SKIP_OPTED_OUT));
+            }
+            let (Some(event_pid), Some(starts_at), Some(timezone), Some(location)) = (
+                r.try_get::<Option<Uuid>>("", "event_pid")?,
+                r.try_get::<Option<DateTimeWithTimeZone>>("", "event_starts_at")?,
+                r.try_get::<Option<String>>("", "event_timezone")?,
+                r.try_get::<Option<String>>("", "event_location_type")?,
+            ) else {
+                // The event is published (checked above), so its columns exist.
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+            notification_type_str
+                .parse::<NotificationType>()
+                .and_then(|t| {
+                    EventNotificationMailer::build_event_published(
+                        settings,
+                        &EventPublishedMail {
+                            to: &user_email,
+                            recipient_name: &user_name,
+                            notification_type: t.as_str(),
+                            user_pid,
+                            email_pid: claimed.pid,
+                            event_pid,
+                            event_title: &event_title,
+                            starts_at,
+                            timezone: &timezone,
+                            location_type: &location,
+                            venue_name: venue_name.as_deref(),
+                        },
+                    )
+                })
+        }
+        EmailNotificationType::AttendeeApplicationReceived
+        | EmailNotificationType::AttendeeApplicationReviewed => {
+            let dedupe_key: String = r.try_get("", "dedupe_key")?;
+            let row_user_id: i64 = r.try_get("", "user_id")?;
+            let row_event_id: Option<i64> = r.try_get("", "event_id")?;
+            let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
+            let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
+            let Some((application_id, decision_opt)) = resolve_application_target(
+                claimed.id,
+                notif_type,
+                &dedupe_key,
+                outbox_aggregate_id,
+                outbox_decision.as_deref(),
+            ) else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+
+            let expected_status = match (notif_type, decision_opt) {
+                (EmailNotificationType::AttendeeApplicationReceived, None) => "pending",
+                (EmailNotificationType::AttendeeApplicationReviewed, Some(dec)) => {
+                    dec.expected_participation_status()
+                }
+                _ => return Ok(Prepared::Permanent("render_error")),
+            };
+
+            if let Err(skip_or_perm) = check_application_status(
+                db,
+                claimed.id,
+                application_id,
+                row_user_id,
+                row_event_id,
+                expected_status,
+            )
+            .await?
+            {
+                return Ok(skip_or_perm);
+            }
+
+            match (notif_type, decision_opt) {
+                (EmailNotificationType::AttendeeApplicationReceived, None) => {
+                    EventNotificationMailer::build_attendee_application_received(
+                        settings,
+                        &AttendeeApplicationReceivedMail {
+                            to: &user_email,
+                            recipient_name: &user_name,
+                            email_pid: claimed.pid,
+                            event_title: &event_title,
+                        },
+                    )
+                }
+                (EmailNotificationType::AttendeeApplicationReviewed, Some(decision)) => {
+                    EventNotificationMailer::build_attendee_application_reviewed(
+                        settings,
+                        &AttendeeApplicationReviewedMail {
+                            to: &user_email,
+                            recipient_name: &user_name,
+                            email_pid: claimed.pid,
+                            event_title: &event_title,
+                            decision,
+                        },
+                    )
+                }
+                _ => return Ok(Prepared::Permanent("render_error")),
+            }
+        }
+    };
+
     Ok(match built {
         Ok(mut email) => {
             // The stored Message-ID wins over a freshly built one, so a changed `mail.domain`

@@ -11,20 +11,25 @@ import { Pagination } from '../../components/ui/Pagination';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
+  computeEffectiveRegistrationStatus,
+  computeEffectiveSubmissionStatus,
   eventStatusBadgeTone,
   eventStatusLabel,
   formatDateRange,
   formatEventDateTime,
   formatLocationLabel,
+  registrationStatusBadgeTone,
+  registrationStatusLabel,
   submissionStatusBadgeTone,
   submissionStatusLabel,
 } from '../../lib/format';
 import type {
   AdminSpeakerSubmissionSummaryView,
-  AttendeeView,
+  AttendeeListResponse,
   EventView,
   ListResponse,
   NotificationSummaryView,
+  RegistrationStatus,
 } from '../../types/api';
 
 export function AdminEventDetailPage() {
@@ -40,9 +45,10 @@ export function AdminEventDetailPage() {
   );
 
   // Attendees
-  const [attendeeStatus, setAttendeeStatus] = useState<'registered' | 'cancelled'>('registered');
+  const [attendeeStatus, setAttendeeStatus] = useState<RegistrationStatus>('registered');
+  const [attendeeSort, setAttendeeSort] = useState<'-applied_at' | 'applied_at'>('-applied_at');
   const [attendeePage, setAttendeePage] = useState(1);
-  const [attendees, setAttendees] = useState<ListResponse<AttendeeView> | null>(null);
+  const [attendees, setAttendees] = useState<AttendeeListResponse | null>(null);
   const [attendeesLoading, setAttendeesLoading] = useState(false);
 
   // Submissions for this event
@@ -90,12 +96,12 @@ export function AdminEventDetailPage() {
     await Promise.resolve();
     setAttendeesLoading(true);
     try {
-      const res = await apiFetch<ListResponse<AttendeeView>>(
+      const res = await apiFetch<AttendeeListResponse>(
         `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations`,
         {
           query: {
             status: attendeeStatus,
-            sort: '-registered_at',
+            sort: attendeeSort,
             page: attendeePage,
             page_size: 20,
           },
@@ -107,7 +113,7 @@ export function AdminEventDetailPage() {
     } finally {
       setAttendeesLoading(false);
     }
-  }, [eventId, attendeeStatus, attendeePage]);
+  }, [eventId, attendeeStatus, attendeeSort, attendeePage]);
 
   const loadEventSubmissions = useCallback(async () => {
     if (!eventId) return;
@@ -302,9 +308,29 @@ export function AdminEventDetailPage() {
           </div>
         </div>
 
-        <div className="grid-4 mt-5">
+        <div
+          className="mt-5"
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+            gap: 14,
+          }}
+        >
           <div className="stat-card">
-            <div className="stat-label">Đã đăng ký</div>
+            <div className="stat-label">Đơn chờ duyệt</div>
+            <div className="stat-value">
+              {attendees?.summary?.pending ?? event.pending_application_count ?? 0}
+            </div>
+            <Link
+              to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
+              className="text-xs underline mt-1"
+              style={{ display: 'inline-block' }}
+            >
+              Mở hàng chờ duyệt
+            </Link>
+          </div>
+          <div className="stat-card">
+            <div className="stat-label">Đã xác nhận</div>
             <div className="stat-value">
               {event.registered_count} / {event.capacity}
             </div>
@@ -366,20 +392,57 @@ export function AdminEventDetailPage() {
       {activeTab === 'attendees' ? (
         <div className="flex flex-col gap-4">
           <Card compact>
-            <div className="flex items-center gap-3">
-              <select
-                aria-label="Lọc trạng thái người tham dự"
-                className="select"
-                style={{ width: 'auto', minWidth: 180 }}
-                value={attendeeStatus}
-                onChange={(e) => {
-                  setAttendeeStatus(e.target.value as 'registered' | 'cancelled');
-                  setAttendeePage(1);
-                }}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Lọc trạng thái người tham dự"
+                  className="select"
+                  style={{ width: 'auto', minWidth: 210 }}
+                  value={attendeeStatus}
+                  onChange={(e) => {
+                    setAttendeeStatus(e.target.value as RegistrationStatus);
+                    setAttendeePage(1);
+                  }}
+                >
+                  <option value="pending">
+                    Chờ duyệt
+                    {attendees?.summary ? ` (${attendees.summary.pending})` : ''}
+                  </option>
+                  <option value="registered">
+                    Đã được duyệt
+                    {attendees?.summary ? ` (${attendees.summary.registered})` : ''}
+                  </option>
+                  <option value="rejected">
+                    Bị từ chối
+                    {attendees?.summary ? ` (${attendees.summary.rejected})` : ''}
+                  </option>
+                  <option value="cancelled">
+                    Đã hủy
+                    {attendees?.summary ? ` (${attendees.summary.cancelled})` : ''}
+                  </option>
+                </select>
+
+                <select
+                  aria-label="Sắp xếp người tham dự"
+                  className="select"
+                  style={{ width: 'auto', minWidth: 170 }}
+                  value={attendeeSort}
+                  onChange={(e) => {
+                    setAttendeeSort(e.target.value as '-applied_at' | 'applied_at');
+                    setAttendeePage(1);
+                  }}
+                >
+                  <option value="-applied_at">Mới nhất trước</option>
+                  <option value="applied_at">Cũ nhất trước</option>
+                </select>
+              </div>
+
+              <Link
+                to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
+                className="btn btn-outline btn-sm"
               >
-                <option value="registered">Đang đăng ký</option>
-                <option value="cancelled">Đã hủy</option>
-              </select>
+                Mở hàng chờ duyệt
+              </Link>
             </div>
           </Card>
 
@@ -396,24 +459,60 @@ export function AdminEventDetailPage() {
                       <th>Họ tên</th>
                       <th>Email</th>
                       <th>Trạng thái</th>
-                      <th>Thời gian đăng ký</th>
+                      <th>Lý do tham gia</th>
+                      <th>Thời gian</th>
+                      <th>Thao tác</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {attendees.data.map((row) => (
-                      <tr key={row.id}>
-                        <td className="font-medium">{row.attendee.name}</td>
-                        <td>{row.attendee.email}</td>
-                        <td>
-                          <Badge tone={row.status === 'registered' ? 'ink' : 'destructive'}>
-                            {row.status === 'registered' ? 'Đã đăng ký' : 'Đã hủy'}
-                          </Badge>
-                        </td>
-                        <td className="tabular-nums text-xs text-muted">
-                          {formatEventDateTime(row.registered_at, event.timezone)}
-                        </td>
-                      </tr>
-                    ))}
+                    {attendees.data.map((row) => {
+                      const effectiveStatus = computeEffectiveRegistrationStatus(
+                        row.status,
+                        event.status,
+                        event.starts_at,
+                        row.effective_status,
+                      );
+                      const reasonText = row.application?.reason?.trim();
+                      const reasonChars = reasonText ? Array.from(reasonText) : [];
+                      const previewReason =
+                        reasonChars.length > 90
+                          ? `${reasonChars.slice(0, 90).join('')}…`
+                          : reasonText;
+                      return (
+                        <tr key={row.id}>
+                          <td className="font-medium">{row.attendee.name}</td>
+                          <td>{row.attendee.email}</td>
+                          <td>
+                            <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
+                              {registrationStatusLabel(effectiveStatus, row.status)}
+                            </Badge>
+                          </td>
+                          <td className="text-xs text-muted" style={{ maxWidth: 260 }}>
+                            {previewReason || 'Đăng ký trực tiếp (phiên bản trước)'}
+                          </td>
+                          <td className="tabular-nums text-xs text-muted">
+                            {row.applied_at ? (
+                              <div>Nộp: {formatEventDateTime(row.applied_at, event.timezone)}</div>
+                            ) : null}
+                            {row.registered_at ? (
+                              <div>
+                                Duyệt: {formatEventDateTime(row.registered_at, event.timezone)}
+                              </div>
+                            ) : (
+                              <div>Duyệt: —</div>
+                            )}
+                          </td>
+                          <td>
+                            <Link
+                              to={`/admin/registrations/${row.id}`}
+                              className="btn btn-outline btn-sm"
+                            >
+                              Chi tiết
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -443,29 +542,44 @@ export function AdminEventDetailPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {submissions.data.map((sub) => (
-                      <tr key={sub.id}>
-                        <td className="font-medium">{sub.topic_title}</td>
-                        <td>
-                          <div>{sub.applicant.name}</div>
-                          <div className="text-xs text-subtle">{sub.applicant.email}</div>
-                        </td>
-                        <td>
-                          <Badge tone={submissionStatusBadgeTone(sub.status)}>
-                            {submissionStatusLabel(sub.status)}
-                          </Badge>
-                        </td>
-                        <td>{sub.has_file ? 'Có tệp' : 'Chưa có'}</td>
-                        <td>
-                          <Link
-                            to={`/admin/submissions/${sub.id}`}
-                            className="btn btn-primary btn-sm"
-                          >
-                            Xem &amp; Duyệt
-                          </Link>
-                        </td>
-                      </tr>
-                    ))}
+                    {submissions.data.map((sub) => {
+                      const effectiveStatus = computeEffectiveSubmissionStatus(
+                        sub.status,
+                        sub.event?.status ?? event.status,
+                        sub.effective_status,
+                      );
+                      const canReviewSub =
+                        sub.status === 'pending' &&
+                        (sub.event?.status ?? event.status) === 'published';
+
+                      return (
+                        <tr key={sub.id}>
+                          <td className="font-medium">{sub.topic_title}</td>
+                          <td>
+                            <div>{sub.applicant.name}</div>
+                            <div className="text-xs text-subtle">{sub.applicant.email}</div>
+                          </td>
+                          <td>
+                            <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
+                              {submissionStatusLabel(effectiveStatus)}
+                            </Badge>
+                          </td>
+                          <td>{sub.has_file ? 'Có tệp' : 'Chưa có'}</td>
+                          <td>
+                            <Link
+                              to={`/admin/submissions/${sub.id}`}
+                              className={
+                                canReviewSub
+                                  ? 'btn btn-primary btn-sm'
+                                  : 'btn btn-secondary btn-sm'
+                              }
+                            >
+                              {canReviewSub ? 'Xem & Duyệt' : 'Xem chi tiết'}
+                            </Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

@@ -10,10 +10,16 @@ use loco_rs::prelude::*;
 pub use super::_entities::outbox_events::{self, ActiveModel, Column, Entity, Model};
 use crate::errors::AppError;
 
-/// The only event type of the outbox (`ck_outbox_events_type`).
+/// Event type for published event announcements (`ck_outbox_events_type`).
 pub const EVENT_PUBLISHED: &str = "event.published";
+/// Event type for attendee application received notifications (`ck_outbox_events_type`).
+pub const ATTENDEE_APPLICATION_RECEIVED: &str = "attendee_application.received";
+/// Event type for attendee application reviewed notifications (`ck_outbox_events_type`).
+pub const ATTENDEE_APPLICATION_REVIEWED: &str = "attendee_application.reviewed";
 /// `aggregate_type` of an event row.
 pub const AGGREGATE_EVENT: &str = "event";
+/// `aggregate_type` of an attendee application row.
+pub const AGGREGATE_ATTENDEE_APPLICATION: &str = "attendee_application";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboxStatus {
@@ -55,6 +61,20 @@ impl FromStr for OutboxStatus {
 #[must_use]
 pub fn event_published_dedupe_key(event_id: i64) -> String {
     format!("{EVENT_PUBLISHED}:{event_id}")
+}
+
+/// `dedupe_key` of the outbox row for a submitted attendee application:
+/// `attendee_application_received:<application id>` (design 10.15).
+#[must_use]
+pub fn attendee_application_received_dedupe_key(application_id: i64) -> String {
+    format!("attendee_application_received:{application_id}")
+}
+
+/// `dedupe_key` of the outbox row for a reviewed attendee application:
+/// `attendee_application_reviewed:<application id>:<approved|rejected>` (design 10.15).
+#[must_use]
+pub fn attendee_application_reviewed_dedupe_key(application_id: i64, decision: &str) -> String {
+    format!("attendee_application_reviewed:{application_id}:{decision}")
 }
 
 #[async_trait::async_trait]
@@ -130,5 +150,17 @@ mod tests {
     #[test]
     fn dedupe_key_format() {
         assert_eq!(event_published_dedupe_key(42), "event.published:42");
+        assert_eq!(
+            attendee_application_received_dedupe_key(42),
+            "attendee_application_received:42"
+        );
+        assert_eq!(
+            attendee_application_reviewed_dedupe_key(42, "approved"),
+            "attendee_application_reviewed:42:approved"
+        );
+        assert_eq!(
+            attendee_application_reviewed_dedupe_key(42, "rejected"),
+            "attendee_application_reviewed:42:rejected"
+        );
     }
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileText, Mic, Ticket } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
@@ -10,9 +10,11 @@ import { Modal } from '../../components/ui/Modal';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
+  computeEffectiveRegistrationStatus,
   computeEffectiveSubmissionStatus,
   formatDateRange,
   formatEventDateTime,
+  registrationStatusBadgeTone,
   registrationStatusLabel,
   submissionStatusBadgeTone,
   submissionStatusLabel,
@@ -29,26 +31,40 @@ export function MyParticipationsPage({
     (searchParams.get('tab') as 'registrations' | 'submissions' | null) || defaultTab;
 
   // Attendee registrations filters & state
-  const [regStatus, setRegStatus] = useState<'all' | 'registered' | 'cancelled'>('all');
+  const [regStatus, setRegStatus] = useState<
+    'all' | 'pending' | 'registered' | 'rejected' | 'cancelled'
+  >('all');
   const [regTime, setRegTime] = useState<'upcoming' | 'past' | 'all'>('all');
+  const [regSort, setRegSort] = useState<
+    '-applied_at' | 'applied_at' | 'event_starts_at' | '-event_starts_at'
+  >('-applied_at');
   const [regPage, setRegPage] = useState(1);
   const [regs, setRegs] = useState<ListResponse<RegistrationView> | null>(null);
   const [regsLoading, setRegsLoading] = useState(true);
   const [regsError, setRegsError] = useState<string | null>(null);
+  const [regSuccess, setRegSuccess] = useState<string | null>(null);
   const [cancelTarget, setCancelTarget] = useState<RegistrationView | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const regsReqIdRef = useRef(0);
 
   // Speaker submissions filters & state
+  const subEventId = searchParams.get('event_id') || undefined;
   const [subStatus, setSubStatus] = useState<string>('all');
   const [subTime, setSubTime] = useState<'all' | 'upcoming' | 'past'>('all');
+  const [subSort, setSubSort] = useState<
+    '-submitted_at' | 'submitted_at' | 'event_starts_at' | '-event_starts_at'
+  >('-submitted_at');
   const [subPage, setSubPage] = useState(1);
   const [subs, setSubs] = useState<ListResponse<SpeakerSubmissionView> | null>(null);
   const [subsLoading, setSubsLoading] = useState(true);
   const [subsError, setSubsError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const subsReqIdRef = useRef(0);
 
   const loadRegistrations = useCallback(async () => {
+    const reqId = ++regsReqIdRef.current;
     await Promise.resolve();
+    if (reqId !== regsReqIdRef.current) return;
     setRegsLoading(true);
     setRegsError(null);
     try {
@@ -56,22 +72,28 @@ export function MyParticipationsPage({
         query: {
           status: regStatus === 'all' ? undefined : regStatus,
           time: regTime,
-          sort: '-registered_at',
+          sort: regSort,
           page: regPage,
           page_size: 20,
         },
       });
+      if (reqId !== regsReqIdRef.current) return;
       setRegs(res);
       setNowMs(Date.now());
     } catch (err) {
+      if (reqId !== regsReqIdRef.current) return;
       setRegsError(getFriendlyErrorMessage(err));
     } finally {
-      setRegsLoading(false);
+      if (reqId === regsReqIdRef.current) {
+        setRegsLoading(false);
+      }
     }
-  }, [regStatus, regTime, regPage]);
+  }, [regStatus, regTime, regSort, regPage]);
 
   const loadSubmissions = useCallback(async () => {
+    const reqId = ++subsReqIdRef.current;
     await Promise.resolve();
+    if (reqId !== subsReqIdRef.current) return;
     setSubsLoading(true);
     setSubsError(null);
     try {
@@ -80,19 +102,26 @@ export function MyParticipationsPage({
         {
           query: {
             status: subStatus === 'all' ? undefined : subStatus,
+            time: subTime,
+            event_id: subEventId,
+            sort: subSort,
             page: subPage,
             page_size: 20,
           },
         },
       );
+      if (reqId !== subsReqIdRef.current) return;
       setSubs(res);
       setNowMs(Date.now());
     } catch (err) {
+      if (reqId !== subsReqIdRef.current) return;
       setSubsError(getFriendlyErrorMessage(err));
     } finally {
-      setSubsLoading(false);
+      if (reqId === subsReqIdRef.current) {
+        setSubsLoading(false);
+      }
     }
-  }, [subStatus, subPage]);
+  }, [subStatus, subTime, subEventId, subSort, subPage]);
 
   useEffect(() => {
     let active = true;
@@ -114,28 +143,32 @@ export function MyParticipationsPage({
     };
   }, [loadSubmissions]);
 
-  const filteredSubmissions = useMemo(() => {
-    if (!subs) return [];
-    if (subTime === 'all') return subs.data;
-    return subs.data.filter((item) => {
-      const starts = new Date(item.event.starts_at).getTime();
-      return subTime === 'upcoming' ? starts >= nowMs : starts < nowMs;
-    });
-  }, [subs, subTime, nowMs]);
+  const hasRegFilter = regStatus !== 'all' || regTime !== 'all';
+  const hasSubFilter = subStatus !== 'all' || subTime !== 'all' || Boolean(subEventId);
 
   const handleConfirmCancelRegistration = async () => {
     if (!cancelTarget) return;
     setCancelling(true);
     setRegsError(null);
+    setRegSuccess(null);
     try {
-      await apiFetch(`/api/v1/me/registrations/${encodeURIComponent(cancelTarget.id)}/cancel`, {
-        method: 'POST',
-      });
+      const res = await apiFetch<RegistrationView>(
+        `/api/v1/me/registrations/${encodeURIComponent(cancelTarget.id)}/cancel`,
+        {
+          method: 'POST',
+        },
+      );
       setCancelTarget(null);
+      setRegSuccess(
+        res.registered_at
+          ? 'Đã hủy đăng ký tham dự sự kiện.'
+          : 'Đã rút đơn đăng ký tham dự.',
+      );
       await loadRegistrations();
     } catch (err) {
       setCancelTarget(null);
       setRegsError(getFriendlyErrorMessage(err));
+      await loadRegistrations();
     } finally {
       setCancelling(false);
     }
@@ -153,7 +186,7 @@ export function MyParticipationsPage({
         <div>
           <h1 className="page-title">Tham gia của tôi</h1>
           <p className="page-subtitle">
-            Theo dõi vé tham dự sự kiện và các đề xuất diễn giả bạn đã gửi.
+            Theo dõi lịch sử đơn đăng ký tham dự, kết quả xét duyệt và đề xuất diễn giả bạn đã gửi.
           </p>
         </div>
         <Link to="/events" className="btn btn-primary">
@@ -198,12 +231,16 @@ export function MyParticipationsPage({
                 style={{ width: 'auto', minWidth: 180 }}
                 value={regStatus}
                 onChange={(e) => {
-                  setRegStatus(e.target.value as 'all' | 'registered' | 'cancelled');
+                  setRegStatus(
+                    e.target.value as 'all' | 'pending' | 'registered' | 'rejected' | 'cancelled',
+                  );
                   setRegPage(1);
                 }}
               >
                 <option value="all">Tất cả trạng thái</option>
-                <option value="registered">Đang đăng ký</option>
+                <option value="pending">Chờ duyệt</option>
+                <option value="registered">Đã được duyệt</option>
+                <option value="rejected">Bị từ chối</option>
                 <option value="cancelled">Đã hủy</option>
               </select>
 
@@ -221,51 +258,112 @@ export function MyParticipationsPage({
                 <option value="upcoming">Sắp diễn ra</option>
                 <option value="past">Đã qua</option>
               </select>
+
+              <select
+                aria-label="Sắp xếp đăng ký"
+                className="select"
+                style={{ width: 'auto', minWidth: 190 }}
+                value={regSort}
+                onChange={(e) => {
+                  setRegSort(
+                    e.target.value as
+                      | '-applied_at'
+                      | 'applied_at'
+                      | 'event_starts_at'
+                      | '-event_starts_at',
+                  );
+                  setRegPage(1);
+                }}
+              >
+                <option value="-applied_at">Mới nộp nhất trước</option>
+                <option value="applied_at">Nộp sớm nhất trước</option>
+                <option value="event_starts_at">Sự kiện gần nhất</option>
+                <option value="-event_starts_at">Sự kiện xa nhất</option>
+              </select>
             </div>
           </Card>
 
           {regsError ? <Alert tone="destructive">{regsError}</Alert> : null}
+          {regSuccess ? <Alert tone="success">{regSuccess}</Alert> : null}
 
           {regsLoading && !regs ? (
             <LoadingState label="Đang tải danh sách đăng ký..." />
           ) : !regs || regs.data.length === 0 ? (
-            <EmptyState
-              title="Bạn chưa có đăng ký tham dự nào"
-              description="Tìm sự kiện bạn quan tâm và đặt chỗ ngay."
-              action={
-                <Link to="/events" className="btn btn-primary">
-                  Xem danh sách sự kiện
-                </Link>
-              }
-            />
+            hasRegFilter ? (
+              <EmptyState
+                title="Không có đơn đăng ký phù hợp bộ lọc"
+                description="Thử thay đổi bộ lọc trạng thái hoặc khoảng thời gian sự kiện."
+                action={
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setRegStatus('all');
+                      setRegTime('all');
+                      setRegSort('-applied_at');
+                      setRegPage(1);
+                    }}
+                  >
+                    Xóa bộ lọc
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title="Bạn chưa có đơn đăng ký tham dự nào"
+                description="Tìm sự kiện bạn quan tâm và nộp đơn tham dự ngay."
+                action={
+                  <Link to="/events" className="btn btn-primary">
+                    Xem danh sách sự kiện
+                  </Link>
+                }
+              />
+            )
           ) : (
             <>
               <div className="flex flex-col gap-3">
                 {regs.data.map((reg) => {
-                  const canCancel =
-                    reg.effective_status === 'registered' &&
+                  const effective = computeEffectiveRegistrationStatus(
+                    reg.status,
+                    reg.event.status,
+                    reg.event.starts_at,
+                    reg.effective_status,
+                    nowMs,
+                  );
+                  const canWithdrawPending =
+                    reg.status === 'pending' &&
+                    effective === 'pending' &&
+                    reg.event.status === 'published' &&
                     (!reg.can_cancel_until ||
                       new Date(reg.can_cancel_until).getTime() > nowMs);
+                  const canCancelConfirmed =
+                    reg.status === 'registered' &&
+                    effective === 'registered' &&
+                    reg.event.status === 'published' &&
+                    (!reg.can_cancel_until ||
+                      new Date(reg.can_cancel_until).getTime() > nowMs);
+                  const canReapply =
+                    (reg.status === 'rejected' || reg.status === 'cancelled') &&
+                    reg.event.status === 'published';
+                  const appliedAt = reg.applied_at ?? reg.registered_at;
+
                   return (
                     <Card key={reg.id} compact>
                       <div className="flex items-start justify-between gap-4 flex-wrap">
-                        <div>
+                        <div style={{ flex: 1, minWidth: 240 }}>
                           <div className="flex items-center gap-2 flex-wrap">
-                            <Badge
-                              tone={
-                                reg.effective_status === 'registered'
-                                  ? 'ink'
-                                  : reg.effective_status === 'event_cancelled' ||
-                                      reg.effective_status === 'cancelled'
-                                    ? 'destructive'
-                                    : 'outline'
-                              }
-                            >
-                              {registrationStatusLabel(reg.effective_status, reg.status)}
+                            <Badge tone={registrationStatusBadgeTone(effective)}>
+                              {registrationStatusLabel(effective, reg.status)}
                             </Badge>
-                            <span className="text-xs text-subtle tabular-nums">
-                              Đăng ký lúc {formatEventDateTime(reg.registered_at)}
-                            </span>
+                            {appliedAt ? (
+                              <span className="text-xs text-subtle tabular-nums">
+                                Nộp đơn lúc {formatEventDateTime(appliedAt)}
+                              </span>
+                            ) : null}
+                            {reg.registered_at && reg.application ? (
+                              <span className="text-xs text-subtle tabular-nums">
+                                · Xác nhận lúc {formatEventDateTime(reg.registered_at)}
+                              </span>
+                            ) : null}
                           </div>
                           <Link
                             to={`/events/${reg.event.id}`}
@@ -282,13 +380,77 @@ export function MyParticipationsPage({
                           <div className="text-sm text-muted mt-1 tabular-nums">
                             {formatDateRange(reg.event.starts_at, reg.event.ends_at)}
                           </div>
+
+                          {effective === 'pending' ? (
+                            <div className="mt-2 text-xs text-subtle">
+                              Đơn đã nộp và đang chờ Admin xét duyệt — suất tham dự chưa được giữ.
+                            </div>
+                          ) : effective === 'application_expired' ? (
+                            <div className="mt-2 text-xs text-subtle">
+                              Sự kiện đã bắt đầu khi đơn vẫn đang chờ duyệt — không thể phê duyệt hoặc rút đơn.
+                            </div>
+                          ) : reg.status === 'pending' && effective === 'event_completed' ? (
+                            <div className="mt-2 text-xs text-subtle">
+                              Sự kiện đã kết thúc khi đơn vẫn đang chờ duyệt.
+                            </div>
+                          ) : reg.status === 'pending' && effective === 'event_cancelled' ? (
+                            <div className="mt-2 text-xs text-subtle">
+                              Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.
+                            </div>
+                          ) : null}
+
+                          {reg.application?.reason ? (
+                            <div
+                              className="mt-2 text-xs"
+                              style={{
+                                background: 'var(--bg-subtle)',
+                                borderRadius: 12,
+                                padding: '8px 12px',
+                                whiteSpace: 'pre-line',
+                              }}
+                            >
+                              <strong>Lý do tham gia:</strong> {reg.application.reason}
+                            </div>
+                          ) : null}
+
+                          {reg.application?.review_note ? (
+                            <div
+                              className="mt-2 text-xs"
+                              style={{
+                                background:
+                                  reg.status === 'rejected'
+                                    ? 'var(--destructive-bg)'
+                                    : 'var(--bg-subtle)',
+                                border:
+                                  reg.status === 'rejected'
+                                    ? '1px solid var(--destructive-border)'
+                                    : undefined,
+                                color:
+                                  reg.status === 'rejected' ? 'var(--destructive)' : undefined,
+                                borderRadius: 12,
+                                padding: '8px 12px',
+                                whiteSpace: 'pre-line',
+                              }}
+                            >
+                              <strong>Phản hồi xét duyệt:</strong> {reg.application.review_note}
+                            </div>
+                          ) : null}
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
                           <Link to={`/events/${reg.event.id}`} className="btn btn-secondary btn-sm">
                             Xem sự kiện
                           </Link>
-                          {canCancel ? (
+                          {canWithdrawPending ? (
+                            <Button
+                              variant="destructive-outline"
+                              size="sm"
+                              onClick={() => setCancelTarget(reg)}
+                            >
+                              Rút đơn
+                            </Button>
+                          ) : null}
+                          {canCancelConfirmed ? (
                             <Button
                               variant="destructive-outline"
                               size="sm"
@@ -296,6 +458,11 @@ export function MyParticipationsPage({
                             >
                               Hủy đăng ký
                             </Button>
+                          ) : null}
+                          {canReapply ? (
+                            <Link to={`/events/${reg.event.id}`} className="btn btn-outline btn-sm">
+                              Nộp đơn lại
+                            </Link>
                           ) : null}
                         </div>
                       </div>
@@ -333,11 +500,36 @@ export function MyParticipationsPage({
                 className="select"
                 style={{ width: 'auto', minWidth: 180 }}
                 value={subTime}
-                onChange={(e) => setSubTime(e.target.value as 'all' | 'upcoming' | 'past')}
+                onChange={(e) => {
+                  setSubTime(e.target.value as 'all' | 'upcoming' | 'past');
+                  setSubPage(1);
+                }}
               >
                 <option value="all">Tất cả thời gian</option>
                 <option value="upcoming">Sự kiện sắp tới</option>
                 <option value="past">Sự kiện đã qua</option>
+              </select>
+
+              <select
+                aria-label="Sắp xếp đề xuất"
+                className="select"
+                style={{ width: 'auto', minWidth: 190 }}
+                value={subSort}
+                onChange={(e) => {
+                  setSubSort(
+                    e.target.value as
+                      | '-submitted_at'
+                      | 'submitted_at'
+                      | 'event_starts_at'
+                      | '-event_starts_at',
+                  );
+                  setSubPage(1);
+                }}
+              >
+                <option value="-submitted_at">Mới nộp nhất trước</option>
+                <option value="submitted_at">Nộp sớm nhất trước</option>
+                <option value="event_starts_at">Sự kiện gần nhất</option>
+                <option value="-event_starts_at">Sự kiện xa nhất</option>
               </select>
             </div>
           </Card>
@@ -346,20 +538,45 @@ export function MyParticipationsPage({
 
           {subsLoading && !subs ? (
             <LoadingState label="Đang tải danh sách đề xuất diễn giả..." />
-          ) : filteredSubmissions.length === 0 ? (
-            <EmptyState
-              title="Chưa có đề xuất diễn giả nào"
-              description="Chọn một sự kiện đang mở cổng đăng ký diễn giả để gửi chủ đề chia sẻ của bạn."
-              action={
-                <Link to="/events" className="btn btn-primary">
-                  Tìm sự kiện mở cổng diễn giả
-                </Link>
-              }
-            />
+          ) : !subs || subs.data.length === 0 ? (
+            hasSubFilter ? (
+              <EmptyState
+                title="Không có đề xuất diễn giả phù hợp bộ lọc"
+                description="Thử thay đổi bộ lọc trạng thái hoặc khoảng thời gian sự kiện."
+                action={
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setSubStatus('all');
+                      setSubTime('all');
+                      setSubSort('-submitted_at');
+                      setSubPage(1);
+                      if (subEventId) {
+                        const next = new URLSearchParams(searchParams);
+                        next.delete('event_id');
+                        setSearchParams(next, { replace: true });
+                      }
+                    }}
+                  >
+                    Xóa bộ lọc
+                  </Button>
+                }
+              />
+            ) : (
+              <EmptyState
+                title="Chưa có đề xuất diễn giả nào"
+                description="Chọn một sự kiện đang mở cổng đăng ký diễn giả để gửi chủ đề chia sẻ của bạn."
+                action={
+                  <Link to="/events" className="btn btn-primary">
+                    Tìm sự kiện mở cổng diễn giả
+                  </Link>
+                }
+              />
+            )
           ) : (
             <>
               <div className="flex flex-col gap-3">
-                {filteredSubmissions.map((sub) => {
+                {subs.data.map((sub) => {
                   const effective = computeEffectiveSubmissionStatus(
                     sub.status,
                     sub.event.status,
@@ -404,6 +621,19 @@ export function MyParticipationsPage({
                             </span>
                           </div>
 
+                          {sub.status === 'pending' && effective === 'event_completed' ? (
+                            <div className="mt-2 text-xs text-subtle">
+                              Sự kiện đã kết thúc khi đề xuất đang chờ duyệt — không thể chỉnh sửa,
+                              rút hoặc tải slide mới; slide hiện có (nếu còn trong thời hạn lưu trữ)
+                              vẫn có thể tải xuống.
+                            </div>
+                          ) : sub.status === 'pending' && effective === 'event_cancelled' ? (
+                            <div className="mt-2 text-xs text-subtle">
+                              Sự kiện đã bị hủy — đề xuất không còn hiệu lực xét duyệt, chỉnh sửa
+                              hoặc tải slide mới.
+                            </div>
+                          ) : null}
+
                           {sub.review_note ? (
                             <div
                               className="mt-2 text-xs"
@@ -431,7 +661,7 @@ export function MyParticipationsPage({
                   );
                 })}
               </div>
-              {subs ? <Pagination meta={subs.meta} onPageChange={setSubPage} /> : null}
+              <Pagination meta={subs.meta} onPageChange={setSubPage} />
             </>
           )}
         </div>
@@ -439,25 +669,32 @@ export function MyParticipationsPage({
 
       <Modal
         open={Boolean(cancelTarget)}
-        title="Xác nhận hủy đăng ký"
+        title={
+          cancelTarget?.status === 'pending'
+            ? 'Xác nhận rút đơn đăng ký'
+            : 'Xác nhận hủy đăng ký'
+        }
         onClose={() => !cancelling && setCancelTarget(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCancelTarget(null)} disabled={cancelling}>
-              Giữ đăng ký
+              {cancelTarget?.status === 'pending' ? 'Giữ đơn' : 'Giữ đăng ký'}
             </Button>
             <Button
               variant="destructive"
               loading={cancelling}
               onClick={handleConfirmCancelRegistration}
             >
-              Hủy đăng ký
+              {cancelTarget?.status === 'pending' ? 'Rút đơn' : 'Hủy đăng ký'}
             </Button>
           </>
         }
       >
         <p className="text-muted" style={{ margin: 0 }}>
-          Bạn có chắc muốn hủy đăng ký tham dự sự kiện <strong>{cancelTarget?.event.title}</strong>?
+          {cancelTarget?.status === 'pending'
+            ? 'Bạn có chắc muốn rút đơn đăng ký tham dự sự kiện '
+            : 'Bạn có chắc muốn hủy đăng ký tham dự sự kiện '}
+          <strong>{cancelTarget?.event.title}</strong>?
         </p>
       </Modal>
     </div>

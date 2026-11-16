@@ -1,4 +1,5 @@
 import type {
+  ApproveBlockedReason,
   EventStatus,
   LocationType,
   LocationView,
@@ -151,15 +152,44 @@ export function submissionStatusLabel(effectiveStatus: string): string {
   }
 }
 
+export function computeEffectiveRegistrationStatus(
+  status: RegistrationStatus | string,
+  eventStatus: EventStatus | string,
+  startsAt?: string | null,
+  provided?: string,
+  nowMs = Date.now(),
+): string {
+  if (provided) return provided;
+  if (
+    (status === 'pending' || status === 'registered') &&
+    (eventStatus === 'cancelled' || eventStatus === 'completed')
+  ) {
+    return `event_${eventStatus}`;
+  }
+  if (status === 'pending' && eventStatus === 'published' && startsAt) {
+    const startMs = new Date(startsAt).getTime();
+    if (!Number.isNaN(startMs) && startMs <= nowMs) {
+      return 'application_expired';
+    }
+  }
+  return status;
+}
+
 export function registrationStatusLabel(
   effectiveStatus: string,
   rawStatus?: RegistrationStatus,
 ): string {
   switch (effectiveStatus) {
+    case 'pending':
+      return 'Chờ duyệt';
     case 'registered':
-      return 'Đã đăng ký';
+      return 'Đã được duyệt';
+    case 'rejected':
+      return 'Bị từ chối';
     case 'cancelled':
-      return 'Đã hủy đăng ký';
+      return 'Đã hủy';
+    case 'application_expired':
+      return 'Đơn hết hạn xử lý';
     case 'event_cancelled':
       return 'Sự kiện đã hủy';
     case 'event_completed':
@@ -170,6 +200,41 @@ export function registrationStatusLabel(
 }
 
 export type StatusBadgeTone = 'neutral' | 'ink' | 'outline' | 'destructive';
+
+export function registrationStatusBadgeTone(effectiveStatus: string): StatusBadgeTone {
+  switch (effectiveStatus) {
+    case 'registered':
+      return 'ink';
+    case 'rejected':
+    case 'event_cancelled':
+      return 'destructive';
+    case 'cancelled':
+    case 'event_completed':
+    case 'application_expired':
+      return 'outline';
+    default:
+      return 'neutral';
+  }
+}
+
+export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string | null {
+  switch (reason) {
+    case 'own_application':
+      return 'Bạn không thể tự duyệt đơn của chính mình.';
+    case 'event_full':
+      return 'Sự kiện đã đủ sức chứa tối đa.';
+    case 'event_not_open':
+      return 'Sự kiện không còn ở trạng thái đang mở.';
+    case 'started':
+      return 'Sự kiện đã bắt đầu nên không thể phê duyệt.';
+    case 'applicant_not_active':
+      return 'Tài khoản người nộp đang bị tạm khóa.';
+    case 'not_pending':
+      return 'Đơn không còn ở trạng thái chờ duyệt.';
+    default:
+      return null;
+  }
+}
 
 export function eventStatusBadgeTone(status: string): StatusBadgeTone {
   switch (status) {

@@ -62,6 +62,11 @@ export interface SpeakerApplicationWindowView {
   is_open: boolean;
 }
 
+export interface RegistrationWindowView {
+  closes_at: string | null;
+  is_open: boolean;
+}
+
 export type ViewerParticipationType = 'attendee' | 'speaker';
 
 export interface ViewerParticipationView {
@@ -89,10 +94,12 @@ export interface EventSummaryView {
   seats_remaining: number;
   registration_closes_at: string | null;
   cancellation_deadline: string | null;
+  registration_window?: RegistrationWindowView;
   speaker_application_window: SpeakerApplicationWindowView;
   speaker_materials_closes_at: string | null;
   max_speakers: number | null;
   approved_speaker_count: number;
+  pending_application_count?: number;
   published_at: string | null;
   cancelled_at: string | null;
   cancellation_reason: string | null;
@@ -120,7 +127,7 @@ export interface PublicProgramItemView {
   speaker: PublicSpeakerView;
 }
 
-export type RegistrationStatus = 'registered' | 'cancelled';
+export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled';
 
 export interface RegistrationEventSummary {
   id: string;
@@ -130,14 +137,26 @@ export interface RegistrationEventSummary {
   ends_at: string;
 }
 
+export interface RegistrationApplicationView {
+  reason: string;
+  reviewed_at: string | null;
+  review_note: string | null;
+}
+
 export interface RegistrationView {
   id: string;
   status: RegistrationStatus;
-  registered_at: string;
+  effective_status: string;
+  applied_at?: string;
+  registered_at: string | null;
   cancelled_at: string | null;
   can_cancel_until: string | null;
+  application?: RegistrationApplicationView | null;
   event: RegistrationEventSummary;
-  effective_status: string;
+}
+
+export interface RegistrationApplyPayload {
+  reason: string;
 }
 
 export interface AttendeeProfile {
@@ -146,11 +165,79 @@ export interface AttendeeProfile {
   email: string;
 }
 
+export interface AdminRegistrationApplicationDetail {
+  reason: string;
+  reviewed_by: AdminReviewerSummary | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+}
+
 export interface AttendeeView {
   id: string;
   status: RegistrationStatus;
-  registered_at: string;
+  effective_status?: string;
+  applied_at?: string;
+  registered_at: string | null;
   attendee: AttendeeProfile;
+  application?: AdminRegistrationApplicationDetail | null;
+}
+
+export interface AttendeeSummaryView {
+  pending: number;
+  registered: number;
+  rejected: number;
+  cancelled: number;
+  capacity: number;
+  seats_remaining: number;
+}
+
+export interface AttendeeListResponse extends ListResponse<AttendeeView> {
+  summary?: AttendeeSummaryView;
+}
+
+export type ApproveBlockedReason =
+  | 'own_application'
+  | 'event_full'
+  | 'event_not_open'
+  | 'started'
+  | 'applicant_not_active'
+  | 'not_pending'
+  | null;
+
+export interface AdminRegistrationApplicantView {
+  id: string;
+  name: string;
+  email: string;
+  status: UserStatus;
+}
+
+export interface AdminRegistrationEventSummary {
+  id: string;
+  title: string;
+  status: EventStatus;
+  starts_at: string;
+  capacity: number;
+  registered_count: number;
+  seats_remaining: number;
+}
+
+export interface AdminRegistrationReviewHints {
+  can_approve: boolean;
+  can_reject: boolean;
+  approve_blocked_reason: ApproveBlockedReason;
+}
+
+export interface AdminRegistrationView {
+  id: string;
+  status: RegistrationStatus;
+  effective_status: string;
+  applied_at: string;
+  registered_at: string | null;
+  cancelled_at: string | null;
+  applicant: AdminRegistrationApplicantView;
+  event: AdminRegistrationEventSummary;
+  application: AdminRegistrationApplicationDetail | null;
+  review: AdminRegistrationReviewHints;
 }
 
 export type SubmissionStatus = 'pending' | 'approved' | 'rejected' | 'withdrawn';
@@ -233,6 +320,7 @@ export interface AdminSpeakerSubmissionSummaryView {
   topic_title: string;
   tags: string[];
   status: SubmissionStatus;
+  effective_status?: string;
   has_file?: boolean;
   submitted_at: string;
   reviewed_at: string | null;
@@ -286,14 +374,16 @@ export interface AdminUserView {
   status: UserStatus;
   email_verified: boolean;
   created_at: string;
+  status_reason: string | null;
+  status_changed_at: string | null;
+  last_login_at: string | null;
+  email_verified_at: string | null;
 }
 
 export interface AdminUserDetailView extends AdminUserView {
-  suspended_at: string | null;
-  suspended_reason: string | null;
-  managed_event_count?: number;
   registration_count: number;
   speaker_submission_count?: number;
+  pending_application_count?: number;
 }
 
 export interface NotificationSummaryView {

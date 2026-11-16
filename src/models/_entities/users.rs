@@ -43,6 +43,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::attendee_applications::Entity")]
+    AttendeeApplications,
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
     #[sea_orm(has_many = "super::event_participations::Entity")]
@@ -51,10 +53,10 @@ pub enum Relation {
     NotificationPreferences,
     #[sea_orm(has_one = "super::speaker_profiles::Entity")]
     SpeakerProfiles,
-    #[sea_orm(has_many = "super::speaker_submissions::Entity")]
-    SpeakerSubmissions,
     #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
     SpeakerSubmissionFiles,
+    #[sea_orm(has_many = "super::speaker_submissions::Entity")]
+    SpeakerSubmissions,
     #[sea_orm(
         belongs_to = "Entity",
         from = "Column::StatusChangedBy",
@@ -63,6 +65,12 @@ pub enum Relation {
         on_delete = "SetNull"
     )]
     SelfRef,
+}
+
+impl Related<super::attendee_applications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AttendeeApplications.def()
+    }
 }
 
 impl Related<super::email_notifications::Entity> for Entity {
@@ -89,14 +97,14 @@ impl Related<super::speaker_profiles::Entity> for Entity {
     }
 }
 
-impl Related<super::speaker_submissions::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::SpeakerSubmissions.def()
-    }
-}
-
 impl Related<super::speaker_submission_files::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSubmissionFiles.def()
+    }
+}
+
+impl Related<super::speaker_submissions::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSubmissions.def()
     }
 }

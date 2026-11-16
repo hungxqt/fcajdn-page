@@ -150,7 +150,9 @@ export function AdminSubmissionDetailPage() {
     submission.effective_status,
   );
   const isSelfSubmission = user?.id === submission.applicant.id;
-  const canReview = submission.status === 'pending' && !isSelfSubmission;
+  const isEventPublished = submission.event.status === 'published';
+  const canReview =
+    submission.status === 'pending' && isEventPublished && !isSelfSubmission;
 
   return (
     <div className="flex flex-col gap-5">
@@ -170,7 +172,22 @@ export function AdminSubmissionDetailPage() {
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
       {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
 
-      {isSelfSubmission ? (
+      {submission.status === 'pending' && submission.event.status === 'completed' ? (
+        <Alert tone="info" title="Sự kiện đã kết thúc — Không thể xét duyệt">
+          Đề xuất này đang ở trạng thái chờ duyệt nhưng sự kiện đã kết thúc (trạng thái hiệu lực:{' '}
+          <strong>{submissionStatusLabel(effective)}</strong>), nên không thể phê duyệt hoặc từ
+          chối. Tệp slide đính kèm (nếu còn trong thời hạn lưu trữ) vẫn có thể tải xuống.
+        </Alert>
+      ) : submission.status === 'pending' && submission.event.status === 'cancelled' ? (
+        <Alert tone="warning" title="Sự kiện đã bị hủy — Không thể xét duyệt">
+          Sự kiện đã bị hủy (trạng thái hiệu lực:{' '}
+          <strong>{submissionStatusLabel(effective)}</strong>), nên đề xuất đang chờ duyệt không
+          còn hiệu lực xét duyệt. Tệp slide đính kèm (nếu còn trong thời hạn lưu trữ) vẫn có thể
+          tải xuống.
+        </Alert>
+      ) : null}
+
+      {isSelfSubmission && isEventPublished && submission.status === 'pending' ? (
         <Alert tone="warning" title="Chính sách không tự xét duyệt">
           Bạn là tác giả của đề xuất này nên không thể tự phê duyệt hoặc từ chối. Vui lòng nhờ một Quản trị viên khác xét duyệt.
         </Alert>
@@ -316,6 +333,20 @@ export function AdminSubmissionDetailPage() {
               {submission.review_note}
             </Alert>
           ) : null}
+        </Card>
+      ) : !isEventPublished ? (
+        <Card>
+          <h2 className="section-title">Trạng thái xét duyệt</h2>
+          <div className="text-sm text-muted">
+            Trạng thái hiệu lực: <strong>{submissionStatusLabel(effective)}</strong>
+          </div>
+          <p className="text-sm text-subtle mt-2" style={{ marginBottom: 0 }}>
+            {submission.event.status === 'completed'
+              ? 'Sự kiện đã kết thúc nên các thao tác phê duyệt và từ chối đề xuất đã bị vô hiệu hóa.'
+              : submission.event.status === 'cancelled'
+                ? 'Sự kiện đã bị hủy nên các thao tác phê duyệt và từ chối đề xuất đã bị vô hiệu hóa.'
+                : 'Sự kiện hiện chưa ở trạng thái đang mở để xét duyệt đề xuất.'}
+          </p>
         </Card>
       ) : (
         <div className="grid-2">

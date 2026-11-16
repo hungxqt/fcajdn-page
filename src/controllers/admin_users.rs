@@ -62,19 +62,20 @@ async fn index(
     format::json(ListResponse::from_page(page, |u| AdminUserView::new(&u)))
 }
 
-/// `GET /api/v1/admin/users/{id}` (#38).
+/// `GET /api/v1/admin/users/{id}` (API-44).
 #[debug_handler]
 async fn show(
     State(ctx): State<AppContext>,
     RequireAdmin(admin): RequireAdmin,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (user, speaker_submissions, registrations) =
-        admin_users::get_detail(&ctx, &admin.actor, &id).await?;
+    let detail = admin_users::get_detail_with_pending(&ctx, &admin.actor, &id).await?;
+    let pending = u64::try_from(detail.pending_application_count.max(0)).unwrap_or(0);
     format::json(AdminUserDetailView::new(
-        &user,
-        speaker_submissions,
-        registrations,
+        &detail.user,
+        detail.speaker_submission_count,
+        detail.registration_count,
+        pending,
     ))
 }
 

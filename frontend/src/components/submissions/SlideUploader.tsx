@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, FileText, Trash2, UploadCloud, XCircle } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { Badge, Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
+import { ApiError } from '../../lib/api';
 import { formatEventDateTime, formatFileSize } from '../../lib/format';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { resolveSlideContentType, validateSlideFile } from '../../lib/validation';
@@ -14,20 +15,52 @@ import {
   getOwnSubmissionFileDownloadUrl,
   initSubmissionFileUpload,
 } from '../../lib/submissionFilesApi';
-import type { SubmissionFileView } from '../../types/api';
+import type { EventStatus, SubmissionFileView, SubmissionStatus } from '../../types/api';
 
-type UploadStage = 'idle' | 'initializing' | 'uploading' | 'verifying' | 'error';
+type UploadStage = 'idle' | 'selected' | 'initializing' | 'uploading' | 'verifying' | 'error';
+type UploadFailureKind = 'init' | 'put' | 'verify_transient' | 'verify_rejected' | null;
+
+function isTransientVerifyError(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  return (
+    err.status === 503 ||
+    err.status === 500 ||
+    err.status === 502 ||
+    err.status === 504 ||
+    err.status === 408 ||
+    err.status === 429 ||
+    err.status === 0
+  );
+}
+
+function formatSlideErrorMessage(err: unknown, phase: 'init' | 'put' | 'verify'): string {
+  if (err instanceof ApiError) {
+    if (err.status === 500 || err.code === 'internal_server_error') {
+      const base =
+        'Hệ thống chưa xử lý được tệp. Hãy thử lại sau hoặc báo quản trị kèm mã yêu cầu.';
+      return err.requestId ? `${base} (Mã yêu cầu: ${err.requestId})` : base;
+    }
+    if (phase === 'verify' && (err.status === 503 || err.code === 'service_unavailable')) {
+      return 'Chưa xác nhận được tệp vừa tải lên. Hãy thử lại sau ít phút.';
+    }
+  }
+  return getFriendlyErrorMessage(err);
+}
 
 export function SlideUploader({
   submissionId,
   activeFile,
   canManageFiles,
+  eventStatus,
+  submissionStatus,
   materialsClosesAt,
   onChanged,
 }: {
   submissionId: string;
   activeFile: SubmissionFileView | null;
   canManageFiles: boolean;
+  eventStatus?: EventStatus;
+  submissionStatus?: SubmissionStatus;
   materialsClosesAt?: string | null;
   onChanged: () => Promise<void> | void;
 }) {
@@ -36,32 +69,83 @@ export function SlideUploader({
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [stage, setStage] = useState<UploadStage>('idle');
+  const [failureKind, setFailureKind] = useState<UploadFailureKind>(null);
   const [progress, setProgress] = useState<number>(0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [pendingFileId, setPendingFileId] = useState<string | null>(null);
+  const [retryCountdown, setRetryCountdown] = useState<number>(0);
   const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
   const [loadingDownload, setLoadingDownload] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const isBusy = stage === 'initializing' || stage === 'uploading' || stage === 'verifying';
+  const canRetryVerify =
+    canManageFiles &&
+    stage === 'error' &&
+    failureKind === 'verify_transient' &&
+    pendingFileId !== null;
+  const canRetryFreshUpload =
+    canManageFiles &&
+    stage === 'error' &&
+    failureKind !== 'verify_transient' &&
+    selectedFile !== null;
+
+  useEffect(() => {
+    return () => {
+      xhrRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (retryCountdown <= 0) return;
+    const timer = window.setInterval(() => {
+      setRetryCountdown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [retryCountdown]);
+
+  const clearInputValue = () => {
+    if (inputRef.current) {
+      inputRef.current.value = '';
+    }
+  };
+
+  const handleClearSelection = () => {
+    setSelectedFile(null);
+    setPendingFileId(null);
+    setFailureKind(null);
+    setErrorMsg(null);
+    setRetryCountdown(0);
+    setProgress(0);
+    setStage('idle');
+    clearInputValue();
+  };
 
   const handleFileSelect = (fileList: FileList | null) => {
     setErrorMsg(null);
     setSuccessMsg(null);
+    setPendingFileId(null);
+    setFailureKind(null);
+    setRetryCountdown(0);
+    setProgress(0);
     const file = fileList?.[0] ?? null;
     if (!file) {
       setSelectedFile(null);
+      setStage('idle');
       return;
     }
     const validationErr = validateSlideFile(file);
     if (validationErr) {
       setSelectedFile(null);
+      setStage('idle');
+      clearInputValue();
       setErrorMsg(validationErr);
       return;
     }
     setSelectedFile(file);
+    setStage('selected');
   };
 
   const uploadViaXhr = (
@@ -100,10 +184,16 @@ export function SlideUploader({
         if (xhr.status >= 200 && xhr.status < 300) {
           setProgress(100);
           resolve();
+        } else if (xhr.status === 403) {
+          reject(
+            new Error(
+              'Phiên tải tệp lên kho lưu trữ đã hết hạn hoặc bị từ chối (HTTP 403). Vui lòng tải lại tệp.',
+            ),
+          );
         } else {
           reject(
             new Error(
-              `Tải tệp lên kho lưu trữ thất bại (HTTP ${xhr.status}). Liên kết tải lên có thể đã hết hạn.`,
+              `Tải tệp lên kho lưu trữ thất bại (HTTP ${xhr.status}). Vui lòng tải lại tệp.`,
             ),
           );
         }
@@ -112,6 +202,11 @@ export function SlideUploader({
       xhr.onerror = () => {
         xhrRef.current = null;
         reject(new Error('Không thể tải tệp trực tiếp lên kho lưu trữ (lỗi mạng hoặc CORS).'));
+      };
+
+      xhr.ontimeout = () => {
+        xhrRef.current = null;
+        reject(new Error('Quá thời gian tải tệp lên kho lưu trữ. Vui lòng thử lại.'));
       };
 
       xhr.onabort = () => {
@@ -123,13 +218,28 @@ export function SlideUploader({
     });
   };
 
+  const applyRetryDelay = (err: unknown) => {
+    if (
+      err instanceof ApiError &&
+      (err.status === 503 || err.status === 429) &&
+      err.retryAfterSeconds != null &&
+      err.retryAfterSeconds > 0
+    ) {
+      setRetryCountdown(Math.ceil(err.retryAfterSeconds));
+    }
+  };
+
   const handleUpload = async () => {
     if (!selectedFile || !canManageFiles) return;
     setErrorMsg(null);
     setSuccessMsg(null);
     setDownloadUrl(null);
+    setPendingFileId(null);
+    setFailureKind(null);
+    setRetryCountdown(0);
     setProgress(0);
 
+    let phase: 'init' | 'put' | 'verify' = 'init';
     try {
       setStage('initializing');
       const contentType = resolveSlideContentType(selectedFile);
@@ -139,48 +249,78 @@ export function SlideUploader({
         size_bytes: selectedFile.size,
       });
 
+      phase = 'put';
       setPendingFileId(initRes.file.id);
       setStage('uploading');
       await uploadViaXhr(initRes.upload.url, selectedFile, initRes.upload.headers);
 
+      phase = 'verify';
       setStage('verifying');
       await completeSubmissionFileUpload(submissionId, initRes.file.id);
 
       setStage('idle');
       setSelectedFile(null);
       setPendingFileId(null);
-      if (inputRef.current) {
-        inputRef.current.value = '';
-      }
+      setFailureKind(null);
+      setRetryCountdown(0);
+      clearInputValue();
       setSuccessMsg('Tải slide thuyết trình lên và xác minh thành công.');
       await onChanged();
     } catch (err) {
+      setProgress(0);
       if (err instanceof DOMException && err.name === 'AbortError') {
-        setStage('idle');
-        setProgress(0);
+        setPendingFileId(null);
+        setFailureKind(null);
+        setRetryCountdown(0);
+        setStage(selectedFile ? 'selected' : 'idle');
         setErrorMsg('Bạn đã hủy quá trình tải tệp lên.');
         return;
       }
+
+      if (phase === 'verify' && isTransientVerifyError(err)) {
+        // Keep pendingFileId ONLY for transient API-27 verification failures (500/503/timeout/network).
+        setFailureKind('verify_transient');
+        setStage('error');
+        setErrorMsg(formatSlideErrorMessage(err, 'verify'));
+        applyRetryDelay(err);
+        return;
+      }
+
+      // Clear pendingFileId on init errors, XHR PUT failures/timeouts, and 400/409 API-27 rejections.
+      setPendingFileId(null);
+      setFailureKind(phase === 'init' ? 'init' : phase === 'put' ? 'put' : 'verify_rejected');
       setStage('error');
-      setErrorMsg(getFriendlyErrorMessage(err));
+      setErrorMsg(formatSlideErrorMessage(err, phase));
+      applyRetryDelay(err);
     }
   };
 
   const handleRetryVerify = async () => {
-    const fileIdToVerify = pendingFileId ?? activeFile?.id;
-    if (!fileIdToVerify) return;
+    if (!pendingFileId || failureKind !== 'verify_transient' || !canManageFiles) return;
     setErrorMsg(null);
+    setRetryCountdown(0);
     setStage('verifying');
     try {
-      await completeSubmissionFileUpload(submissionId, fileIdToVerify);
+      await completeSubmissionFileUpload(submissionId, pendingFileId);
       setStage('idle');
       setPendingFileId(null);
       setSelectedFile(null);
+      setFailureKind(null);
+      clearInputValue();
       setSuccessMsg('Xác minh tệp slide thành công.');
       await onChanged();
     } catch (err) {
+      if (isTransientVerifyError(err)) {
+        setFailureKind('verify_transient');
+        setStage('error');
+        setErrorMsg(formatSlideErrorMessage(err, 'verify'));
+        applyRetryDelay(err);
+        return;
+      }
+      setPendingFileId(null);
+      setFailureKind('verify_rejected');
       setStage('error');
-      setErrorMsg(getFriendlyErrorMessage(err));
+      setErrorMsg(formatSlideErrorMessage(err, 'verify'));
     }
   };
 
@@ -215,6 +355,12 @@ export function SlideUploader({
       await deleteSubmissionFile(submissionId, activeFile.id);
       setConfirmDeleteOpen(false);
       setDownloadUrl(null);
+      setPendingFileId(null);
+      setFailureKind(null);
+      setRetryCountdown(0);
+      if (stage === 'error') {
+        setStage(selectedFile ? 'selected' : 'idle');
+      }
       setSuccessMsg('Đã xóa tệp slide thuyết trình.');
       await onChanged();
     } catch (err) {
@@ -224,6 +370,15 @@ export function SlideUploader({
       setDeleting(false);
     }
   };
+
+  const disabledReason =
+    eventStatus === 'completed' && submissionStatus === 'pending'
+      ? 'Sự kiện đã kết thúc trước khi đề xuất được xét duyệt, nên bộ tải lên và xóa slide đã đóng. Tệp hiện hành (nếu có) vẫn có thể tải xuống trong thời hạn lưu trữ trước khi hệ thống tự động dọn.'
+      : eventStatus === 'completed'
+        ? 'Sự kiện đã kết thúc nên không thể tải lên hoặc xóa slide; tệp hiện hành (nếu có) vẫn có thể tải xuống.'
+        : eventStatus === 'cancelled'
+          ? 'Sự kiện đã bị hủy nên không thể tải lên hoặc xóa slide; tệp hiện hành (nếu có) chỉ giữ để tải xuống trong thời hạn lưu trữ.'
+          : 'Hiện không thể tải lên hoặc chỉnh sửa slide cho đề xuất này (đã bị từ chối/rút, sự kiện chưa mở hoặc đã quá hạn nộp tài liệu).';
 
   return (
     <Card>
@@ -246,14 +401,43 @@ export function SlideUploader({
           tone="destructive"
           className="mt-4"
           action={
-            pendingFileId && stage === 'error' ? (
-              <Button size="sm" variant="outline" onClick={handleRetryVerify}>
-                Xác minh lại
-              </Button>
+            canRetryVerify ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={retryCountdown > 0}
+                  onClick={handleRetryVerify}
+                >
+                  {retryCountdown > 0 ? `Xác minh lại (${retryCountdown}s)` : 'Xác minh lại'}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={handleClearSelection}>
+                  Chọn tệp khác
+                </Button>
+              </div>
+            ) : canRetryFreshUpload ? (
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={retryCountdown > 0}
+                  onClick={handleUpload}
+                >
+                  {retryCountdown > 0 ? `Thử lại (${retryCountdown}s)` : 'Thử lại'}
+                </Button>
+                <Button size="sm" variant="secondary" onClick={handleClearSelection}>
+                  Chọn tệp khác
+                </Button>
+              </div>
             ) : undefined
           }
         >
-          {errorMsg}
+          <div>{errorMsg}</div>
+          {retryCountdown > 0 ? (
+            <div className="text-xs mt-1 tabular-nums">
+              Vui lòng chờ {retryCountdown} giây trước khi thử lại.
+            </div>
+          ) : null}
         </Alert>
       ) : null}
 
@@ -323,7 +507,9 @@ export function SlideUploader({
         </div>
       ) : (
         <div className="mt-4 text-sm text-subtle">
-          Chưa có tệp slide nào được tải lên cho đề xuất này.
+          {eventStatus === 'completed' || eventStatus === 'cancelled'
+            ? 'Không có tệp slide khả dụng (chưa tải lên hoặc đã được dọn theo thời hạn lưu trữ).'
+            : 'Chưa có tệp slide nào được tải lên cho đề xuất này.'}
         </div>
       )}
 
@@ -345,7 +531,7 @@ export function SlideUploader({
             />
 
             {!isBusy ? (
-              <Button onClick={handleUpload} disabled={!selectedFile}>
+              <Button onClick={handleUpload} disabled={!selectedFile || retryCountdown > 0}>
                 <UploadCloud size={15} />
                 {activeFile ? 'Tải lên & thay thế' : 'Tải slide lên'}
               </Button>
@@ -358,8 +544,26 @@ export function SlideUploader({
           </div>
 
           {selectedFile ? (
-            <div className="text-xs text-subtle mt-2 tabular-nums">
-              Đã chọn: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
+            <div className="flex items-center gap-2 text-xs text-subtle mt-2 tabular-nums flex-wrap">
+              <span>
+                Đã chọn: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
+              </span>
+              {!isBusy ? (
+                <button
+                  type="button"
+                  onClick={handleClearSelection}
+                  className="text-xs text-subtle"
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    textDecoration: 'underline',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Bỏ chọn
+                </button>
+              ) : null}
             </div>
           ) : null}
 
@@ -383,9 +587,7 @@ export function SlideUploader({
         </div>
       ) : (
         <div className="mt-4">
-          <Alert tone="info">
-            Hiện không thể tải lên hoặc chỉnh sửa slide cho đề xuất này (đã bị từ chối/rút, sự kiện chưa mở hoặc đã quá hạn nộp tài liệu).
-          </Alert>
+          <Alert tone="info">{disabledReason}</Alert>
         </div>
       )}
 

@@ -5,10 +5,10 @@
 
 | Thuộc tính | Giá trị |
 |---|---|
-| Trạng thái | **Implemented & Verified (v1.3 + P6-R + Phase 6, 2026-11-15).** v1.3 thay mô hình Speaker toàn cục của v1.2 bằng mô hình event do Admin quản lý, trong đó Attendee và Speaker là loại tham gia theo từng event; thêm đơn trình bày, duyệt đơn, chương trình công khai và tệp trình bày trên object storage riêng tư; giữ nguyên xác thực, outbox, retry, lease và fencing của v1.2; hoàn tất lộ trình chuyển đổi M1–M5, Vite SPA cùng origin, P6-R và tích hợp Phase 6 trên nhánh `main`. Chi tiết ở "Lịch sử phiên bản" bên dưới |
-| Ngày | 2026-11-15 (bản thiết kế v1.3 ngày 2026-11-14; hiện thực & kiểm chứng hoàn tất 2026-11-15) |
+| Trạng thái | **Baseline Implementation = Implemented; Post-`ce151f1` Remediation (`BL-01..BL-17`) = Implemented & Locally Verified (PG-17 / MinIO / Vitest / stub-compose rehearsal); External & Decision Gates = Pending (AWS S3 thật `V27/V28/V35`, release `V11`, live Compose `V51`, `Q47–Q51`/`Q39`/`Q44`/`V26`); Phase 6 Acceptance = Pending (điều kiện ở 16.2 và 18.4).** v1.3 thay mô hình Speaker toàn cục của v1.2 bằng mô hình event do Admin quản lý, trong đó Attendee và Speaker là loại tham gia theo từng event; thêm đơn trình bày, duyệt đơn, chương trình công khai và tệp trình bày trên object storage riêng tư; giữ nguyên xác thực, outbox, retry, lease và fencing của v1.2; đã hiện thực lộ trình chuyển đổi M1–M6, Vite SPA cùng origin, P6-R và toàn bộ khắc phục `F01–F12` + `V37` + `V52` trên `main` (working tree atop `ce151f1`). Chi tiết ở "Lịch sử phiên bản" và 18.3–18.4. **Đề xuất v1.4 (2026-11-16): Đăng ký tham dự dựa trên duyệt (Approval-Based Attendee Registration) = Proposed — chỉ là thiết kế, chưa Implemented, chưa Verified; không làm thay đổi trạng thái Implemented/Verified của v1.3 hay nghiệm thu Phase 6 (xem 0.11, 16.7, 18.2.3).** |
+| Ngày | 2026-11-15 (bản thiết kế v1.3 ngày 2026-11-14; đường cơ sở `ce151f1` và đợt khắc phục Phase 6 trên `main` ngày 2026-11-15) |
 | Phạm vi | MVP |
-| Đường cơ sở hiện thực | `main` (2026-11-15): **Đã hiện thực và kiểm chứng đầy đủ** mô hình v1.3 (Milestones M1–M5), Vite + React SPA cùng origin, P6-R và tích hợp Phase 6 trên nền đường cơ sở lịch sử v1.2 (`3a495eb`, Phase 1–5) |
+| Đường cơ sở hiện thực | `main` (2026-11-15, working tree atop `ce151f1`): **Đã hiện thực (Implemented)** mô hình v1.3 (Milestones M1–M6) + toàn bộ khắc phục Phase 6 (`BL-01..BL-17` / `F01–F12` / `V27–V52`); **Xác minh cục bộ: Verified on PG-17 / MinIO / Vitest / stub-compose rehearsal** (`153` lib / `1` ignored, `442` mod, `312` e2e, `24` frontend Vitest, `0` thất bại sau lần sửa mã cuối); **Phụ thuộc ngoài & quyết định mở: Pending** (AWS S3 thật `V27/V28/V35`, release Argon2 `V11`, diễn tập Compose đa container `V51`, `Q47–Q51`/`Q39`/`Q44`); **Nghiệm thu Phase 6: Pending** |
 | Phiên bản Loco tham chiếu | `loco-rs` 1.3.1 (phát hành 2026-11-05). Hành vi queue/mailer/storage đối chiếu với mã nguồn tại tag `v1.3.1` (commit `3ddc279`) của https://github.com/loco-rs/loco. Bản v1.0 tham chiếu `master` tại commit `0fce092`; các file liên quan không khác về hành vi đã dùng. |
 | Thành phần đi kèm Loco 1.3.1 | SeaORM 2.0, Axum 0.8, sqlx 0.9, lettre 0.11, OpenDAL (`storage_aws_s3`), Rust MSRV 1.94 (dự án dùng 1.95.0) |
 
@@ -19,18 +19,36 @@
 | v1.0 | 2026-11-12 | Đã review | Thiết kế MVP ban đầu: Speaker toàn cục, event do Speaker sở hữu, transactional outbox, fan-out email |
 | v1.1 | 2026-11-12 | Đã review | Sửa fan-out, retry/lease, email xác thực, race thu hồi Speaker |
 | v1.2 | 2026-11-12 (kết quả Phase 1–5 ghi bổ sung tới 2026-11-14 ở 0.4–0.8) | Đã hiện thực ở Phase 1–5 (lịch sử cơ sở) | Email worker không tiêu lease khi chờ rate limiter, chặn job email xác thực lỗi thời bằng request generation, làm rõ ngữ nghĩa `fanout_upper_bound`, tách rõ phạm vi test `ForegroundBlocking` và `BackgroundQueue` |
-| v1.3 | 2026-11-14 (hiện thực & kiểm chứng hoàn tất 2026-11-15) | **Implemented & Verified** | Chỉ Admin quản lý event; vai trò nền tảng chỉ còn `user`, `admin`; Speaker và Attendee là loại tham gia theo event (`event_participations`, `speaker_submissions`, `speaker_submission_files`); nhiều Speaker đã duyệt mỗi event, giới hạn Speaker tùy chọn; tệp trình bày PDF/PPTX qua URL ký trước; Vite SPA cùng origin do Loco phục vụ, bỏ giả định frontend khác origin và CORS của API; hoàn tất chuyển đổi M1–M5, P6-R và tích hợp Phase 6; ADR-017 đến ADR-024; Q31 đến Q46, V18 đến V26 đã xác minh |
+| v1.3 | 2026-11-14 (đường cơ sở hiện thực trên `main` 2026-11-15) | **Implemented; Partially Verified; Remediation Open tại `ce151f1`** | Chỉ Admin quản lý event; vai trò nền tảng chỉ còn `user`, `admin`; Speaker và Attendee là loại tham gia theo event (`event_participations`, `speaker_submissions`, `speaker_submission_files`); nhiều Speaker đã duyệt mỗi event, giới hạn Speaker tùy chọn; tệp trình bày PDF/PPTX qua URL ký trước; Vite SPA cùng origin do Loco phục vụ, bỏ giả định frontend khác origin và CORS của API; đã hiện thực chuyển đổi M1–M5, P6-R và tích hợp Phase 6 (chưa nghiệm thu Phase 6, xem 16.2 và 18.4); ADR-017 đến ADR-024; Q31 đến Q46; V18 đến V26 |
+| v1.3 (rà soát tài liệu) | 2026-11-15 | Rà soát thiết kế v1.3 tại `ce151f1` | Bản rà soát tài liệu lịch sử theo `SYSTEM_DESIGN_v1.3_REVIEW` F01–F12, tách MinIO và AWS S3, bổ sung API-49, V27–V53, Q47–Q51, ADR-022 `Risk Acceptance Proposed`, cổng Phase 6 ở 18.4 |
+| v1.3 (hiện thực & kiểm chứng Phase 6) | 2026-11-15 | **Implemented & Locally Verified; External/Decision Gates Pending; Phase 6 Acceptance = Pending** | Hiện thực & kiểm chứng cục bộ toàn bộ backlog `BL-01..BL-17` atop `ce151f1`: `V52` (`API-49` `409 last_admin_protected` + khóa tăng dần + deadlock-free `events.rs`), `V43`/`V44` (`can_view_own_participation` + test `/me/*`), `V31`–`V33` (quota `(user, event)` + advisory lock + M6 `ix_event_participations_user_event`), `V34`–`V38` (`SubmissionStorage::RawS3` bỏ `RetryLayer`, remaining TTL, grace purge, retention `completed`+`pending`, `Barrier` race tests), `V39`/`V40`/`V46`/`V47` (lọc SQL `time`/`event_id`/`sort` + UI), `V41`/`V42`/`V45`/`V49`/`V51` (`auth_timing`, `db_roles` PG-17, `deploy/m5_gate.sh`, `deploy/release.sh --maintenance`, `tc_mig_01..08`); đồng bộ ánh xạ 15.7 (V30) và các trạng thái ở 18.3–18.4 |
+| v1.4 (đề xuất) | 2026-11-16 | **Proposed (chỉ thiết kế); không Implemented; không Verified; mọi hạng mục là Pending implementation** | Đăng ký tham dự dựa trên duyệt: đơn đăng ký `pending` kèm lý do bắt buộc không chiếm sức chứa; Admin duyệt (`registered`) hoặc từ chối (`rejected`); chỉ `registered` tiêu thụ `registered_count`; bảng mới `attendee_applications` (1:1 với bản ghi tham gia `attendee`); đăng ký lại sau `cancelled`/`rejected` tạo bản ghi mới và phải được duyệt lại; API-17..20 và API-36 đổi hợp đồng, API-50..53 mới; thông báo giao dịch qua outbox; ADR-025..027; Q52..Q60; V54..V60; test TC-APP; pha R1..R5 (16.7). Giữ nguyên v1.2, v1.3, các phát hiện khắc phục và trạng thái Phase 6 |
 
 **Quy ước trong tài liệu**
 
 - **[Loco]**: tính năng framework cung cấp sẵn, đã được kiểm tra trong tài liệu hoặc mã nguồn Loco 1.3.1.
 - **[App]**: thành phần ứng dụng phải tự phát triển.
-- **[Verify]**: điểm cần xác minh bằng spike hoặc test trước khi chốt triển khai (V1–V26 đều đã xác minh tính đến 2026-11-15; xem 18.3).
+- **[Verify]**: điểm cần xác minh bằng spike hoặc test trước khi chốt triển khai (xem 18.3 và từ vựng bên dưới: Verified/Verified locally gồm V1, V3, V5, V10, V12 đến V17, V21 đến V23, V25, V29–V34, V36–V47, V50 (hoãn có chủ đích), V52; Partially Verified gồm V2, V4, V6 đến V9, V11 (chỉ debug; `--release` Pending), V18 đến V20, V24, V27 (raw-S3/retry verified; AWS S3 Pending), V28 (MinIO STS Policy B Verified; AWS S3 Pending), V35 (MinIO Verified; AWS S3 Pending), V49 (`m5_gate.sh` + PG 17 host pass; chờ Q39/Q50 & staging thật), V51 (`release.sh --maintenance` pass trên stub `docker compose`; diễn tập Compose đa container thật Pending); Risk Acceptance Proposed gồm V26 và ADR-022/Q44; Pending phụ thuộc quyết định gồm V48 (Q50) và V53 (Q51 audit DB)).
 - **[Target]**: mục tiêu thiết kế định lượng, chưa phải cam kết, cần được Product/Ops xác nhận.
 - **Hiện trạng v1.2**: phần mô tả những gì đã hiện thực trên `main` tại thời điểm trước chuyển đổi (`3a495eb`, Phase 1–5, mô hình Speaker toàn cục). Đây là lịch sử và đường cơ sở chuyển đổi.
-- **Đích v1.3**: thiết kế mục tiêu của v1.3, **nay đã được hiện thực và kiểm chứng đầy đủ trên `main` (2026-11-15)** qua các Phase M1–M5, P6-R và Phase 6. Các đoạn văn lịch sử trong thân tài liệu viết ở thời điểm thiết kế (2026-11-14) được giữ nguyên để bảo toàn ngữ cảnh đối chiếu với Hiện trạng v1.2.
-- **Chuyển đổi**: thay đổi để đi từ hiện trạng v1.2 tới đích v1.3, theo các Phase M1–M5 ở 16.4 và kế hoạch đầy đủ ở 16.3 (đã hoàn thành 2026-11-15).
-- Mọi route trong tài liệu (trừ `/_ping`, `/_health`, `/_readiness`) là route của ứng dụng, không phải route mặc định của Loco. Route ở danh mục 8.2 (API-01 đến API-48) là route đích; route v1.2 được đánh số `#1` đến `#45` và chỉ xuất hiện trong ngữ cảnh Hiện trạng v1.2 hoặc Chuyển đổi.
+- **Đích v1.3**: thiết kế mục tiêu của v1.3, **nay đã được hiện thực (Implemented) và kiểm chứng cục bộ trên `main` (2026-11-15)** qua các Phase M1–M6, P6-R và đợt khắc phục `BL-01..BL-17`; các phụ thuộc ngoài (AWS S3 thật, release V11, live Compose V51) và câu hỏi mở (`Q47–Q51`, `Q39`, `Q44`) giữ tách bạch ở 18.2–18.4. Các đoạn văn lịch sử trong thân tài liệu viết ở thời điểm thiết kế (2026-11-14) được giữ nguyên để bảo toàn ngữ cảnh đối chiếu với Hiện trạng v1.2.
+- **Chuyển đổi**: thay đổi để đi từ hiện trạng v1.2 tới đích v1.3, theo các Phase M1–M6 ở 16.4 và kế hoạch đầy đủ ở 16.3 (`DROP` vật lý M5 hoãn tới khi Q39/Q50 chốt).
+- **Đề xuất v1.4**: thiết kế mục tiêu của revision v1.4 (đăng ký tham dự dựa trên duyệt). Nhãn **Proposed**; **không phải** hành vi đã hiện thực và chưa được kiểm chứng. Quy tắc đọc: (1) văn bản **không** mang nhãn "Đề xuất v1.4" mô tả đường cơ sở v1.3 đã hiện thực (đăng ký tham dự xác nhận ngay); (2) khi một đoạn Attendee của v1.3 mâu thuẫn với khối "Đề xuất v1.4" cùng mục, khối v1.4 là thiết kế mục tiêu, còn đoạn v1.3 được giữ làm lịch sử và đối chiếu với mã hiện có; (3) mọi phần v1.4 chỉ được hiện thực bằng một yêu cầu riêng (16.7). Bản đồ tác động ở 0.11.
+- Mọi route trong tài liệu (trừ `/_ping`, `/_health`, `/_readiness`) là route của ứng dụng, không phải route mặc định của Loco. Route ở danh mục 8.2 (API-01 đến API-49) là route đích; route v1.2 được đánh số `#1` đến `#45` và chỉ xuất hiện trong ngữ cảnh Hiện trạng v1.2 hoặc Chuyển đổi.
+
+**Từ vựng trạng thái.** Mỗi hạng mục được gắn nhãn theo bằng chứng, không theo ngày hoàn thành công việc. Trạng thái tổng của tài liệu tách bạch bốn khía cạnh: Baseline Implementation (`Implemented`), Post-`ce151f1` Remediation (`Implemented & Locally Verified`), External & Decision Gates (`Pending`), và `Phase 6 Acceptance` (`Pending`, điều kiện ở 16.2 và 18.4); nhãn "Implemented & Verified" tổng quát không dùng thay cho kiểm chứng từng mục.
+
+| Nhãn | Nghĩa | Bằng chứng tối thiểu |
+|---|---|---|
+| Implemented | Có mã/cấu hình/migration trên `main` thực hiện hạng mục | Đường dẫn và dòng mã |
+| Verified | Có kiểm chứng cụ thể, lặp lại được, khớp phạm vi tuyên bố | Tên test, lệnh hoặc biên bản chạy, nêu rõ môi trường (MinIO khác AWS S3) |
+| Partially Verified | Có bằng chứng nhưng thiếu một phần: thủ công một lần, chỉ một môi trường, test đã bị thay thế, hoặc chỉ gián tiếp | Nêu rõ phần đã có và phần còn thiếu |
+| Pending | Chưa đủ bằng chứng (chưa có test, chưa chạy, hoặc mã lệch thiết kế); không phải Failed và không phải Passed | Không có |
+| Proposed (v1.4) | Thiết kế đề xuất cho revision v1.4: chưa có mã, migration, test hay xác minh; chưa được duyệt để hiện thực. Không phải Implemented, Verified hay Accepted; hạng mục công việc hiện thực tương ứng là Pending implementation | Văn bản thiết kế (0.11, 16.7); không có bằng chứng thực thi |
+| Risk Acceptance Proposed | Rủi ro tồn dư đã được ghi nhận và đề xuất chấp nhận (kèm điều kiện) nhưng chưa có xác nhận của chủ rủi ro; không phải kết quả xác minh và không được tính là Verified | Văn bản đề xuất (ví dụ `docs/security-review.md`); chưa có người xác nhận |
+| Risk Accepted | Chủ rủi ro chủ động chấp nhận, kèm điều kiện; không phải kết quả xác minh và không được tính là Verified | Văn bản ghi nhận và người xác nhận |
+
+Quy tắc: nhãn tổng hợp của một hạng mục là nhãn yếu nhất trong ba khía cạnh Hiện thực, Xác minh, Khắc phục còn tồn đọng. Không chuyển Pending hoặc Partially Verified thành Verified nếu thiếu bằng chứng mới. Accepted (ADR) không đồng nghĩa Verified.
 
 ---
 
@@ -65,16 +83,16 @@ Mục này ghi lại hiện trạng của repository và các sự thật về L
 
 ### 0.1. Repository hiện tại
 
-**Trạng thái hiện thực v1.3 trên `main` (2026-11-15 — Implemented & Verified).** Toàn bộ lộ trình chuyển đổi v1.3 (Milestones M1–M5), ứng dụng frontend Vite + React SPA cùng origin, bước đánh giá lại P6-R và tích hợp Phase 6 đã được hiện thực và kiểm chứng đầy đủ trên nhánh `main`:
+**Trạng thái hiện thực v1.3 trên `main` (2026-11-15 — Baseline Implementation = Implemented; Post-`ce151f1` Remediation = Implemented & Locally Verified on PG-17 / MinIO / Vitest / stub-compose rehearsal; External & Decision Gates = Pending; Phase 6 Acceptance = Pending).** Lộ trình chuyển đổi v1.3 (Milestones M1–M6), ứng dụng frontend Vite + React SPA cùng origin, bước đánh giá lại P6-R, tích hợp Phase 6 và toàn bộ khắc phục `BL-01..BL-17` (`V27–V52`) đã được hiện thực trên nhánh `main` (working tree atop `ce151f1`) và kiểm chứng cục bộ đạt `0` thất bại sau lần sửa mã cuối; vẫn còn **Pending** ở kiểm chứng AWS S3 thật (`V27`, `V28` nhánh S3, `V35` nhánh S3), release Argon2 (`V11` còn `#[ignore]`), diễn tập stack Compose đa container thật với binary cũ (`V51`), vật lý `DROP` (`V50` chờ `Q39/Q50`), và các quyết định mở `Q47–Q51`/`Q39`/`Q44`/`V26` (18.2–18.4). Phase 6 chưa được nghiệm thu (16.2):
 
-| Thành phần | Hiện trạng đã hiện thực & kiểm chứng trên `main` (v1.3 + P6-R + Phase 6, 2026-11-15) | Đường cơ sở lịch sử v1.2 trước chuyển đổi (commit `3a495eb`, 2026-11-14) |
+| Thành phần | Hiện trạng đã hiện thực trên `main` (v1.3 + P6-R + khắc phục Phase 6 atop `ce151f1`, 2026-11-15; mức xác minh ở 18.3–18.4) | Đường cơ sở lịch sử v1.2 trước chuyển đổi (commit `3a495eb`, 2026-11-14) |
 |---|---|---|
 | Workspace Cargo | `event_platform`, `migration` và `tests_e2e`; `loco-rs = "=1.3.1"` với `auth`, `cli`, `with-db`, `cache_inmem`, `worker`, `db-postgres`, `compression`, `generators`, `mailer`, **`storage_aws_s3`** (OpenDAL, tổng 526 crate trong `Cargo.lock`, `cargo audit` và `cargo deny check` sạch); `rust-toolchain.toml` ghim Rust 1.95.0 | `event_platform` và `migration`; chưa bật `storage_aws_s3` (471 crate) |
-| Migration | **11 file** theo thứ tự forward-only: 6 file cơ sở v1.2 (`m20220101_000001_users` đến `m20261230_000001_notifications`) cộng 5 file chuyển đổi v1.3: `m20261301_000001_event_participations` (M1), `m20261302_000001_backfill_speakers` (M2), `m20261303_000001_transition_user_roles` (M3), `m20261304_000001_speaker_submission_files` (M4), `m20261305_000001_contract_legacy_speaker` (M5) | 6 file (`m20220101_000001_users`, `m20261201_000001_extend_users`, `m20261215_000001_speakers`, `m20261220_000001_events`, `m20261225_000001_event_registrations`, `m20261230_000001_notifications`) |
-| Mã ứng dụng | 10 controller (`auth`, `me`, `events`, `registrations`, `speaker_submissions`, `notification_preferences`, `admin_events`, `admin_speaker_submissions`, `admin_users`, `admin_notifications`) + `api_fallback_routes()` (`/api` và `/api/{*rest}` trả JSON `404`); các service v1.3 (`events`, `registrations`, `speaker_submissions`, `submission_files`, `identity`, `outbox`, `email_notifications`, `ops`, ...); 3 worker (`AuthEmailWorker`, `OutboxDispatchWorker`, `SendEmailNotificationWorker`); **8 task** (thêm `submission_file_cleanup`); `authz` với `Role { User, Admin }` và các policy tham gia theo event | 12 controller, 14 service, 3 worker, 7 task, `authz` với `Role { User, Speaker, Admin }` và các controller/service miền Speaker toàn cục (`speakers`, `speaker_applications`, `admin_speaker_applications`, `me_events`) |
-| API | **48 endpoint** của danh mục đích v1.3 (`API-01` đến `API-48`, mục 8.2) kèm các alias tương thích tệp trình bày, cộng `/api/{*rest}` JSON 404 fallback và `/_ping`, `/_health`, `/_readiness` | 45 endpoint của danh mục v1.2 (`#1` đến `#45`, ánh xạ sang v1.3 ở 16.3.5) cộng `/_ping`, `/_health`, `/_readiness` |
-| Test | **147 unit test** (`src/lib.rs`, 1 `ignore`), **404 integration test** (`tests/mod.rs`, gồm **7 test MinIO thật** tại `tests/requests/submission_files.rs` chạy với service container `minio` ở `.github/workflows/ci.yaml`), và **312 E2E test** (`tests_e2e/main.rs`, gồm kiểm thử storage/MinIO tại `f15_to_f19_storage.rs` & `b15_to_b19_storage.rs`) — 0 cảnh báo (`clippy -D warnings`) | 133 unit test (1 `ignore`) và 465 integration test trên mô hình v1.2 |
-| Triển khai | `Dockerfile` multi-stage (Node 22 build SPA `frontend/dist` + Rust 1.95.0 build `--locked`), `docker-compose.yml` (dev: Postgres, Mailpit, MinIO + `minio-init`), `.github/workflows/ci.yaml` (`test` job có service `postgres`, `mailpit`, `minio` tạo bucket `event-platform-test`), `deploy/` (compose production tách mạng `edge`/`backend`, biến `STORAGE_*`, nginx cùng origin, `harden.sql` bảo vệ bảng v1.3 và đóng băng bảng v1.2, `release.sh`, `smoke.sh` kiểm tra 1–11, `backup.sh`, `restore.sh`, bộ k6 load test v1.3 5 kịch bản gồm `contended_speaker_approval.js` & `file_upload_lifecycle.js`, `queries.sql` Queries 1–8) | `Dockerfile` chưa có bước build SPA và storage; `deploy/` mã hóa một số bảng và route v1.2 |
+| Migration | **12 file** theo thứ tự forward-only: 6 file cơ sở v1.2 (`m20220101_000001_users` đến `m20261230_000001_notifications`) cộng 6 file chuyển đổi/hậu kỳ v1.3: `m20261301_000001_event_participations` (M1), `m20261302_000001_backfill_speakers` (M2), `m20261303_000001_transition_user_roles` (M3), `m20261304_000001_speaker_submission_files` (M4), `m20261305_000001_contract_legacy_speaker` (M5 precheck), `m20261306_000001_add_participation_user_event_index` (M6 cho V33) | 6 file (`m20220101_000001_users`, `m20261201_000001_extend_users`, `m20261215_000001_speakers`, `m20261220_000001_events`, `m20261225_000001_event_registrations`, `m20261230_000001_notifications`) |
+| Mã ứng dụng | 10 controller (`auth`, `me`, `events`, `registrations`, `speaker_submissions`, `notification_preferences`, `admin_events`, `admin_speaker_submissions`, `admin_users`, `admin_notifications`) + `api_fallback_routes()` (`/api` và `/api/{*rest}` trả JSON `404`); các service v1.3 (`events`, `registrations`, `speaker_submissions`, `submission_files`, `identity`, `outbox`, `email_notifications`, `ops`, ...); 3 worker (`AuthEmailWorker`, `OutboxDispatchWorker`, `SendEmailNotificationWorker`); **9 task** (thêm `submission_file_cleanup` và `ops_report`); `authz` với `Role { User, Admin }`, `can_demote_active_admin` và `can_view_own_participation` | 12 controller, 14 service, 3 worker, 7 task, `authz` với `Role { User, Speaker, Admin }` và các controller/service miền Speaker toàn cục (`speakers`, `speaker_applications`, `admin_speaker_applications`, `me_events`) |
+| API | **49 endpoint** của danh mục đích v1.3 (`API-01` đến `API-49`, mục 8.2) kèm các alias tương thích tệp trình bày, cộng `/api/{*rest}` JSON 404 fallback và `/_ping`, `/_health`, `/_readiness` | 45 endpoint của danh mục v1.2 (`#1` đến `#45`, ánh xạ sang v1.3 ở 16.3.5) cộng `/_ping`, `/_health`, `/_readiness` |
+| Test | **153 unit test** (`src/lib.rs`, 1 `#[ignore]` là `argon2id_release_timing`), **442 integration test** (`tests/mod.rs`, gồm **15 test MinIO thật** tại `tests/requests/submission_files.rs` chạy với service container `minio` ở `.github/workflows/ci.yaml`, `tests/migration/tc_mig.rs`, `tests/services/{auth_timing,role_concurrency}.rs`, `tests/queue/db_roles.rs`), **312 E2E test** (`tests_e2e/main.rs`), và **24 frontend Vitest** (`frontend/`) — `0` thất bại và `0` cảnh báo (`clippy -D warnings`); bảng ánh xạ TC sang test hiện có (V30) nằm ở 15.7 | 133 unit test (1 `ignore`) và 465 integration test trên mô hình v1.2 |
+| Triển khai | `Dockerfile` multi-stage (Node 22 build SPA `frontend/dist` + Rust 1.95.0 build `--locked`), `docker-compose.yml` (dev: Postgres, Mailpit, MinIO + `minio-init`), `.github/workflows/ci.yaml` (`test` job có service `postgres`, `mailpit`, `minio` tạo bucket `event-platform-test`), `deploy/` (compose production tách mạng `edge`/`backend`, biến `STORAGE_*`, nginx cùng origin, `roles.sql` & `harden.sql` bảo vệ bảng v1.3 và đóng băng bảng v1.2, `release.sh` hỗ trợ `--maintenance`, `m5_gate.sh`, `rehearsals/test_m5_gate_and_release.sh`, `smoke.sh` kiểm tra 1–11, `backup.sh`, `restore.sh`, bộ k6 load test v1.3 5 kịch bản gồm `contended_speaker_approval.js` & `file_upload_lifecycle.js`, `queries.sql` Queries 1–8) | `Dockerfile` chưa có bước build SPA và storage; `deploy/` mã hóa một số bảng và route v1.2 |
 | Tài liệu | `docs/SYSTEM_DESIGN.md` (tài liệu này), `docs/SYSTEM_DESIGN_v1.3_REVIEW.md`, `docs/UI_DESIGN/`, `docs/security-review.md` (kèm mục rà soát chênh lệch v1.3 + P6-R), `docs/load-test-report.md`, `docs/runbooks/*` (`db-restore.md`, `go-live-checklist.md`, ...) | `docs/SYSTEM_DESIGN.md`, `docs/UI_DESIGN/`, `docs/security-review.md`, `docs/load-test-report.md`, `docs/runbooks/*` (mức v1.2) |
 | Frontend | **Đã hiện thực:** Vite + React + TypeScript SPA tại `frontend/`, được build vào `frontend/dist` và phục vụ cùng origin bởi middleware `static` của Loco (`ADR-024`); API tắt hoàn toàn CORS ở production (`config/production.yaml`); CSP nghiêm ngặt cho phép `connect-src 'self' <STORAGE_PUBLIC_ORIGIN>` | **Chưa có mã frontend**; cấu hình còn CORS cho `FRONTEND_ORIGIN` và chưa bật middleware `static` |
 
@@ -219,48 +237,86 @@ Bằng chứng chi tiết: `.agents/tasks/phase5/verification-notes.md`, `.agent
 | Bảo mật | Payload job chỉ có id; log TRACE của toàn luồng không có email đầy đủ, token, nội dung thư; #43–45 không lộ địa chỉ thật hay `message_id`; token hủy nhận không giả mạo được (lật từng bit). | — |
 | Test | 113 unit + 450 integration pass (CI local 3 lần + lần cổng tích hợp); file concurrency thông báo chạy 10 lần liên tiếp không flaky. Chạy thật qua Mailpit với `start --all`: user opt-in nhận email (tiêu đề có HTML được escape, không có `online_url`), link hủy nhận hoạt động, user không opt-in không nhận; tổng hợp #43 `processed`, `sent = 1`. Các truy vấn đối soát 19.3 rỗng. | — |
 
-### 0.9. Kết quả Phase 6 và P6-R (Đã hoàn thành & kiểm chứng, 2026-11-15)
+### 0.9. Kết quả Phase 6 và P6-R (đã hiện thực, chờ nghiệm thu; 2026-11-15)
 
 **Ngữ cảnh lịch sử v1.2 (2026-11-14).** Ở đường cơ sở v1.2 (commit `3a495eb`), Phase 6 (Production Readiness) đã hoàn thành các workstream WS-A đến WS-D nhưng tạm dừng ngày 2026-11-14 cho tới khi mô hình miền v1.3 được hiện thực (M1–M5) và được đánh giá lại ở P6-R (16.5). Bằng chứng lịch sử: `.agents/tasks/phase6/verification-notes.md`, `review-{a,b,c}.md`, `docs/security-review.md`.
 
-**Kết quả v1.3 + P6-R + Tích hợp Phase 6 trên `main` (2026-11-15 — Implemented & Verified).** Sau khi hoàn tất toàn bộ các phase chuyển đổi M1–M5 và xây dựng ứng dụng frontend Vite + React SPA cùng origin, toàn bộ sản phẩm của Phase 6 đã được rà soát, cập nhật ở P6-R (mục 16.5) và hoàn tất tích hợp Phase 6 trên nhánh `main`:
+**Kết quả v1.3 + P6-R + Tích hợp Phase 6 trên `main` (2026-11-15 — Implemented; Partially Verified; Remediation Open).** Sau khi hiện thực các phase chuyển đổi M1–M5 và xây dựng ứng dụng frontend Vite + React SPA cùng origin, các sản phẩm của Phase 6 đã được rà soát, cập nhật ở P6-R (mục 16.5) và tích hợp trên nhánh `main`. Đây là đường cơ sở hiện thực, **không phải nghiệm thu Phase 6**: nghiệm thu cần đóng các hạng mục Blocking ở 18.4:
 
 | Workstream | Nội dung | Trạng thái trên `main` (2026-11-15) |
 |---|---|---|
-| WS-A | `Dockerfile` (multi-stage Node 22 SPA + Rust 1.95.0 OpenDAL), nginx cùng origin, `deploy/docker-compose.prod.yml` (`STORAGE_*`, tách mạng `edge`/`backend`), vai trò DB (`roles.sql`, `harden.sql` cho bảng v1.3 & bảng v1.2 đóng băng), `release.sh`, `smoke.sh` | **Đã hiện thực & kiểm chứng** (cơ sở `f27fefc`, `b72b283`, `a2d2e07`; cập nhật v1.3 ở P6-R) |
-| WS-B | Sao lưu và diễn tập khôi phục (`backup.sh`, `restore.sh` kiểm tra `speaker_count_drift`), task `ops_report` (`src/services/ops.rs`), truy vấn giám sát `deploy/monitoring/queries.sql` (Queries 1–8), runbook (`db-restore.md`, `go-live-checklist.md`) | **Đã hiện thực & kiểm chứng** (cơ sở `83029f2`, `800e0ec`, `1bfef14`; cập nhật v1.3 ở P6-R) |
-| WS-C | Load test k6 5 kịch bản v1.3 (`deploy/loadtest/{seed.sql,reads.js,contended_registration.js,contended_speaker_approval.js,file_upload_lifecycle.js,publish_fanout.js,run.sh}`), V11 (Argon2), `cargo audit`/`deny` trên 526 crate có OpenDAL (V25), kiểm tra proxy/CSP/CORS | **Đã hoàn tất & chạy lại trên v1.3 (2026-11-15)** (cơ sở `df4b2e0`, `49badaa`, `a8f00ce`; 5/5 kịch bản k6 chạy qua đạt `25\|25\|5\|5\|60\|0\|0\|0` & `ops_report` `healthy: true`, đã ghi vào `docs/load-test-report.md`; `cargo audit`/`deny` xanh trên 526 crate) |
-| WS-D | Security review gốc (`034f89f`) + bản sửa (`b822cf2`, `3a495eb`) + **v1.3 + P6-R Security Delta Review (2026-11-15)** trong `docs/security-review.md` (0 HIGH, 0 MEDIUM còn mở) | **Đã sửa & đã review chênh lệch v1.3 (APPROVED)** |
-| P6-R | Đánh giá lại và cập nhật toàn bộ sản phẩm Phase 6 theo kiến trúc v1.3 (bảng kết luận chi tiết ở 16.5) | **Hoàn thành (2026-11-15)** |
-| Tích hợp Phase 6 | Gate code/test (unit, integration gồm 7 test MinIO thật `tests/requests/submission_files.rs`, E2E), CI `minio` service (`.github/workflows/ci.yaml`), Docker prod stack `release.sh --local`, 10-check `smoke.sh`, kiểm tra quyền `app_runtime` trực tiếp, `backup.sh`/`restore.sh` (`0\|0\|0\|0`), k6 v1.3 (`docs/load-test-report.md`), tài liệu & runbook go-live | **Hoàn thành (2026-11-15)** |
+| WS-A | `Dockerfile` (multi-stage Node 22 SPA + Rust 1.95.0 OpenDAL), nginx cùng origin, `deploy/docker-compose.prod.yml` (`STORAGE_*`, tách mạng `edge`/`backend`), vai trò DB (`roles.sql`, `harden.sql` cho bảng v1.3 & bảng v1.2 đóng băng), `release.sh`, `smoke.sh` | **Implemented; Partially Verified** (diễn tập thủ công trên stack local, không có S3 thật; cơ sở `f27fefc`, `b72b283`, `a2d2e07`; cập nhật v1.3 ở P6-R) |
+| WS-B | Sao lưu và diễn tập khôi phục (`backup.sh`, `restore.sh` kiểm tra `speaker_count_drift`), task `ops_report` (`src/services/ops.rs`), truy vấn giám sát `deploy/monitoring/queries.sql` (Queries 1–8), runbook (`db-restore.md`, `go-live-checklist.md`) | **Implemented; Partially Verified** (diễn tập thủ công trên stack local, không có S3 thật; cơ sở `83029f2`, `800e0ec`, `1bfef14`; cập nhật v1.3 ở P6-R) |
+| WS-C | Load test k6 5 kịch bản v1.3 (`deploy/loadtest/{seed.sql,reads.js,contended_registration.js,contended_speaker_approval.js,file_upload_lifecycle.js,publish_fanout.js,run.sh}`), V11 (Argon2), `cargo audit`/`deny` trên 526 crate có OpenDAL (V25), kiểm tra proxy/CSP/CORS | **Implemented; Verified cho các kịch bản đã chạy (k6 trên stack local; 2026-11-15)** (cơ sở `df4b2e0`, `49badaa`, `a8f00ce`; 5/5 kịch bản k6 chạy qua đạt `25\|25\|5\|5\|60\|0\|0\|0` & `ops_report` `healthy: true`, đã ghi vào `docs/load-test-report.md`; `cargo audit`/`deny` xanh trên 526 crate) |
+| WS-D | Security review gốc (`034f89f`) + bản sửa (`b822cf2`, `3a495eb`) + **v1.3 + P6-R Security Delta Review (2026-11-15)** + Mục 7 kiểm chứng hậu khắc phục trong `docs/security-review.md` (0 HIGH, 0 MEDIUM còn mở) | **Implemented; Verified locally cho toàn bộ hạng mục code/authz/MinIO (`V52`, `V43`/`V44`, `V28` MinIO STS Policy B, `V31`–`V38`); AWS S3 thật `V27`/`V28`/`V35` & `Q51` audit DB `Pending`** |
+| P6-R | Đánh giá lại và cập nhật toàn bộ sản phẩm Phase 6 theo kiến trúc v1.3 (bảng kết luận chi tiết ở 16.5) | **Hoàn thành rà soát và cập nhật sản phẩm (2026-11-15); nghiệm thu chờ 18.4** |
+| Tích hợp Phase 6 | Gate code/test (unit `153`, integration `442` gồm `15` test MinIO thật `tests/requests/submission_files.rs`, E2E `312`, Vitest `24`), CI `minio` service (`.github/workflows/ci.yaml`), Docker prod stack `release.sh --local` (`--maintenance`, `m5_gate.sh` kiểm chứng PG-17 qua `test_m5_gate_and_release.sh`), 10-check `smoke.sh`, kiểm tra quyền `app_runtime` trực tiếp, `backup.sh`/`restore.sh` (`0\|0\|0\|0`), k6 v1.3 (`docs/load-test-report.md`), tài liệu & runbook go-live | **Implemented & Locally Verified (`0` thất bại); nghiệm thu Phase 6 = Pending (18.4)** |
 
-Nhánh `wip/phase6-ws-a-review-fixes` không còn tồn tại dưới dạng ref (chỉ có `main` và `origin/main`). Các bản sửa WS-A từng nằm trên nhánh WIP ở commit `bd4ac63` đã được hoàn thiện trên `main` ở `b72b283` (đầy đủ hơn `bd4ac63`) và duyệt ở `a2d2e07`. Ghi chú lịch sử về `.agents/HANDOFF.md` và `.agents/tasks/phase6/PROGRESS.md` (vốn dừng ở thời điểm trước `b72b283` / `3a495eb`) được bảo toàn làm ngữ cảnh; trạng thái chuẩn hiện hành của repository được phản ánh trực tiếp trong tài liệu này (mục 0.1, 0.9, 16.2, 16.4, 16.5, 18.2, 18.3) và `docs/security-review.md`.
+Nhánh `wip/phase6-ws-a-review-fixes` không còn tồn tại dưới dạng ref (chỉ có `main` và `origin/main`). Các bản sửa WS-A từng nằm trên nhánh WIP ở commit `bd4ac63` đã được hoàn thiện trên `main` ở `b72b283` (đầy đủ hơn `bd4ac63`) và duyệt ở `a2d2e07`. Ghi chú lịch sử về `.agents/HANDOFF.md` và `.agents/tasks/phase6/PROGRESS.md` (vốn dừng ở thời điểm trước `b72b283` / `3a495eb`) được cập nhật kèm khung lịch sử; trạng thái chuẩn hiện hành của repository được phản ánh trực tiếp trong tài liệu này (mục 0.1, 0.9, 16.2, 16.4, 16.5, 18.2–18.4) và `docs/security-review.md`.
 
 ### 0.10. Đường cơ sở v1.2 và phạm vi v1.3
 
-Bảng này là bản đồ đối chiếu nhanh giữa đường cơ sở lịch sử v1.2 (`3a495eb`) và kiến trúc đích v1.3 **đã được hiện thực và kiểm chứng trên `main` (2026-11-15)**:
+Bảng này là bản đồ đối chiếu nhanh giữa đường cơ sở lịch sử v1.2 (`3a495eb`) và kiến trúc đích v1.3 **đã được hiện thực và khắc phục Phase 6 trên `main` (2026-11-15), mức xác minh theo 18.3–18.4**:
 
-| Chủ đề | Hiện trạng v1.2 (đường cơ sở lịch sử tại `3a495eb`) | Đích v1.3 (Đã hiện thực & kiểm chứng trên `main`, 2026-11-15) | Chuyển đổi & Trạng thái |
+| Chủ đề | Hiện trạng v1.2 (đường cơ sở lịch sử tại `3a495eb`) | Đích v1.3 (Đã hiện thực trên `main`, 2026-11-15; xác minh theo 18.3–18.4) | Chuyển đổi & Trạng thái |
 |---|---|---|---|
-| Vai trò nền tảng | `users.role` ∈ `user`, `speaker`, `admin` (`ck_users_role`) | `user`, `admin`; Speaker là loại tham gia theo event (ADR-017) | **Hoàn thành ở M3** (`m20261303_000001_transition_user_roles`) |
-| Quản lý event | Speaker sở hữu event qua `events.speaker_id` hoặc Admin; route `/api/v1/events` | Chỉ Admin, route `/api/v1/admin/events` (API-30 đến API-36); publish không cần Speaker (ADR-019) | **Hoàn thành ở M1 & M2** (bỏ `ck_events_speaker_required`, chuyển route và policy `can_manage_events`) |
-| Speaker | Đơn Speaker toàn cục (`speaker_applications`), hồ sơ (`speaker_profiles`), thu hồi bằng `revoke-speaker` | Đơn trình bày theo event (`event_participations` loại `speaker` + `speaker_submissions`), duyệt theo event, chương trình công khai (API-16) | **Hoàn thành ở M3 & M5**; hai bảng v1.2 đóng băng (`REVOKE INSERT, UPDATE, DELETE` trong `harden.sql`), cổng kiểm chứng M5 đã áp dụng, xóa vật lý chờ Q39 |
-| Số Speaker mỗi event | Đúng một (`events.speaker_id`) | Từ 0 đến nhiều Speaker đã duyệt; giới hạn tùy chọn `max_speakers` + `approved_speaker_count` (ADR-020) | **Hoàn thành ở M1 (cột), M2 (backfill), M3 (duyệt/rút)** |
-| Đăng ký tham dự | `event_registrations`, khóa dòng event + `registered_count` + CHECK | Cùng cơ chế trên `event_participations` loại `attendee` (ADR-011, ADR-018) | **Hoàn thành ở M1** (`m20261301_000001_event_participations`, đổi tên tại chỗ, giữ mọi dòng) |
-| Tệp trình bày | Không có | PDF/PPTX trên object storage riêng tư (`speaker_submission_files`), presigned PUT/GET, kiểm tra chữ ký `%PDF-`/`PK\x03\x04` và kích thước, task `submission_file_cleanup` (ADR-021, ADR-022) | **Hoàn thành ở M4** (`m20261304_000001_speaker_submission_files`, kiểm chứng cả trên MinIO thật) |
-| Frontend | Chưa có mã; cấu hình còn CORS cho origin riêng | Vite + React SPA (`frontend/`) cùng origin do `static` middleware phục vụ, API tắt CORS, `/api/{*rest}` trả JSON 404 (ADR-024, V21) | **Hoàn thành** (SPA trong `frontend/`, build vào `Dockerfile`, CSP & CORS bucket ở M4/P6-R) |
-| Xác thực, outbox, retry, lease, fan-out, sức chứa | Đã hiện thực và kiểm chứng (Phase 1, 4, 5) | **Giữ nguyên** (mục 7, 10, 6.11; ADR-011 đến ADR-016) | **Hoàn thành** (bảo toàn qua M1–M5, 100% test hồi quy xanh) |
-| Phase 6 | Đã làm WS-A đến WS-D, tạm dừng ngày 2026-11-14 | Đánh giá lại ở P6-R và hoàn tất tích hợp Phase 6 trên mô hình v1.3 | **Hoàn thành (2026-11-15)** (mục 16.2, 16.5) |
+| Vai trò nền tảng | `users.role` ∈ `user`, `speaker`, `admin` (`ck_users_role`) | `user`, `admin`; Speaker là loại tham gia theo event (ADR-017) | **Implemented ở M3; V52 (`API-49` bảo vệ Admin cuối) Implemented & Verified locally** (`m20261303_000001_transition_user_roles`, `tc_role_07..09`) |
+| Quản lý event | Speaker sở hữu event qua `events.speaker_id` hoặc Admin; route `/api/v1/events` | Chỉ Admin, route `/api/v1/admin/events` (API-30 đến API-36); publish không cần Speaker (ADR-019) | **Implemented ở M1 & M2** (bỏ `ck_events_speaker_required`, chuyển route và policy `can_manage_events`) |
+| Speaker | Đơn Speaker toàn cục (`speaker_applications`), hồ sơ (`speaker_profiles`), thu hồi bằng `revoke-speaker` | Đơn trình bày theo event (`event_participations` loại `speaker` + `speaker_submissions`), duyệt theo event, chương trình công khai (API-16) | **Implemented ở M3; M5 precheck + `deploy/m5_gate.sh` (`test_m5_gate_and_release.sh` pass trên PG 17 với stub CLI)**; hai bảng v1.2 đóng băng (`harden.sql`), xóa vật lý V50 chờ Q39/Q50 |
+| Số Speaker mỗi event | Đúng một (`events.speaker_id`) | Từ 0 đến nhiều Speaker đã duyệt; giới hạn tùy chọn `max_speakers` + `approved_speaker_count` (ADR-020) | **Implemented ở M1 (cột), M2 (backfill), M3 (duyệt/rút)** |
+| Đăng ký tham dự | `event_registrations`, khóa dòng event + `registered_count` + CHECK | Cùng cơ chế trên `event_participations` loại `attendee` (ADR-011, ADR-018) | **Implemented ở M1** (`m20261301_000001_event_participations`, đổi tên tại chỗ, giữ mọi dòng) |
+| Tệp trình bày | Không có | PDF/PPTX trên object storage riêng tư (`speaker_submission_files`), presigned PUT/GET, kiểm tra chữ ký `%PDF-`/`PK\x03\x04` và kích thước, task `submission_file_cleanup` (ADR-021, ADR-022) | **Implemented ở M4 + M6 index** (`m20261304`, `m20261306`; **Verified trên MinIO** gồm STS Policy B & race barrier `15/15` test; **AWS S3 thật `V27`/`V28`/`V35` Pending**) |
+| Frontend | Chưa có mã; cấu hình còn CORS cho origin riêng | Vite + React SPA (`frontend/`) cùng origin do `static` middleware phục vụ, API tắt CORS, `/api/{*rest}` trả JSON 404 (ADR-024, V21) | **Implemented & Verified** (SPA trong `frontend/`, build vào `Dockerfile`, CSP & CORS bucket ở M4/P6-R, `24/24` Vitest gồm `V39`, `V40`, `V46`) |
+| Xác thực, outbox, retry, lease, fan-out, sức chứa | Đã hiện thực và kiểm chứng (Phase 1, 4, 5) | **Giữ nguyên** (mục 7, 10, 6.11; ADR-011 đến ADR-016) | **Implemented & Verified locally qua bộ hồi quy** (`V41` `tests/services/auth_timing.rs`, `V42` `tests/queue/db_roles.rs` PG-17; riêng benchmark `--release` `V11` còn `#[ignore]`) |
+| Phase 6 | Đã làm WS-A đến WS-D, tạm dừng ngày 2026-11-14 | Đánh giá lại ở P6-R và tích hợp Phase 6 trên mô hình v1.3 | **Tích hợp đã thực hiện; nghiệm thu Phase 6 = Pending** (mục 16.2, 16.5, 18.4) |
+
+
+### 0.11. Đề xuất v1.4: đăng ký tham dự dựa trên duyệt (Proposed)
+
+**Vấn đề của đường cơ sở v1.3 (đã hiện thực).** `participation::register` (`src/services/participation.rs`) khóa `events`, rồi ghi bản ghi `attendee` ở `registered` và tăng `registered_count` ngay trong cùng transaction. Hệ quả: người dùng đã xác minh email có thể chiếm suất mà không qua Admin; `seats_remaining` giảm ngay khi đăng ký.
+
+**Mục tiêu v1.4.** Đăng ký trở thành **đơn đăng ký** có lý do bắt buộc; đơn ở `pending`, **không bao giờ** giữ hay tiêu thụ suất. Chỉ khi Admin duyệt, bản ghi mới thành `registered` và `registered_count + 1` đúng một lần. Từ chối và rút đơn không đổi bộ đếm. Quy tắc cốt lõi: **nộp đơn không bao giờ tự động đặt chỗ**.
+
+**Phân loại trạng thái bằng chứng (theo từ vựng ở đầu tài liệu).**
+
+| Hạng mục | Nhãn | Ghi chú |
+|---|---|---|
+| Đăng ký tham dự xác nhận ngay (`register`, `cancel`, `list_mine`, `get_mine`, `list_attendees` ở `src/services/participation.rs`), `registered_count`, khóa `events FOR UPDATE`, `uq_event_participations_active`, `ck_events_registered_count_range` | **Implemented; Verified locally** (TC-CON-01..05, TC-PART-*, TC-AZ-07/10, `tc_mig_*`) như v1.3 | Là đường cơ sở; v1.4 giữ nguyên cơ chế khóa, bộ đếm và CHECK |
+| Luồng duyệt đơn trình bày (`speaker_submissions`, API-38..41) | **Implemented; Verified locally** (TC-REV-*) | Là khuôn mẫu cho v1.4 (cùng chuỗi khóa, cùng quy tắc không tự duyệt, cùng idempotency) |
+| Bảng `attendee_applications`, trạng thái `pending`/`rejected` của `attendee`, lý do bắt buộc, API-50..53, đổi hợp đồng API-17..20 và API-36, thông báo `attendee_application.*`, UI duyệt | **Proposed** | Không có mã, migration, test hay xác minh |
+| Phase 6 acceptance, `V27..V53`, `Q39`, `Q44`, `Q47..Q51` | **Không đổi** | v1.4 không làm thay đổi trạng thái các mục này; mục v1.4 ở 18.3 (`V54..V60`) là **Pending** và không chặn nghiệm thu Phase 6 của v1.3 |
+| Công việc hiện thực v1.4 (R1..R5, 16.7) | **Pending implementation** | Chưa bắt đầu; cần yêu cầu riêng và cổng G1 (16.7) |
+
+**Bản đồ tác động (mục nào đổi vì v1.4).**
+
+| Mục | Thay đổi |
+|---|---|
+| 1 (1.1, 1.2, 1.3, 1.5, 1.6) | Mục tiêu, phạm vi, actor, giả định A23..A25, bảng quyết định |
+| 2 (2.3.2, 2.3.3, 2.3.5, 2.3.6, 2.3.7, 2.3.8, 2.4.3, 2.4.4, 2.5, 2.7, 2.8) | Mô hình miền, máy trạng thái Attendee, bất biến, yêu cầu FR-REG-01..11, FR-NOTI-10..12, FR-ADM-08 |
+| 3, 4, 5 | NFR liên quan, sơ đồ thành phần, cấu trúc thư mục, thứ tự khóa và transaction boundary |
+| 6 (6.1, 6.2, 6.5, 6.5.1, 6.11, 6.12, 6.14) | Schema, ERD, nguồn sự thật của trạng thái, đồng thời, chính sách xóa, chuyển đổi v1.4 |
+| 7 (7.10, 7.10.1, 7.13) | Policy mới, bất biến I7..I9, race R10..R18, ma trận phân quyền |
+| 8 (8.2, 8.5.1, 8.6.6, 8.7, 8.11.5, 8.12) | Danh mục endpoint, `EventView`, hợp đồng API-17..20, API-36, API-50..53, bản đồ màn hình |
+| 9 (9.5, 9.9, 9.10) | Luồng đăng ký (nộp đơn), hủy/rút đơn, luồng duyệt và các tình huống biên |
+| 10 (10.13, 10.14, 10.15) | Thông báo giao dịch qua outbox |
+| 11, 12, 13, 14 | BOLA và quyền riêng tư của `reason`/`review_note`, mã lỗi, cấu hình `settings.registration`, trình tự phát hành |
+| 15 (15.3.1, 15.3.5, 15.3.9) | Họ test TC-APP và thay đổi kỳ vọng của TC-PART, TC-CON, TC-MIG, TC-NOTI |
+| 16 (16.7) | Pha R1..R5, tiêu chí chấp nhận, cổng G1 |
+| 17 (ADR-025..027) | Quyết định mới; ADR-011/018 chỉ thêm ghi chú |
+| 18 (18.2.3, 18.3, 18.4) | Q52..Q60, V54..V60 |
+| 19 (19.2.4, 19.3.6, 19.4) | DDL v1.4, truy vấn đối soát, kiểm tra nhất quán |
 
 ---
 
 ## 1. System Overview
 
-**Hiện trạng v1.2.** Hệ thống đang chạy trên `main` cho phép Speaker toàn cục (vai trò `speaker`, được Admin duyệt qua đơn Speaker) tự tạo, sửa và publish event của mình; mỗi event có đúng một Speaker (`events.speaker_id`). **Đích v1.3.** Chỉ Admin quản lý event; người dùng tham gia từng event với tư cách Người tham dự (Attendee) hoặc Speaker, và Speaker được duyệt theo từng event. **Chuyển đổi** ở 16.3 và 16.4. Mục này mô tả đích v1.3.
+**Hiện trạng v1.2.** Hệ thống đang chạy trên `main` cho phép Speaker toàn cục (vai trò `speaker`, được Admin duyệt qua đơn Speaker) tự tạo, sửa và publish event của mình; mỗi event có đúng một Speaker (`events.speaker_id`). **Đích v1.3.** Chỉ Admin quản lý event; người dùng tham gia từng event với tư cách Người tham dự (Attendee) hoặc Speaker, và Speaker được duyệt theo từng event. **Chuyển đổi** ở 16.3 và 16.4. Mục này mô tả đích v1.3. **Đề xuất v1.4 (Proposed).** Ở v1.3 đăng ký tham dự được xác nhận ngay; v1.4 đề xuất đổi thành đơn đăng ký có lý do bắt buộc, chỉ chiếm suất sau khi Admin duyệt (0.11, 2.3.5, 2.5). Các đoạn của mục 1 không gắn nhãn v1.4 mô tả đường cơ sở v1.3.
 
 ### 1.1. Mục tiêu
 
 Xây dựng nền tảng cho phép Admin tổ chức event (offline, online, hybrid), cho người dùng đăng ký tham dự hoặc nộp đơn trình bày cho từng event, cho Admin duyệt Speaker và chủ đề trình bày, công bố chương trình gồm các Speaker đã duyệt, và tự động thông báo qua email khi có event mới. MVP ưu tiên tính đúng đắn của dữ liệu (không vượt sức chứa, không vượt giới hạn Speaker, không có hai tham gia đang hoạt động của cùng người ở cùng event, không bỏ sót thông báo), bảo mật (tệp trình bày riêng tư, không lộ đơn chưa duyệt) và chi phí vận hành thấp.
+
+**Đề xuất v1.4.** Thêm mục tiêu kiểm soát tham dự: người dùng không thể chiếm suất mà không qua Admin. Bất biến mới: đơn đăng ký `pending`, `rejected` và đã rút **không** tiêu thụ sức chứa; chỉ bản ghi `registered` (đã duyệt) được đếm vào `registered_count`; mọi đăng ký lại sau khi hủy hoặc bị từ chối đều phải qua duyệt lại.
 
 ### 1.2. Phạm vi MVP
 
@@ -269,10 +325,10 @@ Xây dựng nền tảng cho phép Admin tổ chức event (offline, online, hyb
 | Đăng ký, đăng nhập email + mật khẩu, xác minh email, quên mật khẩu | OAuth/SSO, magic link, 2FA/MFA |
 | Hồ sơ cá nhân (xem, sửa tên, đổi mật khẩu) | Đổi email, xóa tài khoản theo yêu cầu (GDPR), avatar |
 | Admin tạo, sửa, xóa draft, publish, hủy event; cấu hình sức chứa, các hạn đăng ký và nộp đơn, giới hạn Speaker; tự động `completed` | Vé có phí, thanh toán, mã giảm giá, waitlist, check-in, recurring event, đồng tổ chức |
-| Đăng ký/hủy đăng ký tham dự (Attendee), kiểm soát sức chứa | Đăng ký hộ, đăng ký nhóm, câu hỏi tùy biến khi đăng ký |
+| Đăng ký/hủy đăng ký tham dự (Attendee), kiểm soát sức chứa (v1.3: xác nhận ngay; **Đề xuất v1.4**: nộp đơn kèm một lý do bắt buộc, Admin duyệt hoặc từ chối, người nộp xem trạng thái và kết quả, chỉ đơn đã duyệt chiếm suất) | Đăng ký hộ, đăng ký nhóm, bộ câu hỏi tùy biến (v1.4 chỉ có đúng một trường lý do cố định), waitlist, duyệt hàng loạt, tự động duyệt |
 | Đơn trình bày theo event (chủ đề, mô tả, tiểu sử, tag, thời lượng, ghi chú gửi Admin), sửa khi chờ duyệt, rút đơn; Admin duyệt/từ chối có ghi chú; nhiều Speaker đã duyệt mỗi event; chương trình công khai | Nhiều chủ đề cho một Speaker trong một event (Q33), trạng thái yêu cầu chỉnh sửa riêng, Admin gỡ Speaker đã duyệt (Q42), xếp lịch phiên trình bày |
 | Tệp trình bày PDF/PPTX tùy chọn, riêng tư (chủ đơn và Admin), tải lên và tải xuống bằng URL ký trước, thay tệp, dọn dẹp và thời hạn giữ | Tệp công khai (Q37), quét mã độc bắt buộc (hoãn, ADR-022), xem trước nhúng trong trang, nền tảng media chung |
-| Email thông báo khi event được publish, tùy chọn nhận email, theo dõi trạng thái gửi, retry | Email xác nhận đăng ký, nhắc lịch, thông báo thay đổi/hủy; email kết quả duyệt đơn là tính năng bổ sung tùy chọn (Q36, 10.13.1) |
+| Email thông báo khi event được publish, tùy chọn nhận email, theo dõi trạng thái gửi, retry; **Đề xuất v1.4**: email giao dịch "đã nhận đơn" và "kết quả duyệt đơn đăng ký tham dự" (10.15, Q59) | Email xác nhận đăng ký tức thì của v1.3 (thay bằng hai email của v1.4), nhắc lịch, thông báo thay đổi/hủy; email kết quả duyệt đơn là tính năng bổ sung tùy chọn (Q36, 10.13.1) |
 | Admin: quản lý user, mọi event, hàng đợi duyệt đơn, email lỗi | Dashboard analytics, audit log riêng, đa ngôn ngữ email |
 | REST JSON API `/api/v1` cho Vite + React SPA phục vụ cùng origin | GraphQL, WebSocket, mobile push, frontend host riêng |
 
@@ -283,9 +339,9 @@ Vai trò nền tảng (`users.role`) chỉ có `user` và `admin`. Attendee và 
 | Actor | Mô tả |
 |---|---|
 | **Guest** | Chưa đăng nhập. Xem danh sách, chi tiết event đã publish và chương trình công khai; đăng ký tài khoản. |
-| **User** (`role = user`) | Đã đăng nhập và xác minh email. Quản lý hồ sơ, tùy chọn email; đăng ký tham dự hoặc nộp đơn trình bày cho từng event; quản lý đăng ký, đơn và tệp của chính mình. |
+| **User** (`role = user`) | Đã đăng nhập và xác minh email. Quản lý hồ sơ, tùy chọn email; đăng ký tham dự hoặc nộp đơn trình bày cho từng event (**v1.4**: đăng ký tham dự là nộp đơn kèm lý do, chờ Admin duyệt; người `pending`/`rejected` chưa có quyền của người tham dự đã xác nhận); quản lý đăng ký, đơn và tệp của chính mình. |
 | **Speaker của event** | User có bản ghi tham gia loại `speaker` ở trạng thái `approved` tại một event. Xem chủ đề đã duyệt, quản lý tệp trình bày của mình trong hạn, xem thông tin tham gia được phép (kể cả `online_url`) của event đó. Không tạo, sửa, publish, hủy event; không quản lý Speaker hay Attendee khác; không có quyền Admin. Không lưu ở `users`. |
-| **Admin** (`role = admin`) | Vận hành hệ thống: quản lý mọi event, duyệt đơn trình bày, xem người tham dự, quản lý user, xử lý email lỗi. Có thể tham gia như User nhưng không tự duyệt đơn của mình (Q41). Chỉ cấp qua CLI (A6). |
+| **Admin** (`role = admin`) | Vận hành hệ thống: quản lý mọi event, duyệt đơn trình bày, xem người tham dự, quản lý user, xử lý email lỗi. Có thể tham gia như User nhưng không tự duyệt đơn của mình (Q41). **Đề xuất v1.4:** duyệt/từ chối đơn đăng ký tham dự (API-50, API-51), và cũng không tự duyệt đơn đăng ký tham dự của chính mình. Chỉ cấp qua CLI (A6). |
 | **System** | Worker, scheduler: fan-out thông báo, gửi email, đánh dấu event kết thúc, dọn tệp trình bày. |
 
 **Hiện trạng v1.2.** Có thêm vai trò nền tảng **Speaker** (`role = speaker`) được Admin duyệt qua đơn Speaker toàn cục, có quyền tạo và quản lý event mình phụ trách. **Chuyển đổi (M3).** Tài khoản `speaker` chuyển về `user` và `ck_users_role` chỉ còn `user`, `admin` (16.3.4).
@@ -311,6 +367,7 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 - A6. Quyền Admin chỉ cấp qua CLI task, không cấp qua API.
 - Mỗi user có tối đa **một** tham gia đang hoạt động cho mỗi event, bất kể loại (Q32); mỗi Speaker có một đơn đang hoạt động cho mỗi event (Q33); duyệt Speaker là bắt buộc (Q31); Speaker không tính vào sức chứa Attendee (Q35); tệp trình bày là tùy chọn khi nộp đơn (Q34) và luôn riêng tư (Q37).
 - A16. Phạm vi người nhận của một lần publish được giới hạn theo **ID**: user có `id <= fanout_upper_bound`, với `fanout_upper_bound` là `max(users.id)` mà transaction publish nhìn thấy. Đây là giới hạn ID, **không** phải ranh giới "đã commit trước publish". Điều kiện nhận được đánh giá khi fan-out xét tới user và kiểm tra lại ngay trước khi gửi (10.5.1, Q28, Q29).
+- **Đề xuất v1.4.** A23. Nộp đơn đăng ký tham dự không bao giờ giữ suất; chỉ Admin duyệt mới tiêu thụ suất (ADR-025). A24. Người nộp đơn phải nêu lý do (bắt buộc, 10–1000 ký tự, Q52); lý do và ghi chú duyệt là dữ liệu riêng tư của chủ đơn và Admin. A25. Hủy đăng ký đã xác nhận vẫn theo A5 (`cancellation_deadline`); rút đơn `pending` được phép tới `starts_at` (Q56). Đăng ký lại sau `cancelled`/`rejected` tạo đơn mới và phải được duyệt lại (ADR-026, Q55).
 
 ### 1.6. Quyết định kiến trúc quan trọng
 
@@ -330,6 +387,7 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 | Email xác minh / reset | `AuthEmailWorker` của app: phát hành token khi gửi, chặn job lỗi thời bằng request generation, không đưa token vào payload job, retry của Loco | ADR-014 |
 | Email thông báo | Chờ hạn mức trước claim, revalidate lease trước SMTP | ADR-016 |
 | Capacity | Khóa dòng event (`SELECT ... FOR UPDATE`) + bộ đếm + CHECK constraint | ADR-011 |
+| Đăng ký tham dự dựa trên duyệt (**Đề xuất v1.4**) | Đơn `pending` kèm lý do không chiếm suất; Admin duyệt thì `registered` và `registered_count + 1`; bảng `attendee_applications` 1:1 với bản ghi tham gia `attendee`; đăng ký lại tạo bản ghi mới; thông báo giao dịch qua outbox | ADR-025, ADR-026, ADR-027 (Proposed) |
 | Giới hạn Speaker | Cùng mẫu với capacity: khóa dòng event + `approved_speaker_count` + CHECK | ADR-020 |
 | Tệp trình bày | Object storage riêng tư, metadata trong PostgreSQL, presigned PUT/GET qua `ctx.storage` của Loco; quét mã độc hoãn ở MVP với rủi ro tồn dư ghi nhận | ADR-021, ADR-022 |
 | Chuyển đổi | Forward-only, expand/contract, đổi tên `event_registrations` tại chỗ, đóng băng bảng v1.2 | ADR-023 |
@@ -345,7 +403,7 @@ Mỗi yêu cầu có mã `FR-<MODULE>-<số>` để truy vết sang API (mục 8
 
 Các nhãn **Hiện trạng v1.2**, **Đích v1.3** và **Chuyển đổi** dùng theo quy ước ở đầu tài liệu.
 
-Mọi yêu cầu bên dưới (trừ khi ghi rõ là Hiện trạng v1.2) là yêu cầu của đích v1.3. Các thay đổi v1.3 trong 2.3–2.8 (event chỉ do Admin quản lý, Speaker theo từng event, bản ghi tham gia hợp nhất, tệp trình bày) **chưa được hiện thực**; chúng chỉ có hiệu lực sau các Phase M1–M4 tương ứng. Các yêu cầu ở 2.1 và 2.2 đã hiện thực ở v1.2 và giữ nguyên.
+Mọi yêu cầu bên dưới (trừ khi ghi rõ là Hiện trạng v1.2) là yêu cầu của đích v1.3. Các thay đổi v1.3 trong 2.3–2.8 (event chỉ do Admin quản lý, Speaker theo từng event, bản ghi tham gia hợp nhất, tệp trình bày) **đã được hiện thực trên `main` tại `ce151f1`** qua các Phase M1–M4 (migration `m20261301` đến `m20261304`, controller `speaker_submissions`/`admin_speaker_submissions`, service `participation`, `speaker_submissions`, `submission_files`). Mức kiểm chứng của từng yêu cầu theo bảng test ở 15.3 và 18.3; các phần chỉ kiểm chứng trên MinIO (không phải AWS S3 thật) được nêu rõ ở 4.5.9 và V18/V19. Chưa có bảng ánh xạ TC sang test hiện có (V30), nên "đã hiện thực" ở đây không đồng nghĩa "đã Verified". Các yêu cầu ở 2.1 và 2.2 đã hiện thực ở v1.2 và giữ nguyên.
 
 ### 2.1. Authentication
 
@@ -409,14 +467,14 @@ Các giả định của v1.2 không còn đúng ở v1.3: quyền Speaker mang 
 5. Một event có thể có nhiều Speaker đã duyệt và nhiều chủ đề trình bày, hoặc không có Speaker nào. Event không cần Speaker để được tạo hoặc publish.
 6. Speaker đã duyệt chỉ là Speaker **của event đó**: xem chủ đề đã duyệt của mình, tải lên/thay/xóa tệp trình bày trong hạn, xem thông tin tham gia được phép (chi tiết event kể cả `online_url`, chương trình công khai). Speaker đã duyệt **không** tạo, sửa, publish, hủy event; không quản lý Speaker hay Attendee khác; không có quyền Admin.
 7. Admin được tham gia như mọi người dùng (đăng ký Attendee, nộp đơn trình bày) nhưng **không bao giờ duyệt đơn của chính mình** (Q41).
-8. Cơ chế đăng ký Attendee an toàn đồng thời của v1.2 (khóa dòng event, bộ đếm `registered_count`, CHECK) được giữ nguyên; xác thực, transactional outbox, retry thông báo và lease/fencing không thay đổi.
+8. Cơ chế đăng ký Attendee an toàn đồng thời của v1.2 (khóa dòng event, bộ đếm `registered_count`, CHECK) được giữ nguyên; xác thực, transactional outbox, retry thông báo và lease/fencing không thay đổi. **Đề xuất v1.4:** cơ chế khóa, bộ đếm và CHECK vẫn giữ nguyên nhưng Attendee chỉ vào `registered` sau khi Admin duyệt (2.3.5); điều kiện suất được kiểm tra lúc duyệt chứ không lúc nộp đơn.
 
 Các actor ở đích v1.3 (ma trận quyền chi tiết ở 7.13):
 
 | Actor | Định nghĩa | Làm được |
 |---|---|---|
 | Guest | Chưa đăng nhập | Xem event đã publish, chương trình công khai, đăng ký/đăng nhập |
-| User | `users.role = user`, `active`, đã xác minh email | Mọi việc của Guest; đăng ký Attendee; nộp đơn trình bày; quản lý đơn và tệp **của mình** |
+| User | `users.role = user`, `active`, đã xác minh email | Mọi việc của Guest; đăng ký Attendee (**v1.4**: nộp đơn chờ duyệt); nộp đơn trình bày; quản lý đơn và tệp **của mình** |
 | Speaker của event | User có bản ghi tham gia `speaker` ở trạng thái `approved` cho event đó | Như User, cộng quyền xem thông tin tham gia của event đó và tệp của mình; không phải một vai trò, không lưu ở `users` |
 | Admin | `users.role = admin`, `active` | Quản lý mọi event, duyệt đơn trình bày, xem người tham dự, quản lý user và email; vẫn tham gia như User |
 
@@ -442,6 +500,25 @@ erDiagram
 
 Trạng thái của đơn trình bày **chỉ** lưu ở `event_participations.status`; `speaker_submissions` không có cột `status`, nên không có hai nguồn sự thật cho cùng một trạng thái. Tên Speaker được suy ra từ `users.name` của người nộp, không lưu lại.
 
+**Đề xuất v1.4: thực thể và quan hệ.** Thêm `attendee_applications` (6.5.1): một dòng cho mỗi **đơn đăng ký tham dự**, 1:1 với một bản ghi tham gia `attendee`, đối xứng với `speaker_submissions`. `event_participations` vẫn là nguồn sự thật duy nhất của loại và trạng thái; `attendee_applications` chỉ giữ lý do, thời điểm nộp và quyết định duyệt, **không có cột trạng thái**.
+
+```mermaid
+erDiagram
+    users ||--o{ events : created_by
+    users ||--o{ event_participations : user_id
+    events ||--o{ event_participations : event_id
+    event_participations ||--o| speaker_submissions : "chỉ loại speaker"
+    event_participations ||--o| attendee_applications : "chỉ loại attendee, từ v1.4"
+    users ||--o{ attendee_applications : reviewed_by
+    speaker_submissions ||--o{ speaker_submission_files : submission_id
+```
+
+| Thực thể (v1.4, Proposed) | Vai trò | Chi tiết |
+|---|---|---|
+| `attendee_applications` | Lý do tham gia (bắt buộc), thời điểm nộp, người duyệt, thời điểm duyệt, ghi chú duyệt của một đơn đăng ký tham dự | 6.5.1 |
+
+Bản ghi `attendee` đã tồn tại trước v1.4 (đăng ký xác nhận ngay) **không có** dòng `attendee_applications`; không bịa người duyệt hay thời điểm duyệt cho chúng (6.14).
+
 #### 2.3.4. Lựa chọn mô hình tham gia
 
 Hai phương án được so sánh theo các tiêu chí của yêu cầu (độ đơn giản, toàn vẹn tham chiếu, ràng buộc duy nhất, vòng đời, sức chứa, chuyển loại tham gia, hiệu quả truy vấn, khả năng mở rộng); bảng so sánh đầy đủ nằm ở 6.5. Phương án A là `event_participations` + `speaker_submissions`; phương án B là `event_registrations` + một bảng đơn trình bày theo event + một cơ chế liên bảng (trigger, bảng chốt hoặc kiểm tra ở ứng dụng) cho quy tắc "không đồng thời là Attendee và Speaker".
@@ -452,7 +529,7 @@ Hai phương án được so sánh theo các tiêu chí của yêu cầu (độ 
 
 **Event** (Admin là actor duy nhất; trạng thái không đổi so với v1.2): `draft → published → completed | cancelled`; `draft → [xóa]` (hard delete). Publish được phép khi chưa có Speaker nào được duyệt. `published → completed` do task `complete_past_events`.
 
-**Attendee.** Trạng thái `registered` ("đã đăng ký", xác nhận ngay) ⇄ `cancelled` ("đã hủy đăng ký"). Đăng ký lại dùng lại dòng `cancelled` gần nhất của cùng event và user (giữ nguyên `pid`).
+**Attendee (đường cơ sở v1.3, đã hiện thực; v1.4 thay bằng máy trạng thái ở khối "Đề xuất v1.4" bên dưới).** Trạng thái `registered` ("đã đăng ký", xác nhận ngay) ⇄ `cancelled` ("đã hủy đăng ký"). Đăng ký lại dùng lại dòng `cancelled` gần nhất của cùng event và user (giữ nguyên `pid`).
 
 ```mermaid
 stateDiagram-v2
@@ -460,6 +537,43 @@ stateDiagram-v2
     registered --> cancelled: hủy đăng ký (API-20)
     cancelled --> registered: đăng ký lại, dùng lại bản ghi
 ```
+
+**Attendee (Đề xuất v1.4, Proposed): đăng ký dựa trên duyệt.** Bốn trạng thái; `registered` được giữ làm trạng thái "đã xác nhận" để tương thích dữ liệu và API. Chỉ `registered` tiêu thụ sức chứa.
+
+| Trạng thái | Nghĩa | Tiêu thụ sức chứa | Hoạt động (`uq_event_participations_active`) |
+|---|---|---|---|
+| `pending` | Đã nộp đơn, chờ Admin duyệt | **Không** | Có |
+| `registered` | Đã được duyệt, đã xác nhận (cũng là trạng thái của mọi đăng ký trước v1.4) | **Có** | Có |
+| `rejected` | Bị Admin từ chối | Không | Không (kết thúc) |
+| `cancelled` | Người dùng rút đơn `pending` hoặc hủy đăng ký `registered` | Không | Không (kết thúc) |
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending: nộp đơn kèm lý do (API-17), không đổi registered_count
+    pending --> registered: Admin duyệt (API-50), registered_count + 1
+    pending --> rejected: Admin từ chối (API-51), không đổi bộ đếm
+    pending --> cancelled: người nộp rút đơn (API-20), không đổi bộ đếm
+    registered --> cancelled: hủy đăng ký (API-20), registered_count - 1
+    rejected --> [*]
+    cancelled --> [*]
+```
+
+`rejected` và `cancelled` là trạng thái cuối **của bản ghi đó**. Không có chuyển `cancelled → registered`, `cancelled → pending`, `rejected → pending` hay kích hoạt lại bản ghi: đăng ký lại luôn là một đơn mới (bản ghi tham gia mới, `pid` mới, đơn `pending` mới) và phải qua duyệt (ADR-026). Thiết kế này thay quy tắc "kích hoạt lại bản ghi `cancelled` gần nhất, giữ `pid`" của v1.3 (6.5).
+
+| # | Chuyển | Actor, API | Điều kiện và hạn | Thao tác DB (một transaction, khóa `events` trước) | Tác động sức chứa | Lỗi chính | Idempotency | Đồng thời |
+|---|---|---|---|---|---|---|---|---|
+| T1 | — → `pending` | User `active`, API-17, body `reason` | Event `published`; `now < coalesce(registration_closes_at, starts_at)`; `reason` hợp lệ (10–1000 ký tự sau trim); chưa có bản ghi hoạt động của (event, user); `registered_count < capacity` (kiểm tra thông tin, **không giữ suất**, Q53); số đơn của (event, user) `< max_applications_per_event` (Q55) | `INSERT event_participations (attendee, pending)`, `INSERT attendee_applications`, ghi outbox `attendee_application.received` | **Không đổi** `registered_count` | `validation_failed`, `event_not_open_for_registration`, `already_registered`, `already_applied`, `participation_conflict`, `event_full`, `application_limit_reached` | Gửi lại khi đang `pending`: `409 already_applied` kèm `registration_id`; không tạo bản ghi thứ hai | Khóa `events`; `uq_event_participations_active` là lưới an toàn |
+| T2 | `pending` → `registered` | Admin `active`, API-50 | Event `published`; `starts_at > now`; `registered_count < capacity`; người nộp `active`; Admin ≠ người nộp (Q58). Không cần còn trong `registration_closes_at` (Q54) | `UPDATE event_participations SET status = 'registered'`; ghi `reviewed_by`, `reviewed_at`, `review_note` vào đơn; `registered_count + 1` bằng biểu thức SQL; outbox `attendee_application.reviewed` | **+1 đúng một lần** | `forbidden`, `not_found`, `registration_not_pending`, `event_not_open_for_registration` (`cancelled`, `completed`, `started`), `applicant_not_active`, `event_full` | Duyệt bản ghi đã `registered`: `200`, không đổi gì, không tăng bộ đếm | Khóa `events` rồi dòng tham gia; hai Admin duyệt suất cuối: một thành công, một `event_full` |
+| T3 | `pending` → `rejected` | Admin `active`, API-51, `review_note` bắt buộc 1–1000 | Event `published` (kể cả sau `starts_at`, để Admin đóng đơn tồn đọng); Admin ≠ người nộp | `UPDATE status = 'rejected'`; ghi quyết định; outbox `attendee_application.reviewed` | Không đổi | `forbidden`, `not_found`, `registration_not_pending`, `event_not_open_for_registration` (`cancelled`, `completed`), `validation_failed` | Từ chối bản ghi đã `rejected`: `200`, ghi chú giữ nguyên | Như T2 |
+| T4 | `pending` → `cancelled` | Chủ đơn, API-20 | Event `published`; `now < starts_at` (Q56) | `UPDATE status = 'cancelled', cancelled_at = now()` | Không đổi | `not_found`, `withdrawal_window_closed`, `event_not_open_for_registration` | Đã `cancelled`: `200` | Như T2; thắng hoặc thua duyệt đều nhất quán (9.10.2) |
+| T5 | `registered` → `cancelled` | Chủ đăng ký, API-20 | Event `published`; `now < coalesce(cancellation_deadline, starts_at)` | `UPDATE status = 'cancelled', cancelled_at = now()`; `registered_count - 1` có điều kiện `> 0` | **-1 đúng một lần** | `not_found`, `cancellation_window_closed`, `event_not_open_for_registration` | Đã `cancelled`: `200`, bộ đếm chỉ giảm một lần | Khóa `events` rồi dòng tham gia |
+| T6 | `cancelled`/`rejected` → (đơn mới) `pending` | Như T1 | Như T1; bản ghi cũ giữ nguyên làm lịch sử; **không** có đường tắt tới `registered` | Như T1: bản ghi mới + đơn mới | Không đổi | Như T1 | Như T1 | Như T1 |
+
+API-20 là thao tác "kết thúc tham gia của tôi": nhánh T4 hay T5 do trạng thái đọc lại **sau khi giữ khóa** quyết định, nên nếu Admin duyệt xen vào giữa lúc người dùng bấm "Rút đơn", request vẫn kết thúc nhất quán (duyệt rồi hủy: `+1` rồi `-1`; hạn hủy áp dụng theo nhánh T5, 9.10.2).
+
+**Trạng thái hiệu lực** (suy ra, không lưu): ngoài `event_cancelled` và `event_completed` của v1.3, v1.4 thêm `application_expired` cho bản ghi `attendee` ở `pending` khi event còn `published` nhưng `now >= starts_at` (đơn không còn duyệt được; `event_participations.status` giữ `pending`, không có chuyển trạng thái tự động nên không bịa quyết định, Q57). Bản ghi `pending` của event `completed` hiển thị `event_completed`; của event `cancelled` hiển thị `event_cancelled`; không đổi hàng nào và không đổi bộ đếm.
+
+**Đăng ký lại.** Người dùng có bản ghi `cancelled` hoặc `rejected` có thể nộp đơn mới (T6) nếu event còn mở đăng ký và còn chỗ, và chưa vượt `max_applications_per_event` (đếm mọi bản ghi `attendee` của (event, user), kể cả bản ghi trước v1.4). Đơn mới có `reason` mới, đi lại toàn bộ T1 → T2/T3; đơn bị từ chối trước đó không được mở lại (cùng tinh thần Q38).
 
 **Speaker** (trạng thái của đơn = `event_participations.status` của bản ghi `speaker`). Không có trạng thái `draft` và không có `revision_requested`.
 
@@ -487,7 +601,7 @@ stateDiagram-v2
 
 Quy tắc lặp lại và đối nghịch: duyệt đơn đã `approved` trả `200`, từ chối đơn đã `rejected` trả `200` (ghi chú giữ nguyên), rút đơn đã `withdrawn` trả `200`. Duyệt đơn đã `rejected` hoặc từ chối đơn đã `approved` trả `409 submission_not_pending`.
 
-**Trạng thái hiệu lực** (suy ra, không lưu): `event_cancelled` và `event_completed` lấy từ `events.status`, áp dụng cho cả Attendee và đơn trình bày. Event `cancelled` hoặc `completed` không cho chuyển trạng thái tham gia nào; các bản ghi giữ nguyên trạng thái đã lưu.
+**Trạng thái hiệu lực** (suy ra, không lưu): `event_cancelled` và `event_completed` lấy từ `events.status`, áp dụng cho cả Attendee và đơn trình bày. Event `cancelled` hoặc `completed` không cho chuyển trạng thái tham gia nào; các bản ghi giữ nguyên trạng thái đã lưu. Với Speaker, đơn `pending` của event `completed` không còn quyết định được (duyệt, từ chối, rút đều trả `409 event_not_open_for_speaker_applications`) và không bao giờ được duyệt: về hiệu lực đây là đơn không được duyệt, hiển thị `effective_status = event_completed`, còn `event_participations.status` giữ `pending` (không thêm trạng thái mới). Tệp `active` của đơn này không còn quản lý được (`can_manage_own_submission_files` yêu cầu event `published`) nhưng chủ đơn và Admin vẫn tải được tới khi retention chuyển tệp sang `deleted`: giữ `ended_file_retention_days` kể từ `events.completed_at` (mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận; Q43, Q48).
 
 **Yêu cầu chỉnh sửa không có trạng thái riêng.** Đơn `pending` vẫn sửa được bởi chủ đơn đến hết hạn nộp đơn; Admin ghi phản hồi vào `review_note` khi quyết định; sau khi bị từ chối, người nộp có thể nộp đơn mới nếu cửa sổ còn mở. Admin không mở lại đơn đã từ chối (Q38). Đơn đã `approved` không sửa nội dung được: muốn đổi chủ đề, Speaker rút đơn và nộp lại để được duyệt lại; tệp trình bày vẫn thay được trong hạn cập nhật tệp. Việc Admin gỡ một Speaker đã duyệt không thuộc MVP; Speaker tự rút đơn (Q42).
 
@@ -501,7 +615,9 @@ Quy tắc lặp lại và đối nghịch: duyệt đơn đã `approved` trả `
 | Attendee `cancelled` | Nộp đơn trình bày | Cho phép nếu cửa sổ nộp đơn còn mở |
 | Speaker `rejected` hoặc `withdrawn` | Nộp đơn mới | Cho phép nếu cửa sổ nộp đơn còn mở; tạo bản ghi tham gia mới, bản cũ giữ làm lịch sử |
 
-Speaker bị từ chối chuyển sang Attendee phải an toàn khi tranh chấp chỗ cuối: bước đăng ký lấy `events FOR UPDATE` như mọi lần đăng ký, nên không có chỗ nào được giữ trước cho người đó và kết quả là `event_full` nếu người khác đã lấy chỗ trước (kiểm thử TC-PART-nn, mục 15.3).
+Speaker bị từ chối chuyển sang Attendee phải an toàn khi tranh chấp chỗ cuối (đường cơ sở v1.3; ở v1.4 việc nộp đơn không giữ chỗ nên tranh chấp xảy ra ở bước duyệt, R11): bước đăng ký lấy `events FOR UPDATE` như mọi lần đăng ký, nên không có chỗ nào được giữ trước cho người đó và kết quả là `event_full` nếu người khác đã lấy chỗ trước (kiểm thử TC-PART-nn, mục 15.3).
+
+**Đề xuất v1.4: chuyển loại tham gia.** Trong bảng trên, mọi kết quả "cho phép đăng ký Attendee" ở v1.4 tạo **đơn `pending`** (chưa có suất), không tạo `registered`. Bản ghi `attendee` ở `pending` là bản ghi **hoạt động** (cùng lớp với `registered`, `speaker` `pending`/`approved`): người dùng có đơn đăng ký `pending` không nộp được đơn trình bày (`409 participation_conflict`, phải rút đơn trước) và ngược lại Speaker `pending`/`approved` không nộp được đơn đăng ký tham dự (`409 participation_conflict`). Speaker `rejected`/`withdrawn` và Attendee `cancelled`/`rejected` không cản bản ghi mới. Vì duyệt chuyển `pending → registered` trong cùng lớp hoạt động, duyệt không bao giờ vi phạm `uq_event_participations_active` và không cần kiểm tra xung đột loại lần nữa: bản ghi `attendee` hoạt động và bản ghi `speaker` hoạt động không thể cùng tồn tại ngay từ T1.
 
 #### 2.3.6. Bất biến và nơi thực thi
 
@@ -524,6 +640,21 @@ Mỗi bất biến quan trọng có một tầng chịu trách nhiệm chính; t
 | `users.role` thuộc `user`, `admin` | DB (sau M3) | `ck_users_role` | Loại bỏ giá trị `speaker` khỏi dữ liệu |
 | Mỗi đơn có tối đa một tệp `active` và một tệp `pending` | DB | `uq_speaker_submission_files_one_active`, `uq_speaker_submission_files_one_pending` | Tải lên đồng thời không tạo hai tệp hiện hành |
 | Chương trình công khai không lộ dữ liệu riêng tư | Service (DTO) | Chỉ trường trong danh sách cho phép; chỉ `approved` | `notes_to_admin`, `review_note`, tệp không bao giờ ra public |
+
+**Bất biến bổ sung của v1.4 (Proposed).**
+
+| Bất biến | Tầng thực thi | Cơ chế |
+|---|---|---|
+| Đơn `pending`/`rejected`/`cancelled` không tiêu thụ sức chứa; `registered_count = COUNT(attendee AND registered)` | Service + DB + đối soát | T1, T3, T4 không ghi `events`; T2 `+1`, T5 `-1` bằng biểu thức SQL dưới `events FOR UPDATE`; `ck_events_registered_count_range`; 19.3.1 (không đổi) |
+| Mỗi bản ghi `attendee` tạo từ v1.4 có đúng một dòng `attendee_applications` | Service (cùng transaction) + đối soát | 19.3.6; chiều "cha phải có con" cần ràng buộc trì hoãn hoặc trigger, không dùng ở MVP (giống `speaker_submissions`) |
+| Đơn chỉ trỏ vào bản ghi `attendee` | **DB** | FK ghép `fk_attendee_applications_participation (participation_id, participation_type)` tới `uq_event_participations_id_type`; `ck_attendee_applications_type` |
+| Một đơn cho mỗi bản ghi tham gia | **DB** | `uq_attendee_applications_participation` |
+| Lý do bắt buộc, độ dài hợp lệ | **DB** + service | `ck_attendee_applications_reason`: `char_length(btrim(reason)) BETWEEN 10 AND 1000` |
+| `reviewed_by` và `reviewed_at` cùng có hoặc cùng không | **DB** | `ck_attendee_applications_review` |
+| `registered` do duyệt ⇒ có `reviewed_at`; `rejected` ⇒ có `reviewed_at` và `review_note`; `pending` ⇒ không có quyết định | Service + đối soát | 19.3.6 |
+| Admin không duyệt/từ chối đơn của chính mình | Service | Policy `can_review_attendee_application` → `403 forbidden` |
+| Người `pending`/`rejected` không có quyền của người tham dự đã xác nhận (`online_url`) | Service (policy) | `can_view_online_url` chỉ chấp nhận `attendee` + `registered` |
+| `reason` và `review_note` không xuất hiện trong phản hồi công khai | Service (DTO) | `EventView`, API-16 không có các trường này (8.5.1, 11.4) |
 
 #### 2.3.7. Chuyển đổi từ mô hình v1.2
 
@@ -563,6 +694,8 @@ Chuyển đổi dùng nguyên tắc mở rộng/thu hẹp (expand/contract), mig
 
 **Tác động đến event hiện có.** Event do Speaker v1.2 tạo giữ nguyên dữ liệu; từ M2 chỉ Admin quản lý chúng, `created_by` còn lại để audit. Draft có `speaker_id` vẫn là draft do Admin quản lý; Speaker cũ không tự động gắn vào, và nếu Product muốn họ trình bày, họ nộp đơn sau khi event được publish.
 
+**Đề xuất v1.4: chuyển đổi miền.** Không có dữ liệu bị đổi nghĩa: mọi bản ghi `attendee` `registered`/`cancelled` hiện có giữ nguyên `id`, `pid`, trạng thái, `registered_at`, `cancelled_at` và vẫn được đếm trong `registered_count`; chúng không có dòng `attendee_applications` và không có người duyệt. Chi tiết forward-only, DDL và tương thích ở 6.14, 19.2.4 và 16.7.
+
 #### 2.3.8. Quyết định sản phẩm ảnh hưởng đến yêu cầu
 
 Các điểm sau chưa được Product xác nhận; thiết kế dùng giá trị mặc định khuyến nghị và ghi lại phương án thay thế ở 18.2. Đổi một quyết định chỉ thay đổi các FR được nêu.
@@ -579,7 +712,21 @@ Các điểm sau chưa được Product xác nhận; thiết kế dùng giá tr�
 | Q38 | Admin có mở lại đơn bị từ chối? | Không; người nộp nộp đơn mới | FR-SUB-08 |
 | Q41 | Admin nộp đơn trình bày và ai duyệt? | Được nộp; không tự duyệt (403) | FR-SUB-01, FR-SUB-07 |
 | Q42 | Admin gỡ Speaker đã duyệt? | Không trong MVP; Speaker tự rút | FR-SUB-04 |
-| Q43 | Thời hạn giữ tệp | 30 ngày sau từ chối, rút đơn hoặc hủy event; giữ tệp đã duyệt của event `completed` | FR-FILE-06 |
+| Q43 | Thời hạn giữ tệp | 30 ngày sau từ chối, rút đơn hoặc hủy event; giữ tệp đã duyệt của event `completed`; đơn `pending` của event `completed`: xem Q43 và Q48 ở 18.2 | FR-FILE-06 |
+
+**Quyết định sản phẩm của v1.4 (Proposed).** Chưa được Product xác nhận; thiết kế dùng mặc định bên dưới (đầy đủ ở 18.2.3).
+
+| Mã | Câu hỏi | Mặc định dùng trong mục 2 | FR bị ảnh hưởng |
+|---|---|---|---|
+| Q52 | Lý do tham gia: bắt buộc và độ dài? | Bắt buộc, 10–1000 ký tự sau trim | FR-REG-01 |
+| Q53 | Cho nộp đơn khi event đã đầy? | Không: `409 event_full` (không có waitlist ngầm); đơn đã `pending` trước đó vẫn tồn tại | FR-REG-01, FR-REG-06 |
+| Q54 | Có duyệt được sau `registration_closes_at`? | Có, tới `starts_at` | FR-REG-06 |
+| Q55 | Giới hạn số lần nộp lại | Tối đa 5 đơn mỗi (event, user) | FR-REG-01 |
+| Q56 | Hạn rút đơn `pending` | Tới `starts_at` | FR-REG-02 |
+| Q57 | Đơn `pending` khi event bắt đầu | Giữ `pending`, hiển thị `application_expired`, không tự quyết định | FR-REG-08 |
+| Q58 | Admin tự nộp và tự duyệt | Được nộp; không tự duyệt (`403`), như Q41 | FR-REG-06, FR-ADM-08 |
+| Q59 | Email giao dịch cho đơn | Có: "đã nhận" và "kết quả duyệt", không phụ thuộc preference | FR-NOTI-10..12 |
+| Q60 | Duyệt hàng loạt | Không thuộc MVP | FR-ADM-08 |
 
 ### 2.4. Quản lý event (chỉ Admin)
 
@@ -628,8 +775,8 @@ Bốn mốc cấu hình, tất cả phải không sau `starts_at` (`ck_events_de
 
 | Mốc | Cột | Chặn hành động nào | Mặc định khi `NULL` |
 |---|---|---|---|
-| Hạn đăng ký tham dự | `registration_closes_at` | Đăng ký Attendee mới (FR-REG-01) | `starts_at` |
-| Hạn hủy đăng ký | `cancellation_deadline` | Attendee hủy đăng ký (FR-REG-02) | `starts_at` |
+| Hạn đăng ký tham dự | `registration_closes_at` | Đăng ký Attendee mới (FR-REG-01). **v1.4:** chặn việc *nộp đơn mới*; không chặn Admin duyệt đơn đã nộp (duyệt được tới `starts_at`, Q54) | `starts_at` |
+| Hạn hủy đăng ký | `cancellation_deadline` | Attendee hủy đăng ký (FR-REG-02). **v1.4:** chỉ áp dụng cho đăng ký `registered`; rút đơn `pending` theo `starts_at` (Q56) | `starts_at` |
 | Hạn nộp đơn trình bày | `speaker_application_closes_at` | Nộp đơn mới và sửa đơn `pending` (FR-SUB-01, FR-SUB-03) | `starts_at` |
 | Hạn cập nhật tệp trình bày | `speaker_materials_closes_at` | Khởi tạo tải lên, hoàn tất, xóa tệp (FR-FILE-01..03) | `starts_at` |
 
@@ -641,14 +788,14 @@ Ngoài ra `speaker_applications_enabled` (mặc định `true`) cho phép Admin 
 |---|---|---|---|---|---|---|
 | FR-EVT-01 | Tạo event (API-31) | Admin | `title`, `description`, `starts_at`, `ends_at`, `timezone`, `location`, `capacity`, `registration_closes_at?`, `cancellation_deadline?`, `speaker_applications_enabled?`, `speaker_application_closes_at?`, `speaker_materials_closes_at?`, `max_speakers?` | Vai trò và trạng thái của actor được kiểm tra **trong transaction insert**, trên dòng `users` khóa `FOR SHARE` (5.6). `starts_at > now`, `ends_at > starts_at`. `capacity` 1–100000. `max_speakers` nếu có 1–1000. Bốn mốc ở 2.4.3 nếu có phải `<= starts_at`. Location hợp lệ theo `type`. `speaker_applications_enabled` mặc định `true`. `created_by` là Admin tạo. Không có trường chỉ định Speaker. Không ghi outbox, không gửi email. | `201`, event `draft` | `forbidden`, `validation_failed` |
 | FR-EVT-02 | Xem danh sách event công khai (API-14) | Guest | Lọc, sắp xếp, phân trang | Không bao giờ trả `draft`. Mặc định `status=published` và `starts_at >= now`. Không có bộ lọc hay trường theo Speaker. | Danh sách | `validation_failed` |
-| FR-EVT-03 | Xem chi tiết event (API-15) | Guest | `event_id` | `draft` chỉ hiện với Admin, người khác nhận `404`. `online_url` chỉ hiện với Admin, người có bản ghi Attendee `registered` của event và Speaker có bản ghi `approved` của event. Kèm trạng thái cửa sổ nộp đơn (đối tượng `speaker_application_window` với `enabled`, `closes_at`, `is_open` trong `EventView`, không phải bảng), `max_speakers`, `approved_speaker_count` và `viewer.participation` của người xem. | Chi tiết | `not_found` |
-| FR-EVT-04 | Cập nhật event (API-32) | Admin | Các trường được phép, kể cả `speaker_applications_enabled`, `speaker_application_closes_at`, `speaker_materials_closes_at`, `max_speakers` | `draft`: sửa mọi trường. `published`: sửa nội dung, thời gian, địa điểm, `capacity` (không thấp hơn `registered_count`), các mốc thời hạn, `speaker_applications_enabled` và `max_speakers` (không thấp hơn `approved_speaker_count`). Tắt `speaker_applications_enabled` chặn nộp đơn mới và sửa đơn `pending`; duyệt, từ chối và rút đơn vẫn hoạt động. `cancelled`/`completed`: không sửa. Giá trị sau khi gộp phải thỏa các ràng buộc như FR-EVT-01; chỉ khi `starts_at` thật sự đổi mới yêu cầu nó ở tương lai. Khóa event `FOR UPDATE` rồi khóa actor `FOR SHARE` và kiểm tra quyền trong transaction (7.10). | `200` | `forbidden`, `not_found`, `invalid_state_transition`, `capacity_below_registrations`, `speaker_limit_below_approved`, `validation_failed` |
+| FR-EVT-03 | Xem chi tiết event (API-15) | Guest | `event_id` | `draft` chỉ hiện với Admin, người khác nhận `404`. `online_url` chỉ hiện với Admin, người có bản ghi Attendee `registered` của event và Speaker có bản ghi `approved` của event (**v1.4:** Attendee `pending`, `rejected`, `cancelled` không thấy `online_url`; `viewer.participation` vẫn mô tả đơn `pending` của người xem). Kèm trạng thái cửa sổ nộp đơn (đối tượng `speaker_application_window` với `enabled`, `closes_at`, `is_open` trong `EventView`, không phải bảng), `max_speakers`, `approved_speaker_count` và `viewer.participation` của người xem. | Chi tiết | `not_found` |
+| FR-EVT-04 | Cập nhật event (API-32) | Admin | Các trường được phép, kể cả `speaker_applications_enabled`, `speaker_application_closes_at`, `speaker_materials_closes_at`, `max_speakers` | `draft`: sửa mọi trường. `published`: sửa nội dung, thời gian, địa điểm, `capacity` (không thấp hơn `registered_count`; **v1.4:** đơn `pending` không tính, hạ `capacity` bằng `registered_count` làm mọi lần duyệt tiếp theo trả `event_full`; tăng `capacity` không tự duyệt đơn nào), các mốc thời hạn, `speaker_applications_enabled` và `max_speakers` (không thấp hơn `approved_speaker_count`). Tắt `speaker_applications_enabled` chặn nộp đơn mới và sửa đơn `pending`; duyệt, từ chối và rút đơn vẫn hoạt động. `cancelled`/`completed`: không sửa. Giá trị sau khi gộp phải thỏa các ràng buộc như FR-EVT-01; chỉ khi `starts_at` thật sự đổi mới yêu cầu nó ở tương lai. Khóa event `FOR UPDATE` rồi khóa actor `FOR SHARE` và kiểm tra quyền trong transaction (7.10). | `200` | `forbidden`, `not_found`, `invalid_state_transition`, `capacity_below_registrations`, `speaker_limit_below_approved`, `validation_failed` |
 | FR-EVT-05 | Xóa event (API-33) | Admin | `event_id` | Chỉ `draft` (draft không thể có bản ghi tham gia). Hard delete. Kiểm tra quyền trong transaction như FR-EVT-04. | `204` | `invalid_state_transition` |
 | FR-EVT-06 | Publish event (API-34) | Admin | `event_id` | Từ `draft`. **Không cần Speaker**; publish được khi chưa có đơn nào. Quyền actor được kiểm tra **sau khi** khóa event `FOR UPDATE` và khóa actor `FOR SHARE` trong cùng transaction. `starts_at > now`. Mốc đóng đăng ký tham dự (nếu có) `> now`. Trong **cùng transaction**: cập nhật trạng thái và ghi `outbox_events` (`event.published`, kèm `fanout_upper_bound`). Publish lại event đã `published` trả `200`, không ghi outbox mới. Enqueue sau commit lỗi không đổi kết quả (2.4.1). Sau publish, đăng ký tham dự và nộp đơn trình bày mở theo cấu hình. | `200` | `forbidden`, `invalid_state_transition`, `validation_failed` |
 | FR-EVT-07 | Hủy event (API-35) | Admin | `reason` (1–1000 ký tự) | Từ `published`. Hủy lại event đã `cancelled` trả `200`. Bản ghi tham gia (Attendee và Speaker) giữ nguyên trạng thái; trạng thái hiệu lực suy ra từ event. Event `cancelled` chặn đăng ký tham dự mới và đơn trình bày mới. Tệp của đơn thuộc event đã hủy được xóa sau thời hạn giữ (FR-FILE-06). Kiểm tra quyền trong transaction như FR-EVT-04. | `200` | `invalid_state_transition` |
 | FR-EVT-08 | Tự động hoàn tất | System | — | `published` và `ends_at < now` → `completed`. | — | — |
-| FR-EVT-10 | Danh sách người tham dự (API-36) | Admin | Phân trang | Chỉ bản ghi tham gia `attendee`. Admin thấy tên, email và thời điểm đăng ký. Speaker đã duyệt và Attendee không có endpoint này; họ chỉ thấy số chỗ công khai (`registered_count`, `seats_remaining`). | Danh sách | `forbidden`, `not_found` |
-| FR-EVT-11 | Danh sách mọi event, kể cả draft (API-30) | Admin | Lọc `status`, thời gian, phân trang | Không có bộ lọc theo Speaker. Kèm `registered_count` và `approved_speaker_count`. | Danh sách | `forbidden`, `validation_failed` |
+| FR-EVT-10 | Danh sách người tham dự (API-36) | Admin | Phân trang | Chỉ bản ghi tham gia `attendee`. Admin thấy tên, email và thời điểm đăng ký. **Đề xuất v1.4:** lọc theo `status` (`pending`, `registered`, `rejected`, `cancelled`; mặc định `registered`), kèm `application` (lý do, quyết định) và `summary` (số đơn từng trạng thái, `capacity`, `seats_remaining`); hàng đợi duyệt xuyên event là API-52 (8.6.6, 8.12). Speaker đã duyệt và Attendee không có endpoint này; họ chỉ thấy số chỗ công khai (`registered_count`, `seats_remaining`). | Danh sách | `forbidden`, `not_found` |
+| FR-EVT-11 | Danh sách mọi event, kể cả draft (API-30) | Admin | Lọc `status`, thời gian, phân trang | Không có bộ lọc theo Speaker. Kèm `registered_count` và `approved_speaker_count`. **Đề xuất v1.4:** kèm `pending_application_count` (suy ra bằng truy vấn, không lưu cột; chỉ Admin thấy, không bao giờ có trong `EventView` công khai). | Danh sách | `forbidden`, `validation_failed` |
 
 Mã FR-EVT-09 của v1.2 (danh sách event của Speaker) bị bỏ và không dùng lại.
 
@@ -658,6 +805,24 @@ Mã FR-EVT-09 của v1.2 (danh sách event của Speaker) bị bỏ và không d
 
 **Hiện trạng v1.2.** Bảng `event_registrations` (một dòng mỗi cặp event, user; `uq_event_registrations_event_user`), kích hoạt lại bằng `ON CONFLICT ... DO UPDATE ... WHERE status='cancelled'` trong `src/models/event_registrations.rs`; mọi vai trò đăng ký được. **Đích v1.3.** Bản ghi tham gia `participation_type = 'attendee'` trong `event_participations`; cơ chế khóa và bộ đếm giữ nguyên; thêm kiểm tra xung đột với đơn trình bày. **Chuyển đổi.** M1.
 
+**Đề xuất v1.4 (Proposed): yêu cầu đăng ký dựa trên duyệt.** Các hàng FR-REG-01..05 bên dưới **thay** nội dung cùng mã của bảng v1.3 (giữ làm lịch sử ngay sau đó); FR-REG-06..11 là mới. Nguyên tắc: *nộp đơn không bao giờ đặt chỗ*.
+
+| Mã | Chức năng | Actor | Đầu vào | Quy tắc nghiệp vụ | Kết quả | Lỗi / ngoại lệ |
+|---|---|---|---|---|---|---|
+| FR-REG-01 | Nộp đơn đăng ký tham dự (API-17) | User (đã xác minh, `active`; Admin cũng được) | `event_id`, body `{ "reason" }` | Event `published`. `now < coalesce(registration_closes_at, starts_at)`. `reason` bắt buộc, sau `trim` dài 10–1000 ký tự (Q52). Chưa có bản ghi tham gia hoạt động của (event, user): Attendee `registered` → `already_registered`; Attendee `pending` → `already_applied`; Speaker `pending`/`approved` → `participation_conflict`. `registered_count < capacity` (chỉ để từ chối sớm, **không giữ suất**, Q53). Số bản ghi `attendee` của (event, user) `< max_applications_per_event` (Q55). Trong **một transaction** có khóa `events` rồi các dòng tham gia của (event, user): tạo bản ghi `attendee`/`pending` và `attendee_applications`, ghi outbox `attendee_application.received`. **Không** đổi `registered_count`. Luôn tạo bản ghi mới, không kích hoạt lại bản ghi cũ. | `201` + registration (`status = pending`) | `not_found`, `event_not_open_for_registration`, `already_registered`, `already_applied`, `participation_conflict`, `event_full`, `application_limit_reached`, `validation_failed`, `service_unavailable` |
+| FR-REG-02 | Rút đơn / hủy đăng ký (API-20) | Chủ bản ghi | `registration_id` | Của actor, `attendee` (nếu không: `404`). Đọc lại trạng thái sau khóa. `pending`: event `published`, `now < starts_at` → `cancelled`, **không** đổi bộ đếm (Q56). `registered`: event `published`, `now < coalesce(cancellation_deadline, starts_at)` → `cancelled`, `registered_count - 1`. Đã `cancelled`: `200`. `rejected`: `409 registration_not_active`. | `200` | `not_found`, `withdrawal_window_closed`, `cancellation_window_closed`, `event_not_open_for_registration`, `registration_not_active` |
+| FR-REG-03 | Lịch sử đăng ký và kết quả duyệt (API-18, API-19) | User | `status` (`pending`, `registered`, `rejected`, `cancelled`), `time`, `sort`, phân trang | Chỉ bản ghi `attendee` của chính mình, **mọi lần nộp đơn** (lịch sử). Mỗi mục kèm trạng thái event, `effective_status`, `applied_at`, `registered_at` (thời điểm xác nhận, `null` khi chưa được duyệt) và `application` (`reason`, `reviewed_at`, `review_note` của chính mình; `null` với đăng ký trước v1.4). | Danh sách, chi tiết | `not_found` |
+| FR-REG-04 | Chuyển từ Speaker sang Attendee | User | `event_id` | Không có thao tác riêng: rút đơn trình bày hoặc bị từ chối, rồi nộp đơn bằng FR-REG-01 (kết quả là đơn `pending`, chưa có suất). Quy tắc chuyển loại ở 2.3.5. | Như FR-REG-01 | Như FR-REG-01 |
+| FR-REG-05 | Xem số chỗ | Guest | `event_id` | `capacity`, `registered_count`, `seats_remaining` công khai trên event đã publish; `registered_count` chỉ gồm đơn đã duyệt. **Số đơn `pending` không công khai.** Danh tính Attendee và `reason` không bao giờ công khai. | Trong chi tiết event | — |
+| FR-REG-06 | Duyệt đơn đăng ký (API-50) | Admin | `registration_id`, `review_note?` (≤ 1000) | Bản ghi `attendee`/`pending`. Event `published`, `starts_at > now`, `registered_count < capacity`, người nộp `active`, Admin ≠ người nộp (Q58). Một transaction: `pending → registered`, ghi `reviewed_by`/`reviewed_at`/`review_note`, `registered_count + 1`, outbox `attendee_application.reviewed`. Duyệt bản ghi đã `registered`: `200`. | `200` AdminRegistrationView | `forbidden`, `not_found`, `registration_not_pending`, `event_not_open_for_registration`, `applicant_not_active`, `event_full`, `service_unavailable` |
+| FR-REG-07 | Từ chối đơn đăng ký (API-51) | Admin | `registration_id`, `review_note` (1–1000, bắt buộc) | Bản ghi `pending`; event `published`; Admin ≠ người nộp. `pending → rejected`, ghi quyết định, outbox. Không đổi bộ đếm. Từ chối bản ghi đã `rejected`: `200`, ghi chú giữ nguyên. | `200` | `forbidden`, `not_found`, `registration_not_pending`, `event_not_open_for_registration`, `validation_failed` |
+| FR-REG-08 | Đơn tồn đọng khi event bắt đầu | System | — | Không có chuyển tự động. Đơn `pending` khi `now >= starts_at` hiển thị `effective_status = application_expired`; không duyệt được (`event_not_open_for_registration`, `reason = started`); Admin vẫn từ chối được tới khi event `completed`/`cancelled` (Q57). | — | — |
+| FR-REG-09 | Hàng đợi và chi tiết đơn (API-52, API-53) | Admin | `event_id?`, `status` (mặc định `pending`), `sort`, phân trang | Mặc định xếp theo thời điểm nộp tăng dần. Trả `reason`, người nộp (tên, email), thông tin event (`capacity`, `registered_count`, `seats_remaining`), `can_approve` và lý do bị chặn. | Danh sách, chi tiết | `forbidden`, `not_found`, `validation_failed` |
+| FR-REG-10 | Số liệu cho Admin | Admin | `event_id` | Trong API-36 và API-30: `pending_application_count`, số `registered`, `capacity`, `seats_remaining`. Phân biệt rõ **đơn đã nộp** và **đăng ký đã xác nhận**. | Số liệu | `forbidden`, `not_found` |
+| FR-REG-11 | Đăng ký lại sau `cancelled`/`rejected` | User | Như FR-REG-01 | Là FR-REG-01 với bản ghi và đơn mới; không bỏ qua duyệt; bản ghi cũ giữ làm lịch sử (T6). | `201` `pending` | Như FR-REG-01 |
+
+**Đường cơ sở v1.3 (đã hiện thực, đã Verified cục bộ; bị thay thế bởi bảng v1.4 ở trên khi v1.4 được hiện thực).**
+
 | Mã | Chức năng | Actor | Đầu vào | Quy tắc nghiệp vụ | Kết quả | Lỗi / ngoại lệ |
 |---|---|---|---|---|---|---|
 | FR-REG-01 | Đăng ký tham dự (API-17) | User (đã xác minh, `active`; Admin cũng được) | `event_id` | Event `published`. `now < coalesce(registration_closes_at, starts_at)`. Chưa có tham gia đang hoạt động của cùng event: Attendee `registered` thì `already_registered`; Speaker `pending` hoặc `approved` thì `participation_conflict`. `registered_count < capacity`. Nếu có bản ghi Attendee `cancelled`, bản gần nhất được kích hoạt lại (cùng `pid`); nếu không thì tạo dòng mới. Bản ghi Speaker `rejected` hoặc `withdrawn` không cản đăng ký. Toàn bộ kiểm tra và ghi nằm trong một transaction có khóa dòng event rồi khóa các dòng tham gia của (event, user). Speaker không tính vào sức chứa. | `201` + registration | `not_found` (draft hoặc không tồn tại), `event_not_open_for_registration`, `already_registered`, `participation_conflict`, `event_full`, `service_unavailable` (lock timeout) |
@@ -666,11 +831,11 @@ Mã FR-EVT-09 của v1.2 (danh sách event của Speaker) bị bỏ và không d
 | FR-REG-04 | Chuyển từ Speaker sang Attendee | User | `event_id` | Không có thao tác riêng: người dùng rút đơn (FR-SUB-04) hoặc bị từ chối, rồi đăng ký bằng FR-REG-01. Mỗi bước là một transaction độc lập. Quy tắc chuyển loại ở 2.3.5. | Như FR-REG-01 | Như FR-REG-01 |
 | FR-REG-05 | Xem số chỗ | Guest | `event_id` | `capacity`, `registered_count` và `seats_remaining` là công khai trên event đã publish. Danh tính Attendee không bao giờ công khai. | Trong chi tiết event | — |
 
-Bản ghi Attendee `registered` là tham gia đã xác nhận ngay; không có trạng thái chờ duyệt.
+Đường cơ sở v1.3: bản ghi Attendee `registered` là tham gia đã xác nhận ngay; không có trạng thái chờ duyệt. **Đề xuất v1.4:** câu này không còn đúng; `registered` chỉ có sau khi Admin duyệt (bảng FR-REG v1.4 ở đầu mục này).
 
 ### 2.6. Đơn trình bày và tệp trình bày
 
-Mục mới của v1.3, **chưa hiện thực**; hiện thực ở Phase M3 (đơn, duyệt, chương trình công khai) và M4 (tệp). **Hiện trạng v1.2** chỉ có đơn Speaker toàn cục (2.3.1), không có chủ đề, không có tệp và không có chương trình công khai theo event.
+Mục mới của v1.3, **đã hiện thực** ở Phase M3 (đơn, duyệt, chương trình công khai) và M4 (tệp) trên `main` tại `ce151f1` (routes ở `src/controllers/speaker_submissions.rs` và `src/controllers/admin_speaker_submissions.rs`; kiểm thử live trên MinIO ở `tests/requests/submission_files.rs`). Trước M3 (v1.2) chỉ có đơn Speaker toàn cục (2.3.1), không có chủ đề, không có tệp và không có chương trình công khai theo event.
 
 Mỗi đơn thuộc đúng một event và một user. Nội dung đơn gồm: `topic_title` (bắt buộc, 3–200 ký tự); `topic_description` (tùy chọn, tối đa 5000); `speaker_bio` (tùy chọn, tối đa 2000, công khai sau khi duyệt); `tags` (tùy chọn, tối đa 10, mỗi tag 2–50 ký tự); `estimated_duration_minutes` (tùy chọn, 5–480); `notes_to_admin` (tùy chọn, tối đa 2000, riêng tư). Tên Speaker lấy từ `users.name`, không nhập tay.
 
@@ -679,7 +844,7 @@ Mỗi đơn thuộc đúng một event và một user. Nội dung đơn gồm: `
 | Mã | Chức năng | Actor | Đầu vào | Quy tắc nghiệp vụ | Kết quả | Lỗi / ngoại lệ |
 |---|---|---|---|---|---|---|
 | FR-SUB-01 | Nộp đơn (API-21) | User (đã xác minh, `active`; Admin cũng được) | `topic_title`, các trường tùy chọn ở trên | Event `published`, `speaker_applications_enabled`, `now < coalesce(speaker_application_closes_at, starts_at)`. Chưa có tham gia đang hoạt động của (event, user): Attendee `registered` hoặc đơn `pending`/`approved` thì `participation_conflict`. Tệp không bắt buộc; tải lên sau khi đơn được tạo (FR-FILE-01). Tạo trong **một transaction** bản ghi tham gia `speaker`/`pending` và `speaker_submissions`. Bản ghi `rejected`/`withdrawn` trước đó không cản; đơn mới là bản ghi mới. Không ảnh hưởng sức chứa Attendee. | `201`, đơn `pending` | `not_found` (draft hoặc không tồn tại), `event_not_open_for_speaker_applications`, `participation_conflict`, `validation_failed`, `service_unavailable` |
-| FR-SUB-02 | Xem đơn của mình (API-22, API-23) | Chủ đơn | `status`, phân trang; `submission_id` | Chỉ đơn của chính mình (người khác nhận `404`). Trả trạng thái, trạng thái hiệu lực (`event_cancelled`, `event_completed`), `review_note` (phản hồi của Admin), `notes_to_admin` của mình, tệp hiện hành, cờ `can_edit` và `can_manage_files`. | Danh sách/chi tiết | `not_found` |
+| FR-SUB-02 | Xem đơn của mình (API-22, API-23) | Chủ đơn | `status`, `time`, `event_id`, `sort`, phân trang (lọc/sắp xếp SQL ở 8.8.3; đã hiện thực & kiểm thử tại `tc_sub_09_list_mine_filters_time_event_id_sort_status_and_paginates_in_sql`, lưu ý Q49 vẫn mở nếu đổi ngữ nghĩa lọc `time`); `submission_id` | Chỉ đơn của chính mình (người khác nhận `404`, kể cả Admin). Trả trạng thái, trạng thái hiệu lực (`event_cancelled`, `event_completed`), `review_note` (phản hồi của Admin), `notes_to_admin` của mình, tệp hiện hành, cờ `can_edit` và `can_manage_files`. | Danh sách/chi tiết | `not_found` |
 | FR-SUB-03 | Sửa đơn chờ duyệt (API-24) | Chủ đơn | Các trường nội dung (PATCH) | Chủ đơn mới thấy đơn (người khác nhận `404`). Chỉ sửa khi đơn `pending` và cùng cửa sổ với FR-SUB-01; đơn đã `approved`, `rejected` hoặc `withdrawn` trả `409 submission_not_pending` (trạng thái không cho phép, 7.10). Đơn `approved` không sửa nội dung (2.3.5). Khóa event `FOR SHARE`, bản ghi tham gia `FOR SHARE`, đơn `FOR UPDATE` (5.6). Sửa không làm đổi trạng thái hay thời điểm nộp. | `200` | `not_found`, `submission_not_pending` (đơn không ở `pending`), `event_not_open_for_speaker_applications`, `validation_failed`, `service_unavailable` |
 | FR-SUB-04 | Rút đơn (API-25) | Chủ đơn | `submission_id` | Từ `pending` hoặc `approved`. Event `published` và `now < starts_at`. Rút đơn `approved` giảm `approved_speaker_count` (guarded) trong cùng transaction. Đã `withdrawn` thì trả `200`. Tệp `active` của đơn được xóa sau thời hạn giữ (FR-FILE-06). | `200` | `not_found`, `submission_not_pending` (đơn đã `rejected`), `event_not_open_for_speaker_applications` (`reason`: `cancelled`, `completed`), `withdrawal_window_closed` (đã tới `starts_at`), `service_unavailable` |
 | FR-SUB-05 | Hàng đợi duyệt (API-38) | Admin | `event_id`, `status` (mặc định `pending`), phân trang | Xếp theo `submitted_at` tăng dần. Lọc `status=approved` theo `event_id` cho ra danh sách Speaker đã duyệt của event. | Danh sách | `forbidden`, `validation_failed` |
@@ -697,12 +862,12 @@ Tệp trình bày là PDF hoặc PPTX, lưu ở object storage riêng tư (S3-co
 
 | Mã | Chức năng | Actor | Đầu vào | Quy tắc nghiệp vụ | Kết quả | Lỗi / ngoại lệ |
 |---|---|---|---|---|---|---|
-| FR-FILE-01 | Khởi tạo tải lên (API-26) | Chủ đơn | `filename`, `content_type`, `size_bytes` | Đơn `pending` hoặc `approved`; event `published`; `now < coalesce(speaker_materials_closes_at, starts_at)`. Phần mở rộng `.pdf` hoặc `.pptx` (không phân biệt hoa thường); `content_type` khớp loại; `size_bytes` từ 1 đến `max_size_bytes` (mặc định 25 MB, trần cứng 100 MB). Tạo dòng `pending` **trước**, rồi mới cấp URL ký trước (presigned PUT, TTL 600 giây); object key là `submission-files/<file_pid>`, không lấy từ đầu vào. Mỗi đơn có tối đa một tệp `pending`: nếu đã có, tệp `pending` cũ chuyển `deleted` trong cùng transaction rồi dòng mới được tạo (chủ đơn bắt đầu lại). Mỗi đơn được khởi tạo tối đa `max_upload_inits_per_hour` (mặc định 5) lần trong 60 phút, đếm dưới khóa `speaker_submissions FOR UPDATE`; thêm giới hạn tần suất ở edge. | `201` + URL tải lên | `not_found`, `submission_not_pending` (đơn `rejected` hoặc `withdrawn`), `event_not_open_for_speaker_applications` (`reason`: `cancelled`, `completed`), `materials_window_closed`, `validation_failed`, `upload_limit_reached`, `upload_not_pending` (chỉ khi race vượt qua khóa, lưới an toàn), `service_unavailable` (lock timeout), `internal_server_error` (lỗi ký URL hoặc cấu hình storage cục bộ; 4.5.9) |
+| FR-FILE-01 | Khởi tạo tải lên (API-26) | Chủ đơn | `filename`, `content_type`, `size_bytes` | Đơn `pending` hoặc `approved`; event `published`; `now < coalesce(speaker_materials_closes_at, starts_at)`. Phần mở rộng `.pdf` hoặc `.pptx` (không phân biệt hoa thường); `content_type` khớp loại; `size_bytes` từ 1 đến `max_size_bytes` (mặc định 25 MB, trần cứng 100 MB). Tạo dòng `pending` **trước**, rồi mới cấp URL ký trước (presigned PUT bằng phần TTL còn lại, trần `upload_url_ttl_seconds = 600` giây); object key là `submission-files/<file_pid>`, không lấy từ đầu vào. Mỗi đơn có tối đa một tệp `pending`: nếu đã có, tệp `pending` cũ chuyển `deleted` trong cùng transaction rồi dòng mới được tạo (chủ đơn bắt đầu lại). Mỗi cặp (user, event) được khởi tạo tối đa `max_upload_inits_per_hour` (mặc định 5) lần trong 60 phút, đếm xuyên mọi đơn của cặp đó (kể cả đơn đã rút hoặc bị từ chối) dưới khóa `speaker_submissions FOR UPDATE` và khóa quota `acquire_user_event_upload_quota_lock` (4.5.3) — đã hiện thực & kiểm thử trên MinIO (`minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency`, `minio_presign_remaining_ttl_and_cleanup_purge_grace_boundary`; AWS S3 thật `V27` Pending; giới hạn tần suất ở edge áp dụng ở hạ tầng ngoài). | `201` + URL tải lên | `not_found`, `submission_not_pending` (đơn `rejected` hoặc `withdrawn`), `event_not_open_for_speaker_applications` (`reason`: `cancelled`, `completed`), `materials_window_closed`, `validation_failed`, `upload_limit_reached`, `upload_not_pending` (chỉ khi race vượt qua khóa, lưới an toàn), `service_unavailable` (lock timeout), `internal_server_error` (lỗi ký URL hoặc cấu hình storage cục bộ; 4.5.9) |
 | FR-FILE-02 | Hoàn tất và kiểm tra tệp (API-27) | Chủ đơn | — | Tệp phải đang `pending` và `now() < upload_expires_at + pending_upload_grace_seconds` (4.5.3); hai điều kiện này được kiểm tra **trước** khi gọi storage. Ngoài transaction DB: `stat` kích thước phải bằng `declared_size_bytes` và không quá giới hạn; chỉ khi `stat` trả NotFound mới gán `file_missing` (`403` không bao giờ được coi là object không tồn tại, 4.5.9); đọc vài byte đầu để kiểm chữ ký (`%PDF-` cho PDF, `PK\x03\x04` cho PPTX). Sau đó transaction DB đặt tệp `active` (tệp `active` trước đó thành `superseded` cùng transaction) hoặc `rejected` kèm `rejection_reason` (`file_too_large`, `file_size_mismatch`, `file_signature_mismatch`, `file_missing`). Gọi lại `complete` cho tệp đã `active` trả `200` với tệp hiện hành (idempotent). | `200` tệp `active` | `validation_failed` (tệp bị `rejected`), `upload_expired`, `upload_not_pending` (tệp `rejected`, `expired`, `superseded`, `deleted`), `submission_not_pending`, `materials_window_closed`, `event_not_open_for_speaker_applications`, `service_unavailable` (storage lỗi tạm thời hoặc trả `403`, dòng giữ `pending`; 4.5.9), `internal_server_error` (`stat` thiếu `content_length` hoặc lỗi storage không phân loại được, dòng giữ `pending`; 4.5.9) |
 | FR-FILE-03 | Xóa tệp (API-28) | Chủ đơn | `file_id` | Tệp `pending` hoặc `active` chuyển `deleted` trong hạn cập nhật tệp. Xóa lại tệp đã `deleted` trả `204`. Object được dọn bởi task nền, không xóa đồng bộ trong transaction. | `204` | `not_found`, `upload_not_pending` (tệp `superseded`, `rejected`, `expired`), `materials_window_closed` |
 | FR-FILE-04 | Tải xuống tệp (API-29, API-42) | Chủ đơn (API-29), Admin (API-42) | `file_id` | Chỉ cấp URL tải xuống ký trước (TTL 300 giây) **sau khi** kiểm tra quyền, và chỉ cho tệp `active`. Tệp `superseded`, `rejected`, `expired`, `deleted` không bao giờ tải được. Không có URL công khai. Người khác (kể cả Speaker khác) nhận `404`. | `200 { url, expires_at }` | `not_found`, `internal_server_error` (lỗi ký URL hoặc cấu hình storage cục bộ; 4.5.9) |
 | FR-FILE-05 | Thay tệp | Chủ đơn | Như FR-FILE-01, FR-FILE-02 | Không có endpoint riêng: hoàn tất tải lên mới (FR-FILE-02) đặt tệp mới `active` và tệp cũ `superseded` trong cùng transaction. Tệp `superseded` không tải được và bị xóa object ở lần dọn tiếp theo. | Như FR-FILE-02 | Như FR-FILE-02 |
-| FR-FILE-06 | Dọn dẹp và lưu giữ | System (task `submission_file_cleanup`, mỗi 10 phút) | — | (1) Tệp `pending` quá `upload_expires_at + pending_upload_grace_seconds` → `expired`. (2) Tệp `active` của đơn `rejected` hoặc `withdrawn`, hoặc của event `cancelled`, → `deleted` sau `ended_file_retention_days` (30 ngày). Tệp đã duyệt của event `completed` được giữ (Q43). (3) Với tệp `superseded`, `rejected`, `expired`, `deleted` chưa xóa object: xóa object (object không tồn tại coi là thành công) rồi đặt `object_deleted_at`. Idempotent. | — | — |
+| FR-FILE-06 | Dọn dẹp và lưu giữ | System (task `submission_file_cleanup`, mỗi 10 phút) | — | (1) Tệp `pending` quá `upload_expires_at + pending_upload_grace_seconds` → `expired`. (2) Tệp `active` của đơn `rejected` hoặc `withdrawn`, của event `cancelled`, hoặc của đơn `pending` ở event `completed` (tính từ `events.completed_at`; mặc định đề xuất), → `deleted` sau `ended_file_retention_days` (30 ngày). Tệp đã duyệt của event `completed` được giữ (Q43). (3) Với tệp `superseded`, `rejected`, `expired`, `deleted` chưa xóa object: xóa object (object không tồn tại coi là thành công) rồi đặt `object_deleted_at`. Idempotent. | — | — |
 | FR-FILE-07 | Giới hạn loại và kích thước | System | — | Chỉ PDF và PPTX (không `.ppt`, `.pptm`). Kích thước cấu hình được. Chưa quét mã độc ở MVP (ADR-022); rủi ro tồn dư được ghi nhận ở 11.18. | — | — |
 
 Tệp riêng tư với chủ đơn và Admin; chưa bao giờ công khai (Q37). Chủ đơn không tải lên, thay hoặc xóa được khi đơn đã `rejected` hoặc `withdrawn`.
@@ -730,18 +895,22 @@ Tệp riêng tư với chủ đơn và Admin; chưa bao giờ công khai (Q37). 
 | FR-NOTI-07 | Hủy nhận | User/Guest | Mỗi email có link hủy nhận loại thông báo đó. |
 | FR-NOTI-08 | Không thông báo toàn event khi duyệt Speaker | System | Duyệt, từ chối hay rút đơn không ghi dòng outbox `event.published` và không kích hoạt email gửi cho toàn bộ người đăng ký nhận tin. Không email nào nêu chủ đề của đơn `pending`, `rejected` hoặc `withdrawn`. |
 | FR-NOTI-09 | [Tùy chọn, Q36] Email kết quả duyệt gửi người nộp | System | Không thuộc MVP lõi; mặc định MVP chỉ hiển thị trạng thái và `review_note` ở "Đơn của tôi". Nếu Product chấp thuận làm tính năng bổ sung: email giao dịch (không bị chặn bởi preference tiếp thị) cho **một** người nhận là người nộp, đi qua cùng cơ chế outbox, lease và retry; thiết kế ở 10.13. Không gửi email khi nộp đơn. |
+| FR-NOTI-10 | **[Đề xuất v1.4, Q59]** Email "đã nhận đơn đăng ký" | System | Gửi cho **một** người nhận là người nộp, kích hoạt bởi dòng outbox `attendee_application.received` ghi trong cùng transaction nộp đơn (FR-REG-01). Email giao dịch: không phụ thuộc `notification_preferences`, không có link hủy nhận. Nội dung không chứa `reason`. Bỏ qua (`skipped`) nếu đơn không còn `pending` lúc gửi. Thiết kế ở 10.15. |
+| FR-NOTI-11 | **[Đề xuất v1.4, Q59]** Email "kết quả duyệt đơn đăng ký" | System | Kích hoạt bởi `attendee_application.reviewed` ghi trong cùng transaction duyệt hoặc từ chối (FR-REG-06, FR-REG-07). Một người nhận; nêu "đã được duyệt" hoặc "bị từ chối" và link tới màn hình của người dùng; **không** chứa `review_note`, `reason`, `online_url`. Bỏ qua nếu trạng thái hiện tại không còn khớp quyết định. |
+| FR-NOTI-12 | **[Đề xuất v1.4]** Tách thông báo giao dịch khỏi thông báo quảng bá | System | Email của đơn đăng ký là giao dịch, một người nhận, không đi qua fan-out `event.published` và không phụ thuộc preference `event_published` (opt-in). Duyệt, từ chối hay rút đơn tham dự không bao giờ kích hoạt email hàng loạt. Lỗi gửi không bao giờ làm rollback quyết định duyệt. |
 
 ### 2.8. Administration
 
 | Mã | Chức năng | Quy tắc nghiệp vụ |
 |---|---|---|
-| FR-ADM-01 | Danh sách/chi tiết user (API-43, API-44) | Lọc theo `role` (`user`, `admin`), `status`, tìm theo email/tên. Chi tiết kèm `registration_count` (số bản ghi Attendee) và `speaker_submission_count` (số đơn trình bày). |
-| FR-ADM-02 | Khóa tài khoản (`suspend`, API-45) | Không áp dụng cho chính mình hoặc tài khoản `admin`. Ghi lý do. Tăng `token_version`, tăng `password_reset_generation` và xóa reset token (job reset còn chờ không được phát hành token, kể cả sau khi mở khóa). Khóa tài khoản không tự đổi trạng thái các bản ghi tham gia của user; đơn `pending` của user bị khóa không duyệt được cho đến khi mở khóa (`applicant_not_active`). |
+| FR-ADM-01 | Danh sách/chi tiết user (API-43, API-44) | Lọc theo `role` (`user`, `admin`), `status`, tìm theo email/tên. Chi tiết kèm `registration_count` (số bản ghi Attendee) và `speaker_submission_count` (số đơn trình bày). **Đề xuất v1.4:** thêm `pending_application_count` (số đơn đăng ký tham dự đang `pending` của user). |
+| FR-ADM-02 | Khóa tài khoản (`suspend`, API-45) | Không áp dụng cho chính mình hoặc tài khoản `admin`. Ghi lý do. Tăng `token_version`, tăng `password_reset_generation` và xóa reset token (job reset còn chờ không được phát hành token, kể cả sau khi mở khóa). Khóa tài khoản không tự đổi trạng thái các bản ghi tham gia của user; đơn `pending` của user bị khóa không duyệt được cho đến khi mở khóa (`applicant_not_active`). **Đề xuất v1.4:** cùng quy tắc cho đơn đăng ký tham dự `pending` (duyệt trả `409 applicant_not_active`, từ chối vẫn được; đơn giữ `pending`, không tiêu thụ suất); bản ghi `registered` của user bị khóa giữ nguyên và vẫn chiếm suất. |
 | FR-ADM-03 | Mở khóa (`reactivate`, API-46) | Từ `suspended` về `active`. |
 | FR-ADM-04 | Quản lý mọi event | Admin là actor duy nhất quản lý event: FR-EVT-01..07, FR-EVT-10, FR-EVT-11. Không có Owner và không có thao tác gán Speaker. |
 | FR-ADM-05 | Quản lý email lỗi (API-47, API-48) | Xem danh sách, retry từng bản ghi `failed`. |
-| FR-ADM-06 | Tạo Admin | Chỉ qua CLI task `create_admin` trên server, không có API. |
+| FR-ADM-06 | Cấp và thu hồi vai trò Admin | Hai đường: (1) CLI task `create_admin` trên server (Operator, chỉ cấp Admin cho user đã có); (2) `PATCH /api/v1/admin/users/{user_id}/role` (API-49), body `{"role": "user" \| "admin"}`, do Admin `active` gọi cho tài khoản khác (không tự đổi vai trò của chính mình, `403`). Đổi vai trò thật tăng `token_version` (token cũ nhận `401`); đặt lại đúng vai trò hiện tại trả `200` và không tăng `token_version`. Chỉ ghi log `user_role_changed`, chưa có bảng audit DB (phụ thuộc quyết định mở Q51 / V53). **Chính sách đã chốt (Q51, 2026-11-15): không được hạ vai trò hoặc vô hiệu hóa Admin `active` cuối cùng — đã hiện thực & kiểm chứng (V52):** `change_role` khóa actor/target và danh sách Admin `active` theo `users.id` tăng dần (`FOR UPDATE`) rồi kiểm tra `can_demote_active_admin`, trả `409 last_admin_protected` khi hạ Admin `active` cuối cùng kể cả khi đồng thời (`tc_role_07..09` và `role_concurrency::*`). Vế "vô hiệu hóa" tiếp tục được `can_change_user_status` cấm khóa mọi Admin (TC-AZ-09). |
 | FR-ADM-07 | Duyệt đơn trình bày | Hàng đợi, chi tiết, tải tệp (API-42), duyệt và từ chối: FR-SUB-05..08 và FR-FILE-04. Mọi route nằm dưới `/api/v1/admin/*` dùng `RequireAdmin`; service vẫn kiểm tra policy trên dữ liệu đã khóa. |
+| FR-ADM-08 | **[Đề xuất v1.4]** Duyệt đơn đăng ký tham dự | Hàng đợi, chi tiết, duyệt, từ chối: FR-REG-06, FR-REG-07, FR-REG-09 (API-50..53). Mọi route `/api/v1/admin/*` dùng `RequireAdmin`; service gọi `can_review_attendee_application` trên dữ liệu đã khóa. Admin không duyệt đơn của chính mình (`403`, Q58) và không có duyệt hàng loạt (Q60). |
 
 **Hiện trạng v1.2.** `POST /admin/users/{id}/revoke-speaker` (#41) đổi `role` về `user` và tăng `token_version`; chi tiết user có `managed_event_count` (số event có `speaker_id` là user đó); FR-ADM-04 cho phép gán lại Speaker. **Đích v1.3.** Các thao tác này bỏ cùng với Speaker toàn cục. **Chuyển đổi.** M2 bỏ `managed_event_count` và gán Speaker; M3 bỏ `revoke-speaker`.
 
@@ -768,7 +937,7 @@ Các con số dưới đây là **[Target]**: mục tiêu thiết kế cần Pro
 | Chỉ số | [Target] |
 |---|---|
 | p95 latency API đọc (danh sách, chi tiết event, chương trình công khai) | < 300 ms ở tải dự kiến |
-| p95 latency đăng ký tham dự, nộp đơn trình bày | < 500 ms, kể cả khi tranh chấp trên một event |
+| p95 latency đăng ký tham dự (v1.4: nộp đơn đăng ký và duyệt đơn), nộp đơn trình bày | < 500 ms, kể cả khi tranh chấp trên một event |
 | p95 latency duyệt/từ chối đơn | < 500 ms, kể cả khi nhiều Admin duyệt đồng thời trên một event |
 | p95 latency cấp URL ký trước (khởi tạo tải lên, URL tải xuống) | < 300 ms; ký URL là phép tính cục bộ, không gọi storage |
 | p95 latency hoàn tất tải lên (API-27) | < 2 giây với tệp 25 MB; chỉ `stat` và đọc vài byte đầu, không tải toàn bộ tệp (V23) |
@@ -782,12 +951,12 @@ Các biện pháp: index theo truy vấn chính (mục 6), phân trang bắt bu�
 
 - API stateless (JWT), có thể chạy nhiều instance sau load balancer; SPA là tệp tĩnh trong cùng image.
 - Worker scale bằng `queue.num_workers` và số process; Postgres queue dùng `FOR UPDATE SKIP LOCKED` cho dequeue đồng thời [Loco].
-- Giới hạn đã biết: (1) đăng ký tham dự, nộp đơn và duyệt đơn trên **một** event được tuần tự hóa bởi khóa dòng event; (2) PostgreSQL là điểm nghẽn chung cho dữ liệu và queue; (3) dung lượng object storage tăng theo số tệp được giữ (tệp đã duyệt của event `completed` được giữ, Q43). Ngưỡng cần chuyển hướng ghi trong ADR-009, ADR-010, ADR-011, ADR-020.
+- Giới hạn đã biết: (1) đăng ký tham dự, nộp đơn và duyệt đơn trên **một** event được tuần tự hóa bởi khóa dòng event (**Đề xuất v1.4:** nộp đơn đăng ký và duyệt/từ chối đơn đăng ký cũng đi qua khóa này; `pending_application_count` là truy vấn `COUNT` có chỉ mục, chỉ chuyển sang bộ đếm lưu nếu đo được cần, V57); (2) PostgreSQL là điểm nghẽn chung cho dữ liệu và queue; (3) dung lượng object storage tăng theo số tệp được giữ (tệp đã duyệt của event `completed` được giữ, Q43). Ngưỡng cần chuyển hướng ghi trong ADR-009, ADR-010, ADR-011, ADR-020.
 
 ### 3.4. Reliability
 
 - Không mất yêu cầu thông báo khi publish đã commit, với điều kiện database còn nguyên và worker/scheduler hoạt động trở lại (outbox + sweep).
-- Không vượt sức chứa, không vượt giới hạn Speaker, không có hai tham gia đang hoạt động của cùng người ở cùng event (bảo đảm ở tầng DB bằng khóa, partial unique index, CHECK; 6.11).
+- Không vượt sức chứa, không vượt giới hạn Speaker, không có hai tham gia đang hoạt động của cùng người ở cùng event (bảo đảm ở tầng DB bằng khóa, partial unique index, CHECK; 6.11). **Đề xuất v1.4:** đơn đăng ký `pending`, `rejected` và đã rút không chiếm sức chứa (ADR-025).
 - Email: **at-least-once** ở mức nỗ lực, có chống trùng ở tầng ứng dụng. Không cam kết exactly-once (xem 10.8).
 - Mọi việc bất đồng bộ có trạng thái trong DB được phục hồi bằng lease hết hạn + scheduler sweep, không phụ thuộc vào retry hay reaper của Loco. Số lần thử có giới hạn, kể cả khi worker chết giữa chừng (10.4).
 - Email xác minh/reset là best-effort có retry giới hạn; người dùng luôn có đường tự phục hồi ("gửi lại") (7.2, ADR-014).
@@ -819,7 +988,7 @@ Các biện pháp: index theo truy vấn chính (mục 6), phân trang bắt bu�
 ### 3.8. Data Integrity
 
 - Ràng buộc nghiệp vụ quan trọng được bảo vệ ở **cả hai tầng**: service kiểm tra để trả lỗi rõ ràng; DB có FK, UNIQUE, partial unique index, CHECK để chặn trường hợp lọt (bảng bất biến ở 6.11.5).
-- Trạng thái của đơn trình bày chỉ lưu ở một chỗ (`event_participations.status`); `speaker_submissions` không có cột trạng thái (6.2.3).
+- Trạng thái của đơn trình bày chỉ lưu ở một chỗ (`event_participations.status`); `speaker_submissions` không có cột trạng thái (6.2.3). **Đề xuất v1.4:** cùng nguyên tắc cho `attendee_applications` (không có cột trạng thái; quyết định duyệt chỉ gồm người duyệt, thời điểm, ghi chú).
 - Mọi timestamp là `timestamptz`, lưu UTC.
 - Không xóa cứng dữ liệu có giá trị lịch sử (đăng ký, đơn trình bày, event đã publish; dữ liệu v1.2 chỉ xóa theo 16.3 và Q39). Dòng metadata tệp được giữ khi object bị dọn (Q46).
 
@@ -838,7 +1007,7 @@ Job queue nằm trong cùng database nên được backup cùng lúc. Sau khi kh
 
 ## 4. System Architecture
 
-**Hiện trạng v1.2.** Sơ đồ của bản trước đặt frontend React/Next.js trên một static hosting/CDN riêng, gọi API khác origin qua CORS, và không có object storage. Backend thực tế trên `main` chưa phục vụ SPA nào (chưa có mã frontend) và chưa dùng storage. **Đích v1.3.** Một Docker image chứa backend và bản build của SPA; API process phục vụ SPA và `/api/v1` trên **cùng origin**; tệp trình bày nằm ở object storage riêng tư. **Chuyển đổi.** Storage ở M4; SPA và `static` middleware ở release đầu tiên đưa SPA vào image (16.3.10).
+**Hiện trạng v1.2.** Sơ đồ của bản trước đặt frontend React/Next.js trên một static hosting/CDN riêng, gọi API khác origin qua CORS, và không có object storage. Tại thời điểm v1.2, backend chưa phục vụ SPA nào (chưa có mã frontend) và chưa dùng storage; từ `ce151f1` dự án Vite nằm ở `frontend/` và storage đã dùng ở M4. **Đích v1.3.** Một Docker image chứa backend và bản build của SPA; API process phục vụ SPA và `/api/v1` trên **cùng origin**; tệp trình bày nằm ở object storage riêng tư. **Chuyển đổi.** Storage ở M4; SPA và `static` middleware ở release đầu tiên đưa SPA vào image (16.3.10).
 
 ### 4.1. System Context Diagram
 
@@ -917,7 +1086,7 @@ flowchart TB
     subgraph http["HTTP layer"]
         mw["Middleware [Loco]<br/>request_id, logger, limit_payload, timeout_request,<br/>catch_panic, secure_headers, remote_ip, static"]
         ext["Extractors [App]<br/>CurrentUser, OptionalUser, RequireAdmin, ValidJson, ValidQuery"]
-        ctrl["controllers/* [App]<br/>auth, me, events, registrations, speaker_submissions,<br/>submission_files, notification_preferences,<br/>admin_events, admin_speaker_submissions, admin_users, admin_notifications"]
+        ctrl["controllers/* [App]<br/>auth, me, events, registrations, speaker_submissions,<br/>submission_files, notification_preferences,<br/>admin_events, admin_speaker_submissions, admin_registrations [v1.4], admin_users, admin_notifications"]
         views["views/* [App]<br/>response DTO"]
     end
 
@@ -926,7 +1095,7 @@ flowchart TB
         s_id["services::identity"]
         s_adm["services::admin_users"]
         s_evt["services::events"]
-        s_reg["services::registrations"]
+        s_reg["services::registrations<br/>(v1.4: nộp đơn, rút, hủy, duyệt, từ chối)"]
         s_sub["services::submissions"]
         s_file["services::submission_files"]
         s_noti["services::notifications"]
@@ -993,6 +1162,8 @@ Giao tiếp giữa các module là **gọi hàm trong cùng process**. Không c�
 Mục này mô tả cách hệ thống lưu và phân phối tệp trình bày (PDF, PPTX) mà người nộp đơn trình bày đính kèm. Schema nằm ở 6.6 và 6.7, API ở 8.8 và 8.9, luồng nghiệp vụ ở 9.6 đến 9.8, kiểm soát truy cập ở 11.18, cấu hình ở 13.
 
 **Hiện trạng v1.2.** Chưa có tệp nhị phân nào trong hệ thống. `Cargo.toml` không bật feature lưu trữ nào của `loco-rs` (`features = ["auth", "cli", "with-db", "cache_inmem", "worker", "db-postgres", "compression", "generators", "mailer"]`), `config/*.yaml` không có khối `storage:`, nginx giới hạn `client_max_body_size 1m` và Loco `limit_payload` là 1 MB.
+
+**Tại `ce151f1`.** Feature `storage_aws_s3` đã bật, khối `storage:` có trong `config/*.yaml`, và luồng tệp (API-25 đến API-29, API-42) đã hiện thực trong `src/services/submission_files.rs`. Mọi kiểm chứng storage ở HEAD chạy trên MinIO; chưa có lần chạy nào với AWS S3 thật (xem 4.5.9, V18, V19, V27, V28).
 
 **Đích v1.3.** Metadata và quyền sở hữu nằm trong PostgreSQL (`speaker_submission_files`); nội dung tệp nằm trong **object storage riêng tư** tương thích S3 (MinIO cho development, S3 hoặc dịch vụ tương thích cho production; thiết kế không cố định tài khoản AWS, Region hay nền tảng). Trình duyệt tải lên và tải xuống trực tiếp với object storage bằng **URL ký trước (presigned URL)** ngắn hạn do API cấp sau khi đã phân quyền. Thông tin xác thực của storage chỉ tồn tại trong tiến trình backend. Tích hợp nằm trong modular monolith hiện có: một service `submission_files`, một task `submission_file_cleanup`, và `ctx.storage` của Loco. Không xây nền tảng media tổng quát (không thumbnail, không chuyển đổi định dạng, không CDN).
 
@@ -1064,18 +1235,43 @@ stateDiagram-v2
 |---|---|---|---|
 | `pending` | Dòng đã tạo, URL PUT đã cấp, chưa complete | Không | Có thể chưa có, đang được tải lên, hoặc đã có |
 | `active` | Đã kiểm tra, là tệp hiện hành duy nhất của đơn | **Có** (chỉ trạng thái này) | Có |
-| `superseded` | Bị thay bởi tệp `active` mới hơn | Không | Bị xóa ở lần cleanup kế tiếp |
-| `rejected` | Complete không đạt kiểm tra; có `rejection_reason` | Không | Bị xóa bởi cleanup |
-| `expired` | `pending` không được complete trước `upload_expires_at` cộng `pending_upload_grace_seconds` (upload bỏ dở) | Không | Bị xóa bởi cleanup (nếu có) |
-| `deleted` | Chủ đơn xóa, hoặc retention, hoặc bị thay bởi lần init mới khi còn `pending` | Không | Bị xóa bởi cleanup |
+| `superseded` | Bị thay bởi tệp `active` mới hơn | Không cấp URL mới (URL đã cấp trước đó vẫn dùng được tới hết TTL) | Bị xóa ở lần cleanup kế tiếp |
+| `rejected` | Complete không đạt kiểm tra; có `rejection_reason` | Không cấp URL mới (URL đã cấp trước đó vẫn dùng được tới hết TTL) | Bị xóa bởi cleanup |
+| `expired` | `pending` không được complete trước `upload_expires_at` cộng `pending_upload_grace_seconds` (upload bỏ dở) | Không cấp URL mới (URL đã cấp trước đó vẫn dùng được tới hết TTL) | Bị xóa bởi cleanup (nếu có) |
+| `deleted` | Chủ đơn xóa, hoặc retention, hoặc bị thay bởi lần init mới khi còn `pending` | Không cấp URL mới (URL đã cấp trước đó vẫn dùng được tới hết TTL) | Bị xóa bởi cleanup |
 
 Mỗi đơn có tối đa một tệp `active` và một tệp `pending` (hai partial unique index ở 6.7). Cột trạng thái của tệp chỉ nằm ở `speaker_submission_files.status`; trạng thái đơn chỉ nằm ở `event_participations.status` (6.6), không lặp ở bảng nào khác.
 
-**Quy tắc init khi đã có tệp `pending`.** Dưới khóa `speaker_submissions FOR UPDATE` (5.6), nếu đơn đang có tệp `pending` thì service chuyển nó sang `deleted` trong cùng transaction rồi tạo dòng mới (chủ đơn bắt đầu lại). URL cũ có thể còn hiệu lực tới `upload_expires_at`, nhưng lệnh complete của dòng cũ sẽ nhận `409 upload_not_pending`, và object của nó chỉ bị xóa sau `upload_expires_at` (xem điều kiện xóa object ở 4.5.6) nên một lần `PUT` muộn không để lại object mồ côi vĩnh viễn. Vi phạm `uq_speaker_submission_files_one_pending` (23505) chỉ còn là lưới an toàn và ánh xạ sang `upload_not_pending`.
+**Quy tắc init khi đã có tệp `pending`.** Dưới khóa `speaker_submissions FOR UPDATE` (5.6), nếu đơn đang có tệp `pending` thì service chuyển nó sang `deleted` trong cùng transaction rồi tạo dòng mới (chủ đơn bắt đầu lại). URL cũ có thể còn hiệu lực tới `upload_expires_at`, nhưng lệnh complete của dòng cũ sẽ nhận `409 upload_not_pending`, và object của nó chỉ bị xóa sau khi URL PUT đã hết hạn cộng một biên an toàn (`pending_upload_grace_seconds`, 4.5.6). Điều này giảm khả năng, nhưng không chứng minh, rằng một `PUT` đang chạy không tạo lại object sau lần xóa; phần còn lại được phát hiện bằng đối soát (19.3.2). Hành vi `PUT` chậm vượt `upload_expires_at` và xóa sau biên grace đã được kiểm chứng **trên MinIO** (`minio_slow_put_spanning_expiry_and_grace_purge_behavior`, `tests/requests/submission_files.rs`), còn **AWS S3 thật** vẫn chưa kiểm chứng (V35). Vi phạm `uq_speaker_submission_files_one_pending` (23505) chỉ còn là lưới an toàn và ánh xạ sang `upload_not_pending`.
 
-**Giới hạn khởi tạo mỗi đơn.** Vì URL PUT của dòng `pending` bị thay hoặc bị xóa vẫn có hiệu lực tới `upload_expires_at`, ràng buộc "một dòng `pending`" không giới hạn số URL còn sống. Vẫn dưới khóa `speaker_submissions FOR UPDATE`, trước khi chuyển dòng cũ và tạo dòng mới, service đếm `SELECT count(*) FROM speaker_submission_files WHERE submission_id = $1 AND created_at > now() - interval '1 hour'` (dùng `ix_speaker_submission_files_submission_created`); nếu kết quả đã bằng `max_upload_inits_per_hour` (mặc định 5) thì trả `409 upload_limit_reached` và không tạo dòng. Vì `upload_url_ttl_seconds` không quá 3600, mọi URL PUT còn hiệu lực của một đơn đều được tạo trong 60 phút gần nhất, nên một đơn có tối đa 5 URL PUT còn sống cùng lúc. Một user có tối đa một đơn hoạt động mỗi event, nên số URL còn sống của một user không vượt 5 nhân số event mà user đang có đơn `pending` hoặc `approved`.
+**Hạn của URL và `upload_expires_at`.** `upload_expires_at` trong DB phải là cận trên của hạn thực của URL đã ký. Vì dòng được commit trước khi ký (row first, URL second), thời lượng đưa vào `presign_put` là phần còn lại `upload_expires_at − now()` tại thời điểm ký (tối thiểu 1 giây qua `compute_remaining_upload_presign_ttl` ở `src/services/submission_files.rs`), không phải `upload_url_ttl_seconds` nguyên vẹn; nếu không, hạn thực của URL muộn hơn `upload_expires_at` đúng bằng độ trễ giữa lúc tính hạn và lúc ký (gồm thời gian commit), và cleanup có thể xóa object trước khi URL hết hạn. `expires_at` trả cho client là `upload_expires_at`. **Đã hiện thực & kiểm chứng cục bộ (V37):** `init_upload` ký PUT bằng `compute_remaining_upload_presign_ttl(expires_at_utc, Utc::now())`, được kiểm chứng bởi unit test `compute_remaining_upload_presign_ttl_clamps_and_truncates_safely` và test MinIO `minio_presign_remaining_ttl_and_cleanup_purge_grace_boundary` (`tests/requests/submission_files.rs`).
 
-**Quy tắc complete.** Thứ tự kiểm tra cố định, khớp 4.5.9, 9.8 và TC-FILE-17 (c). (0) Xác thực và phân quyền (chủ đơn, 7.10). (1) Đọc dòng tệp không khóa để lấy `object_key`, `declared_size_bytes`, `file_kind`, `status`, `upload_expires_at`, rồi quyết định **trước khi gọi storage**: dòng đã `active` trả `200` (idempotent); dòng không `pending` trả `409 upload_not_pending`; `now() >= upload_expires_at + pending_upload_grace_seconds` trả `409 upload_expired`. Vì vậy một upload đã hết hạn không bao giờ chạm tới storage, và một `403` kéo dài không thể giữ cho upload đã hết hạn tiếp tục nhận `503`. (2) Chỉ với dòng `pending` còn trong hạn: gọi `stat` và đọc vài byte đầu, **ngoài** transaction, rồi phân loại kết quả theo 4.5.9 (`503`, `500` hoặc `400` đều trả ngay, không mở transaction). (3) Khi mọi kiểm tra ở (2) đạt: mở transaction, khóa theo thứ tự `events FOR SHARE` → `event_participations FOR SHARE` → `speaker_submissions FOR UPDATE` → `speaker_submission_files FOR UPDATE`, đọc lại trạng thái dòng tệp và đơn rồi quyết định (kiểm tra lại dưới khóa, cùng điều kiện như bước 1). Complete chấp nhận khi `status = 'pending'` và `now() < upload_expires_at + pending_upload_grace_seconds` (grace cho phép hoàn tất sau một lần PUT kéo dài), đơn ở `pending` hoặc `approved`, event `published`, và còn trong hạn `speaker_materials_closes_at`. Complete lặp lại trên tệp đã `active` là idempotent (`200`, cùng nội dung). Nếu đơn đã bị rút hoặc hết hạn cập nhật trong lúc kiểm tra, trả `409 materials_window_closed`; dòng tệp vẫn `pending` và sẽ hết hạn.
+**Giới hạn khởi tạo theo (user, event).** URL PUT đã ký không bị thu hồi khi dòng tệp bị thay, bị xóa, hoặc khi đơn bị rút hay bị từ chối. Vì vậy quota phải gắn với đối tượng sống lâu hơn một đơn: cặp (`user`, `event`), không phải `submission_id`. Một đơn đã `withdrawn` rồi nộp lại tạo `event_participations` và `speaker_submissions` mới (2.3.5); nếu đếm theo `submission_id`, bộ đếm của đơn mới bằng 0 và user có thêm `max_upload_inits_per_hour` URL PUT mới trong khi các URL của đơn cũ vẫn còn sống (init 5 lần, rút đơn, nộp lại, init 5 lần nữa: 10 URL còn sống ở một event, và lặp lại được).
+
+Thuật toán đích của API-26 (sau các kiểm tra quyền và trạng thái, vẫn dưới thứ tự khóa `events FOR SHARE` → `event_participations FOR SHARE` → `speaker_submissions FOR UPDATE`):
+
+1. Lấy khóa quota của cặp (`user_id`, `event_id`) bằng `pg_advisory_xact_lock(hashtextextended('submission_file_quota:' || user_id || ':' || event_id, 0))` (helper `acquire_user_event_upload_quota_lock` ở `src/models/speaker_submission_files.rs`), sau khi đã giữ `speaker_submissions FOR UPDATE` và trước khi đếm. Khóa này được giữ trong lúc bước 3 khóa dòng `speaker_submission_files` (cập nhật dòng `pending` cũ), tức nằm **trước** `speaker_submission_files` trong thứ tự khóa. Nó không tạo chu trình vì không đường nào lấy khóa quota sau khi đã giữ khóa dòng `speaker_submission_files`: complete lỗi nội dung chỉ khóa một dòng tệp và không lấy khóa quota. Phương án thay thế `users FOR UPDATE` của actor **không dùng được nếu giữ nguyên thứ tự khóa** (`users` là khóa cuối, sau `speaker_submission_files`), vì nó phải được lấy trước khi đếm và trước khi cập nhật dòng tệp; chỉ chọn nó nếu sửa chính thức thứ tự khóa. **Đã xác nhận & hiện thực bằng advisory lock (V32)**, kèm migration `m20261306_000001_add_participation_user_event_index` (`ix_event_participations_user_event`, V33).
+2. Đếm mọi dòng tệp của user ở event này, **không phân biệt trạng thái dòng tệp và trạng thái đơn** (kể cả `deleted`, `rejected`, `expired`, đơn `withdrawn` hay `rejected`):
+
+```sql
+-- Tham chiếu, không phải file migration. $user, $event: id nội bộ.
+SELECT count(*)
+  FROM speaker_submission_files f
+  JOIN speaker_submissions s ON s.id = f.submission_id
+  JOIN event_participations p ON p.id = s.participation_id
+ WHERE p.user_id = $user AND p.event_id = $event
+   AND f.created_at > now() - interval '1 hour';
+```
+
+3. Nếu kết quả đã bằng `max_upload_inits_per_hour` (mặc định 5) thì trả `409 upload_limit_reached` và không tạo dòng. Ngược lại mới chuyển dòng `pending` cũ sang `deleted` và tạo dòng mới.
+
+Vì `upload_url_ttl_seconds` không quá 3600 (kiểm tra boot, 13.4.2; `src/settings.rs:368-372`), mọi URL PUT còn hiệu lực được tạo trong 60 phút gần nhất, nên mỗi (user, event) có tối đa `max_upload_inits_per_hour` URL PUT còn sống, bất kể số đơn đã nộp, rút hay bị từ chối ở event đó. Trần theo user cho toàn hệ thống là `max_upload_inits_per_hour` nhân số event mà user còn init được; có đặt thêm quota theo tài khoản (mọi event) hay không là câu hỏi mở Q47. Quota đếm số lần cấp URL, không phải số URL sống, nên rút đơn hay xóa tệp không hoàn quota trong cửa sổ 60 phút.
+
+Giới hạn byte: storage không cưỡng chế dung lượng một `PUT`. `max_size_bytes` chỉ ràng buộc giá trị khai báo ở API-26 và kích thước thực đo bằng `stat` ở API-27, tức sau khi object đã được ghi. Quota giới hạn **số URL**, không giới hạn tổng byte có thể ghi trong TTL (R1, RR1 giữ nguyên là rủi ro tồn dư).
+
+> **Trạng thái mã (đã khắc phục V31, V32, V33 — Verified locally trên PG 17 & MinIO).** `init_upload` (`src/services/submission_files.rs`) giữ `speaker_submissions FOR UPDATE`, gọi `acquire_user_event_upload_quota_lock` (`pg_advisory_xact_lock`, V32) và đếm xuyên mọi đơn của cặp `(user_id, event_id)` qua `count_inits_since_for_user_event` (`JOIN speaker_submissions -> event_participations`, `src/models/speaker_submission_files.rs`, V31); migration M6 `m20261306_000001_add_participation_user_event_index` bổ sung index `(user_id, event_id, participation_type)` (đã đo `EXPLAIN (ANALYZE, BUFFERS)`: `Index Scan using ix_event_participations_user_event`, V33). Kiểm chứng qua `minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency` (`tests/requests/submission_files.rs`) và `tests_e2e`.
+
+**Quy tắc complete.** Thứ tự kiểm tra cố định, khớp 4.5.9, 9.8 và TC-FILE-17 (c). (0) Xác thực và phân quyền (chủ đơn, 7.10). (1) Đọc dòng tệp không khóa để lấy `object_key`, `declared_size_bytes`, `file_kind`, `status`, `upload_expires_at`, rồi quyết định **trước khi gọi storage**: dòng đã `active` trả `200` (idempotent); dòng không `pending` trả `409 upload_not_pending`; `now() >= upload_expires_at + pending_upload_grace_seconds` trả `409 upload_expired`. Vì vậy một upload đã hết hạn không bao giờ chạm tới storage, và một `403` kéo dài không thể giữ cho upload đã hết hạn tiếp tục nhận `503`. (2) Chỉ với dòng `pending` còn trong hạn: gọi `stat` và đọc vài byte đầu, **ngoài** transaction, rồi phân loại kết quả theo 4.5.9. Lỗi hạ tầng (`503`, `500`) trả ngay, giữ dòng `pending`, không mở transaction. Lỗi nội dung (`400`: `file_missing`, `file_too_large`, `file_size_mismatch`, `file_signature_mismatch`) mở một transaction ngắn: khóa dòng tệp `FOR UPDATE` (chỉ một khóa, không tạo chu trình với thứ tự khóa), đọc lại trạng thái rồi quyết định: `active` thì commit và trả `200` (một complete khác đã thành công trước); `pending` thì chuyển `pending → rejected` kèm `rejection_reason` và `ended_at`, commit, rồi trả `400`; trạng thái khác (`deleted` do init lại hoặc API-28, `expired`, `superseded`, `rejected`) thì không ghi gì và trả `409 upload_not_pending`. (3) Khi mọi kiểm tra ở (2) đạt: mở transaction, khóa theo thứ tự `events FOR SHARE` → `event_participations FOR SHARE` → `speaker_submissions FOR UPDATE` → `speaker_submission_files FOR UPDATE`, đọc lại trạng thái dòng tệp và đơn rồi quyết định (kiểm tra lại dưới khóa, cùng điều kiện như bước 1). Complete chấp nhận khi `status = 'pending'` và `now() < upload_expires_at + pending_upload_grace_seconds` (grace cho phép hoàn tất sau một lần PUT kéo dài), đơn ở `pending` hoặc `approved`, event `published`, và còn trong hạn `speaker_materials_closes_at`. Dưới khóa, nhánh `active` được kiểm tra **trước** nhánh "không `pending`": hai complete đồng thời cùng thành công cho một tệp thì cả hai trả `200`; lượt sau chờ khóa, thấy `active` và trả `200`, không phải `409`. `409 upload_not_pending` chỉ dành cho tệp `deleted`, `expired`, `superseded`, `rejected`. Complete lặp lại trên tệp đã `active` là idempotent (`200`, cùng nội dung). Cập nhật `pending → rejected` luôn có điều kiện trạng thái (mã: khóa `FOR UPDATE` rồi kiểm tra `pending` trước khi ghi, tương đương `UPDATE ... WHERE status = 'pending'`); nếu không còn `pending` thì đọc lại và trả kết quả theo quy tắc idempotency này. Nếu đơn đã bị rút hoặc hết hạn cập nhật trong lúc kiểm tra, trả `409 materials_window_closed`; dòng tệp vẫn `pending` và sẽ hết hạn.
 
 #### 4.5.4. Phương án tải lên
 
@@ -1093,7 +1289,7 @@ Rủi ro tồn dư của phương án này và biện pháp giảm nhẹ nằm �
 
 #### 4.5.5. Tải xuống
 
-API cấp URL tải xuống ký trước bằng `ctx.storage.presign_get` với TTL `download_url_ttl_seconds` ([Target] 300 giây), chỉ sau khi phân quyền trên dòng đã nạp từ DB: chủ đơn qua API-29 hoặc Admin qua API-42 (`can_download_submission_file`), và chỉ cho tệp `active`. Người không có quyền xem đơn nhận `404`; người xem được nhưng không đủ quyền nhận `403` (BOLA, 7.10). Không cấp URL cho tệp `superseded`, `rejected`, `expired`, `deleted`, và không cấp URL công khai cho chương trình công khai (Q37: tệp không công khai).
+API cấp URL tải xuống ký trước bằng `ctx.storage.presign_get` với TTL `download_url_ttl_seconds` ([Target] 300 giây), chỉ sau khi phân quyền trên dòng đã nạp từ DB: chủ đơn qua API-29 hoặc Admin qua API-42 (`can_download_submission_file`), và chỉ cho tệp `active`. Người không có quyền xem đơn nhận `404`; người xem được nhưng không đủ quyền nhận `403` (BOLA, 7.10). Không cấp URL mới cho tệp `superseded`, `rejected`, `expired`, `deleted`; URL đã cấp có hiệu lực tới hết TTL, không thu hồi khi tệp đổi trạng thái (4.5.6). Không cấp URL công khai cho chương trình công khai (Q37: tệp không công khai).
 
 SPA mở URL bằng điều hướng (thẻ `<a>` hoặc cửa sổ mới), không dùng `fetch`, nên CSP `connect-src` không liên quan tới tải xuống. **[Verify V20]** Loco 1.3.1 không cho đặt `response-content-disposition` khi ký GET. Mặc định chấp nhận: PDF có thể hiển thị inline trên origin của storage, origin này không giữ credential của ứng dụng (JWT nằm trong `sessionStorage` của origin ứng dụng). Phương án dự phòng nếu không chấp nhận: endpoint tải xuống streaming qua API (cần ngoại lệ timeout và dung lượng).
 
@@ -1103,17 +1299,17 @@ Không có bản xem trước nhúng (iframe) trong MVP: `default-src 'self'` c�
 
 | Tình huống | Hành vi |
 |---|---|
-| Thay thế tệp | Complete của tệp mới đổi tệp `active` cũ sang `superseded` và tệp mới sang `active` trong **một** transaction; tệp cũ không còn tải xuống được ngay khi commit. Object cũ bị xóa ở lần cleanup kế tiếp, không giữ vô thời hạn |
-| Chủ đơn xóa tệp (API-28) | `active` hoặc `pending` sang `deleted`, chỉ trong hạn `speaker_materials_closes_at` và khi đơn còn `pending` hoặc `approved` |
-| Đơn bị từ chối hoặc rút | Tệp `active` giữ `ended_file_retention_days` ([Target] 30 ngày) tính từ `speaker_submissions.reviewed_at` (bị từ chối) hoặc `event_participations.cancelled_at` (đã rút), rồi sang `deleted`. Chủ đơn không còn quyền tải lên cho đơn đó |
+| Thay thế tệp | Complete của tệp mới đổi tệp `active` cũ sang `superseded` và tệp mới sang `active` trong **một** transaction; từ lúc commit, API không còn cấp URL tải xuống mới cho tệp cũ (API-29, API-42 trả `404`). URL GET đã cấp trước đó không bị thu hồi: storage không đọc PostgreSQL, nên URL đó vẫn tải được object cũ tới hết `download_url_ttl_seconds` (300 giây) hoặc tới khi cleanup xóa object, tùy mốc nào đến trước. Muốn thu hồi tức thì phải dùng endpoint tải xuống streaming qua API, kiểm tra quyền tại thời điểm truy cập (phương án dự phòng ở 4.5.5), không thuộc MVP. Object cũ bị xóa ở lần cleanup kế tiếp, không giữ vô thời hạn |
+| Chủ đơn xóa tệp (API-28) | `active` hoặc `pending` sang `deleted`, chỉ trong hạn `speaker_materials_closes_at` và khi đơn còn `pending` hoặc `approved`. URL GET đã cấp vẫn dùng được tới hết TTL (≤ 300 giây) |
+| Đơn bị từ chối hoặc rút | Tệp `active` giữ `ended_file_retention_days` ([Target] 30 ngày) tính từ `speaker_submissions.reviewed_at` (bị từ chối) hoặc `event_participations.cancelled_at` (đã rút), rồi sang `deleted`. Chủ đơn không còn quyền tải lên cho đơn đó. URL GET đã cấp vẫn dùng được tới hết TTL (≤ 300 giây) |
 | Event bị hủy | Tệp `active` của mọi đơn trong event sang `deleted` sau 30 ngày kể từ `events.cancelled_at` |
-| Event `completed` | Tệp của đơn `approved` được giữ (Q43); tệp của đơn `rejected` hoặc `withdrawn` vẫn theo retention ở trên |
+| Event `completed` | Tệp của đơn `approved` được giữ (Q43). Tệp `active` của đơn `pending` (chưa được duyệt trước khi event kết thúc) giữ `ended_file_retention_days` ([Target] 30 ngày) tính từ `events.completed_at` rồi sang `deleted` (mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận; Q48). Tệp của đơn `rejected` hoặc `withdrawn` vẫn theo retention ở trên |
 | Upload bỏ dở | `pending` quá `upload_expires_at + pending_upload_grace_seconds` sang `expired` |
 
 Task `submission_file_cleanup` (scheduler, mỗi 10 phút [Target], chạy trong tiến trình worker, một bản sao như các task khác) thực hiện ba bước, mỗi bước idempotent:
 
 1. **Hết hạn upload bỏ dở:** `UPDATE ... SET status = 'expired', ended_at = now()` cho dòng `pending` có `upload_expires_at + pending_upload_grace_seconds < now()`.
-2. **Retention:** chuyển tệp `active` sang `deleted` theo bảng trên. Các điều kiện (đơn `rejected`, `withdrawn`, event `cancelled`) đều đơn điệu: đã đúng thì không bao giờ sai lại, nên bước này đọc bảng cha không cần khóa. Truy vấn tham chiếu:
+2. **Retention:** chuyển tệp `active` sang `deleted` theo bảng trên. Các điều kiện (đơn `rejected`, `withdrawn`, event `cancelled`, đơn `pending` của event `completed`) đều đơn điệu (event `completed` là trạng thái cuối và đơn `pending` không đổi được sau đó vì mọi chuyển trạng thái cần event `published`): đã đúng thì không bao giờ sai lại, nên bước này đọc bảng cha không cần khóa. Truy vấn tham chiếu:
 
 ```sql
 -- Tham chiếu, không phải file migration. $days = settings.submission_files.ended_file_retention_days
@@ -1125,10 +1321,16 @@ UPDATE speaker_submission_files f
  WHERE f.submission_id = s.id AND f.status = 'active'
    AND ((p.status = 'rejected'  AND s.reviewed_at   < now() - make_interval(days => $days))
      OR (p.status = 'withdrawn' AND p.cancelled_at  < now() - make_interval(days => $days))
-     OR (e.status = 'cancelled' AND e.cancelled_at  < now() - make_interval(days => $days)));
+     OR (e.status = 'cancelled' AND e.cancelled_at  < now() - make_interval(days => $days))
+     OR (e.status = 'completed' AND p.status = 'pending'
+         AND e.completed_at < now() - make_interval(days => $days)));
 ```
 
-3. **Xóa object:** chọn tối đa `cleanup_batch_size` dòng thuộc `superseded`, `rejected`, `expired`, `deleted` có `object_deleted_at IS NULL` và `greatest(ended_at, upload_expires_at) <= now()` bằng `FOR UPDATE SKIP LOCKED`, commit; gọi `storage.delete(object_key)` **ngoài** transaction (object không tồn tại được coi là thành công); rồi một transaction ngắn đặt `object_deleted_at = now()` cho các dòng đã xử lý. Điều kiện `greatest(ended_at, upload_expires_at)` bảo đảm không xóa object trong khi URL PUT của dòng đó còn hiệu lực, tránh việc một lần `PUT` muộn tạo lại object sau khi đã dọn. Việc không giữ khóa trong lúc gọi storage nghĩa là hai lần chạy chồng nhau chỉ gây `delete` lặp, vô hại.
+> **Trạng thái mã (đã khắc phục V38 — Verified locally trên DB thật + MinIO).** `soft_delete_expired_retention` (`src/models/speaker_submission_files.rs`) đã có đủ bốn nhánh: `rejected` (`reviewed_at`), `withdrawn` (`cancelled_at`), event `cancelled` (`events.cancelled_at`) và event `completed` + đơn `pending` (`events.completed_at`, mặc định Q48, giữ nguyên đơn `approved`), được kiểm chứng qua `minio_completed_event_pending_submission_retention_and_approved_kept` (`tests/requests/submission_files.rs`).
+
+3. **Xóa object:** chọn tối đa `cleanup_batch_size` dòng thuộc `superseded`, `rejected`, `expired`, `deleted` có `object_deleted_at IS NULL` và `greatest(ended_at, upload_expires_at + ($2::bigint * interval '1 second')) <= now()` (`claim_purge_batch` với `$2 = pending_upload_grace_seconds`, dùng `FOR UPDATE SKIP LOCKED`), commit; gọi `storage.delete(object_key)` **ngoài** transaction (object không tồn tại được coi là thành công); rồi một transaction ngắn đặt `object_deleted_at = now()` cho các dòng đã xử lý. `upload_expires_at` là hạn ký, không phải mốc kết thúc mọi request: S3 kiểm tra hạn tại lúc nhận request, nên một `PUT` bắt đầu trước hạn có thể còn chạy và hoàn tất sau hạn, ghi hoặc tạo lại object sau khi cleanup đã gọi `DELETE`. Biên `pending_upload_grace_seconds` (mặc định 3600 giây, cũng là giới hạn hoàn tất của API-27) được dùng làm biên an toàn cho mọi trạng thái; đây là biện pháp giảm thiểu, không phải bảo đảm, và đã được đo trên **MinIO cục bộ** (`25 MiB` PUT = `393ms` + `complete_upload` = `40ms` với `minio_slow_put_spanning_expiry_and_grace_purge_behavior`), trong khi **AWS S3 thật** vẫn chưa kiểm chứng (V35). Nếu một `PUT` vẫn tạo lại object sau khi dòng đã có `object_deleted_at`, cleanup thường kỳ không xử lý lại dòng đó; object được phát hiện bằng đối soát liệt kê ở 19.3.2 (bước 2) và xử lý thủ công sau khi xác nhận. Việc không giữ khóa trong lúc gọi storage nghĩa là hai lần chạy chồng nhau chỉ gây `delete` lặp, vô hại.
+
+> **Trạng thái mã (đã khắc phục V36 — Verified locally trên PG 17 + MinIO).** `claim_purge_batch` (`src/models/speaker_submission_files.rs`) đã áp dụng biên `greatest(ended_at, upload_expires_at + ($2::bigint * interval '1 second')) <= now()`, được kiểm chứng qua `minio_presign_remaining_ttl_and_cleanup_purge_grace_boundary` và `minio_slow_put_spanning_expiry_and_grace_purge_behavior` (`tests/requests/submission_files.rs`).
 
 Lỗi: `storage.delete` thất bại (lỗi mạng, 5xx) thì dòng giữ `object_deleted_at IS NULL`, log mức `warn` kèm số lượng và mã lỗi (không ghi URL hay credential), lần chạy sau thử lại; task không trả lỗi cho scheduler. Dòng có `object_deleted_at IS NULL` và `ended_at` quá 24 giờ là tín hiệu cảnh báo, kiểm tra bằng truy vấn ở 19.3 và có thể đưa vào `ops_report`. Cleanup không bao giờ xóa dòng metadata (giữ lịch sử, 6.12).
 
@@ -1150,8 +1352,8 @@ API không cần CORS vì SPA và API cùng origin (ADR-024). Việc `PUT` và `
 
 | Mã | Rủi ro | Biện pháp hiện có | Rủi ro còn lại |
 |---|---|---|---|
-| R1 | Presigned PUT không giới hạn kích thước ở storage: người giữ URL hợp lệ tải được object lớn hơn khai báo trong TTL | TTL 600 giây; mỗi đơn tối đa `max_upload_inits_per_hour` (5) lần khởi tạo trong 60 phút, nên tối đa 5 URL PUT còn hiệu lực cùng lúc mỗi đơn (URL của dòng bị thay hoặc bị xóa vẫn sống tới `upload_expires_at`); giới hạn tốc độ ở edge cho API-26; `stat` ở complete từ chối kích thước khác `declared_size_bytes`; object quá cỡ bị `rejected` rồi xóa | Chi phí lưu trữ tạm thời của tối đa 5 object mỗi đơn (5 nhân số đơn hoạt động của một user) trong TTL cộng chu kỳ cleanup; người nộp là người dùng đã đăng nhập |
-| R2 | Sau complete, URL PUT còn hiệu lực tới hết TTL: chủ đơn ghi đè object đã kiểm tra bằng nội dung khác | TTL ngắn; chỉ chủ đơn có URL; chỉ Admin và chủ đơn tải xuống được | Tệp đã `active` có thể bị thay trong tối đa 600 giây mà không qua kiểm tra. Giảm nhẹ đề xuất, chưa nằm trong schema đích: lưu `etag` và `content_length` từ `stat` lúc complete rồi so lại bằng `stat` khi cấp URL tải xuống (API-29, API-42), lệch thì không cấp URL. Khả thi kỹ thuật theo dõi ở V26; quyết định áp dụng ở P6-R |
+| R1 | Presigned PUT không giới hạn kích thước ở storage: người giữ URL hợp lệ tải được object lớn hơn khai báo trong TTL | TTL 600 giây (ký bằng phần TTL còn lại `compute_remaining_upload_presign_ttl`, V37); mỗi cặp (user, event) tối đa `max_upload_inits_per_hour` (5) lần khởi tạo trong 60 phút, đếm xuyên mọi đơn của user ở event đó kể cả đơn đã `withdrawn` hoặc `rejected` dưới `pg_advisory_xact_lock` (`acquire_user_event_upload_quota_lock`, `count_inits_since_for_user_event`, 4.5.3; đã hiện thực & kiểm chứng V31/V32), nên tối đa 5 URL PUT còn hiệu lực cùng lúc mỗi (user, event) (URL của dòng bị thay hoặc bị xóa vẫn sống tới `upload_expires_at`); giới hạn tốc độ ở edge cho API-26 (áp dụng ở hạ tầng ngoài); `stat` ở complete từ chối kích thước khác `declared_size_bytes`; object quá cỡ bị `rejected` rồi xóa | Storage không giới hạn byte của một `PUT`: quota chỉ giới hạn số URL, không giới hạn tổng byte ghi được trong TTL. Chi phí lưu trữ tạm thời của tối đa 5 object cho mỗi (user, event) trong TTL cộng biên xóa `pending_upload_grace_seconds` và chu kỳ cleanup; người nộp là người dùng đã đăng nhập (đã chặn bypass rút rồi nộp lại và race đồng thời qua `minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency`) |
+| R2 | Sau complete, URL PUT còn hiệu lực tới hết TTL: chủ đơn ghi đè object đã kiểm tra bằng nội dung khác | TTL ngắn; chỉ chủ đơn có URL; chỉ Admin và chủ đơn tải xuống được | Tệp đã `active` có thể bị thay trong tối đa 600 giây mà không qua kiểm tra. URL GET đã cấp (R4, R5) cũng không thu hồi tức thì (4.5.6). Giảm nhẹ đề xuất, chưa nằm trong schema đích: lưu `etag` và `content_length` từ `stat` lúc complete rồi so lại bằng `stat` khi cấp URL tải xuống (API-29, API-42), lệch thì không cấp URL. Khả thi kỹ thuật theo dõi ở V26; quyết định áp dụng ở P6-R |
 | R3 | Tệp độc hại (PDF hoặc PPTX khai thác trình xem) | Quét mã độc **không bắt buộc** trước khi tệp khả dụng ở MVP (ADR-022); allowlist PDF/PPTX, kiểm tra chữ ký và kích thước; tệp riêng tư (chủ đơn và Admin), không phân phối công khai | Admin hoặc chủ đơn có thể tải một tệp độc hại. Giảm nhẹ: trình xem luôn cập nhật, hướng dẫn mở trong môi trường cô lập. Đánh giá lại ở P6-R trước go-live (Q44). Điểm mở rộng: thêm trạng thái `scanning` giữa `pending` và `active` |
 | R4 | PDF hiển thị inline trên origin của storage (V20) | Origin storage không chứa credential ứng dụng; JWT trong `sessionStorage` của origin ứng dụng | Mã script trong PDF chạy trên origin storage; chấp nhận hoặc chuyển sang tải xuống qua API |
 | R5 | Rò rỉ URL ký trước qua log, header `Referer`, lịch sử trình duyệt | TTL ngắn; không ghi query string của URL vào log (chỉ ghi `file_pid`); `Referrer-Policy: no-referrer` đã có trong header bảo mật của production | URL có hiệu lực tới hết TTL |
@@ -1161,16 +1363,16 @@ API không cần CORS vì SPA và API cùng origin (ADR-024). Việc `PUT` và `
 
 | Thao tác | Điều kiện lỗi | Phục hồi được? | Người gọi nhận | Log |
 |---|---|---|---|---|
-| API-26 ký URL | Cấu hình storage sai, thiếu credential (ký không gọi mạng) | Không (lỗi vận hành) | `500 internal_server_error` | `error` |
+| API-26 ký URL | Cấu hình storage sai, thiếu credential (ký không gọi mạng); thời lượng ký = phần còn lại của `upload_expires_at` (4.5.3) | Không (lỗi vận hành) | `500 internal_server_error` | `error` |
 | API-26 ký URL | Ký thất bại sau khi dòng `pending` đã commit | Có | `500 internal_server_error`; dòng `pending` hết hạn và bị dọn; lần init sau thay thế dòng đó | `error` |
 | API-27 `stat` hoặc đọc byte đầu | Timeout, lỗi mạng, 5xx của storage | Có (thử lại) | `503 service_unavailable` kèm `Retry-After: 1`; dòng giữ `pending` | `warn` |
 | API-27 `stat` | Storage trả NotFound (`404`): object không tồn tại | Có (PUT lại sau init mới) | `400 validation_failed`, `errors.file[0].code = file_missing`; dòng `rejected`. Đây là **đường duy nhất** dẫn tới `file_missing` | `info` |
 | API-27 `stat` hoặc đọc byte đầu | Storage trả PermissionDenied (`403 AccessDenied`). Không xác định: object có thể chưa có (khi `ListBucket` không có hiệu lực) hoặc khóa thật sự thiếu quyền | Có giới hạn (xem dưới bảng) | `503 service_unavailable` kèm `Retry-After: 5`; dòng giữ `pending`, **không** bị gán `file_missing`; hạn `upload_expires_at + pending_upload_grace_seconds` không được kéo dài | `error` hoặc `warn` theo `operation` và `missing_object_reported_as_not_found` (13.4.1; quy tắc dưới bảng). Sự kiện `storage_permission_denied` |
 | API-27 `stat` hoặc đọc byte đầu | Lỗi storage khác không phân loại được (cấu hình sai, phản hồi không mong đợi) | Không (lỗi vận hành) | `500 internal_server_error`; dòng giữ `pending` | `error` |
 | API-27 `stat` | `stat` thành công nhưng thiếu kích thước (`content_length = None`) | Không tự hết (lỗi vận hành hoặc driver) | `500 internal_server_error`; dòng giữ `pending`; không complete được cho tới khi storage trả đủ metadata; hạn của dòng không được kéo dài | `error`, sự kiện `storage_metadata_missing` |
-| API-27 | Kích thước hoặc chữ ký sai | Có (init lại với tệp đúng) | `400 validation_failed` kèm mã tương ứng; dòng `rejected` | `info` |
+| API-27 | Kích thước hoặc chữ ký sai | Có (init lại với tệp đúng) | `400 validation_failed` kèm mã tương ứng; dòng `rejected` (chuyển `pending → rejected` có điều kiện; dòng đã `active` thì `200`; dòng đã `deleted`, `expired`, `superseded`, `rejected` thì `409 upload_not_pending`) | `info` |
 | API-27 | `now() >= upload_expires_at + grace` | Có (init lại) | `409 upload_expired` | `info` |
-| API-27, API-28 | Dòng không còn `pending` | Có | `409 upload_not_pending` | `info` |
+| API-27, API-28 | Dòng không còn `pending` (API-27: dòng đã `active` trả `200`, không áp dụng) | Có | `409 upload_not_pending` | `info` |
 | API-29, API-42 ký URL tải xuống | Cấu hình storage sai, thiếu credential hoặc ký thất bại (ký không gọi mạng) | Không (lỗi vận hành) | `500 internal_server_error` | `error` |
 | Cleanup xóa object | Lỗi mạng hoặc 5xx | Có (lần chạy sau) | Không áp dụng | `warn` |
 | Cleanup xóa object | PermissionDenied (`403`) | Không tự hết (lỗi vận hành) | Không áp dụng; dòng giữ `object_deleted_at IS NULL`, lần chạy sau thử lại | `error`, sự kiện `storage_permission_denied` |
@@ -1179,7 +1381,7 @@ API không cần CORS vì SPA và API cùng origin (ADR-024). Việc `PUT` và `
 
 **Quy tắc `500` và `503`.** Ký URL (`presign_put` ở API-26, `presign_get` ở API-29 và API-42) là phép tính cục bộ, không gọi mạng. Mọi lỗi ký cục bộ, credential ký không hợp lệ, thiếu cấu hình ký và các lỗi cấu hình cục bộ khác là lỗi xác định, không phải "storage tạm thời không sẵn sàng", nên luôn trả `500 internal_server_error` (thông điệp chung, không lộ chi tiết, log `error`). `503 service_unavailable` chỉ dành cho: lỗi tạm thời khi xác minh object ở API-27 (timeout, lỗi mạng, `5xx`, và `403` không xác định) theo chính sách thử lại có giới hạn dưới đây; và các lỗi DB tạm thời có thể thử lại đã có từ v1.2 (lock timeout `55P03`, `40001`, `40P01`, mất kết nối DB; 5.7). Lỗi liên quan tới storage không có nhánh `503` nào khác.
 
-**Phân loại kết quả `stat` ở API-27.** `Storage::stat` của Loco 1.3.1 trả lỗi dạng `StorageError::Store(opendal::Error)` (`src/storage/mod.rs`); service phân loại theo `kind()` của lỗi OpenDAL. Việc driver S3 của OpenDAL ánh xạ HTTP `404` thành `NotFound` và `403` thành `PermissionDenied`, cả trên S3 lẫn MinIO, chưa được xác minh và thuộc V19.
+**Phân loại kết quả `stat` ở API-27.** `Storage::stat` của Loco 1.3.1 trả lỗi dạng `StorageError::Store(opendal::Error)` (`src/storage/mod.rs`); đích thiết kế là phân loại theo `kind()` của lỗi OpenDAL. **Đã khắc phục (V28 nhánh mã & MinIO STS Policy B):** `classify_opendal_error` (`src/services/submission_files.rs`) phân loại theo `err.kind()` (`NotFound`, `PermissionDenied`, `RateLimited`) và `err.is_temporary()` (loại trừ `is_persistent()` do OpenDAL `RetryLayer`), đồng thời nhánh AWS dùng `SubmissionStorage::RawS3` bỏ `RetryLayer`. Hành vi HTTP `404`/`403` và chính sách STS giảm quyền không có `s3:ListBucket` (Policy B) đã được xác minh **trên MinIO** (V19 & V28: `classify_storage_errors_per_design_4_5_9`, `minio_invalid_credentials_permission_denied_and_probe`, `minio_unavailable_endpoint_and_signing_failure`, `minio_reduced_privilege_and_not_found_semantics_v28`, `minio_sts_policy_b_without_list_bucket_v28`). **Trên AWS S3 thật vẫn Pending** (cần khóa ứng dụng đã giảm quyền trên bucket S3 thật, V28 nhánh AWS).
 
 | Kết quả storage | Ý nghĩa | API-27 |
 |---|---|---|
@@ -1190,7 +1392,7 @@ API không cần CORS vì SPA và API cùng origin (ADR-024). Việc `PUT` và `
 | Timeout, lỗi mạng, `5xx` | Storage tạm thời không sẵn sàng | `503 service_unavailable`, `Retry-After: 1`; dòng giữ `pending` |
 | Lỗi khác | Không phân loại được | `500 internal_server_error`; dòng giữ `pending` |
 
-**Thử lại có giới hạn khi gặp `403`.** Server không thử lại trong một request: mỗi lời gọi API-27 gọi `stat` đúng một lần, và chỉ gọi sau khi đã kiểm tra hạn của dòng (4.5.3, bước 1). SPA tự gọi lại API-27 tối đa 3 lần sau `503`, chờ theo `Retry-After` (tối đa 10 giây mỗi lần); sau đó hiển thị thông báo của 8.11.2 và chỉ gọi lại khi người dùng bấm "Thử lại". `403` không kéo dài hạn của dòng: khi `now() >= upload_expires_at + pending_upload_grace_seconds`, API-27 trả `409 upload_expired` và cleanup chuyển dòng sang `expired` (`rejection_reason` NULL). Vì vậy một lỗi quyền kéo dài chỉ giữ dòng `pending` tối đa `upload_url_ttl_seconds + pending_upload_grace_seconds` (mặc định 600 + 3600 giây), không bao giờ thành `file_missing` và không có vòng thử lại vô hạn.
+**Thử lại có giới hạn khi gặp `403`.** Server không thử lại trong một request: mỗi lời gọi API-27 gọi `stat` đúng một lần, và chỉ gọi sau khi đã kiểm tra hạn của dòng (4.5.3, bước 1). SPA tự gọi lại API-27 tối đa 3 lần sau `503`, chờ theo `Retry-After` (tối đa 10 giây mỗi lần); sau đó hiển thị thông báo của 8.11.2 và chỉ gọi lại khi người dùng bấm "Xác minh lại". `403` không kéo dài hạn của dòng: khi `now() >= upload_expires_at + pending_upload_grace_seconds`, API-27 trả `409 upload_expired` và cleanup chuyển dòng sang `expired` (`rejection_reason` NULL). Vì vậy một lỗi quyền kéo dài chỉ giữ dòng `pending` tối đa `upload_url_ttl_seconds + pending_upload_grace_seconds` (mặc định 600 + 3600 giây), không bao giờ thành `file_missing` và không có vòng thử lại vô hạn.
 
 **Log có cấu trúc.** Mỗi `403` từ storage (API-27, cleanup) ghi một dòng log sự kiện `storage_permission_denied` với `operation` (`stat`, `read_head`, `delete`), `file_pid`, `request_id` (nếu có), `storage_status = 403` và giá trị `missing_object_reported_as_not_found`; không ghi `object_key`, URL ký trước hay credential (11.13). Mức log: `error` khi `operation` là `read_head` hoặc `delete` (object đã được `stat` thấy, hoặc thao tác không phụ thuộc `ListBucket`), và khi `operation = stat` với `missing_object_reported_as_not_found = true` (lúc đó `403` không bao giờ là trạng thái bình thường); `warn` khi `operation = stat` với giá trị `false` (lúc đó `403` cũng xuất hiện khi object chưa có).
 
@@ -1219,7 +1421,7 @@ Object storage là một kho dữ liệu thứ hai ngoài PostgreSQL. Sao lưu v
 | Mức | Nội dung |
 |---|---|
 | Unit | Chuẩn hóa tên tệp, bảng quy tắc ở 4.5.2, kiểm tra chữ ký trên mảng byte, tính điều kiện xóa object, policy (`can_manage_own_submission_files`, `can_download_submission_file`) |
-| Service, DB thật | Chuyển trạng thái tệp dưới khóa (thay thế trong một transaction, hai complete đồng thời, init thay `pending`, retention), các CHECK và partial unique index (6.7). Dùng một `StoreDriver` giả trong bộ nhớ (trait của Loco cho phép driver tùy biến) để không cần mạng |
+| Service, DB thật | Chuyển trạng thái tệp dưới khóa (thay thế trong một transaction, hai complete đồng thời, hai complete lỗi nội dung đồng thời, complete lỗi nội dung đua với init lại, init thay `pending`, quota (user, event) xuyên đơn, rút và nộp lại, đua nhiều client, retention), các CHECK và partial unique index (6.7). Dùng một `StoreDriver` giả trong bộ nhớ (trait của Loco cho phép driver tùy biến) để không cần mạng |
 | Integration với MinIO | Ký và `PUT` thật, `stat`, URL hết hạn không dùng được, xóa object, CORS bucket. Chạy trong CI bằng container MinIO tạm. Phần ký URL không cần mạng nên có thể kiểm chứng riêng bằng driver S3 trỏ tới endpoint giả |
 | Bảo mật | BOLA tải xuống và sửa tệp của người khác, upload trái phép, loại và kích thước sai, URL hết hạn (nhóm TC-FILE-nn, 15.3) |
 
@@ -1245,6 +1447,8 @@ web-source/
 │   ├── m20261215_000001_speakers.rs              # [v1.2] speaker_applications, speaker_profiles (đóng băng từ M3)
 │   ├── m20261220_000001_events.rs                # [v1.2] events, kể cả speaker_id (gỡ ở M5)
 │   ├── m20261225_000001_event_registrations.rs   # [v1.2] event_registrations (đổi tên ở M1)
+│   ├── m20261401_000001_attendee_applications.rs # [Đề xuất v1.4, R1] chưa tồn tại; xem 6.14 và 19.2.4
+│   ├── m20261402_000001_attendee_notification_types.rs # [Đề xuất v1.4, R4] chưa tồn tại; xem 10.15
 │   ├── m20261230_000001_notifications.rs         # [v1.2] notification_preferences, outbox_events, email_notifications
 │   └── (migration mới cho M1, M2, M3, M4, M5)    # [v1.3] forward-only, 16.3.3 và 19.2.2
 ├── src/
@@ -1257,7 +1461,8 @@ web-source/
 │   │   ├── auth.rs, me.rs, notification_preferences.rs, admin_users.rs, admin_notifications.rs   # [v1.2]
 │   │   ├── events.rs                  # [v1.2] v1.3 chỉ còn route đọc công khai và chương trình (API-14..16)
 │   │   ├── admin_events.rs            # [v1.2] v1.3 thêm route ghi event (API-30..36), M2
-│   │   ├── registrations.rs           # [v1.2] API-17..20 trên event_participations
+│   │   ├── registrations.rs           # [v1.2] API-17..20 trên event_participations; [Đề xuất v1.4] API-17 nhận `reason`
+│   │   ├── admin_registrations.rs     # [Đề xuất v1.4, R3] API-50..53
 │   │   ├── me_events.rs               # [v1.2, gỡ ở M2] #17
 │   │   ├── speaker_applications.rs, speakers.rs, admin_speaker_applications.rs   # [v1.2, gỡ ở M3]
 │   │   ├── speaker_submissions.rs, admin_speaker_submissions.rs   # [v1.3, M3] API-21..25, API-38..41
@@ -1269,6 +1474,7 @@ web-source/
 │   │   ├── users.rs, events.rs, notification_preferences.rs, outbox_events.rs, email_notifications.rs   # [v1.2]
 │   │   ├── event_registrations.rs     # [v1.2] đổi thành event_participations.rs ở M1
 │   │   ├── speaker_applications.rs, speaker_profiles.rs   # [v1.2, gỡ ở M3 hoặc M5]
+│   │   ├── attendee_applications.rs   # [Đề xuất v1.4, R1] entity và model đơn đăng ký tham dự
 │   │   ├── speaker_submissions.rs     # [v1.3, M1/M3]
 │   │   └── speaker_submission_files.rs   # [v1.3, M4]
 │   ├── services/
@@ -1276,7 +1482,7 @@ web-source/
 │   │   ├── admin_users.rs, admin_notifications.rs, notification_preferences.rs              # [v1.2]
 │   │   ├── email_notifications.rs, outbox.rs, ops.rs   # [v1.2] cơ chế giữ; render bỏ Speaker ở M2, ops bỏ bất biến Speaker
 │   │   ├── events.rs              # [v1.2] v1.3: chỉ Admin, bỏ resolve_speaker, speaker_of, load_speakers (M2)
-│   │   ├── registrations.rs       # [v1.2] Attendee trên event_participations (M1)
+│   │   ├── registrations.rs       # [v1.2] Attendee trên event_participations (M1); [Đề xuất v1.4, R2] apply, withdraw/cancel, approve, reject, queue (có thể tách `registration_reviews.rs`)
 │   │   ├── speakers.rs            # [v1.2, gỡ ở M3]
 │   │   ├── submissions.rs         # [v1.3, M3] nộp, sửa, rút, duyệt, chương trình công khai
 │   │   └── submission_files.rs    # [v1.3, M4] init, complete, delete, URL tải xuống, dọn dẹp
@@ -1288,7 +1494,7 @@ web-source/
 │   │   └── submission_file_cleanup.rs       # [v1.3, M4]
 │   ├── client_ip.rs, request_log.rs, transport.rs   # [v1.2] Phase 6
 │   └── fixtures/
-├── frontend/                  # [v1.3] dự án Vite + React (chưa có); bản build frontend/dist được static middleware phục vụ
+├── frontend/                  # [v1.3] dự án Vite + React (đã hiện thực); bản build frontend/dist được static middleware phục vụ
 ├── deploy/                    # [v1.2] Phase 6: compose production, nginx, postgres, release/backup/restore, loadtest, monitoring
 ├── docs/                      # SYSTEM_DESIGN.md, UI_DESIGN/, security-review.md, load-test-report.md, runbooks/
 └── tests/
@@ -1396,22 +1602,26 @@ Quy tắc:
 
 **Hiện trạng v1.2.** Thứ tự khóa toàn cục đang hiện thực trong `src/services/events.rs` (comment đầu file), `speakers.rs`, `registrations.rs` và `admin_users.rs` là `speaker_applications` → `events` → `users` (nhiều dòng theo `id` tăng dần) → `event_registrations`; `speaker_profiles` luôn khóa sau `users`. Thứ tự này gắn với mô hình Speaker toàn cục và không còn dùng trong đích v1.3 (xem khối **Chuyển đổi** cuối mục).
 
-**Đích v1.3.** Bảng dưới là danh sách transaction của hệ thống sau khi chuyển đổi. Các use case về đơn trình bày và tệp là thiết kế mới, chưa có mã.
+**Đích v1.3.** Bảng dưới là danh sách transaction của hệ thống sau khi chuyển đổi. Các use case về đơn trình bày và tệp đã được hiện thực (`src/services/speaker_submissions.rs`, `src/services/submission_files.rs`).
 
 | Use case | Transaction | Khóa (theo đúng thứ tự) | Việc làm **sau** commit |
 |---|---|---|---|
 | Đăng ký user | 1 tx: insert user, preference (không sinh token) | — | Enqueue `AuthEmailWorker` (verification) |
 | Gửi email xác minh / reset (`AuthEmailWorker`) | tx: sinh token, lưu hash + `*_sent_at`. Gửi SMTP **ngoài** tx | `FOR UPDATE` user | — |
 | Khóa / mở khóa tài khoản, đổi mật khẩu, `create_admin` | 1 tx: đổi `status`, `token_version + 1` | `users` `FOR UPDATE` (chỉ bảng này) | — |
+| Đổi vai trò user (API-49) | 1 tx: đổi `role`, `token_version + 1` (bỏ qua nếu vai trò không đổi; `409 last_admin_protected` nếu hạ Admin `active` cuối cùng) | `users` `FOR UPDATE` theo `users.id` tăng dần cho hợp dòng `(Admin active ∪ actor ∪ target)` (`change_role`, `src/services/admin_users.rs`; V52) | — |
 | Tạo event (Admin) | 1 tx: kiểm tra policy, insert event | `users` (actor) `FOR SHARE` → `INSERT events` | — |
 | Sửa / xóa draft / hủy event (Admin) | 1 tx | `events` `FOR UPDATE` → `users` (actor) `FOR SHARE` | — |
 | Publish event (Admin) | 1 tx: kiểm tra quyền, event → published, insert outbox (kèm `fanout_upper_bound`). Cho phép khi chưa có Speaker nào được duyệt | `events` `FOR UPDATE` → `users` (actor) `FOR SHARE` | Enqueue `OutboxDispatchWorker` (unique key), lỗi chỉ log |
-| Đăng ký tham dự / hủy đăng ký | 1 tx: kiểm tra xung đột loại tham gia, insert hoặc kích hoạt lại bản ghi `attendee`, tăng / giảm `registered_count` | `events` `FOR UPDATE` → `event_participations` (các dòng của event + user, theo `id`) `FOR UPDATE` | — |
+| Đăng ký tham dự / hủy đăng ký (**đường cơ sở v1.3**; v1.4 thay bằng ba hàng "Đề xuất v1.4" ngay dưới) | 1 tx: kiểm tra xung đột loại tham gia, insert hoặc kích hoạt lại bản ghi `attendee`, tăng / giảm `registered_count` | `events` `FOR UPDATE` → `event_participations` (các dòng của event + user, theo `id`) `FOR UPDATE` | — |
+| **[Đề xuất v1.4]** Nộp đơn đăng ký tham dự (API-17) | 1 tx: kiểm tra xung đột và hạn mức nộp lại, insert `event_participations` (`attendee`, `pending`) và `attendee_applications`, insert outbox `attendee_application.received`. **Không** đổi `events` | `events` `FOR UPDATE` → `event_participations` (event + user, theo `id`) `FOR UPDATE` → insert hai bảng → insert outbox (lá) | Enqueue `OutboxDispatchWorker` (lỗi chỉ log) |
+| **[Đề xuất v1.4]** Rút đơn `pending` / hủy đăng ký `registered` (API-20) | 1 tx: đọc lại trạng thái sau khóa; `pending → cancelled` (không đổi bộ đếm) hoặc `registered → cancelled` và `registered_count - 1` có điều kiện `> 0` | `events` `FOR UPDATE` → `event_participations` `FOR UPDATE` | — |
+| **[Đề xuất v1.4]** Duyệt / từ chối đơn đăng ký (API-50, API-51) | 1 tx: `pending → registered` hoặc `rejected`, ghi quyết định vào `attendee_applications`; duyệt thì `registered_count + 1`; insert outbox `attendee_application.reviewed` | `events` `FOR UPDATE` → `event_participations` `FOR UPDATE` → `attendee_applications` `FOR UPDATE` → `users` (actor và người nộp, `id` tăng dần) `FOR SHARE` → insert outbox (lá) | Enqueue `OutboxDispatchWorker` (lỗi chỉ log) |
 | Nộp đơn trình bày | 1 tx: kiểm tra xung đột, insert `event_participations` (`speaker`, `pending`) và `speaker_submissions` | `events` `FOR UPDATE` → `event_participations` (event + user) `FOR UPDATE` → insert hai bảng | — |
 | Rút đơn | 1 tx: bản ghi → `withdrawn`; nếu đang `approved` thì `approved_speaker_count - 1` (có điều kiện `> 0`) | `events` `FOR UPDATE` → `event_participations` `FOR UPDATE` | — |
 | Duyệt / từ chối đơn (Admin) | 1 tx: bản ghi → `approved` hoặc `rejected`, ghi quyết định vào `speaker_submissions`; duyệt thì `approved_speaker_count + 1` | `events` `FOR UPDATE` → `event_participations` `FOR UPDATE` → `speaker_submissions` `FOR UPDATE` → `users` (actor và người nộp, `id` tăng dần) `FOR SHARE` | — |
 | Sửa nội dung đơn đang chờ duyệt | 1 tx: cập nhật `speaker_submissions` | `events` `FOR SHARE` → `event_participations` `FOR SHARE` → `speaker_submissions` `FOR UPDATE` | — |
-| Khởi tạo / hoàn tất / xóa tệp trình bày | 1 tx ngắn thay đổi `speaker_submission_files`. Mọi lời gọi storage nằm **ngoài** tx | `events` `FOR SHARE` → `event_participations` `FOR SHARE` → `speaker_submissions` `FOR UPDATE` → `speaker_submission_files` `FOR UPDATE` | — |
+| Khởi tạo / hoàn tất / xóa tệp trình bày | 1 tx ngắn thay đổi `speaker_submission_files`. Mọi lời gọi storage nằm **ngoài** tx | `events` `FOR SHARE` → `event_participations` `FOR SHARE` → `speaker_submissions` `FOR UPDATE` → khóa quota `(user_id, event_id)` ở API-26 (`acquire_user_event_upload_quota_lock` dùng `pg_advisory_xact_lock`, giữ khi khóa dòng tệp, không dùng `users FOR UPDATE` nên không phá thứ tự khóa 5.6; đã hiện thực & kiểm chứng V32) → `speaker_submission_files` `FOR UPDATE`. Ngoại lệ: complete lỗi nội dung chỉ khóa một dòng `speaker_submission_files` (không tạo chu trình) | — |
 | Task `submission_file_cleanup` | tx ngắn cho từng bước (hết hạn, retention, đánh dấu đã xóa object). `storage.delete` **ngoài** tx | `speaker_submission_files` `FOR UPDATE SKIP LOCKED` (chỉ bảng này) | — |
 | `complete_past_events` | 1 câu `UPDATE events` | Khóa dòng ngầm định của `UPDATE` | — |
 | Claim outbox | 1 tx: một câu `UPDATE` có điều kiện | Khóa dòng outbox ngầm định của `UPDATE` | — |
@@ -1423,6 +1633,8 @@ Các use case duyệt, rút đơn và đăng ký tham dự đều đi qua khóa 
 **Thứ tự khóa toàn cục** (mọi transaction lấy khóa theo thứ tự này, bỏ qua bậc không cần, không bao giờ khóa bậc trước sau khi đã giữ bậc sau):
 
 `events` → `event_participations` → `speaker_submissions` → `speaker_submission_files` → `users` (nhiều dòng thì theo `id` tăng dần).
+
+**Đề xuất v1.4:** `attendee_applications` là bảng con của `event_participations` cùng bậc với `speaker_submissions` (không transaction nào khóa cả hai vì một bản ghi tham gia chỉ thuộc một loại); thứ tự mở rộng là `events` → `event_participations` → `attendee_applications` → `users`, và quy ước chung `events` → `event_participations` → (`attendee_applications` hoặc `speaker_submissions`) → `speaker_submission_files` → `users`. Việc `INSERT outbox_events` là thao tác lá sau mọi khóa trên, không đổi thứ tự.
 
 Giải thích từng quyết định:
 
@@ -1475,7 +1687,7 @@ Validation errors ───────────────┘              
   - `23514` check violation trên `ck_events_registered_count_range` → `event_full`; trên `ck_events_approved_speaker_count_range` → `speaker_limit_reached`.
   - `55P03` lock not available, `40001` serialization failure, `40P01` deadlock → `service_unavailable` (`503`, có `Retry-After`).
   - Còn lại → `internal_server_error` (`500`), log đầy đủ ở mức `error`, body không chứa chi tiết.
-- Lỗi của object storage ở API-27 (`stat`, đọc đầu tệp) khi timeout, lỗi kết nối, `5xx` hoặc `403` PermissionDenied → `503 service_unavailable`; dòng tệp giữ `pending` để client gọi lại trong giới hạn của 4.5.9. `stat` thành công nhưng thiếu kích thước (`content_length = None`) hoặc lỗi storage không phân loại được → `500 internal_server_error`, dòng giữ `pending`. Lỗi ký URL cục bộ, credential ký không hợp lệ hoặc thiếu cấu hình ký (API-26, API-29, API-42; ký không gọi mạng) → `500 internal_server_error`, không bao giờ `503` (quy tắc `500` và `503` ở 4.5.9). Chỉ NotFound (`404`) mới là "object không tồn tại": tệp chuyển `rejected` với `file_missing` (`400 validation_failed`); `403` không bao giờ được hiểu là object không tồn tại. (`404`) mới là "object không tồn tại": tệp chuyển `rejected` với `file_missing` (`400 validation_failed`); `403` không bao giờ được hiểu là object không tồn tại.
+- Lỗi của object storage ở API-27 (`stat`, đọc đầu tệp) khi timeout, lỗi kết nối, `5xx` hoặc `403` PermissionDenied → `503 service_unavailable`; dòng tệp giữ `pending` để client gọi lại trong giới hạn của 4.5.9. `stat` thành công nhưng thiếu kích thước (`content_length = None`) hoặc lỗi storage không phân loại được → `500 internal_server_error`, dòng giữ `pending`. Lỗi ký URL cục bộ, credential ký không hợp lệ hoặc thiếu cấu hình ký (API-26, API-29, API-42; ký không gọi mạng) → `500 internal_server_error`, không bao giờ `503` (quy tắc `500` và `503` ở 4.5.9). Chỉ NotFound (`404`) mới là "object không tồn tại": tệp chuyển `rejected` với `file_missing` (`400 validation_failed`); `403` không bao giờ được hiểu là object không tồn tại.
 - Worker có bảng trạng thái (`OutboxDispatchWorker`, `SendEmailNotificationWorker`) ghi kết quả và lịch retry vào DB rồi trả `Ok(())`; chỉ trả `Err` khi không ghi được trạng thái vào DB (10.4). `AuthEmailWorker` trả `Err` cho lỗi tạm thời để retry của Loco xử lý (10.4.6).
 - **Hiện trạng v1.2** (`src/errors.rs`, Phase 1): `From<DbErr>` ánh xạ SQLSTATE `55P03`, `40001`, `40P01` và lỗi kết nối sang `503 service_unavailable` (kèm `Retry-After: 1` qua `map_response` trong `after_routes`); giải `DbErr::Custom(<json>)` do hook `before_save` ghi thành `validation_failed`; với lỗi do database báo chỉ giữ SQLSTATE và tên constraint trong log vì nội dung lỗi của driver chứa giá trị dòng (ví dụ email). Các hàng `CONSTRAINT_ERRORS` hiện có (`uq_speaker_applications_one_pending`, `uq_event_registrations_event_user`, `ck_events_registered_count_range`) được thay theo 12.2 ở M1 và M3.
 
@@ -1503,8 +1715,9 @@ Validation errors ───────────────┘              
 Mục này mô tả schema theo ba lớp, đúng quy ước của tài liệu:
 
 - **Hiện trạng v1.2**: schema đang chạy trên `main` sau sáu migration `m20220101_000001_users` → `m20261201_000001_extend_users` → `m20261215_000001_speakers` → `m20261220_000001_events` → `m20261225_000001_event_registrations` → `m20261230_000001_notifications`, với Speaker là vai trò toàn cục.
-- **Đích v1.3**: schema của mô hình Admin quản lý event, Speaker và Attendee là loại tham gia theo từng event. Văn bản không gắn nhãn trong mục này mô tả đích v1.3. Chưa có dòng mã hay migration nào của đích v1.3.
+- **Đích v1.3**: schema của mô hình Admin quản lý event, Speaker và Attendee là loại tham gia theo từng event. Văn bản không gắn nhãn trong mục này mô tả đích v1.3. Schema đích v1.3 đã được hiện thực bằng các migration `m20261301_000001_event_participations` đến `m20261305_000001_contract_legacy_speaker` (M5 chỉ kiểm chứng, chưa DROP vật lý `events.speaker_id` và hai bảng v1.2).
 - **Chuyển đổi**: các thay đổi cần thiết để đi từ v1.2 sang v1.3 theo cách forward-only, expand/contract, không mất dữ liệu. Tóm tắt ở 6.13; kế hoạch tổng thể ở 16.3; DDL tham chiếu ở 19.2.
+- **Đề xuất v1.4 (Proposed)**: bổ sung bảng `attendee_applications` (6.5.1), mở rộng CHECK trạng thái của `attendee` thêm `pending` và `rejected`, thêm một chỉ mục một phần cho hàng đợi duyệt; **chỉ cộng thêm**, không sửa migration đã áp dụng, không backfill (6.14, 19.2.4). Văn bản không gắn nhãn v1.4 mô tả đường cơ sở v1.3 đã hiện thực.
 
 ### 6.1. Quy ước chung
 
@@ -1534,6 +1747,8 @@ Mục này mô tả schema theo ba lớp, đúng quy ước của tài liệu:
 | `event_registrations` | Một dòng mỗi (event, user); chỉ Attendee | **Thay thế tại chỗ** | Đổi tên thành `event_participations`, thêm `participation_type`, mở rộng `status`, thay unique toàn phần bằng partial unique "một loại tham gia hoạt động". Giữ nguyên `id`, `pid`, trạng thái, timestamp | M1 |
 | `speaker_submissions` | Không có | **Mới** | Nội dung đơn trình bày, 1:1 với bản ghi tham gia loại `speaker`. Không có cột trạng thái | M1 (tạo bảng), M2 (backfill), M3 (dùng) |
 | `speaker_submission_files` | Không có | **Mới** | Metadata và quyền sở hữu của tệp trình bày; nhị phân ở object storage (4.5) | M4 |
+| `event_participations` (v1.4) | `attendee`: `registered`, `cancelled`; xác nhận ngay | **Sửa (Đề xuất v1.4)** | `attendee`: thêm `pending`, `rejected`; thay `ck_event_participations_status`; thêm `ix_event_participations_pending_queue`; giữ mọi cột, `uq_event_participations_active` và `ck_event_participations_cancel` | R1 |
+| `attendee_applications` | Không có | **Mới (Đề xuất v1.4)** | Lý do bắt buộc, thời điểm nộp, quyết định duyệt của đơn đăng ký tham dự; 1:1 với bản ghi `attendee`; không có cột trạng thái (6.5.1) | R1 |
 | `notification_preferences` | Có (`event_published`) | **Giữ** | Không đổi | — |
 | `outbox_events` | Có (`event.published`) | **Giữ** | Không đổi ở lõi. Mở rộng tùy chọn cho Q36 ở 6.10 | — |
 | `email_notifications` | Có (`event_published`) | **Giữ** | Không đổi ở lõi. Mở rộng tùy chọn cho Q36 ở 6.10 | — |
@@ -1673,14 +1888,48 @@ erDiagram
 
 Hai bảng của v1.2 `speaker_applications` và `speaker_profiles` không có trong ERD đích; sơ đồ hiện trạng nằm ở 6.13.1. Quan hệ "nội dung đơn, chỉ loại speaker" (`||--o|`) được DB giữ bằng khóa ngoại ghép `fk_speaker_submissions_participation (participation_id, participation_type)` tới `uq_event_participations_id_type`, với `speaker_submissions.participation_type` luôn là `speaker` (6.6); một `speaker_submissions` không thể trỏ vào bản ghi `attendee`.
 
+**ERD đề xuất v1.4 (chỉ phần thay đổi).** Các bảng không nêu ở đây giữ nguyên ERD v1.3 ở trên.
+
+```mermaid
+erDiagram
+    users ||--o{ event_participations : "tham gia"
+    events ||--o{ event_participations : "có"
+    event_participations ||--o| attendee_applications : "đơn đăng ký, chỉ loại attendee"
+    event_participations ||--o| speaker_submissions : "đơn trình bày, chỉ loại speaker"
+    users ||--o{ attendee_applications : "duyệt (reviewed_by)"
+
+    event_participations {
+        bigint id PK
+        uuid pid UK
+        bigint event_id FK
+        bigint user_id FK
+        varchar participation_type "attendee, speaker"
+        varchar status "attendee: pending, registered, rejected, cancelled. speaker: pending, approved, rejected, withdrawn"
+        timestamptz registered_at "thời điểm bản ghi hoạt động: nộp đơn (v1.4)"
+        timestamptz cancelled_at
+    }
+    attendee_applications {
+        bigint id PK
+        uuid pid UK
+        bigint participation_id FK, UK
+        varchar participation_type FK "luôn attendee"
+        text reason "bắt buộc, 10 đến 1000 ký tự sau trim"
+        timestamptz submitted_at
+        bigint reviewed_by FK
+        timestamptz reviewed_at
+        text review_note
+    }
+```
+
 #### 6.2.3. Nguồn sự thật của từng trạng thái
 
 | Trạng thái | Cột có thẩm quyền | Được suy ra, không lưu |
 |---|---|---|
 | Trạng thái event | `events.status` | `effective_status` của đăng ký và đơn: `event_cancelled`, `event_completed` |
-| Đăng ký tham dự (`registered`, `cancelled`) | `event_participations.status` với `participation_type = 'attendee'` | Số chỗ còn lại = `capacity - registered_count` |
+| Đăng ký tham dự (v1.3: `registered`, `cancelled`; **Đề xuất v1.4:** `pending`, `registered`, `rejected`, `cancelled`) | `event_participations.status` với `participation_type = 'attendee'` | Số chỗ còn lại = `capacity - registered_count`; `pending_application_count` (Admin) = số bản ghi `attendee` `pending`; `effective_status` thêm `application_expired` (v1.4) |
 | Đơn trình bày (`pending`, `approved`, `rejected`, `withdrawn`) | `event_participations.status` với `participation_type = 'speaker'` | Không có cột trạng thái trong `speaker_submissions` |
 | Quyết định duyệt (ai, khi nào, ghi chú) | `speaker_submissions.reviewed_by`, `reviewed_at`, `review_note` | — |
+| Quyết định duyệt đơn đăng ký tham dự, lý do nộp (**Đề xuất v1.4**) | `attendee_applications.reviewed_by`, `reviewed_at`, `review_note`, `reason` | "Đã được duyệt" của một bản ghi đã hủy = `reviewed_at IS NOT NULL` và trạng thái `cancelled`; thời điểm xác nhận (`confirmed_at`) suy ra (6.5.1); không lưu cột trạng thái thứ hai |
 | Tệp trình bày | `speaker_submission_files.status` | "Đơn có tệp hay không" = tồn tại dòng `active` |
 | Gửi email | `email_notifications.status`, `outbox_events.status` | — |
 
@@ -1788,6 +2037,7 @@ Constraints:
 - `ck_events_time_range CHECK (ends_at > starts_at)`
 - `ck_events_capacity CHECK (capacity BETWEEN 1 AND 100000)`
 - `ck_events_registered_count_range CHECK (registered_count >= 0 AND registered_count <= capacity)`: lưới an toàn cuối cùng chống vượt sức chứa.
+- **Đề xuất v1.4:** không thêm cột nào vào `events`. `registered_count` giữ nguyên nghĩa (số bản ghi `attendee` ở `registered`) và `seats_remaining = capacity - registered_count`; đơn `pending` không bao giờ được cộng vào đây. Số đơn chờ duyệt (`pending_application_count`) là dữ liệu **suy ra** (truy vấn `COUNT` trên `ix_event_participations_event_type_status`) nên không có bộ đếm thứ ba cần đồng bộ; chỉ cân nhắc cột lưu nếu đo được nhu cầu (V57).
 - `ck_events_location_fields CHECK ((location_type = 'online' OR venue_name IS NOT NULL) AND (location_type = 'in_person' OR online_url IS NOT NULL))`
 - `ck_events_deadlines CHECK ((registration_closes_at IS NULL OR registration_closes_at <= starts_at) AND (cancellation_deadline IS NULL OR cancellation_deadline <= starts_at) AND (speaker_application_closes_at IS NULL OR speaker_application_closes_at <= starts_at) AND (speaker_materials_closes_at IS NULL OR speaker_materials_closes_at <= starts_at))` (thay định nghĩa v1.2, vốn chỉ có hai hạn đầu)
 - `ck_events_speaker_limit CHECK (max_speakers IS NULL OR max_speakers BETWEEN 1 AND 1000)`
@@ -1840,8 +2090,8 @@ Các quy tắc phụ thuộc thời gian hiện tại (`starts_at > now` khi t�
 | `event_id` | `bigint` | NOT NULL | — | FK `events(id)` RESTRICT |
 | `user_id` | `bigint` | NOT NULL | — | FK `users(id)` RESTRICT |
 | `participation_type` | `varchar(16)` | NOT NULL | — (không default) | `attendee`, `speaker` |
-| `status` | `varchar(16)` | NOT NULL | — (không default) | `attendee`: `registered`, `cancelled`. `speaker`: `pending`, `approved`, `rejected`, `withdrawn` |
-| `registered_at` | `timestamptz` | NOT NULL | `now()` | Thời điểm bản ghi trở thành hoạt động: đăng ký hoặc kích hoạt lại (Attendee), nộp đơn (Speaker) |
+| `status` | `varchar(16)` | NOT NULL | — (không default) | `attendee`: `registered`, `cancelled` (**Đề xuất v1.4:** thêm `pending`, `rejected`). `speaker`: `pending`, `approved`, `rejected`, `withdrawn` |
+| `registered_at` | `timestamptz` | NOT NULL | `now()` | Thời điểm bản ghi trở thành hoạt động: đăng ký hoặc kích hoạt lại (Attendee), nộp đơn (Speaker). **Đề xuất v1.4:** với bản ghi `attendee` tạo từ v1.4 là thời điểm **nộp đơn**, không phải thời điểm xác nhận; thời điểm xác nhận là `attendee_applications.reviewed_at` (6.5.1). Bản ghi trước v1.4 giữ nguyên (đăng ký xác nhận ngay nên hai thời điểm trùng nhau). Tên cột giữ nguyên để tương thích |
 | `cancelled_at` | `timestamptz` | NULL | — | Đặt khi `status` thành `cancelled` hoặc `withdrawn` |
 | `created_at`, `updated_at` | `timestamptz` | NOT NULL | `now()` | |
 
@@ -1850,6 +2100,7 @@ Constraints:
 - `uq_event_participations_pid UNIQUE (pid)`
 - `ck_event_participations_type CHECK (participation_type IN ('attendee','speaker'))`
 - `ck_event_participations_status CHECK ((participation_type = 'attendee' AND status IN ('registered','cancelled')) OR (participation_type = 'speaker' AND status IN ('pending','approved','rejected','withdrawn')))`: ghép cặp loại với trạng thái hợp lệ.
+  - **Đề xuất v1.4:** thay bằng `CHECK ((participation_type = 'attendee' AND status IN ('pending','registered','rejected','cancelled')) OR (participation_type = 'speaker' AND status IN ('pending','approved','rejected','withdrawn')))`. Tập mới là tập cha của tập cũ nên mọi dòng hiện có vẫn hợp lệ. `ck_event_participations_cancel` (`(status IN ('cancelled','withdrawn')) = (cancelled_at IS NOT NULL)`) giữ nguyên: `rejected` không đặt `cancelled_at`.
 - `ck_event_participations_cancel CHECK ((status IN ('cancelled','withdrawn')) = (cancelled_at IS NOT NULL))`
 - `uq_event_participations_id_type UNIQUE (id, participation_type)`: đích của khóa ngoại ghép `fk_speaker_submissions_participation` (6.6), để DB chặn một đơn trình bày trỏ vào bản ghi `attendee`. Vì `id` đã duy nhất, ràng buộc này không bao giờ bị vi phạm khi chèn; hệ quả là `participation_type` của bản ghi đã có đơn không đổi được (FK `NO ACTION` khi cập nhật).
 
@@ -1858,10 +2109,13 @@ Index:
 - `uq_event_participations_active UNIQUE (event_id, user_id) WHERE status IN ('registered','pending','approved')`: **một loại tham gia hoạt động mỗi user mỗi event**, tức không thể vừa là Attendee vừa là Speaker đang hoạt động, và không thể có hai đơn trình bày đang hoạt động, kể cả khi hai request chạy đồng thời.
 - `ix_event_participations_user_registered (user_id, registered_at DESC)`: "tham gia của tôi"
 - `ix_event_participations_event_type_status (event_id, participation_type, status, registered_at)`: danh sách người tham dự, hàng đợi duyệt, chương trình công khai
+- **Đề xuất v1.4:** `ix_event_participations_pending_queue (registered_at, id) WHERE participation_type = 'attendee' AND status = 'pending'`: hàng đợi duyệt xuyên event (API-52) theo thời điểm nộp tăng dần; chỉ chứa đơn đang chờ nên nhỏ. `uq_event_participations_active` **không cần đổi**: `pending` đã nằm trong `WHERE status IN ('registered','pending','approved')` nên `attendee` `pending` cũng là bản ghi hoạt động và cản bản ghi hoạt động thứ hai của cùng (event, user).
 
 Trạng thái "hoạt động" là `registered`, `pending`, `approved`. Trạng thái kết thúc là `cancelled`, `rejected`, `withdrawn`; một bản ghi kết thúc không bao giờ quay về hoạt động, ngoại lệ duy nhất là **kích hoạt lại đăng ký Attendee** (bên dưới).
 
-**Quy tắc kích hoạt lại (giữ hành vi v1.2).** Trong transaction đăng ký, sau khi khóa event và khóa các dòng của (event, user): nếu user có dòng `attendee` ở `cancelled` cho event này thì dòng đó được kích hoạt lại (cùng `pid`, `registered_at = now()`, `cancelled_at = NULL`); nếu không thì chèn dòng mới. Không dùng `ON CONFLICT` (chỉ mục unique nay là partial); partial unique index là lưới an toàn. Mỗi (event, user) có tối đa một dòng `attendee`. Dòng `speaker` thì sinh dòng mới cho mỗi lần nộp đơn sau khi dòng trước đã `rejected` hoặc `withdrawn`.
+**Quy tắc kích hoạt lại (giữ hành vi v1.2; đường cơ sở v1.3, bị thay ở v1.4 ngay bên dưới).** Trong transaction đăng ký, sau khi khóa event và khóa các dòng của (event, user): nếu user có dòng `attendee` ở `cancelled` cho event này thì dòng đó được kích hoạt lại (cùng `pid`, `registered_at = now()`, `cancelled_at = NULL`); nếu không thì chèn dòng mới. Không dùng `ON CONFLICT` (chỉ mục unique nay là partial); partial unique index là lưới an toàn. Mỗi (event, user) có tối đa một dòng `attendee`. Dòng `speaker` thì sinh dòng mới cho mỗi lần nộp đơn sau khi dòng trước đã `rejected` hoặc `withdrawn`.
+
+**Đề xuất v1.4: thay quy tắc kích hoạt lại.** Đăng ký lại sau `cancelled` hoặc `rejected` **không** kích hoạt lại bản ghi cũ: transaction nộp đơn luôn chèn bản ghi `attendee` mới (`pid` mới) cùng đơn mới, và `registered_at` của bản ghi mới là thời điểm nộp. Lý do: (1) bản ghi cũ giữ nguyên lý do, quyết định và lịch sử; (2) không có đường chuyển `cancelled → registered` nào bỏ qua duyệt; (3) đối xứng với Speaker (một bản ghi mới cho mỗi đơn). Hệ quả: một (event, user) có thể có nhiều bản ghi `attendee` (lịch sử), nhưng tối đa một bản ghi hoạt động nhờ `uq_event_participations_active`; số bản ghi bị giới hạn bởi `max_applications_per_event` (Q55). Mệnh đề "mỗi (event, user) có tối đa một dòng `attendee`" của v1.3 không còn đúng ở v1.4.
 
 **Chỉ tồn tại với event không phải `draft`** (quy tắc service, M2 cũng tuân theo): nhờ vậy xóa cứng event `draft` không bao giờ vướng FK.
 
@@ -1892,6 +2146,10 @@ Quyết định: phương án A (ADR-018). Đây là phương án duy nhất đ�
 | `speaker` | `pending`, `approved` | `cancelled` | Event đã hủy (`event_cancelled`) |
 | `speaker` | `pending`, `approved` | `completed` | Đã kết thúc (`event_completed`) |
 | `speaker` | `rejected`, `withdrawn` | bất kỳ | Bị từ chối, Đã rút |
+| `attendee` (**v1.4**) | `pending` | `published`, `now < starts_at` | Chờ duyệt (không chiếm suất) |
+| `attendee` (**v1.4**) | `pending` | `published`, `now >= starts_at` | Đơn hết hạn xử lý (`application_expired`) |
+| `attendee` (**v1.4**) | `pending` | `cancelled` / `completed` | Event đã hủy (`event_cancelled`) / Đã kết thúc (`event_completed`) |
+| `attendee` (**v1.4**) | `rejected` | bất kỳ | Bị từ chối |
 
 Hủy hoặc hoàn thành event **không** sửa các dòng tham gia và không đổi hai bộ đếm; chỉ trạng thái hiệu lực đổi.
 
@@ -1913,6 +2171,74 @@ Hủy hoặc hoàn thành event **không** sửa các dòng tham gia và không 
 | Tên khóa chính và FK sinh tự động (`event_registrations_pkey`, ...) | Tên theo quy ước 6.1 | Đổi tên cho nhất quán (không ảnh hưởng `AppError`) |
 
 Kiểm chứng ngay sau M1 (19.3): số dòng, `pid` và `id` không đổi; `registered_count` của từng event vẫn bằng số dòng `attendee` ở `registered`. Sau M1, `deploy/postgres/harden.sql` phải đổi `event_registrations` thành `event_participations` (câu `REVOKE DELETE` hiện tại sẽ lỗi vì bảng cũ không còn), và áp dụng cùng `REVOKE DELETE` cho các bảng mới không bao giờ bị xóa (6.12).
+
+#### 6.5.1. Bảng `attendee_applications` (Đề xuất v1.4)
+
+**Lựa chọn schema.** Ba phương án được so sánh theo ràng buộc của v1.3 (nguồn sự thật duy nhất của trạng thái, một tham gia hoạt động mỗi (event, user), lịch sử, tương thích dữ liệu):
+
+| Tiêu chí | A. Thêm cột vào `event_participations` | B. Bảng `attendee_applications` 1:1 với bản ghi `attendee` (**chọn**) | C. Bảng đơn có cột trạng thái riêng |
+|---|---|---|---|
+| Nguồn sự thật của trạng thái | Giữ nguyên | Giữ nguyên (`event_participations.status`) | **Hai nguồn**, dễ lệch: loại |
+| Dữ liệu riêng của Speaker và Attendee | Cột `reason`, `reviewed_*` NULL với Speaker và với bản ghi cũ; bảng tham gia phình và lẫn dữ liệu riêng tư | Bảng riêng, đúng đối xứng `speaker_submissions` (6.6); quyền xem tách theo bảng | Như B |
+| Ràng buộc "đơn chỉ thuộc `attendee`" | CHECK ghép loại với cột (một dòng) nhưng cột `reason` NOT NULL không thể chỉ cho `attendee` ở dòng cũ | FK ghép `(participation_id, participation_type)` đã có mẫu (`uq_event_participations_id_type`) | Như B |
+| Lịch sử nhiều lần nộp | Cần dòng tham gia mới cho mỗi đơn (như B) | Mỗi đơn là một bản ghi tham gia mới có đúng một đơn | Như B |
+| Dữ liệu cũ | Phải thêm cột nullable và cho phép NULL vĩnh viễn | Không cần backfill: bản ghi cũ không có đơn | Như B |
+| Chi phí | Thấp | Thêm một bảng, một join ở API đọc | Thêm bảng và logic đồng bộ |
+
+Chọn **B** (ADR-026). `event_participations` vẫn là nguồn thẩm quyền của loại và trạng thái; `attendee_applications` chỉ chứa nội dung đơn và quyết định.
+
+| Cột | Kiểu | Null | Default | Ghi chú |
+|---|---|---|---|---|
+| `id` | `bigint` | NOT NULL | identity | PK |
+| `pid` | `uuid` | NOT NULL | sinh bởi app | `uq_attendee_applications_pid`; chỉ nội bộ và log, **không** lộ ra API (API dùng `registration_id` là `event_participations.pid`) |
+| `participation_id` | `bigint` | NOT NULL | — | Cùng `participation_type` tạo FK ghép `fk_attendee_applications_participation` tới `event_participations (id, participation_type)` RESTRICT; `uq_attendee_applications_participation` |
+| `participation_type` | `varchar(16)` | NOT NULL | `'attendee'` | Luôn `attendee` (`ck_attendee_applications_type`); chỉ để FK ghép từ chối đơn trỏ vào bản ghi `speaker`; không lộ ra API |
+| `reason` | `text` | NOT NULL | — | Lý do tham gia; `char_length(btrim(reason)) BETWEEN 10 AND 1000` (`ck_attendee_applications_reason`, Q52). **Riêng tư**: chủ đơn và Admin |
+| `submitted_at` | `timestamptz` | NOT NULL | `now()` | Thời điểm nộp đơn (bằng `event_participations.registered_at` của bản ghi mới tạo cùng transaction) |
+| `reviewed_by` | `bigint` | NULL | — | FK `users(id)` RESTRICT; Admin ra quyết định |
+| `reviewed_at` | `timestamptz` | NULL | — | Thời điểm quyết định: duyệt (cũng là **thời điểm xác nhận**) hoặc từ chối |
+| `review_note` | `text` | NULL | — | 1–1000 ký tự; bắt buộc khi từ chối, tùy chọn khi duyệt. Chủ đơn xem được như phản hồi; không bao giờ công khai |
+| `created_at`, `updated_at` | `timestamptz` | NOT NULL | `now()` | Siêu dữ liệu kiểm toán (khi nào dòng được tạo, sửa lần cuối); không có bảng audit riêng (Q51, V53) |
+
+Constraints:
+
+- `uq_attendee_applications_pid UNIQUE (pid)`
+- `uq_attendee_applications_participation UNIQUE (participation_id)`: một đơn cho mỗi bản ghi tham gia; cùng `uq_event_participations_active` cho đúng **một đơn hoạt động mỗi user mỗi event**.
+- `ck_attendee_applications_type CHECK (participation_type = 'attendee')`
+- `fk_attendee_applications_participation FOREIGN KEY (participation_id, participation_type) REFERENCES event_participations (id, participation_type) ON DELETE RESTRICT`: DB từ chối (`23503`) đơn trỏ vào bản ghi `speaker`.
+- `ck_attendee_applications_reason CHECK (char_length(btrim(reason)) BETWEEN 10 AND 1000)`
+- `ck_attendee_applications_review CHECK ((reviewed_by IS NULL) = (reviewed_at IS NULL))`: người duyệt và thời điểm duyệt cùng có hoặc cùng không (chặt hơn `speaker_submissions` vì không có dòng backfill).
+- `ck_attendee_applications_note CHECK (review_note IS NULL OR char_length(review_note) BETWEEN 1 AND 1000)`
+- Không thêm index ngoài hai unique: truy vấn đi qua `ix_event_participations_event_type_status` hoặc `ix_event_participations_pending_queue` rồi nối theo `uq_attendee_applications_participation`.
+
+**Quy tắc chéo bảng** (không biểu diễn được bằng CHECK/FK, do service giữ và 19.3.6 đối soát): bản ghi `attendee` `pending` ⇒ đơn chưa có quyết định (`reviewed_at IS NULL`); `rejected` ⇒ có `reviewed_at` và `review_note`; `registered` kèm đơn ⇒ có `reviewed_at`; bản ghi `attendee` tạo từ thời điểm áp dụng migration v1.4 phải có đúng một đơn; `reviewed_by` khác chủ bản ghi (không tự duyệt); đơn chỉ tạo cùng transaction với bản ghi tham gia của nó.
+
+**Ngữ nghĩa mốc thời gian (phân biệt nộp đơn và xác nhận).**
+
+| Mốc | Nơi lưu | Nghĩa |
+|---|---|---|
+| Thời điểm nộp đơn (`applied_at` ở API) | `attendee_applications.submitted_at` = `event_participations.registered_at` (bản ghi mới) | Người dùng nộp đơn; **không** chiếm suất |
+| Thời điểm quyết định | `attendee_applications.reviewed_at` | Admin duyệt hoặc từ chối |
+| Thời điểm xác nhận (`registered_at` ở API, nullable) | **Suy ra:** bản ghi không có đơn (trước v1.4) → `event_participations.registered_at`; có đơn và `reviewed_at IS NOT NULL` và trạng thái ∈ (`registered`, `cancelled`) → `reviewed_at`; còn lại `NULL` | Thời điểm bản ghi bắt đầu chiếm suất. Bản ghi `cancelled` sau khi đã được duyệt vẫn có giá trị; bản ghi `cancelled` từ đơn `pending` (rút đơn) và `rejected` thì `NULL` |
+| Thời điểm hủy hoặc rút | `event_participations.cancelled_at` | Rút đơn `pending` hoặc hủy `registered`; `rejected` không đặt |
+
+Phân biệt "đã từng được duyệt" với "rút đơn" của bản ghi `cancelled` **không cần cột trạng thái thứ hai**: `reviewed_at IS NOT NULL` nghĩa là đã được duyệt rồi mới hủy. Truy vấn tham chiếu:
+
+```sql
+SELECT p.pid AS registration_id, p.status, p.registered_at AS applied_at,
+       CASE WHEN a.id IS NULL THEN p.registered_at                       -- trước v1.4: xác nhận ngay
+            WHEN a.reviewed_at IS NOT NULL AND p.status IN ('registered','cancelled') THEN a.reviewed_at
+            ELSE NULL END AS confirmed_at,
+       a.reason, a.review_note, a.reviewed_at
+  FROM event_participations p
+  LEFT JOIN attendee_applications a ON a.participation_id = p.id
+ WHERE p.user_id = $actor AND p.participation_type = 'attendee'
+ ORDER BY p.registered_at DESC, p.id DESC;
+```
+
+**Sở hữu và riêng tư.** Đơn thuộc người dùng của bản ghi tham gia (`event_participations.user_id`). `reason` và `review_note` chỉ hiện với chủ đơn (route `/me/*`, owner-only, Admin nhận `404`) và Admin (route `/admin/*`). Không có trong `EventView`, API-16, email (10.15) hay log (11.13).
+
+**Tương thích dữ liệu lịch sử.** Bản ghi `attendee` trước v1.4 (`registered`, `cancelled`) **không có** dòng `attendee_applications`; không chèn dòng giả, không điền `reviewed_by`/`reviewed_at`/`reason`. API trả `application: null` cho chúng và coi `registered_at` cũ là thời điểm xác nhận; chúng vẫn được đếm trong `registered_count` và có thể bị hủy như cũ. Chúng cũng được tính vào `max_applications_per_event` (Q55). Reconciliation phân biệt "bản ghi cũ hợp lệ" (không có đơn, `created_at` trước thời điểm áp dụng migration) với "lỗi" (không có đơn, tạo sau đó) tại 19.3.6.
 
 ### 6.6. Bảng `speaker_submissions`
 
@@ -2027,7 +2353,7 @@ Index:
 - `uq_speaker_submission_files_one_active UNIQUE (submission_id) WHERE status = 'active'`: tối đa một tệp hiện hành mỗi đơn.
 - `uq_speaker_submission_files_one_pending UNIQUE (submission_id) WHERE status = 'pending'`: tối đa một lần tải lên đang chờ mỗi đơn.
 - `ix_speaker_submission_files_pending_expiry (upload_expires_at) WHERE status = 'pending'`: task cleanup hết hạn upload bỏ dở.
-- `ix_speaker_submission_files_submission_created (submission_id, created_at)`: đếm số lần khởi tạo của một đơn trong 60 phút (`max_upload_inits_per_hour`, 4.5.3); cũng là index cho FK `submission_id`.
+- `ix_speaker_submission_files_submission_created (submission_id, created_at)`: dùng cho đếm theo đơn ở truy vấn cũ; truy vấn đích đếm theo (user, event) qua JOIN (V33; `max_upload_inits_per_hour`, 4.5.3); cũng là index cho FK `submission_id`.
 - `ix_speaker_submission_files_cleanup (ended_at) WHERE object_deleted_at IS NULL AND status IN ('superseded','rejected','expired','deleted')`: task cleanup chọn lô cần xóa object. Điều kiện xóa đầy đủ còn kèm `greatest(ended_at, upload_expires_at) <= now()` (4.5.6).
 
 Bất biến và quyền sở hữu:
@@ -2145,6 +2471,8 @@ Email xác minh và reset mật khẩu **không** ghi vào bảng này; chúng �
 
 #### 6.11.1. Đăng ký tham dự và kiểm soát sức chứa (giữ nguyên, ADR-011)
 
+> **Đề xuất v1.4.** Trình tự bên dưới là **đường cơ sở v1.3** (đăng ký xác nhận ngay, bước 4 tăng bộ đếm). Ở v1.4 cơ chế (khóa `events` → khóa dòng tham gia → kiểm tra → ghi → bộ đếm bằng biểu thức SQL → CHECK) được giữ nguyên, nhưng **bước tăng bộ đếm chuyển từ nộp đơn (API-17) sang duyệt (API-50)**; trình tự mới ở 6.11.8 và 6.11.9.
+
 **Vấn đề.** Cách làm "đếm, so với capacity, rồi insert" sai dưới `READ COMMITTED`: hai transaction cùng đọc `count = capacity - 1`, cùng insert, và event vượt sức chứa. Unique constraint chỉ chặn trùng người, không chặn vượt số lượng.
 
 **Phương án đã so sánh**
@@ -2216,7 +2544,7 @@ Mặc định sản phẩm (Q32): một user không thể đồng thời là Att
 | Kiểm tra ở service | Sau khi khóa dòng (event, user) và trước khi ghi: có bản ghi hoạt động khác loại thì trả `409 participation_conflict` (kèm `participation_type`, `registration_id` hoặc `submission_id`) | Trả mã lỗi cụ thể cho người dùng |
 | `uq_event_participations_active` | Partial unique index (6.5) | Lưới an toàn ở DB; vi phạm (`23505`) ánh xạ `participation_conflict` |
 
-Chuyển loại được thực hiện bằng hai thao tác tuần tự, mỗi thao tác một transaction: kết thúc bản ghi hiện tại (Attendee: hủy đăng ký; Speaker: rút đơn), rồi tạo bản ghi loại kia. Không có API chuyển loại nguyên tử trong MVP. Giữa hai thao tác không có bản ghi hoạt động nào, nên không có trạng thái sai; điểm cần lưu ý cho giao diện là sau khi hủy đăng ký, suất đã được trả và người khác có thể lấy trước khi người dùng nộp đơn (9.9, 8.11). Dòng `speaker` đã `rejected` hoặc `withdrawn` không chặn đăng ký Attendee và ngược lại dòng `attendee` đã `cancelled` không chặn nộp đơn.
+Chuyển loại được thực hiện bằng hai thao tác tuần tự, mỗi thao tác một transaction: kết thúc bản ghi hiện tại (Attendee: hủy đăng ký; Speaker: rút đơn), rồi tạo bản ghi loại kia. Không có API chuyển loại nguyên tử trong MVP. Giữa hai thao tác không có bản ghi hoạt động nào, nên không có trạng thái sai; điểm cần lưu ý cho giao diện là sau khi hủy đăng ký, suất đã được trả và người khác có thể lấy trước khi người dùng nộp đơn (9.9, 8.11). Dòng `speaker` đã `rejected` hoặc `withdrawn` không chặn đăng ký Attendee và ngược lại dòng `attendee` đã `cancelled` không chặn nộp đơn. **Đề xuất v1.4:** dòng `attendee` ở `pending` là bản ghi hoạt động (cản nộp đơn trình bày và nộp đơn thứ hai); `rejected` và `cancelled` không cản.
 
 #### 6.11.3. Giới hạn Speaker và duyệt đơn đồng thời (ADR-020)
 
@@ -2299,14 +2627,90 @@ Các kịch bản này có test tương ứng ở nhóm TC-PART-nn, TC-REV-nn, T
 | Admin không tự duyệt đơn của mình | Service (policy `can_review_submission`) | Test TC-REV-nn | Phụ thuộc người gọi |
 | Chỉ chủ đơn tải lên và sửa; chỉ chủ đơn hoặc Admin tải xuống | Service (policy) | Test BOLA | Phụ thuộc người gọi |
 | Một trạng thái chỉ lưu ở một nơi | Thiết kế (6.2.3) | Review schema | Tránh lệch |
+| **[v1.4]** Đơn `pending`/`rejected`/`cancelled` không tiêu thụ sức chứa | Service dưới khóa `events` (chỉ duyệt tăng, chỉ hủy `registered` giảm) | `ck_events_registered_count_range`; 19.3.1 | Bộ đếm chỉ đổi ở T2 và T5 |
+| **[v1.4]** Đơn chỉ trỏ vào bản ghi `attendee`; một đơn mỗi bản ghi | **DB**: `fk_attendee_applications_participation`, `uq_attendee_applications_participation`, `ck_attendee_applications_type` | 19.3.6 | Đối xứng `speaker_submissions` |
+| **[v1.4]** Lý do bắt buộc 10–1000 ký tự; người duyệt và thời điểm duyệt đi cùng nhau | **DB**: `ck_attendee_applications_reason`, `ck_attendee_applications_review` | Validation ở service | Một dòng, biểu diễn được bằng CHECK |
+| **[v1.4]** Quyết định khớp trạng thái (`rejected` có ghi chú; `pending` chưa có quyết định); mỗi bản ghi `attendee` mới có một đơn | Service (cùng transaction) | 19.3.6 | Liên bảng; "cha phải có con" cần ràng buộc trì hoãn hoặc trigger |
+| **[v1.4]** Admin không tự duyệt đơn của mình | Service (`can_review_attendee_application`) | TC-APP-nn | Phụ thuộc người gọi |
 
 #### 6.11.6. Đối soát bộ đếm
 
-Hai bộ đếm được đối soát bởi task `check_registration_counters` (tên giữ nguyên) và truy vấn ở 19.3: `registered_count` so với số dòng `attendee` ở `registered`; `approved_speaker_count` so với số dòng `speaker` ở `approved`.
+Hai bộ đếm được đối soát bởi task `check_registration_counters` (tên giữ nguyên) và truy vấn ở 19.3: `registered_count` so với số dòng `attendee` ở `registered`; `approved_speaker_count` so với số dòng `speaker` ở `approved`. **Đề xuất v1.4:** định nghĩa `registered_count` **không đổi**; đơn `pending` không tham gia phép so này (đối soát riêng ở 19.3.6).
 
 #### 6.11.7. Đối soát các quan hệ chéo bảng
 
 Truy vấn ở 19.3 kiểm tra các bất biến "Service" trong 6.11.5 (bản ghi `speaker` thiếu đơn, `approved` thiếu `reviewed_at`, tệp `active` thiếu object, v.v.). Chiều ngược lại (đơn trỏ vào bản ghi không phải `speaker`) đã do khóa ngoại ghép `fk_speaker_submissions_participation` chặn ở DB (6.6); truy vấn 19.3 tương ứng được giữ làm phòng thủ nhiều lớp và luôn phải rỗng.
+
+#### 6.11.8. Đề xuất v1.4: nộp đơn, duyệt, từ chối, rút và hủy
+
+Mọi trình tự dùng thứ tự khóa toàn cục (5.6) và `SET LOCAL lock_timeout = '3s'`. **Nộp đơn không có câu `UPDATE events`.**
+
+```sql
+-- (1) Nộp đơn (API-17). Không đổi events.
+BEGIN; SET LOCAL lock_timeout = '3s';
+SELECT id, status, capacity, registered_count, starts_at, registration_closes_at
+  FROM events WHERE pid = $event_pid FOR UPDATE;
+-- service: published? now < coalesce(registration_closes_at, starts_at)?  reason hợp lệ (đã kiểm ở extractor)
+SELECT id, participation_type, status FROM event_participations
+ WHERE event_id = $event_id AND user_id = $user_id ORDER BY id FOR UPDATE;
+-- service: attendee registered -> already_registered; attendee pending -> already_applied;
+--          speaker pending/approved -> participation_conflict;
+--          COUNT(attendee) >= max_applications_per_event -> application_limit_reached;
+--          registered_count >= capacity -> event_full   (chỉ thông tin, không giữ suất)
+INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at)
+VALUES ($pid, $event_id, $user_id, 'attendee', 'pending', now());          -- 23505 uq_..._active -> participation_conflict
+INSERT INTO attendee_applications (pid, participation_id, reason, submitted_at)
+VALUES (gen_random_uuid(), $participation_id, btrim($reason), now());
+INSERT INTO outbox_events (...) VALUES ('attendee_application.received', ...) ON CONFLICT (dedupe_key) DO NOTHING;
+COMMIT;
+
+-- (2) Duyệt (API-50). Đã đọc trước (không khóa) chỉ để biết event_id, participation_id, applicant_id từ registration_id.
+BEGIN; SET LOCAL lock_timeout = '3s';
+SELECT id, status, capacity, registered_count, starts_at FROM events WHERE id = $event_id FOR UPDATE;
+SELECT id, user_id, participation_type, status FROM event_participations WHERE id = $participation_id FOR UPDATE;
+SELECT id FROM attendee_applications WHERE participation_id = $participation_id FOR UPDATE;
+SELECT id, status FROM users WHERE id IN ($admin_id, $applicant_id) ORDER BY id FOR SHARE;
+-- service (đọc LẠI sau khóa), thứ tự: quyền -> trạng thái -> event -> người nộp -> sức chứa
+--   admin còn active và admin_id <> applicant_id               else 403 forbidden (trước mọi kiểm tra trạng thái)
+--   status = 'registered'                                      -> 200 idempotent, không ghi gì
+--   status <> 'pending' (rejected, cancelled)                  -> 409 registration_not_pending
+--   event published và starts_at > now                         else 409 event_not_open_for_registration (cancelled|completed|started)
+--   applicant active                                           else 409 applicant_not_active
+--   registered_count < capacity                                else 409 event_full
+UPDATE event_participations SET status = 'registered', updated_at = now()
+ WHERE id = $participation_id AND status = 'pending';                      -- phải ảnh hưởng đúng 1 dòng
+UPDATE attendee_applications
+   SET reviewed_by = $admin_id, reviewed_at = now(), review_note = $note, updated_at = now()
+ WHERE participation_id = $participation_id;
+UPDATE events SET registered_count = registered_count + 1, updated_at = now()
+ WHERE id = $event_id;                                                     -- 23514 ck_events_registered_count_range -> event_full
+INSERT INTO outbox_events (...) VALUES ('attendee_application.reviewed', ...) ON CONFLICT (dedupe_key) DO NOTHING;
+COMMIT;
+
+-- (3) Từ chối (API-51): cùng chuỗi khóa và cùng kiểm tra quyền; review_note bắt buộc.
+--   status = 'rejected' -> 200 idempotent; status <> 'pending' -> 409 registration_not_pending;
+--   event published (bất kể starts_at) else 409 event_not_open_for_registration.
+UPDATE event_participations SET status = 'rejected', updated_at = now() WHERE id = $participation_id AND status = 'pending';
+UPDATE attendee_applications SET reviewed_by = $admin_id, reviewed_at = now(), review_note = $note, updated_at = now()
+ WHERE participation_id = $participation_id;                               -- không đụng events
+
+-- (4) Rút đơn / hủy đăng ký (API-20): events FOR UPDATE -> event_participations FOR UPDATE, đọc lại status.
+--   pending    : now < starts_at else withdrawal_window_closed; UPDATE status='cancelled', cancelled_at=now(); KHÔNG đụng events
+--   registered : now < coalesce(cancellation_deadline, starts_at) else cancellation_window_closed;
+--                UPDATE status='cancelled', cancelled_at=now(); UPDATE events SET registered_count = registered_count - 1
+--                WHERE id = $event_id AND registered_count > 0;            -- 0 dòng => internal_server_error (bộ đếm lệch)
+--   cancelled  : 200 idempotent;  rejected: 409 registration_not_active
+```
+
+#### 6.11.9. Đề xuất v1.4: vì sao không overbooking, không duyệt đôi, không deadlock
+
+- **Hai Admin duyệt suất cuối (hai đơn khác nhau):** cùng chờ `events FOR UPDATE`; người sau đọc `registered_count = capacity` và nhận `409 event_full`, đơn của họ giữ `pending`. `ck_events_registered_count_range` là lưới an toàn nếu có code path bỏ kiểm tra.
+- **Duyệt đôi cùng một đơn:** tuần tự hóa trên `events` rồi dòng tham gia; người sau đọc `registered` và trả `200` không đổi gì (một lần `+1`, một `reviewed_by`).
+- **Bộ đếm không lệch:** chỉ T2 tăng (đúng khi câu `UPDATE ... SET status = 'registered' WHERE status = 'pending'` ảnh hưởng 1 dòng) và chỉ T5 giảm (đúng khi bản ghi đang `registered`); T1, T3, T4 không ghi `events`.
+- **Không deadlock:** mọi nhánh khóa `events` → `event_participations` → `attendee_applications` → `users` (tăng dần theo `id`) → insert outbox (lá). Rút/hủy dừng ở bậc 2; nộp đơn không khóa `users` (như API-17 v1.3). Khóa tài khoản chỉ khóa `users` nên không tạo chu trình.
+- **Duyệt không vi phạm `uq_event_participations_active`:** `pending → registered` giữ nguyên lớp hoạt động.
+- **`registered_count` sau khi hạ `capacity`:** PATCH từ chối `capacity < registered_count` (`capacity_below_registrations`); đơn `pending` không được tính, nên Admin có thể hạ `capacity` bằng `registered_count` và mọi lần duyệt tiếp theo trả `event_full` cho tới khi có suất trống hoặc `capacity` tăng. Tăng `capacity` **không** tự duyệt đơn nào.
+- Danh sách race R10..R18 và kết quả ở 7.10.1; tình huống vòng đời ở 9.10.2; test ở 15.3.9 (TC-APP, TC-CON-06..10).
 
 ### 6.12. Chính sách xóa và cập nhật trạng thái
 
@@ -2319,6 +2723,7 @@ Truy vấn ở 19.3 kiểm tra các bất biến "Service" trong 6.11.5 (bản g
 | `events` khác `draft` | Không xóa, chỉ đổi trạng thái `cancelled` / `completed` | Người dùng đã tham gia, có email đã gửi |
 | `event_participations` | Không xóa. Kết thúc bằng `status` (`cancelled`, `rejected`, `withdrawn`) | Lịch sử, đối soát hai bộ đếm |
 | `speaker_submissions` | Không xóa. Nội dung sửa được khi đơn còn `pending` và trong hạn; sau khi có quyết định thì không sửa | Lịch sử duyệt |
+| `attendee_applications` (**Đề xuất v1.4**) | Không xóa, không sửa nội dung sau khi nộp; chỉ ghi quyết định một lần khi duyệt hoặc từ chối | Lịch sử duyệt, bằng chứng kiểm toán, hạn mức nộp lại (Q55); thu hồi `DELETE` của `app_runtime` (6.14) |
 | `speaker_submission_files` | Dòng không xóa; object bị xóa khỏi storage theo retention (30 ngày sau từ chối, rút hoặc hủy event [Target]) và khi bị thay thế, hết hạn, hoặc chủ đơn xóa; `object_deleted_at` ghi lại | Lịch sử và truy vết; chi tiết 4.5.6. Hiện chưa có chính sách xóa dòng metadata (open issue) |
 | `notification_preferences` | Cập nhật tại chỗ | — |
 | `outbox_events` `processed` | Hard delete sau 30 ngày [Target] bởi task `purge_history` | Dữ liệu kỹ thuật |
@@ -2327,7 +2732,7 @@ Truy vấn ở 19.3 kiểm tra các bất biến "Service" trong 6.11.5 (bản g
 
 Không dùng cột `deleted_at` (soft delete) ở bảng nào. Các trường hợp cần giữ lịch sử đã được biểu diễn bằng cột trạng thái có ý nghĩa nghiệp vụ, nên không cần thêm điều kiện `deleted_at IS NULL` vào mọi truy vấn.
 
-**Quyền `DELETE` của role `app_runtime`** (`deploy/postgres/roles.sql`, `harden.sql`, 11.15). Default privileges trong `roles.sql` cấp `SELECT, INSERT, UPDATE, DELETE` cho `app_runtime` trên mọi bảng do `app_owner` tạo; `harden.sql` chỉ thu hồi trên một danh sách bảng. **Hiện trạng v1.2:** thu hồi `DELETE` trên `users`, `speaker_applications`, `event_registrations` (và `INSERT, UPDATE, DELETE` trên `seaql_migrations`), nên role vẫn còn `DELETE` trên `events`, `speaker_profiles`, `notification_preferences`, `outbox_events`, `email_notifications`. **Đích v1.3** (khối M1, M3, M4 của 19.2.2): thu hồi `DELETE` trên `users`, `event_participations`, `speaker_submissions`, `speaker_submission_files`, và `INSERT, UPDATE, DELETE` trên `speaker_applications`, `speaker_profiles` từ M3 (thu hồi trên `seaql_migrations` giữ như v1.2); role còn `DELETE` trên `events`, `notification_preferences`, `outbox_events`, `email_notifications`. App chỉ xóa dòng ở `events` (draft), `outbox_events` và `email_notifications` (purge); app không xóa dòng ở bảng nào khác, kể cả `notification_preferences` dù role còn quyền.
+**Quyền `DELETE` của role `app_runtime`** (`deploy/postgres/roles.sql`, `harden.sql`, 11.15). Default privileges trong `roles.sql` cấp `SELECT, INSERT, UPDATE, DELETE` cho `app_runtime` trên mọi bảng do `app_owner` tạo; `harden.sql` chỉ thu hồi trên một danh sách bảng. **Hiện trạng v1.2:** thu hồi `DELETE` trên `users`, `speaker_applications`, `event_registrations` (và `INSERT, UPDATE, DELETE` trên `seaql_migrations`), nên role vẫn còn `DELETE` trên `events`, `speaker_profiles`, `notification_preferences`, `outbox_events`, `email_notifications`. **Đích v1.3** (khối M1, M3, M4 của 19.2.2): thu hồi `DELETE` trên `users`, `event_participations`, `speaker_submissions`, `speaker_submission_files`, và `INSERT, UPDATE, DELETE` trên `speaker_applications`, `speaker_profiles` từ M3 (thu hồi trên `seaql_migrations` giữ như v1.2); role còn `DELETE` trên `events`, `notification_preferences`, `outbox_events`, `email_notifications`. App chỉ xóa dòng ở `events` (draft), `outbox_events` và `email_notifications` (purge); app không xóa dòng ở bảng nào khác, kể cả `notification_preferences` dù role còn quyền. **Đề xuất v1.4:** `attendee_applications` thêm vào danh sách thu hồi `DELETE` của `harden.sql` (R1, 6.14); app chỉ `INSERT` và `UPDATE` (ghi quyết định).
 
 **Thay đổi trạng thái do event:**
 
@@ -2338,6 +2743,9 @@ Không dùng cột `deleted_at` (soft delete) ở bảng nào. Các trường h�
 | Attendee hủy đăng ký | `event_participations`, `events.registered_count - 1` | `speaker_submissions` |
 | Speaker rút đơn | `event_participations`, `events.approved_speaker_count - 1` nếu đang `approved` | Tệp (giữ theo retention), `speaker_submissions` |
 | Admin duyệt hoặc từ chối | `event_participations`, `speaker_submissions` (quyết định), `events.approved_speaker_count + 1` khi duyệt | Tệp |
+| **[v1.4]** Nộp đơn đăng ký tham dự | `event_participations`, `attendee_applications` (chèn), `outbox_events` | `events` (không đổi bộ đếm) |
+| **[v1.4]** Admin duyệt đơn đăng ký | `event_participations`, `attendee_applications` (quyết định), `events.registered_count + 1`, `outbox_events` | Tệp, `speaker_submissions` |
+| **[v1.4]** Admin từ chối / người dùng rút đơn `pending` | `event_participations` (+ `attendee_applications` khi từ chối); từ chối có `outbox_events` | `events` (bộ đếm không đổi) |
 
 ### 6.13. Bảng và cột v1.2 bị thay thế
 
@@ -2414,7 +2822,7 @@ Sơ đồ chỉ liệt kê các bảng và cột liên quan tới việc chuyể
 | `users.role = 'speaker'` | Chuyển thành `user`, `token_version + 1`; `ck_users_role` còn `('user','admin')` | M3 | Dữ liệu trước, ràng buộc sau, cùng transaction (6.3) |
 | `speaker_applications` | Đóng băng chỉ đọc từ M3, giữ tới M5, drop chỉ khi Product chấp thuận | M3, M5 | Không ánh xạ được sang đơn theo event (không có tham chiếu event), nên **không migrate** vào `speaker_submissions` |
 | `speaker_profiles` | `bio` dùng một lần ở M2 (cắt còn 2000 ký tự) cho `speaker_submissions.speaker_bio`; đóng băng từ M3 | M2, M3, M5 | Không giữ làm hồ sơ cấp user (YAGNI, tránh nguồn thứ hai của tiểu sử công khai) |
-| `events.speaker_id` | Backfill thành bản ghi tham gia `speaker` + `approved` cho event không phải `draft`; đóng băng từ M2; drop ở M5 | M2, M5 | 6.13.3 |
+| `events.speaker_id` | Backfill thành bản ghi tham gia `speaker` + `approved` cho event không phải `draft`; đóng băng từ M2; drop ở M5 (M5 hiện chỉ precheck; drop hoãn) | M2, M5 | 6.13.3 |
 | `ck_events_speaker_required` | Drop | M1 | Để Admin publish không cần Speaker |
 | `ix_events_speaker_starts_at` | Drop cùng cột `speaker_id` | M5 | |
 | `event_registrations` | Đổi tên tại chỗ thành `event_participations`, thêm `participation_type` | M1 | 6.5 |
@@ -2428,12 +2836,14 @@ Sơ đồ chỉ liệt kê các bảng và cột liên quan tới việc chuyể
 
 **M2: backfill từ `events.speaker_id`.** Chạy trong migration, tuân thủ thứ tự khóa toàn cục (5.6): khóa `events` theo `id` rồi chèn `event_participations` rồi `speaker_submissions`. Với mỗi event **không phải `draft`** có `speaker_id IS NOT NULL`:
 
-1. Bỏ qua và ghi vào báo cáo nếu user đó đã có bản ghi hoạt động ở event này (một đăng ký Attendee `registered`), vì `uq_event_participations_active` không cho phép (đăng ký tham dự được bảo toàn).
+1. Bỏ qua và ghi vào báo cáo nếu user đó đã có bản ghi tham gia ở trạng thái hoạt động (`registered`, `pending` hoặc `approved`, thuộc bất kỳ loại nào) ở event này, vì `uq_event_participations_active` không cho phép. Tại thời điểm M2 chưa có dòng `speaker`, nên ca thực tế duy nhất là một đăng ký Attendee `registered` (đăng ký tham dự được bảo toàn). Bản ghi `withdrawn`, `rejected` hoặc `cancelled` **không** làm event bị bỏ qua; vì vậy điều kiện này chỉ đúng khi chạy một lần, trước mọi thao tác đơn trình bày (xem "Phạm vi chạy" bên dưới).
 2. Chèn `event_participations`: `participation_type = 'speaker'`, `status = 'approved'`, `registered_at = coalesce(published_at, created_at)`, `pid` mới.
 3. Chèn `speaker_submissions`: `topic_title = left(title, 200)` (nếu tiêu đề dưới 3 ký tự thì dùng giá trị thay thế cố định để thỏa `ck_speaker_submissions_lengths`), `speaker_bio = left(speaker_profiles.bio, 2000)` hoặc NULL, `submitted_at = events.created_at`, `reviewed_at` = thời điểm migration, `reviewed_by = NULL`, `review_note = 'Chuyển đổi tự động từ events.speaker_id (v1.2)'`.
 4. Đặt `approved_speaker_count = 1` cho event.
 
-Tính idempotent: bước 2 có điều kiện `NOT EXISTS` bản ghi `speaker` của (event, user), nên chạy lại không nhân đôi. Event `draft` có `speaker_id` **không** được backfill (giữ bất biến "bản ghi tham gia chỉ cho event không phải `draft`" và cho phép xóa cứng draft); chúng được liệt kê trong báo cáo để Admin chỉ định lại Speaker bằng luồng mới sau khi publish (Q40). Event `cancelled` và `completed` có `speaker_id` vẫn được backfill để giữ lịch sử ai đã trình bày.
+**Phạm vi chạy: một lần, lịch sử, không hỗ trợ chạy lại.** Backfill M2 là migration dữ liệu `m20261302_000001_backfill_speakers.rs`, đã áp dụng và bất biến (forward-only, ADR-023); framework ghi phiên bản vào `seaql_migrations` nên `db migrate` không chạy lại nó. Điều kiện `NOT EXISTS` của SQL chỉ loại các cặp (event, user) đang có bản ghi tham gia ở trạng thái `registered`, `pending`, `approved` (không phải "mọi bản ghi Speaker"), và bước đặt `approved_speaker_count = 1` chỉ áp dụng khi bộ đếm đang bằng 0. Hai điều kiện đó đúng cho lần chạy duy nhất trên dữ liệu v1.2 (chưa có đơn trình bày), nhưng **không** an toàn khi chạy lại sau khi hệ thống đã có hoạt động: Speaker đã backfill rồi rút đơn (`withdrawn`) sẽ được chèn lại thành `approved`, và nếu Speaker khác đã chiếm slot (`max_speakers`), bộ đếm bị bỏ qua nên số dòng `approved` vượt bộ đếm. Vì vậy **chạy lại SQL tham chiếu ở 19.2.2 (khối M2) bằng tay là không được hỗ trợ**; không tài liệu hay runbook nào được gọi nó là "idempotent" theo nghĩa an toàn chạy lại. Event `draft` có `speaker_id` **không** được backfill (giữ bất biến "bản ghi tham gia chỉ cho event không phải `draft`" và cho phép xóa cứng draft); chúng được liệt kê trong báo cáo. Sau khi event được publish, người từng được chỉ định nộp đơn theo luồng thường (API-21) và Admin duyệt (API-40); không có đường Admin chỉ định trực tiếp. Event `cancelled` và `completed` có `speaker_id` vẫn được backfill để giữ lịch sử ai đã trình bày.
+
+**Đường gán lại hàng loạt (hoãn theo quyết định Q50/Q39; V48).** Tại `ce151f1` và sau đợt khắc phục Phase 6 trên `main`, đường gán lại hàng loạt vẫn chưa được hiện thực vì Q50 (có giữ lại dữ liệu lịch sử để gán lại hay không) chưa được Product chốt. Phân loại theo 18.4: **Condition-dependent (Non-blocking nếu Q50 chọn bỏ qua; nâng lên Blocking nếu Q50 chọn phương án B giữ dữ liệu lịch sử)**. Nếu sau này Q50 chọn B, công cụ (task hoặc migration mới, không sửa `m20261302_000001_backfill_speakers.rs`) phải thỏa mọi điều sau: (1) nhận **danh sách event id tường minh** từ báo cáo chuyển đổi, không quét theo trạng thái hiện tại; (2) mỗi dòng sinh ra mang provenance bất biến (cột hoặc bản ghi manifest) để lần chạy sau **bỏ qua** event đã nhập, kể cả khi dòng đó sau này `withdrawn`; (3) dưới khóa `events` (theo `id`) → `event_participations` → `speaker_submissions` (5.6), đặt `approved_speaker_count` bằng `COUNT(*)` các dòng `speaker` + `approved` của event và **kiểm tra `<= max_speakers`** (khi `max_speakers` không NULL; vượt thì dừng và báo cáo, không ghi đè); (4) không bao giờ gán cứng bộ đếm bằng 1; (5) có test replay (TC-MIG-02 (e), (f)). Cho tới khi Q50 được quyết và công cụ đó được hiện thực, đường duy nhất được hỗ trợ là luồng thường (riêng `tc_mig_02_m2_backfill_collision_and_non_replay` trong `tests/migration/tc_mig.rs` đã kiểm chứng hành vi backfill một lần & không ghi đè lại dòng đã backfill).
 
 Kiểm chứng sau M2 (19.3): mọi event không phải `draft` có `speaker_id` hoặc có đúng một bản ghi `speaker` + `approved` của user đó, hoặc nằm trong danh sách đã bỏ qua có lý do; `approved_speaker_count` khớp.
 
@@ -2446,10 +2856,10 @@ Kiểm chứng sau M2 (19.3): mọi event không phải `draft` có `speaker_id`
 | Pha | Thay đổi schema | Tương thích với mã đang chạy | Dừng dịch vụ | Phục hồi nếu lỗi |
 |---|---|---|---|---|
 | M1 | Cột mới của `events`, CHECK mới, gỡ `ck_events_speaker_required`; đổi tên và mở rộng `event_registrations`; tạo `speaker_submissions` | Không tương thích ngược (đổi tên bảng) | **Có**: dừng API và worker trong lúc `db migrate` | Snapshot hoặc `pg_dump` trước M1; khôi phục snapshot và dùng image cũ. `down` chỉ cho dev |
-| M2 | Backfill dữ liệu từ `events.speaker_id`; đóng băng cột | Mở rộng về schema, nhưng binary M1 còn ghi `events.speaker_id` (Speaker publish draft, Admin đổi Speaker, Speaker tạo event) nên không được chạy song song với backfill | **Có**, ngắn: dừng API và worker trong lúc migrate và backfill (16.3.8) | Dữ liệu thêm vào có thể xóa theo `review_note` đánh dấu; hoặc khôi phục snapshot |
+| M2 | Backfill dữ liệu từ `events.speaker_id`; đóng băng cột | Mở rộng về schema, nhưng binary M1 còn ghi `events.speaker_id` (Speaker publish draft, Admin đổi Speaker, Speaker tạo event) nên không được chạy song song với backfill | **Có**, ngắn: dừng API và worker trong lúc migrate và backfill (16.3.8) | Khôi phục snapshot trước M2 (đường chuẩn). `down` của migration (xóa theo `review_note` và đặt bộ đếm về 0) chỉ dành cho dev và chỉ đúng trước mọi thao tác nghiệp vụ sau M2: sau đó nó xóa cả dòng đã đổi trạng thái và làm sai bộ đếm |
 | M3 | Chuyển `role`, thay `ck_users_role`, đóng băng hai bảng v1.2 | Mở rộng, nhưng không được chạy song song với luồng duyệt đơn Speaker v1.2 (6.3) | **Có**, ngắn (16.3.8) | Snapshot trước M3; bảng v1.2 vẫn còn nên có thể khôi phục vai trò từ snapshot |
 | M4 | Tạo `speaker_submission_files` | Mở rộng, tương thích | Không | Bảng mới chưa có dữ liệu, có thể bỏ; object trong bucket xóa theo tiền tố |
-| M5 | Drop `speaker_id`, FK, index; tùy chọn drop hai bảng v1.2 | Không tương thích ngược | **Có** | Snapshot và bản xuất dữ liệu trước M5; bảng bị drop chỉ khôi phục từ bản xuất |
+| M5 | Drop `speaker_id`, FK, index; tùy chọn drop hai bảng v1.2 | Không tương thích ngược | **Có** | Snapshot và bản xuất dữ liệu trước M5, và cổng M5 (16.3.3); bảng bị drop chỉ khôi phục từ bản xuất |
 
 Chưa có triển khai production nên mỗi pha là một release. Mọi migration là forward-only: không sửa migration đã áp dụng và không xóa dữ liệu trước khi kiểm chứng.
 
@@ -2461,11 +2871,35 @@ Chưa có triển khai production nên mỗi pha là một release. Mọi migrat
 | Backfill `events.speaker_id` (Q40) | Có, cho event không phải `draft`; draft được báo cáo | Không backfill (mất thông tin ai từng trình bày); backfill cả draft (phá bất biến bản ghi tham gia chỉ cho event không phải `draft`) |
 | Tài khoản `role = 'speaker'` | Chuyển về `user` ở M3 | Giữ `speaker` là giá trị chết tới M5 (bị loại: giữ nhánh chết trong `Role` và CHECK) |
 
+
+### 6.14. Đề xuất v1.4: chuyển đổi dữ liệu và migration (forward-only)
+
+**Nguyên tắc.** Chỉ cộng thêm (additive); không sửa, không đổi tên, không chạy lại migration đã áp dụng (`m20261201`..`m20261306`); không backfill; không bịa metadata duyệt. Tên migration đề xuất theo quy ước phase (chưa tồn tại): `m20261401_000001_attendee_applications` (R1) và `m20261402_000001_attendee_notification_types` (R4).
+
+| Bước | Migration | Nội dung | Ghi chú tương thích |
+|---|---|---|---|
+| 1 | `m20261401_000001_attendee_applications` | (a) `DROP CONSTRAINT ck_event_participations_status` rồi `ADD CONSTRAINT ... NOT VALID` với tập `attendee` mở rộng, rồi `VALIDATE CONSTRAINT` (tập mới là tập cha nên luôn hợp lệ; vì `DROP CONSTRAINT` giữ khóa `ACCESS EXCLUSIVE` tới hết transaction, bước này chỉ chấp nhận được trong cửa sổ bảo trì đã dừng API/worker và trên bảng nhỏ; V54 đo thời gian giữ khóa). (b) `CREATE TABLE attendee_applications` kèm constraint (19.2.4). (c) `CREATE INDEX ix_event_participations_pending_queue` (một phần). (d) `harden.sql`: `REVOKE DELETE ON attendee_applications FROM app_runtime`. **Không** có `UPDATE`/`INSERT` dữ liệu. | Mã v1.3 chạy được trên schema mới: `register` của v1.3 vẫn ghi `registered` trực tiếp (xem rủi ro bên dưới) |
+| 2 | `m20261402_000001_attendee_notification_types` | Mở rộng `ck_outbox_events_type` và `ck_email_notifications_type` thêm `attendee_application.received`/`attendee_application.reviewed` và hai loại email tương ứng (`NOT VALID` rồi `VALIDATE`, như 10.13.1) | Không đổi `ck_notification_preferences_type` |
+
+**Dữ liệu hiện có.**
+
+| Dữ liệu | Sau migration | Hành vi |
+|---|---|---|
+| Bản ghi `attendee` `registered` (trước v1.4) | Giữ nguyên; không có `attendee_applications` | Vẫn `registered`, vẫn được đếm; API: `application = null`, `registered_at` cũ là thời điểm xác nhận, `applied_at` = `registered_at` cũ; hủy như T5 |
+| Bản ghi `attendee` `cancelled` (trước v1.4) | Giữ nguyên | Lịch sử; tính vào `max_applications_per_event`; đăng ký lại tạo đơn mới (không kích hoạt lại) |
+| `events.registered_count` | Không đổi | Đúng theo định nghĩa cũ và mới |
+| Bản ghi và đơn `speaker` | Không đổi | Không ảnh hưởng |
+
+**Rủi ro khi trộn phiên bản và cách xử lý.** (1) *Binary v1.3 còn chạy sau khi schema v1.4 đã áp dụng:* `register` của v1.3 tiếp tục xác nhận ngay, **vượt qua duyệt**; vì vậy phát hành v1.4 phải theo thủ tục dừng-rồi-migrate (14.6, `deploy/release.sh --maintenance`): dừng toàn bộ API/worker v1.3, chạy migration, khởi động binary v1.4, không còn instance v1.3 nào. (2) *Binary v1.4 trên schema cũ:* không hợp lệ (thiếu bảng, thiếu trạng thái) nên không bao giờ chạy trước migration. (3) *Hoàn tác về binary v1.3 khi đã có bản ghi `attendee` `pending`/`rejected`:* **không hỗ trợ**; mã v1.3 không biết các trạng thái này. Trước khi hoàn tác, Admin phải duyệt hoặc từ chối hết đơn `pending` (không dùng SQL để "tự duyệt"). Schema v1.4 là cộng thêm nên không cần `down`.
+
+Test chuyển đổi: TC-MIG-10..12 (15.3.9); kiểm chứng và đối soát: 19.3.6.
+
+
 ---
 
 ## 7. Authentication & Authorization
 
-> **Phạm vi v1.3.** Mục này giữ nguyên mô hình xác thực đã được kiểm chứng ở v1.2 (JWT HS512, `token_version`, request generation cho email xác minh và reset mật khẩu, ADR-012, ADR-014) và thay mô hình phân quyền. **Hiện trạng v1.2** (đã hiện thực trên `main`): ba vai trò nền tảng `user`, `speaker`, `admin`; Speaker là vai trò toàn cục, sở hữu event qua `events.speaker_id`. **Đích v1.3** (thiết kế, chưa hiện thực): hai vai trò nền tảng `user`, `admin`; Speaker và Attendee là loại tham gia theo từng event (`event_participations.participation_type`); chỉ Admin quản lý event. **Chuyển đổi**: Phase M3 (vai trò, policy, endpoint), chi tiết ở 16.3.
+> **Phạm vi v1.3.** Mục này giữ nguyên mô hình xác thực đã được kiểm chứng ở v1.2 (JWT HS512, `token_version`, request generation cho email xác minh và reset mật khẩu, ADR-012, ADR-014) và thay mô hình phân quyền. **Hiện trạng v1.2** (đã hiện thực trên `main`): ba vai trò nền tảng `user`, `speaker`, `admin`; Speaker là vai trò toàn cục, sở hữu event qua `events.speaker_id`. **Đích v1.3** (đã hiện thực ở M3, `m20261303_000001_transition_user_roles`): hai vai trò nền tảng `user`, `admin`; Speaker và Attendee là loại tham gia theo từng event (`event_participations.participation_type`); chỉ Admin quản lý event. **Chuyển đổi**: Phase M3 (đã hoàn thành 2026-11-15; vai trò, policy, endpoint), chi tiết ở 16.3. Sau M3, Admin có thể đổi vai trò `user`/`admin` của tài khoản khác qua API (commit `ce151f1`, xem ghi chú ở 7.9.1).
 
 ### 7.1. Phân biệt authentication và authorization
 
@@ -2490,22 +2924,31 @@ Loại tham gia không bao giờ là vai trò: một user là Speaker của even
 ### 7.2. Đăng ký tài khoản
 
 1. `ValidJson<RegisterParams>` kiểm tra định dạng. Email được trim và chuyển lowercase **trước** mọi truy vấn.
-2. Service `identity::register` mở transaction:
-   - Nếu email đã tồn tại: commit rỗng, không gửi gì, trả cùng phản hồi `202`. (Starter Loco cũng không tiết lộ email tồn tại.)
-   - Nếu chưa: `hash_password` (Argon2id), insert user `role=user`, `status=active`, `email_verification_token = NULL`, `email_verification_generation = 1`, `email_verification_requested_at = now()`; nếu `subscribe_event_announcements = true` thì insert preference `event_published` bật (`consented_at = now`). Transaction **không** phát hành token.
+2. Service `identity::register` chạy `register_in_tx`:
+   - **Băm mật khẩu trước, ngoài transaction.** `hash_password` (Argon2id) chạy ở mọi request đã qua bước kiểm tra định dạng, **trước** khi mở transaction và trước khi tra email. Request đăng ký email mới và email đã tồn tại do đó tốn cùng một lần băm, nên thời gian phản hồi không cho biết email đã có tài khoản hay chưa (chống liệt kê tài khoản qua timing, cùng mục đích với bước dummy verify ở 7.3). Không có connection hay khóa DB nào bị giữ trong lúc Argon2 chạy.
+   - **Giới hạn đồng thời.** Argon2 tốn khoảng 19 MiB bộ nhớ và vài chục mili giây CPU mỗi lần, nên mọi lần băm/xác minh đi qua một semaphore dùng chung toàn process (`argon2_semaphore()`, `max(2 × số core, 2)` permit) và chạy trong `tokio::task::spawn_blocking`; permit được giữ suốt lần tính. Chờ quá `ARGON2_WAIT` (5 giây) mà chưa có permit thì trả `503 service_unavailable` (SEC-08), cho cả email mới lẫn email đã tồn tại, và chưa ghi gì vào DB.
+   - Sau đó mở transaction và tìm email:
+     - Nếu email đã tồn tại: kết thúc transaction không ghi gì (không insert, không enqueue), trả cùng phản hồi `202`. Nếu hai request cùng email chạy song song và một request thua do vi phạm unique, request đó cũng trả `202` như trường hợp "đã tồn tại". (Starter Loco cũng không tiết lộ email tồn tại.)
+     - Nếu chưa: insert user (dùng hash đã tính) với `role=user`, `status=active`, `email_verification_token = NULL`, `email_verification_generation = 1`, `email_verification_requested_at = now()`; nếu `subscribe_event_announcements = true` thì insert preference `event_published` bật (`consented_at = now`). Transaction **không** phát hành token.
 3. Sau commit: `enqueue_auth_email(ctx, AuthEmailArgs { user_id, kind: verification, generation: 1 })` (10.4.6). Payload chỉ có `user_id`, `kind`, `generation`; không có giá trị bí mật.
 4. Nếu enqueue lỗi: log `warn` (kèm `user_pid`, không kèm email), vẫn trả `202`. Không có cơ chế tự phục hồi cho trường hợp này: process chết hoặc queue lỗi giữa commit và enqueue làm user không nhận được email. Đường phục hồi là người dùng: đăng nhập trả `403 email_not_verified`, SPA hiển thị nút "gửi lại email xác minh" (FR-AUTH-03). Thiết kế **không** cam kết email xác minh chắc chắn được gửi (ADR-014).
+
+Mã hiện thực (`src/services/identity.rs`, `register_in_tx`) đã đúng với mô tả này; test khẳng định mọi nhánh register/login đều thực hiện đúng một lần băm/xác minh Argon2 ngoài transaction và `503` khi semaphore đầy đã được bổ sung ở `tests/services/auth_timing.rs` (`tc_auth_timing_01_*`, V41; riêng benchmark `--release` `V11` còn `#[ignore]`).
 
 ### 7.3. Đăng nhập và cấp JWT
 
 Trình tự `identity::login`:
 
-1. Tìm user theo email đã chuẩn hóa. Không có: chạy một lần `verify_password` với một hash giả cố định (cân bằng thời gian phản hồi), trả `401 invalid_credentials`.
-2. `locked_until > now`: trả `401 invalid_credentials` (không tiết lộ tài khoản bị khóa tạm).
-3. `verify_password` sai: tăng `failed_login_attempts` bằng `UPDATE ... SET failed_login_attempts = failed_login_attempts + 1`; nếu đạt `login_max_failed_attempts` (5) thì đặt `locked_until = now + login_lockout_minutes` (15) và reset bộ đếm. Trả `401 invalid_credentials`.
-4. Mật khẩu đúng nhưng `email_verified_at IS NULL`: `403 email_not_verified`.
-5. Mật khẩu đúng nhưng `status = suspended`: `403 account_suspended`.
+Nguyên tắc: **mọi nhánh của `identity::login` thực hiện đúng một lần xác minh Argon2** trước khi trả bất kỳ kết quả nào, kể cả nhánh không có user và nhánh bị khóa tạm. Mọi lần xác minh đi qua cùng semaphore và `spawn_blocking` như 7.2; không lấy được permit trong `ARGON2_WAIT` (5 giây) thì trả `503 service_unavailable` ở mọi nhánh.
+
+1. Tìm user theo email đã chuẩn hóa. Không có: chạy `verify_password` với một hash giả cố định (`dummy_verify`, cân bằng thời gian phản hồi), trả `401 invalid_credentials`.
+2. `locked_until > now`: cũng chạy `dummy_verify` rồi trả `401 invalid_credentials` (không tiết lộ tài khoản bị khóa tạm, kể cả qua thời gian phản hồi; không tăng bộ đếm).
+3. Chạy `verify_password` với hash của user. Sai: tăng `failed_login_attempts` bằng `UPDATE ... SET failed_login_attempts = failed_login_attempts + 1`; nếu đạt `login_max_failed_attempts` (5) thì đặt `locked_until = now + login_lockout_minutes` (15) và reset bộ đếm. Trả `401 invalid_credentials`.
+4. Mật khẩu đúng (đã qua bước 3) nhưng `email_verified_at IS NULL`: `403 email_not_verified`.
+5. Mật khẩu đúng (đã qua bước 3) nhưng `status = suspended`: `403 account_suspended`.
 6. Thành công: reset `failed_login_attempts`, `locked_until = NULL`, `last_login_at = now`. Cấp JWT.
+
+Hiện thực tại `ce151f1` khớp mô tả (`src/services/identity.rs:397-446`).
 
 JWT [Loco `auth::jwt::JWT::generate_token`]:
 
@@ -2583,11 +3026,13 @@ Khóa tài khoản **không** tự đổi trạng thái các bản ghi tham gia 
 
 #### 7.9.1. Vai trò nền tảng
 
+> **Đối chiếu mã sau khắc phục Phase 6 trên `main` (2026-11-15, atop `ce151f1`; V52 = Implemented & Verified locally).** `PATCH /api/v1/admin/users/{user_id}/role` (API-49): Admin `active` đổi vai trò `user` ↔ `admin` của tài khoản **khác**. `change_role` (`src/services/admin_users.rs`) mở transaction với `begin_locking_tx` (`lock_timeout`), khóa hợp các dòng `(Admin active ∪ actor ∪ target)` theo `users.id` tăng dần (`FOR UPDATE`), xác minh lại `fresh_actor` là Admin `active`, giữ nguyên `200` không tăng `token_version` nếu cùng vai trò, và kiểm tra `policies::can_demote_active_admin(previous_role, target_status, new_role, active_admin_count)` trước khi cho phép hạ vai trò `Admin (active) -> User`: nếu vi phạm bất biến Admin `active` cuối cùng thì trả `409 last_admin_protected`; nếu hợp lệ thì tăng `token_version + 1` và ghi log `user_role_changed`. Phần ghi audit DB của `Q51` (V53) vẫn **Pending**; phần vô hiệu hóa Admin tiếp tục bị `can_change_user_status` cấm mọi Admin (`suspend_admin_or_self_is_forbidden`, TC-AZ-09). Kiểm chứng: `tc_role_07_peer_admin_demote_allowed_self_forbidden_and_suspended_admin_demote_succeeds`, `tc_role_08_http_concurrent_mutual_demote_across_30_rounds_never_leaves_zero_admins`, `tc_role_09_three_admin_http_races_and_suspended_or_non_admin_actors`, `suspend_and_reactivate_racing_demote_never_deadlock_or_bypass_authz` (`tests/requests/admin_users.rs`) và `role_concurrency::*` (`tests/services/role_concurrency.rs`).
+
 | Hành động | Ai | Thay đổi | Ghi chú |
 |---|---|---|---|
-| Cấp Admin | Operator | `role: user → admin` | Chỉ qua `cargo loco task create_admin email:<email>` (hoặc `<app>-cli task ...` ở production). Không có API |
-| Thu hồi Admin | Operator | `role: admin → user`, `token_version + 1` | Không có API. **Hiện trạng v1.2:** repo chỉ có task `create_admin` (cấp); chưa có task thu hồi, nên thao tác này hiện là SQL có kiểm soát của operator. Task thu hồi nếu cần là hạng mục riêng, ngoài phạm vi v1.3 (ghi ở 18) |
-| Khóa / mở khóa | Admin | `status`, `token_version + 1` khi khóa | Không áp dụng cho chính mình hoặc tài khoản `admin` (`can_change_user_status`) |
+| Cấp Admin | Operator (CLI) hoặc Admin (API-49) | `role: user → admin` | Qua `cargo loco task create_admin email:<email>` (hoặc `<app>-cli task ...` ở production; không đổi `token_version`) hoặc `PATCH /api/v1/admin/users/{id}/role` với `{"role":"admin"}` (tăng `token_version + 1`; token cũ của người được cấp nhận `401`, phải đăng nhập lại). Admin không tự cấp cho chính mình qua API (`403`) |
+| Thu hồi Admin | Admin (API-49) hoặc Operator (SQL có kiểm soát) | `role: admin → user`, `token_version + 1` | Qua `PATCH /api/v1/admin/users/{user_id}/role` với `{"role":"user"}`: chỉ Admin `active`, chỉ với tài khoản khác (tự hạ: `403`), token cũ của người bị hạ nhận `401`; đăng nhập lại thì gọi route admin nhận `403`. Đơn và đăng ký của người bị hạ giữ nguyên (gắn `user_id`, không gắn vai trò). Repo không có task CLI thu hồi (Operator dùng SQL). **Chính sách đã chốt (V52 = Implemented & Verified locally): không hạ Admin `active` cuối cùng (`409 last_admin_protected`), khóa hợp các dòng `(Admin active ∪ actor ∪ target)` theo `users.id` tăng dần (`FOR UPDATE`) để đếm `can_demote_active_admin`, ngăn hai/ba Admin hạ lẫn nhau đồng thời để lại 0 Admin (`tc_role_07..09`, `role_concurrency::*`)** |
+| Khóa / mở khóa | Admin | `status`, `token_version + 1` khi khóa | Không áp dụng cho chính mình hoặc tài khoản `admin` (`can_change_user_status`); vì vậy khóa tài khoản không thể làm mất Admin `active` cuối cùng. Nếu sau này cho phép khóa Admin, phải áp cùng chặn Admin cuối cùng như thu hồi vai trò |
 
 #### 7.9.2. Tham gia event không phải là cấp quyền
 
@@ -2618,21 +3063,28 @@ Policy trong `authz/policies.rs` (hàm thuần, đích v1.3):
 |---|---|---|---|
 | `can_manage_events(role, status)` | `role = admin` và `status = active` | API-30..35, API-37 | `can_create_event`, `can_manage_event`, `can_assign_speaker` |
 | `can_view_event(event_status, is_admin)` | `event_status <> draft` hoặc `is_admin` | API-14, API-15 | Đổi tham số (không còn "owner") |
-| `can_view_online_url(is_admin, viewer_participation)` | Admin, hoặc bản ghi tham gia của chính viewer là `attendee` + `registered`, hoặc `speaker` + `approved` | API-15 | Đổi tham số |
-| `can_register_as_attendee(actor_status)` | `active` (trạng thái event, hạn, sức chứa là quy tắc của service) | API-17 | Mới |
+| `can_view_online_url(is_admin, viewer_participation)` | Admin, hoặc bản ghi tham gia của chính viewer là `attendee` + `registered`, hoặc `speaker` + `approved`. **Đề xuất v1.4:** `attendee` ở `pending`, `rejected`, `cancelled` **không** đủ điều kiện (đơn chưa được duyệt không mở thông tin dành cho người tham dự đã xác nhận) | API-15 | Đổi tham số |
+| `can_register_as_attendee(actor_status)` | `active` (trạng thái event, hạn, sức chứa là quy tắc của service). **Đề xuất v1.4:** quyền *nộp đơn* (không còn nghĩa xác nhận ngay); tên giữ để tương thích | API-17 | Mới |
 | `can_apply_as_speaker(actor_status)` | `active` | API-21 | `can_apply_speaker` |
-| `can_view_participation(actor_id, role, owner_id)` | Chủ bản ghi hoặc Admin; ngược lại `404` | API-18, 19, 22, 23 | `can_view_registration` |
-| `can_cancel_own_participation(actor_id, owner_id)` | Chỉ chủ bản ghi (Attendee hủy, Speaker rút đơn) | API-20, API-25 | Mới |
+| `can_view_own_participation(actor_id, owner_id)` | **Chỉ chủ bản ghi**; ngược lại `404`, kể cả Admin. Admin không có ngoại lệ trên route `/me/*` | API-18, 19, 22, 23 (route `/me/*`) | `can_view_registration` |
+| `can_cancel_own_participation(actor_id, owner_id)` | Chỉ chủ bản ghi (Attendee hủy hoặc, **v1.4**, rút đơn `pending`; Speaker rút đơn) | API-20, API-25 | Mới |
 | `can_edit_own_submission(actor_id, owner_id, participation_status, window_open)` | Chủ, `pending`, hạn nộp đơn còn mở | API-24 | Mới |
 | `can_manage_own_submission_files(actor_id, owner_id, participation_status, materials_window_open)` | Chủ, `pending` hoặc `approved`, hạn cập nhật tệp còn mở | API-26, 27, 28 | Mới |
 | `can_review_submissions(role)` | Admin (hàng đợi, chi tiết) | API-38, API-39 | `can_review_application` |
 | `can_review_submission(actor, applicant_id)` | Admin **và** `actor.id <> applicant_id` (tự duyệt → `403`) | API-40, API-41 | Mới |
-| `can_download_submission_file(actor_id, role, owner_id)` | Chủ hoặc Admin; tệp phải `active` (service kiểm tra) | API-29, API-42 | Mới |
+| **[v1.4]** `can_review_attendee_applications(role)` | Admin (hàng đợi, chi tiết đơn đăng ký tham dự) | API-52, API-53 | Mới (Proposed) |
+| **[v1.4]** `can_review_attendee_application(actor, applicant_id)` | Admin `active` **và** `actor.id <> applicant_id` (tự duyệt hoặc tự từ chối → `403`, Q58) | API-50, API-51 | Mới (Proposed) |
+| `can_download_submission_file(actor, owner_id, submission_id, file_submission_id, file_status)` | Actor `active` **và** (Admin hoặc chủ) **và** tệp thuộc đúng đơn trong path **và** tệp `active`; ngược lại `404`. Tách entry point bằng cổng route chạy trước policy: API-29 (`/me`) yêu cầu `part.user_id = actor.id`, nếu không `404` kể cả Admin; API-42 (`/admin`) yêu cầu `role = admin`, nếu không `403`, và không yêu cầu quyền sở hữu | API-29, API-42 | Mới |
 | `is_public_program_entry(event_status, participation_status)` | `event_status <> draft` và `participation_status = approved` | API-16 | Mới |
-| `can_view_attendees(role)` | Admin. Speaker đã duyệt chỉ thấy số đếm công khai (`registered_count`) | API-36 | Đổi (gộp `can_view_attendee_email`) |
+| `can_view_attendees(role)` | Admin. Speaker đã duyệt chỉ thấy số đếm công khai (`registered_count`). **Đề xuất v1.4:** Admin thấy cả đơn `pending`/`rejected` và `reason` | API-36 | Đổi (gộp `can_view_attendee_email`) |
 | `can_change_user_status(actor, target_id, target_role)` | `actor.role = admin` và `target.id ≠ actor.id` và `target.role ≠ admin` | API-45, API-46 | Giữ nguyên |
+| `can_change_user_role(actor, target_id)` & `can_demote_active_admin(target_role, target_status, new_role, active_admin_count)` | `can_change_user_role`: `actor.role = admin` và `actor.status = active` và `target.id ≠ actor.id`; `can_demote_active_admin` (`src/authz/policies.rs`): từ chối hạ `Admin` `active` → `user` khi `active_admin_count <= 1`, được gọi trong `change_role` (`src/services/admin_users.rs`) dưới khóa hợp `(Admin active ∪ actor ∪ target)` `FOR UPDATE` theo `id` tăng dần (`409 last_admin_protected`; **V52 Implemented & Verified locally**) | API-49 | Mới (`ce151f1`, hoàn thiện V52) |
 
 Đã loại khỏi đích v1.3: `can_apply_speaker`, `can_review_application`, `can_edit_own_speaker_profile`, `can_create_event`, `can_manage_event`, `can_assign_speaker`, `is_eligible_speaker`, `can_view_registration` (đổi tên), `can_view_attendee_email` (gộp vào `can_view_attendees`). Không còn khái niệm "Owner của event".
+
+**Tách policy chủ sở hữu (`/me/*`) và policy Admin (`/admin/*`).** Route `/me/*` luôn là owner-only: truy vấn đã có điều kiện sở hữu (`user_id = actor`) hoặc service so `part.user_id` với `actor.id` ngay sau khi nạp tài nguyên, nên Admin gọi `GET /me/registrations/{id}`, `GET /me/speaker-submissions`, `GET /me/speaker-submissions/{id}` và `GET /me/speaker-submissions/{id}/files/{file_id}/download-url` cho tài nguyên của người khác nhận `404` (danh sách `/me` của Admin chỉ chứa bản ghi của chính Admin), body giống hệt khi tài nguyên không tồn tại. Cùng tài nguyên đó Admin đọc qua route Admin (API-36, API-39, API-42). Hành vi này đã đúng tại `ce151f1`: `participation.rs` (`list_mine`, `get_mine`), `speaker_submissions.rs:759` (`get_mine`), `speaker_submissions.rs:778` (`list_mine`), `submission_files.rs:1009` (API-29).
+
+> **Đã khắc phục & kiểm chứng (V43, V44 = Verified).** `src/authz/policies.rs` đã xóa `can_view_participation`/`can_view_registration` cùng unit test cũ, thay bằng `can_view_own_participation(actor_id, owner_id)` (`actor_id == owner_id`, bảng chân trị mọi kết hợp `Role × AccountStatus` khẳng định Admin không phải chủ → `false` tại `src/authz/policies.rs`), và được gọi trực tiếp trong `src/services/participation.rs`, `src/services/speaker_submissions.rs`, `src/services/submission_files.rs`. Đối ngẫu HTTP trên route `/me/*` vs `/admin/*` được kiểm chứng bởi `tc_az_10_admin_on_me_registrations_gets_404_while_admin_attendee_route_returns_200` (`tests/requests/registrations_read.rs`), `tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_admin` (`tests/requests/speaker_submissions.rs`) và `minio_admin_me_download_blocked_and_mixed_ids_return_404` (`tests/requests/submission_files.rs`).
 
 > **Hiện trạng v1.2.** `src/authz/policies.rs` có đúng các hàm đã loại ở trên cộng `can_view_event(event_status, can_manage)`, `can_view_online_url(can_manage, has_registered_registration)`, `can_view_attendees(can_manage)` và `can_change_user_status`; trong đó `can_create_event(role, status)` cho `speaker` và `admin`, `can_manage_event(actor_id, actor_role, actor_status, event_speaker_id)` cho Admin hoặc Speaker có `events.speaker_id = actor.id`, và `services/registrations.rs` gọi `can_manage_event(..., event.speaker_id)` cho danh sách người tham dự. **Chuyển đổi.** M2 thay các lời gọi quản lý event bằng `can_manage_events`; M3 xóa các policy còn lại cùng unit test của chúng và thêm unit test bảng chân trị cho policy mới (15.7).
 
@@ -2640,7 +3092,7 @@ Policy trong `authz/policies.rs` (hàm thuần, đích v1.3):
 
 | Tình huống | Mã |
 |---|---|
-| Actor không có quyền **xem** tài nguyên (event `draft` với non-Admin, bản ghi tham gia, đơn hoặc tệp của người khác, tệp không thuộc đơn trong path) | `404 not_found`, để không xác nhận tài nguyên tồn tại |
+| Actor không có quyền **xem** tài nguyên (event `draft` với non-Admin, bản ghi tham gia, đơn hoặc tệp của người khác kể cả Admin trên route `/me/*`, tệp không thuộc đơn trong path) | `404 not_found`, để không xác nhận tài nguyên tồn tại |
 | Route thuộc nhóm `/admin/*` mà actor không phải Admin | `403 forbidden` (từ `RequireAdmin`, trước khi tra tài nguyên; route đã công khai là route quản trị nên không lộ gì) |
 | Actor xem được nhưng thiếu quyền thực hiện vì **vai trò/quan hệ** (Admin tự duyệt đơn của chính mình) | `403 forbidden` |
 | Actor có quyền nhưng **trạng thái hoặc thời hạn** không cho phép (đơn không còn `pending`, hết hạn nộp đơn hoặc cập nhật tệp, event đã hủy) | `409` với mã cụ thể (8.1, 12.2) |
@@ -2662,6 +3114,10 @@ Thứ tự kiểm tra trong service: validation body (`400`, ở extractor, khô
 | I3 | Một user có tối đa **một** bản ghi tham gia hoạt động (`registered`, `pending`, `approved`) cho mỗi event, bất kể loại | PostgreSQL: `uq_event_participations_active`; service: khóa `events FOR UPDATE` trước khi quyết định |
 | I4 | `registered_count <= capacity` và `approved_speaker_count <= max_speakers` (nếu đặt) | Khóa `events FOR UPDATE` + cập nhật bằng biểu thức SQL + CHECK (`ck_events_registered_count_range`, `ck_events_approved_speaker_count_range`) |
 | I5 | Mỗi chuyển trạng thái của đơn chỉ xảy ra từ trạng thái hợp lệ, đã đọc lại trên dòng đã khóa | Service: `event_participations FOR UPDATE` (và `speaker_submissions FOR UPDATE` khi sửa nội dung) |
+| I6 | Luôn còn ít nhất một Admin `active`: đổi vai trò Admin → `user` chỉ commit nếu sau khi commit vẫn còn Admin `active` khác (`409 last_admin_protected`). **V52 Đã hiện thực & kiểm chứng cục bộ** | Service (`change_role` ở `src/services/admin_users.rs`): khóa hợp các dòng `(Admin active ∪ actor ∪ target)` `FOR UPDATE` theo `users.id` tăng dần rồi kiểm tra `policies::can_demote_active_admin`; đích bị hạ là Admin `active` cuối cùng thì trả `409 last_admin_protected` (`tc_role_07..09`, `role_concurrency::*`) |
+| I7 | **[v1.4]** Chỉ bản ghi `attendee` ở `registered` tiêu thụ sức chứa; `pending`, `rejected`, `cancelled` không bao giờ làm đổi `registered_count` | Service: chỉ duyệt (`+1`) và hủy `registered` (`-1`) ghi `events`; `ck_events_registered_count_range`; 19.3.1, 19.3.6 |
+| I8 | **[v1.4]** Duyệt hoặc từ chối đơn đăng ký chỉ commit nếu actor vẫn là Admin `active` và **không phải người nộp**; duyệt còn yêu cầu người nộp `active` và còn suất tại thời điểm giữ khóa | Service: `users` (actor, applicant) `FOR SHARE` theo `id` tăng dần; `can_review_attendee_application`; `events FOR UPDATE` |
+| I9 | **[v1.4]** Không có đường nào chuyển bản ghi `attendee` tới `registered` ngoài API-50 (không kích hoạt lại bản ghi `cancelled`/`rejected`) | Service (không có code path `UPDATE ... SET status = 'registered'` khác); đối soát 19.3.6; TC-APP |
 
 **Cơ chế** (isolation `READ COMMITTED`, không dùng `SERIALIZABLE`; thứ tự khóa toàn cục ở 5.6):
 
@@ -2673,6 +3129,8 @@ Thứ tự kiểm tra trong service: validation body (`400`, ở extractor, khô
 | Sửa / xóa draft / publish / hủy event | `events FOR UPDATE` → `users` (actor) `FOR SHARE` → policy → ghi |
 | Duyệt / từ chối đơn | `events FOR UPDATE` → `event_participations FOR UPDATE` → `speaker_submissions FOR UPDATE` → `users` (actor, applicant, `id` tăng dần) `FOR SHARE` |
 | Khóa / mở khóa user, `create_admin`, đổi mật khẩu, `AuthEmailWorker` | `users FOR UPDATE` |
+| Đổi vai trò user (API-49) | `users FOR UPDATE` theo `id` tăng dần cho hợp dòng `(Admin active ∪ actor ∪ target)` trước khi đếm (`change_role`, `src/services/admin_users.rs`; V52 Implemented & Verified locally) |
+| **[v1.4]** Duyệt / từ chối đơn đăng ký tham dự | `events FOR UPDATE` → `event_participations FOR UPDATE` → `attendee_applications FOR UPDATE` → `users` (actor, applicant, `id` tăng dần) `FOR SHARE` |
 | Đăng ký tham dự, nộp đơn | Không khóa `users`: `status = active` do `CurrentUser` kiểm tra (như đăng ký tham dự ở v1.2) |
 
 `FOR SHARE` xung đột với `FOR UPDATE` và với `UPDATE` trên cùng dòng, nhưng không xung đột với `FOR SHARE` khác. Dưới `READ COMMITTED`, câu lệnh khóa chờ xong luôn đọc phiên bản mới nhất đã commit của dòng. Không dùng `FOR KEY SHARE` vì khóa này không chặn `UPDATE` cột không phải khóa như `role` hay `status`. `lock_timeout = 3s`; vượt ngưỡng trả `503 service_unavailable` kèm `Retry-After: 1`. Bằng SeaORM: `users::Entity::find().filter(...).order_by_asc(Id).lock_shared()` [F23] trong cùng `DatabaseTransaction`.
@@ -2689,7 +3147,16 @@ Thứ tự kiểm tra trong service: validation body (`400`, ở extractor, khô
 | R6 | Nhiều Admin duyệt đồng thời khi còn 1 suất `max_speakers` | Khóa `events` + kiểm tra `approved_speaker_count < max_speakers`; đúng một đơn `approved`, các đơn còn lại `409 speaker_limit_reached`. `ck_events_approved_speaker_count_range` là lưới an toàn |
 | R7 | Admin hạ `max_speakers` đồng thời với duyệt | Cả hai khóa `events FOR UPDATE`; hạ xuống dưới `approved_speaker_count` trả `409 speaker_limit_below_approved` |
 | R8 | Cùng user đăng ký Attendee và nộp đơn trình bày đồng thời cho một event | Khóa `events` + `uq_event_participations_active`: đúng một thành công, bên kia `409 participation_conflict` |
-| R9 | Speaker bị từ chối đăng ký Attendee trong lúc người khác lấy suất cuối | Khóa `events` tuần tự hóa: người đến trước lấy suất, người sau `409 event_full`. Không ghi nửa chừng |
+| R9 | Speaker bị từ chối đăng ký Attendee trong lúc người khác lấy suất cuối (đường cơ sở v1.3; **v1.4:** điểm tranh suất chuyển sang duyệt, xem R11) | Khóa `events` tuần tự hóa: người đến trước lấy suất, người sau `409 event_full`. Không ghi nửa chừng |
+| R10 | **[v1.4]** Hai Admin duyệt cùng một đơn đăng ký | Khóa `events` tuần tự hóa; người thứ hai đọc `registered` và trả `200` (idempotent); đúng một lần `registered_count + 1`, một `reviewed_by` |
+| R11 | **[v1.4]** Hai Admin duyệt hai đơn khác nhau khi chỉ còn 1 suất | Đúng một đơn `registered`; đơn còn lại `409 event_full` và giữ `pending`; `registered_count <= capacity` |
+| R12 | **[v1.4]** Admin duyệt và Admin khác từ chối cùng một đơn | Người đến sau nhận `409 registration_not_pending`; kết quả cuối khớp một thứ tự tuần tự |
+| R13 | **[v1.4]** Admin duyệt đồng thời với người dùng rút đơn (API-20) | Rút trước: duyệt trả `409 registration_not_pending`, bộ đếm không đổi. Duyệt trước: API-20 thấy `registered` và xử lý như hủy đăng ký (T5): `+1` rồi `-1` nếu còn trong hạn hủy; quá hạn thì `409 cancellation_window_closed` và đăng ký giữ `registered` |
+| R14 | **[v1.4]** Duyệt đồng thời với Admin khóa người nộp | Như R2: duyệt trước thì thành công; khóa trước thì `409 applicant_not_active`, đơn giữ `pending` |
+| R15 | **[v1.4]** Duyệt đồng thời với người khác hủy đăng ký (giải phóng suất) | Tuần tự hóa: duyệt trước nhận `event_full` (có thể duyệt lại sau); hủy trước thì duyệt thành công |
+| R16 | **[v1.4]** Admin hạ `capacity` đồng thời với duyệt | Cả hai khóa `events FOR UPDATE`; PATCH từ chối `capacity < registered_count` (`capacity_below_registrations`); sau khi `capacity = registered_count`, mọi duyệt trả `event_full`; đơn `pending` không bị ảnh hưởng |
+| R17 | **[v1.4]** Hủy hoặc hoàn thành event đồng thời với duyệt/từ chối/nộp đơn | Sau khi hủy commit, thao tác còn lại nhận `409 event_not_open_for_registration` (`cancelled`/`completed`); bản ghi không đổi |
+| R18 | **[v1.4]** Cùng user nộp đơn nhiều lần đồng thời, hoặc nộp đơn đăng ký và đơn trình bày đồng thời | Khóa `events` + `uq_event_participations_active`: đúng một `201`; bên còn lại `409 already_applied` hoặc `409 participation_conflict`; không có hai bản ghi hoạt động |
 
 Sơ đồ trình tự của R2 nằm ở 9.7. Với R1 trở đi, "trước/sau" nghĩa là thứ tự giành khóa dòng `events` (hoặc `users` ở R2), không phải thứ tự request đến server.
 
@@ -2700,8 +3167,9 @@ Sơ đồ trình tự của R2 nằm ở 9.7. Với R1 trở đi, "trước/sau"
 | Sự kiện | `token_version` | Hiệu lực với token đang dùng |
 |---|---|---|
 | Duyệt, từ chối, rút đơn trình bày; đăng ký, hủy đăng ký tham dự | Không đổi | Ngay lập tức, vì quyền trên bản ghi tham gia đọc từ DB mỗi lần; token không mang loại tham gia |
-| Cấp Admin (`create_admin`) | Không đổi | Ngay lập tức, vì role đọc từ DB mỗi request |
-| Thu hồi Admin | +1 | Token cũ bị từ chối (`401`); đăng nhập lại để nhận token mới |
+| Cấp Admin bằng CLI (`create_admin`) | Không đổi | Ngay lập tức, vì role đọc từ DB mỗi request |
+| Đổi vai trò bằng API-49 (cấp hoặc thu hồi Admin; chỉ khi vai trò thay đổi thật) | +1 | Token cũ bị từ chối (`401`) với cả chiều cấp lẫn chiều thu hồi; đăng nhập lại để nhận token mới. Đặt lại đúng vai trò hiện tại: `200`, không đổi `token_version` |
+| Thu hồi Admin bằng SQL của Operator | +1 (Operator phải tự tăng) | Như trên |
 | Khóa tài khoản | +1 | Token cũ bị từ chối; dù sao status cũng được kiểm tra mỗi request |
 | Reset mật khẩu, đổi mật khẩu | +1 | Mọi phiên khác bị đăng xuất. Đổi mật khẩu trả token mới cho phiên hiện tại |
 | Đăng xuất mọi thiết bị | +1 | Mọi token bị từ chối |
@@ -2736,18 +3204,21 @@ Ký hiệu: ✅ được phép, ❌ không, **Own** chỉ dữ liệu của chí
 | Xem event `draft` | ❌ | ❌ | ✅ |
 | Xem `online_url` | ❌ | Nếu có bản ghi tham gia hợp lệ (7.13.2) | ✅ |
 | Tạo, sửa, xóa draft, publish, hủy event; cấu hình hạn và giới hạn | ❌ | ❌ | ✅ |
-| Xem danh sách người tham dự (có email) | ❌ | ❌ | ✅ |
-| Đăng ký tham dự (Attendee) | ❌ | ✅ | ✅ |
-| Xem, hủy đăng ký của mình | ❌ | Own | Own |
+| Xem danh sách người tham dự (có email); **v1.4:** gồm đơn `pending`/`rejected` và `reason` | ❌ | ❌ | ✅ |
+| Đăng ký tham dự (Attendee): v1.3 xác nhận ngay; **v1.4** nộp đơn kèm lý do, chờ duyệt | ❌ | ✅ | ✅ |
+| Xem, hủy đăng ký của mình (**v1.4:** xem đơn, `reason`, kết quả duyệt và `review_note` của mình; rút đơn `pending`; hủy `registered`) | ❌ | Own | Own (route `/me`; Admin không xem đơn người khác qua `/me`) |
 | Nộp đơn trình bày (Speaker) | ❌ | ✅ | ✅ (Admin có thể tự nộp) |
 | Xem, rút đơn của mình; sửa đơn khi `pending` và còn hạn | ❌ | Own | Own |
 | Tải lên, thay, xóa tệp trình bày của đơn mình | ❌ | Own (đơn `pending` hoặc `approved`, trong hạn cập nhật tệp) | Own (như User) |
-| Tải xuống tệp trình bày | ❌ | Own | ✅ (mọi tệp `active`) |
+| Tải xuống tệp trình bày | ❌ | Own | ✅ (mọi tệp `active`; Admin tải qua API-42, API-29 chỉ cho chủ) |
 | Xem hàng đợi và chi tiết đơn của người khác | ❌ | ❌ | ✅ |
 | Duyệt / từ chối đơn | ❌ | ❌ | ✅ (trừ đơn của chính mình → `403`) |
-| Quản lý user (xem, khóa, mở khóa) | ❌ | ❌ | ✅ (trừ Admin, trừ chính mình) |
+| **[v1.4]** Xem hàng đợi và chi tiết đơn đăng ký tham dự của người khác (kèm `reason`) | ❌ | ❌ | ✅ (API-52, API-53) |
+| **[v1.4]** Duyệt / từ chối đơn đăng ký tham dự | ❌ | ❌ | ✅ (trừ đơn của chính mình → `403`; API-50, API-51) |
+| Quản lý user (xem, khóa, mở khóa) | ❌ | ❌ | ✅ (khóa/mở khóa: trừ Admin, trừ chính mình) |
 | Xem thống kê email, xem / retry email lỗi | ❌ | ❌ | ✅ |
-| Cấp / thu hồi Admin | ❌ | ❌ | ❌ (chỉ CLI) |
+| Đổi vai trò user ↔ admin (API-49) | ❌ | ❌ | ✅ (Admin `active`, trừ chính mình; hạ Admin `active` cuối cùng trả `409 last_admin_protected` — V52 đã hiện thực & kiểm chứng `tc_role_07..09`) |
+| Cấp Admin bằng CLI | ❌ | ❌ | ❌ (chỉ Operator trên server) |
 
 #### 7.13.2. Theo quan hệ với một event (loại tham gia)
 
@@ -2766,6 +3237,18 @@ Cột là quan hệ của **chính actor** với event đó, độc lập với 
 
 Mọi ô "sửa, publish, hủy, duyệt, xem danh sách" chỉ thuộc về Admin (7.13.1). Người đã bị từ chối hoặc đã rút có thể đăng ký Attendee hoặc nộp đơn mới nếu event còn mở (9.9.3).
 
+**Đề xuất v1.4: quyền theo trạng thái đăng ký tham dự.** "Người đã xác nhận" chỉ là `attendee` ở `registered`.
+
+| Thao tác trên event E | Attendee `pending` | Attendee `registered` | Attendee `rejected`/`cancelled` | Người khác |
+|---|---|---|---|---|
+| Chiếm suất (`registered_count`) | ❌ | ✅ | ❌ | ❌ |
+| Xem `online_url` và thông tin dành cho người tham dự đã xác nhận | ❌ | ✅ | ❌ | ❌ |
+| Xem đơn của mình, `reason`, `review_note` | ✅ | ✅ | ✅ (kể cả lý do bị từ chối) | — |
+| Rút đơn / hủy đăng ký | ✅ rút đơn (trước `starts_at`) | ✅ hủy (trong hạn hủy) | — | — |
+| Nộp đơn mới | ❌ (`already_applied`) | ❌ (`already_registered`) | ✅ nếu event còn mở và còn chỗ và chưa vượt `max_applications_per_event` (phải duyệt lại) | ✅ |
+| Xem đơn của người khác, `reason` của người khác | ❌ | ❌ | ❌ | ❌ |
+| Duyệt / từ chối | ❌ | ❌ | ❌ | ❌ (chỉ Admin, 7.13.1) |
+
 > **Hiện trạng v1.2** (đã hiện thực, thay thế bởi 7.13.1 và 7.13.2). Ma trận có cột Speaker: Speaker xem được event `draft` của mình ("Owner"), xem `online_url` nếu là Owner, tạo event với `speaker = mình`, sửa/xóa draft/publish/hủy event mình phụ trách, xem danh sách người tham dự không có email; User gửi đơn Speaker, Admin duyệt/từ chối đơn và thu hồi quyền Speaker, Speaker sửa hồ sơ Speaker của mình; Admin chọn và đổi `speaker_id`. Mọi dòng này thuộc mô hình vai trò Speaker toàn cục và bị loại ở M3 (và M2 cho phần quản lý event).
 
 ---
@@ -2774,7 +3257,7 @@ Mọi ô "sửa, publish, hủy, duyệt, xem danh sách" chỉ thuộc về Adm
 
 Toàn bộ route dưới đây là **thiết kế** của ứng dụng. Route duy nhất Loco cung cấp sẵn là `/_ping`, `/_health`, `/_readiness`. Route auth của starter (`/api/auth/*`) được đổi prefix và chỉnh hành vi như mô tả.
 
-> **Hiện trạng v1.2 / Đích v1.3 / Chuyển đổi.** Trên `main`, 45 endpoint của danh mục v1.2 đã được hiện thực (Phase 1–5) trên mô hình Speaker toàn cục. Danh mục ở 8.2 là **đích v1.3** (48 endpoint, đánh số `API-01`..`API-48`), chưa hiện thực. Mỗi endpoint của v1.2 có một trong các số phận: giữ nguyên, sửa, bỏ không thay thế, hoặc bỏ và thay bằng tài nguyên khác không tương thích. **Không có endpoint nào "deprecated" và không có cặp cũ/mới cùng hợp lệ**: không tồn tại client bên ngoài (SPA chưa được xây dựng), nên endpoint lỗi thời bị xóa ngay ở phase thay thế nó thay vì chạy song song. Bảng đối chiếu đầy đủ 45 endpoint v1.2 và phase thực hiện nằm ở 16.3; cột "v1.2" ở 8.2 chỉ để đối chiếu nhanh.
+> **Hiện trạng v1.2 / Đích v1.3 / Chuyển đổi.** Trước M3, 45 endpoint của danh mục v1.2 đã được hiện thực (Phase 1–5) trên mô hình Speaker toàn cục. Danh mục ở 8.2 là **đích v1.3** (49 endpoint, đánh số `API-01`..`API-49`), **đã hiện thực** trên `main` (working tree atop `ce151f1`); API-49 `PATCH /api/v1/admin/users/{user_id}/role` do `ce151f1` thêm (không có số v1.2; xem 7.9.1 và 8.10), và phần bảo vệ Admin `active` cuối cùng (`409 last_admin_protected`, V52) nay đã được hiện thực và kiểm chứng cục bộ (`tc_role_07..09`, `role_concurrency::*`). Mỗi endpoint của v1.2 có một trong các số phận: giữ nguyên, sửa, bỏ không thay thế, hoặc bỏ và thay bằng tài nguyên khác không tương thích. **Không có endpoint nào "deprecated" và không có cặp cũ/mới cùng hợp lệ**: không tồn tại client bên ngoài (SPA nội bộ cùng origin là client duy nhất), nên endpoint lỗi thời bị xóa ngay ở phase thay thế nó thay vì chạy song song. Bảng đối chiếu đầy đủ 45 endpoint v1.2 và phase thực hiện nằm ở 16.3; cột "v1.2" ở 8.2 chỉ để đối chiếu nhanh.
 
 ### 8.1. Quy ước chung
 
@@ -2876,6 +3359,9 @@ Không dùng `PUT` cho cập nhật một phần; dùng `PATCH` với body chỉ
 | Đăng ký tham dự khi đã đăng ký (API-17) | `409 already_registered`, `errors.registration_id` chứa id hiện có. An toàn để client retry: không bao giờ tạo bản ghi thứ hai |
 | Đăng ký tham dự hoặc nộp đơn khi đang có bản ghi tham gia hoạt động loại khác, hoặc nộp đơn khi đã có đơn hoạt động (API-17, API-21) | `409 participation_conflict`, `errors.participation_type` và `errors.registration_id` hoặc `errors.submission_id` chỉ tới bản ghi hiện có |
 | Hủy đăng ký đã hủy (API-20) | `200`, trả bản ghi hiện tại |
+| **[v1.4]** Nộp đơn đăng ký khi đang có đơn `pending` (API-17) | `409 already_applied`, `errors.registration_id` chỉ tới bản ghi hiện có; an toàn để client retry, không bao giờ tạo bản ghi thứ hai |
+| **[v1.4]** Approve bản ghi đã `registered` / reject bản ghi đã `rejected` (API-50, API-51) | `200`, không thay đổi, `review_note` và `reviewed_at` giữ nguyên, `registered_count` không đổi. Chuyển ngược (approve bản ghi `rejected`/`cancelled`, reject bản ghi `registered`/`cancelled`) trả `409 registration_not_pending` |
+| **[v1.4]** Hủy đăng ký / rút đơn đã `cancelled` (API-20) | `200`; `registered_count` chỉ giảm ở lần hủy đầu tiên của bản ghi `registered`, không giảm khi rút đơn `pending` |
 | Khởi tạo tải lên khi đang có tệp `pending` (API-26) | Không idempotent theo nghĩa trả lại cùng URL: tệp `pending` cũ chuyển `deleted` (đối tượng của nó được dọn sau) và tạo tệp `pending` mới. Không bao giờ có hai tệp `pending` cho một đơn |
 | Hoàn tất tải lên tệp đã `active` (API-27) | `200`, trả tệp hiện tại, không đổi gì |
 | Xóa tệp đã `deleted` (API-28) | `204` |
@@ -2906,13 +3392,13 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | API-14 | GET | `/api/v1/events` | Danh sách event công khai | `can_view_event` | 200 | 24 |
 | API-15 | GET | `/api/v1/events/{event_id}` | Chi tiết event | `can_view_event`, `can_view_online_url` | 200 | 25 |
 | API-16 | GET | `/api/v1/events/{event_id}/program` | Chương trình công khai (Speaker đã duyệt và chủ đề) | `is_public_program_entry` | 200 | — |
-| API-17 | POST | `/api/v1/events/{event_id}/registrations` | Đăng ký tham dự | `can_register_as_attendee` | 201 | 32 |
-| API-18 | GET | `/api/v1/me/registrations` | Đăng ký tham dự của tôi | `can_view_participation` | 200 | 14 |
-| API-19 | GET | `/api/v1/me/registrations/{registration_id}` | Chi tiết đăng ký | `can_view_participation` | 200 | 15 |
-| API-20 | POST | `/api/v1/me/registrations/{registration_id}/cancel` | Hủy đăng ký | `can_cancel_own_participation` | 200 | 16 |
+| API-17 | POST | `/api/v1/events/{event_id}/registrations` | Đăng ký tham dự (v1.3: xác nhận ngay). **Đề xuất v1.4:** nộp đơn kèm `reason`, trả `pending`, không chiếm suất | `can_register_as_attendee` | 201 | 32 |
+| API-18 | GET | `/api/v1/me/registrations` | Đăng ký tham dự của tôi (**v1.4:** gồm đơn `pending`/`rejected`, lịch sử mọi lần nộp) | `can_view_own_participation` | 200 | 14 |
+| API-19 | GET | `/api/v1/me/registrations/{registration_id}` | Chi tiết đăng ký (**v1.4:** kèm `application`: lý do, kết quả và ghi chú duyệt) | `can_view_own_participation` | 200 | 15 |
+| API-20 | POST | `/api/v1/me/registrations/{registration_id}/cancel` | Hủy đăng ký (**v1.4:** cũng là rút đơn `pending`) | `can_cancel_own_participation` | 200 | 16 |
 | API-21 | POST | `/api/v1/events/{event_id}/speaker-submissions` | Nộp đơn trình bày | `can_apply_as_speaker` | 201 | — |
-| API-22 | GET | `/api/v1/me/speaker-submissions` | Đơn của tôi | `can_view_participation` | 200 | — |
-| API-23 | GET | `/api/v1/me/speaker-submissions/{submission_id}` | Chi tiết đơn, phản hồi duyệt, tệp | `can_view_participation` | 200 | — |
+| API-22 | GET | `/api/v1/me/speaker-submissions` | Đơn của tôi | `can_view_own_participation` | 200 | — |
+| API-23 | GET | `/api/v1/me/speaker-submissions/{submission_id}` | Chi tiết đơn, phản hồi duyệt, tệp | `can_view_own_participation` | 200 | — |
 | API-24 | PATCH | `/api/v1/me/speaker-submissions/{submission_id}` | Sửa đơn đang chờ duyệt | `can_edit_own_submission` | 200 | — |
 | API-25 | POST | `/api/v1/me/speaker-submissions/{submission_id}/withdraw` | Rút đơn | `can_cancel_own_participation` | 200 | — |
 | API-26 | POST | `/api/v1/me/speaker-submissions/{submission_id}/files` | Khởi tạo tải lên (presigned PUT) | `can_manage_own_submission_files` | 201 | — |
@@ -2925,7 +3411,7 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | API-33 | DELETE | `/api/v1/admin/events/{event_id}` | Xóa event draft | `can_manage_events` | 204 | 28 |
 | API-34 | POST | `/api/v1/admin/events/{event_id}/publish` | Publish | `can_manage_events` | 200 | 29 |
 | API-35 | POST | `/api/v1/admin/events/{event_id}/cancel` | Hủy event | `can_manage_events` | 200 | 30 |
-| API-36 | GET | `/api/v1/admin/events/{event_id}/registrations` | Danh sách người tham dự (có email) | `can_view_attendees` | 200 | 31 |
+| API-36 | GET | `/api/v1/admin/events/{event_id}/registrations` | Danh sách người tham dự (có email). **Đề xuất v1.4:** lọc `status` (gồm `pending`, `rejected`), kèm `application` và `summary` | `can_view_attendees` | 200 | 31 |
 | API-37 | GET | `/api/v1/admin/events/{event_id}/notification-summary` | Thống kê email của event | `can_manage_events` | 200 | 43 |
 | API-38 | GET | `/api/v1/admin/speaker-submissions` | Hàng đợi duyệt (lọc `event_id`, `status`) | `can_review_submissions` | 200 | — |
 | API-39 | GET | `/api/v1/admin/speaker-submissions/{submission_id}` | Chi tiết đơn, tệp, người nộp | `can_review_submissions` | 200 | — |
@@ -2938,6 +3424,11 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | API-46 | POST | `/api/v1/admin/users/{user_id}/reactivate` | Mở khóa | `can_change_user_status` | 200 | 40 |
 | API-47 | GET | `/api/v1/admin/email-notifications` | Danh sách email (lọc `failed`) | `RequireAdmin` | 200 | 44 |
 | API-48 | POST | `/api/v1/admin/email-notifications/{notification_id}/retry` | Gửi lại email lỗi | `RequireAdmin` | 202 | 45 |
+| API-49 | PATCH | `/api/v1/admin/users/{user_id}/role` | Đổi vai trò user ↔ admin (`ce151f1`) | `can_change_user_role` | 200 | — |
+| API-50 | POST | `/api/v1/admin/registrations/{registration_id}/approve` | **Đề xuất v1.4:** Duyệt đơn đăng ký tham dự (`pending → registered`, `registered_count + 1`) | `can_review_attendee_application` | 200 | — |
+| API-51 | POST | `/api/v1/admin/registrations/{registration_id}/reject` | **Đề xuất v1.4:** Từ chối đơn đăng ký (bắt buộc ghi chú) | `can_review_attendee_application` | 200 | — |
+| API-52 | GET | `/api/v1/admin/registrations` | **Đề xuất v1.4:** Hàng đợi duyệt đơn đăng ký xuyên event (lọc `event_id`, `status`) | `can_review_attendee_applications` | 200 | — |
+| API-53 | GET | `/api/v1/admin/registrations/{registration_id}` | **Đề xuất v1.4:** Chi tiết đơn đăng ký (lý do, người nộp, số liệu sức chứa) | `can_review_attendee_applications` | 200 | — |
 | — | GET | `/_ping`, `/_health`, `/_readiness` | Health check [Loco] | Public (chỉ mở trong mạng nội bộ/LB) | 200 / 503 | — |
 
 Mọi route `/api/v1/admin/*` dùng `RequireAdmin` ở controller; service vẫn gọi policy trên dữ liệu đã khóa (7.10). Route `GET /api/v1/events/...`, `.../program` dùng `OptionalUser`.
@@ -2971,6 +3462,8 @@ Content-Type: application/json
 ```json
 { "message": "Nếu email hợp lệ, chúng tôi đã gửi hướng dẫn xác minh tới hộp thư của bạn." }
 ```
+
+Lỗi `503 service_unavailable` khi không lấy được permit Argon2 trong 5 giây (7.2, SEC-08), cho cả email mới và email đã tồn tại; chưa ghi gì vào DB.
 
 #### 8.3.2. `POST /api/v1/auth/verify-email` (API-02)
 
@@ -3014,6 +3507,7 @@ Content-Type: application/json
 | 403 | `email_not_verified` | Mật khẩu đúng, chưa xác minh |
 | 403 | `account_suspended` | Mật khẩu đúng, tài khoản bị khóa |
 | 400 | `validation_failed` | Thiếu trường |
+| 503 | `service_unavailable` | Không lấy được permit Argon2 trong 5 giây (7.3, SEC-08) |
 
 > **Hiện trạng v1.2.** `user.role` ∈ `user`, `speaker`, `admin`. **Chuyển đổi (M3).** Miền giá trị thu về hai giá trị; SPA chưa tồn tại nên không có client cần tương thích.
 
@@ -3092,6 +3586,7 @@ Tên hiển thị `name` của `UserView` cũng là tên Speaker hiển thị tr
 - `max_speakers = null` nghĩa là không giới hạn. `approved_speaker_count` là số đơn `approved` (cũng là số mục của chương trình công khai).
 - `viewer` chỉ có khi request có JWT hợp lệ; với guest là `null`. `viewer.participation` mô tả bản ghi tham gia **hoạt động** (`registered`, `pending`, `approved`) của chính viewer ở event này, hoặc `null`. `registration_id` có giá trị khi `type = attendee`, `submission_id` khi `type = speaker`. `viewer.can_manage` chỉ `true` với Admin `active`.
 - Danh sách trả bản rút gọn: bỏ `description`, `viewer`.
+- **Đề xuất v1.4.** (1) `registered_count` và `seats_remaining` chỉ phản ánh đăng ký **đã duyệt**; `EventView` công khai **không** chứa số đơn `pending` (tránh lộ nhu cầu và tránh khuyến khích nộp đơn dồn). (2) `viewer.participation` mô tả bản ghi hoạt động của người xem, nay gồm `{ "type": "attendee", "status": "pending", "registration_id": "<uuid>", "submission_id": null }` cho đơn chờ duyệt; `online_url` vẫn chỉ hiện khi `status = registered` (7.10). (3) Thêm `registration_window: { "closes_at", "is_open" }` (suy ra cùng cách với `speaker_application_window`: event `published` và `now < coalesce(closes_at, starts_at)`; không xét sức chứa) để SPA bật nút "Nộp đơn đăng ký" mà không tự so sánh thời gian. (4) Trong phản hồi Admin (API-30..35) thêm `pending_application_count` (số bản ghi `attendee` ở `pending`, suy ra bằng truy vấn). (5) `reason` và `review_note` không bao giờ xuất hiện trong `EventView`, API-14, API-15 hay API-16.
 
 #### 8.5.2. `GET /api/v1/events` (API-14)
 
@@ -3259,17 +3754,89 @@ Chỉ Admin (`can_view_attendees`). Danh sách **Attendee** của event (`partic
 }
 ```
 
+**Đề xuất v1.4 (Proposed).** Tham số `status` nhận `pending`, `registered`, `rejected`, `cancelled` (mặc định `registered`; `pending` là danh sách đơn chờ của một event), `sort` thêm `applied_at`, `-applied_at`. Mỗi mục có `applied_at`, `registered_at` (thời điểm xác nhận, `null` nếu chưa duyệt) và `application` (`reason`, `reviewed_by` (`{id, name}`), `reviewed_at`, `review_note`; `null` với đăng ký trước v1.4). Phản hồi có thêm `summary`:
+
+```json
+{
+  "data": [
+    { "id": "f0e1d2c3-...", "status": "pending", "effective_status": "pending",
+      "applied_at": "2026-12-06T10:00:00Z", "registered_at": null,
+      "attendee": { "id": "9a8b7c6d-...", "name": "Trần Minh", "email": "minh.tran@example.com" },
+      "application": { "reason": "Tôi vận hành dịch vụ Rust và muốn học cách giám sát.", "reviewed_by": null, "reviewed_at": null, "review_note": null } }
+  ],
+  "meta": { "page": 1, "page_size": 25, "total_pages": 1, "total_items": 1 },
+  "summary": { "pending": 12, "registered": 42, "rejected": 3, "cancelled": 5, "capacity": 100, "seats_remaining": 58 }
+}
+```
+
+`summary` phân biệt **đơn đã nộp** (`pending`) với **đăng ký đã xác nhận** (`registered`) và sức chứa còn lại; `registered` và `seats_remaining` bằng `registered_count` và `capacity - registered_count` (không bao giờ cộng `pending`). Ví dụ JSON ngay trên là hợp đồng v1.3 (đã hiện thực).
+
 Speaker không dùng endpoint này; số lượng người tham dự công khai là `registered_count` và `seats_remaining` trong `EventView`. Danh sách Speaker của một event dành cho Admin là API-38 với `event_id`.
 
 > **Hiện trạng v1.2.** `GET /events/{id}/registrations` (#31) cho Owner (không có email) và Admin (có email). **Chuyển đổi (M2).** Chuyển sang `/admin/events/{id}/registrations`, Admin-only, luôn có email.
 
 #### 8.6.7. `GET /api/v1/admin/events/{event_id}/notification-summary` (API-37)
 
-Giữ nguyên v1.2. Response `{"event_id", "outbox_status", "outbox_attempts", "fanout_cursor", "fanout_upper_bound", "recipients_created", "total", "pending", "sending", "sent", "failed", "skipped"}`. `404` nếu event không có dòng outbox hoặc không tồn tại.
+Giữ nguyên v1.2 về hình dạng response và quyền (`RequireAdmin`, `can_manage_events`); hành vi với event chưa có outbox được ghi rõ ở đây. Response `{"event_id", "outbox_status", "outbox_attempts", "fanout_cursor", "fanout_upper_bound", "recipients_created", "total", "pending", "sending", "sent", "failed", "skipped"}`, luôn đủ 12 trường.
+
+- `200` với mọi event tồn tại, kể cả `draft`, event chưa từng publish và event có outbox đã bị `purge_history` xóa (6.12).
+- Nhóm `outbox_*`, `fanout_*`, `recipients_created` lấy từ dòng `outbox_events` của event (khóa dedupe `event_published`) và là `null` khi không có dòng đó (chưa publish hoặc đã purge). Nhóm `total`, `pending`, `sending`, `sent`, `failed`, `skipped` được tổng hợp độc lập từ `email_notifications` theo `event_id`, nên là `0` nếu chưa có email và vẫn đúng khi outbox đã bị xóa nhưng email còn trong thời hạn lưu (180 ngày, 6.12).
+- `404 not_found` chỉ khi event không tồn tại hoặc `event_id` không phải UUID. `403` nếu không phải Admin.
+
+Khác với bản diễn đạt trước (`404` khi không có outbox): `404` sẽ làm UI vận hành nhầm "không có event" với "chưa có outbox" và trái test hiện có. Hiện thực (`src/services/admin_notifications.rs`, `outbox: Option<_>`) khớp mô tả này; cả ca chưa có outbox (`summary_of_an_event_without_outbox_has_null_outbox_fields_and_zero_counts`), ca event lạ (`summary_of_an_unknown_or_malformed_event_is_404`) lẫn ca outbox đã purge nhưng còn lịch sử email (`tc_noti_09_summary_of_published_event_with_purged_outbox_and_emails_returns_null_outbox_and_counts` ở `tests/requests/admin_notifications.rs`, V45) đều đã có test và chạy xanh (`14/14` test).
 
 ### 8.7. Đăng ký tham dự (Attendee)
 
 #### 8.7.1. `POST /api/v1/events/{event_id}/registrations` (API-17)
+
+**Đề xuất v1.4 (Proposed): nộp đơn đăng ký tham dự.** Actor `active` (policy `can_register_as_attendee`); Admin cũng nộp được. Body JSON bắt buộc:
+
+```json
+{ "reason": "Tôi vận hành dịch vụ Rust ở production và muốn học cách giám sát và gỡ lỗi." }
+```
+
+`reason`: chuỗi, sau `trim` dài 10–1000 ký tự (Q52), lưu sau khi `trim`; thiếu trường → `400 invalid_request`; sai độ dài → `400 validation_failed` với `errors.reason[0].code` ∈ `required`, `length` (kèm `min`, `max`). Văn bản được xem là dữ liệu thuần: không HTML, giao diện escape khi hiển thị (11.7). Phản hồi `201` (`RegistrationView` v1.4) **luôn là `pending`**:
+
+```json
+{
+  "id": "f0e1d2c3-b4a5-4968-8776-655443322110",
+  "status": "pending",
+  "effective_status": "pending",
+  "applied_at": "2026-12-06T10:00:00Z",
+  "registered_at": null,
+  "cancelled_at": null,
+  "can_cancel_until": "2026-12-20T02:00:00Z",
+  "application": { "reason": "Tôi vận hành dịch vụ Rust ...", "reviewed_at": null, "review_note": null },
+  "event": { "id": "c1d2e3f4-...", "title": "Rust trong Production ...", "status": "published",
+             "starts_at": "2026-12-20T02:00:00Z", "ends_at": "2026-12-20T04:00:00Z" }
+}
+```
+
+| Trường | Ý nghĩa v1.4 |
+|---|---|
+| `status` | `pending`, `registered`, `rejected`, `cancelled` |
+| `applied_at` | Thời điểm nộp đơn (`event_participations.registered_at` của bản ghi mới); mới ở v1.4 |
+| `registered_at` | **Ngữ nghĩa đổi:** thời điểm **xác nhận** (duyệt); `null` khi `pending`, `rejected` hoặc rút đơn từ `pending`. Bản ghi trước v1.4 giữ giá trị cũ. Là thay đổi tương thích có chủ ý: trước v1.4 luôn khác `null` |
+| `application` | `null` với bản ghi trước v1.4; ngược lại `reason`, `reviewed_at`, `review_note` (chỉ chủ đơn và Admin thấy, 11.4) |
+| `can_cancel_until` | `pending`: `starts_at`; `registered`: `coalesce(cancellation_deadline, starts_at)`; trạng thái khác: `null` |
+| `effective_status` | Thêm `application_expired` (đơn `pending`, event còn `published` và `now >= starts_at`) bên cạnh `event_cancelled`, `event_completed` |
+
+| Status | `error` | `errors` | Khi nào |
+|---|---|---|---|
+| 201 | — | — | Tạo bản ghi `attendee`/`pending` mới và đơn; `Location: /api/v1/me/registrations/{id}`. **Không** đổi `registered_count`, không giữ suất |
+| 400 | `invalid_request` / `validation_failed` | `errors.reason` | Thiếu `reason`, ngoài 10–1000 ký tự |
+| 404 | `not_found` | — | Event không tồn tại hoặc `draft` |
+| 409 | `event_not_open_for_registration` | `{"reason": "cancelled"}`, `"completed"`, `"registration_closed"` | Event không nhận đơn mới |
+| 409 | `already_registered` | `{"registration_id": "<uuid>"}` | Đã có đăng ký `registered` |
+| 409 | `already_applied` | `{"registration_id": "<uuid>"}` | Đã có đơn `pending` ở event này |
+| 409 | `participation_conflict` | `{"participation_type": "speaker", "submission_id": "<uuid>"}` | Đang có đơn trình bày hoạt động; phải rút đơn trước (9.9) |
+| 409 | `event_full` | — | `registered_count >= capacity` lúc nộp (Q53); **không** có nghĩa đơn đã nộp bị mất suất |
+| 409 | `application_limit_reached` | `{"limit": 5}` | Đã đủ `max_applications_per_event` đơn của (event, user), kể cả đã bị từ chối hoặc hủy (Q55) |
+| 503 | `service_unavailable` | — | Lock timeout, kèm `Retry-After: 1` |
+
+Người có bản ghi `rejected`/`cancelled` hoặc đơn trình bày `rejected`/`withdrawn` **không bị chặn**: nếu event còn mở và còn chỗ thì tạo đơn mới `pending` (phải qua duyệt, không bao giờ `registered` ngay). Sức chứa chỉ đếm Attendee `registered`; `pending` và Speaker không chiếm chỗ.
+
+**Đường cơ sở v1.3 (đã hiện thực; bị thay bởi khối v1.4 ở trên khi v1.4 được hiện thực).**
 
 Không body. Actor phải `active` (đã xác minh vì đã đăng nhập được); policy `can_register_as_attendee`. Bất kỳ user nào, kể cả Admin, đăng ký được.
 
@@ -3302,6 +3869,21 @@ Người đã `rejected` hoặc `withdrawn` với đơn trình bày, hoặc đã
 
 #### 8.7.2. `POST /api/v1/me/registrations/{registration_id}/cancel` (API-20)
 
+**Đề xuất v1.4 (Proposed): hủy đăng ký hoặc rút đơn.** Không body; `200` `RegistrationView` với `status: "cancelled"`. Trạng thái được đọc lại **sau khi giữ khóa** và quyết định nhánh: `pending` → rút đơn (không đổi `registered_count`, hạn `now < starts_at`); `registered` → hủy đăng ký (`registered_count - 1`, hạn `now < coalesce(cancellation_deadline, starts_at)`); đã `cancelled` → `200` (idempotent); `rejected` → `409 registration_not_active`. Chỉ áp dụng cho bản ghi `attendee`; id của đơn trình bày trả `404`.
+
+| Status | `error` | Khi nào |
+|---|---|---|
+| 404 | `not_found` | Không tồn tại hoặc không phải của mình |
+| 409 | `withdrawal_window_closed` | Rút đơn `pending` khi `now >= starts_at` |
+| 409 | `cancellation_window_closed` | Hủy `registered` khi `now >= coalesce(cancellation_deadline, starts_at)` |
+| 409 | `event_not_open_for_registration` | Event đã `cancelled` hoặc `completed` (`errors.reason`) |
+| 409 | `registration_not_active` | Bản ghi `rejected` (`errors.status`) |
+| 503 | `service_unavailable` | Lock timeout |
+
+Nếu Admin duyệt xen vào giữa lúc người dùng bấm "Rút đơn", request được xử lý như hủy đăng ký đã xác nhận (R13, 7.10.1); SPA hiển thị kết quả theo `status` trả về.
+
+**Đường cơ sở v1.3 (đã hiện thực).**
+
 Không body. `200` registration với `status: "cancelled"`. Chỉ áp dụng cho bản ghi `participation_type = 'attendee'`; `registration_id` của đơn trình bày trả `404`.
 
 | Status | `error` | Khi nào |
@@ -3322,11 +3904,15 @@ Không body. `200` registration với `status: "cancelled"`. Chỉ áp dụng ch
 | `sort` | `registered_at`, `-registered_at`, `event_starts_at`, `-event_starts_at` | `-registered_at` |
 | `page`, `page_size` | | 1, 25 |
 
-Chỉ bản ghi `attendee` của chính actor. Mỗi phần tử có `effective_status` theo bảng ở 6.5 (`registered`, `cancelled`, `event_cancelled`, `event_completed`). Chi tiết của bản ghi người khác: `404`. Đơn trình bày của user nằm ở API-22.
+Định nghĩa `time` này là chuẩn chung cho API-18 và API-22: chỉ theo `event.starts_at` so với thời điểm xử lý request, không xét trạng thái event; event đang diễn ra thuộc `past`, event `cancelled`/`completed` xếp theo `starts_at`. Đã có test `list_filters_by_time_around_the_event_start` (`tests/requests/registrations_read.rs`).
+
+Chỉ bản ghi `attendee` của chính actor. Mỗi phần tử có `effective_status` theo bảng ở 6.5 (`registered`, `cancelled`, `event_cancelled`, `event_completed`). Chi tiết của bản ghi người khác: `404` cho mọi actor, kể cả Admin (route `/me` là owner-only; Admin xem qua route quản trị). Đơn trình bày của user nằm ở API-22.
+
+**Đề xuất v1.4 (Proposed).** `status` nhận `pending`, `registered`, `rejected`, `cancelled`. Danh sách trả **mọi lần nộp** của actor (lịch sử, gồm bản ghi `rejected`/`cancelled` cũ), mới nhất trước; bản ghi hiện hành của một event là bản ghi duy nhất có `status` ∈ (`pending`, `registered`). `sort` thêm `applied_at`, `-applied_at` (mặc định `-applied_at`); `registered_at`, `-registered_at` được giữ như bí danh của `applied_at` để không phá client cũ. Mỗi phần tử là `RegistrationView` v1.4 (8.7.1) kèm `application` của chính mình (`reason`, `reviewed_at`, `review_note`). `404` cho bản ghi của người khác, kể cả Admin. Đơn `pending`/`rejected` không có quyền của người tham dự đã xác nhận (không có `online_url`; `online_url` vẫn chỉ lấy từ API-15 khi `viewer.participation` là `registered`).
 
 ### 8.8. Đơn trình bày (Speaker) và tệp trình bày
 
-> **Hiện trạng v1.2.** Đơn Speaker là đơn toàn cục (`speaker_applications`, #18–#20) kèm hồ sơ (`speaker_profiles`, #21–#23), không gắn với event nào. **Đích v1.3.** đơn trình bày gắn với **một event và một user** (`event_participations` loại `speaker` + `speaker_submissions`), có chủ đề, tệp tùy chọn và duyệt theo event. Chưa có gì ở mục này được hiện thực.
+> **Hiện trạng v1.2.** Đơn Speaker là đơn toàn cục (`speaker_applications`, #18–#20) kèm hồ sơ (`speaker_profiles`, #21–#23), không gắn với event nào. **Đích v1.3.** đơn trình bày gắn với **một event và một user** (`event_participations` loại `speaker` + `speaker_submissions`), có chủ đề, tệp tùy chọn và duyệt theo event. Mục này đã được hiện thực ở M3/M4 (API-21 đến API-29, API-38 đến API-42; `src/controllers/speaker_submissions.rs`, `src/controllers/admin_speaker_submissions.rs`). Luồng tệp được kiểm chứng trên MinIO thật; chưa kiểm chứng trên AWS S3 (V18, V27, V28).
 
 #### 8.8.1. Shape dữ liệu
 
@@ -3404,7 +3990,21 @@ Thứ tự đánh giá lý do `event_not_open_for_speaker_applications`: `cancel
 
 #### 8.8.3. Đơn của tôi: `GET /api/v1/me/speaker-submissions` (API-22) và `GET /api/v1/me/speaker-submissions/{submission_id}` (API-23)
 
-Danh sách: `ListResponse<SpeakerSubmissionView>` (không có `file`, `notes_to_admin`, `speaker_bio`, `topic_description` để gọn). Tham số: `status` (`pending`/`approved`/`rejected`/`withdrawn`, mặc định không lọc), `event_id` (UUID), `sort` (`submitted_at`, `-submitted_at`; mặc định `-submitted_at`), phân trang. Chi tiết trả `SpeakerSubmissionView` đầy đủ. Đơn của người khác: `404` (cả hai endpoint). Chủ đơn thấy cả đơn `rejected` và `withdrawn` của mình (lịch sử); chỉ phần tệp bị dọn theo chính sách lưu trữ (11.18).
+Danh sách: `ListResponse<SpeakerSubmissionView>` (không có `file`, `notes_to_admin`, `speaker_bio`, `topic_description` để gọn). Tham số của danh sách:
+
+| Tham số | Giá trị | Mặc định |
+|---|---|---|
+| `status` | `pending` / `approved` / `rejected` / `withdrawn` (trạng thái của bản ghi tham gia) | không lọc |
+| `time` | `upcoming` (`event.starts_at >= now`) / `past` (`event.starts_at < now`) / `all` | `all` |
+| `event_id` | UUID của event | không lọc |
+| `sort` | `submitted_at`, `-submitted_at` | `-submitted_at` |
+| `page`, `page_size` | | 1, 25 |
+
+`time` dùng **cùng định nghĩa với API-18** (8.7.3): phân nhóm chỉ theo `events.starts_at` so với `now` của request, không xét `status` của event. Event đang diễn ra (`starts_at <= now`) thuộc `past`; event `cancelled` hoặc `completed` thuộc nhóm theo `starts_at` của nó; đơn `rejected`/`withdrawn` cũng theo `starts_at`. Giá trị `time` ngoài ba giá trị trên: `400 validation_failed` (`errors.time = invalid_time`). Bộ lọc `status`, `time`, `event_id` được áp dụng **trong SQL trước khi phân trang** (join `events`), nên `meta.total_items`, `total_pages` và các trang đều tính trên tập đã lọc. UI **không** được lọc theo thời gian trên dữ liệu của một trang.
+
+> **Đã khắc phục & kiểm chứng (V46, V47 = Verified; lưu ý Q49 vẫn mở ở cấp quyết định sản phẩm).** `GET /me/speaker-submissions` (`list_mine` ở `src/services/speaker_submissions.rs`) đã nhận đủ `status`, `event_id`, `time` (`upcoming`/`past`/`all`, qua `participation::apply_event_time_filter`) và `sort` (`submitted_at`, `-submitted_at`, `event_starts_at`, `-event_starts_at` kèm tiebreak `speaker_submissions.id`), lọc và sắp xếp trong SQL **trước khi** phân trang (`fetch_page`) nên `meta` luôn khớp tập đã lọc. Trang `frontend/src/pages/me/MyParticipationsPage.tsx` gửi trực tiếp `time`/`sort`/`event_id`/`status` lên API và đặt lại `page = 1` khi đổi bộ lọc thay vì lọc phía client. Kiểm chứng bởi `tc_sub_09_list_mine_filters_time_event_id_sort_status_and_paginates_in_sql` (`tests/requests/speaker_submissions.rs`) và Vitest (`RoleAndSubmissionFlow.test.tsx`). Nếu quyết định mở `Q49` sau này chọn phương án bỏ bộ lọc `time` khỏi sản phẩm thì sẽ cập nhật lại 8.8.3, 8.11.5, FR-SUB-02, UI và TC-SUB-09 tương ứng.
+
+Chi tiết trả `SpeakerSubmissionView` đầy đủ. Đơn của người khác: `404` (cả hai endpoint) cho mọi actor, kể cả Admin; danh sách của Admin chỉ gồm đơn Admin tự nộp. Admin xem đơn của người khác qua API-38/API-39. Chủ đơn thấy cả đơn `rejected` và `withdrawn` của mình (lịch sử); chỉ phần tệp bị dọn theo chính sách lưu trữ (11.18).
 
 #### 8.8.4. `PATCH /api/v1/me/speaker-submissions/{submission_id}` (API-24)
 
@@ -3466,23 +4066,23 @@ Response `201`:
 | 409 | `event_not_open_for_speaker_applications` | `{"reason": "cancelled" \| "completed"}` | Event đã hủy hoặc kết thúc |
 | 409 | `materials_window_closed` | `{"reason": "closed"}` | `now >= coalesce(speaker_materials_closes_at, starts_at)` |
 | 409 | `upload_not_pending` | | Vi phạm `uq_speaker_submission_files_one_pending` do race (lưới an toàn) |
-| 409 | `upload_limit_reached` | `{"limit": 5, "window_seconds": 3600}` | Đơn đã có `max_upload_inits_per_hour` dòng `speaker_submission_files` tạo trong 60 phút gần nhất (đếm dưới khóa `speaker_submissions FOR UPDATE`, 4.5.3) |
+| 409 | `upload_limit_reached` | `{"limit": 5, "window_seconds": 3600}` | Cặp (user, event) đã có `max_upload_inits_per_hour` dòng `speaker_submission_files` tạo trong 60 phút gần nhất, tính xuyên mọi đơn của user ở event đó (đếm dưới khóa `speaker_submissions FOR UPDATE` và khóa quota `(user, event)` qua `acquire_user_event_upload_quota_lock`, 4.5.3; đã hiện thực qua `count_inits_since_for_user_event`) |
 | 503 | `service_unavailable` | | Lock timeout, kèm `Retry-After: 1` |
 | 500 | `internal_server_error` | | Lỗi ký URL cục bộ, credential ký không hợp lệ hoặc thiếu cấu hình storage (ký không gọi mạng, nên không bao giờ là `503`). Nếu lỗi xảy ra sau khi dòng `pending` đã commit, dòng đó hết hạn và bị dọn; lần init sau thay thế dòng đó (4.5.9) |
 
-Server tạo dòng `speaker_submission_files` (`pending`, `object_key = submission-files/<file_pid>`, `upload_expires_at = now + upload_url_ttl_seconds`) **trước**, rồi mới ký URL (quy tắc "row first, URL second"). Nếu đơn đang có tệp `pending` khác, tệp đó chuyển `deleted` trong cùng transaction (đối tượng của nó được `submission_file_cleanup` xóa). Chỉ `Content-Type` được ký; storage không giới hạn kích thước một PUT, nên kích thước được kiểm tra ở API-27 (rủi ro tồn dư, 11.18). Mỗi đơn chỉ được khởi tạo tối đa `max_upload_inits_per_hour` lần trong 60 phút (`409 upload_limit_reached`), vì URL của dòng `pending` bị thay vẫn còn hiệu lực tới `upload_expires_at`; ngoài ra có giới hạn tần suất ở edge (11.10).
+Server tạo dòng `speaker_submission_files` (`pending`, `object_key = submission-files/<file_pid>`, `upload_expires_at = now + upload_url_ttl_seconds`) **trước**, rồi mới ký URL (quy tắc "row first, URL second"). Thời lượng ký là phần còn lại `upload_expires_at − now()` tính bằng giây nguyên dương (tối thiểu 1 giây qua `compute_remaining_upload_presign_ttl`, 4.5.3; V37 đã hiện thực). Nếu đơn đang có tệp `pending` khác, tệp đó chuyển `deleted` trong cùng transaction (đối tượng của nó được `submission_file_cleanup` xóa). Chỉ `Content-Type` được ký; storage không giới hạn kích thước một PUT, nên kích thước được kiểm tra ở API-27 (rủi ro tồn dư, 11.18). Mỗi cặp (user, event) chỉ được khởi tạo tối đa `max_upload_inits_per_hour` lần trong 60 phút (`409 upload_limit_reached`), vì URL đã ký không bị thu hồi khi dòng `pending` bị thay, khi tệp bị xóa, hay khi đơn bị rút rồi nộp lại, và còn hiệu lực tới `upload_expires_at`; ngoài ra có giới hạn tần suất ở edge (11.10).
 
 #### 8.8.7. `POST /api/v1/me/speaker-submissions/{submission_id}/files/{file_id}/complete` (API-27): hoàn tất và kiểm tra
 
-Không body. Gọi sau khi trình duyệt `PUT` xong. Thứ tự xử lý (4.5.3): (1) xác thực và phân quyền; (2) nạp dòng tệp và kiểm tra trạng thái (`active` trả `200`, không `pending` trả `409 upload_not_pending`); (3) kiểm tra hạn `upload_expires_at + pending_upload_grace_seconds` và (4) trả `409 upload_expired` nếu đã quá hạn, **trước khi gọi storage**; (5) chỉ với dòng `pending` còn hạn, server (ngoài transaction DB) gọi `storage.stat` (kích thước thực phải bằng `declared_size_bytes` và không vượt tối đa) và đọc vài byte đầu bằng `download_stream` (PDF bắt đầu `%PDF-`, PPTX bắt đầu `PK\x03\x04`); (6) phân loại kết quả storage theo 4.5.9; (7) chỉ khi mọi kiểm tra đạt, transaction kiểm tra lại dưới khóa rồi đưa tệp lên `active` và chuyển tệp `active` trước đó thành `superseded`.
+Không body. Gọi sau khi trình duyệt `PUT` xong. Thứ tự xử lý (4.5.3): (1) xác thực và phân quyền; (2) nạp dòng tệp và kiểm tra trạng thái (`active` trả `200`, không `pending` trả `409 upload_not_pending`); (3) kiểm tra hạn `upload_expires_at + pending_upload_grace_seconds` và (4) trả `409 upload_expired` nếu đã quá hạn, **trước khi gọi storage**; (5) chỉ với dòng `pending` còn hạn, server (ngoài transaction DB) gọi `storage.stat` (kích thước thực phải bằng `declared_size_bytes` và không vượt tối đa) và đọc vài byte đầu bằng `download_stream` (PDF bắt đầu `%PDF-`, PPTX bắt đầu `PK\x03\x04`); (6) phân loại kết quả storage theo 4.5.9: lỗi hạ tầng trả `503`/`500` và giữ `pending` (không mở transaction); lỗi nội dung mở transaction ngắn, khóa dòng tệp và trả `200` nếu đã `active`, chuyển `rejected` rồi `400` nếu còn `pending`, `409 upload_not_pending` nếu khác; (7) chỉ khi mọi kiểm tra đạt, transaction cuối khóa `events → event_participations → speaker_submissions → speaker_submission_files`, kiểm tra `active` trước (`200`), rồi `409 upload_not_pending` nếu không `pending`, rồi hạn `upload_expires_at + grace`, đơn và cửa sổ, và cuối cùng đưa tệp lên `active`, chuyển tệp `active` trước đó thành `superseded`.
 
 | Status | `error` | `errors` | Khi nào |
 |---|---|---|---|
-| 200 | — | | `SubmissionFileView` với `status: "active"` (kể cả khi đã `active` từ lần gọi trước) |
-| 400 | `validation_failed` | `file[0].code` ∈ `file_too_large`, `file_size_mismatch`, `file_signature_mismatch`, `file_missing` | Tệp không đạt kiểm tra; dòng chuyển `rejected` với `rejection_reason` tương ứng, đối tượng bị xóa ở lần dọn tiếp theo |
+| 200 | — | | `SubmissionFileView` với `status: "active"` (kể cả khi đã `active` từ lần gọi trước, kể cả khi một complete đồng thời đã đưa tệp lên `active` trước, kể cả khi lượt này đã thấy lỗi nội dung) |
+| 400 | `validation_failed` | `file[0].code` ∈ `file_too_large`, `file_size_mismatch`, `file_signature_mismatch`, `file_missing` | Tệp không đạt kiểm tra; chỉ khi dòng còn `pending` lúc ghi, dòng chuyển `rejected` với `rejection_reason` tương ứng, đối tượng bị xóa ở lần dọn tiếp theo |
 | 404 | `not_found` | | `submission_id` không phải của mình, hoặc `file_id` không thuộc đơn đó |
 | 409 | `upload_expired` | `{"reason": "expired"}` | `now >= upload_expires_at + pending_upload_grace_seconds`, kiểm tra trước khi gọi storage nên không phụ thuộc kết quả `stat` (dòng chuyển `expired` ở lần dọn tiếp theo). Trong khoảng grace, complete vẫn được chấp nhận (4.5.3) |
-| 409 | `upload_not_pending` | | Tệp không `pending` (đã `rejected`, `expired`, `superseded`, `deleted`, hoặc bị khởi tạo lại thay thế) |
+| 409 | `upload_not_pending` | | Tệp không `pending` và không `active` (đã `rejected`, `expired`, `superseded`, `deleted`, hoặc bị khởi tạo lại thay thế); gồm lượt sau của hai complete cùng lỗi nội dung (lượt trước đã `rejected`) |
 | 409 | `submission_not_pending` / `materials_window_closed` / `event_not_open_for_speaker_applications` | Như 8.8.6 (`status`, `reason = closed`, `reason`) | Trạng thái đơn, cửa sổ hoặc event không còn cho phép tại thời điểm commit |
 | 503 | `service_unavailable` | | Storage không sẵn sàng khi `stat` hoặc đọc đầu tệp (timeout, lỗi mạng, `5xx`), kèm `Retry-After: 1`. Dòng giữ `pending`; client gọi lại được |
 | 503 | `service_unavailable` | | Storage trả `403` PermissionDenied khi `stat` hoặc đọc đầu tệp, kèm `Retry-After: 5`. Không xác định được object thiếu hay khóa thiếu quyền, nên **không** gán `file_missing`; dòng giữ `pending`, hạn không được kéo dài; SPA gọi lại tối đa 3 lần; log `storage_permission_denied` và cảnh báo vận hành theo 4.5.9 |
@@ -3502,7 +4102,7 @@ Chủ đơn nhận URL tải xuống ký trước cho tệp `active` của đơn
 
 | Status | `error` | Khi nào |
 |---|---|---|
-| 404 | `not_found` | Đơn không phải của mình, tệp không thuộc đơn, hoặc tệp không `active` (đã thay thế, xóa, bị từ chối, chưa hoàn tất) |
+| 404 | `not_found` | Đơn không phải của mình (kể cả khi actor là Admin; Admin tải qua API-42), tệp không thuộc đơn, hoặc tệp không `active` (đã thay thế, xóa, bị từ chối, chưa hoàn tất) |
 | 500 | `internal_server_error` | Lỗi ký URL cục bộ, credential ký không hợp lệ hoặc thiếu cấu hình storage (ký không gọi mạng, 4.5.9) |
 
 SPA mở URL bằng điều hướng (thẻ `<a>` hoặc cửa sổ mới), không bằng `fetch` (8.11.3). Mỗi lần cấp URL được ghi log mức `info` kèm `file_pid` và `user_pid`, không kèm URL (11.13).
@@ -3517,7 +4117,7 @@ Mọi endpoint ở mục này dùng `RequireAdmin`.
 | `GET /admin/speaker-submissions/{submission_id}` (API-39) | — | `SpeakerSubmissionView` bản Admin (kèm `applicant`, `reviewed_by`, `file`) | `404` |
 | `POST /admin/speaker-submissions/{submission_id}/approve` (API-40) | `{"review_note": "..."}` tùy chọn (1–1000) | `200` đơn sau duyệt | `403 forbidden` (đơn của chính mình), `404`, `409 submission_not_pending`, `409 speaker_limit_reached`, `409 applicant_not_active`, `409 event_not_open_for_speaker_applications`, `503` |
 | `POST /admin/speaker-submissions/{submission_id}/reject` (API-41) | `{"review_note": "..."}` bắt buộc (1–1000) | `200` đơn sau từ chối | `403 forbidden`, `404`, `409 submission_not_pending`, `409 event_not_open_for_speaker_applications`, `400 validation_failed`, `503` |
-| `GET /admin/speaker-submissions/{submission_id}/files/{file_id}/download-url` (API-42) | — | `200 {"url", "expires_at"}` (như API-29) | `404` (tệp không thuộc đơn hoặc không `active`), `500 internal_server_error` (lỗi ký URL hoặc cấu hình storage, 4.5.9) |
+| `GET /admin/speaker-submissions/{submission_id}/files/{file_id}/download-url` (API-42) | — | `200 {"url", "expires_at"}` (như API-29). Không yêu cầu Admin là chủ đơn. | `403` (actor không phải Admin), `404` (đơn hoặc tệp không tồn tại, tệp không thuộc đơn hoặc không `active`), `500 internal_server_error` (lỗi ký URL hoặc cấu hình storage, 4.5.9) |
 
 Phần tử tóm tắt của API-38:
 
@@ -3540,6 +4140,7 @@ Quy tắc duyệt (chi tiết trình tự và khóa ở 9.7):
 - **Approve** từ `pending` khi: event `published`, `starts_at > now`, `approved_speaker_count < max_speakers` (nếu đặt), người nộp `active`, Admin khác người nộp. Cùng transaction: `status = approved`, `reviewed_by`, `reviewed_at`, `review_note` (nếu có), `approved_speaker_count + 1`. Đơn đã `approved`: `200` (không đổi). Đơn `rejected` hoặc `withdrawn`: `409 submission_not_pending`.
 - **Reject** từ `pending`: `status = rejected`, `reviewed_by`, `reviewed_at`, `review_note` bắt buộc. Không đổi bộ đếm. Đơn đã `rejected`: `200` (ghi chú giữ nguyên). Đơn `approved` hoặc `withdrawn`: `409 submission_not_pending`.
 - Event không `published` (`cancelled`, `completed`) hoặc đã qua `starts_at` khi duyệt: `409 event_not_open_for_speaker_applications` với `reason` `cancelled`, `completed` hoặc `closed`.
+- Đơn `pending` của event `completed` vẫn nằm trong API-38 với `status=pending` nhưng không còn hành động hợp lệ (`409 event_not_open_for_speaker_applications`, `reason = completed`).
 - Admin không thể duyệt hoặc từ chối đơn của chính mình: `403 forbidden` (kiểm tra trước các kiểm tra trạng thái, 7.10).
 - `speaker_limit_reached`: `errors: {"max_speakers": n}`.
 - Admin không thể mở lại đơn `rejected` (Q38) và không thể gỡ một Speaker đã `approved` trong MVP (Q42): Speaker tự rút đơn.
@@ -3558,8 +4159,11 @@ Quy tắc duyệt (chi tiết trình tự và khóa ở 9.7):
 | `POST /admin/users/{user_id}/reactivate` (API-46) | — | `200` | đã `active` → `200` |
 | `GET /admin/email-notifications` (API-47) | `status` (mặc định `failed`), `event_id`, `sort` (`-created_at`, `-failed_at`), phân trang | Danh sách có `recipient_email` đã che một phần, `attempts`, `last_error_code`, `last_error` | — |
 | `POST /admin/email-notifications/{notification_id}/retry` (API-48) | — | `202` bản ghi với `status: "pending"`. Một `UPDATE ... WHERE status = 'failed'`: `attempts = 0`, `available_at = now()`, `queued_at = now()`, xóa lỗi; sau commit enqueue unique `email:<id>` (nếu lỗi, sweep enqueue sau `requeue_after`) | `409 invalid_state_transition` nếu không phải `failed` |
+| `PATCH /admin/users/{user_id}/role` (API-49) | `{"role": "user" \| "admin"}` (phân biệt hoa thường; một dòng; thiếu, `null` hoặc sai kiểu: `400 invalid_request`) | `200 AdminUserView` (trường `role` là giá trị mới). Đổi vai trò thật: 1 transaction, khóa `users` của actor và target theo `id` tăng dần (`lock_actor_and_target_for_update`), khóa tập Admin `active` theo `id` tăng dần khi hạ vai trò Admin (`change_role`), đổi `role` và tăng `token_version + 1` (mọi JWT cũ của đích nhận `401`); log `user_role_changed` (`actor_pid`, `target_pid`, `previous_role`, `new_role`, không có email); không ghi audit trong DB. Cùng vai trò hiện tại: `200`, không đổi dữ liệu, không tăng `token_version` | `400 validation_failed` (`errors.role[0].code = invalid_role`, ví dụ `superadmin`, rỗng, `ADMIN`); `400 invalid_request`; `401`; `403 forbidden` (không phải Admin `active`, hoặc đích là chính mình); `404 not_found` (id lạ hoặc sai định dạng); `409 last_admin_protected` (hạ Admin `active` cuối cùng — **V52 đã hiện thực & kiểm chứng**); `503 service_unavailable` khi vượt `lock_timeout` |
 
 Khóa tài khoản (API-45) tăng `token_version` và thu hồi yêu cầu reset (7.7), nhưng không đổi trạng thái bản ghi tham gia của user (7.8).
+
+Đổi vai trò (API-49) không động tới bản ghi tham gia, đơn trình bày hay event của đích (chúng gắn `user_id`, không gắn vai trò). Policy `can_demote_active_admin` cùng khóa `users` theo thứ tự `id` tăng dần (`lock_actor_and_target_for_update` + khóa danh sách Admin `active` trong `src/services/admin_users.rs`, và `lock_actor_and_optional_speaker_for_share` ở `src/services/events.rs`) bảo đảm bất biến "luôn còn ít nhất một Admin `active`" (I6, V52, Q51) kể cả khi hai hoặc ba Admin gọi hạ vai trò lẫn nhau hoặc đan xen `suspend`/`reactivate` đồng thời (kiểm chứng bởi `tc_role_07..09` và `role_concurrency::*`).
 
 > **Hiện trạng v1.2.** `GET /admin/users/{id}` (#38) trả thêm `managed_event_count` (event có `speaker_id = user`) và `POST /admin/users/{id}/revoke-speaker` (#41, body `{"reason"}`, `409 invalid_state_transition` nếu không phải Speaker) tồn tại. **Chuyển đổi (M2/M3).** `managed_event_count` bị bỏ (M2, khi `speaker_id` đóng băng) và `revoke-speaker` bị xóa (M3).
 
@@ -3567,7 +4171,7 @@ Khóa tài khoản (API-45) tăng `token_version` và thu hồi yêu cầu reset
 
 Mục này mô tả hợp đồng giữa SPA Vite + React và API, cùng các màn hình, trạng thái giao diện và ràng buộc truy cập. Không có mã. Nguồn phong cách thị giác: `docs/UI_DESIGN/` (tokens, theme).
 
-> **Hiện trạng v1.2.** Kiến trúc đã được chốt: Vite + React SPA do `static` middleware của Loco phục vụ cùng origin. **Repo chưa có mã frontend** (không có dự án Vite). Cấu hình hiện hành còn dấu vết của giả định frontend khác origin: `config/development.yaml` có CORS `allow_origins: ["http://localhost:3000"]`, `config/production.yaml` có CORS `allow_origins: [FRONTEND_ORIGIN]` và `allow_credentials: false`, và chưa có `static` middleware; CSP production là `default-src 'self'; script-src 'self'; connect-src 'self'; ... frame-ancestors 'none'` (SEC-01). **Đích v1.3.** Giả định khác origin bị bỏ hoàn toàn (không Next.js, không host frontend riêng, không CDN origin khác, không CORS cho API). **Chuyển đổi.** Gỡ `FRONTEND_ORIGIN` và `server.middlewares.cors`, thêm `static` middleware và cấu hình CSP/CORS của bucket cùng release đưa SPA vào image (13, 14, 16.4; CORS bucket và `connect-src` ở M4).
+> **Hiện trạng v1.2 -> v1.3 trên `main`.** Kiến trúc đã được chốt và hiện thực: Vite + React SPA trong `frontend/` được build vào `frontend/dist` và do `static` middleware của Loco phục vụ cùng origin với `/api/v1` (tắt `server.middlewares.cors` và `server.middlewares.fallback`, giữ `api_fallback_routes()`, CSP `connect-src 'self' <STORAGE_PUBLIC_ORIGIN>`, CORS bucket cho direct PUT). Xem ADR-024, 11.9, mục 13, mục 14.
 
 #### 8.11.1. Kiến trúc cùng origin
 
@@ -3621,7 +4225,7 @@ flowchart LR
 | `upload_limit_reached` | "Bạn đã khởi tạo tải lên quá nhiều lần. Hãy thử lại sau." | Vô hiệu nút tải lên trong `window_seconds`, giữ tệp hiện hành |
 | `upload_not_pending` | "Lượt tải lên này không còn hiệu lực." | Quay về bước chọn tệp |
 | `validation_failed` (`file_too_large`, `file_size_mismatch`, `file_signature_mismatch`, `file_missing`) | "Tệp không hợp lệ: quá lớn, sai định dạng hoặc chưa tải lên đầy đủ." | Quay về bước chọn tệp |
-| `service_unavailable` ở API-27 | "Chưa xác nhận được tệp vừa tải lên. Hãy thử lại sau ít phút." | Tự gọi lại API-27 tối đa 3 lần theo `Retry-After` (tối đa 10 giây mỗi lần), rồi chỉ gọi lại khi người dùng bấm "Thử lại"; không khởi tạo lại tự động (4.5.9) |
+| `service_unavailable` ở API-27 | "Chưa xác nhận được tệp vừa tải lên. Hãy thử lại sau ít phút." | Tự gọi lại API-27 tối đa 3 lần theo `Retry-After` (tối đa 10 giây mỗi lần), rồi chỉ gọi lại khi người dùng bấm "Xác minh lại"; không khởi tạo lại tự động (4.5.9) |
 | `internal_server_error` ở API-26, API-27, API-29, API-42 | "Hệ thống chưa xử lý được tệp. Hãy thử lại sau hoặc báo quản trị kèm mã yêu cầu." | Không tự gọi lại (lỗi cấu hình hoặc thiếu metadata, 4.5.9); hiện `x-request-id`; người dùng có thể bấm "Thử lại" |
 | `forbidden` (Admin tự duyệt) | "Bạn không thể duyệt đơn của chính mình." | Ẩn hành động duyệt cho đơn của mình |
 
@@ -3689,7 +4293,7 @@ flowchart TD
     end
     subgraph User[Đã đăng nhập]
         D --> T[Chọn loại tham gia]
-        T --> R[Xác nhận đăng ký Attendee]
+        T --> R["Form đơn đăng ký kèm lý do (v1.4)"]
         T --> F[Form chủ đề Speaker]
         F --> U[Tải tệp trình bày]
         M[Tham gia của tôi] --> S[Đơn của tôi / Chi tiết đơn và phản hồi]
@@ -3699,6 +4303,8 @@ flowchart TD
         AE[Danh sách event] --> AF[Tạo / sửa event, hạn và giới hạn]
         AE --> AS[Thống kê đăng ký và Speaker]
         AS --> Q[Hàng đợi duyệt]
+        AS --> QA["Hàng đợi duyệt đơn đăng ký tham dự (v1.4)"]
+        QA --> AR["Chi tiết đơn: lý do, sức chứa, Duyệt/Từ chối (v1.4)"]
         Q --> AD[Chi tiết đơn, xem trước/tải tệp, duyệt hoặc từ chối]
         AS --> AP[Speaker và chủ đề đã duyệt]
     end
@@ -3710,12 +4316,12 @@ flowchart TD
 |---|---|---|---|---|
 | Khám phá event | `/events` | API-14 | Tải (skeleton), rỗng ("Chưa có sự kiện phù hợp"), lỗi (thử lại); lọc, tìm `q`, phân trang | Công khai |
 | Chi tiết event | `/events/<id>` | API-15, API-16 | Tải, `404`; nút theo `viewer.participation` và `is_open` (xem bảng dưới); `online_url` chỉ khi API trả | Công khai; nút cần đăng nhập → `/login?next=` |
-| Chọn loại tham gia | Hộp thoại trên chi tiết event | — | Hai lựa chọn "Tham dự" và "Trình bày"; lựa chọn bị vô hiệu kèm lý do khi event không mở | Đăng nhập |
-| Xác nhận đăng ký Attendee | Hộp thoại | API-17 | Đang gửi, thành công ("Bạn đã đăng ký, đã xác nhận ngay"), `event_full`, `already_registered`, `participation_conflict` | Đăng nhập |
+| Chọn loại tham gia | Hộp thoại trên chi tiết event | — | Hai lựa chọn "Tham dự" (**v1.4:** "Nộp đơn đăng ký tham dự", chờ duyệt) và "Trình bày"; lựa chọn bị vô hiệu kèm lý do khi event không mở | Đăng nhập |
+| Xác nhận đăng ký Attendee (v1.3: hộp thoại, "Bạn đã đăng ký, đã xác nhận ngay") — **Đề xuất v1.4: Form đơn đăng ký** | Hộp thoại hoặc `/events/<id>/register` | API-17 | Ô "Lý do tham gia" bắt buộc (10–1000 ký tự, đếm ký tự, lỗi từng trường); đang gửi; thành công: "Đơn của bạn đã được gửi và đang chờ duyệt. Suất chưa được giữ" (**không** hiển thị "đã đăng ký"); `event_full`, `already_registered`, `already_applied`, `participation_conflict`, `application_limit_reached`, `event_not_open_for_registration` | Đăng nhập |
 | Form chủ đề Speaker | `/events/<id>/apply` | API-21 | Trường theo 8.8.2, lỗi từng trường, đang gửi; chặn khi `speaker_application_window.is_open = false` | Đăng nhập |
 | Bộ tải tệp (sau khi đơn đã tạo) | Trong chi tiết đơn | API-26, 27, 28, 29 | Máy trạng thái bên dưới | Chủ đơn, `can_manage_files` |
-| Tham gia của tôi | `/me/participations` | API-18, API-22 | Hai phần "Đăng ký tham dự" và "Đơn trình bày", lọc `upcoming`/`past`; rỗng, lỗi | Đăng nhập |
-| Đơn của tôi / chi tiết đơn và phản hồi | `/me/submissions/<id>` | API-23, 24, 25 | Huy hiệu trạng thái, `review_note` khi đã duyệt hoặc từ chối, nút Sửa (`can_edit`), Rút, tệp hiện tại | Chủ đơn |
+| Tham gia của tôi (**v1.4:** phần "Đăng ký tham dự" hiển thị lịch sử mọi lần nộp với huy hiệu `pending`, `registered`, `rejected`, `cancelled`, `application_expired`, kèm `reason` và `review_note` của chính mình; bộ lọc `status` có bốn giá trị; phân biệt rõ "đơn đã nộp" và "đăng ký đã xác nhận") | `/me/participations` | API-18, API-22 | Hai phần "Đăng ký tham dự" (API-18) và "Đơn trình bày" (API-22), mỗi phần có bộ lọc trạng thái và thời gian (`upcoming`/`past`/`all`) gửi lên server qua `status` và `time`, kèm phân trang theo `meta` của chính phần đó. UI không lọc thời gian phía client trên một trang dữ liệu (`MyParticipationsPage.tsx` đã đồng bộ server-side `time`/`sort`, V46/V47 Verified; chờ chốt Q49). Event đang diễn ra thuộc "đã qua"; event đã hủy xếp theo `starts_at` (8.7.3); rỗng, lỗi | Đăng nhập |
+| Đơn của tôi / chi tiết đơn và phản hồi | `/me/submissions/<id>` | API-23, 24, 25 | Huy hiệu trạng thái, `review_note` khi đã duyệt hoặc từ chối, nút Sửa (`can_edit`), Rút, tệp hiện tại. Đơn `pending` của event đã kết thúc hiển thị huy hiệu "Sự kiện đã kết thúc" (`effective_status = event_completed`), không có nút Sửa, Rút hay bộ tải tệp (`can_edit = false`, `can_manage_files = false`); tệp hiện có vẫn có nút "Tải xuống" tới khi retention chuyển tệp sang `deleted`, sau đó `file: null` | Chủ đơn |
 | Chương trình và Speaker đã duyệt | Tab trong chi tiết event | API-16 | Rỗng ("Chương trình sẽ được cập nhật"), danh sách chủ đề và Speaker, phân trang | Công khai |
 | Tài khoản | `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/me` | API-01..13 | Như hợp đồng 7.2–7.7 | Theo từng trang |
 
@@ -3727,6 +4333,9 @@ Nút trên chi tiết event theo `viewer.participation`:
 | `attendee` + `registered` | | "Hủy đăng ký" (khi còn trong hạn hủy); "Nộp đơn trình bày" bị vô hiệu kèm chú thích phải hủy trước |
 | `speaker` + `pending` | | "Xem đơn của tôi", "Rút đơn"; "Đăng ký tham dự" bị vô hiệu kèm chú thích phải rút trước |
 | `speaker` + `approved` | | "Xem đơn của tôi", "Cập nhật tệp" (khi `can_manage_files`), "Rút đơn" |
+| **[v1.4]** `attendee` + `pending` | | Huy hiệu "Chờ duyệt" (suất chưa được giữ), "Xem đơn của tôi", "Rút đơn"; "Nộp đơn trình bày" bị vô hiệu kèm chú thích phải rút đơn trước; **không** hiển thị `online_url` |
+| **[v1.4]** `attendee` + `registered` | | Huy hiệu "Đã được duyệt"; "Hủy đăng ký" khi còn hạn; `online_url` khi API trả |
+| **[v1.4]** Bản ghi `rejected` hoặc `cancelled` gần nhất (viewer không có bản ghi hoạt động) | `registration_window.is_open` | Huy hiệu "Bị từ chối" (kèm `review_note` ở "Tham gia của tôi") hoặc "Đã hủy"; nút "Nộp đơn lại" (đơn mới, phải qua duyệt) |
 | `null`, khách | | Cả hai nút dẫn tới đăng nhập |
 
 **Màn hình cho Admin** (route `/admin/*`, chỉ hiển thị khi `user.role = admin`; mọi truy cập sai quyền cuối cùng do API từ chối bằng `403`).
@@ -3736,11 +4345,13 @@ Nút trên chi tiết event theo `viewer.participation`:
 | Danh sách event | `/admin/events` | API-30 | Lọc `status` (kể cả `draft`), rỗng, lỗi |
 | Tạo / sửa event | `/admin/events/new`, `/admin/events/<id>/edit` | API-31, API-32, API-33 | Form các trường 8.6.1, lỗi từng trường (`capacity_below_registrations`, `speaker_limit_below_approved`), nút Xóa chỉ khi `draft`, Publish và Hủy (hộp thoại xác nhận, Hủy yêu cầu `reason`) |
 | Publish | Nút trong chi tiết event | API-34 | Hộp thoại xác nhận nêu rõ sẽ gửi thông báo; kết quả `200` hiển thị `published`; lặp lại vẫn thành công. Không yêu cầu Speaker |
-| Thống kê đăng ký và Speaker | `/admin/events/<id>` | API-30, API-36, API-38 | `registered_count`/`capacity`, `seats_remaining`, `approved_speaker_count`/`max_speakers`, số đơn `pending` (từ `meta.total_items` của API-38 với `status=pending`), danh sách người tham dự có email |
-| Hàng đợi duyệt | `/admin/review?event_id=<id>` | API-38 | Lọc `status`, sắp xếp, rỗng ("Không có đơn chờ duyệt"), phân trang |
-| Chi tiết đơn, xem trước và tải tệp | `/admin/submissions/<id>` | API-39, API-42, API-40, API-41 | Nội dung đơn, người nộp, tệp (nút "Mở/Tải" gọi API-42), nút Duyệt (ghi chú tùy chọn) và Từ chối (ghi chú bắt buộc, kiểm tra trước khi gửi); vô hiệu và nêu lý do khi `speaker_limit_reached`, `applicant_not_active`, đơn của chính mình; `409` tự làm mới |
+| Thống kê đăng ký và Speaker (**v1.4:** phân biệt "đơn chờ duyệt" `pending_application_count` / `summary.pending`, "đã xác nhận" `registered_count`, "còn lại" `seats_remaining`, kèm tab danh sách đơn theo trạng thái từ API-36) | `/admin/events/<id>` | API-30, API-36, API-38 | `registered_count`/`capacity`, `seats_remaining`, `approved_speaker_count`/`max_speakers`, số đơn `pending` (từ `meta.total_items` của API-38 với `status=pending`), danh sách người tham dự có email |
+| **[v1.4]** Hàng đợi duyệt đơn đăng ký tham dự | `/admin/registrations?event_id=<id>` | API-52 (`status=pending`) | Lọc `status`, sắp xếp theo thời điểm nộp, rỗng ("Không có đơn đăng ký chờ duyệt"), phân trang; mỗi dòng hiện lý do rút gọn, người nộp, `seats_remaining`; vô hiệu "Duyệt" kèm lý do theo `review.approve_blocked_reason` |
+| **[v1.4]** Chi tiết đơn đăng ký, duyệt, từ chối | `/admin/registrations/<id>` | API-53, API-50, API-51 | Lý do đầy đủ, người nộp, `capacity`/`registered_count`/`seats_remaining`; "Duyệt" (ghi chú tùy chọn) và "Từ chối" (ghi chú bắt buộc); xử lý `event_full`, `applicant_not_active`, `registration_not_pending`, `forbidden` (đơn của chính mình) |
+| Hàng đợi duyệt | `/admin/review?event_id=<id>` | API-38 | Lọc `status`, sắp xếp, rỗng ("Không có đơn chờ duyệt"), phân trang. API-38 lọc theo `event_participations.status`, không lọc theo trạng thái event, nên đơn `pending` của event `completed` vẫn hiện khi lọc `status=pending` (`src/services/speaker_submissions.rs:852-905`); hiển thị nhãn "Sự kiện đã kết thúc", vô hiệu nút Duyệt và Từ chối kèm lý do (xem Chi tiết đơn). Phương án thay thế để Q48 quyết: thêm `effective_status` vào phần tử tóm tắt API-38 hoặc ẩn khỏi danh sách mặc định |
+| Chi tiết đơn, xem trước và tải tệp | `/admin/submissions/<id>` | API-39, API-42, API-40, API-41 | Nội dung đơn, người nộp, tệp (nút "Mở/Tải" gọi API-42), nút Duyệt (ghi chú tùy chọn) và Từ chối (ghi chú bắt buộc, kiểm tra trước khi gửi); vô hiệu và nêu lý do khi `speaker_limit_reached`, `applicant_not_active`, đơn của chính mình; `409` tự làm mới. Đơn `pending` của event `completed`: hiển thị nhãn "Sự kiện đã kết thúc", vô hiệu nút Duyệt và Từ chối kèm lý do (bấm vẫn nhận `409 event_not_open_for_speaker_applications`), tệp vẫn mở được qua API-42 tới hết retention |
 | Speaker và chủ đề đã duyệt | Tab trong `/admin/events/<id>` | API-38 (`status=approved`) | Danh sách; không có thao tác gỡ trong MVP (Q42) |
-| User, email lỗi | `/admin/users`, `/admin/notifications` | API-43..API-48 | Như v1.2 |
+| User (danh sách, chi tiết, khóa, mở khóa, đổi vai trò bằng ô chọn trên từng dòng; ô bị vô hiệu hóa cho chính Admin đang đăng nhập), email lỗi | `/admin/users`, `/admin/notifications` | API-43..API-49 | Như v1.2; đổi vai trò là mới (`ce151f1`, `AdminUsersPage.tsx`) |
 
 **Máy trạng thái của bộ tải tệp.**
 
@@ -3756,11 +4367,16 @@ stateDiagram-v2
     uploading --> idle: người dùng hủy
     uploading --> error: PUT lỗi hoặc 403 từ storage
     verifying --> done: 200 active
-    verifying --> error: 400, 409, 500 hoặc 503
-    error --> selected: thử lại với cùng tệp
+    verifying --> error: 400, 409, 500 hoặc 503 (503 sau khi SPA đã tự gọi lại 3 lần)
+    error --> verifying: Xác minh lại, gọi lại API-27 trên cùng file_id, chỉ sau 503 hoặc 500 của API-27
+    error --> selected: thử lại với cùng tệp (init mới), sau lỗi API-26, lỗi PUT, 400 hoặc 409
     error --> idle: chọn tệp khác
     done --> [*]
 ```
+
+Giải thích: `error --> verifying` chỉ hợp lệ khi dòng còn `pending` (503/500 của API-27); `error --> selected` cho lỗi init/PUT và `400`/`409` vì dòng đã `rejected`/`expired`/`deleted` hoặc chưa có object hợp lệ nên phải init lại, khớp 8.11.2 (`upload_expired`, `upload_not_pending`, `validation_failed` quay về bước chọn tệp). Lưu ý PUT lỗi: gọi API-27 khi chưa có object trả `400 file_missing` và đưa dòng sang `rejected`, nên sau PUT lỗi chỉ nên cho init lại.
+
+> **Trạng thái mã (`SlideUploader.tsx` — đã khắc phục & kiểm chứng V40 = Verified).** `SlideUploader.tsx` đã hiện thực trạng thái `selected` (`UploadStage = 'idle' | 'selected' | 'initializing' | 'uploading' | 'verifying' | 'error'`), chỉ giữ `pendingFileId` và hiện nút "Xác minh lại" khi `failureKind === 'verify_transient'` (lỗi tạm thời `500`/`503`/timeout/mạng ở API-27), xóa `pendingFileId` sau lỗi init, lỗi XHR `PUT` và phản hồi `400`/`409` của API-27 để quay về bước chọn/init lại, và đã có test component trong `frontend/src/components/__tests__/RoleAndSubmissionFlow.test.tsx` (V40). SPA vẫn tự gọi lại API-27 tối đa 3 lần với `503/408/429` (`src/lib/submissionFilesApi.ts` `retryOnTransient`, `maxAttempts: 3`; `src/lib/api.ts`, trần chờ 10 giây) trước khi vào `error`: khớp 4.5.9 và 8.11.2.
 
 | Trạng thái | Giao diện |
 |---|---|
@@ -3768,7 +4384,7 @@ stateDiagram-v2
 | `initializing`, `verifying` | Vòng quay, nút bị vô hiệu |
 | `uploading` | Thanh tiến độ phần trăm (`aria-live="polite"`), nút "Hủy" |
 | `done` | Tên tệp, dung lượng, thời điểm; nút "Thay tệp", "Xóa", "Tải xuống" |
-| `error` | Thông điệp theo bảng 8.11.2; nút "Thử lại" hoặc "Chọn tệp khác"; `503` hiện thời gian chờ |
+| `error` | Thông điệp theo bảng 8.11.2. Sau `503` hoặc `500` của API-27: nút "Xác minh lại" (gọi lại API-27, không init lại). Sau lỗi API-26, lỗi PUT, `400` hoặc `409`: nút "Thử lại" (init mới với cùng tệp) hoặc "Chọn tệp khác"; `503` hiện thời gian chờ |
 | Hết hạn cập nhật tệp | Bộ tải bị vô hiệu kèm chú thích hạn `speaker_materials_closes_at` |
 
 **Thông điệp kiểm tra form (tiếng Việt, ánh xạ từ mã `errors`).**
@@ -3791,13 +4407,82 @@ stateDiagram-v2
 
 **Khả năng tiếp cận**: điều khiển bàn phím cho mọi hành động, nhãn cho trường biểu mẫu, thông báo tiến độ tải lên và lỗi qua vùng `aria-live`, độ tương phản theo tokens ở `docs/UI_DESIGN/`.
 
+
+### 8.12. Admin: duyệt đơn đăng ký tham dự (Đề xuất v1.4, API-50..API-53)
+
+Toàn bộ mục này là **thiết kế đề xuất** (Proposed); chưa có mã. `registration_id` là `event_participations.pid` của bản ghi `attendee` (cùng định danh với API-17..20); `pid` của bản ghi `speaker` không bao giờ được lộ nên mọi id không phải `attendee` trả `404`. Mọi route dùng `RequireAdmin` ở controller và `can_review_attendee_application(s)` trong service trên dữ liệu đã khóa (7.10).
+
+**`AdminRegistrationView`**
+
+```json
+{
+  "id": "f0e1d2c3-b4a5-4968-8776-655443322110",
+  "status": "pending",
+  "effective_status": "pending",
+  "applied_at": "2026-12-06T10:00:00Z",
+  "registered_at": null,
+  "cancelled_at": null,
+  "applicant": { "id": "9a8b7c6d-...", "name": "Trần Minh", "email": "minh.tran@example.com", "status": "active" },
+  "event": { "id": "c1d2e3f4-...", "title": "Rust trong Production ...", "status": "published",
+             "starts_at": "2026-12-20T02:00:00Z", "capacity": 100, "registered_count": 99, "seats_remaining": 1 },
+  "application": { "reason": "Tôi vận hành dịch vụ Rust ...", "reviewed_by": null, "reviewed_at": null, "review_note": null },
+  "review": { "can_approve": true, "can_reject": true, "approve_blocked_reason": null }
+}
+```
+
+`review` chỉ là gợi ý cho giao diện (server luôn đánh giá lại dưới khóa): `approve_blocked_reason` ∈ `own_application`, `event_full`, `event_not_open` (đã hủy hoặc hoàn thành), `started`, `applicant_not_active`, `not_pending`, hoặc `null`.
+
+#### 8.12.1. `POST /api/v1/admin/registrations/{registration_id}/approve` (API-50)
+
+Body tùy chọn `{ "review_note": "..." }` (≤ 1000 ký tự). `200` `AdminRegistrationView` với `status: "registered"`, `registered_at` và `application.reviewed_*` đã đặt. Trong một transaction: `pending → registered`, ghi quyết định, `registered_count + 1` đúng một lần, ghi outbox `attendee_application.reviewed` (6.11.8, 9.10).
+
+| Status | `error` | `errors` | Khi nào |
+|---|---|---|---|
+| 200 | — | — | Duyệt thành công, hoặc bản ghi **đã** `registered` (idempotent: không đổi gì) |
+| 400 | `validation_failed` | `errors.review_note` | Ghi chú quá 1000 ký tự |
+| 403 | `forbidden` | — | Không phải Admin `active`; Admin duyệt đơn của chính mình (kiểm tra **trước** mọi kiểm tra trạng thái, kể cả nhánh idempotent) |
+| 404 | `not_found` | — | Không tồn tại, không phải UUID, hoặc không phải bản ghi `attendee` |
+| 409 | `registration_not_pending` | `{"status": "rejected" \| "cancelled"}` | Đơn đã bị từ chối hoặc đã rút/hủy |
+| 409 | `event_not_open_for_registration` | `{"reason": "cancelled" \| "completed" \| "started"}` | Event không còn `published`, hoặc `starts_at <= now` |
+| 409 | `applicant_not_active` | — | Người nộp đang bị khóa tại thời điểm duyệt |
+| 409 | `event_full` | `{"capacity": 100}` | `registered_count >= capacity`; đơn **giữ `pending`** |
+| 503 | `service_unavailable` | — | Lock timeout, kèm `Retry-After: 1` |
+
+Thứ tự kiểm tra: `403` (quyền) → `404` → trạng thái (`200` idempotent hoặc `registration_not_pending`) → event (`event_not_open_for_registration`) → `applicant_not_active` → `event_full`. Hạn `registration_closes_at` **không** chặn duyệt (Q54).
+
+#### 8.12.2. `POST /api/v1/admin/registrations/{registration_id}/reject` (API-51)
+
+Body bắt buộc `{ "review_note": "..." }` (1–1000 ký tự; hiển thị cho người nộp như phản hồi). `200` `AdminRegistrationView` với `status: "rejected"`. Không đổi `registered_count`. Từ chối bản ghi đã `rejected`: `200`, ghi chú giữ nguyên.
+
+| Status | `error` | Khi nào |
+|---|---|---|
+| 400 | `validation_failed` | Thiếu hoặc sai độ dài `review_note` |
+| 403 | `forbidden` | Không phải Admin `active`; tự từ chối đơn của mình |
+| 404 | `not_found` | Như API-50 |
+| 409 | `registration_not_pending` | Đơn đã `registered` hoặc `cancelled` |
+| 409 | `event_not_open_for_registration` | Event `cancelled` hoặc `completed` (`errors.reason`). Event `published` luôn cho phép từ chối, kể cả sau `starts_at` (đóng đơn tồn đọng, Q57) |
+| 503 | `service_unavailable` | Lock timeout |
+
+#### 8.12.3. `GET /api/v1/admin/registrations` (API-52) và `GET /api/v1/admin/registrations/{registration_id}` (API-53)
+
+| Tham số (API-52) | Giá trị | Mặc định |
+|---|---|---|
+| `event_id` | pid của event | không lọc (xuyên event) |
+| `status` | `pending` / `registered` / `rejected` / `cancelled` | `pending` |
+| `sort` | `applied_at` (tăng, đơn cũ nhất trước), `-applied_at` | `applied_at` |
+| `page`, `page_size` | | 1, 25 |
+
+Trả `{ "data": [AdminRegistrationView], "meta": {...} }`; không có `summary` (dùng API-36 cho từng event). Chỉ bản ghi `attendee`; đơn `pending` của event `completed` vẫn hiện khi lọc `status=pending` (lọc theo `event_participations.status`, không theo trạng thái event; như API-38). API-53 trả `AdminRegistrationView` của một đơn hoặc `404`. Admin thấy `reason` và email của mọi đơn, kể cả đơn của chính mình (nhưng không duyệt được, `own_application`). Người dùng thường nhận `403` ở cả bốn route (`RequireAdmin`, trước khi tra tài nguyên).
+
+**Idempotency và đồng thời.** Duyệt/từ chối lặp lại theo 8.1; hai Admin cùng quyết định cho một đơn cho một kết quả nhất quán (R10, R12); nhiều Admin duyệt khi còn một suất: một thành công, còn lại `event_full` (R11); không có duyệt hàng loạt ở MVP (Q60). Ví dụ lỗi đúng shape `ErrorDetail` ở 8.1.
+
 ---
 
 ## 9. Business Workflows
 
 Quy ước trong sơ đồ: khối nền màu là **một transaction DB**; mũi tên `-)` là gọi bất đồng bộ (enqueue). Job trong `pg_loco_queue` được ghi qua pool riêng nên **không** thuộc transaction nghiệp vụ. Mọi lời gọi tới object storage nằm **ngoài** transaction DB. Thứ tự khóa trong sơ đồ tuân theo thứ tự khóa toàn cục ở 5.6 (`events → event_participations → speaker_submissions → speaker_submission_files → users`).
 
-> **Hiện trạng v1.2 / Đích v1.3 / Chuyển đổi.** Trên `main`, các luồng v1.2 đã hiện thực là đăng ký tài khoản (9.1), đăng nhập (9.2), đơn Speaker toàn cục và duyệt (v1.2 9.3), tạo và publish event do Speaker/Admin (v1.2 9.4), thông báo sau publish (v1.2 9.5), đăng ký tham dự (v1.2 9.6), hủy đăng ký (v1.2 9.7) và race thu hồi Speaker với publish (v1.2 9.8). Các sơ đồ dưới đây là **đích v1.3**: sáu luồng nghiệp vụ A–F cho mô hình event do Admin quản lý với tham gia theo event, cộng 9.1, 9.2 và 9.4 được giữ. Không luồng nào ở 9.3 và 9.5–9.9 đã được hiện thực. Phase thực hiện ở 16.4.
+> **Hiện trạng v1.2 / Đích v1.3 / Chuyển đổi.** Trên `main`, các luồng v1.2 đã hiện thực là đăng ký tài khoản (9.1), đăng nhập (9.2), đơn Speaker toàn cục và duyệt (v1.2 9.3), tạo và publish event do Speaker/Admin (v1.2 9.4), thông báo sau publish (v1.2 9.5), đăng ký tham dự (v1.2 9.6), hủy đăng ký (v1.2 9.7) và race thu hồi Speaker với publish (v1.2 9.8). Các sơ đồ dưới đây là **đích v1.3**: sáu luồng nghiệp vụ A–F cho mô hình event do Admin quản lý với tham gia theo event, cộng 9.1, 9.2 và 9.4 được giữ. **Tại `ce151f1`** các luồng đích v1.3 ở 9.3 và 9.5–9.9 đã được hiện thực trong các service tương ứng; sơ đồ là đặc tả, test tương ứng liệt kê ở 15.3. Phase thực hiện ở 16.4.
 
 | v1.2 | Đích v1.3 | Ghi chú |
 |---|---|---|
@@ -3806,10 +4491,11 @@ Quy ước trong sơ đồ: khối nền màu là **một transaction DB**; mũi
 | 9.3 Đơn Speaker và duyệt | 9.6 (Luồng C), 9.7 (Luồng D) | Đơn gắn với event; không đổi `users.role`; v1.2 9.3 bị bỏ |
 | 9.4 Tạo và publish event (Speaker) | 9.3 (Luồng A) | Admin-only, không cần Speaker |
 | 9.5 Publish và thông báo email | 9.4 | Cơ chế giữ nguyên; thêm ghi chú về nội dung |
-| 9.6 Đăng ký tham dự | 9.5 (Luồng B) | Thêm xung đột loại tham gia |
+| 9.6 Đăng ký tham dự | 9.5 (Luồng B) | Thêm xung đột loại tham gia. **Đề xuất v1.4:** trở thành nộp đơn chờ duyệt |
 | 9.7 Hủy đăng ký | 9.9.1 (Luồng F) | |
 | — | 9.8 (Luồng E) | Cập nhật tệp trình bày |
 | — | 9.9.2, 9.9.3 (Luồng F) | Rút đơn, chuyển loại tham gia |
+| — | 9.10 (Luồng G, **Đề xuất v1.4**) | Admin duyệt/từ chối đơn đăng ký tham dự; tình huống biên vòng đời |
 | 9.8 Thu hồi Speaker đồng thời với publish | 7.10.1 (R1–R9), 9.7.1 | Bị bỏ cùng revoke-speaker (M3) |
 
 ### 9.1. User Registration & Email Verification
@@ -3835,16 +4521,20 @@ sequenceDiagram
         C-->>FE: 400 validation_failed
     end
     C->>S: register(params)
+    S->>S: hash_password (Argon2id) cho mọi request, ngoài transaction. Semaphore + spawn_blocking
+    alt Không lấy được permit Argon2 trong 5 giây
+        S-->>C: AppError service_unavailable
+        C-->>FE: 503 service_unavailable
+    end
     rect rgb(230, 242, 255)
         S->>DB: BEGIN
         S->>DB: SELECT users WHERE email = lower(email)
         alt Email đã tồn tại
-            S->>DB: COMMIT (không thay đổi)
+            S->>DB: Kết thúc transaction, không ghi gì
             S-->>C: Ok (im lặng)
             C-->>FE: 202 thông điệp chung
         else Email mới
-            S->>S: hash_password (Argon2id)
-            S->>DB: INSERT users (email_verification_generation = 1, requested_at = now, chưa có token), INSERT notification_preferences nếu opt-in
+            S->>DB: INSERT users (hash đã tính, email_verification_generation = 1, requested_at = now, chưa có token), INSERT notification_preferences nếu opt-in
             S->>DB: COMMIT
         end
     end
@@ -3907,14 +4597,17 @@ sequenceDiagram
     FE->>C: POST /api/v1/auth/login
     C->>S: login(email, password)
     S->>DB: SELECT users WHERE email = lower(email)
+    Note over S: Mọi nhánh chạy đúng một lần verify Argon2 (semaphore + spawn_blocking). Không lấy được permit trong 5 giây: 503 service_unavailable
     alt Không tồn tại
-        S->>S: verify_password với hash giả (cân bằng thời gian)
+        S->>S: dummy_verify: verify_password với hash giả (cân bằng thời gian)
         S-->>C: invalid_credentials
         C-->>FE: 401 invalid_credentials
     else Đang bị khóa tạm (locked_until chưa qua)
+        S->>S: dummy_verify (không tiết lộ khóa tạm qua thời gian)
         S-->>C: invalid_credentials
         C-->>FE: 401 invalid_credentials
     else Sai mật khẩu
+        S->>S: verify_password với hash của user (sai)
         rect rgb(230, 242, 255)
             S->>DB: UPDATE failed_login_attempts + 1, đặt locked_until nếu đạt ngưỡng
         end
@@ -4149,7 +4842,67 @@ Thời điểm quan trọng:
 
 ### 9.5. Luồng B: Người dùng đăng ký tham dự (Attendee)
 
-**Mục tiêu.** Người dùng đã đăng nhập đăng ký tham dự event đã publish; được xác nhận ngay nếu thỏa điều kiện. Cơ chế an toàn sức chứa của v1.2 (khóa dòng `events`, bộ đếm `registered_count`, CHECK, ADR-011) được giữ nguyên.
+**Đề xuất v1.4 (Proposed): nộp đơn đăng ký tham dự.** Luồng B v1.4 chỉ **tạo đơn `pending`**; không có bước tăng `registered_count`. Duyệt nằm ở luồng G (9.10). Trình tự v1.3 (xác nhận ngay) bên dưới được giữ làm đường cơ sở đã hiện thực.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant FE as SPA
+    participant C as RegistrationsController
+    participant S as registrations service
+    participant DB as PostgreSQL
+
+    U->>FE: Nhập lý do tham gia, bấm Nộp đơn
+    FE->>C: POST /api/v1/events/{event_id}/registrations {reason}
+    C->>C: CurrentUser (active), ValidJson (reason 10 đến 1000 sau trim)
+    C->>S: apply(actor, event_id, reason)
+    rect rgb(230, 242, 255)
+        S->>DB: BEGIN, SET LOCAL lock_timeout = 3s
+        S->>DB: SELECT events WHERE pid FOR UPDATE
+        alt Chờ khóa quá 3 giây
+            S->>DB: ROLLBACK
+            C-->>FE: 503 service_unavailable, Retry-After 1
+        else Không tồn tại hoặc draft
+            S->>DB: ROLLBACK
+            C-->>FE: 404 not_found
+        else cancelled, completed hoặc quá hạn đăng ký
+            S->>DB: ROLLBACK
+            C-->>FE: 409 event_not_open_for_registration
+        end
+        S->>DB: SELECT event_participations WHERE event_id AND user_id ORDER BY id FOR UPDATE
+        alt Có attendee registered
+            C-->>FE: 409 already_registered
+        else Có attendee pending
+            C-->>FE: 409 already_applied
+        else Có speaker pending hoặc approved
+            C-->>FE: 409 participation_conflict
+        else Số bản ghi attendee đạt max_applications_per_event
+            C-->>FE: 409 application_limit_reached
+        else registered_count ≥ capacity (chỉ thông tin)
+            C-->>FE: 409 event_full
+        else Hợp lệ
+            S->>DB: INSERT event_participations (attendee, pending)
+            S->>DB: INSERT attendee_applications (reason, submitted_at)
+            S->>DB: INSERT outbox_events (attendee_application.received)
+            Note over S,DB: Không UPDATE events: registered_count và seats_remaining không đổi
+            S->>DB: COMMIT
+            S-)S: enqueue OutboxDispatchWorker (sau commit, lỗi chỉ log)
+            C-->>FE: 201 registration (status pending, chưa chiếm suất)
+        end
+    end
+    Note over S,DB: Mọi nhánh lỗi ROLLBACK toàn bộ. Request đồng thời trên cùng event xếp hàng ở khóa event
+```
+
+| Khía cạnh | Xử lý (v1.4) |
+|---|---|
+| Xử lý lỗi | `400` (reason) → `404` → `409 event_not_open_for_registration` → `409 already_registered` / `already_applied` / `participation_conflict` → `409 application_limit_reached` → `409 event_full` → `503`. Vi phạm `uq_event_participations_active` (`23505`) chỉ là lưới an toàn → `participation_conflict`; transaction đã rollback nên không ghi nửa chừng |
+| Idempotency | Gửi lại khi đang `pending`: `409 already_applied` kèm `registration_id`; không bao giờ tạo bản ghi thứ hai. Đăng ký lại sau `cancelled`/`rejected` luôn là đơn mới (không dùng lại bản ghi) |
+| Đồng thời | Khóa `events FOR UPDATE` xếp hàng nộp đơn, duyệt, từ chối, rút, hủy, nộp đơn trình bày của cùng event. Nhiều đơn của nhiều người đồng thời đều thành công (không tranh suất); cùng một user mở hai tab: một `201`, một `already_applied` (R18) |
+| Phân quyền | `CurrentUser` (`active`, `token_version`); `can_register_as_attendee`. Admin nộp được nhưng không duyệt được đơn của mình |
+| Sau commit | Enqueue `OutboxDispatchWorker` best-effort; email "đã nhận đơn" là giao dịch (10.15) |
+
+**Mục tiêu (đường cơ sở v1.3, đã hiện thực).** Người dùng đã đăng nhập đăng ký tham dự event đã publish; được xác nhận ngay nếu thỏa điều kiện. Cơ chế an toàn sức chứa của v1.2 (khóa dòng `events`, bộ đếm `registered_count`, CHECK, ADR-011) được giữ nguyên.
 
 > **Hiện trạng v1.2.** `services/registrations.rs`: `events FOR UPDATE` → `event_registrations FOR UPDATE` → `INSERT ... ON CONFLICT (event_id, user_id) DO UPDATE WHERE status = 'cancelled'` → `registered_count + 1` (v1.2 9.6). **Chuyển đổi (M1).** Bảng đổi tên thành `event_participations`; ràng buộc `uq_event_registrations_event_user` được thay bằng `uq_event_participations_active`; kích hoạt lại đăng ký đã hủy chuyển từ `ON CONFLICT` sang `UPDATE` trong transaction đã khóa; thêm kiểm tra xung đột loại tham gia (6.5, 16.3).
 
@@ -4429,7 +5182,7 @@ sequenceDiagram
     end
     rect rgb(230, 242, 255)
         S->>DB: BEGIN, SET LOCAL lock_timeout = 3s
-        S->>DB: events FOR SHARE, event_participations FOR SHARE, speaker_submissions FOR UPDATE, speaker_submission_files FOR UPDATE
+        S->>DB: events FOR SHARE, event_participations FOR SHARE, speaker_submissions FOR UPDATE, khóa quota (user, event)
         S->>AZ: can_manage_own_submission_files(actor, owner, status, materials_window_open)
         alt Event cancelled hoặc completed
             S->>DB: ROLLBACK
@@ -4440,7 +5193,7 @@ sequenceDiagram
         else Hết hạn cập nhật tệp
             S->>DB: ROLLBACK
             C-->>FE: 409 materials_window_closed
-        else Đã có max_upload_inits_per_hour dòng tệp tạo trong 60 phút
+        else Cặp (user, event) đã có max_upload_inits_per_hour dòng tệp tạo trong 60 phút (xuyên mọi đơn)
             S->>DB: ROLLBACK
             C-->>FE: 409 upload_limit_reached
         else Hợp lệ
@@ -4481,17 +5234,36 @@ sequenceDiagram
         C-->>FE: 500 internal_server_error (tệp giữ pending, log storage_metadata_missing nếu thiếu kích thước)
     else NotFound, sai kích thước, quá lớn hoặc sai chữ ký
         rect rgb(230, 242, 255)
-            S->>DB: UPDATE speaker_submission_files SET rejected, rejection_reason, ended_at WHERE id AND status = pending
-            S->>DB: COMMIT
+            S->>DB: BEGIN, SET LOCAL lock_timeout = 3s
+            S->>DB: speaker_submission_files FOR UPDATE (chỉ dòng tệp), đọc lại status
+            alt status = active
+                S->>DB: COMMIT
+                C-->>FE: 200 SubmissionFileView (một complete khác đã thành công)
+            else status = pending
+                S->>DB: UPDATE speaker_submission_files SET rejected, rejection_reason, ended_at WHERE id AND status = pending
+                S->>DB: COMMIT
+                C-->>FE: 400 validation_failed (file_missing, file_size_mismatch, file_too_large, file_signature_mismatch)
+            else status khác (deleted, expired, superseded, rejected)
+                S->>DB: ROLLBACK
+                C-->>FE: 409 upload_not_pending
+            end
         end
-        C-->>FE: 400 validation_failed (file_missing, file_size_mismatch, file_too_large, file_signature_mismatch)
     else Hợp lệ
         rect rgb(230, 242, 255)
             S->>DB: BEGIN, SET LOCAL lock_timeout = 3s
             S->>DB: events FOR SHARE, event_participations FOR SHARE, speaker_submissions FOR UPDATE, speaker_submission_files FOR UPDATE
-            alt Tệp không còn pending hoặc đơn và cửa sổ không còn cho phép
+            alt Tệp đã active (complete đồng thời đã thành công)
+                S->>DB: COMMIT
+                C-->>FE: 200 SubmissionFileView (idempotent)
+            else Tệp không còn pending
                 S->>DB: ROLLBACK
-                C-->>FE: 409 upload_not_pending, submission_not_pending hoặc materials_window_closed
+                C-->>FE: 409 upload_not_pending
+            else Quá upload_expires_at + pending_upload_grace_seconds
+                S->>DB: ROLLBACK
+                C-->>FE: 409 upload_expired
+            else Đơn hoặc cửa sổ không còn cho phép
+                S->>DB: ROLLBACK
+                C-->>FE: 409 submission_not_pending, materials_window_closed hoặc event_not_open_for_speaker_applications
             else Còn hợp lệ
                 S->>DB: UPDATE tệp active hiện tại SET superseded, ended_at = now
                 S->>DB: UPDATE tệp này SET active, size_bytes, completed_at = now
@@ -4501,16 +5273,16 @@ sequenceDiagram
             end
         end
     end
-    Note over S,ST: submission_file_cleanup xóa đối tượng của tệp superseded, rejected, expired, deleted sau khi commit. Tệp superseded không bao giờ tải xuống được
+    Note over S,ST: submission_file_cleanup xóa đối tượng của tệp superseded, rejected, expired, deleted sau khi commit. Tệp superseded không được cấp URL tải xuống mới; URL GET cấp trước đó còn dùng được tới hết TTL (300 giây)
 ```
 
 Tải xuống (API-29, API-42) dùng cùng khuôn kiểm tra "đơn thuộc chủ, tệp thuộc đơn, tệp `active`" rồi `presign_get` ngoài transaction (xem 9.7 cho phía Admin). Xóa tệp (API-28) khóa `events FOR SHARE → event_participations FOR SHARE → speaker_submissions FOR UPDATE → speaker_submission_files FOR UPDATE` và chuyển `active` hoặc `pending` thành `deleted` (đối tượng do cleanup xóa).
 
 | Khía cạnh | Xử lý |
 |---|---|
-| Xử lý lỗi | Metadata sai → `400` trước khi tạo dòng. Lỗi ký URL hoặc cấu hình storage cục bộ (API-26, API-29, API-42) → `500`, không bao giờ `503`. Ở complete, hạn của dòng được kiểm tra trước khi gọi storage (`409 upload_expired`). Kiểm tra nội dung thất bại → dòng `rejected` với `rejection_reason` rồi `400`. Storage lỗi tạm thời hoặc trả `403` khi `stat` → `503`, dòng giữ `pending` để gọi `complete` lại; `stat` thiếu `content_length` hoặc lỗi không phân loại được → `500`, dòng giữ `pending`; nếu không bao giờ hoàn tất, dòng `expired` sau `upload_expires_at + pending_upload_grace_seconds` (task `submission_file_cleanup`). Không gọi storage khi đang giữ transaction. Sau commit mà crash trước khi xóa đối tượng cũ: đối tượng được dọn ở lần chạy sau (`object_deleted_at IS NULL`) |
-| Idempotency | `complete` trên tệp đã `active` → `200`. Khởi tạo lại khi đang có tệp `pending` thay tệp đó (`deleted`), không bao giờ có hai `pending`. Xóa tệp đã `deleted` → `204`. Hai `complete` đồng thời: lượt sau chờ `speaker_submission_files FOR UPDATE`, đọc `active` và trả `200` |
-| Đồng thời | `speaker_submissions FOR UPDATE` tuần tự hóa khởi tạo, hoàn tất và xóa trên cùng đơn; `uq_speaker_submission_files_one_active` và `_one_pending` là lưới an toàn (`23505` → `upload_not_pending`). Duyệt, từ chối, rút đơn lấy `events FOR UPDATE` nên không chen giữa kiểm tra và ghi của hoàn tất (`events FOR SHARE` xung đột với `FOR UPDATE`). Hai thiết bị cùng thay tệp: lượt khởi tạo sau thay `pending` của lượt trước, `complete` của lượt trước nhận `upload_not_pending` |
+| Xử lý lỗi | Metadata sai → `400` trước khi tạo dòng. Lỗi ký URL hoặc cấu hình storage cục bộ (API-26, API-29, API-42) → `500`, không bao giờ `503`. Ở complete, hạn của dòng được kiểm tra trước khi gọi storage (`409 upload_expired`). Kiểm tra nội dung thất bại → dòng `rejected` với `rejection_reason` rồi `400` (chuyển trạng thái có điều kiện từ `pending`, 4.5.3). Storage lỗi tạm thời hoặc trả `403` khi `stat` → `503`, dòng giữ `pending` để gọi `complete` lại; `stat` thiếu `content_length` hoặc lỗi không phân loại được → `500`, dòng giữ `pending`; nếu không bao giờ hoàn tất, dòng `expired` sau `upload_expires_at + pending_upload_grace_seconds` (task `submission_file_cleanup`). Không gọi storage khi đang giữ transaction. Sau commit mà crash trước khi xóa đối tượng cũ: đối tượng được dọn ở lần chạy sau (`object_deleted_at IS NULL`) |
+| Idempotency | `complete` trên tệp đã `active` → `200`. Khởi tạo lại khi đang có tệp `pending` thay tệp đó (`deleted`), không bao giờ có hai `pending`. Xóa tệp đã `deleted` → `204`. Hai `complete` đồng thời cùng thành công: lượt sau chờ `speaker_submission_files FOR UPDATE`, kiểm tra `active` trước nhánh "không `pending`" nên trả `200` (không `409`). Hai `complete` đồng thời cùng lỗi nội dung: lượt trước chuyển `rejected` và trả `400`, lượt sau thấy `rejected` và trả `409 upload_not_pending`. `complete` lỗi nội dung đồng thời với init lại hoặc API-28: nếu dòng đã `deleted` thì `409 upload_not_pending` và dòng giữ `deleted` (không bị ghi đè thành `rejected`). |
+| Đồng thời | `speaker_submissions FOR UPDATE` tuần tự hóa khởi tạo, hoàn tất và xóa trên cùng đơn; khóa quota `(user, event)` (`acquire_user_event_upload_quota_lock` dùng `pg_advisory_xact_lock`, V31/V32) tuần tự hóa việc đếm xuyên đơn của API-26 (4.5.3; đã hiện thực & kiểm chứng qua `minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency`); complete lỗi nội dung chỉ khóa một dòng `speaker_submission_files` (không tạo chu trình); `uq_speaker_submission_files_one_active` và `_one_pending` là lưới an toàn (`23505` → `upload_not_pending`). Duyệt, từ chối, rút đơn lấy `events FOR UPDATE` nên không chen giữa kiểm tra và ghi của hoàn tất (`events FOR SHARE` xung đột với `FOR UPDATE`). Hai thiết bị cùng thay tệp: lượt khởi tạo sau thay `pending` của lượt trước, `complete` của lượt trước nhận `upload_not_pending` |
 | Phân quyền | Chỉ chủ đơn (`can_manage_own_submission_files`, kiểm tra sở hữu trong SQL), đơn `pending` hoặc `approved`, trong hạn `speaker_materials_closes_at`. `file_id` phải thuộc `submission_id` trong path (nếu không `404`). Admin không tải lên thay người khác. Khóa truy cập storage chỉ ở server; trình duyệt chỉ nhận URL ký trước ngắn hạn |
 
 ### 9.9. Luồng F: Rút đơn, hủy đăng ký và chuyển loại tham gia
@@ -4520,6 +5292,67 @@ Quy tắc mặc định (Q32, Q33): mỗi user có tối đa **một** bản ghi
 > **Hiện trạng v1.2.** Chỉ có hủy đăng ký tham dự (v1.2 9.7); không có khái niệm rút đơn hay chuyển loại. **Chuyển đổi (M1, M3).** Hủy đăng ký chuyển sang `event_participations` ở M1; rút đơn và chuyển loại xuất hiện ở M3.
 
 #### 9.9.1. Hủy đăng ký tham dự
+
+**Đề xuất v1.4 (Proposed): rút đơn `pending` hoặc hủy đăng ký `registered` (API-20).** Cùng chuỗi khóa `events` → `event_participations`; nhánh theo trạng thái đọc **sau khóa**:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor U as User
+    participant FE as SPA
+    participant C as RegistrationsController
+    participant S as registrations service
+    participant DB as PostgreSQL
+
+    U->>FE: Bấm Rút đơn hoặc Hủy đăng ký
+    FE->>C: POST /api/v1/me/registrations/{id}/cancel
+    C->>S: cancel(actor, registration_id)
+    S->>DB: SELECT event_participations WHERE pid AND user_id = actor AND participation_type = attendee (không khóa, lấy event_id)
+    alt Không có
+        C-->>FE: 404 not_found
+    end
+    rect rgb(230, 242, 255)
+        S->>DB: BEGIN, SET LOCAL lock_timeout = 3s
+        S->>DB: SELECT events FOR UPDATE, rồi SELECT event_participations FOR UPDATE
+        alt status = cancelled
+            S->>DB: COMMIT
+            C-->>FE: 200 (idempotent)
+        else status = rejected
+            S->>DB: ROLLBACK
+            C-->>FE: 409 registration_not_active
+        else Event cancelled hoặc completed
+            S->>DB: ROLLBACK
+            C-->>FE: 409 event_not_open_for_registration
+        else status = pending
+            alt now ≥ starts_at
+                C-->>FE: 409 withdrawal_window_closed
+            else Hợp lệ
+                S->>DB: UPDATE event_participations SET cancelled, cancelled_at = now (KHÔNG đụng events)
+                S->>DB: COMMIT
+                C-->>FE: 200 registration cancelled
+            end
+        else status = registered
+            alt now ≥ coalesce(cancellation_deadline, starts_at)
+                C-->>FE: 409 cancellation_window_closed
+            else Hợp lệ
+                S->>DB: UPDATE event_participations SET cancelled, cancelled_at = now WHERE status = registered
+                S->>DB: UPDATE events SET registered_count = registered_count - 1 WHERE registered_count > 0
+                S->>DB: COMMIT
+                C-->>FE: 200 registration cancelled
+            end
+        end
+    end
+    Note over S,DB: Rút đơn pending không đổi bộ đếm. Chỉ hủy registered giảm bộ đếm đúng một lần. Giảm bộ đếm 0 dòng thì Internal và rollback
+```
+
+| Khía cạnh | Xử lý (v1.4) |
+|---|---|
+| Xử lý lỗi | `404` → idempotency `200` → `409 registration_not_active` → `409 event_not_open_for_registration` → `409 withdrawal_window_closed` / `cancellation_window_closed` → `503`. Giảm bộ đếm khớp 0 dòng là bất biến bị vi phạm: `Internal`, rollback, log `error` |
+| Idempotency | Lặp lại: `200`; `registered_count` giảm tối đa một lần cho mỗi bản ghi `registered` và không bao giờ giảm khi rút đơn `pending` |
+| Đồng thời | Duyệt xen vào: R13 (7.10.1). Hủy đồng thời nộp đơn trình bày của chính user: một thứ tự tuần tự hợp lệ |
+| Phân quyền | Chỉ chủ (`can_cancel_own_participation`, điều kiện sở hữu trong SQL); của người khác hoặc không phải `attendee` → `404` |
+
+**Đường cơ sở v1.3 (đã hiện thực).**
 
 ```mermaid
 sequenceDiagram
@@ -4628,7 +5461,11 @@ sequenceDiagram
 | Speaker `pending` hoặc `approved` | Attendee | Rút đơn (9.9.2), rồi đăng ký (9.5) | Trước `starts_at`; event còn nhận đăng ký và còn chỗ |
 | Speaker `rejected` | Attendee | Đăng ký trực tiếp | Không có bản ghi hoạt động; event còn nhận đăng ký và còn chỗ |
 | Speaker `rejected` hoặc `withdrawn` | Speaker lần nữa | Nộp đơn mới (bản ghi và `speaker_submissions` mới); Admin không mở lại đơn cũ (Q38) | Hạn nộp đơn còn mở |
-| Attendee `cancelled` | Attendee lần nữa | Kích hoạt lại bản ghi `cancelled` gần nhất (cùng `id`) | Event còn nhận đăng ký và còn chỗ |
+| Attendee `cancelled` | Attendee lần nữa | v1.3: kích hoạt lại bản ghi `cancelled` gần nhất (cùng `id`). **Đề xuất v1.4: nộp đơn mới** (bản ghi và đơn mới, `pending`, phải được duyệt; không kích hoạt lại) | Event còn nhận đăng ký và còn chỗ; chưa vượt `max_applications_per_event` |
+| **[v1.4]** Attendee `rejected` | Attendee lần nữa | Nộp đơn mới (đơn cũ không được mở lại) | Như trên |
+| **[v1.4]** Attendee `pending` | Speaker | Rút đơn (API-20, nhánh T4), rồi nộp đơn trình bày | Trước `starts_at`; hạn nộp đơn trình bày còn mở |
+
+**Đề xuất v1.4:** sơ đồ dưới là đường cơ sở v1.3. Ở v1.4 nhánh "T1 lấy khóa trước" kết thúc bằng bản ghi `attendee` ở `pending` (không `registered_count + 1`), nên Y không còn nhận `event_full` ở bước nộp đơn trừ khi event đã đầy; tranh suất cuối được giải quyết khi Admin duyệt (R11, 9.10.2).
 
 Sơ đồ dưới minh họa tranh chấp: người dùng X (đơn cũ đã `rejected`) đăng ký Attendee trong khi người dùng Y cũng giành suất cuối, và X mở thêm một tab nộp đơn mới. Cả ba transaction xếp hàng ở khóa `events`.
 
@@ -4667,13 +5504,115 @@ sequenceDiagram
 | Đồng thời | Một khóa `events` duy nhất quyết định thứ tự; không có kết quả mà X vừa là Attendee vừa là Speaker hoạt động ở cùng event, và tổng Attendee không vượt `capacity` (TC-PART, TC-CON) |
 | Phân quyền | Mỗi bước dùng policy của bước đó; không có đặc quyền nào để "chuyển": Admin cũng là một user tham gia như mọi người (Q41) |
 
+
+### 9.10. Luồng G: Admin duyệt đơn đăng ký tham dự (Đề xuất v1.4)
+
+**Mục tiêu.** Admin mở hàng đợi đơn đăng ký, đọc lý do, và duyệt (đơn thành `registered`, chiếm đúng một suất) hoặc từ chối (kèm ghi chú). Người nộp xem kết quả ở "Tham gia của tôi" và nhận email giao dịch (10.15). Toàn bộ luồng là **Proposed**; mẫu là luồng D (9.7).
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor A as Admin
+    participant FE as SPA
+    participant C as AdminRegistrationsController
+    participant S as registrations service
+    participant AZ as authz
+    participant DB as PostgreSQL
+
+    A->>FE: Mở hàng đợi đơn đăng ký
+    FE->>C: GET /api/v1/admin/registrations?event_id=...&status=pending
+    C->>C: RequireAdmin
+    C-->>FE: 200 AdminRegistrationView[] (lý do, seats_remaining, review.can_approve)
+
+    A->>FE: Bấm Duyệt
+    FE->>C: POST /api/v1/admin/registrations/{id}/approve {review_note?}
+    C->>C: RequireAdmin
+    C->>S: approve(actor, registration_id, review_note)
+    S->>DB: SELECT participation theo pid (không khóa, lấy event_id và applicant_id, chỉ loại attendee)
+    alt Không có hoặc không phải attendee
+        C-->>FE: 404 not_found
+    end
+    rect rgb(230, 242, 255)
+        S->>DB: BEGIN, SET LOCAL lock_timeout = 3s
+        S->>DB: SELECT events WHERE id FOR UPDATE
+        S->>DB: SELECT event_participations WHERE id FOR UPDATE
+        S->>DB: SELECT attendee_applications WHERE participation_id FOR UPDATE
+        S->>DB: SELECT users WHERE id IN (actor, applicant) ORDER BY id FOR SHARE
+        S->>AZ: can_review_attendee_application(actor, applicant_id) với role và status vừa đọc
+        alt Actor không còn admin active hoặc là người nộp
+            S->>DB: ROLLBACK
+            C-->>FE: 403 forbidden
+        else status = registered
+            S->>DB: COMMIT (không đổi gì)
+            C-->>FE: 200 (idempotent)
+        else status = rejected hoặc cancelled
+            S->>DB: ROLLBACK
+            C-->>FE: 409 registration_not_pending
+        else Event không published hoặc starts_at đã qua
+            S->>DB: ROLLBACK
+            C-->>FE: 409 event_not_open_for_registration (cancelled, completed, started)
+        else Người nộp không còn active
+            S->>DB: ROLLBACK
+            C-->>FE: 409 applicant_not_active
+        else registered_count ≥ capacity
+            S->>DB: ROLLBACK
+            C-->>FE: 409 event_full (đơn giữ pending)
+        else pending hợp lệ
+            S->>DB: UPDATE event_participations SET status = registered WHERE status = pending
+            S->>DB: UPDATE attendee_applications SET reviewed_by, reviewed_at = now, review_note
+            S->>DB: UPDATE events SET registered_count = registered_count + 1
+            S->>DB: INSERT outbox_events (attendee_application.reviewed, approved)
+            S->>DB: COMMIT
+            S-)S: enqueue OutboxDispatchWorker (sau commit, lỗi chỉ log)
+            C-->>FE: 200 AdminRegistrationView registered
+        end
+    end
+
+    A->>FE: Bấm Từ chối, nhập ghi chú
+    FE->>C: POST /api/v1/admin/registrations/{id}/reject {review_note}
+    C->>C: RequireAdmin + ValidJson (review_note 1 đến 1000)
+    C->>S: reject(actor, registration_id, review_note)
+    Note over S,DB: Cùng chuỗi khóa và cùng kiểm tra quyền. pending hợp lệ thì status = rejected, ghi quyết định, outbox (rejected), KHÔNG đụng events. Đã rejected thì 200. registered hoặc cancelled thì 409 registration_not_pending. Event cancelled hoặc completed thì 409 event_not_open_for_registration
+```
+
+#### 9.10.1. Bảng khía cạnh
+
+| Khía cạnh | Xử lý |
+|---|---|
+| Xử lý lỗi | `403` (không phải Admin active, hoặc tự duyệt) → `404` → idempotency `200` hoặc `409 registration_not_pending` → `409 event_not_open_for_registration` → `409 applicant_not_active` → `409 event_full`. Lock timeout → `503`. `23514 ck_events_registered_count_range` chỉ là lưới an toàn → `event_full` |
+| Idempotency | Approve bản ghi `registered` và reject bản ghi `rejected`: `200`, không đổi `reviewed_by`/`reviewed_at`/`review_note`, không tăng bộ đếm, không ghi outbox mới (`dedupe_key` đã tồn tại). Chuyển ngược: `409 registration_not_pending` |
+| Đồng thời | `events FOR UPDATE` tuần tự hóa duyệt với nộp đơn, duyệt khác, rút, hủy, sửa `capacity`, hủy event (R10..R17) |
+| Phân quyền | `RequireAdmin` + `can_review_attendee_application(s)` trên dòng `users` đã khóa `FOR SHARE`. Admin vẫn thấy đơn của chính mình trong hàng đợi nhưng không duyệt/từ chối được (`403`) |
+| Thông báo | Ghi outbox trong **cùng transaction** với quyết định; gửi bất đồng bộ; lỗi gửi không bao giờ làm rollback quyết định (10.15) |
+
+#### 9.10.2. Tình huống biên của vòng đời
+
+Mỗi dòng là một kết quả **xác định**; không có trạng thái nào bị bỏ ngỏ. "Sức chứa" là tác động lên `registered_count`.
+
+| # | Tình huống | Hành vi | Cơ chế và mã lỗi | Sức chứa |
+|---|---|---|---|---|
+| 1 | Event đạt `capacity` | Nộp đơn mới: `409 event_full` (Q53). Đơn `pending` đã có trước đó giữ nguyên; duyệt trả `409 event_full` và đơn giữ `pending`; Admin có thể từ chối, chờ có người hủy, hoặc tăng `capacity` (không tự duyệt) | Kiểm tra dưới `events FOR UPDATE`; `ck_events_registered_count_range` | Không đổi |
+| 2 | Event bị hủy | Mọi bản ghi giữ nguyên trạng thái lưu; `effective_status = event_cancelled`; nộp, duyệt, từ chối, rút, hủy đều `409 event_not_open_for_registration` (`cancelled`) | Hủy giữ `events FOR UPDATE`; trạng thái đọc lại sau khóa (R17) | Không đổi (kể cả `registered`) |
+| 3 | Event hoàn thành | Như trên với `completed`; đơn `pending` hiển thị `event_completed`, không còn duyệt hay từ chối | `complete_past_events`; kiểm tra trạng thái event sau khóa | Không đổi |
+| 4 | Quá `registration_closes_at` | Không nộp đơn mới (`registration_closed`); đơn đã nộp **vẫn duyệt được** tới `starts_at` (Q54); người dùng vẫn rút đơn được | Hạn chỉ kiểm tra ở T1 | Không đổi ở T1; duyệt vẫn `+1` |
+| 5 | Đơn `pending` khi event bắt đầu | Giữ `pending` trong DB; `effective_status = application_expired`; không có chuyển tự động (Q57); không rút được (`withdrawal_window_closed`); Admin từ chối được tới khi event `completed`/`cancelled` | Không tạo quyết định giả; dữ liệu sạch bằng từ chối thủ công hoặc để nguyên làm lịch sử | Không đổi |
+| 6 | Admin duyệt sau khi event bắt đầu | `409 event_not_open_for_registration` (`reason = started`) | Kiểm tra `starts_at > now` sau khóa | Không đổi |
+| 7 | Hai Admin duyệt suất cuối (hai đơn) | Một đơn `registered`, đơn kia `409 event_full` và giữ `pending` | R11; CHECK là lưới an toàn | `+1` đúng một lần |
+| 8 | Duyệt đồng thời với từ chối (cùng đơn) | Người đến sau nhận `409 registration_not_pending` (hoặc `200` nếu cùng quyết định) | R12 | `+1` nếu duyệt thắng, không đổi nếu từ chối thắng |
+| 9 | Người dùng rút đơn đồng thời với Admin duyệt | Rút trước: duyệt `409 registration_not_pending`. Duyệt trước: rút trở thành hủy `registered`, `+1` rồi `-1` (nếu quá hạn hủy: `409 cancellation_window_closed`, đăng ký giữ `registered`) | R13 | Ròng bằng 0 hoặc `+1` có chủ đích |
+| 10 | Đăng ký lại sau `cancelled`/`rejected` | Đơn mới `pending`, bản ghi mới; không bỏ qua duyệt; đơn cũ giữ nguyên làm lịch sử; vượt `max_applications_per_event` → `409 application_limit_reached` | T6; `uq_event_participations_active` | Không đổi cho tới khi duyệt |
+| 11 | User có đơn trình bày hoạt động | Nộp đơn đăng ký: `409 participation_conflict` (rút đơn trình bày trước). Speaker `rejected`/`withdrawn` thì không cản | Cùng lớp hoạt động của `uq_event_participations_active` | Không đổi |
+| 12 | Tài khoản bị khóa khi đang chờ duyệt | Duyệt: `409 applicant_not_active`; từ chối vẫn được; đơn giữ `pending`; người dùng không rút được khi bị khóa; mở khóa rồi duyệt được. Bản ghi `registered` giữ nguyên và vẫn chiếm suất | R14; `users FOR SHARE` | Không đổi |
+| 13 | Admin đổi `capacity` khi có đơn `pending` | `capacity >= registered_count` bắt buộc (`capacity_below_registrations`); đơn `pending` không tính; hạ `capacity` bằng `registered_count` làm mọi duyệt tiếp theo `event_full`; tăng `capacity` không tự duyệt | R16 | Không đổi cho tới khi duyệt |
+| 14 | Admin nộp đơn cho chính mình | Được nộp; không tự duyệt/từ chối (`403`); chờ Admin khác hoặc tự rút (Q58). Nếu chỉ có một Admin, đơn tồn tại ở `pending` | `can_review_attendee_application` kiểm tra trước trạng thái | Không đổi |
+
 ---
 
 ## 10. Background Jobs & Email Architecture
 
 Phạm vi thay đổi của v1.3 đối với mục này rất hẹp. Các cơ chế tin cậy dưới đây là **Hiện trạng v1.2** đã hiện thực ở Phase 5 (`src/services/{outbox,email_notifications,rate_limiter}.rs`, `src/workers/*`, `src/tasks/*`) và được giữ nguyên ở **Đích v1.3**: transactional outbox (10.3), retry do database điều khiển với lease và fencing token (10.4, ADR-013), fan-out keyset với `fanout_cursor` / `fanout_upper_bound` (10.5, ADR-015), quy tắc worker email thông báo (10.4.5, ADR-016), request generation của `AuthEmailWorker` (10.4.6, ADR-014), timeout SMTP và xử lý chuyển phát trùng (10.8), tùy chọn đồng ý nhận email (opt-in, 10.5, 10.6). Mục 10.4 (10.4.1 đến 10.4.8) không có thay đổi nào.
 
-Những gì thay đổi, tất cả thuộc **Đích v1.3** và chưa được hiện thực:
+Những gì thay đổi, tất cả thuộc **Đích v1.3** và đã được hiện thực trên `main` (outbox không còn đọc `event_participations`; task `submission_file_cleanup` ở `src/tasks/submission_file_cleanup.rs`):
 
 | Thay đổi | Mục | Phase chuyển đổi (16.4) |
 |---|---|---|
@@ -4699,7 +5638,7 @@ Những gì thay đổi, tất cả thuộc **Đích v1.3** và chưa được h
 | `complete_past_events` | [App] Task | Scheduler, `run every 10 minutes` | — | `published` và `ends_at < now` → `completed` |
 | `purge_history` | [App] Task | Scheduler, hằng ngày 03:00 UTC | — | Xóa outbox/email cũ theo chính sách 6.12 |
 | `check_registration_counters` | [App] Task | Chạy theo yêu cầu (`cargo loco task`), không nằm trong scheduler | — | Đối soát bộ đếm (19.3), thoát với mã khác 0 nếu lệch. **Đích v1.3:** giữ tên task; kiểm tra thêm `approved_speaker_count` so với số bản ghi `speaker` ở trạng thái `approved` (6.11) |
-| `submission_file_cleanup` [Đích v1.3] | [App] Task | Scheduler, `run every 10 minutes` [Target] | — | Đánh dấu `expired` cho tệp `pending` quá hạn, chuyển `deleted` theo retention, xóa object ở storage rồi đặt `object_deleted_at` (4.5, 6.7). Idempotent, không enqueue worker |
+| `submission_file_cleanup` [Đích v1.3] | [App] Task | Scheduler, `run every 10 minutes` [Target] | — | Đánh dấu `expired` cho tệp `pending` quá `upload_expires_at + pending_upload_grace_seconds`, chuyển `deleted` theo retention (đủ 4 nhánh gồm đơn `pending` của event `completed` tính từ `events.completed_at`, V38 Verified locally; mặc định Q48), xóa object ở storage theo biên grace (`claim_purge_batch`, V36 Verified locally) rồi đặt `object_deleted_at` (4.5, 6.7). Idempotent, không enqueue worker |
 
 Đăng ký trong `Hooks::connect_workers`: `queue.register(OutboxDispatchWorker::build(ctx))`, `queue.register(SendEmailNotificationWorker::build(ctx))` (không override `max_retries`, nên mặc định 0); `queue.register_with_retry_policy(AuthEmailWorker::build(ctx), RetryPolicy { max_retries, backoff })` với giá trị từ `settings.auth_email` [Loco 1.3, F3].
 
@@ -5306,7 +6245,7 @@ Không có checkpoint, chạy lại từ `cursor = 0` vẫn **đúng** (nhờ `d
 | `EventPublishedMail` (`src/mailers/event_notifications.rs`) | Có trường `speaker_name: Option<&str>` và local `speaker` | Không có trường và local này | M2: xóa trường; unit test hiện dùng `speaker_name: Some("Minh")` được viết lại (TC-NOTI-01) |
 | `subject.t` | "Sự kiện mới: {{ event.title }}" | Không đổi | Không |
 | Trong M1 | Không đổi so với v1.2 | Không áp dụng | `events.speaker_id` còn được dùng nên template giữ nguyên tới M2 |
-- Escaping: Loco dựng Tera bằng `Tera::default()`, và tên file mẫu là `html.t`. Autoescape của Tera dựa trên phần mở rộng tên file, nên **không áp dụng** cho `html.t`. **Đã xác minh (V5, Phase 1):** test `mailers::auth::tests::user_supplied_name_is_escaped_in_html_only` render tên `<script>`. Mọi giá trị do người dùng nhập trong `html.t` phải dùng filter `| escape_html` tường minh (filter của Tera 2.x). Quy tắc này áp dụng cho `event.title`, `event.venue_name` và, nếu 10.13.1 được duyệt, cho `topic_title`.
+- Escaping: Loco dựng Tera bằng `Tera::default()`, và tên file mẫu là `html.t`. Autoescape của Tera dựa trên phần mở rộng tên file, nên **không áp dụng** cho `html.t`. **Đã xác minh (V5, Phase 1):** test `mailers::event_notifications::tests::user_values_are_escaped_in_html_only` (`src/mailers/event_notifications.rs`) render giá trị `<script>` cho mẫu thông báo (mẫu email xác thực không echo tên người dùng, test `mailers::auth::tests::user_supplied_name_is_never_echoed_in_auth_mails`). Mọi giá trị do người dùng nhập trong `html.t` phải dùng filter `| escape_html` tường minh (filter của Tera 2.x). Quy tắc này áp dụng cho `event.title`, `event.venue_name` và, nếu 10.13.1 được duyệt, cho `topic_title`.
 - Unsubscribe token: `base64url(user_pid ":" notification_type) "." base64url(HMAC-SHA256(UNSUBSCRIBE_TOKEN_SECRET, payload))`. Không hết hạn (link hủy nhận phải dùng được lâu dài); vô hiệu hóa hàng loạt bằng cách xoay secret.
 - `Message-ID: <en-<email_notification_pid>@<MAIL_DOMAIN>>` qua `EmailHeaders.message_id` [Loco], giữ nguyên qua mọi lần thử.
 - Header `List-Unsubscribe` không đặt được qua `EmailHeaders` của Loco (F8). Nếu cần cho yêu cầu bulk sender của nhà cung cấp hộp thư, phải gửi qua `lettre` trực tiếp (Q15).
@@ -5456,14 +6395,14 @@ Email xác nhận đăng ký, nhắc lịch, thông báo thay đổi/hủy dùng
 3. Thêm nhánh trong `OutboxDispatchWorker` và hàm fan-out tương ứng trong `services::notifications`.
 4. Nhắc lịch: task scheduler tạo outbox `event.reminder` cho event bắt đầu trong N giờ, `dedupe_key` theo event và mốc nhắc.
 
-Email giao dịch (xác nhận đăng ký tham dự) là loại không cần opt-in; quyết định này cần Product xác nhận (Q14, sửa đổi ở v1.3: Q14 chỉ còn nói về email xác nhận đăng ký; câu hỏi "Speaker phụ trách có nhận thông báo event của mình" không còn đối tượng, 18.2).
+Email giao dịch (xác nhận đăng ký tham dự) là loại không cần opt-in (**Đề xuất v1.4:** không còn "xác nhận ngay", nên email xác nhận tức thì này được thay bằng hai email "đã nhận đơn" và "kết quả duyệt" ở 10.15, Q59); quyết định này cần Product xác nhận (Q14, sửa đổi ở v1.3: Q14 chỉ còn nói về email xác nhận đăng ký; câu hỏi "Speaker phụ trách có nhận thông báo event của mình" không còn đối tượng, 18.2).
 
 Phân biệt hai nhóm thông báo, để không trộn quy tắc đồng ý:
 
 | Nhóm | Ví dụ | Căn cứ gửi | Lọc theo `notification_preferences` | Có link hủy nhận |
 |---|---|---|---|---|
 | Thông báo quảng bá, gửi hàng loạt | `event_published` (đã hiện thực ở v1.2) | Người dùng đã opt-in tường minh (A4, Q27) | Có, ở fan-out và ở recheck | Có (10.6) |
-| Thông báo giao dịch, gửi một người | Kết quả đơn trình bày (10.13.1, tùy chọn); xác nhận đăng ký (sau MVP) | Hành động của chính người nhận | Không có bản ghi preference cho loại này | Không (không phải thư quảng bá) |
+| Thông báo giao dịch, gửi một người | Kết quả đơn trình bày (10.13.1, tùy chọn); xác nhận đăng ký (sau MVP); **Đề xuất v1.4:** "đã nhận đơn" và "kết quả duyệt đơn đăng ký tham dự" (10.15) | Hành động của chính người nhận | Không có bản ghi preference cho loại này | Không (không phải thư quảng bá) |
 
 #### 10.13.1. Email quyết định đơn trình bày (tùy chọn, Q36)
 
@@ -5535,6 +6474,8 @@ Bảng tóm tắt dùng cho review và cho kế hoạch chuyển đổi (16.3, 1
 | `purge_history` | Xóa outbox/email cũ (6.12) | Không đổi; không động tới `speaker_submission_files` | Không |
 | `ops_report` (Phase 6, WS-B; `src/services/ops.rs`) và `deploy/monitoring/queries.sql` | Có. Đọc `outbox_events`, `email_notifications`, `pg_loco_queue`; truy vấn bất biến 19.3 join `event_registrations` và đếm `users.role = 'speaker'` không có `speaker_profiles` | Truy vấn dùng `event_participations`; bất biến "speaker không có profile" không còn ý nghĩa và bị bỏ; thêm bất biến `approved_speaker_count` và tệp (19.3) | M1: đổi tên bảng trong truy vấn (nếu không, task lỗi ngay sau migration). M3: bỏ bất biến `speaker_without_profile` trước khi bảng v1.2 bị đóng băng. P6-R: rà soát phần còn lại (16.5) |
 | Quyền DB của `app_runtime` | `DELETE` bị thu hồi trên `users`, `speaker_applications`, `event_registrations`; DML trên các bảng khác | Cần DML cho `event_participations`, `speaker_submissions`, `speaker_submission_files`; cập nhật `deploy/postgres/harden.sql` (11.15) | M1 (đổi tên và `speaker_submissions`), M4 (`speaker_submission_files`) |
+| **[Đề xuất v1.4]** Thông báo đơn đăng ký tham dự | Không có | Hai loại outbox `attendee_application.received`/`reviewed`, hai loại email giao dịch một người nhận (10.15); không đổi fan-out `event.published` | R4: migration `m20261402` mở rộng hai CHECK; nhánh dispatch `create_single_recipient`; hai mẫu email |
+| **[Đề xuất v1.4]** `check_registration_counters`, `ops_report`, `deploy/monitoring/queries.sql` | So `registered_count` với số dòng `attendee` `registered` | Định nghĩa không đổi; thêm đối soát 19.3.6 và chỉ số `pending_application_count`, `pending_oldest_age` | R1/R2: cập nhật truy vấn; không đổi sẽ không phát hiện bản ghi `attendee` không có đơn |
 
 **Bất biến cần giữ qua mọi phase chuyển đổi** (mỗi mục có test hồi quy ở 15.3, 15.4, 15.4.1, họ TC-NOTI):
 
@@ -5546,6 +6487,68 @@ Bảng tóm tắt dùng cho review và cho kế hoạch chuyển đổi (16.3, 1
 6. Preference `event_published` mặc định tắt (opt-in); tắt sau fan-out thì `skipped` (`opted_out`) (TC-MAIL-05).
 7. Token xác minh và reset không xuất hiện trong `task_data` hay log; job thế hệ cũ không phát hành token (TC-AUTHMAIL-01, TC-AUTH-STALE-*).
 8. Duyệt đơn trình bày không tạo thông báo gửi toàn bộ người dùng (TC-NOTI-02).
+9. **[Đề xuất v1.4]** Nộp, duyệt và từ chối đơn đăng ký tham dự ghi outbox trong cùng transaction với thay đổi trạng thái (không bao giờ sau commit); chỉ có email giao dịch một người nhận, không bao giờ kích hoạt fan-out hàng loạt hay `event.published` (TC-NOTI-10..13).
+
+
+### 10.15. Thông báo đơn đăng ký tham dự (Đề xuất v1.4)
+
+**Phạm vi.** Thiết kế **Proposed**, chưa có mã. Tái dùng nguyên outbox, `OutboxDispatchWorker`, `email_notifications`, `SendEmailNotificationWorker`, lease/fencing và retry của 10.3, 10.4, 10.8 (ADR-008, ADR-013..016); không thêm worker mới. Mẫu thiết kế là 10.13.1 (email quyết định đơn trình bày, tùy chọn); nếu cả hai tính năng cùng được duyệt, nhánh dispatch `create_single_recipient` được dùng chung cho mọi loại giao dịch một người nhận.
+
+**Ba thông báo, ba chuyển trạng thái.**
+
+| Thông báo | Kích hoạt bởi | `outbox_events.event_type` | `dedupe_key` | Người nhận |
+|---|---|---|---|---|
+| Đã nhận đơn (FR-NOTI-10) | T1 commit (API-17) | `attendee_application.received` | `attendee_application_received:<application_id>` | Người nộp |
+| Kết quả: được duyệt (FR-NOTI-11) | T2 commit (API-50) | `attendee_application.reviewed` | `attendee_application_reviewed:<application_id>:approved` | Người nộp |
+| Kết quả: bị từ chối (FR-NOTI-11) | T3 commit (API-51) | `attendee_application.reviewed` | `attendee_application_reviewed:<application_id>:rejected` | Người nộp |
+
+Rút đơn, hủy đăng ký và đơn hết hạn **không** gửi email. `aggregate_type = 'attendee_application'`, `aggregate_id = attendee_applications.id`.
+
+**Ranh giới transaction (quy tắc bắt buộc).**
+
+| Hạng mục | Quy tắc |
+|---|---|
+| Ghi outbox | Trong **cùng transaction** với T1/T2/T3, sau khi mọi `UPDATE`/`INSERT` trạng thái đã xong và sau mọi khóa của 5.6. `INSERT outbox_events` là thao tác lá, chỉ chạm chỉ mục unique của chính nó nên không đổi thứ tự khóa. Nhờ vậy: quyết định commit thì chắc chắn có dòng outbox; quyết định rollback thì không có |
+| Enqueue | Sau commit, best-effort (`OutboxDispatchWorker`, unique key); lỗi chỉ log, sweep (10.4) phục hồi. Không `perform_later*` trong transaction |
+| Lỗi gửi | Không bao giờ ảnh hưởng quyết định: email lỗi chỉ đổi `email_notifications.status`; Admin retry qua API-48 |
+| Idempotent path | Duyệt lặp lại (`200`, không đổi dữ liệu) **không** ghi outbox; nếu có ghi thì `ON CONFLICT (dedupe_key) DO NOTHING` chặn |
+| `payload` | Chỉ `{ "application_id": ..., "decision": "approved" \| "rejected" }` (hoặc không có `decision` ở `received`). Không có `reason`, `review_note`, tên, email, tiêu đề event |
+| `fanout_upper_bound` | `NULL` (`ck_outbox_events_fanout_bound` chỉ bắt buộc cho `event.published`) |
+
+**Deduplication và chuyển phát.** `uq_outbox_events_dedupe_key` bảo đảm đúng một dòng outbox cho mỗi (đơn, kết quả); `uq_email_notifications_dedupe_key` (cùng chuỗi) bảo đảm đúng một bản ghi người nhận. Một đơn chỉ có một quyết định (trạng thái cuối) nên nhiều nhất hai email: `received` và `reviewed`. Cam kết chuyển phát là **at-least-once ở tầng gửi và đúng-một-bản-ghi ở tầng dữ liệu**: lease có fencing, retry có backoff với `email_max_attempts` (mặc định 5) và hạn mức gửi như 10.4.7/10.11. Cửa sổ trùng lặp còn lại (process chết sau khi SMTP nhận và trước khi ghi `sent`) là cửa sổ đã ghi nhận ở 10.8; không có cam kết exactly-once. Sau khi khôi phục backup chạy lại `outbox_sweep` và `email_notification_sweep` (12.5).
+
+**Nhánh dispatch.** `OutboxDispatchWorker` thêm nhánh `attendee_application.* → create_single_recipient`: claim (a), gia hạn lease có fencing (b), hoàn tất (d), lỗi (e), (f) của 10.4.4; không keyset, không checkpoint; `recipients_created` bằng 0 hoặc 1. Tham chiếu SQL (chạy trong transaction có bước gia hạn lease của 10.5.2; `$type` là `attendee_application_received` hoặc `attendee_application_reviewed`, `$suffix` là rỗng hoặc `:approved`/`:rejected`):
+
+```sql
+INSERT INTO email_notifications
+       (pid, notification_type, user_id, event_id, outbox_event_id,
+        recipient_email, dedupe_key, status, available_at, queued_at)
+SELECT gen_random_uuid(), $type, u.id, e.id, $outbox_id, u.email,
+       $type || ':' || a.id::text || $suffix, 'pending', now(), now()
+  FROM attendee_applications a
+  JOIN event_participations p ON p.id = a.participation_id
+  JOIN events e ON e.id = p.event_id
+  JOIN users u ON u.id = p.user_id
+ WHERE a.id = $aggregate_id
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id;
+```
+
+**Recheck trước khi gửi** (hàm `recheck` của 10.4.5 chọn nhánh theo `notification_type`; `skipped_reason` là `varchar(64)` không có CHECK): (1) event không còn `published` → `skipped`, `event_not_published`; (2) người nhận không còn `active` hoặc chưa xác minh → `skipped`, `user_inactive`; (3) **bỏ kiểm tra preference** (giao dịch); (4) trạng thái hiện tại phải khớp thông báo: `received` cần bản ghi còn `pending`; `reviewed/approved` cần `registered`; `reviewed/rejected` cần `rejected`; nếu không → `skipped`, `application_status_changed` (ví dụ người dùng đã rút đơn trước khi thư "đã nhận" được gửi, hoặc đã hủy ngay sau khi được duyệt). Thứ tự: event, tài khoản, trạng thái đơn.
+
+**Nội dung.** Thư mục `src/mailers/event_notifications/attendee_application_received/` và `.../attendee_application_reviewed/` (`subject`, `html`, `text`). Locals: `recipient_name`, `event.title` (qua `escape_html` trong `html.t`), `status_label` ("đã được duyệt" hoặc "bị từ chối"), `registration_url = ${FRONTEND_URL}/me/participations` (route SPA, 8.11). Email **không** chứa `reason`, `review_note` (đọc trong ứng dụng sau khi đăng nhập), `online_url`, hay thông tin người khác; **không** có link hủy nhận và không có `List-Unsubscribe` (không phải thư quảng bá). Email "được duyệt" nói rõ đã được xác nhận chỗ nhưng không đính kèm `online_url`.
+
+**Tách khỏi email quảng bá.**
+
+| Nhóm | Ví dụ | Căn cứ gửi | Lọc theo preference | Fan-out hàng loạt | Bị ảnh hưởng bởi trạng thái đơn đăng ký? |
+|---|---|---|---|---|---|
+| Thông báo event (quảng bá, tùy chọn) | `event.published` | Opt-in `event_published` (A4, Q27) | Có | Có (10.5) | **Không**: người nhận do S1..S4 quyết định, không xét `attendee`/`pending`/`registered` |
+| Giao dịch đơn đăng ký (v1.4) | `attendee_application.received/reviewed` | Hành động của chính người nhận | Không | Không (một người) | Có (recheck `application_status_changed`) |
+| Giao dịch đơn trình bày (tùy chọn, Q36) | `speaker_submission.reviewed` | Hành động của chính người nhận | Không | Không | Độc lập |
+
+**Migration kèm theo** (R4, riêng, chỉ tiến): `m20261402_000001_attendee_notification_types` mở rộng `ck_outbox_events_type` và `ck_email_notifications_type` (`ADD CONSTRAINT ... NOT VALID` rồi `VALIDATE`). Trình tự an toàn như 10.13.1: (1) phát hành mã có nhánh dispatch nhưng chưa ghi outbox loại mới; (2) chạy migration; (3) bật việc ghi outbox trong service. Worker cũ gặp `event_type` lạ đánh dấu `failed` với `unknown_event_type` (10.4.4 (f)), nên không bật bước (3) trước khi mọi worker đã được nâng cấp. Rollback: tắt ghi outbox; các dòng đã tạo vẫn được xử lý hoặc retry thủ công.
+
+**Test** (15.3.9): TC-NOTI-10 (nộp, duyệt, từ chối mỗi lần tạo đúng một outbox và một email, bất kể preference), TC-NOTI-11 (duyệt lặp lại không tạo thêm), TC-NOTI-12 (đơn rút trước khi gửi → `skipped`, `application_status_changed`), TC-NOTI-13 (payload và email không chứa `reason`/`review_note`; rollback quyết định không để lại outbox).
 
 ---
 
@@ -5553,7 +6556,7 @@ Bảng tóm tắt dùng cho review và cho kế hoạch chuyển đổi (16.3, 1
 
 Mục tiêu: kiểm soát phù hợp với MVP, không bỏ qua rủi ro có thể khai thác trực tiếp. Mỗi mục ghi rõ phần Loco lo và phần app phải làm.
 
-> **Hiện trạng v1.2 / Đích v1.3 / Chuyển đổi.** Các mục 11.1–11.17 giữ các biện pháp đã hiện thực ở Phase 1–6 (đã qua review bảo mật WS-D) và chỉ đổi những chỗ gắn với mô hình Speaker toàn cục, CORS cho frontend khác origin và quyền DB trên bảng cũ: 11.3, 11.4, 11.5, 11.7, 11.9, 11.10, 11.12–11.17. Mục 11.18 là mới và mô tả bảo mật truy cập tệp trình bày (đích v1.3, chưa hiện thực; phase M4).
+> **Hiện trạng v1.2 / Đích v1.3 / Chuyển đổi.** Các mục 11.1–11.17 giữ các biện pháp đã hiện thực ở Phase 1–6 (đã qua review bảo mật WS-D) và chỉ đổi những chỗ gắn với mô hình Speaker toàn cục, CORS cho frontend khác origin và quyền DB trên bảng cũ: 11.3, 11.4, 11.5, 11.7, 11.9, 11.10, 11.12–11.17. Mục 11.18 là mới và mô tả bảo mật truy cập tệp trình bày (đích v1.3, đã hiện thực ở M4; kiểm chứng trên MinIO, chưa trên AWS S3).
 
 ### 11.1. Password hashing
 
@@ -5583,7 +6586,7 @@ Mục tiêu: kiểm soát phù hợp với MVP, không bỏ qua rủi ro có th�
 ### 11.4. Broken Object Level Authorization (BOLA)
 
 - Mọi endpoint có `{id}` trong path nạp tài nguyên rồi gọi policy với actor; không có endpoint nào tin rằng "ID khó đoán thì an toàn".
-- Truy vấn tài nguyên "của tôi" luôn kèm điều kiện sở hữu trong SQL (`WHERE pid = $1 AND user_id = $actor_id`), không lọc sau khi nạp.
+- Truy vấn danh sách "của tôi" luôn kèm điều kiện sở hữu trong SQL (`user_id = actor`); endpoint theo ID nạp bản ghi rồi so chủ sở hữu trước khi trả bất kỳ dữ liệu nào, và danh sách không bao giờ lọc sau khi đã nạp dữ liệu của người khác.
 - Tài nguyên người xem không được biết tồn tại trả `404` (7.10).
 - UUID v4 làm ID công khai giảm khả năng dò, nhưng chỉ là lớp phụ.
 - Có test riêng cho mỗi endpoint: user A truy cập/sửa tài nguyên của user B (mục 15.3).
@@ -5592,13 +6595,16 @@ Tài nguyên mới ở đích v1.3 và cách chống BOLA:
 
 | Tài nguyên | Điều kiện sở hữu | Cách kiểm tra |
 |---|---|---|
-| Đăng ký tham dự (`registration_id`) | `event_participations.user_id = actor` và `participation_type = 'attendee'` | Điều kiện trong SQL; Admin xem được qua API quản trị |
-| Đơn trình bày (`submission_id`) | `event_participations.user_id = actor` (qua `speaker_submissions.participation_id`) và `participation_type = 'speaker'` | Điều kiện trong SQL cho mọi endpoint `/me/speaker-submissions/*` (xem, sửa, rút, tệp) |
-| Tệp trình bày (`file_id`) | Tệp thuộc đúng `submission_id` trong path **và** đơn thuộc actor | Join `speaker_submission_files → speaker_submissions → event_participations` với `user_id = actor`; `file_id` của đơn khác (kể cả của chính mình nhưng khác đơn) → `404`. Chống tấn công trộn id |
+| Đăng ký tham dự (`registration_id`) | `event_participations.user_id = actor` và `participation_type = 'attendee'` | Điều kiện trong SQL; không có ngoại lệ Admin trên `/me/*` (Admin nhận `404`); Admin xem qua route quản trị (API-36) |
+| Đơn trình bày (`submission_id`) | `event_participations.user_id = actor` (qua `speaker_submissions.participation_id`) và `participation_type = 'speaker'` | Điều kiện sở hữu cho mọi endpoint `/me/speaker-submissions/*` (xem, sửa, rút, tệp), áp dụng cho cả Admin (Admin nhận `404`). Hiện thực: truy vấn danh sách có `user_id = actor` trong SQL; endpoint theo `submission_id` nạp bản ghi rồi so `part.user_id` với `actor.id` trước khi trả hoặc sửa gì (không lộ khác biệt giữa "không tồn tại" và "của người khác"). Admin xem đơn qua API-39 |
+| Tệp trình bày (`file_id`) | Tệp thuộc đúng `submission_id` trong path **và** đơn thuộc actor | Join `speaker_submission_files → speaker_submissions → event_participations` với `user_id = actor`; `file_id` của đơn khác (kể cả của chính mình nhưng khác đơn) → `404`. Chống tấn công trộn id. Trên `/me` (API-29) Admin không phải chủ nhận `404`; trên `/admin` (API-42) Admin tải được mọi tệp `active` của đơn trong path, và `file_id` của đơn khác vẫn `404`. |
+| **[v1.4]** Đơn đăng ký tham dự (`registration_id`, `reason`, `review_note`) | `event_participations.user_id = actor` và `participation_type = 'attendee'` | Điều kiện trong SQL cho mọi `/me/registrations/*`; Admin nhận `404` ở `/me/*`; Admin đọc qua `/admin/registrations/*` (API-36, API-52, API-53). `registration_id` của bản ghi `speaker` luôn `404` ở mọi route đăng ký. `reason` và `review_note` chỉ có trong DTO của chủ đơn và Admin |
 | Chương trình công khai | Không cần sở hữu; chỉ đơn `approved` của event không `draft` | Điều kiện trong SQL (`is_public_program_entry`); DTO riêng không có trường riêng tư |
 | Route `/admin/*` | Vai trò `admin` (không sở hữu) | `RequireAdmin` + policy trong service; Admin không duyệt đơn của chính mình |
 
 Test BOLA mới ở họ TC-FILE, TC-SUB, TC-REV, TC-PRG (15.3): user A không xem, sửa, rút, tải lên, xóa hay tải xuống tệp của đơn user B; không dùng `file_id` của đơn khác; không xem hàng đợi duyệt.
+
+**Đề xuất v1.4.** Test BOLA bổ sung ở họ TC-APP (15.3.9): user A không xem, rút hay hủy đơn đăng ký của user B; user thường nhận `403` ở API-50..53; `reason` và `review_note` không có trong `EventView`, API-14..16 hay email; Attendee `pending`/`rejected` không nhận `online_url`; `registration_id` của đơn trình bày không dùng được ở API-19/20/50..53.
 
 ### 11.5. Input validation
 
@@ -5609,6 +6615,7 @@ Test BOLA mới ở họ TC-FILE, TC-SUB, TC-REV, TC-PRG (15.3): user A không x
 - URL (`online_url`): chỉ `https`, độ dài ≤ 2048, không chấp nhận `javascript:` hay `data:`.
 - Chuỗi tự do được trim. Ký tự NUL bị từ chối (`validation_failed`); ký tự điều khiển bị loại, trừ xuống dòng trong `description`, `topic_description`, `speaker_bio`, `notes_to_admin`, `review_note`. Quy tắc áp dụng cho mọi trường chữ của event và đơn trình bày (test NUL của Phase 6 WS-D mở rộng sang các trường mới).
 - `tags`: tối đa 10, mỗi thẻ 2–50 ký tự, cùng quy tắc ký tự điều khiển; `estimated_duration_minutes` 5–480.
+- **Đề xuất v1.4:** `reason` (đơn đăng ký tham dự) bắt buộc, sau `trim` dài 10–1000 ký tự, chỉ văn bản thuần (NUL bị từ chối; ký tự điều khiển bị loại trừ xuống dòng); `review_note` 1–1000 ký tự (bắt buộc khi từ chối). Lớp 4 của DB: `ck_attendee_applications_reason`, `ck_attendee_applications_note`.
 - Metadata tệp (`filename`, `content_type`, `size_bytes`): quy tắc và làm sạch ở 11.18.4.
 - `limit_payload` 1 MB [Loco]. Nội dung tệp không đi qua API nên không chịu giới hạn này.
 
@@ -5622,7 +6629,7 @@ Test BOLA mới ở họ TC-FILE, TC-SUB, TC-REV, TC-PRG (15.3): user A không x
 ### 11.7. XSS
 
 - API trả JSON (`Content-Type: application/json`), không render HTML.
-- SPA React escape giá trị khi render theo mặc định. SPA không dùng `dangerouslySetInnerHTML` với dữ liệu người dùng; chủ đề, mô tả, tiểu sử, ghi chú duyệt và tên tệp hiển thị dưới dạng văn bản thuần. Nếu sau này render Markdown cho `description`, dùng thư viện có sanitize.
+- SPA React escape giá trị khi render theo mặc định. SPA không dùng `dangerouslySetInnerHTML` với dữ liệu người dùng; chủ đề, mô tả, tiểu sử, ghi chú duyệt, **lý do đăng ký tham dự (`reason`, v1.4)** và tên tệp hiển thị dưới dạng văn bản thuần. Nếu sau này render Markdown cho `description`, dùng thư viện có sanitize.
 - HTML email: escape tường minh mọi giá trị người dùng nhập (10.6), test bằng payload `<script>`.
 - `secure_headers` middleware bật [Loco], thêm `X-Content-Type-Options: nosniff` và các header phòng thủ; CSP production nghiêm (11.17) là lớp phòng thủ chính cho khả năng đọc `sessionStorage` bằng script chèn. **[Verify]** preset (`github`/`owasp`) không làm lệch CSP đã đặt.
 - Tệp trình bày do người dùng tải lên được phục vụ từ origin của storage, không phải origin ứng dụng (11.18.6), nên script trong PDF/PPTX không đọc được `sessionStorage` của ứng dụng.
@@ -5659,13 +6666,14 @@ Loco không có middleware rate limit (F13). Ba lớp:
 |---|---|---|---|
 | Edge | Theo IP | Nginx `limit_req` / Caddy / WAF của LB | `/api/v1/auth/*`: 10 request/phút/IP, burst 5. API chung: 300 request/phút/IP. Đích v1.3 (đề xuất, giá trị khởi điểm cần đo ở P6-R): nộp đơn `POST /api/v1/events/*/speaker-submissions` 10 request/phút/IP, burst 5; khởi tạo tải lên `POST /api/v1/me/speaker-submissions/*/files` 20 request/phút/IP, burst 10; cấp URL tải xuống (`.../download-url`) 60 request/phút/IP |
 | Tài khoản | Theo email | `failed_login_attempts`, `locked_until` | 5 lần sai → khóa 15 phút |
-| Hành động | Theo tài khoản | Cooldown dựa trên `*_sent_at`; ràng buộc trạng thái | Gửi lại xác minh, quên mật khẩu: 1 lần/60 giây. Khởi tạo tải lên: tối đa `max_upload_inits_per_hour` (5) lần mỗi đơn trong 60 phút (`409 upload_limit_reached`, 4.5.3). Ràng buộc một tệp `pending` mỗi đơn (`uq_speaker_submission_files_one_pending`) không đủ để giới hạn số URL, vì URL của dòng bị thay vẫn còn hiệu lực tới `upload_expires_at`; giới hạn theo đơn mới chặn được số URL PUT còn sống (tối đa 5 mỗi đơn). Mỗi user có tối đa một bản ghi tham gia hoạt động mỗi event |
+| Hành động | Theo tài khoản | Cooldown dựa trên `*_sent_at`; ràng buộc trạng thái | Gửi lại xác minh, quên mật khẩu: 1 lần/60 giây. Khởi tạo tải lên: tối đa `max_upload_inits_per_hour` (5) lần mỗi (user, event) trong 60 phút (`409 upload_limit_reached`, 4.5.3). Ràng buộc một tệp `pending` mỗi đơn (`uq_speaker_submission_files_one_pending`) không đủ để giới hạn số URL, và quota theo đơn không đủ vì rút và nộp lại tạo đơn mới, vì URL của dòng bị thay vẫn còn hiệu lực tới `upload_expires_at`; giới hạn theo đơn mới chặn được số URL PUT còn sống (tối đa 5 mỗi đơn). Mỗi user có tối đa một bản ghi tham gia hoạt động mỗi event |
 
 - Khóa tạm trả cùng lỗi với sai mật khẩu để không lộ tài khoản; reset mật khẩu thành công thì mở khóa.
+- **Đề xuất v1.4:** `POST /api/v1/events/*/registrations` (nay có trường văn bản tự do `reason`) đặt cùng nhóm giới hạn edge với nộp đơn trình bày (10 request/phút/IP, burst 5, giá trị khởi điểm cần đo); ở tầng ứng dụng `max_applications_per_event` (Q55) chặn spam đơn theo (event, user) và `ck_attendee_applications_reason` chặn nội dung quá dài.
 - Rủi ro chấp nhận: kẻ tấn công có thể cố ý khóa tạm tài khoản người khác 15 phút. Thời gian khóa ngắn giới hạn tác động.
 - IP thật của client: bật `remote_ip` [Loco] với `source` khớp proxy (ví dụ `XRealIp` hoặc `RightmostXForwardedFor`) chỉ khi API **chỉ** nhận traffic từ proxy đó; nếu không, header có thể bị giả mạo.
 - Nếu không có proxy hỗ trợ rate limit, có thể thêm limiter in-process (ví dụ crate `tower_governor`) qua `Hooks::middlewares`; nhược điểm là giới hạn tính riêng từng instance. **[Verify]** tương thích Axum 0.8 trước khi chọn.
-- Giới hạn tần suất không áp dụng được cho lượt `PUT` lên storage (không qua nginx của ứng dụng); kiểm soát ở đó dựa vào TTL ngắn, giới hạn số lần khởi tạo mỗi đơn (tối đa 5 URL PUT còn hiệu lực mỗi đơn) và kiểm tra kích thước ở bước hoàn tất (11.18.3).
+- Giới hạn tần suất không áp dụng được cho lượt `PUT` lên storage (không qua nginx của ứng dụng); kiểm soát ở đó dựa vào TTL ngắn (remaining TTL, V37), giới hạn số lần khởi tạo mỗi `(user, event)` (tối đa 5 URL PUT còn hiệu lực mỗi `(user, event)` qua `count_inits_since_for_user_event` và `acquire_user_event_upload_quota_lock`, 4.5.3; đã hiện thực & kiểm chứng V31/V32) và kiểm tra kích thước ở bước hoàn tất (11.18.3).
 - `client_max_body_size 1m` của nginx và `limit_payload` 1 MB giữ nguyên: tệp không đi qua API.
 
 ### 11.11. Email verification abuse
@@ -5700,7 +6708,7 @@ Loco không có middleware rate limit (F13). Ba lớp:
 - Không log: mật khẩu, JWT, header `Authorization`, token xác minh/reset/unsubscribe, link chứa token, credential SMTP, nội dung email, khóa object storage.
 - Không log URL ký trước (upload hoặc download) và không log query string của chúng; `tracing` span và access log của proxy phải loại trừ phần query của URL storage (URL storage không đi qua nginx của ứng dụng, nhưng request `.../download-url` trả về nó trong body, nên không log body response).
 - Không log nội dung tệp, các byte đầu đọc để kiểm tra chữ ký, hay `original_filename` nguyên văn (dữ liệu do người dùng cung cấp). Log tệp bằng `file_pid`, `submission_id` (pid), `user_pid`, `file_kind`, `size_bytes`, `rejection_reason`.
-- Sự kiện audit ghi ở mức `info`: khởi tạo tải lên, hoàn tất (kết quả), xóa tệp, cấp URL tải xuống (kèm `file_pid`, `user_pid` của người yêu cầu), duyệt và từ chối đơn (kèm `submission_id`, `admin_pid`, độ dài `review_note`, không kèm nội dung).
+- Sự kiện audit ghi ở mức `info`: khởi tạo tải lên, hoàn tất (kết quả), xóa tệp, cấp URL tải xuống (kèm `file_pid`, `user_pid` của người yêu cầu), duyệt và từ chối đơn (kèm `submission_id`, `admin_pid`, độ dài `review_note`, không kèm nội dung). **Đề xuất v1.4:** nộp, duyệt, từ chối, rút và hủy đơn đăng ký tham dự (kèm `registration_pid`, `user_pid`/`admin_pid`, kết quả, độ dài `reason`/`review_note`); **không bao giờ log nội dung `reason` hay `review_note`** (dữ liệu cá nhân tự do do người dùng nhập); payload outbox và email cũng không chứa chúng (10.15).
 - Không đưa vào payload job: token, nội dung email, địa chỉ email. Payload chỉ gồm ID nội bộ và loại email, vì `pg_loco_queue.task_data` được giữ tới khi retention xóa và xuất hiện trong `cargo loco jobs dump`.
 - Starter Loco log email người dùng ở một số nhánh (`tracing::info!(user_email = ...)`); sửa thành email đã che hoặc `pid`.
 - `database.enable_logging: false` ở production (SQLx log có thể chứa giá trị tham số).
@@ -5720,10 +6728,12 @@ Loco không có middleware rate limit (F13). Ba lớp:
 | Role DB | Quyền | Dùng bởi |
 |---|---|---|
 | `app_owner` | Owner schema, DDL | Chạy migration (bước release) |
-| `app_runtime` | `SELECT, INSERT, UPDATE, DELETE` trên bảng app; `USAGE` trên sequence | `DATABASE_URL` của API và worker |
-| `app_queue` | Owner của `pg_loco_queue` | `QUEUE_URL` |
+| `app_runtime` | `SELECT, INSERT, UPDATE, DELETE` trên bảng app; `USAGE` trên sequence; không có quyền trên schema `loco_queue` | `DATABASE_URL` của API và worker |
+| `app_queue` | Owner của schema riêng `loco_queue` và bảng `pg_loco_queue` trong đó (`search_path` của role trỏ tới `loco_queue`). Có `CREATE` chỉ trên schema đó; không có quyền nào trên schema `public` và bảng nghiệp vụ | `QUEUE_URL` |
 
-Lý do có `app_queue`: Loco tự tạo và nâng cấp `pg_loco_queue` khi boot (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`), nên role kết nối queue cần quyền trên bảng đó. **[Verify]** trên staging: boot với `app_queue` không có quyền `CREATE` trên schema sau lần tạo đầu tiên. Nếu không khả thi, chấp nhận dùng `app_owner` cho `QUEUE_URL` trong MVP và ghi nhận rủi ro.
+Lý do có `app_queue` và schema `loco_queue`: Loco tự tạo và nâng cấp `pg_loco_queue` mỗi lần boot (`CREATE TABLE IF NOT EXISTS`, `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, `CREATE INDEX IF NOT EXISTS`), nên role kết nối queue cần sở hữu bảng và có `CREATE` ở schema chứa bảng. Kết quả V7 (Phase 6 WS-A) được tự động hóa bởi **V42 (Verified locally on PG 17)**: thu hồi `CREATE` của `app_queue` trên `public` không khả thi vì boot vẫn chạy `CREATE INDEX IF NOT EXISTS`; giải pháp là đặt bảng queue vào schema riêng `loco_queue` do `app_queue` sở hữu. Nhờ đó `app_queue` không cần và không có quyền nào trên `public`, `app_runtime` không đọc được bảng queue, còn `app_owner` chỉ được `USAGE`/`SELECT` trên `loco_queue` để backup và giám sát (`deploy/postgres/roles.sql`), đã được kiểm chứng tự động qua `compose_and_roles_sql_enforce_least_privilege_wiring` và `postgres17_role_boundaries_and_loco_queue_isolation_hold` (`tests/queue/db_roles.rs`, TC-DB-QUEUE-01).
+
+**Không dùng `app_owner` cho `QUEUE_URL`** (không có đường dự phòng): làm vậy cho API/worker credential DDL của toàn database và tạo bảng queue thứ hai trong `public`. Nếu boot với `app_queue` lỗi, sửa theo `docs/runbooks/go-live-checklist.md`/`roles.sql`, không đổi credential. Hiện thực tại `ce151f1` khớp: `deploy/docker-compose.prod.yml` đặt `QUEUE_URL` là `app_queue`, `roles.sql` tạo schema `loco_queue AUTHORIZATION app_queue`.
 
 - Không role nào của app là superuser.
 - **Đích v1.3.** Tùy chọn thu hồi `DELETE` của `app_runtime` trên `users`, `event_participations`, `speaker_submissions`, `speaker_submission_files`, vì app không bao giờ xóa các bảng này (tệp bị "xóa" chỉ đổi `status` và xóa đối tượng, dòng metadata được giữ làm lịch sử). **Chuyển đổi:** danh sách trong `harden.sql` tăng theo pha vì file chạy với `ON_ERROR_STOP` và chỉ được nêu bảng đã tồn tại: M1 thêm `event_participations`, `speaker_submissions`; M3 thêm `REVOKE INSERT, UPDATE, DELETE` trên `speaker_applications`, `speaker_profiles`; M4 thêm `speaker_submission_files` (19.2.2). `events` (xóa draft), `outbox_events`, `email_notifications` (purge) vẫn cần `DELETE`; `notification_preferences` giữ `DELETE` nhưng app không dùng (6.12). Bảng mới do `app_owner` tạo trong migration tự nhận `SELECT, INSERT, UPDATE, DELETE` cho `app_runtime` và `USAGE, SELECT` trên sequence qua default privileges của `deploy/postgres/roles.sql`; bảng đổi tên giữ nguyên quyền đã cấp. `harden.sql` chỉ thu hồi, không cần cấp thêm.
@@ -5762,7 +6772,7 @@ Lý do có `app_queue`: Loco tự tạo và nâng cấp `pg_loco_queue` khi boot
 
 ### 11.18. Bảo mật truy cập tệp trình bày
 
-Mục này gom các quyết định bảo mật cho tệp trình bày (PDF, PPTX) của đơn trình bày. Kiến trúc lưu trữ ở 4.5, schema ở 6.7, luồng ở 9.8, endpoint ở 8.8. Toàn bộ mục là **đích v1.3**, chưa hiện thực.
+Mục này gom các quyết định bảo mật cho tệp trình bày (PDF, PPTX) của đơn trình bày. Kiến trúc lưu trữ ở 4.5, schema ở 6.7, luồng ở 9.8, endpoint ở 8.8. Toàn bộ mục là **đích v1.3**, đã hiện thực ở M4 và đợt khắc phục Phase 6 (`src/services/submission_files.rs`, `src/models/speaker_submission_files.rs`, M6 index `ix_event_participations_user_event`). Kiểm chứng: **15/15 test live trên MinIO** (`tests/requests/submission_files.rs`, gồm STS Policy B không `s3:ListBucket`, quota `(user, event)`, `Barrier` race, `PUT` chậm quá hạn & biên grace, retention `completed`+`pending`) và `9` unit test trong `src/services/submission_files.rs`. **Chưa kiểm chứng trên AWS S3 thật**: nhánh AWS S3 cho presign/CORS (`V27`), `s3:ListBucket` 404/403 với IAM giảm quyền (`V28` nhánh AWS) và `PUT` chậm qua expiry (`V35` nhánh AWS) giữ **Pending**; riêng `V26` (`etag`/RR2) ở trạng thái **Risk Acceptance Proposed** (chờ xác nhận của chủ rủi ro, mở rộng tùy chọn V29).
 
 #### 11.18.1. Mô hình đe dọa
 
@@ -5772,7 +6782,7 @@ Mục này gom các quyết định bảo mật cho tệp trình bày (PDF, PPTX
 | T2 | Người khác tải lên, ghi đè hoặc xóa tệp của Speaker | Chỉ chủ đơn khởi tạo (API-26); `object_key` không đoán trước và do server tạo; URL PUT gắn với một khóa, một `Content-Type`, TTL 600 giây | Người cầm URL PUT còn hiệu lực có thể ghi đè đối tượng đó (T4) |
 | T3 | Truy cập hoặc thao tác tệp bằng id của đơn khác | `file_id` phải thuộc `submission_id` của actor (11.4) | — |
 | T4 | Đổi nội dung sau khi đã kiểm tra (TOCTOU) | TTL ngắn; một URL cho mỗi dòng `pending`; kích thước và chữ ký kiểm tra ở `complete` | Xem 11.18.3: URL PUT còn sống tới `upload_expires_at` sau `complete` |
-| T5 | Tệp quá lớn làm đầy storage hoặc chi phí | `max_size_bytes` (mặc định 25 MB), CHECK trần cứng 100 MB, kiểm tra `stat` khi hoàn tất, dọn đối tượng bị từ chối, tối đa `max_upload_inits_per_hour` (5) lần khởi tạo mỗi đơn trong 60 phút, rate limit khởi tạo ở edge | Storage không giới hạn kích thước PUT: kẻ cầm tối đa 5 URL còn hiệu lực của một đơn ghi được vượt hạn mức trong TTL cho tới khi bị dọn |
+| T5 | Tệp quá lớn làm đầy storage hoặc chi phí | `max_size_bytes` (mặc định 25 MB), CHECK trần cứng 100 MB, kiểm tra `stat` khi hoàn tất, dọn đối tượng bị từ chối, tối đa `max_upload_inits_per_hour` (5) lần khởi tạo mỗi (user, event) trong 60 phút, rate limit khởi tạo ở edge | Storage không giới hạn kích thước PUT: kẻ cầm tối đa 5 URL còn hiệu lực của một (user, event) ghi được vượt hạn mức trong TTL cho tới khi bị dọn |
 | T6 | Tệp sai loại hoặc giả mạo định dạng | Allowlist `pdf`, `pptx`; đối chiếu phần mở rộng, `content_type`, chữ ký byte đầu | Chữ ký chỉ chứng minh tiền tố, không chứng minh tệp hợp lệ hay vô hại |
 | T7 | Tệp độc hại tấn công người tải về (Admin hoặc chủ) | Tệp riêng tư, không phân phối công khai; không xử lý tệp phía server; phục vụ từ origin storage tách biệt | **Không quét mã độc ở MVP** (11.18.7) |
 | T8 | Path traversal, ghi đè, va chạm khóa | `object_key = submission-files/<file_pid>` (UUID v4, không phần mở rộng, không dữ liệu người dùng); `uq_speaker_submission_files_object_key` | — |
@@ -5787,7 +6797,7 @@ Mục này gom các quyết định bảo mật cho tệp trình bày (PDF, PPTX
 |---|---|---|---|
 | Khởi tạo tải lên, hoàn tất, xóa tệp | Chủ đơn | Đơn `pending` hoặc `approved`, event không bị hủy/kết thúc, `now < coalesce(speaker_materials_closes_at, starts_at)` | `can_manage_own_submission_files` |
 | Tải xuống | Chủ đơn hoặc Admin | Tệp `active` và thuộc đơn trong path | `can_download_submission_file` |
-| Xem metadata tệp (`SubmissionFileView`) | Chủ đơn hoặc Admin | Qua `SpeakerSubmissionView` | `can_view_participation` |
+| Xem metadata tệp (`SubmissionFileView`) | Chủ đơn (route `/me`) hoặc Admin (route `/admin`) | Qua `SpeakerSubmissionView` | `can_view_own_participation` (`/me`); `can_review_submissions` (`/admin`) |
 | Xem tệp của người khác | Không ai khác (kể cả Speaker đã duyệt của cùng event) | — | `404` |
 | Tệp xuất hiện công khai | Không bao giờ | Chương trình công khai không chứa tệp hay URL tệp (8.5.4) | `is_public_program_entry` |
 
@@ -5799,16 +6809,17 @@ Cơ chế: server tạo dòng `speaker_submission_files` (`pending`) **trước*
 
 Điểm kiểm soát:
 
-- **Một URL cho một dòng**: mỗi đơn chỉ có tối đa một dòng `pending` (`uq_speaker_submission_files_one_pending`); khởi tạo lại thay dòng cũ. URL của dòng bị thay vẫn còn hiệu lực tới `upload_expires_at`, nên số URL còn sống được chặn bằng giới hạn `max_upload_inits_per_hour` (5 lần khởi tạo mỗi đơn trong 60 phút, `409 upload_limit_reached`, 4.5.3).
+- **Một URL cho một dòng**: mỗi đơn chỉ có tối đa một dòng `pending` (`uq_speaker_submission_files_one_pending`); khởi tạo lại thay dòng cũ. URL của dòng bị thay vẫn còn hiệu lực tới `upload_expires_at`, nên số URL còn sống được chặn bằng giới hạn `max_upload_inits_per_hour` (5 lần khởi tạo mỗi `(user, event)` trong 60 phút, đếm xuyên mọi đơn của cặp đó qua `count_inits_since_for_user_event` và tuần tự hóa bằng `acquire_user_event_upload_quota_lock`, `409 upload_limit_reached`, 4.5.3; đã hiện thực & kiểm chứng V31/V32).
 - **Hàng rào quyền trước khi ký**: kiểm tra chủ đơn, trạng thái, cửa sổ thời gian trên dòng đã khóa (9.8).
 - **Kiểm tra sau khi tải** (`complete`): `stat` (kích thước thực phải bằng `declared_size_bytes` và ≤ `max_size_bytes`), đọc vài byte đầu bằng `download_stream` (PDF `%PDF-`, PPTX `PK\x03\x04`). Lệch thì dòng thành `rejected` kèm `rejection_reason` (`file_too_large`, `file_size_mismatch`, `file_signature_mismatch`, `file_missing`) và đối tượng bị xóa ở lần dọn tiếp theo.
 - **Phương án đã loại**: *POST policy* (có `content-length-range` ở phía storage nhưng Loco 1.3.1 không có API POST policy, nên cần crate S3 mới, trái nguyên tắc dùng đồ sẵn có); *tải qua API* (không cần CORS bucket nhưng phải nới `client_max_body_size 1m`, `limit_payload` và `timeout_request` theo route và giữ thân 25 MB trong tiến trình API). Xem ADR-021.
 
 **Rủi ro tồn dư của presigned PUT** (ghi nhận, ADR-021):
 
-1. *Kích thước*: storage không giới hạn dung lượng một `PUT`; người cầm URL hợp lệ có thể ghi đối tượng lớn hơn hạn mức trong TTL. Giảm thiểu: TTL ngắn, tối đa 5 URL PUT còn hiệu lực mỗi đơn (`max_upload_inits_per_hour`), rate limit khởi tạo ở edge, kiểm tra `stat` khi hoàn tất, dọn đối tượng quá cỡ.
+1. *Kích thước*: storage không giới hạn dung lượng một `PUT`; người cầm URL hợp lệ có thể ghi đối tượng lớn hơn hạn mức trong TTL. Giảm thiểu: TTL ngắn, tối đa 5 URL PUT còn hiệu lực mỗi (user, event) (`max_upload_inits_per_hour`; quota giới hạn số URL, không giới hạn tổng byte), rate limit khởi tạo ở edge, kiểm tra `stat` khi hoàn tất, dọn đối tượng quá cỡ.
 2. *Ghi đè sau khi kiểm tra (TOCTOU)*: URL PUT vẫn còn hiệu lực đến `upload_expires_at` kể cả sau `complete`, nên chủ tệp (người duy nhất được cấp URL) có thể ghi đè nội dung sau khi đã qua kiểm tra. Tác động giới hạn ở tệp của chính họ; người nhận tệp (Admin) đối mặt rủi ro như mọi tệp chưa quét (11.18.7). Biện pháp tăng cường tùy chọn, quyết định ở P6-R: khi cấp URL tải xuống (API-29, API-42) gọi `stat` và so `content_length` với `size_bytes`; khác thì từ chối và đánh dấu để dọn.
 3. *Rò rỉ URL ký trước*: coi URL là bí mật ngắn hạn (11.12, 11.13).
+4. *Thu hồi*: URL PUT và GET đã ký không thể thu hồi trước hạn vì storage không kiểm tra PostgreSQL; chỉ có thể ngừng cấp URL mới. Với PUT, biên ở 4.5.6 chỉ giảm thiểu việc ghi muộn sau cleanup.
 
 #### 11.18.4. Kiểm tra nội dung và làm sạch metadata
 
@@ -5866,12 +6877,12 @@ Lý do: tệp là riêng tư (chủ đơn và Admin), allowlist chỉ PDF và PP
 |---|---|---|---|
 | `pending` | Đã cấp URL PUT, chưa hoàn tất | Không | — |
 | `active` | Đã kiểm tra, là tệp hiện hành | Có (chủ, Admin) | Chuyển trạng thái khác |
-| `superseded` | Bị tệp mới thay thế | Không | `submission_file_cleanup` |
-| `rejected` | Không đạt kiểm tra khi hoàn tất | Không | `submission_file_cleanup` |
-| `expired` | `pending` quá `upload_expires_at + pending_upload_grace_seconds` (tải dở hoặc bị bỏ) | Không | `submission_file_cleanup` |
-| `deleted` | Chủ xóa, hoặc hết lưu giữ | Không | `submission_file_cleanup` |
+| `superseded` | Bị tệp mới thay thế | Không cấp URL mới (URL cũ còn dùng tới hết TTL) | `submission_file_cleanup` |
+| `rejected` | Không đạt kiểm tra khi hoàn tất | Không cấp URL mới (URL cũ còn dùng tới hết TTL) | `submission_file_cleanup` |
+| `expired` | `pending` quá `upload_expires_at + pending_upload_grace_seconds` (tải dở hoặc bị bỏ) | Không cấp URL mới (URL cũ còn dùng tới hết TTL) | `submission_file_cleanup` |
+| `deleted` | Chủ xóa, hoặc hết lưu giữ | Không cấp URL mới (URL cũ còn dùng tới hết TTL) | `submission_file_cleanup` |
 
-Task `submission_file_cleanup` (scheduler, mỗi 10 phút [Target]): (1) `pending` quá hạn thành `expired`; (2) `active` của đơn `rejected` hoặc `withdrawn`, hoặc của event `cancelled`, thành `deleted` sau `ended_file_retention_days` = 30 (tính từ `reviewed_at`, `event_participations.cancelled_at` hoặc `events.cancelled_at`); tệp `active` của đơn `approved` của event `completed` được giữ (Q43); (3) với dòng `superseded`/`rejected`/`expired`/`deleted` còn `object_deleted_at IS NULL`: `storage.delete(object_key)` (đối tượng không tồn tại coi như thành công) rồi đặt `object_deleted_at`; xử lý theo lô `cleanup_batch_size`, khóa dòng `FOR UPDATE SKIP LOCKED`, idempotent, gọi storage ngoài transaction. Thay thế tệp không giữ tệp cũ vô thời hạn: tệp `superseded` bị xóa ở lần dọn kế tiếp.
+Task `submission_file_cleanup` (scheduler, mỗi 10 phút [Target]): (1) `pending` quá hạn thành `expired`; (2) `active` của đơn `rejected` hoặc `withdrawn`, hoặc của event `cancelled`, hoặc của đơn `pending` ở event `completed` (tính từ `events.completed_at`; mặc định đề xuất Q48, chưa có xác nhận sản phẩm cuối cùng), thành `deleted` sau `ended_file_retention_days` = 30 (tính từ `reviewed_at`, `event_participations.cancelled_at`, `events.cancelled_at` hoặc `events.completed_at`); tệp `active` của đơn `approved` của event `completed` được giữ (Q43); (3) với dòng `superseded`/`rejected`/`expired`/`deleted` còn `object_deleted_at IS NULL` và `greatest(ended_at, upload_expires_at + make_interval(secs => pending_upload_grace_seconds)) <= now()` (đã hiện thực qua `claim_purge_batch`, `V36`): `storage.delete(object_key)` (đối tượng không tồn tại coi như thành công) rồi đặt `object_deleted_at`; xử lý theo lô `cleanup_batch_size`, khóa dòng `FOR UPDATE SKIP LOCKED`, idempotent, gọi storage ngoài transaction. Thay thế tệp không giữ tệp cũ vô thời hạn: tệp `superseded` bị xóa ở lần dọn kế tiếp.
 
 Đối soát (19.3): dòng DB còn `object_deleted_at IS NULL` nhưng quá hạn; đối tượng không có dòng (chỉ phát sinh từ bất thường phía storage, phát hiện bằng danh sách vận hành tùy chọn).
 
@@ -5879,12 +6890,13 @@ Task `submission_file_cleanup` (scheduler, mỗi 10 phút [Target]): (1) `pendin
 
 | # | Rủi ro | Mức | Chấp nhận vì | Xem lại |
 |---|---|---|---|---|
-| RR1 | PUT không giới hạn dung lượng trong TTL | Thấp | TTL 600 giây; tối đa 5 URL PUT còn hiệu lực mỗi đơn (`max_upload_inits_per_hour`); kiểm tra và dọn khi hoàn tất | P6-R |
-| RR2 | Ghi đè sau `complete` trong TTL còn lại | Thấp | Chỉ chủ tệp cầm URL; tác động trong phạm vi tệp của họ | P6-R (so `etag` và `content_length` khi cấp URL tải xuống, V26) |
+| RR1 | PUT không giới hạn dung lượng trong TTL | Thấp | TTL 600 giây (remaining TTL, V37); tối đa 5 URL PUT còn hiệu lực mỗi `(user, event)` (`max_upload_inits_per_hour`, đếm xuyên đơn qua `count_inits_since_for_user_event` + `acquire_user_event_upload_quota_lock`, đã hiện thực & kiểm chứng V31/V32); kiểm tra và dọn khi hoàn tất; quota giới hạn số URL, không giới hạn byte | P6-R, V31/V32/V37 (Verified locally) |
+| RR2 | Ghi đè sau `complete` trong TTL còn lại | Thấp | Chỉ chủ tệp cầm URL; tác động trong phạm vi tệp của họ | P6-R (`docs/security-review.md`, V26 **Risk Acceptance Proposed**; mở rộng V29) |
 | RR3 | Không quét mã độc | Trung bình | Tệp riêng tư, allowlist hẹp, không xử lý phía server | Q44, P6-R |
 | RR4 | PDF inline trên origin storage | Thấp | Origin tách biệt, không có thông tin xác thực ứng dụng | V20 |
 | RR5 | Lộ URL ký trước | Thấp | TTL 300 giây, không log, cấp theo quyền | — |
 | RR6 | Speaker bị khóa vẫn nằm trong chương trình và tệp còn đó | Thấp | Admin không gỡ được trong MVP (Q42); tệp vẫn riêng tư | Q42 |
+| RR7 | URL GET đã cấp vẫn dùng được sau khi tệp `superseded`, `deleted`, hoặc đơn bị rút hay bị từ chối, tới hết 300 giây; `PUT` đang chạy qua hạn có thể tạo lại object sau cleanup | Thấp | Chỉ chủ đơn và Admin được cấp URL; TTL 300 giây; biên xóa object `pending_upload_grace_seconds` (`claim_purge_batch`, V36 Verified locally); đối soát object mồ côi (19.3.2); `PUT` chậm đo trên MinIO (`393ms`/`25 MiB`), AWS S3 giữ Pending | V36 (Verified locally), V35 (MinIO Verified / AWS S3 Pending) |
 
 ---
 
@@ -5910,31 +6922,36 @@ Danh mục đích v1.3. Cột "Dùng ở" nêu endpoint hoặc nhóm endpoint ch
 | 401 | `invalid_credentials` | Không | Sai email/mật khẩu hoặc đang khóa tạm | API-04, API-10 |
 | 403 | `email_not_verified` | Không | Chưa xác minh email | API-04 |
 | 403 | `account_suspended` | Không | Tài khoản bị khóa | API-04, extractor |
-| 403 | `forbidden` | Không | Không phải Admin ở route `/api/v1/admin/*`; Admin tự duyệt hoặc từ chối đơn của chính mình; khóa Admin hoặc chính mình | API-30..48, API-40, API-41, API-45 |
+| 403 | `forbidden` | Không | Không phải Admin ở route `/api/v1/admin/*`; Admin tự duyệt hoặc từ chối đơn của chính mình (đơn trình bày hoặc, **v1.4**, đơn đăng ký tham dự); khóa Admin hoặc chính mình; Admin tự đổi vai trò của chính mình (API-49) | API-30..53, API-40, API-41, API-45, API-49, API-50, API-51 |
 | 404 | `not_found` | Không | Không tồn tại hoặc không được xem (event `draft` với người không phải Admin, bản ghi tham gia, đơn hoặc tệp của người khác) | Mọi endpoint theo id |
 | 408 | `request_timeout` | Có | Quá `timeout_request` [Loco]. Body do middleware sinh, có thể không theo shape `ErrorDetail`; SPA dựa vào status code | Mọi endpoint |
 | 409 | `already_registered` | Không | Đã có đăng ký tham dự `registered` ở event; `errors.registration_id` | API-17 |
-| 409 | `participation_conflict` | Không | Đã có bản ghi tham gia đang hoạt động ở event: với API-17 là đơn trình bày `pending`/`approved` (đăng ký Attendee trùng trả `already_registered`); với API-21 là đăng ký Attendee `registered` hoặc một đơn `pending`/`approved` khác. `errors.participation_type` là loại của bản ghi đang có, kèm `errors.registration_id` hoặc `errors.submission_id` | API-17, API-21 |
-| 409 | `event_full` | Không (có thể thử lại sau nếu có người hủy) | Hết chỗ | API-17 |
-| 409 | `event_not_open_for_registration` | Không | `errors.reason`: `cancelled`, `completed`, `registration_closed` | API-17, API-20 |
+| 409 | `already_applied` | Không | **[v1.4]** Đã có đơn đăng ký `pending` ở event; `errors.registration_id` | API-17 |
+| 409 | `participation_conflict` | Không | Đã có bản ghi tham gia đang hoạt động ở event: với API-17 là đơn trình bày `pending`/`approved` (đăng ký Attendee trùng trả `already_registered`); với API-21 là đăng ký Attendee `registered` (**v1.4:** hoặc `pending`) hoặc một đơn `pending`/`approved` khác. `errors.participation_type` là loại của bản ghi đang có, kèm `errors.registration_id` hoặc `errors.submission_id` | API-17, API-21 |
+| 409 | `event_full` | Không (có thể thử lại sau nếu có người hủy) | Hết chỗ. **v1.4:** ở API-17 là kiểm tra lúc nộp đơn (không giữ suất); ở API-50 là hết suất lúc duyệt, đơn giữ `pending`; `errors.capacity` | API-17, API-50 |
+| 409 | `event_not_open_for_registration` | Không | `errors.reason`: `cancelled`, `completed`, `registration_closed` (nộp đơn); **v1.4:** thêm `started` (duyệt khi `starts_at <= now`) | API-17, API-20, API-50, API-51 |
 | 409 | `cancellation_window_closed` | Không | Quá hạn hủy đăng ký tham dự | API-20 |
 | 409 | `event_not_open_for_speaker_applications` | Không | Event không cho thao tác Speaker này; `errors.reason`: `cancelled`, `completed`, `disabled` (`speaker_applications_enabled = false`, chỉ khi nộp và sửa), `closed` (quá hạn nộp đơn khi nộp và sửa; đã tới `starts_at` khi duyệt) | API-21, API-24 (sửa), API-25 (`cancelled`, `completed`), API-26, API-27 (`cancelled`, `completed`), API-40, API-41 |
 | 409 | `submission_not_pending` | Không | Trạng thái đơn không cho phép thao tác; `errors.status` là trạng thái hiện tại. Sửa đơn không `pending`; duyệt đơn `rejected`/`withdrawn`; từ chối đơn `approved`/`withdrawn`; rút đơn `rejected`; quản lý tệp của đơn `rejected`/`withdrawn` | API-24..28, API-40, API-41 |
-| 409 | `withdrawal_window_closed` | Không | Rút đơn khi `now >= starts_at` | API-25 |
+| 409 | `withdrawal_window_closed` | Không | Rút đơn khi `now >= starts_at` (**v1.4:** cả rút đơn đăng ký `pending` ở API-20) | API-25, API-20 |
 | 409 | `speaker_limit_reached` | Không | Đã đủ `max_speakers` Speaker đã duyệt; `errors.max_speakers` | API-40 |
 | 409 | `speaker_limit_below_approved` | Không | `max_speakers` mới nhỏ hơn `approved_speaker_count`; `errors.approved_speaker_count`, `errors.max_speakers` | API-32 |
 | 409 | `materials_window_closed` | Không | `now >= coalesce(speaker_materials_closes_at, starts_at)` | API-26, API-27, API-28 |
 | 409 | `upload_not_pending` | Không | Tệp không còn ở `pending` (đã `rejected`, `expired`, `superseded`, `deleted` hoặc bị lượt khởi tạo mới thay thế); lưới an toàn khi vi phạm `uq_speaker_submission_files_one_active`/`_one_pending` | API-26 (race), API-27, API-28 |
 | 409 | `upload_expired` | Không (khởi tạo lại) | Hoàn tất khi `now >= upload_expires_at + pending_upload_grace_seconds` | API-27 |
-| 409 | `upload_limit_reached` | Có, khi lượt cũ nhất ra khỏi cửa sổ 60 phút | Đơn đã có `max_upload_inits_per_hour` (mặc định 5) dòng tệp tạo trong 60 phút gần nhất; `errors.limit`, `errors.window_seconds` | API-26 |
+| 409 | `upload_limit_reached` | Có, khi lượt cũ nhất ra khỏi cửa sổ 60 phút | Cặp (user, event) đã có `max_upload_inits_per_hour` (mặc định 5) dòng tệp tạo trong 60 phút gần nhất, tính xuyên mọi đơn của user ở event; `errors.limit`, `errors.window_seconds` | API-26 |
 | 409 | `invalid_state_transition` | Không | Chuyển trạng thái event hoặc email không hợp lệ; `errors.from`, `errors.to` | API-32..35, API-48 |
+| 409 | `last_admin_protected` | Không | **Đã hiện thực & kiểm chứng cục bộ (V52):** hạ Admin `active` cuối cùng (`src/errors.rs` `LastAdminProtected`, `tc_role_07..09`, `role_concurrency::*`) | API-49 |
 | 409 | `capacity_below_registrations` | Không | Capacity mới nhỏ hơn số đã đăng ký | API-32 |
-| 409 | `applicant_not_active` | Không | Người nộp đơn đang bị khóa tại thời điểm duyệt | API-40 |
+| 409 | `applicant_not_active` | Không | Người nộp đơn đang bị khóa tại thời điểm duyệt | API-40, API-50 |
+| 409 | `registration_not_pending` | Không | **[v1.4]** Duyệt hoặc từ chối đơn không còn `pending` (đã `rejected`/`cancelled`, hoặc quyết định ngược với trạng thái hiện tại); `errors.status` | API-50, API-51 |
+| 409 | `registration_not_active` | Không | **[v1.4]** Hủy/rút bản ghi đã `rejected`; `errors.status` | API-20 |
+| 409 | `application_limit_reached` | Không | **[v1.4]** Đã đủ `max_applications_per_event` đơn của (event, user); `errors.limit` | API-17 |
 | 429 | `too_many_requests` | Có, sau `Retry-After` | Vượt rate limit (thường do proxy trả) | Mọi endpoint |
 | 500 | `internal_server_error` | Có thể | Lỗi không mong đợi (body do Loco sinh); kể cả bộ đếm lệch khi giảm (guarded decrement khớp 0 dòng); lỗi ký URL cục bộ, credential ký không hợp lệ hoặc thiếu cấu hình storage (API-26, API-29, API-42; ký không gọi mạng); ở API-27 khi `stat` thành công nhưng thiếu `content_length` hoặc lỗi storage không phân loại được (dòng giữ `pending`, 4.5.9) | Mọi endpoint |
 | 503 | `service_unavailable` | Có, sau `Retry-After` | Lock timeout, DB tạm không sẵn sàng; ở API-27 khi xác minh object gặp lỗi storage tạm thời (timeout, mạng, `5xx`) hoặc storage trả `403` (không xác định, giới hạn thử lại ở 4.5.9). Lỗi ký URL hay cấu hình storage không bao giờ là `503` | Mọi endpoint (lock, DB); riêng nhánh storage chỉ ở API-27 |
 
-Mã validation thường gặp trong `errors.<field>[i].code`: `length`, `range`, `required_for_location_type`, `after_starts_at`, `starts_in_past`, `deadline_after_start`, `registration_closes_in_past`, `invalid_status`, `invalid_datetime`, `invalid_location_type`, `extension_not_allowed`, `content_type_mismatch`, và bốn mã tệp của API-27 ở trên.
+Mã validation thường gặp trong `errors.<field>[i].code`: `length`, `range`, `required_for_location_type`, `after_starts_at`, `starts_in_past`, `deadline_after_start`, `registration_closes_in_past`, `invalid_status`, `invalid_datetime`, `invalid_location_type`, `extension_not_allowed`, `content_type_mismatch`, và bốn mã tệp của API-27 ở trên; **v1.4:** `required`, `length` (kèm `min`, `max`) cho `reason` và `review_note`.
 
 **Hiện trạng v1.2.** Danh mục trên `main` còn `already_speaker`, `application_already_pending`, `application_not_pending` và các mã validation `speaker_required`, `speaker_not_eligible`, `invalid_speaker_id`; `applicant_not_active` mang nghĩa "người nộp đơn Speaker toàn cục bị khóa hoặc không còn là `user`". **Chuyển đổi.** M2 bỏ ba mã validation gắn với `speaker_id`; M3 bỏ ba mã của đơn Speaker toàn cục và đổi nghĩa `applicant_not_active`; các mã mới xuất hiện cùng endpoint của chúng (M1: `participation_conflict`; M2: `speaker_limit_below_approved`; M3: các mã đơn trình bày; M4: các mã tệp).
 
@@ -5942,10 +6959,13 @@ Mã validation thường gặp trong `errors.<field>[i].code`: `length`, `range`
 
 | SQLSTATE | Constraint / index | `error` | Từ phase |
 |---|---|---|---|
-| `23505` | `uq_event_participations_active` | `participation_conflict` (service đã trả `already_registered` cho trùng cùng loại trước khi tới lưới này) | M1 |
+| `23505` | `uq_event_participations_active` | `participation_conflict` (service đã trả `already_registered`, và ở v1.4 `already_applied`, cho trùng cùng loại trước khi tới lưới này) | M1 |
 | `23514` | `ck_events_registered_count_range` | `event_full` | v1.2, giữ |
 | `23514` | `ck_events_approved_speaker_count_range` | `speaker_limit_reached` | M1 |
 | `23505` | `uq_speaker_submission_files_one_active`, `uq_speaker_submission_files_one_pending` | `upload_not_pending` | M4 |
+| `23505` | `uq_attendee_applications_participation` | `internal_server_error` (bất biến "một đơn mỗi bản ghi" bị vi phạm: lỗi code) | R1 (Đề xuất v1.4) |
+| `23503` | `fk_attendee_applications_participation` | `internal_server_error` (đơn trỏ vào bản ghi không phải `attendee`: lỗi code) | R1 (Đề xuất v1.4) |
+| `23514` | `ck_attendee_applications_reason`, `ck_attendee_applications_note` | `validation_failed` (lưới an toàn của độ dài; service đã kiểm tra trước) | R1 (Đề xuất v1.4) |
 
 **Hiện trạng v1.2.** Bảng có `23505 uq_speaker_applications_one_pending → application_already_pending` và `23505 uq_event_registrations_event_user → already_registered`; hai hàng này bị gỡ ở M3 và M1.
 
@@ -5957,8 +6977,11 @@ Mã validation thường gặp trong `errors.<field>[i].code`: `length`, `range`
 | Unauthorized | Extractor JWT | 401 | `warn` (không log token) | Client đăng nhập lại |
 | Forbidden | `RequireAdmin`, policy | 403 / 404 | `warn` kèm actor, resource | — |
 | Not found | Truy vấn trả rỗng | 404 | `info` | — |
-| Tham gia trùng hoặc xung đột loại | Service sau khóa event; lưới an toàn `23505` trên `uq_event_participations_active` | 409 `already_registered` / `participation_conflict` | `info` | SPA điều hướng tới bản ghi hiện có |
+| Tham gia trùng hoặc xung đột loại | Service sau khóa event; lưới an toàn `23505` trên `uq_event_participations_active` | 409 `already_registered` / `already_applied` (v1.4) / `participation_conflict` | `info` | SPA điều hướng tới bản ghi hiện có |
 | Capacity exceeded | Service sau khóa; lưới an toàn `23514` trên `ck_events_registered_count_range` | 409 `event_full` | `info` | — |
+| **[v1.4]** Hết suất khi duyệt | Service sau khóa; lưới an toàn `23514` trên `ck_events_registered_count_range` | 409 `event_full` (đơn giữ `pending`) | `info` | Admin từ chối, chờ có người hủy, hoặc tăng `capacity` |
+| **[v1.4]** Đơn không còn chờ duyệt | Service sau khóa (trạng thái đọc lại) | 409 `registration_not_pending` | `info` | Làm mới hàng đợi |
+| **[v1.4]** Vượt hạn mức nộp lại | Service sau khóa | 409 `application_limit_reached` | `info` | Liên hệ Admin |
 | Vượt giới hạn Speaker | Service sau khóa event; lưới an toàn `23514` trên `ck_events_approved_speaker_count_range` | 409 `speaker_limit_reached` | `info` | Admin tăng `max_speakers` hoặc chờ Speaker rút đơn |
 | Tranh chấp đồng thời | Khóa dòng xếp hàng; `55P03` khi chờ quá `lock_timeout` | 503 + `Retry-After: 1` | `warn` | Client retry có jitter |
 | Invalid state transition | Service | 409 | `info` | — |
@@ -5980,7 +7003,7 @@ Mã validation thường gặp trong `errors.<field>[i].code`: `length`, `range`
 
 **Không retry (vĩnh viễn hoặc do dữ liệu):** mọi lỗi validation (kể cả tệp không đạt kiểm tra), `401`, `403`, `404`, `409`, lỗi ký URL hoặc cấu hình storage cục bộ (`500`), `stat` thiếu `content_length` (`500`), SMTP 5xx, địa chỉ email sai, lỗi render template, lỗi deserialize payload job.
 
-Phía SPA: chỉ tự động retry `408`, `429`, `503` và lỗi mạng, tối đa 3 lần, backoff có jitter, tôn trọng `Retry-After`. `POST` đăng ký tham dự và nộp đơn an toàn để retry vì trùng sẽ nhận `409 already_registered` hoặc `409 participation_conflict` kèm id của bản ghi đã tạo; duyệt, từ chối, rút đơn và hoàn tất tải lên lặp lại trả `200` không đổi gì (8.1).
+Phía SPA: chỉ tự động retry `408`, `429`, `503` và lỗi mạng, tối đa 3 lần, backoff có jitter, tôn trọng `Retry-After`. `POST` đăng ký tham dự và nộp đơn an toàn để retry vì trùng sẽ nhận `409 already_registered`, `409 already_applied` (v1.4) hoặc `409 participation_conflict` kèm id của bản ghi đã tạo; duyệt, từ chối, rút đơn và hoàn tất tải lên lặp lại trả `200` không đổi gì (8.1).
 
 ### 12.5. Reliability theo thành phần
 
@@ -5997,7 +7020,7 @@ Phía SPA: chỉ tự động retry `408`, `429`, `503` và lỗi mạng, tối 
 
 ## 13. Configuration & Environment
 
-Mục này mô tả cấu hình theo ba lớp: **Hiện trạng v1.2** (các file `config/development.yaml`, `config/test.yaml`, `config/production.yaml` trên `main`, trong đó production có CORS cho `FRONTEND_ORIGIN` và CSP `connect-src 'self'`, không có `storage:` và không có middleware `static`), **Đích v1.3** (Vite SPA phục vụ bởi Loco cùng origin, object storage riêng tư cho tệp trình bày, không CORS ở API) và **Chuyển đổi** (thay đổi theo pha, xem 16.3). Văn bản không gắn nhãn mô tả đích v1.3; chưa có file cấu hình nào của đích v1.3.
+Mục này mô tả cấu hình theo ba lớp: **Hiện trạng v1.2** (lịch sử `config/development.yaml`, `config/test.yaml`, `config/production.yaml` trước chuyển đổi, từng bật CORS cho `FRONTEND_ORIGIN` và không có `storage:`/`static`), **Đích v1.3** (Vite SPA phục vụ bởi Loco cùng origin, object storage riêng tư cho tệp trình bày, không CORS ở API — đã hiện thực trong `config/*.yaml`) và **Chuyển đổi** (thay đổi theo pha, xem 16.3). Các phần không gắn nhãn v1.2 trong mục này mô tả cấu hình đích v1.3 hiện hành.
 
 ### 13.1. Cơ chế config của Loco
 
@@ -6030,7 +7053,7 @@ Mục này mô tả cấu hình theo ba lớp: **Hiện trạng v1.2** (các fil
 |---|---|---|---|
 | `LOCO_ENV` | Có | `production` | Chọn config |
 | `DATABASE_URL` | Có | `postgres://app_runtime:<secret>@db:5432/events?sslmode=require` | SeaORM |
-| `QUEUE_URL` | Có | `postgres://app_queue:<secret>@db:5432/events?sslmode=require` | Postgres queue |
+| `QUEUE_URL` | Có | `postgres://app_queue:<secret>@db:5432/events?sslmode=require` | Postgres queue; role `app_queue`, không bao giờ `app_owner` (11.15) |
 | `JWT_SECRET` | Có | `<base64, 64 byte>` | JWT |
 | `HOST` | Có | `https://app.example.com` | `server.host`. Đích v1.3: cùng origin với SPA (Hiện trạng v1.2: `https://api.example.com`) |
 | `FRONTEND_URL` | Có | `https://app.example.com` | Link trong email. Bằng origin công khai của ứng dụng (cũng là origin của API) |
@@ -6227,8 +7250,8 @@ settings:
     upload_url_ttl_seconds: 600   # TTL URL PUT ký trước [Target]
     download_url_ttl_seconds: 300 # TTL URL GET ký trước [Target]
     pending_upload_grace_seconds: 3600
-    max_upload_inits_per_hour: 5  # số lần khởi tạo tải lên mỗi đơn trong 60 phút [Target]
-    ended_file_retention_days: 30 # tệp của đơn bị từ chối, rút, hoặc event bị hủy [Target]
+    max_upload_inits_per_hour: 5  # số lần khởi tạo tải lên mỗi (user, event) trong 60 phút [Target]
+    ended_file_retention_days: 30 # tệp của đơn bị từ chối, rút, event bị hủy, hoặc đơn pending ở event completed [Target]
     cleanup_batch_size: 100
     missing_object_reported_as_not_found: true # mặc định tới khi V19 chạy cho chính môi trường này (4.5.9, 11.18.5, 13.4.1)
     storage_public_origin: <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>
@@ -6248,9 +7271,9 @@ Khác biệt so với tài liệu v1.2: bản v1.2 của ví dụ này còn ghi 
 | `allowed_kinds` | `[pdf, pptx]` | Tập con không rỗng của `pdf`, `pptx` | Loại tệp được chấp nhận ở API-26. Thêm loại mới đòi sửa `ck_speaker_submission_files_kind` và `..._content_type` |
 | `upload_url_ttl_seconds` | `600` | 60 đến 3600 | Thời hạn của URL PUT ký trước; cũng là giá trị của `upload_expires_at` |
 | `download_url_ttl_seconds` | `300` | 30 đến 900 | Thời hạn của URL GET ký trước |
-| `pending_upload_grace_seconds` | `3600` | 0 đến 86400 | Thời gian chờ thêm sau `upload_expires_at` trước khi dòng `pending` chuyển `expired` và trước khi complete bị từ chối (4.5.3) |
-| `max_upload_inits_per_hour` | `5` | 1 đến 50 | Số dòng `speaker_submission_files` tối đa được tạo cho một đơn trong 60 phút gần nhất; vượt thì API-26 trả `409 upload_limit_reached` (4.5.3). Vì `upload_url_ttl_seconds` không quá 3600, đây cũng là số URL PUT còn hiệu lực tối đa của một đơn |
-| `ended_file_retention_days` | `30` | 1 đến 3650 | Số ngày giữ tệp `active` của đơn bị từ chối hoặc rút, hoặc của event bị hủy, trước khi chuyển `deleted` (Q43) |
+| `pending_upload_grace_seconds` | `3600` | 0 đến 86400 | Thời gian chờ thêm sau `upload_expires_at` trước khi dòng `pending` chuyển `expired` và trước khi complete bị từ chối (4.5.3); đồng thời là biên an toàn trước khi xóa object (4.5.6) |
+| `max_upload_inits_per_hour` | `5` | 1 đến 50 | Số dòng `speaker_submission_files` tối đa được tạo cho một cặp (user, event) trong 60 phút gần nhất, tính xuyên mọi đơn; vượt thì API-26 trả `409 upload_limit_reached` (4.5.3). Vì `upload_url_ttl_seconds` không quá 3600, đây cũng là số URL PUT còn hiệu lực tối đa của một (user, event) |
+| `ended_file_retention_days` | `30` | 1 đến 3650 | Số ngày giữ tệp `active` của đơn bị từ chối hoặc rút, của event bị hủy, hoặc của đơn chưa được duyệt khi event hoàn thành (tính từ `events.completed_at`; mặc định đề xuất), trước khi chuyển `deleted` (Q43) |
 | `cleanup_batch_size` | `100` | 1 đến 1000 | Số dòng xử lý mỗi lượt của task `submission_file_cleanup` |
 | `missing_object_reported_as_not_found` | `true` | `true`, `false` | `true` khi V19 xác nhận storage của môi trường này trả NotFound cho khóa không tồn tại với khóa ứng dụng theo phương án A (11.18.5); `false` cho phương án dự phòng B. Giá trị mặc định `true` được giữ cho tới khi V19 đã chạy cho **chính môi trường triển khai đó**; chỉ kết quả V19 của môi trường đó mới xác nhận `true` (đạt) hoặc buộc đổi sang `false` (không đạt). Kết quả đạt ở môi trường khác không được tính (MinIO ở dev hoặc CI không thay cho S3 ở staging hay production, và ngược lại). Trước khi V19 của môi trường được ghi nhận, bước 2 của probe không đạt (`check = not_found_semantics`, 4.5.9) là tín hiệu để đặt `false`. Giá trị chỉ đổi mức log của `403` khi `stat` và bước 2 của probe; trong cả hai trường hợp `403` không bao giờ dẫn tới `file_missing` (4.5.9) |
 | `storage_public_origin` | từ `STORAGE_PUBLIC_ORIGIN` | origin hợp lệ, không path | Origin của URL ký trước; khớp với CSP và CORS của bucket |
@@ -6274,6 +7297,21 @@ Các ràng buộc giữa tham số thông báo đã có (`outbox_lease_seconds >
 - **Header cache.** `static.cache_control` áp một giá trị cho mọi tệp tĩnh, kể cả `index.html`; không phân biệt được tệp có hash trong tên và `index.html`. Thiết kế: để trống `cache_control` ở Loco và để nginx (14.1) đặt `Cache-Control` dài hạn cho `/assets/*` và `no-cache` cho `index.html`.
 - **Tệp nhúng vào binary.** Loco có feature `embedded_assets` để nhúng tệp tĩnh vào binary; thiết kế không dùng (copy thư mục build vào image đơn giản hơn và không đổi feature của `loco-rs` cho mục đích này).
 - **Development và test không bật `static`.** Dev dùng Vite dev server với proxy `/api` tới `localhost:5150`, nên dev cũng là cùng origin; test không phục vụ SPA.
+
+#### 13.4.4. Khối `settings.registration` (Đề xuất v1.4)
+
+Cấu hình đề xuất cho đăng ký dựa trên duyệt (chưa tồn tại trong `config/*.yaml`; chỉ thêm khi R2 được hiện thực). Không có biến môi trường mới và không có cờ bật/tắt tính năng: v1.4 thay hành vi, không chạy song song với v1.3 (14.6, 16.7).
+
+```yaml
+settings:
+  registration:
+    reason_min_length: 10          # ký tự sau trim; không nhỏ hơn 10 (khớp ck_attendee_applications_reason)
+    reason_max_length: 1000        # không lớn hơn 1000 (khớp ck_attendee_applications_reason)
+    review_note_max_length: 1000   # không lớn hơn 1000 (khớp ck_attendee_applications_note)
+    max_applications_per_event: 5  # 1..20; số bản ghi attendee tối đa mỗi (event, user), Q55
+```
+
+Kiểm tra lúc boot (mở rộng 13.4.2): app từ chối khởi động nếu `reason_min_length < 10`, `reason_max_length > 1000`, `review_note_max_length > 1000`, `reason_min_length > reason_max_length`, hoặc `max_applications_per_event` ngoài `1..20`. Lý do: giới hạn CHECK của DB là lớp cuối; cấu hình chỉ được **thu hẹp**, muốn nới phải có migration. Cấu hình email dùng nguyên `settings` của outbox và SMTP (10.7, 10.4.7); không thêm cấu hình hạn mức mới.
 
 ### 13.5. Khác biệt theo môi trường
 
@@ -6441,7 +7479,17 @@ Quy trình đã hiện thực ở `deploy/release.sh` (Phase 6):
 5. Deploy `api`; proxy chỉ chuyển traffic khi `/_readiness` trả `200`.
 6. Smoke test: `/_ping`, đăng nhập, liệt kê event; từ v1.3 thêm tải `index.html` của SPA, chương trình công khai (API-16) và (từ M4) khởi tạo/hoàn tất một tệp thử, cùng một lần chạy tay `event_platform-cli task submission_file_cleanup` để probe quyền storage (4.5.9); `storage_probe_failed` làm release không đạt.
 
-Migration mặc định phải tương thích ngược với bản code đang chạy (expand → migrate → contract). **Ngoại lệ của chuyển đổi v1.3:** M1 (đổi tên bảng), M2 (backfill từ `events.speaker_id`, không được chạy song song với binary M1 còn ghi cột này), M3 (thay `ck_users_role`) và M5 (xóa cột) chạy khi API và worker đã dừng; mỗi phase M được sao lưu (`pg_dump`, và từ M4 cả bucket) trước khi migrate. Bảng tương thích từng phase, điểm quay lại và đường phục hồi ở 16.3.8 và 16.3.9.
+Migration mặc định phải tương thích ngược với bản code đang chạy (expand → migrate → contract). **Ngoại lệ (migration không tương thích ngược):** M1 (đổi tên bảng), M2 (backfill từ `events.speaker_id`, không được chạy song song với binary M1 còn ghi cột này), M3 (thay `ck_users_role`) và M5 (xóa cột), cùng mọi migration không tương thích ngược sau này, phải chạy khi API, worker và scheduler đã dừng; mỗi phase M được sao lưu (`pg_dump`, và từ M4 cả bucket) trước khi migrate.
+
+**Hiện trạng `deploy/release.sh` sau khắc phục Phase 6 (`--maintenance`, V51).** Trước đây (`ce151f1`), `release.sh` chỉ chạy `migrate` (bước 2/6) khi `api` và `worker` cũ vẫn chạy. Sau đợt khắc phục trên `main` (2026-11-15), `deploy/release.sh` hỗ trợ cờ `--maintenance` (thêm `--m5-dir DIR`, `--m5-gate auto|always`, `--backup-dir DIR`, `--stop-timeout SEC`) và từ chối chạy migration không tương thích ngược nếu thiếu `--maintenance`. Khi bật `--maintenance`, script dừng `api` và `worker` (gồm scheduler), kiểm tra fail-closed không còn container `api`/`worker` sống và không còn kết nối `app_runtime`/`app_queue` trong `pg_stat_activity`, chạy `pg_dump` trước migrate, gọi cổng M5 (`deploy/m5_gate.sh`) rồi mới `migrate` -> `db-grants` -> `doctor` -> khởi động lại `worker` và `api`.
+
+**Kiểm chứng và phần còn chờ (V51 = Partially Verified).** Logic fail-closed của `--maintenance` và các câu truy vấn kiểm tra PostgreSQL 17 thật đã vượt qua `deploy/rehearsals/test_m5_gate_and_release.sh` (dùng stub `docker compose` CLI). Phần còn **Pending** trước cutover thật: diễn tập end-to-end trên stack Docker Compose đa container với binary cũ đang chạy thật và ghi biên bản/chữ ký vận hành vào runbook (TC-MIG-09, V51). P6-R chỉ đánh giá lại, không phải nơi tạo công cụ này.
+
+**Cách chuyển đổi M1–M5 đã được thực hiện: chưa xác minh.** Repo không có runbook, ghi chú `.agents` hay báo cáo nào ghi lại một cutover dừng-rồi-migrate trên cơ sở dữ liệu có dữ liệu; các lần chạy `release.sh` được ghi nhận (`.agents/tasks/phase6/verification-notes.md`, `docs/load-test-report.md`) đều trên DB lạnh/trống hoặc stack loadtest rồi hủy, và M1–M5 nằm trong một commit (`2ca3d35`). Đây là một điểm lịch sử chưa xác minh, không phải bằng chứng rằng cutover đã được diễn tập.
+
+**Đề xuất v1.4 (Proposed): phát hành đăng ký dựa trên duyệt.** Khác biệt về *hành vi*, không chỉ schema: binary v1.3 còn chạy sau khi schema v1.4 đã áp dụng sẽ tiếp tục xác nhận đăng ký ngay và vượt qua duyệt. Vì vậy R1..R3 phải phát hành **cùng một lần** theo thủ tục dừng-rồi-migrate của `deploy/release.sh --maintenance`: dừng `api`, `worker`, scheduler v1.3 → chạy `m20261401` (cộng thêm, nhanh) và áp `harden.sql` → khởi động binary v1.4 → kiểm tra không còn instance v1.3 → smoke test (nộp đơn trả `pending`, `registered_count` không đổi, duyệt tăng đúng một). `m20261402` và bật ghi outbox thuộc R4, chạy sau theo trình tự ở 10.15. Hoàn tác binary khi đã có bản ghi `pending`/`rejected` không được hỗ trợ (6.14). Chưa có diễn tập nào cho v1.4 (V56 Pending).
+
+Bảng tương thích từng phase, điểm quay lại và đường phục hồi ở 16.3.8 và 16.3.9.
 
 ### 14.7. HTTPS, lưu trữ, backup
 
@@ -6471,7 +7519,7 @@ Phục vụ SPA qua CDN **cùng origin** (CDN đứng trước proxy cho `/asset
 
 **Hiện trạng v1.2.** Bộ test trên `main` (sau các bản sửa Phase 6 WS-D) gồm 133 unit test (1 test bị `ignore`) và 465 integration test, tất cả đều qua (`.agents/tasks/phase6/verification-notes.md`, "ws-D app fixes"). Bộ test mã hóa mô hình Speaker toàn cục của v1.2: helper `create_speaker`, `make_speaker`, `insert_event(.., speaker_id, ..)`, `valid_application_body` trong `tests/support/mod.rs`, và hơn một nửa số file test tham chiếu `speaker_id`, `speaker_applications`, `speaker_profiles` hoặc `event_registrations` (15.7 liệt kê từng file).
 
-**Đích v1.3.** Mục này là **đặc tả test** cho kiến trúc đích; chưa có test nào trong số các họ TC-EVT, TC-PART, TC-SUB, TC-REV, TC-FILE, TC-PRG, TC-NOTI, TC-ROLE, TC-MIG được viết. Mỗi phase M1 đến M5 (16.4) chỉ được coi là xong khi các test của nó (15.7, cột Phase) qua và bộ test hồi quy (15.3.2, 15.4, 15.4.1) vẫn xanh với assertion không đổi.
+**Đích v1.3.** Mục này là đặc tả test cho kiến trúc đích (`TC-EVT`, `TC-PART`, `TC-SUB`, `TC-REV`, `TC-FILE`, `TC-PRG`, `TC-NOTI`, `TC-ROLE`, `TC-MIG`). Hành vi tương ứng đã được hiện thực và chạy xanh trong `src/` (`153` lib / `1` `#[ignore]` là `argon2id_release_timing`), `tests/` (`442`), `tests_e2e/` (`312`) và `frontend/` Vitest (`24`) — tổng `0` thất bại sau lần sửa mã cuối; bảng ánh xạ đầy đủ từng họ `TC-*` sang file và tên test thực tế trên đĩa (`V30`) nằm ở mục 15.7. Mỗi phase M1 đến M5 (16.4) chỉ được coi là xong khi các test của nó qua và bộ test hồi quy (15.3.2, 15.4, 15.4.1) vẫn xanh với assertion không đổi.
 
 **Chuyển đổi.** Việc viết lại test đi cùng từng phase, không dồn về cuối: mỗi phase thay những test mà nó làm mất hiệu lực trong cùng release (15.7). Không được tắt (`#[ignore]`) hay xóa test cũ mà chưa có test thay thế được ghi trong 15.7.
 
@@ -6502,7 +7550,7 @@ Phục vụ SPA qua CDN **cùng origin** (CDN đứng trước proxy cho `/asset
 | API | HTTP qua `request::<App>` | Status code, body lỗi, header `Location`, `ListResponse` của chương trình công khai | `tests/requests` |
 | Database transaction | Rollback giữ nguyên dữ liệu, constraint chặn dữ liệu sai | Insert trực tiếp vi phạm `ck_events_registered_count_range`, `uq_event_participations_active`, `ck_speaker_submission_files_status` bị từ chối | `tests/models` |
 | Authentication | Login, token hết hạn, token sai chữ ký, `token_version` lệch, user bị khóa | Token cũ sau reset mật khẩu → `401` | `tests/requests/auth` |
-| Authorization | Ma trận 7.13 | Mỗi ô ❌ trong ma trận có ít nhất một test (TC-AZ-*, TC-ROLE-*) | `tests/requests/authz` |
+| Authorization | Ma trận 7.13 | Mỗi ô ❌ trong ma trận có ít nhất một test (TC-AZ-*, TC-ROLE-*); ô mới của API-49 do TC-AZ-11 và TC-ROLE-06 đến TC-ROLE-09 | `tests/requests/authz` |
 | Worker | `perform` với từng nhánh | Bản ghi `sent` không bị gửi lại | `tests/workers` |
 | Email | Nội dung, người nhận, escaping, link | Template với `title = "<script>"` được escape; template không có thông tin Speaker | `tests/workers`, snapshot |
 | Concurrency | Nhiều task tokio song song, mỗi task một connection | 15.3.2 (TC-CON), 15.3.5 (TC-PART, TC-REV), 15.4 (TC-LEASE, TC-PUB-CON-01) | `tests/services` |
@@ -6518,13 +7566,14 @@ Phục vụ SPA qua CDN **cùng origin** (CDN đứng trước proxy cho `/asset
 | Họ | Nội dung | So với v1.2 | Phase phải qua (16.4) |
 |---|---|---|---|
 | TC-AUTH-*, TC-AUTHMAIL-*, TC-AUTH-STALE-*, TC-QUEUE-RETRY-01 | Xác thực, email xác thực, thế hệ yêu cầu, retry của Loco | Giữ nguyên | Mọi phase (hồi quy) |
-| TC-CON-01..05 | Đăng ký tham dự đồng thời, sức chứa | Giữ; đổi tên bảng và fixture | M1 trở đi (hồi quy) |
+| TC-CON-01..05 | Đăng ký tham dự đồng thời, sức chứa | Giữ; đổi tên bảng và fixture. **Đề xuất v1.4:** kỳ vọng đổi (tranh suất chuyển từ nộp đơn sang duyệt), xem 15.7.4 | M1 trở đi (hồi quy); v1.4: R2 |
 | TC-PUB-01, 03, 04, TC-PUB-CON-01 | Publish idempotent, một outbox | Giữ; người gọi là Admin, đường dẫn API-34 | M2 trở đi |
 | TC-OBX-*, TC-WRK-*, TC-MAIL-*, TC-FAN-*, TC-FAN-BOUND-01, TC-RETRY-*, TC-LEASE-*, TC-EMAIL-LEASE-* | Outbox, worker, fan-out, retry, lease | Giữ; chỉ đổi fixture (15.7) | Mọi phase (hồi quy, TC-NOTI-03) |
 | TC-AZ-07, TC-AZ-09 | Hủy đăng ký của người khác; Admin khóa Admin | Giữ | M1 trở đi |
 | TC-AZ-01..06, TC-AZ-08 | Phân quyền theo mô hình mới | **Viết lại** (15.3.3) | M2 (TC-AZ-04: M3) |
 | TC-EVT-nn | Quản lý event chỉ Admin, publish không cần Speaker, cấu hình hạn và giới hạn | Mới | M2 (TC-EVT-04: M3) |
 | TC-PART-nn | Một loại tham gia mỗi người mỗi event, chuyển loại, tranh suất cuối | Mới | M1 (mức DB và Attendee), M3 (mức API) |
+| **TC-APP-01..27, TC-CON-06..10, TC-MIG-10..12, TC-NOTI-10..13** (**Đề xuất v1.4**) | Đăng ký dựa trên duyệt: đơn không chiếm suất, duyệt chiếm đúng một suất, đồng thời, đăng ký lại, phân quyền, quyền riêng tư, chuyển đổi dữ liệu, thông báo | Mới (Proposed; chưa có mã) | R1..R4 (16.7) |
 | TC-SUB-nn | Nộp, sửa, rút đơn trình bày | Mới | M3 |
 | TC-REV-nn | Duyệt, từ chối, giới hạn Speaker, đồng thời | Mới | M3 |
 | TC-FILE-nn | Tệp trình bày, presigned URL, dọn dẹp | Mới | M4 |
@@ -6533,6 +7582,10 @@ Phục vụ SPA qua CDN **cùng origin** (CDN đứng trước proxy cho `/asset
 | TC-ROLE-nn | Không còn quyền Speaker toàn cục | Mới | M3 (TC-ROLE-04: M2, M3 và M5 theo từng mức) |
 | TC-MIG-nn | Chuyển đổi dữ liệu v1.2 sang v1.3 | Mới | M1 đến M5, mỗi test ở phase tương ứng |
 | TC-SPK-01, TC-SPK-02, TC-SPK-CON-01 | Đơn Speaker toàn cục | **Gỡ** (15.7) | Gỡ cùng M3 |
+
+Lưu ý ánh xạ: các tiêu chí nghiệm thu M3 và M4 ở 16.3 chỉ liệt kê `TC-SUB-01..08`, `TC-ROLE-01..05` và `TC-FILE-01..18`; các TC bổ sung TC-FILE-19..24, TC-SUB-09, TC-ROLE-06..09, TC-AZ-10 và TC-AZ-11 được ánh xạ sang hạng mục V tương ứng ở 18.4, không bị bỏ sót.
+
+Cập nhật sau đợt khắc phục trên `main` (2026-11-15, atop `ce151f1`): toàn bộ các test TC-FILE-19..24, TC-AZ-10, TC-AZ-11, TC-SUB-09, TC-NOTI-09, TC-ROLE-06..09, TC-AUTH-TIMING-01, TC-DB-QUEUE-01 và TC-MIG-01..08 đã được hiện thực và chạy xanh cục bộ (MinIO + PostgreSQL 17), kèm kịch bản `deploy/rehearsals/test_m5_gate_and_release.sh` cho TC-MIG-05 (a..h) và TC-MIG-09 (stub `docker compose` CLI); bảng ánh xạ TC → test (V30) nằm ở 15.7. Lưu ý: AWS S3 thật (V27, V28 AWS leg, V35 AWS leg) và diễn tập Compose đa container thật với binary cũ (V51) vẫn Pending.
 
 Quy ước cho test đồng thời: `503 service_unavailable` do `lock_timeout` (`Retry-After: 1`) được chấp nhận ở mọi nhánh, nhưng không được có `500`, không có SQLSTATE `40P01` (deadlock), và trạng thái cuối phải thỏa các database assertion. Test đua dùng `Barrier` và độ lệch nhỏ như đã làm ở Phase 3 (HANDOFF §2.4): đo độ chồng lấn, chỉ khẳng định các trạng thái cuối hợp lệ, không khẳng định rằng cả hai nhánh phải xảy ra; mỗi khóa được chứng minh bằng một test xác định riêng (`blocked_then` + `pg_blocking_pids`).
 
@@ -6582,10 +7635,12 @@ Ma trận phân quyền v1.2 gắn với Speaker sở hữu event. Ở v1.3 các
 | TC-AZ-01 | Người dùng thường không quản lý được event (thay cho: Speaker chưa được duyệt cố tạo event) | `u1` (role `user`, chưa tham gia event nào); `D` (draft); `E` | `u1` gọi API-31 (tạo, body hợp lệ), API-32 (sửa `D`), API-33 (xóa `D`), API-34 (publish `D`), API-35 (hủy `E`), API-36 (danh sách người tham dự `E`), API-30 (danh sách mọi event) | Mọi lời gọi `403 forbidden` (`RequireAdmin`); body đúng shape `ErrorDetail`, không lộ dữ liệu event | `COUNT(events)` không đổi; `D` vẫn `draft`, `published_at` NULL; `E` vẫn `published`; `COUNT(outbox_events) = 0` |
 | TC-AZ-02 | Speaker của event cũng không quản lý được event (thay cho: Speaker bị từ chối tạo event) | `u1` có đơn `approved` ở `E`; `u2` có đơn `rejected` ở `E`; role của cả hai là `user` | `u1` và `u2` lặp lại các lời gọi của TC-AZ-01 trên `E` và `D` | Mọi lời gọi `403 forbidden`; phê duyệt đơn không cấp quyền nào ngoài chính đơn của họ | Dữ liệu không đổi; `users.role = 'user'` của `u1`, `u2` (không bao giờ bị đổi bởi duyệt); `events.approved_speaker_count = 1` |
 | TC-AZ-03 | Thu hồi có hiệu lực ngay và JWT không mang vai trò (thay cho: Speaker bị thu hồi dùng token cũ) | `u1` đã đăng nhập, token `T` (claims `pid`, `exp`, `tv`); `admin` | Giải mã `T`; `admin` khóa `u1` (API-45); `u1` gọi API-08 với `T`; `u1` đăng nhập lại; `admin` mở khóa (API-46); `u1` đăng nhập | Claims của `T` chỉ gồm `pid`, `exp`, `tv` (không có role hay status); gọi với `T` sau khi khóa: `401 unauthorized`; đăng nhập khi đang khóa: `403 account_suspended`; sau mở khóa đăng nhập được, `user.role = user` | `users.token_version` tăng đúng 1 ở lần khóa; `status` lần lượt `suspended` rồi `active`; `role` không đổi |
-| TC-AZ-04 | Người dùng không thao tác được đơn trình bày của người khác (thay cho: user sửa event không thuộc quyền) | `u1` có đơn `S1` `pending` ở `E`; `u2` là user khác; `admin` | `u2` gọi API-23, API-24, API-25 trên `S1`; `admin` gọi API-24 (sửa) và API-25 (rút) trên `S1` | `u2`: `404 not_found`, body giống hệt khi đơn không tồn tại; `admin`: cũng `404 not_found`, vì route `/me/*` chỉ phục vụ đơn của chính actor (Admin xem đơn qua API-39 và không có API sửa hay rút đơn của người khác) | `S1` không đổi (`topic_title`, `speaker_bio`, `updated_at`, trạng thái của bản ghi tham gia vẫn `pending`) |
+| TC-AZ-04 | Người dùng không thao tác được đơn trình bày của người khác (thay cho: user sửa event không thuộc quyền) | `u1` có đơn `S1` `pending` ở `E`; `u2` là user khác; `admin` | `u2` gọi API-23, API-24, API-25 trên `S1`; `admin` gọi API-22, API-23, API-24 (sửa) và API-25 (rút) trên `S1` | `u2`: `404 not_found`, body giống hệt khi đơn không tồn tại; `admin`: cũng `404 not_found`, vì route `/me/*` chỉ phục vụ đơn của chính actor (Admin xem đơn qua API-39 và không có API sửa hay rút đơn của người khác); danh sách API-22 của `admin` không chứa `S1`; cùng `S1` qua API-39 → `200`. **Đã kiểm chứng (V43, V44):** `tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_admin` (`tests/requests/speaker_submissions.rs`) | `S1` không đổi (`topic_title`, `speaker_bio`, `updated_at`, trạng thái của bản ghi tham gia vẫn `pending`) |
 | TC-AZ-05 | Event draft chỉ Admin xem được (giữ ý nghĩa của v1.2, đổi chủ thể) | `D` (draft); `u1`; `u3` là Speaker đã duyệt của event khác; guest | guest, `u1`, `u3` gọi API-15 và API-16 trên `D`; `admin` gọi API-15; API-14 và API-30 | guest, `u1`, `u3`: `404 not_found`; `admin`: `200`; `D` không có trong API-14, có trong API-30 | Dữ liệu không đổi; `COUNT(event_participations WHERE event_id = D) = 0` |
 | TC-AZ-06 | Trường đặc quyền trong body bị bỏ qua (thay cho: Speaker giả mạo `speaker_id`) | `admin`, `u1`, `E` | (a) `admin` gọi API-31 với body thêm `created_by`, `status = published`, `registered_count = 5`, `approved_speaker_count = 5`, `published_at`, `speaker_id`. (b) `u1` gọi API-21 với body thêm `status = approved`, `participation_type = attendee`, `event_id`, `user_id`, `reviewed_by`, `review_note`. (c) `u1` gọi API-17 với body thêm `status = cancelled`, `participation_type = speaker` | Các lời gọi thành công (`201`) và bỏ qua mọi trường không thuộc DTO; không có lời gọi nào báo lỗi vì trường thừa | (a) `created_by = admin.id`, `status = draft`, `registered_count = 0`, `approved_speaker_count = 0`, `published_at` NULL. (b) bản ghi `speaker` `pending` của `u1` ở `E`, `reviewed_by` NULL, `review_note` NULL. (c) bản ghi `attendee` `registered`, `cancelled_at` NULL |
 | TC-AZ-08 | `online_url` chỉ lộ cho người được phép (`can_view_online_url`) | Event `online` `E_on` có `online_url`; `u1` `registered`; `u2` Speaker `approved`; `u3` Speaker `pending`; `u4` Speaker `rejected`; `u5` đã hủy đăng ký; `u6` chưa tham gia; `admin` | Guest và từng người gọi API-15 trên `E_on`; gọi API-14 và API-16 | `online_url` có giá trị với `u1`, `u2`, `admin`; `null` với guest, `u3`, `u4`, `u5`, `u6`; danh sách (API-14) và chương trình (API-16) không bao giờ có `online_url` | Dữ liệu không đổi; không có `online_url` trong log của request (quét log capture) |
+| TC-AZ-10 | Admin trên route `/me` là owner-only (đối ngẫu với route Admin) | `u1` có đăng ký attendee `R1` và đơn `S1` với tệp `F1` `active`; `u2`; `admin` (không phải chủ); đơn `S2` khác của `u1` với `F2` | `admin` và `u2` gọi API-19 (`R1`), API-22, API-23 (`S1`), API-29 (`S1`/`F1`); `admin` gọi API-36 (event của `R1`), API-39 (`S1`), API-42 (`S1`/`F1`); `admin` và `u1` gọi API-29 với `S1` + `F2` (trộn `submission_id` và `file_id`) và API-42 với `S1` + `F2` | `/me` với tài nguyên của người khác: `404 not_found`, body giống hệt khi id không tồn tại; API-22 của `admin` không chứa `S1`/`R1`; API-36/39/42 của `admin`: `200`; trộn id: `404` ở cả API-29 và API-42 (kể cả chủ) | Không có `url` ký trước nào được cấp cho `admin` ở API-29; dữ liệu không đổi. **Đã hiện thực & kiểm chứng (V43, V44 = Verified):** `tc_az_10_admin_on_me_registrations_gets_404_while_admin_attendee_route_returns_200` (`tests/requests/registrations_read.rs`), `tc_az_04_and_tc_az_10_submissions_me_routes_are_owner_only_even_for_admin` (`tests/requests/speaker_submissions.rs`) và `minio_admin_me_download_blocked_and_mixed_ids_return_404` (`tests/requests/submission_files.rs`) |
+| TC-AZ-11 | Phân quyền API-49 | `u1` (user), Admin, ẩn danh | `PATCH /admin/users/{id}/role` | `u1`: `403`; ẩn danh: `401`; Admin tự đổi: `403`; Admin đổi người khác: `200` | Không có tác dụng phụ ngoài việc đổi `role` và tăng `token_version` của người bị đổi khi vai trò thật sự thay đổi (đã có test `non_admins_get_403_and_anonymous_gets_401` và các test `change_role_*` trong `tests/requests/admin_users.rs`; chưa được chạy lại trong lượt rà soát tài liệu này) |
 
 #### 15.3.4. Quản lý event chỉ Admin (TC-EVT)
 
@@ -6601,7 +7656,7 @@ Ma trận phân quyền v1.2 gắn với Speaker sở hữu event. Ở v1.3 các
 
 #### 15.3.5. Tham gia event, đơn trình bày và duyệt (TC-PART, TC-SUB, TC-REV)
 
-**TC-PART: một loại tham gia hoạt động cho mỗi người trong mỗi event.** Mức DB và Attendee kiểm thử ở M1 (hàng thuộc `event_participations`); mức API với đơn trình bày kiểm thử ở M3.
+**TC-PART: một loại tham gia hoạt động cho mỗi người trong mỗi event.** Mức DB và Attendee kiểm thử ở M1 (hàng thuộc `event_participations`); mức API với đơn trình bày kiểm thử ở M3. **Đề xuất v1.4:** các kỳ vọng "xác nhận ngay" và kích hoạt lại bản ghi của TC-PART-03..09 là đường cơ sở v1.3 đã Verified; kỳ vọng mới ở 15.3.9 và danh sách test đổi/bị thay ở 15.7.4.
 
 | ID | Tình huống | Preconditions | Test execution | Expected result | Database assertions |
 |---|---|---|---|---|---|
@@ -6628,6 +7683,7 @@ Ma trận phân quyền v1.2 gắn với Speaker sở hữu event. Ở v1.3 các
 | TC-SUB-06 | Tài khoản bị khóa không nộp được đơn | `u1` `suspended` với token cũ và token mới | `u1` gọi API-21 | Token cũ `401`; đăng nhập `403 account_suspended` | Không có dòng mới |
 | TC-SUB-07 | Rút đơn: idempotent, chỉ chủ, có hạn | `u1` có đơn `S1` `pending` ở `E`; `u2` | `u1` rút `S1` hai lần; `u2` rút `S1`; đẩy `starts_at` của `E` về quá khứ rồi `u1` rút đơn `pending` khác | Lần 1 `200`, lần 2 `200` không đổi; `u2` `404`; sau `starts_at`: `409 withdrawal_window_closed` | `S1`: `withdrawn`, `cancelled_at` đặt ở lần đầu và không đổi sau lần hai; đơn sau `starts_at` giữ nguyên trạng thái |
 | TC-SUB-08 | Admin có thể nộp đơn như người dùng khác (Q41) | `admin`; `E` | `admin` gọi API-21 | `201`, `pending` | Dòng `speaker` `pending` của `admin`; `users.role = 'admin'` không đổi |
+| TC-SUB-09 | API-22 lọc `time`/`event_id`/`sort` phía server, đúng meta và phân trang (**V46, V47 = Verified**; Q49 mở ở cấp sản phẩm) | `u1` có các đơn ở event `starts_at` tương lai (gồm event `cancelled` tương lai) và event đã qua (gồm event đang diễn ra, event `completed`), mix `status`; `u2` có đơn riêng | `u1` gọi API-22 với `time=upcoming`, `past`, `all`, kết hợp `status`, `event_id`, `sort`, duyệt mọi trang; `time=future`. Frontend test (`MyParticipationsPage` ở `RoleAndSubmissionFlow.test.tsx`): đổi bộ lọc thời gian gọi lại API với `time=...`, đặt lại `page = 1`, không lọc client; trang 1 rỗng hiện đúng trạng thái rỗng và phân trang theo `meta` | `upcoming`: các đơn tương lai (gồm `cancelled`); `past`: các đơn đã qua (gồm event đang diễn ra); `meta.total_items` phản ánh tập đã lọc; `sort=submitted_at`/`event_starts_at`/`-event_starts_at` sắp đúng thứ tự; `time=future` → `400 validation_failed` (`invalid_time`); không đơn nào của `u2` | Kiểm chứng: `tc_sub_09_list_mine_filters_time_event_id_sort_status_and_paginates_in_sql` (`tests/requests/speaker_submissions.rs`) và `RoleAndSubmissionFlow.test.tsx` (`frontend/`) |
 
 **TC-REV: duyệt đơn.**
 
@@ -6648,13 +7704,13 @@ Cột "Bằng chứng" của 15.4.1 áp dụng ở đây: **DB** là assertion t
 
 | ID | Tình huống | Preconditions | Test execution | Expected result | Database assertions |
 |---|---|---|---|---|---|
-| TC-FILE-01 | Không đọc, sửa hay tải tệp của đơn người khác (BOLA) | `u1` có đơn `S1` với tệp `F1` `active`; `u2`; `u3` là Speaker đã duyệt ở cùng event; `admin` | `u2` và `u3` gọi API-23, API-26, API-27, API-28, API-29 trên `S1`/`F1`; `admin` gọi API-42 trên `F1`; mọi người gọi với `file_id` của đơn khác | `u2`, `u3`: `404 not_found`, body giống hệt khi đơn hoặc tệp không tồn tại; `admin` API-42: `200 { url, expires_at }` | Không có dòng `speaker_submission_files` mới; `F1` vẫn `active`; log và response của `u2`, `u3` không chứa `object_key`, `original_filename` hay URL ký trước |
+| TC-FILE-01 | Không đọc, sửa hay tải tệp của đơn người khác (BOLA) | `u1` có đơn `S1` với tệp `F1` `active`; `u2`; `u3` là Speaker đã duyệt ở cùng event; `admin` | `u2` và `u3` gọi API-23, API-26, API-27, API-28, API-29 trên `S1`/`F1`; `admin` gọi API-29 trên `F1` (→ `404`, Admin không phải chủ) và API-42 trên `F1`; mọi người gọi với `file_id` của đơn khác | `u2`, `u3`: `404 not_found`, body giống hệt khi đơn hoặc tệp không tồn tại; `admin` API-42: `200 { url, expires_at }` | Không có dòng `speaker_submission_files` mới; `F1` vẫn `active`; log và response của `u2`, `u3` không chứa `object_key`, `original_filename` hay URL ký trước |
 | TC-FILE-02 | Tải lên trái phép bị từ chối | `u1` có đơn `S1` `pending`; `u2`; `admin`; `u4` có đơn `rejected`; `u5` bị khóa | guest, `u2`, `admin` (không phải chủ), `u4` (đơn đã từ chối), `u5` (bị khóa) gọi API-26 trên `S1` hoặc trên đơn của mình | guest `401`; `u2` `404`; `admin` `404 not_found` (route `/me/*` chỉ phục vụ đơn của chính actor); `u4` `409 submission_not_pending` (`errors.status = rejected`); `u5` (token cũ) `401 unauthorized` | Không có dòng `speaker_submission_files` nào được tạo cho các lời gọi bị từ chối; không có URL ký trước nào được cấp (không có `object_key` mới) |
 | TC-FILE-03 | Loại tệp không hợp lệ bị từ chối | `u1` có đơn `S1` `pending` | API-26 với `filename`: `x.exe`, `x.ppt`, `x.pptm`, `x.pdf.exe`, `x` (không đuôi); `x.pdf` với `content_type = application/zip`; `x.pptx` với `application/pdf`; `x.PDF` và `x.PPTX` đúng `content_type`; `../../x.pdf` | Các trường hợp sai: `400 validation_failed` (lỗi theo `filename` hoặc `content_type`); `x.PDF`, `x.PPTX`: `201`; `../../x.pdf`: `201` với tên đã làm sạch | Không có dòng cho trường hợp sai; `file_kind` ∈ `pdf`, `pptx` khớp `content_type` (`ck_speaker_submission_files_content_type`); `object_key` khớp `^submission-files/[0-9a-f-]{36}$` (không chứa tên người dùng); `original_filename` không chứa `/`, `\` hay `..` |
 | TC-FILE-04 | Tệp quá lớn bị từ chối ngay ở bước khởi tạo | `S1` `pending`; `max_size_bytes = 26214400` | API-26 với `size_bytes` = 0, 1, 26214400, 26214401, 104857601 | 0, 26214401, 104857601: `400 validation_failed` (lỗi theo `size_bytes`); 1 và 26214400: `201` | Chỉ hai dòng được tạo (1 và 26214400); lần khởi tạo thứ hai chuyển dòng `pending` thứ nhất sang `deleted` trong cùng transaction (8.8.6), nên luôn có tối đa một dòng `pending`; `declared_size_bytes` đúng; không dòng nào cho giá trị bị từ chối |
-| TC-FILE-05 | Nội dung thực tế không khớp khai báo hoặc chữ ký | `S1` `pending`; mỗi ca dùng một dòng `pending` mới | Sau init: (a) không `PUT` rồi complete. (b) `PUT` 2 MB khi khai báo 1 MB. (c) `PUT` đúng kích thước nhưng nội dung ZIP cho tệp `pdf`. (d) `PUT` đúng kích thước nhưng nội dung PDF cho tệp `pptx`. (e) `PUT` quá `max_size_bytes` (ví dụ 26214401 byte) với khai báo hợp lệ. (f) `PUT` đúng PDF (`%PDF-`) và PPTX (`PK\x03\x04`) rồi complete | (a) `400 validation_failed` `errors.file[0].code = file_missing` (driver bộ nhớ trả NotFound; hành vi trên storage thật ở TC-FILE-17); (b) `file_size_mismatch`; (c), (d) `file_signature_mismatch`; (e) `file_too_large`; (f) `200` với `status = active` | (a) đến (e): dòng `status = rejected`, `rejection_reason` đúng mã, `ended_at` NOT NULL, `completed_at` NULL, không có dòng `active` của đơn; (f) `status = active`, `size_bytes` = kích thước `stat`, `completed_at` NOT NULL (`ck_speaker_submission_files_active`). Test không tải toàn bộ tệp: chỉ đọc vài byte đầu (V23) |
+| TC-FILE-05 | Nội dung thực tế không khớp khai báo hoặc chữ ký | `S1` `pending`; mỗi ca dùng một dòng `pending` mới | Sau init: (a) không `PUT` rồi complete. (b) `PUT` 2 MB khi khai báo 1 MB. (c) `PUT` đúng kích thước nhưng nội dung ZIP cho tệp `pdf`. (d) `PUT` đúng kích thước nhưng nội dung PDF cho tệp `pptx`. (e) `PUT` quá `max_size_bytes` (ví dụ 26214401 byte) với khai báo hợp lệ. (f) `PUT` đúng PDF (`%PDF-`) và PPTX (`PK\x03\x04`) rồi complete. (g) Hai complete đồng thời cùng lỗi nội dung sau `Barrier`. (h) Complete lỗi nội dung đồng thời với init lại / API-28 | (a) `400 validation_failed` `errors.file[0].code = file_missing` (driver bộ nhớ trả NotFound; hành vi trên storage thật ở TC-FILE-17); (b) `file_size_mismatch`; (c), (d) `file_signature_mismatch`; (e) `file_too_large`; (f) `200` với `status = active`; (g) đúng một `400` và một `409 upload_not_pending`; (h) `409 upload_not_pending` | (a) đến (e): dòng `status = rejected`, `rejection_reason` đúng mã, `ended_at` NOT NULL, `completed_at` NULL, không có dòng `active` của đơn; (f) `status = active`, `size_bytes` = kích thước `stat`, `completed_at` NOT NULL (`ck_speaker_submission_files_active`); (g) một dòng `rejected`, `rejection_reason` của lượt thắng; (h) dòng giữ `deleted`, `rejection_reason` NULL. Test không tải toàn bộ tệp: chỉ đọc vài byte đầu (V23). **Ca (a)–(h) đã kiểm chứng trên MinIO (`V34 = Verified`):** `minio_missing_magic_and_size_mismatch_rejections`, `minio_live_full_lifecycle_pdf_and_pptx_end_to_end` và `minio_complete_and_delete_barrier_concurrency_races` (`tests/requests/submission_files.rs`) |
 | TC-FILE-06 | URL ký trước hết hạn không dùng được | `upload_url_ttl_seconds = 2`, `download_url_ttl_seconds = 2`, `pending_upload_grace_seconds = 0` trong config test; `S1` `pending` | Init; chờ 3 giây; `PUT` tới URL; gọi complete. Với tệp `active`: lấy URL tải (API-29), chờ 3 giây, `GET` URL; lấy URL mới | `PUT` sau hạn: storage trả `403` (Storage); complete sau `upload_expires_at + pending_upload_grace_seconds`: `409 upload_expired` (`errors.reason = expired`); `GET` URL tải sau hạn: `403` (Storage); URL tải mới: `200` | Dòng không bao giờ `active`; `completed_at` NULL; sau khi chạy `submission_file_cleanup` với `pending_upload_grace_seconds = 0`: `status = expired`, `ended_at` NOT NULL. Không có URL được lưu trong DB (không có cột nào chứa URL) |
-| TC-FILE-07 | Thay tệp: tệp cũ không còn tải được | `S1` có `F1` `active` | Init `F2`, `PUT`, complete; sau đó gọi API-29 với `F1`, rồi với `F2`; test đua: hai complete đồng thời cho cùng `F2` | `F2` `200 active`; API-29 với `F1`: `404 not_found`; với `F2`: `200`; hai complete đua: cả hai `200` (lời gọi sau thấy tệp đã `active`, idempotent), không `500` | Trong cùng transaction: `F1.status = superseded`, `F1.ended_at` NOT NULL, `F1.object_deleted_at` NULL; `F2.status = active`; đúng 1 dòng `active` của đơn (`uq_speaker_submission_files_one_active`) ở mọi thời điểm |
+| TC-FILE-07 | Thay tệp: tệp cũ không còn được cấp URL tải mới | `S1` có `F1` `active` | Init `F2`, `PUT`, complete; sau đó gọi API-29 với `F1`, rồi với `F2`; test đua: hai complete đồng thời cho cùng `F2` | `F2` `200 active`; API-29 với `F1`: `404 not_found`; với `F2`: `200`; hai complete đua: cả hai `200` (lời gọi sau thấy tệp đã `active`, idempotent), không `409`, không `500`; `Barrier` đặt giữa `stat` và transaction cuối | Trong cùng transaction: `F1.status = superseded`, `F1.ended_at` NOT NULL, `F1.object_deleted_at` NULL; `F2.status = active`; đúng 1 dòng `active` của đơn (`uq_speaker_submission_files_one_active`) ở mọi thời điểm |
 | TC-FILE-08 | Chỉ một lượt tải lên đang chờ cho mỗi đơn | `S1` `pending`, chưa có dòng nào; `max_upload_inits_per_hour = 20` trong config test (để giới hạn khởi tạo không che kết quả, TC-FILE-16 kiểm giới hạn này) | 10 task cùng gọi API-26 sau `Barrier`; sau đó complete bằng `file_id` của một lời gọi không phải lời gọi cuối cùng; test model: insert trực tiếp dòng `pending` thứ hai cho `S1` | 10 lời gọi `201` (được `speaker_submissions FOR UPDATE` tuần tự hóa); complete trên dòng đã bị thay: `409 upload_not_pending`; insert trực tiếp: SQLSTATE `23505` `uq_speaker_submission_files_one_pending` | Tại mọi thời điểm tối đa 1 dòng `pending` của `S1`; cuối cùng 1 dòng `pending` và 9 dòng `deleted` (`ended_at` NOT NULL); không có `500`; nếu race vượt qua khóa, `23505` được ánh xạ thành `409 upload_not_pending` qua `CONSTRAINT_ERRORS` |
 | TC-FILE-09 | Dọn dẹp xóa object của tệp đã thay, bị từ chối và hết hạn; idempotent | `F1` `superseded`, `F3` `rejected`, `F4` `expired`, `F2` `active`, mỗi tệp có object trong storage | Chạy `submission_file_cleanup`; chạy lần hai; chạy hai tiến trình chồng nhau; chèn lỗi `storage.delete` ở một tệp rồi chạy lại | Lần 1: object của `F1`, `F3`, `F4` bị xóa, `F2` còn nguyên; lần 2 không lỗi; hai tiến trình chồng nhau không xử lý trùng một dòng (`SKIP LOCKED`) và không lỗi; khi `storage.delete` lỗi, dòng đó được thử lại ở lần sau | `object_deleted_at` NOT NULL cho `F1`, `F3`, `F4` sau lần 1 và không đổi sau lần 2; `F2.object_deleted_at` NULL; dòng gặp lỗi xóa giữ `object_deleted_at` NULL cho tới lần chạy thành công; xóa object không tồn tại được tính là thành công; không có dòng nào bị xóa khỏi bảng |
 | TC-FILE-10 | Tải lên bỏ dở được đánh dấu hết hạn; complete trong khoảng grace vẫn được chấp nhận | `F5` `pending` không được `PUT`; `F6` `pending` còn trong hạn; `F7` `pending` đã `PUT` nhưng chưa complete, quá hạn + grace; `F8` `pending` đã `PUT` hợp lệ, `upload_expires_at` đã qua nhưng còn trong `pending_upload_grace_seconds` (mỗi tệp thuộc một đơn riêng) | Đẩy `upload_expires_at` của `F5`, `F7` về quá khứ quá `pending_upload_grace_seconds`, của `F8` về `now − 60 giây` (grace 3600 giây); chạy `submission_file_cleanup`; chủ đơn gọi API-27 cho `F7` và `F8` | `F5`, `F7` thành `expired`; `F6`, `F8` không bị cleanup đổi; API-27 cho `F7`: `409 upload_not_pending` (đã `expired`); API-27 cho `F8`: `200` với `status = active`; object của `F7` bị xóa ở bước dọn kế tiếp; `F5` không có object, xóa vẫn thành công | `F5`, `F7`: `status = expired`, `ended_at` NOT NULL, rồi `object_deleted_at` NOT NULL; `F6.status = pending`; `F8.status = active`, `completed_at` NOT NULL; `ix_speaker_submission_files_pending_expiry` được dùng (kiểm tra bằng `EXPLAIN` ở môi trường test lớn, không bắt buộc) |
@@ -6663,9 +7719,15 @@ Cột "Bằng chứng" của 15.4.1 áp dụng ở đây: **DB** là assertion t
 | TC-FILE-13 | Cửa sổ cập nhật tệp | `E` có `speaker_materials_closes_at` đã qua; `S1` `approved` với `F1` `active` | Chủ gọi API-26 và API-28 trên `S1`; chủ và `admin` gọi API-29 và API-42 | API-26, API-28: `409 materials_window_closed`; tải xuống vẫn `200` | `F1` vẫn `active`; không có dòng mới; trường hợp `speaker_materials_closes_at` NULL dùng `starts_at` làm hạn |
 | TC-FILE-14 | Chủ xóa tệp của mình | `S1` `pending` với `F1` `active` và `F2` `pending` (hai trường hợp riêng) | Chủ gọi API-28 cho `F1`, rồi cho `F2`; `u2` gọi API-28 | Chủ: thành công; `u2`: `404`; API-29 cho tệp đã xóa `404` | `F1.status = deleted`, `F2.status = deleted`, `ended_at` NOT NULL, `object_deleted_at` NULL cho tới lần dọn kế tiếp; đơn `S1` không đổi trạng thái |
 | TC-FILE-15 | Chữ ký `Content-Type` trên URL tải lên (Storage) | `S1` `pending`; init với `content_type = application/pdf` | `PUT` tới URL với `Content-Type: text/html`; rồi với đúng `application/pdf` | Lần đầu storage từ chối (`403`); lần hai thành công | Dòng `pending` không đổi sau lần đầu; sau complete: `content_type = application/pdf`. Xác minh V18 |
-| TC-FILE-16 | Giới hạn số lần khởi tạo tải lên mỗi đơn | `S1` `pending`, `S2` `pending` của cùng chủ ở event khác; `max_upload_inits_per_hour = 5` (mặc định) | Gọi API-26 cho `S1` sáu lần liên tiếp (gồm cả gọi API-28 xóa dòng `pending` giữa chừng); gọi API-26 cho `S2`; đẩy `created_at` của dòng cũ nhất của `S1` về `now − 61 phút` rồi gọi API-26 cho `S1` lần nữa; 10 task cùng gọi API-26 cho một đơn mới `S3` sau `Barrier` | `S1`: năm lần đầu `201`, lần thứ sáu `409 upload_limit_reached` với `errors.limit = 5`, `errors.window_seconds = 3600`; `S2`: `201` (giới hạn tính theo đơn); sau khi dòng cũ nhất ra khỏi cửa sổ: `201`; `S3`: đúng 5 lời gọi `201`, 5 lời gọi `409 upload_limit_reached`, không `500` | Lời gọi bị từ chối không tạo dòng và không có URL ký trước; `S1` có đúng 6 dòng sau cùng, tối đa 1 dòng `pending`; `S3` có đúng 5 dòng (đếm dưới `speaker_submissions FOR UPDATE` nên không vượt khi đua) |
+| TC-FILE-16 | Giới hạn số lần khởi tạo tải lên mỗi (user, event) | User U có `S1` `pending` ở event E và `S2` `pending` ở event E2; `max_upload_inits_per_hour = 5` (mặc định) | (1) Gọi API-26 cho `S1` sáu lần liên tiếp (gồm gọi API-28 xóa dòng `pending` giữa chừng); (2) gọi API-26 cho `S2`; (3) đẩy `created_at` của dòng cũ nhất của U ở E về `now − 61 phút` rồi gọi API-26 cho `S1`; (4) 10 task cùng gọi API-26 cho một đơn mới `S3` của user U3 sau `Barrier`; (5) rút và nộp lại: U4 init 5 lần cho `S4`, rút `S4` (API-25), nộp đơn mới `S4'` ở cùng event, gọi API-26 cho `S4'`; (6) đồng thời: U5 có một đơn cũ đã `withdrawn` với 3 dòng tệp và một đơn mới cùng event; 4 task cùng gọi API-26 cho đơn mới sau `Barrier` | (1) năm lần đầu `201`, lần sáu `409 upload_limit_reached` với `errors.limit = 5`, `errors.window_seconds = 3600`; (2) `201` (quota theo event, không theo user toàn cục); (3) `201`; (4) đúng 5 `201`, 5 `409`, không `500`; (5) `409 upload_limit_reached` (nộp lại không reset quota); (6) đúng 2 `201` và 2 `409` | Lời gọi bị từ chối không tạo dòng và không có URL ký trước; số dòng `speaker_submission_files` của `(user, event)` tạo trong 60 phút không bao giờ vượt 5, đếm qua JOIN `speaker_submissions → event_participations` (`count_inits_since_for_user_event` + `acquire_user_event_upload_quota_lock`). **Verified locally (V31, V32):** `minio_upload_quota_enforced_across_withdraw_resubmit_and_concurrency` (`tests/requests/submission_files.rs`) và `test_b16_01_hourly_rate_limit_5_succeed_6th_fails_409` (`tests_e2e`) |
 | TC-FILE-17 | Ba kết quả của `stat` với khóa storage đã giảm quyền (Storage) | MinIO với user không phải root có chính sách A ở 11.18.5 (Put/Get/Delete trên `submission-files/*`, `ListBucket` trên bucket không điều kiện) và `missing_object_reported_as_not_found` đặt theo kết quả V19 của MinIO; user thứ hai có chính sách A bỏ `GetObject`; `S1` `pending`; mỗi ca dùng một dòng `pending` mới | (a) Init, `PUT` PDF hợp lệ, complete. (b) Init, không `PUT`, complete. (c) Đổi app sang user thiếu `GetObject`; init, `PUT` PDF hợp lệ (vẫn có `PutObject`), complete bốn lần liên tiếp; đẩy `upload_expires_at` về quá hạn cộng grace rồi complete lần nữa (khóa vẫn thiếu `GetObject`, kiểm tra thứ tự của 4.5.3: hạn trước, storage sau); chạy `submission_file_cleanup` | (a) `200`, `status = active`. (b) Nếu V19 của MinIO đạt (`true`): `400 validation_failed`, `errors.file[0].code = file_missing`. Nếu V19 không đạt (`false`): `503 service_unavailable` kèm `Retry-After: 5`, không `file_missing`. (c) Bốn lần đầu: `503 service_unavailable` kèm `Retry-After: 5`, không bao giờ `file_missing` hay `500`; sau hạn: `409 upload_expired` (`errors.reason = expired`) dù `403` vẫn còn, không phải `503`, và lời gọi này không gọi storage (không có dòng log `storage_permission_denied` mới mang `request_id` của nó); log của bốn lần đầu có `storage_permission_denied` (`operation = stat`, mức theo 4.5.9) và cleanup ghi `storage_probe_failed` (`check = read_write`) | (a) `active`, `size_bytes` khớp. (b) với `true`: `rejected`, `rejection_reason = file_missing`, `ended_at` NOT NULL; với `false`: dòng giữ `pending`. (c) Dòng giữ `pending`, `rejection_reason` NULL qua bốn lần gọi; sau cleanup: `status = expired`, `rejection_reason` NULL. Ghi kết quả vào V19. Bước S3 của V19 chạy tay ở M4, không thuộc CI |
-| TC-FILE-18 | Phân loại lỗi `stat` và probe, không phụ thuộc storage thật (hồi quy) | Driver bộ nhớ của Loco bọc bởi harness chèn lỗi (`fail_next_stat(kind)`, `fail_next_download(kind)`, `next_stat_without_content_length()`, `fail_next_presign()`, 15.5); `S1` `pending`; chạy với `missing_object_reported_as_not_found = true` rồi `false` | Chèn lần lượt cho `stat` ở API-27: NotFound, PermissionDenied, lỗi tạm thời (timeout), lỗi khác; `stat` thành công nhưng `content_length = None`; chèn PermissionDenied cho đọc byte đầu sau `stat` thành công; dòng đã quá `upload_expires_at + pending_upload_grace_seconds` với PermissionDenied đã chèn cho `stat`; chèn lỗi ký cục bộ (`fail_next_presign()`) cho API-26, API-29 và API-42; chèn PermissionDenied cho `stat` của probe trong `submission_file_cleanup` | NotFound: `400 validation_failed` với `errors.file[0].code = file_missing`. PermissionDenied (`stat` hoặc đọc byte đầu): `503` kèm `Retry-After: 5`. Timeout: `503` kèm `Retry-After: 1`. Lỗi khác: `500`. `content_length = None`: `500 internal_server_error`, log `error` `storage_metadata_missing`. Dòng quá hạn: `409 upload_expired`, lỗi đã chèn cho `stat` vẫn chưa bị dùng (storage không được gọi). Lỗi ký ở API-26, API-29, API-42: `500 internal_server_error`, không bao giờ `503`, body không chứa chi tiết lỗi ký, log `error`. Probe bị chèn PermissionDenied: log `storage_probe_failed`, task vẫn hoàn tất các bước DB. Mức log của `storage_permission_denied` với `operation = stat`: `error` khi `true`, `warn` khi `false` | Chỉ ca NotFound làm dòng `rejected` (`file_missing`); mọi ca khác của API-27 dòng giữ `pending`, `rejection_reason` NULL, `upload_expires_at` không đổi. Lỗi ký ở API-26: dòng `pending` vừa commit vẫn `pending` với `upload_expires_at` không đổi, cleanup chuyển nó sang `expired` sau hạn cộng grace, và lần init sau chuyển nó sang `deleted` (4.5.9). Lỗi ký ở API-29, API-42: tệp vẫn `active`, không đổi dòng nào. Log không chứa `object_key`, URL hay credential |
+| TC-FILE-18 | Phân loại lỗi `stat` và probe, không phụ thuộc storage thật (hồi quy) | Driver bộ nhớ của Loco bọc bởi harness chèn lỗi (`fail_next_stat(kind)`, `fail_next_download(kind)`, `next_stat_without_content_length()`, `fail_next_presign()`, 15.5); `S1` `pending`; chạy với `missing_object_reported_as_not_found = true` rồi `false` | Chèn lần lượt cho `stat` ở API-27: NotFound, PermissionDenied, lỗi tạm thời (timeout), lỗi khác; `stat` thành công nhưng `content_length = None`; chèn PermissionDenied cho đọc byte đầu sau `stat` thành công; dòng đã quá `upload_expires_at + pending_upload_grace_seconds` với PermissionDenied đã chèn cho `stat`; chèn lỗi ký cục bộ (`fail_next_presign()`) cho API-26, API-29 và API-42; chèn PermissionDenied cho `stat` của probe trong `submission_file_cleanup` | NotFound: `400 validation_failed` với `errors.file[0].code = file_missing`. PermissionDenied (`stat` hoặc đọc byte đầu): `503` kèm `Retry-After: 5`. Timeout: `503` kèm `Retry-After: 1`. Lỗi khác: `500`. `content_length = None`: `500 internal_server_error`, log `error` `storage_metadata_missing`. Dòng quá hạn: `409 upload_expired`, lỗi đã chèn cho `stat` vẫn chưa bị dùng (storage không được gọi). Lỗi ký ở API-26, API-29, API-42: `500 internal_server_error`, không bao giờ `503`, body không chứa chi tiết lỗi ký, log `error`. Probe bị chèn PermissionDenied: log `storage_probe_failed`, task vẫn hoàn tất các bước DB. Mức log của `storage_permission_denied` với `operation = stat`: `error` khi `true`, `warn` khi `false` | Chỉ ca NotFound làm dòng `rejected` (`file_missing`); mọi ca khác của API-27 dòng giữ `pending`, `rejection_reason` NULL, `upload_expires_at` không đổi; ca `503`/`500` không mở transaction: `updated_at` của dòng tệp không đổi. Lỗi ký ở API-26: dòng `pending` vừa commit vẫn `pending` với `upload_expires_at` không đổi, cleanup chuyển nó sang `expired` sau hạn cộng grace, và lần init sau chuyển nó sang `deleted` (4.5.9). Lỗi ký ở API-29, API-42: tệp vẫn `active`, không đổi dòng nào. Log không chứa `object_key`, URL hay credential |
+| TC-FILE-19 | `stat` phân biệt 404 và 403 với khóa ứng dụng đã giảm quyền (V28) | Bucket với chính sách khóa B (không `s3:ListBucket`) và khóa A; một object tồn tại, một object không tồn tại; MinIO policy tương ứng, và AWS S3 thật (ghi riêng) | Gọi `complete_upload` (API-27) và `probe_storage` với từng khóa cho object tồn tại và không tồn tại; thêm ca khóa thiếu `GetObject` | Khóa A: object tồn tại thành công, không tồn tại `NotFound`; khóa B: ghi nhận kết quả thật (404 hay 403) và ánh xạ `400 file_missing` hoặc `503` đúng 4.5.9; `403` không bao giờ thành `file_missing`; phân loại qua `kind()` | **Nhánh mã (`classify_opendal_error` + `RawS3`) & MinIO STS Policy B Verified:** `minio_reduced_privilege_and_not_found_semantics_v28`, `minio_sts_policy_b_without_list_bucket_v28` (`tests/requests/submission_files.rs`); **nhánh AWS S3 thật vẫn Pending (V28)** |
+| TC-FILE-20 | Presign trên AWS S3 thật (V27) | Bucket S3 thật dành riêng ở staging, khóa ứng dụng đã giảm quyền; kiểm tra thủ công trước go-live | Gọi API-26 lấy URL PUT, `PUT` với đúng và sai `Content-Type`; gọi API-29 lấy URL GET và tải | `PUT` đúng `Content-Type`: `200`; sai `Content-Type`: bị từ chối; GET trả đúng nội dung; URL là virtual-hosted đúng region | Dòng `speaker_submission_files` chuyển `pending → active` đúng luồng. Kiểm tra thủ công trên AWS S3 thật **vẫn Pending (V27)** (MinIO đã Verified ở V18) |
+| TC-FILE-21 | URL GET đã cấp không bị thu hồi; API không cấp URL mới cho tệp không `active` (MinIO) | `S1` có `F1` `active`; cấp GET URL cho `F1` (API-29) | `F2` complete (`F1` thành `superseded`); dùng URL cũ của `F1` trước expiry; gọi API-29 với `F1`; chờ qua expiry rồi dùng URL cũ; lặp lại với API-28 (`F1` `deleted`) và với rút đơn | URL cũ trước expiry: `200` với nội dung của `F1`; API-29 với `F1`: `404`; URL cũ sau expiry: `403` (Storage) | `F1.status = superseded` (hoặc `deleted`), không có cột URL; ghi nhận đúng bảo đảm "không cấp URL mới", không phải "thu hồi tức thì" (**Verified trên MinIO**: `minio_live_full_lifecycle_pdf_and_pptx_end_to_end`, `tests/requests/submission_files.rs`) |
+| TC-FILE-22 | `PUT` chậm vượt `upload_expires_at` và biên xóa object (MinIO Verified; S3 thật Pending, kết quả ghi riêng) | Dòng `pending` với `upload_expires_at` sắp tới; harness giữ được một `PUT` chậm (15.5) | Giữ một `PUT` chậm vượt `upload_expires_at`; chạy cleanup sau expiry nhưng trước biên; hoàn tất `PUT`; chạy cleanup sau biên | Cleanup trước biên: object không bị xóa; sau khi `PUT` xong và qua biên: cleanup xóa object; ghi lại hành vi provider khi `PUT` hoàn tất sau expiry (kết quả V35) | `object_deleted_at` NULL trước biên, NOT NULL sau; **MinIO Verified (`25 MiB` `PUT=393ms`, `complete=40ms`):** `minio_slow_put_spanning_expiry_and_grace_purge_behavior`; **AWS S3 thật giữ Pending (V35)** |
+| TC-FILE-23 | Biên xóa object trong `claim_purge_batch` và thời lượng ký URL (DB thật) | Dòng `superseded`/`rejected`/`expired`/`deleted` với `ended_at`, `upload_expires_at` thay đổi quanh `now()`; `pending_upload_grace_seconds = 3600` | Gọi `claim_purge_batch`; gọi API-26 và đọc `X-Amz-Expires` trong URL | `claim_purge_batch` không chọn dòng có `greatest(ended_at, upload_expires_at + grace) > now()`, chọn khi `<=`; `X-Amz-Expires` ≤ `upload_expires_at − now()` lúc ký | Dòng không được chọn giữ `object_deleted_at` NULL; **Verified locally (V36, V37):** `minio_presign_remaining_ttl_and_cleanup_purge_grace_boundary` (`tests/requests/submission_files.rs`) & `compute_remaining_upload_presign_ttl_clamps_and_truncates_safely` |
+| TC-FILE-24 | Đơn `pending` ở event `completed`: disposition và retention (DB thật) | Đơn `P` `pending` và đơn `A` `approved`, mỗi đơn có tệp `active`, cùng event `published`; `ends_at` về quá khứ rồi chạy `complete_past_events` | (1) API-23 của `P`; API-25, API-26, API-28 của chủ đơn và API-40, API-41 của Admin với `P`; (2) API-29 (chủ đơn) và API-42 (Admin) cho tệp của `P`; (3) đặt `completed_at = now − 29 ngày`, `run_cleanup`; đặt `completed_at = now − 31 ngày`, `run_cleanup`, rồi cleanup lần nữa; (4) tệp của `A` sau 400 ngày | (1) `effective_status = event_completed`, `can_manage_files = false`; các lời gọi ghi: `409 event_not_open_for_speaker_applications`; (2) `200` kèm URL; (3) tệp `P` vẫn `active` ở 29 ngày, `deleted` ở 31 ngày, API-29 sau đó `404`; (4) tệp `A` vẫn `active` | **Verified locally (V38, V39):** `minio_completed_event_pending_submission_retention_and_approved_kept` (`tests/requests/submission_files.rs`) và UI `RoleAndSubmissionFlow.test.tsx` (lưu ý chính sách Q48 vẫn chờ xác nhận Product cuối cùng) |
 
 #### 15.3.7. Chương trình công khai, thông báo và vai trò (TC-PRG, TC-NOTI, TC-ROLE)
 
@@ -6690,16 +7752,21 @@ Cột "Bằng chứng" của 15.4.1 áp dụng ở đây: **DB** là assertion t
 | TC-NOTI-06 | **Chỉ khi 10.13.1 được duyệt:** quyết định lặp lại không gửi thêm | Đơn đã `approved` kèm outbox | `admin` duyệt lại (idempotent); chạy `outbox_sweep` hai lần | Không có thêm outbox hay email | `COUNT(outbox_events WHERE dedupe_key = ...) = 1`; `COUNT(email_notifications) = 1` |
 | TC-NOTI-07 | **Chỉ khi 10.13.1 được duyệt:** đơn thay đổi trước khi gửi | Đơn `approved`; bản ghi email `pending` | Chủ rút đơn rồi chạy worker | Email không được gửi | `email_notifications.status = skipped`, `skipped_reason = submission_status_changed`; delivery stub rỗng |
 | TC-NOTI-08 | **Chỉ khi 10.13.1 được duyệt:** không rò nội dung riêng tư | Đơn bị từ chối với `review_note = "PRIVATE-FEEDBACK"` và `notes_to_admin = "PRIVATE-NOTE"` | Chạy luồng; kiểm tra payload outbox, email render, log | Không xuất hiện `PRIVATE-FEEDBACK`, `PRIVATE-NOTE` trong payload, email hay log; `topic_title` được escape trong HTML | `outbox_events.payload` chỉ có `submission_pid` và `status` |
+| TC-NOTI-09 | API-37 với outbox đã purge nhưng còn email (V45) | Event `E` `published` có 3 `email_notifications` (`sent` 2, `failed` 1), không có dòng `outbox_events` (đã purge) | Admin gọi API-37 trên `E` | `200`; `outbox_status`, `outbox_attempts`, `fanout_cursor`, `fanout_upper_bound`, `recipients_created` đều `null`; `total = 3`, `sent = 2`, `failed = 1`, còn lại `0` | Không có `404`; không phụ thuộc outbox. Giữ nguyên test hiện có cho draft và id lạ |
 
 **TC-ROLE: không còn quyền Speaker toàn cục.**
 
 | ID | Tình huống | Preconditions | Test execution | Expected result | Database assertions |
 |---|---|---|---|---|---|
 | TC-ROLE-01 | Vai trò nền tảng chỉ có `user` và `admin` | Sau M3 | (a) Unit: deserialize `"speaker"` thành `Role` và `"user"`, `"admin"`. (b) Model: `INSERT`/`UPDATE users SET role = 'speaker'`. (c) API: đăng ký, đăng nhập, `GET /me`; `GET /admin/users?role=speaker` | (a) `"speaker"` bị từ chối, `Role` có đúng hai biến thể; (b) SQLSTATE `23514` `ck_users_role`; (c) `user.role` ∈ `user`, `admin`; bộ lọc `role=speaker`: `400 validation_failed` | `SELECT DISTINCT role FROM users` ⊆ {`user`, `admin`}; định nghĩa `ck_users_role` là `role IN ('user','admin')` |
-| TC-ROLE-02 | Route cũ đã bị gỡ; danh sách route khớp catalog | Sau M3 (route của đơn Speaker toàn cục, hồ sơ, `/me/events`, `revoke-speaker`) và sau M2 (route event cũ) | Với token `admin` và `u1`, gọi từng route v1.2 bị gỡ: `POST`, `GET /me/speaker-applications` và `/{id}`; `GET`, `PATCH /me/speaker-profile`; `GET /speakers/{id}`; `GET /me/events`; `GET /admin/speaker-applications` và `/{id}`, `/approve`, `/reject`; `POST /admin/users/{id}/revoke-speaker`; `POST /events`, `PATCH`, `DELETE /events/{id}`, `POST /events/{id}/publish`, `/cancel`, `GET /events/{id}/registrations`. Snapshot `insta` của `cargo loco routes` | Mỗi route cũ trả `404` hoặc `405` (route cùng đường dẫn còn tồn tại với phương thức khác, ví dụ `/events/{id}/registrations`); không route nào chạy nghiệp vụ; snapshot danh sách route khớp đúng catalog API-01..48 cộng `_ping`, `_health`, `_readiness` | Các lời gọi không thay đổi dòng nào (`COUNT` các bảng `events`, `users`, `event_participations`, `speaker_submissions` không đổi) |
+| TC-ROLE-02 | Route cũ đã bị gỡ; danh sách route khớp catalog | Sau M3 (route của đơn Speaker toàn cục, hồ sơ, `/me/events`, `revoke-speaker`) và sau M2 (route event cũ) | Với token `admin` và `u1`, gọi từng route v1.2 bị gỡ: `POST`, `GET /me/speaker-applications` và `/{id}`; `GET`, `PATCH /me/speaker-profile`; `GET /speakers/{id}`; `GET /me/events`; `GET /admin/speaker-applications` và `/{id}`, `/approve`, `/reject`; `POST /admin/users/{id}/revoke-speaker`; `POST /events`, `PATCH`, `DELETE /events/{id}`, `POST /events/{id}/publish`, `/cancel`, `GET /events/{id}/registrations`. Snapshot `insta` của `cargo loco routes` | Mỗi route cũ trả `404` hoặc `405` (route cùng đường dẫn còn tồn tại với phương thức khác, ví dụ `/events/{id}/registrations`); không route nào chạy nghiệp vụ; snapshot danh sách route khớp đúng catalog API-01..49 cộng `_ping`, `_health`, `_readiness` | Các lời gọi không thay đổi dòng nào (`COUNT` các bảng `events`, `users`, `event_participations`, `speaker_submissions` không đổi) |
 | TC-ROLE-03 | Speaker đã duyệt không có quyền toàn cục | `u1` có đơn `approved` ở `E`; `u2` đơn `pending` ở `E`; `E2` là event khác | `u1` gọi: API-31..35, API-36 (trên `E` và `E2`), API-30, API-38..42, API-43..48, và sửa/rút/tải tệp của đơn `u2`; `u1` vẫn gọi được API-23, API-24, API-25, API-26..29 cho đơn của mình | Mọi route quản trị `403 forbidden`; đơn của người khác `404`; chỉ đơn của chính `u1` thao tác được | Không có dữ liệu thay đổi từ các lời gọi bị từ chối; `users.role = 'user'` |
 | TC-ROLE-04 | Cổng kiểm tra tĩnh: không còn ký hiệu của mô hình cũ | Sau M2 (`speaker_id`), sau M3 (phần còn lại, mã nghiệp vụ) và sau M5 (toàn bộ `src`) | Bước CI chạy `rg -n "can_create_event\|can_manage_event\b\|can_assign_speaker\|is_eligible_speaker\|can_apply_speaker\|can_review_application\|can_edit_own_speaker_profile\|Role::Speaker\|revoke_speaker\|speaker_applications\|speaker_profiles\|speaker_id" src` với danh sách cho phép gồm crate `migration`, `tests/migration/fixtures` và, cho tới M5, `src/models/_entities` (entity sinh từ DB còn cột và bảng v1.2) | Sau M2: không có `speaker_id` trong `src/controllers`, `src/services`, `src/views`, `src/workers`, `src/mailers`; sau M3: 0 kết quả của mọi ký hiệu trong `src/controllers`, `src/services`, `src/authz`, `src/workers`, `src/tasks`; sau M5: 0 kết quả trong toàn bộ `src` | Không áp dụng |
 | TC-ROLE-05 | Ma trận policy | Unit, không DB | Bảng tổ hợp đầy đủ cho từng policy ở 7.10: vai trò (`user`, `admin`) × trạng thái tài khoản (`active`, `suspended`) × chủ sở hữu (đúng, sai) × trạng thái bản ghi tham gia × cửa sổ (mở, đóng) × người nộp trùng người duyệt | Kết quả khớp ô tương ứng của ma trận 7.13; `can_review_submission` false khi `actor.id = applicant_id` | Không áp dụng |
+| TC-ROLE-06 | API-49 đổi vai trò (`PATCH /api/v1/admin/users/{user_id}/role`): phân quyền, idempotent, thu hồi token, lỗi | `admin`, `u1` (`user`), `u2` (`user`); `u1` có JWT hợp lệ | Admin đặt `u1` thành `admin`; gọi lại cùng giá trị; đặt `u1` về `user`; Admin tự đổi vai trò; id không tồn tại và `not-a-uuid`; `role` là `superadmin`, rỗng, `ADMIN`; thiếu, `null`, `42`; `u2` (không phải Admin) gọi; ẩn danh gọi | Lần đầu `200`, `token_version + 1`, JWT cũ của `u1` nhận `401`, đăng nhập lại gọi được route admin; lặp lại cùng giá trị: `200`, không tăng `token_version`; hạ vai trò: `200`, token admin cũ `401`, đăng nhập lại nhận `403` ở route admin; tự đổi: `403`; id lạ hoặc sai định dạng: `404`; `role` sai giá trị: `400 validation_failed` (`invalid_role`); thiếu, `null`, sai kiểu: `400 invalid_request`; không phải Admin: `403`; ẩn danh: `401` | `users.role` và `users.token_version` đúng từng bước; dòng của Admin tự đổi không đổi; chỉ ghi log `user_role_changed` (`actor_pid`, `target_pid`, `previous_role`, `new_role`; phần audit DB phụ thuộc quyết định mở Q51/V53). Kiểm chứng (`tests/requests/admin_users.rs` & `src/authz/policies.rs`): `change_role_promotes_demotes_is_idempotent_and_revokes_stale_sessions`, `change_role_self_is_forbidden_and_unknown_or_invalid_is_rejected`, `change_role_logs_pids_and_roles`, `non_admins_get_403_and_anonymous_gets_401`, `change_role_every_combination` |
+| TC-ROLE-07 | Hạ Admin ngang hàng khi còn Admin `active` khác được phép; tự hạ bị cấm; Admin `active` cuối cùng bị chặn (**V52 = Verified locally**) | Hai Admin `active` `a1`, `a2` và Admin bị `suspended` | `a1` hạ `a2` về `user`; `a1` tự hạ mình; hạ Admin bị `suspended` khi chỉ còn 1 Admin `active` | Lần đầu `200`, `a2` mất quyền (token cũ `401`, đăng nhập lại `403`); tự hạ: `403`, `a1` vẫn Admin; hạ Admin `active` cuối cùng trả `409 last_admin_protected`; hạ Admin bị `suspended` được phép | `count(admin active) >= 1` sau mọi bước. Kiểm chứng: `tc_role_07_peer_admin_demote_allowed_self_forbidden_and_suspended_admin_demote_succeeds` (`tests/requests/admin_users.rs`) |
+| TC-ROLE-08 | Hai Admin hạ lẫn nhau đồng thời không để lại 0 Admin `active` (**V52 = Verified locally**) | Đúng hai Admin `active` `a1`, `a2`, mỗi người đã có JWT hợp lệ; `Barrier` | Sau `Barrier`: `a1` gọi `PATCH /admin/users/{a2}/role {"role":"user"}` và `a2` gọi `PATCH /admin/users/{a1}/role {"role":"user"}` đồng thời; lặp 30 vòng, mỗi vòng seed lại | Đúng một lời gọi `200`, lời gọi còn lại `409 last_admin_protected` (hoặc `401`/`403` nếu actor đã bị hạ trước khi vào service) | Sau mỗi vòng `count(role='admin' AND status='active') = 1`. Kiểm chứng qua service (`tc_role_08_two_active_admins_concurrent_mutual_demote_never_leaves_zero_admins`, `tests/services/role_concurrency.rs`) và HTTP (`tc_role_08_http_concurrent_mutual_demote_across_30_rounds_never_leaves_zero_admins`, `tests/requests/admin_users.rs`) |
+| TC-ROLE-09 | Không hạ Admin `active` cuối cùng khi các lời gọi cạnh tranh (ba bên), đan xen `suspend`/`reactivate` và `events` (**V52 = Verified locally**) | (a) Hai Admin `a1`, `a2`; `a3` là Admin được cấp. (b) Hai Admin `active` `a1` và `a2` | (a1) Vòng ba Admin: `a1` hạ `a2` và `a3` hạ `a2` đồng thời (cùng đích, 30 vòng). (a2) Vòng chỉ còn hai Admin: `a1` hạ `a3` đồng thời với `a3` hạ `a1` (30 vòng). (b) `suspend`/`reactivate` đan xen `change_role` (30 vòng) và `events` create/update với `speaker` (chứng minh không deadlock `40P01`) | (a1) Số Admin `active` còn lại là hai; trùng đích là idempotent `200` hoặc `401`/`403` (actor đã bị hạ). (a2) Không vòng nào đưa số Admin `active` về 0: đúng một `200`, còn lại `409 last_admin_protected` (hoặc `401`/`403`). (b) suspend Admin: `403` (TC-AZ-09); actor đã bị hạ mất quyền ở `suspend`/`reactivate` nhờ `extract_active_admin_actor`; không deadlock | `count(role='admin' AND status='active') >= 1` sau mọi vòng; `token_version` đích chỉ tăng đúng một lần cho mỗi lần đổi thật. Kiểm chứng: `tc_role_09_three_admin_races_and_suspended_constraints`, `suspend_and_reactivate_racing_change_role_demotion_across_30_rounds`, `events_create_and_update_with_speaker_never_deadlock_against_change_role` (`tests/services/role_concurrency.rs`) và `tc_role_09_three_admin_http_races_and_suspended_or_non_admin_actors`, `suspend_and_reactivate_racing_demote_never_deadlock_or_bypass_authz` (`tests/requests/admin_users.rs`) |
 
 #### 15.3.8. Chuyển đổi dữ liệu (TC-MIG)
 
@@ -6708,13 +7775,77 @@ Cột "Bằng chứng" của 15.4.1 áp dụng ở đây: **DB** là assertion t
 | ID | Phase | Tình huống | Preconditions | Test execution | Expected result | Database assertions |
 |---|---|---|---|---|---|---|
 | TC-MIG-01 | M1 | Đổi tên giữ nguyên mọi dòng đăng ký | DB ở schema v1.2 với FX-V12; ghi lại `count(*)`, checksum `md5(string_agg(id, pid, event_id, user_id, status, registered_at, cancelled_at, created_at ORDER BY id))`, `registered_count` từng event, giá trị cao nhất của `id` | Chạy M1 bằng `Migrator::up`; chạy `check_registration_counters`; thêm một dòng đăng ký mới | Migration thành công; `check_registration_counters` thoát `0`; dòng mới có `id` lớn hơn mọi `id` cũ (sequence tiếp tục) | `event_registrations` không còn; `event_participations` có cùng `count(*)` và cùng checksum; mọi dòng `participation_type = 'attendee'`; `registered_count` từng event không đổi; còn các ràng buộc `uq_event_participations_pid`, `ck_event_participations_type`, `ck_event_participations_status`, `ck_event_participations_cancel`, `uq_event_participations_active`, hai index `ix_event_participations_*`; không còn `uq_event_registrations_event_user`, `ix_event_registrations_event_status`, `ck_events_speaker_required`; `events` có 5 cột mới với giá trị mặc định (`speaker_applications_enabled = true`, `approved_speaker_count = 0`); `speaker_submissions` tồn tại và rỗng |
-| TC-MIG-02 | M2 | Điền dữ liệu (backfill) từ `events.speaker_id` | Sau TC-MIG-01; FX-V12 | Chạy bước backfill của M2; chạy lại lần hai; chạy truy vấn kiểm chứng | Với mỗi event non-draft có `speaker_id`: đúng một bản ghi `speaker` `approved` và một `speaker_submissions`; lần hai không tạo thêm; ca va chạm (SD) và draft được báo cáo | Với event non-draft có `speaker_id`: `approved_speaker_count = 1`; `registered_at = coalesce(published_at, created_at)`; `topic_title = left(title, 200)`; `speaker_bio = left(profile.bio, 2000)` hoặc NULL nếu không có hồ sơ; `reviewed_by` NULL, `reviewed_at` NOT NULL, `review_note = 'Chuyển đổi tự động từ events.speaker_id (v1.2)'`; event của SD: không có dòng `speaker`, đăng ký `registered` của SD nguyên vẹn và có trong báo cáo; draft: không có dòng; `events.speaker_id` chưa bị xóa hay đổi; truy vấn kiểm chứng (event non-draft có `speaker_id` mà không có bản ghi `speaker` `approved` và không nằm trong báo cáo bỏ qua) trả 0 dòng; `registered_count` không đổi |
+| TC-MIG-02 | M2 | Điền dữ liệu (backfill) từ `events.speaker_id` | Sau TC-MIG-01; FX-V12 | (a) Chạy bước backfill của M2; (b) chạy lại ngay lần hai (không có thao tác nào xen giữa) và chạy truy vấn kiểm chứng; (c) `Migrator::up` lần hai không chạy lại M2 (đã có trong `seaql_migrations`); (d) chỉ để chứng minh tính không an toàn: từ trạng thái (a), cho Speaker SA rút đơn ở một event rồi Admin duyệt Speaker khác ở cùng event với `max_speakers = 1`, thử chạy tay SQL tham chiếu và ghi nhận hai dòng `approved` với `approved_speaker_count = 1` (kịch bản F02; kết luận: chạy lại bị cấm); (e), (f) chỉ khi V48 được hiện thực: replay công cụ gán lại sau rút đơn, và sau va chạm Attendee hoặc quay lại binary M1: không thêm dòng, bộ đếm = `COUNT(*)` các dòng `approved` và `<= max_speakers` | Với mỗi event non-draft có `speaker_id`: đúng một bản ghi `speaker` `approved` và một `speaker_submissions`; (b) lần hai ngay sau lần đầu không tạo thêm dòng; (c) `Migrator::up` lần hai không đổi số dòng; (d) là bằng chứng rằng chạy lại sau hoạt động nghiệp vụ không an toàn, không được dùng để chứng minh tính idempotent; ca va chạm (SD) và draft được báo cáo | Với event non-draft có `speaker_id`: `approved_speaker_count = 1`; `registered_at = coalesce(published_at, created_at)`; `topic_title = left(title, 200)`; `speaker_bio = left(profile.bio, 2000)` hoặc NULL nếu không có hồ sơ; `reviewed_by` NULL, `reviewed_at` NOT NULL, `review_note = 'Chuyển đổi tự động từ events.speaker_id (v1.2)'`; event của SD: không có dòng `speaker`, đăng ký `registered` của SD nguyên vẹn và có trong báo cáo; draft: không có dòng; `events.speaker_id` chưa bị xóa hay đổi; truy vấn kiểm chứng (event non-draft có `speaker_id` mà không có bản ghi `speaker` `approved` và không nằm trong báo cáo bỏ qua) trả 0 dòng; `registered_count` không đổi. **Trạng thái kiểm tra (2026-11-15):** đã kiểm chứng (a)–(d) trên PostgreSQL 17 với fixture `tests/migration/fixtures/fx_v12.sql` qua `tc_mig_02_m2_backfill_collision_and_non_replay` (`tests/migration/tc_mig.rs`); bước (e)–(f) (gán lại hàng loạt V48) giữ Pending chờ Q50. |
 | TC-MIG-03 | M3 | Chuyển đổi vai trò Speaker toàn cục | Sau M2; ghi lại `N = COUNT(role = 'speaker')`, `token_version` của họ, token JWT cũ của SA | Chạy bước chuyển vai trò của M3; SA dùng token cũ gọi API-08; SA đăng nhập | Token cũ: `401 unauthorized`; đăng nhập: `user.role = user`; Admin không đổi | Không còn `role = 'speaker'`; số `role = 'user'` tăng đúng `N`; `token_version` của đúng `N` dòng đó tăng 1 và không dòng nào khác đổi; `ck_users_role` là `('user','admin')`; số dòng, checksum của `speaker_applications` và `speaker_profiles` không đổi |
 | TC-MIG-04 | M3 | Bảng v1.2 bị đóng băng thật sự | Sau M3 | Chạy toàn bộ test API của TC-SUB, TC-REV, TC-PRG, TC-ROLE; đọc `pg_stat_user_tables` trước và sau | Không có đường mã nào ghi hay đọc hai bảng | `n_tup_ins`, `n_tup_upd`, `n_tup_del` của `speaker_applications` và `speaker_profiles` không đổi; không có khóa nào được lấy trên chúng (`pg_locks`) |
-| TC-MIG-05 | M5 | Thu hẹp chỉ khi kiểm chứng sạch | Sau M4; đã có bản xuất (CSV hoặc `pg_dump -t`) của `speaker_applications`, `speaker_profiles`, và `events.speaker_id` | (a) Thêm một event non-draft có `speaker_id` nhưng không có bản ghi `speaker` rồi chạy M5. (b) Xóa dữ liệu lệch rồi chạy M5. (c) Q39 chưa được duyệt, rồi đã được duyệt. (d) Bỏ bản xuất `events.speaker_id`, rồi sửa checksum cho sai, rồi bỏ quyết định của một event `draft` có `speaker_id` trong báo cáo, mỗi lần chạy cổng M5 | (a) M5 dừng trước khi xóa bất cứ thứ gì, báo lỗi rõ ràng; (b) thành công; (c) khi chưa duyệt, hai bảng v1.2 còn nguyên; khi đã duyệt và bản xuất khớp số dòng, hai bảng bị xóa; (d) mỗi lần cổng M5 dừng trước `db migrate` và nêu lý do | (a) `events.speaker_id` còn nguyên; (b) không còn cột `speaker_id`, FK và `ix_events_speaker_starts_at`; số dòng trong bản xuất bằng số dòng trước khi xóa; truy vấn 19.3 trả 0 dòng; `check_registration_counters` thoát `0` |
-| TC-MIG-06 | M5 | Hai đường tới cùng một schema | CI | Migrate từ DB trống tới M5; migrate FX-V12 tới M5; `pg_dump --schema-only` cả hai; `cargo loco db entities` rồi so với entity đã commit [V24]; `App::truncate` | Schema giống nhau (khác biệt duy nhất được phép là hai bảng v1.2 nếu Q39 chưa duyệt); entity không đổi; `truncate` xóa sạch không lỗi FK | `diff` rỗng; thứ tự xóa của `App::truncate` bao gồm `speaker_submission_files`, `speaker_submissions`, `event_participations` trước `events` và `users` |
-| TC-MIG-07 | M1 đến M3 | Diễn tập phục hồi | DB ở FX-V12 và ảnh/phiên bản v1.2 | `pg_dump` trước M1; chạy M1 đến M3; khôi phục bản dump vào DB trống; khởi động bản v1.2 trên DB đó; chạy smoke (đăng nhập, danh sách event, đăng ký) và `check_registration_counters` | Bản v1.2 chạy bình thường trên dữ liệu khôi phục; không cần `down` migration | Số dòng và checksum bằng thời điểm trước M1; đây là bằng chứng cho đường phục hồi ở 16.3 (kịch bản chạy thủ công, kết quả ghi vào ghi chú phát hành) |
-| TC-MIG-08 | M1 | Artefact vận hành không còn tên bảng cũ | DB ở M1 | Chạy `deploy/postgres/harden.sql` bằng `app_owner`; chạy task `ops_report`; chạy từng truy vấn của `deploy/monitoring/queries.sql`; chạy phần kiểm tra bất biến của `deploy/restore.sh` trên DB mẫu | Mọi bước thành công; `REVOKE DELETE` áp dụng cho `event_participations` | `app_runtime` không có quyền `DELETE` trên `users`, `event_participations`, `speaker_submissions`; không có câu lệnh nào còn tham chiếu `event_registrations` |
+| TC-MIG-05 | M5 | Thu hẹp chỉ khi cổng M5 đạt (manifest + disposition), không phụ thuộc trạng thái nghiệp vụ sống | Sau M4; đã có manifest `events.speaker_id` (CSV, số dòng, checksum trên cột bất biến), bản xuất `speaker_applications`, `speaker_profiles` (CSV hoặc `pg_dump -t`), và báo cáo chuyển đổi có disposition cho từng event | Chạy cổng M5 (`deploy/m5_gate.sh` / `release.sh`) rồi migration xóa, lần lượt với: (a) xóa file manifest; (b) sửa checksum cho sai; (c) bỏ disposition của một event; (d) Speaker đã backfill rút đơn sau M2, disposition `backfilled`; (e) ca va chạm có disposition `attendee_kept` rồi Attendee hủy đăng ký; (f) disposition `not_assigned`; (g) event draft được publish sau M2, disposition `draft_published`; (h) Q39 chưa duyệt, rồi đã duyệt; (i) precheck `m20261305_000001_contract_legacy_speaker.rs` với một event non-draft có `speaker_id` nhưng không có bản ghi `speaker` hay Attendee `registered` | (a)(b)(c) cổng dừng trước `db migrate`, nêu lý do, không xóa gì; (d)(e)(f)(g) cổng đạt (không bị chặn bởi thao tác hợp lệ); (h) khi chưa duyệt hai bảng v1.2 còn nguyên, khi đã duyệt và bản xuất khớp số dòng thì xóa được; (i) precheck `RAISE EXCEPTION`, `events.speaker_id` còn nguyên | Sau xóa: không còn cột `speaker_id`, FK và `ix_events_speaker_starts_at`; số dòng manifest bằng số dòng trước khi xóa; truy vấn 19.3 trả 0 dòng; `check_registration_counters` thoát `0`. **Trạng thái kiểm tra (2026-11-15):** (i) đã có test Rust `tc_mig_05_m5_precheck_and_non_destructive_state` (`tests/migration/tc_mig.rs`); (a) đến (h) đã có kịch bản host PostgreSQL 17 `deploy/rehearsals/test_m5_gate_and_release.sh` kiểm chứng `deploy/m5_gate.sh` (dùng stub `docker compose`); `DROP` vật lý tiếp tục hoãn tới khi Q39/Q50 được phê duyệt và diễn tập trên stack thật (V49, V50) |
+| TC-MIG-06 | M5 | Hai đường tới cùng một schema | CI | Migrate từ DB trống tới M5; migrate FX-V12 tới M5; `pg_dump --schema-only` cả hai; `cargo loco db entities` rồi so với entity đã commit [V24]; `App::truncate` | Schema giống nhau (khác biệt duy nhất được phép là hai bảng v1.2 nếu Q39 chưa duyệt); entity không đổi; `truncate` xóa sạch không lỗi FK | `diff` rỗng; thứ tự xóa của `App::truncate` bao gồm `speaker_submission_files`, `speaker_submissions`, `event_participations` trước `events` và `users` (`tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate`) |
+| TC-MIG-07 | M1 đến M3 | Diễn tập phục hồi | DB ở FX-V12 và ảnh/phiên bản v1.2 | `pg_dump` trước M1; chạy M1 đến M3; khôi phục bản dump vào DB trống; khởi động bản v1.2 trên DB đó; chạy smoke (đăng nhập, danh sách event, đăng ký) và `check_registration_counters` | Bản v1.2 chạy bình thường trên dữ liệu khôi phục; không cần `down` migration | Số dòng và checksum bằng thời điểm trước M1; đây là bằng chứng cho đường phục hồi ở 16.3 (kịch bản chạy thủ công, kết quả ghi vào ghi chú phát hành; kết hợp `tc_mig_07_and_08_monitoring_queries_and_ops_tasks`) |
+| TC-MIG-08 | M1 | Artefact vận hành không còn tên bảng cũ | DB ở M1 | Chạy `deploy/postgres/harden.sql` bằng `app_owner`; chạy task `ops_report`; chạy từng truy vấn của `deploy/monitoring/queries.sql`; chạy phần kiểm tra bất biến của `deploy/restore.sh` trên DB mẫu | Mọi bước thành công; `REVOKE DELETE` áp dụng cho `event_participations` | `app_runtime` không có quyền `DELETE` trên `users`, `event_participations`, `speaker_submissions`; không có câu lệnh nào còn tham chiếu `event_registrations` (`tc_mig_07_and_08_monitoring_queries_and_ops_tasks`) |
+| TC-MIG-09 | M1 và mọi migration không tương thích ngược | Dừng-rồi-migrate | Stack đang chạy binary cũ với một request và một job đang chạy; có `pg_dump` trước | Chạy thủ tục phát hành bản có migration không tương thích ngược (`deploy/release.sh --maintenance`, ví dụ M1 trên fixture FX-V12) | `api`, `worker` (kèm scheduler) dừng và được xác minh trước `migrate`; không còn kết nối ghi của app; migrate thành công; bản mới khởi động và smoke đạt | Không có lỗi `relation "event_registrations" does not exist` trong log API/worker cũ trong cửa sổ migrate; **trạng thái:** đã hiện thực `--maintenance` trong `deploy/release.sh` và kiểm chứng logic/PG-17 qua `deploy/rehearsals/test_m5_gate_and_release.sh` (stub `docker compose` CLI); log diễn tập trên stack Docker Compose đa container với binary cũ vẫn chờ chạy thực tế (V51) |
+
+#### 15.3.9. Đăng ký dựa trên duyệt (TC-APP, TC-CON-06..10, TC-MIG-10..12, TC-NOTI-10..13) — Đề xuất v1.4
+
+Toàn bộ mục này là **đặc tả test của thiết kế Proposed**; chưa có test nào được viết hay chạy, không được tính vào trạng thái Verified. Quy ước như 15.3.5 và 15.4: test đồng thời dùng `Barrier`; `503` do `lock_timeout` được chấp nhận ở mọi nhánh nhưng không được có `500` hay `40P01`; mọi test kết thúc bằng bất biến `registered_count = COUNT(attendee AND registered)` và `uq_event_participations_active` (không có hai bản ghi hoạt động của một (event, user)).
+
+**TC-APP: vòng đời đơn đăng ký.**
+
+| ID | Tình huống | Preconditions | Test execution | Expected result | Database assertions |
+|---|---|---|---|---|---|
+| TC-APP-01 | Nộp đơn không tiêu thụ sức chứa | `E` `published`, `capacity = 10`, `registered_count = 0`; `u1` đã xác minh | `u1` gọi API-17 với `reason` hợp lệ; gọi API-15 | `201`, `status = pending`, `registered_at = null`, `applied_at` có giá trị; `EventView`: `registered_count = 0`, `seats_remaining = 10` | 1 dòng `event_participations` (`attendee`, `pending`, `cancelled_at` NULL); 1 dòng `attendee_applications` (`reason` đã trim, `reviewed_by`/`reviewed_at`/`review_note` NULL); `events.registered_count = 0`; 1 `outbox_events` `attendee_application.received` |
+| TC-APP-02 | Kiểm tra `reason` | `E`; `u1` | API-17 với: thiếu `reason`; 9 ký tự; chỉ khoảng trắng; 1001 ký tự; chuỗi chứa NUL; 10 ký tự hợp lệ có khoảng trắng hai đầu | Thiếu: `400 invalid_request`; còn lại sai: `400 validation_failed` (`errors.reason[0].code` = `required`/`length`); hợp lệ: `201` | Không có dòng nào cho các lần lỗi; lần hợp lệ lưu `reason` đã `trim` |
+| TC-APP-03 | Nhiều đơn `pending` vượt `capacity` không ảnh hưởng bộ đếm | `E` `capacity = 1`, `registered_count = 0`; `u1..u5` | Mỗi user nộp đơn | 5 lần `201` `pending` | 5 dòng `pending`; `registered_count = 0`; không có `ck_events_registered_count_range` bị chạm |
+| TC-APP-04 | Duyệt tiêu thụ đúng một suất | `E` `capacity = 10`; đơn `pending` của `u1`; `admin` | `admin` gọi API-50 với `review_note` | `200`, `status = registered`; API-19 của `u1`: `registered_at = application.reviewed_at` | Dòng `registered`; `attendee_applications.reviewed_by = admin.id`, `reviewed_at` NOT NULL; `registered_count = 1`; 1 outbox `attendee_application.reviewed` (`approved`) |
+| TC-APP-05 | Duyệt lặp lại idempotent | Đơn đã `registered` bởi `admin` | `admin` duyệt lại; `admin2` duyệt | Cả hai `200`, không đổi dữ liệu | `registered_count` vẫn 1; `reviewed_by` vẫn `admin`; `reviewed_at`, `review_note` không đổi; vẫn 1 outbox |
+| TC-APP-06 | Từ chối không đổi sức chứa | `E` có 3 `registered`; đơn `pending` `u1` | Từ chối không `review_note`; với 1001 ký tự; với ghi chú hợp lệ; từ chối lần hai; duyệt đơn đã `rejected` | `400`, `400`, `200`, `200` (ghi chú giữ nguyên), `409 registration_not_pending` | Dòng `rejected`, `cancelled_at` NULL, `review_note` đúng; `registered_count = 3` suốt quá trình; 1 outbox `rejected` |
+| TC-APP-07 | Rút đơn `pending` không giảm bộ đếm | `E` có 3 `registered`; đơn `pending` `u1` | `u1` gọi API-20 hai lần; `admin` duyệt đơn đó | Lần 1 `200`, lần 2 `200`; duyệt: `409 registration_not_pending` | Dòng `cancelled`, `cancelled_at` đặt ở lần đầu và không đổi; `reviewed_at` NULL; `registered_count = 3` |
+| TC-APP-08 | Hủy đăng ký đã duyệt giảm đúng một lần | `u1` `registered` (qua duyệt); `registered_count = 4` | `u1` hủy hai lần | `200`, `200` | `registered_count = 3` (chỉ giảm một lần); dòng `cancelled`; `reviewed_at` vẫn NOT NULL (đã từng được duyệt); API: `registered_at` vẫn có giá trị |
+| TC-APP-09 | Duyệt đồng thời không vượt `capacity` | `E` `capacity = 3`; 20 đơn `pending`; `admin`, `admin2` | Sau `Barrier`, hai Admin duyệt 10 đơn mỗi người cùng lúc; lặp 30 vòng với `E` mới | Mỗi vòng đúng 3 lời gọi `200`; 17 lời gọi `409 event_full` | `registered_count = 3 = COUNT`; 17 đơn còn `pending`; không `500`, không `40P01` |
+| TC-APP-10 | Hai Admin duyệt cùng một đơn | Đơn `pending` | 10 task (xen kẽ `admin`, `admin2`) cùng duyệt sau `Barrier`; 50 vòng | Mọi lời gọi `200` | Đúng một lần `registered_count + 1`; một giá trị `reviewed_by`; đúng 1 outbox |
+| TC-APP-11 | Duyệt đồng thời với từ chối | Đơn `pending` | `admin` duyệt đồng thời `admin2` từ chối (kèm ghi chú); 50 vòng | Mỗi vòng một bên `200`, bên kia `409 registration_not_pending` | Nếu `registered`: `registered_count + 1`; nếu `rejected`: không đổi; quyết định khớp trạng thái (19.3.6) |
+| TC-APP-12 | Rút đơn đồng thời với duyệt | Đơn `pending`; `cancellation_deadline` còn hạn | `u1` gọi API-20 đồng thời `admin` duyệt; 50 vòng | Hai kết cục hợp lệ: rút trước (`duyệt 409`, `registered_count` không đổi) hoặc duyệt trước (rút thành hủy `registered`, ròng bằng 0) | Cuối mỗi vòng `status = cancelled`; `registered_count = COUNT`; `reviewed_at` NOT NULL chỉ ở kết cục "duyệt trước" |
+| TC-APP-13 | Đăng ký lại phải được duyệt lại | `u1` rút đơn; `u2` bị từ chối; `u3` có bản ghi `cancelled` trước v1.4 (fixture) | Mỗi người gọi API-17 lần nữa | `201`, `status = pending`, `registration_id` **khác** id cũ | Bản ghi cũ không đổi; thêm 1 bản ghi `pending` + 1 đơn mỗi người; `registered_count` không đổi; không có đường nào ra `registered` ngoài API-50 |
+| TC-APP-14 | Giới hạn nộp lại | `max_applications_per_event = 5`; `u1` có 5 đơn đã bị từ chối ở `E` | `u1` nộp đơn thứ 6 | `409 application_limit_reached` (`errors.limit = 5`) | Không có dòng mới |
+| TC-APP-15 | Xung đột với đơn trình bày; Speaker không đổi | `u1` có đơn trình bày `pending`; `u2` có đơn đăng ký `pending`; `u3` có đơn trình bày `rejected` | `u1` nộp đơn đăng ký; `u2` nộp đơn trình bày; `u3` nộp đơn đăng ký; chạy bộ TC-SUB, TC-REV, TC-FILE, TC-PRG hiện có | `409 participation_conflict`, `409 participation_conflict`, `201`; bộ test Speaker xanh không đổi | Mỗi (event, user) tối đa 1 bản ghi hoạt động; `approved_speaker_count` và `speaker_submissions` không đổi |
+| TC-APP-16 | Trùng đơn và nộp đồng thời | `u1` có đơn `pending` ở `E`; `u2` chưa có | `u1` nộp lại; 10 task cùng `u2` nộp sau `Barrier` | `409 already_applied` (`errors.registration_id`); đúng 1 `201` và 9 `409 already_applied` | `u2` có đúng 1 bản ghi hoạt động và 1 đơn; không `500`, không `40P01` |
+| TC-APP-17 | Phân quyền duyệt | `u1` (user), `u3` (Speaker `approved`), guest, `admin`, `admin2`; đơn `pending` của `admin` | Gọi API-50..53 bởi từng actor; `admin` duyệt đơn của chính mình (kể cả khi đơn đã `registered` bởi `admin2`) | guest `401`; `u1`, `u3` `403`; `admin` tự duyệt/từ chối `403`; `admin2` `200` | Không có dữ liệu đổi sau các lời gọi bị từ chối |
+| TC-APP-18 | Quyền riêng tư và đặc quyền người tham dự đã xác nhận | `E` kiểu `hybrid` có `online_url`; `u1` `pending`; `u2` `registered`; `u3` `rejected`; `u4` bất kỳ | API-15 và API-14, API-16 bởi `u1..u4`, guest; `u4` gọi API-19/API-20 với id của `u1`; `admin` gọi `/me/registrations/{id u1}` | `u1`, `u3` không thấy `online_url`; `u2` thấy; không có `reason`/`review_note` trong API-14/15/16; `u4` và `admin` ở `/me/*` nhận `404` | Không có thay đổi dữ liệu; `viewer.participation` của `u1` là `pending` |
+| TC-APP-19 | Hạn thời gian và trạng thái event | `E_started` (`starts_at` vừa qua, còn `published`), `E_cancel`, `E_done`; đơn `pending` ở mỗi event | Nộp, duyệt, từ chối, rút ở từng event | `E_started`: nộp `409 registration_closed`, duyệt `409` (`reason = started`), từ chối `200`, rút `409 withdrawal_window_closed`, `effective_status = application_expired`; `E_cancel`/`E_done`: mọi thao tác `409 event_not_open_for_registration` (`cancelled`/`completed`) | Trạng thái lưu không đổi trừ ca từ chối thành công; `registered_count` không đổi |
+| TC-APP-20 | Hết hạn đăng ký nhưng vẫn duyệt được | `E` có `registration_closes_at` trong quá khứ, `starts_at` tương lai; đơn `pending` đã nộp trước hạn | `u2` nộp đơn mới; `admin` duyệt đơn cũ | `409 event_not_open_for_registration` (`registration_closed`); duyệt `200` (Q54) | Đơn cũ `registered`, `registered_count + 1` |
+| TC-APP-21 | Event đầy | `E` `capacity = 2`, `registered_count = 2`; đơn `pending` `u1` (nộp khi còn chỗ); `u2` | `u2` nộp đơn; `admin` duyệt `u1`; `u3` (đã `registered`) hủy; `admin` duyệt `u1` lại | `u2`: `409 event_full`; duyệt: `409 event_full` (đơn giữ `pending`); sau hủy: duyệt `200` | `u2` không có dòng; `registered_count` 2 → 2 → 1 → 2; `u1` `pending` rồi `registered` |
+| TC-APP-22 | Tài khoản bị khóa khi đang chờ | `u1` `pending`, `u2` `registered`; `admin` | Khóa `u1` và `u2` (API-45); duyệt `u1`; từ chối `u1` (bản sao ca khác); mở khóa `u1` rồi duyệt | Duyệt khi bị khóa `409 applicant_not_active`; từ chối `200`; sau mở khóa duyệt `200` | `u2` vẫn `registered` và vẫn được đếm; `u1` giữ `pending` tới khi có quyết định; `registered_count` đúng theo từng bước |
+| TC-APP-23 | Admin đổi `capacity` khi có đơn `pending` | `capacity = 10`, `registered_count = 5`, 3 đơn `pending` | PATCH `capacity = 5`; duyệt một đơn; PATCH `capacity = 4`; PATCH `capacity = 6`; duyệt lại | `200`; duyệt `409 event_full`; `409 capacity_below_registrations`; `200`; duyệt `200` | `registered_count = 6`; hai đơn còn `pending`; không đơn nào tự duyệt khi `capacity` tăng |
+| TC-APP-24 | Lịch sử và API đọc, dữ liệu trước v1.4 | `u1` có bản ghi `registered` trước v1.4 (không có đơn) ở `E1`; ở `E2` có đơn bị từ chối rồi đơn `pending` mới; `admin` | `u1` gọi API-18 (không lọc, lọc từng `status`, `sort`) và API-19; `admin` gọi API-36 với `status` khác nhau | API-18 trả đủ lịch sử, mới nhất trước; `E1`: `application = null`, `registered_at` = giá trị cũ; `E2`: hai dòng với `application.reason`; `summary` khớp DB | `summary.registered = registered_count`; số `pending` khớp truy vấn; không dòng giả trong `attendee_applications` cho `E1` |
+| TC-APP-25 | Ràng buộc DB của đơn (test model) | `E`; `u1` có bản ghi `attendee` `P1` và `u2` có bản ghi `speaker` `P2` | Insert đơn với `participation_id = P2.id`; với `reason` 9 ký tự; `reviewed_by` không có `reviewed_at`; hai đơn cho cùng `P1`; `UPDATE` bản ghi có đơn sang `participation_type = 'speaker'` | `23503` (FK ghép), `23514` (`ck_attendee_applications_reason`), `23514` (`ck_attendee_applications_review`), `23505` (`uq_attendee_applications_participation`), `23503` | Không có dòng nào được chèn hay đổi |
+| TC-APP-26 | Hàng đợi và chi tiết (API-52, API-53) | 5 đơn `pending` ở hai event, mốc nộp khác nhau; 1 đơn `registered`; `admin` | API-52 với `event_id`, `status`, `sort`, phân trang; API-53 với id hợp lệ, id của bản ghi `speaker`, id lạ; `u1` gọi cả hai | Mặc định `status=pending`, `applied_at` tăng dần; `meta.total_items` đúng; `review.approve_blocked_reason` đúng (`own_application`, `event_full`, `started`, `applicant_not_active`, `not_pending`); id `speaker`/lạ `404`; `u1` `403` | Không đổi dữ liệu |
+| TC-APP-27 | Hồi quy: Speaker và bộ đếm Speaker không đổi | Bộ fixture TC-SUB, TC-REV, TC-FILE, TC-PRG | Chạy nguyên bộ | Mọi assertion cũ giữ xanh | `approved_speaker_count` khớp 19.3.1; đối soát 19.3.6 rỗng |
+
+**TC-CON-06..10: đồng thời ở quy mô lớn.**
+
+| ID | Tình huống | Preconditions | Test execution | Expected result | Database assertions |
+|---|---|---|---|---|---|
+| TC-CON-06 | Nhiều đơn đồng thời không tranh suất | `capacity = 100`; 300 user | 300 task nộp đơn sau `Barrier` | 300 lần `201` (hoặc `503` có thể thử lại) | 300 dòng `pending`; `registered_count = 0` |
+| TC-CON-07 | Duyệt đồng thời tới đúng `capacity` | `capacity = 100`; 300 đơn `pending`; 4 Admin | Mỗi Admin duyệt 75 đơn sau `Barrier` | Đúng 100 `200`, 200 `409 event_full` | `registered_count = 100 = COUNT`; 200 đơn còn `pending` |
+| TC-CON-08 | Hỗn hợp duyệt, từ chối, rút, hủy | 200 đơn `pending`, 50 `registered`; Admin và user | N task trộn các thao tác ngẫu nhiên (seed ghi lại) | Không `500`, không `40P01` | `registered_count = COUNT(registered)`; không vi phạm `uq_event_participations_active`; quyết định khớp trạng thái |
+| TC-CON-09 | `capacity` đổi trong lúc duyệt | `capacity = 10`, `registered_count = 8`, 20 đơn `pending` | Song song: PATCH `capacity = 8` và 10 duyệt | Hoặc `capacity` giảm thành công và mọi duyệt sau đó `event_full`, hoặc duyệt thắng và PATCH `capacity_below_registrations` | `registered_count <= capacity` luôn đúng |
+| TC-CON-10 | Duyệt đồng thời với khóa tài khoản | Đơn `pending` của `u1`; `admin`, `admin2` | Sau `Barrier`: `admin` duyệt, `admin2` khóa `u1`; 30 vòng | Một trong hai thứ tự hợp lệ (R14) | Duyệt trước: `registered`, `registered_count + 1`; khóa trước: `409 applicant_not_active`, `pending`, bộ đếm không đổi |
+
+**TC-MIG-10..12: chuyển đổi v1.4.**
+
+| ID | Pha | Tình huống | Test execution | Expected result | Database assertions |
+|---|---|---|---|---|---|
+| TC-MIG-10 | R1 | Migration cộng thêm giữ nguyên dữ liệu | DB ở schema v1.3 với fixture có `registered`/`cancelled`; ghi lại `count`, checksum `event_participations` và `registered_count`; chạy `m20261401` | Không dòng nào đổi; `attendee_applications` rỗng; CHECK mới chấp nhận `pending`/`rejected` cho `attendee`, từ chối trạng thái lạ | Checksum và `registered_count` không đổi; `ck_event_participations_status` mới hợp lệ (`convalidated`); `uq_event_participations_active` không đổi |
+| TC-MIG-11 | R1, R3 | Dữ liệu trước v1.4 vẫn hợp lệ, không bịa metadata | Sau TC-MIG-10: gọi API-18/19, hủy một đăng ký cũ, chạy 19.3.6 | `application = null`; `registered_at` cũ là thời điểm xác nhận; hủy giảm bộ đếm một lần; 19.3.6 rỗng (bản ghi cũ không bị coi là lỗi) | Không có dòng `attendee_applications` cho bản ghi cũ; không có `reviewed_by`/`reviewed_at` giả |
+| TC-MIG-12 | R1 | Hai đường tới cùng schema; quyền DB; forward-only | Migrate từ DB trống tới R1; migrate fixture v1.3 tới R1; `pg_dump --schema-only` so sánh; chạy `harden.sql` rồi thử `DELETE` bằng `app_runtime`; so checksum các migration đã áp dụng | Schema giống nhau; `DELETE` trên `attendee_applications` bị từ chối; không migration cũ bị sửa | `has_table_privilege('app_runtime','attendee_applications','DELETE') = false`; `seaql_migrations` không đổi cho phiên bản cũ |
+
+**TC-NOTI-10..13: thông báo đơn đăng ký (chỉ khi R4 được duyệt).**
+
+| ID | Tình huống | Preconditions | Test execution | Expected result | Database assertions |
+|---|---|---|---|---|---|
+| TC-NOTI-10 | Mỗi chuyển trạng thái tạo đúng một outbox và một email | `u1` chưa bật `event_published` | Nộp đơn; `admin` duyệt; chạy `OutboxDispatchWorker` và worker email | Hai email giao dịch (nhận đơn, kết quả) gửi cho `u1` bất kể preference; từ chối cho đơn khác tạo email "bị từ chối" | 2 outbox và 2 `email_notifications` cho đơn đã duyệt, `dedupe_key` đúng mẫu; không có dòng `event.published` |
+| TC-NOTI-11 | Duyệt lặp lại không gửi thêm | Đơn đã `registered` kèm outbox | `admin` duyệt lại; chạy `outbox_sweep` hai lần | Không có email mới | Số outbox và email không đổi |
+| TC-NOTI-12 | Đơn đổi trạng thái trước khi gửi | Đơn `pending` kèm email `received` `pending`; hoặc đơn `registered` kèm email `approved` `pending` | Người dùng rút/hủy rồi chạy worker | Email không gửi | `email_notifications.status = skipped`, `skipped_reason = application_status_changed` |
+| TC-NOTI-13 | Không rò dữ liệu riêng và nguyên tử với quyết định | `reason = "PRIVATE-REASON"`, `review_note = "PRIVATE-FEEDBACK"`; một ca rollback (ép lỗi sau khi `UPDATE` trạng thái) | Chạy luồng, kiểm tra `payload`, subject, html, text, log; ép rollback | Không có chuỗi riêng tư ở bất kỳ đâu; rollback không để lại outbox hay email | `outbox_events.payload` chỉ có id và `decision`; số outbox không đổi sau rollback |
 
 ### 15.4. Test case cho fan-out, retry, lease, email xác thực và concurrency
 
@@ -6754,8 +7885,10 @@ Cột "Bằng chứng" phân biệt: **DB** là bảo đảm chứng minh đư�
 | TC-AUTH-STALE-03 | User `active`, yêu cầu reset thế hệ 1, job J | Fake SMTP nhận message rồi không trả lời quá `send_timeout` (email đã tới, worker coi là timeout → `Err`). Người dùng reset bằng token T1 trong message → thế hệ 2. Gọi lại `perform(J)` (mô phỏng retry) | Lần chạy lại không phát hành token mới | `password_reset_generation = 2`; `reset_token` NULL; mật khẩu là mật khẩu mới | Có reset token mới; có message thứ hai | DB, SMTP |
 | TC-AUTH-STALE-04 | `BackgroundQueue`, `queue.reaper.age_minutes = 1` (config test); job J (thế hệ 1) đã enqueue | Fault: đặt dòng `pg_loco_queue` của J sang `processing`, `updated_at = now() - 2 phút` (mô phỏng worker chết); user đổi mật khẩu → thế hệ 2; khởi động worker loop | Reaper đưa J về `queued`; J chạy, thấy thế hệ lệch, kết thúc | Dòng queue của J `completed`; `reset_token` NULL; `password_reset_generation = 2` | J phát hành token; J `failed` hoặc chạy lặp | DB, Queue |
 | TC-AUTH-STALE-05 | User chưa xác minh | (a) Hai job thế hệ 1 và 2 (verification) chạy đồng thời sau `Barrier`. (b) Hai job **cùng** thế hệ 2 (enqueue lặp) chạy đồng thời | (a) Chỉ job thế hệ 2 phát hành token. (b) Cả hai có thể gửi; chỉ token của transaction commit sau có hiệu lực | (a) `email_verification_token = sha256(T2)`. (b) `email_verification_token` bằng SHA-256 của đúng một trong hai token đã gửi; token còn lại → `invalid_token`. Cả hai: `email_verification_token IS NULL` ⇔ `email_verification_sent_at IS NULL`; thế hệ không bị worker thay đổi; không có `40P01` | Hash không khớp token nào đã gửi; token có mà `sent_at` NULL; deadlock hoặc lock timeout | DB, SMTP |
+| TC-AUTH-TIMING-01 | `identity` service với bộ đếm chỉ dùng cho test quanh `hash_blocking`/`verify_blocking`. Tình huống: mọi nhánh register/login thực hiện đúng một lần băm/xác minh Argon2; semaphore đầy trả `503` (V41) | Đăng ký email mới; đăng ký email đã tồn tại; login email không tồn tại; login user bị khóa tạm; login sai mật khẩu; login đúng nhưng chưa xác minh; login đúng nhưng suspended. Ca bổ sung: semaphore đầy (permit = 0) rồi gọi register (email mới và cũ) và login (mọi nhánh) | Số lần hash/verify tăng đúng 1 ở mỗi nhánh (register cả hai nhánh tăng bộ đếm hash; mỗi nhánh login tăng bộ đếm verify; `dummy_verify` ở nhánh không có user và nhánh bị khóa). Response/status/body của hai nhánh register giống hệt (`202`); ba nhánh `401` có body giống hệt; không có assertion về thời gian thực. Semaphore đầy: `503 service_unavailable` ở mọi nhánh | Ở ca `503` không có dòng DB nào thay đổi | Nhánh nào không băm/verify là lỗi; hash chạy trong transaction là lỗi (kiểm bằng `pg_stat_activity` không có `idle in transaction` khi Argon2 bị giữ semaphore) | **Verified locally (2026-11-15):** `tc_auth_timing_01_all_branches_single_argon2_outside_tx_and_503_saturation`, `tc_auth_timing_01_http_bodies_identical_and_503_on_saturation` (`tests/services/auth_timing.rs`; V41; riêng benchmark release `V11` `argon2id_release_timing` còn `#[ignore]`) |
 | TC-FAN-BOUND-01 | Event `draft`; batch_size = 2 | T1 mở transaction, insert user U (đủ điều kiện) nhận `id = k`, **chưa commit**. T2 insert user V đủ điều kiện, commit (`id = k + 1`). Publish → `fanout_upper_bound = k + 1` (T1 chưa thấy). (a) Commit T1, rồi chạy fan-out. (b) Chạy fan-out tới khi `fanout_cursor >= k` (lô chứa vị trí của U đã qua), rồi commit T1, chạy tiếp. Cả hai: tạo user W sau publish | (a) U nhận bản ghi. (b) U không nhận. W không nhận ở cả hai | `fanout_upper_bound = k + 1`. (a) có bản ghi cho U, V. (b) có cho V, không cho U. Không có bản ghi cho W (`id > fanout_upper_bound`). Outbox `processed` trong cả hai | (a) thiếu U; W có bản ghi; fan-out không kết thúc | DB |
 | TC-QUEUE-RETRY-01 | `BackgroundQueue` (`config/test_queue.yaml`), worker loop thật; `auth_email.max_retries = 3`, `retry_backoff_seconds = 1`; fake SMTP luôn trả `451`. Biến thể: `451`, `451`, rồi `250` | Enqueue một job `AuthEmailWorker` hợp lệ; theo dõi dòng `pg_loco_queue` sau mỗi lần chạy | Loco chạy job 4 lần rồi đánh dấu `failed`. Biến thể: `completed` ở lần chạy thứ 3 | Sau lỗi thứ n (n = 1..3): `attempts = n`, `status = queued`, `run_at` ≈ thời điểm lỗi + `1 s · 2^(n−1)` (sai số ±0,5 s). Sau lỗi thứ 4: `attempts = 4`, `status = failed`. Biến thể: `attempts = 2`, `status = completed` | Không retry; quá 4 lần chạy; `run_at` không lùi theo backoff; job còn `queued` sau lần 4 | Queue, SMTP (4 lần kết nối) |
+| TC-DB-QUEUE-01 | Postgres với `roles.sql` đã áp dụng; build image prod. Tình huống: quyền tối thiểu của `app_queue` và schema `loco_queue` (V42) | Boot worker và API với `QUEUE_URL = app_queue`; chạy reaper một chu kỳ; kết nối bằng `app_queue` thử `CREATE TABLE public.x` và `SELECT` bảng `users`; kết nối bằng `app_runtime` thử `SELECT` `loco_queue.pg_loco_queue` | Boot và reaper thành công; `app_queue` bị `permission denied` ở `public` và `users`; `app_runtime` bị `permission denied` ở `loco_queue` | Không có bảng nào trong `public` do `app_queue` sở hữu; không dùng `app_owner` ở `QUEUE_URL` (grep compose/env) | Boot lỗi, hoặc một trong các lệnh bị cấm lại thành công | **Verified locally on PG 17 (2026-11-15):** `compose_and_roles_sql_enforce_least_privilege_wiring`, `postgres17_role_boundaries_and_loco_queue_isolation_hold` (`tests/queue/db_roles.rs`; V42) |
 
 ### 15.5. Hạ tầng test cho lỗi email, storage và migration
 
@@ -6816,7 +7949,7 @@ Mục này cho biết mỗi test hiện có (Phase 2 đến 5, cộng các test 
 | `requests/events_write.rs` | 38 | Sửa nhiều | Gỡ 6: `speaker_creates_a_draft_of_their_own`, `create_speaker_not_eligible`, `a_speaker_sending_speaker_id_is_forbidden`, `admin_reassigns_and_clears_the_speaker`, `publish_requires_an_eligible_speaker` (thay bằng TC-EVT-02), `admin_still_manages_a_published_event_whose_speaker_was_revoked`. Viết lại 9: `admin_creates_with_and_without_a_speaker` (TC-EVT-01), `tc_az_01_pending_applicant_cannot_create`, `tc_az_02_rejected_applicant_cannot_create`, `tc_az_03_revoked_speaker_loses_event_creation`, `tc_az_06_speaker_cannot_create_for_someone_else`, `tc_az_04_other_speakers_events_are_protected` (cả năm thay bằng TC-AZ-01..04, 06), `admin_manages_any_event` (chỉ còn Admin, TC-EVT-01), `an_invalid_body_on_someone_elses_draft_is_400_like_for_any_event` (người không phải Admin nhận `403`), `patch_speaker_id_is_trimmed_and_timezone_is_length_limited` (giữ phần timezone). Giữ 23 test còn lại với đường dẫn `/api/v1/admin/events` và actor `admin`; `create_validation_rules`, `patch_draft_accepts_every_field`, `patch_published_allows_content_time_location_capacity_and_deadlines` thêm trường `speaker_applications_enabled`, `speaker_application_closes_at`, `speaker_materials_closes_at`, `max_speakers` | M2 |
 | `requests/registrations_read.rs` | 14 | Sửa vừa | Gỡ 1: `attendees_owner_of_a_draft_and_a_demoted_owner`. Viết lại 5: `attendees_owner_sees_names_without_emails_and_admin_sees_emails` và `attendees_access_matrix` (chỉ Admin xem danh sách, API-36), `event_detail_viewer_carries_the_viewers_registration` (thành `viewer.participation`), `tc_az_08_registered_viewer_sees_the_online_url_and_lists_never_do` (TC-AZ-08), `admin_user_detail_counts_registered_registrations` (`registration_count`, `speaker_submission_count`). Giữ 8 test còn lại (fixture) | M1, M2 |
 | `requests/registrations_write.rs` | 21 | Sửa nhẹ | Viết lại `speakers_and_admins_may_register_even_for_their_own_event` thành TC-PART-02 và TC-SUB-08 (không còn Speaker sở hữu event); `reregistering_after_a_cancel_keeps_the_pid` giữ assertion, đổi cơ chế sang kích hoạt lại (TC-PART-09); `assert_invariant` dùng `event_participations`; 19 test còn lại giữ | M1 |
-| `requests/notification_preferences.rs`, `requests/admin_notifications.rs` | 17, 13 | Giữ | Không có tham chiếu Speaker | — |
+| `requests/notification_preferences.rs`, `requests/admin_notifications.rs` | 17, 14 | Giữ & bổ sung | Không có tham chiếu Speaker | Đã bổ sung `tc_noti_09_summary_of_published_event_with_purged_outbox_and_emails_returns_null_outbox_and_counts` (`tests/requests/admin_notifications.rs`, V45 = Verified). |
 | `security/events.rs` | 7 | Viết lại một phần | Viết lại 4: `a_foreign_draft_is_indistinguishable_from_a_missing_event` (người không phải Admin nhận `404`), `a_foreign_published_event_is_forbidden_not_hidden` (người không phải Admin nhận `403` ở route Admin), `privileged_fields_in_a_create_body_are_ignored`, `privileged_fields_in_a_patch_body_are_ignored` (TC-AZ-06). Giữ 3 | M2 |
 | `security/registrations.rs` | 8 | Viết lại một phần | Viết lại 2: `attendee_list_has_one_404_body_and_one_403_body`, `list_attendees_applies_the_email_policy_itself` (chỉ Admin). Giữ 6 | M2 |
 | `security/speakers.rs` | 6 | **Gỡ** | Thay bằng `security/submissions.rs` (BOLA đơn và tệp, mass assignment, không echo nội dung, không lộ khóa và URL ký trước: TC-AZ-04, TC-AZ-06, TC-FILE-01, 12) | M3, M4 |
@@ -6840,27 +7973,49 @@ Mục này cho biết mỗi test hiện có (Phase 2 đến 5, cộng các test 
 | `tasks/create_admin.rs` | 2 | Giữ | — | — |
 | `support/mod.rs`, `support/testkit.rs` | helper | Viết lại | Bỏ `create_speaker`, `make_speaker`, `valid_application_body`; `insert_event(ctx, speaker_id, ..)` đổi thành `insert_event(ctx, created_by, status, overrides)`; `valid_event_body` bỏ `speaker_id`, thêm trường cấu hình mới; thêm `insert_participation`, `insert_submission`, `valid_submission_body`, `storage` harness và fixture FX-V12 | M1 đến M4 |
 
-#### 15.7.3. Test mới và file đề xuất
+#### 15.7.3. Ánh xạ bộ test thực tế hậu khắc phục (V30)
 
-| File mới (`tests/`) | Họ | Phase |
+Lưu ý đường cơ sở: một số tên file giả định trong các bản nháp thiết kế trước (`requests/program.rs`, `requests/removed_routes.rs`, `requests/admin_speaker_submissions.rs`, `requests/participations.rs`, `security/submissions.rs`, `models/speaker_submissions.rs`, `models/speaker_submission_files.rs`) **không tồn tại** dưới dạng file riêng trong repo; toàn bộ vùng phủ đã được hợp nhất vào 45 file trong `tests/` (`cargo test --test mod`, 442 test), suite `tests_e2e/` (`cargo test --test e2e`, 312 test), unit tests trong `src/` (153 passed, 1 ignored `argon2id_release_timing`), frontend Vitest (`frontend/`, 4 file / 24 test) và diễn tập shell (`deploy/rehearsals/test_m5_gate_and_release.sh`).
+
+| Họ TC | Mục tiêu thực tế (`src/`, `tests/`, `tests_e2e/`, `frontend/`, `deploy/`) | Trạng thái sau khắc phục |
 |---|---|---|
-| `requests/admin_events.rs` (có thể là `events_write.rs` đã sửa) | TC-EVT-01..06 | M2 |
-| `services/event_concurrency.rs` (bổ sung) | TC-EVT-07 | M2 |
-| `requests/participations.rs`, `services/participation_concurrency.rs`, `models/speaker_submissions.rs` (TC-PART-10) | TC-PART-01..10 | M1, M3 |
-| `requests/speaker_submissions.rs` | TC-SUB-01..08 | M3 |
-| `requests/admin_speaker_submissions.rs`, `services/review_concurrency.rs` | TC-REV-01..08 | M3 |
-| `requests/program.rs` | TC-PRG-01..04 | M3 |
-| `requests/submission_files.rs`, `tasks/submission_file_cleanup.rs`, `services/submission_file_concurrency.rs`, `models/speaker_submission_files.rs` | TC-FILE-01..18 | M4 |
-| `requests/removed_routes.rs`, `authz` unit tests trong `src/authz` | TC-ROLE-01..05 | M3 (TC-ROLE-04 sau M5) |
-| `workers/email_notification.rs`, `services/notification_concurrency.rs` (bổ sung) | TC-NOTI-01..04 (lõi), TC-NOTI-05..08 (tùy chọn) | M2, M3 |
-| `migration/*.rs` | TC-MIG-01..08 | M1 đến M5 |
-| `security/submissions.rs` | BOLA, mass assignment, không rò rỉ trên đơn và tệp | M3, M4 |
+| TC-EVT-01..07 | `tests/requests/events_read.rs` (19), `tests/requests/events_write.rs` (30), `tests/services/event_concurrency.rs` (12), `tests_e2e/tier1_features/` & `tier2_boundaries/` | **Verified** (`events_write` + `event_concurrency` xác nhận khóa `FOR SHARE` theo thứ tự `users.id` tăng dần) |
+| TC-PART-01..10 | `tests/requests/registrations_read.rs` (15), `tests/requests/registrations_write.rs` (21), `tests/requests/me.rs` (6), `tests/models/event_registrations.rs` (9), `tests/services/registration_concurrency.rs` (12), `tests_e2e/` (`f08_to_f14_domain_auth`, `b08_to_b14_domain_auth`) | **Verified** (bao gồm `list_mine`, quota tham gia và khóa cạnh tranh) |
+| TC-SUB-01..08 | `tests/requests/speaker_submissions.rs` (2), `tests/services/concurrency.rs` (8), `tests_e2e/tier1_features/f08_to_f14_domain_auth.rs`, `tests_e2e/tier2_boundaries/b08_to_b14_domain_auth.rs`, `frontend/` (4 file / 24 Vitest) | **Verified** (bao gồm `list_mine` lọc `time` + `sort` SQL trên toàn tập kết quả, trừ quyết định ngữ nghĩa Q49) |
+| TC-REV-01..08 | `tests/requests/admin_notifications.rs` (14), `tests/requests/registrations_write.rs` (21), `tests_e2e/tier1_features/` & `tier2_boundaries/` & `tier4_real_world/scenarios.rs` (`test_s01..s14`) | **Verified** |
+| TC-PRG-01..04 | `tests/requests/events_read.rs` (19), `tests_e2e/tier1_features/f20_to_f23_api_frontend.rs`, `tests_e2e/tier2_boundaries/b20_to_b23_api_frontend.rs` | **Verified** |
+| TC-FILE-01..18 | `tests/requests/submission_files.rs` (15, có `minio_slow_put_spanning_expiry_and_grace_purge_behavior`), `tests_e2e/tier1_features/f15_to_f19_storage.rs` (25), `tests_e2e/tier2_boundaries/b15_to_b19_storage.rs` (25), `frontend/` (24 Vitest cho `SlideUploader`), `src/` (`submission_files` + `speaker_submission_files` unit tests) | **Verified cục bộ (MinIO)**; **AWS S3 thật (`V27`, `V28`, `V35`) còn Pending** |
+| TC-ROLE-01..09 & TC-AZ | `src/authz/policies.rs` (`src/` unit tests), `tests/requests/admin_users.rs` (29), `tests/requests/security_fixes.rs` (6), `tests/security/` (`events.rs`, `registrations.rs`, `notifications.rs`, `payload.rs` — 20 test), `tests/services/role_concurrency.rs` (6), `tests/tasks/create_admin.rs` (2) | **Verified** cho chính sách phân quyền & API-49 Admin cuối cùng (`409 last_admin_protected`); **Audit DB `V53`/`Q51` còn Open** |
+| TC-NOTI-01..08 | `tests/models/notifications.rs` (12), `tests/requests/admin_notifications.rs` (14), `tests/requests/notification_preferences.rs` (17), `tests/services/notification_concurrency.rs` (7), `tests/workers/` (`email_notification.rs` 34, `outbox.rs` 24, `outbox_publish.rs` 7, `auth_email.rs` 14, `stale.rs` 9, `mailpit.rs` 1) | **Verified** (trạng thái hộp thư/outbox/worker & Mailpit) |
+| TC-AUTH-TIMING & DB-QUEUE | `tests/services/auth_timing.rs` (2), `tests/queue/` (`db_roles.rs` 2, `reaper.rs` 3, `retry.rs` 2, `unique.rs` 3), `tests/tasks/` (`check_registration_counters.rs` 2, `complete_past_events.rs` 2), `tests/requests/` (`auth.rs` 25, `jwt.rs` 9, `ops_report.rs` 8, `errors.rs` 7, `client_ip.rs` 1) | **Verified** (ngoại trừ `services::identity::tests::argon2id_release_timing` `#[ignore]` cần chạy `--release` trên phần cứng chuẩn cho `V11`) |
+| TC-MIG-01..09 | `tests/migration/tc_mig.rs` (`tc_mig_01`..`tc_mig_07_and_08` + `tests/migration/fixtures/fx_v12.sql`), `deploy/rehearsals/test_m5_gate_and_release.sh` (PG 17 thật + stub `docker compose` cho `TC-MIG-05 (a..h)` & `TC-MIG-09`) | **Verified cục bộ**; **`V50` `DROP` vật lý hoãn chờ `Q39`/`Q50`**; **`V51` diễn tập Compose đa container sống còn Pending** |
+
+
+#### 15.7.4. Ảnh hưởng của v1.4 lên test hiện có (Đề xuất v1.4)
+
+Bảng cho biết test v1.3 nào đổi kỳ vọng hoặc bị thay khi R2/R3 được hiện thực; mọi dòng khác của 15.7.1/15.7.2 giữ nguyên. Không test nào bị sửa trong lần cập nhật tài liệu này.
+
+| Test / tệp hiện có | Thay đổi khi hiện thực v1.4 | Thay bằng |
+|---|---|---|
+| TC-PART-03 (xác nhận ngay khi còn chỗ) | **Bị thay**: đăng ký không còn `registered` ngay | TC-APP-01, TC-APP-04 |
+| TC-PART-04, TC-PART-06, TC-PART-07, TC-PART-08 | Đổi kỳ vọng: API-17 trả `201 pending`; bản ghi `registered` chỉ có sau API-50; các tranh chấp loại tham gia giữ nguyên | TC-APP-15, TC-APP-16, TC-APP-13 |
+| TC-PART-05 (tranh suất cuối) | Điểm tranh suất chuyển từ nộp đơn sang duyệt | TC-APP-09, TC-APP-21, TC-CON-07 |
+| TC-PART-09 (đăng ký lại dùng lại bản ghi, cùng `pid`) | **Bị thay**: đăng ký lại tạo đơn mới | TC-APP-13 |
+| TC-CON-01..05 (`tests/services/registration_concurrency.rs`) | Giữ nguyên cơ chế, đổi thành: nhiều đơn không tranh suất (CON-01/02), nộp đồng thời `already_applied` (CON-03), duyệt/hủy xen kẽ (CON-04), `capacity` vs duyệt (CON-05) | TC-CON-06..10 |
+| `tests/requests/registrations_write.rs`, `registrations_read.rs`, `tests/models/event_registrations.rs` | API-17 cần body `reason`; `status`/`effective_status` mới; `registered_at` nullable; `time`, `sort` thêm `applied_at` | TC-APP-01, TC-APP-24 |
+| TC-AZ-07, TC-AZ-10 | Giữ (`404` ở `/me/*` cho người khác kể cả Admin) | Thêm TC-APP-17, TC-APP-18 |
+| `tests/migration/tc_mig.rs` (`TC-MIG-01..09`) | Giữ nguyên (migration cũ không đổi); thêm fixture v1.3 cho R1 | TC-MIG-10..12 |
+| TC-NOTI-01..04, TC-FAN-*, TC-LEASE-* | Giữ nguyên (không đụng fan-out `event.published`) | TC-NOTI-10..13 cho loại mới |
+| Frontend `RoleAndSubmissionFlow.test.tsx` và test trang đăng ký | Nút "Đăng ký tham dự" trở thành "Nộp đơn đăng ký" kèm ô lý do; huy hiệu `pending` | Vitest R5 (16.7) |
 
 ---
 
 ## 16. Development Roadmap
+---
 
-Lộ trình v1.3 không còn là lộ trình xây mới từ đầu. Phase 1 đến 5 đã được hiện thực trên mô hình Speaker toàn cục của v1.2 và nằm trên `main`; Phase 6 đã làm dở và đang tạm dừng. Từ v1.3, lộ trình là **chuyển đổi từng bước từ hệ thống đang chạy** sang mô hình Admin quản lý event và Speaker theo từng event, theo thứ tự:
+## 16. Development Roadmap
+
+Lộ trình v1.3 không còn là lộ trình xây mới từ đầu. Phase 1 đến 5 đã được hiện thực trên mô hình Speaker toàn cục của v1.2 và nằm trên `main`; Phase 6 đã làm dở và đang tạm dừng (trạng thái tại thời điểm v1.2; trạng thái hiện hành ở 16.2). Từ v1.3, lộ trình là **chuyển đổi từng bước từ hệ thống đang chạy** sang mô hình Admin quản lý event và Speaker theo từng event, theo thứ tự:
 
 1. **16.1** ghi lại Phase 1 đến 5 như lịch sử (Hiện trạng v1.2).
 2. **16.2** ghi lại Phase 6 đã làm đến đâu, vì sao tạm dừng, và điều kiện nối lại.
@@ -6868,8 +8023,9 @@ Lộ trình v1.3 không còn là lộ trình xây mới từ đầu. Phase 1 đ�
 4. **16.4** chia kế hoạch thành các phase M1 đến M5, mỗi phase là một release có tiêu chí chấp nhận.
 5. **16.5** là phase đánh giá lại Phase 6 (P6-R) sau khi chuyển đổi xong; Phase 6 chỉ nối lại sau P6-R.
 6. **16.6** là sơ đồ phụ thuộc.
+7. **16.7** là kế hoạch **đề xuất v1.4** (đăng ký tham dự dựa trên duyệt): các pha R1..R5, tiêu chí chấp nhận, cổng G1; chưa thực hiện.
 
-**Cổng G0.** Không có phase M nào được bắt đầu khi chưa có hai điều kiện: (1) Draft v1.3 (tài liệu này) được người dùng duyệt; (2) người dùng cho phép triển khai bằng một yêu cầu riêng. Tài liệu này không cấp phép đó. Mọi mô tả trong 16.3 đến 16.5 là thiết kế, chưa được hiện thực.
+**Cổng G0 (lịch sử).** Cổng yêu cầu hai điều kiện trước khi bắt đầu phase M: (1) Draft v1.3 được người dùng duyệt; (2) người dùng cho phép triển khai bằng một yêu cầu riêng. Cổng đã được đáp ứng (quyết định của người dùng ngày 2026-11-14 ở 18.0 và việc hiện thực M1 đến M4 cùng precheck M5 ngày 2026-11-15, bảng 16.4). Cổng G0 chỉ là cổng khởi động, không phải nghiệm thu. Các mô tả ở 16.3 đến 16.5 là kế hoạch đã được hiện thực ở mức đường cơ sở; trạng thái từng phase ghi ở 16.4, và nghiệm thu Phase 6 theo 16.2 và 18.4 (chưa đạt).
 
 ### 16.1. Phase 1–5 đã hoàn thành (v1.2)
 
@@ -6883,11 +8039,11 @@ Lộ trình v1.3 không còn là lộ trình xây mới từ đầu. Phase 1 đ�
 | 4. Event Registration | Migration `m20261225_000001_event_registrations`, service `registrations`, endpoint #14–16, #31, #32, truy vấn đối soát counter | 2026-11-14, `7ab4203`..`6df00ce` | 66 unit + 332 integration (tích lũy) | Bảng đổi tên thành `event_participations` (M1); cơ chế khóa dòng event, counter, CHECK (6.11, ADR-011) **giữ nguyên** |
 | 5. Notifications | Migration `m20261230_000001_notifications`, outbox, `OutboxDispatchWorker`, `SendEmailNotificationWorker`, sweep, endpoint #11–13, #43–45 | 2026-11-14, `c1ed893`..`0557272` | 113 unit + 450 integration (tích lũy) | Chỉ template và người publish (M2). Mọi cơ chế ở mục 10 **giữ nguyên** |
 
-Bộ test trên `main` sau các bản sửa Phase 6 là 133 unit (1 test `ignore`) + 465 integration. Danh sách và số liệu migration thực tế (6 file) ở 5.1; không còn kế hoạch 8 file của v1.1.
+Bộ test trên `main` tại đường cơ sở `ce151f1` ban đầu có 133 unit (1 `ignore`) + 465 integration; sau khi khắc phục Phase 6 (làm việc chưa commit trên `ce151f1`), tổng cộng có **153 unit (1 `#[ignore]` `services::identity::tests::argon2id_release_timing`) + 442 `tests/mod` integration (45 file) + 312 `tests_e2e` + 24 frontend Vitest (4 file)**, với bảng ánh xạ TC thực tế **V30** đã đối chiếu tại `15.7.3`. Danh sách migration thực tế (**6 file `m20261301..m20261306`**, tổng 12 file trong `migration/src/`) ở 5.1; không còn kế hoạch 8 file của v1.1.
 
-### 16.2. Phase 6: Production Readiness (đã nối lại qua P6-R và hoàn thành 2026-11-15)
+### 16.2. Phase 6: Production Readiness (đã nối lại qua P6-R; tích hợp đã thực hiện 2026-11-15; nghiệm thu chưa đạt)
 
-**Cập nhật trạng thái (2026-11-15).** Sau khi hoàn thành toàn bộ chuyển đổi v1.3 (M1 đến M5 ở 16.4) và xây dựng Vite + React SPA cùng origin, Phase 6 đã được đánh giá lại và cập nhật theo mô hình v1.3 tại **P6-R (16.5)** và hoàn tất **Tích hợp Phase 6** trên `main` (xem tóm tắt ở 0.9).
+**Cập nhật trạng thái (2026-11-15).** Sau khi hiện thực chuyển đổi v1.3 (M1 đến M4 và precheck M5 ở 16.4) và xây dựng Vite + React SPA cùng origin, Phase 6 đã được đánh giá lại và cập nhật theo mô hình v1.3 tại **P6-R (16.5)** và đã tích hợp trên `main` (xem tóm tắt ở 0.9); **Phase 6 chưa được nghiệm thu** (điều kiện ở cuối 16.2 và cổng ở 18.4).
 
 **Lịch sử tạm dừng ở đường cơ sở v1.2 (`3a495eb`, 2026-11-14).** Ngày 2026-11-14, Phase 6 từng **tạm dừng** sau WS-A..WS-D để không hoàn tất trên mô hình Speaker cũ; nhánh `wip/phase6-ws-a-review-fixes` không được merge và hiện không còn tồn tại dưới dạng ref (các bản sửa WS-A đã được hoàn thiện trên `main` ở `b72b283` và duyệt ở `a2d2e07`). `.agents/HANDOFF.md` và `.agents/tasks/phase6/PROGRESS.md` phản ánh điểm dừng lịch sử trước khi có cập nhật P6-R này. Bảng dưới đây lưu lại chuỗi commit nền v1.2 và trạng thái sau khi đã nối lại qua P6-R (2026-11-15):
 
@@ -6897,8 +8053,8 @@ Bộ test trên `main` sau các bản sửa Phase 6 là 133 unit (1 test `ignore
 | WS-A | Dockerfile, nginx, compose production, vai trò DB (`app_owner`, `app_runtime`, `app_queue` với schema `loco_queue`), `release.sh`, `smoke.sh` | `f27fefc`; checkpoint dừng `3f83a47`; sửa theo review `b72b283`; ghi duyệt `a2d2e07` | Review gốc **APPROVED**; đã cập nhật SPA + OpenDAL (`storage_aws_s3`) + `STORAGE_*` + `harden.sql` v1.3 ở P6-R (16.5) |
 | WS-B | Backup và diễn tập khôi phục, task `ops_report`, truy vấn giám sát, runbook | `83029f2`, `800e0ec`, `1bfef14` | Review gốc **APPROVED**; đã cập nhật `restore.sh`, `ops.rs`, `queries.sql` (Queries 6 & 8), `db-restore.md` & `go-live-checklist.md` ở P6-R (16.5) |
 | WS-C | Load test k6, V11 (Argon2), `cargo audit`/`deny`, kiểm tra proxy | `df4b2e0`, `49badaa`, `a8f00ce` | Review gốc **APPROVED**; đã cập nhật & chạy lại đủ 5 kịch bản k6 v1.3 (ghi `docs/load-test-report.md` 2026-11-15), `cargo audit`/`deny` (526 crate) và kiểm tra CSP/CORS/header ở P6-R (16.5) |
-| WS-D | Security review (0 HIGH, 4 MEDIUM, 9 LOW, 8 INFO); sửa mã ứng dụng; sửa cấu hình deploy | `034f89f`; `b822cf2`; `3a495eb` | Đã sửa & **đã hoàn thành v1.3 + P6-R Security Delta Review (2026-11-15)** trong `docs/security-review.md` |
-| P6-R & Tích hợp Phase 6 | Đánh giá lại Phase 6 theo v1.3, xác minh Q8/Q44 & V18–V26, hoàn tất tài liệu, runbook và kiểm thử | `main` (2026-11-15) | **Hoàn thành (2026-11-15)** |
+| WS-D | Security review (0 HIGH, 4 MEDIUM, 9 LOW, 8 INFO); sửa mã ứng dụng; sửa cấu hình deploy + khắc phục P6 (`ce151f1` + uncommitted) | `034f89f`; `b822cf2`; `3a495eb` + uncommitted | Đã sửa & cập nhật trong `docs/security-review.md` (0 HIGH / 0 MEDIUM sau 3 lượt độc lập rà soát P6); `F08`/`V31–V38`/`V43`/`V52` đã **Verified** cục bộ; còn mở `V53` (audit DB Q51), cổng `AWS S3` (`V27`/`V28`/`V35`), diễn tập Compose sống `V51` và phê duyệt rủi ro `V26`/`ADR-022`/`Q44` |
+| P6-R & Tích hợp Phase 6 | Đánh giá lại Phase 6 theo v1.3, ghi nhận Q8/Q44 & V18–V26, cập nhật tài liệu, runbook và kiểm thử | `main` (2026-11-15) | **Hoàn thành về rà soát và cập nhật; nghiệm thu Phase 6 = Pending** |
 
 **Về nhánh `wip/phase6-ws-a-review-fixes`.** Nhánh này **không còn tồn tại** dưới dạng ref (không có ở local lẫn `origin`; chỉ có `main` và `origin/main`). Các bản sửa WS-A từng nằm trên nhánh WIP (`bd4ac63`, nay không còn ref nào trỏ tới) được hoàn thiện trên `main` ở `b72b283` (khác `bd4ac63`, đầy đủ hơn) và được duyệt ở `a2d2e07`.
 
@@ -6915,11 +8071,20 @@ Bộ test trên `main` sau các bản sửa Phase 6 là 133 unit (1 test `ignore
 | `docs/load-test-report.md`, `docs/security-review.md`, `docs/runbooks/*` | Mô tả mô hình Speaker và route cũ; SEC-12 (hạn mức publish theo Speaker) | Đã cập nhật `security-review.md` (kèm Delta Review v1.3 + P6-R, đánh giá lại SEC-12 & SEC-14), `db-restore.md`, `go-live-checklist.md` và `load-test-report.md` (đủ số liệu 5 kịch bản v1.3 ngày 2026-11-15, giữ đối chiếu lịch sử 2026-11-14) |
 | `config/production.yaml`, nginx, `src/transport.rs`, `src/settings.rs` | CORS với `FRONTEND_ORIGIN`; CSP `connect-src 'self'` | `config/production.yaml` đã bật `static`, tắt `cors` và `fallback`, bổ sung `connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>`; `src/transport.rs` & `src/settings.rs` kiểm tra `STORAGE_ENDPOINT` (`https://`), `STORAGE_*` và `STORAGE_PUBLIC_ORIGIN` khi boot |
 
-**Điều kiện nối lại Phase 6 (đã đáp ứng 2026-11-15):** M1 đến M5 hoàn thành trên `main` (16.4); P6-R rà soát và cập nhật sản phẩm Phase 6 (16.5); Q8 đã quyết và Q44 ghi nhận rủi ro tồn dư (18.2); V18 đến V26 đã xác minh (18.3).
+**Điều kiện nghiệm thu Phase 6.** Việc nối lại Phase 6 (P6-R, 16.5) đã xảy ra; nghiệm thu là bước khác và chưa đạt. Bốn mốc sau khác nhau, không được gộp:
+
+| Mốc | Định nghĩa | Trạng thái (2026-11-15, `ce151f1` + khắc phục Phase 6 chưa commit) |
+|---|---|---|
+| Hoàn tất tài liệu | Thiết kế, ADR, TC, danh mục V/Q phản ánh đúng mã và quyết định | **Đạt có điều kiện**: tài liệu và ánh xạ **V30** (`15.7.3`) đã đồng bộ với mã hậu khắc phục (kể cả API-49 `V52`, storage/lifecycle `V31–V38`, M5 gate `V49`, `src/tasks/create_admin.rs:5`); còn mở **Q39**, **Q47 đến Q50**, phần audit DB của **Q51** (`V53`), và phê duyệt rủi ro **V26/ADR-022/Q44** |
+| Hoàn tất hiện thực | Mã, cấu hình, migration và kiểm thử cục bộ | **Đạt cho phạm vi đã phê duyệt (Verified cục bộ)** trên `ce151f1` chưa commit: đã đóng các khoảng trống mã/test cục bộ (`F08`/`V43`/`V52`, `V28` MinIO STS Policy B, `V31–V38` MinIO + slow-PUT `25 MiB`, `V39`, `V40`, `V46` trừ ngữ nghĩa Q49, `V47`, `V49` qua PG 17 + stub Compose, chú thích `src/tasks/create_admin.rs:5`); còn chờ **AWS S3 thật** (`V27`, `V28` AWS leg, `V35` AWS leg), diễn tập **Compose sống** (`V51`), benchmark **`--release`** (`V11` `#[ignore]`), và quyết định mở (**Q47–Q51**, **Q39**) |
+| Hoàn tất xác minh | Mỗi hạng mục có bằng chứng Verified đúng phạm vi (MinIO không thay AWS S3, thủ công không thay test) | **Chưa đạt**: Partially Verified (18.3) |
+| Nghiệm thu Phase 6 | Quyết định chấp nhận phát hành production | **Pending** |
+
+**Cổng nghiệm thu.** (1) Mọi hạng mục **Blocking** ở 18.4 phải ở trạng thái **Closed** kèm bằng chứng ghi ở cột "Bằng chứng để đóng" trước khi nghiệm thu; không được đóng bằng ghi chú, bằng chấp nhận rủi ro, hay bằng test của môi trường khác (MinIO không thay AWS S3 cho V27, V28, V35). (2) Hạng mục **Conditionally Blocking** chỉ được hoãn khi có văn bản đánh giá và chấp nhận rủi ro nêu tên người chấp nhận, ngày, điều kiện và hạn xem lại; nếu thiếu, coi như Blocking. (3) Hạng mục **Non-blocking** phải có mục theo dõi trong backlog. (4) Q39, Q47 đến Q50 và phần audit của Q51 (chính sách Admin `active` cuối cùng của Q51 đã chốt 2026-11-15 và hiện thực ở **V52**) phải được Product/Security trả lời, hoặc mặc định được chấp nhận bằng văn bản, trước khi đóng hạng mục phụ thuộc. (5) Pending/Partially Verified không phải Failed và cũng không phải Closed hoàn toàn: **Phase 6 Acceptance vẫn ở trạng thái Pending** cho tới khi các cổng ngoài môi trường cục bộ (**AWS S3** cho `V27`/`V28`/`V35`, diễn tập Compose đa container sống `V51`, và quyết định `Q47–Q51`/`Q39` cùng chấp nhận rủi ro `V26`/`ADR-022`/`Q44`) được khép và ghi nhận bằng chứng nghiệm thu.
 
 ### 16.3. Kế hoạch chuyển đổi miền nghiệp vụ
 
-Mục này là **Chuyển đổi**: nó mô tả cách đi từ **Hiện trạng v1.2** (mô hình Speaker toàn cục, đã chạy ở Phase 1 đến 5) tới **Đích v1.3** (Admin quản lý event, tham gia theo event) mà không mất dữ liệu đã lưu. Toàn bộ là thiết kế; chưa có migration hay mã nào được viết.
+Mục này là **Chuyển đổi**: nó mô tả cách đi từ **Hiện trạng v1.2** (mô hình Speaker toàn cục, đã chạy ở Phase 1 đến 5) tới **Đích v1.3** (Admin quản lý event, tham gia theo event) mà không mất dữ liệu đã lưu. Kế hoạch này đã được thực hiện: các migration `m20261301` đến `m20261305` đã áp dụng (M5 chỉ kiểm chứng, chưa DROP vật lý, xem 16.4).
 
 #### 16.3.1. Nguyên tắc
 
@@ -6966,9 +8131,9 @@ DDL tham chiếu đầy đủ ở 19.2.2 (khối M1): thêm năm cột của `ev
 
 `CREATE INDEX CONCURRENTLY` không chạy được trong transaction của migration; vì API đã dừng nên dùng `CREATE INDEX` thường. Bảng chưa có dữ liệu Speaker, nên mọi dòng hiện có thỏa CHECK mới.
 
-**M2: điền dữ liệu từ `events.speaker_id`** (migration dữ liệu, idempotent nhờ `NOT EXISTS`; API và worker dừng trong lúc migrate và chạy truy vấn kiểm chứng, vì binary M1 vẫn cho Speaker publish draft, Admin đổi `speaker_id` và Speaker tạo event, mà backfill chỉ chèn dòng, không sửa dòng đã chèn):
+**M2: điền dữ liệu từ `events.speaker_id`** (migration dữ liệu chạy một lần, đã áp dụng; `NOT EXISTS` chỉ là bảo vệ trong lần chạy đó, không phải bảo đảm chạy lại an toàn, xem 6.13.3; API và worker dừng trong lúc migrate và chạy truy vấn kiểm chứng, vì binary M1 vẫn cho Speaker publish draft, Admin đổi `speaker_id` và Speaker tạo event, mà backfill chỉ chèn dòng, không sửa dòng đã chèn):
 
-SQL tham chiếu ở 19.2.2 (khối M2). Với mỗi event không phải `draft` có `speaker_id` và người đó chưa có bản ghi tham gia đang hoạt động ở event: tạo bản ghi `speaker`/`approved` (`registered_at = coalesce(published_at, created_at)`) và một `speaker_submissions` (`topic_title = left(title, 200)`, chủ đề mặc định "Chủ đề của sự kiện" nếu tiêu đề ngắn hơn 3 ký tự; `speaker_bio = left(speaker_profiles.bio, 2000)`; `submitted_at = events.created_at`; `reviewed_at = now()`; `reviewed_by` NULL; `review_note = 'Chuyển đổi tự động từ events.speaker_id (v1.2)'`), rồi đặt `approved_speaker_count = 1`. Chạy lại không tạo thêm dòng. Truy vấn kiểm chứng và báo cáo ở 19.3.4.
+SQL tham chiếu ở 19.2.2 (khối M2). Với mỗi event không phải `draft` có `speaker_id` và người đó chưa có bản ghi tham gia đang hoạt động ở event: tạo bản ghi `speaker`/`approved` (`registered_at = coalesce(published_at, created_at)`) và một `speaker_submissions` (`topic_title = left(title, 200)`, chủ đề mặc định "Chủ đề của sự kiện" nếu tiêu đề ngắn hơn 3 ký tự; `speaker_bio = left(speaker_profiles.bio, 2000)`; `submitted_at = events.created_at`; `reviewed_at = now()`; `reviewed_by` NULL; `review_note = 'Chuyển đổi tự động từ events.speaker_id (v1.2)'`), rồi đặt `approved_speaker_count = 1` cho event có dòng `speaker` + `approved` và bộ đếm đang bằng 0. SQL chỉ loại cặp (event, user) đang ở `registered`, `pending`, `approved`. Chạy lại ngay sau lần đầu (trước mọi thao tác nghiệp vụ) không tạo thêm dòng, nhưng chạy lại sau khi có rút đơn hoặc duyệt đơn khác thì **không an toàn** và không được hỗ trợ (6.13.3). Truy vấn kiểm chứng và báo cáo ở 19.3.4.
 
 Từ M2, mã không còn ghi `events.speaker_id`; cột được giữ nguyên để đối chiếu và để binary M1 không hỏng.
 
@@ -6985,7 +8150,7 @@ ALTER TABLE users ADD CONSTRAINT ck_users_role CHECK (role IN ('user','admin'));
 
 **M4:** `CREATE TABLE speaker_submission_files (...)` theo 6.7, cùng các index một phần.
 
-**M5: thu hẹp.** Truy vấn kiểm chứng phải rỗng trước khi xóa:
+**M5: thu hẹp.** Hiện thực trong `m20261305_000001_contract_legacy_speaker.rs` vẫn là một bước kiểm tra trước thu hẹp (precheck) không xóa dữ liệu: nó đếm event không phải `draft` có `speaker_id` mà (không có bất kỳ bản ghi `speaker` nào, ở mọi trạng thái) và (không có Attendee `registered`), rồi `RAISE EXCEPTION` nếu số đó lớn hơn 0; `down` là no-op. Phần cổng vận hành trước thu hẹp (**V49**: xuất dữ liệu, SHA-256 checksum, kiểm tra disposition và `--maintenance` cutover) **đã được hiện thực** trong `deploy/m5_gate.sh` và `deploy/release.sh --maintenance`, đồng thời diễn tập thành công qua `deploy/rehearsals/test_m5_gate_and_release.sh` trên PG 17 + stub `docker compose` (`TC-MIG-05 (a..h)` & `TC-MIG-09`). Việc `DROP` vật lý `events.speaker_id` và hai bảng v1.2 (**V50**) vẫn tiếp tục hoãn sang một migration mới sau khi chốt **Q39**/**Q50** và diễn tập Compose đa container sống (`V51`). Truy vấn precheck đã hiện thực:
 
 ```sql
 SELECT e.id FROM events e
@@ -6995,16 +8160,16 @@ SELECT e.id FROM events e
    AND NOT EXISTS (SELECT 1 FROM event_participations p
                     WHERE p.event_id = e.id AND p.user_id = e.speaker_id
                       AND p.participation_type = 'attendee' AND p.status = 'registered');  -- ca bỏ qua đã báo cáo ở M2
--- khi rỗng: ALTER TABLE events DROP COLUMN speaker_id;  -- kéo theo FK và ix_events_speaker_starts_at
+-- (precheck đã hiện thực; rỗng chưa đủ để xóa cột: điều kiện thật là cổng M5 bên dưới. DROP COLUMN thuộc migration mới, sau cổng.)
 ```
 
-Truy vấn trên cố ý không tính các ca bỏ qua (người được chỉ định đang có đăng ký Attendee) và event `draft`, nên rỗng chưa đủ để xóa cột: sau M5, danh tính Speaker của các event đó chỉ còn ở bản xuất. Vì vậy M5 có thêm ba điều kiện tiên quyết, cùng tiêu chuẩn với hai bảng v1.2:
+**Cổng M5 (định nghĩa duy nhất; 16.4, 19.3.4 và TC-MIG-05 dẫn chiếu về đây).** Cổng đánh giá **manifest chuyển đổi và quyết định đã ghi cho từng event**, không suy luận từ trạng thái nghiệp vụ đang thay đổi của `event_participations` (rút đơn, hủy đăng ký, publish draft sau M2 không làm đổi kết quả). Cổng gồm ba điều kiện, tất cả phải đạt; ngưỡng "Product ký duyệt" ở đây là mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận (Q39, Q40):
 
-1. **Bản xuất bền vững của cột.** Xuất `SELECT id, pid, status, speaker_id FROM events WHERE speaker_id IS NOT NULL ORDER BY id` ra CSV lưu cùng artefact phát hành (không chỉ trong ghi chú phát hành), kèm số dòng và checksum (`md5` của nội dung đã sắp xếp), đối chiếu lại với DB ngay trước khi migrate.
-2. **Quyết định ghi lại cho từng ca.** Mỗi event bị bỏ qua ở M2 và mỗi event `draft` còn `speaker_id` có một quyết định được Product ký duyệt trong báo cáo chuyển đổi: (a) với ca bỏ qua, người đó tự hủy đăng ký Attendee (API-20); với draft, Admin publish event; rồi vận hành chạy lại backfill idempotent của M2 cho event đó, để người đó thành Speaker đã duyệt; hoặc (b) ghi nhận "không gán Speaker" cho event.
-3. **Cổng chặn.** Script release của M5 kiểm tra (1) và (2) trước khi chạy `db migrate`: thiếu bản xuất, số dòng hoặc checksum không khớp, hoặc có event trong bản xuất mà không có quyết định thì dừng, không xóa gì. Migration M5 còn tự kiểm tra truy vấn kiểm chứng ở trên và `RAISE EXCEPTION` nếu không rỗng.
+1. **Manifest bền vững.** Xuất `SELECT id, pid, speaker_id FROM events WHERE speaker_id IS NOT NULL ORDER BY id` ra CSV lưu cùng artefact phát hành (không chỉ trong ghi chú phát hành), kèm số dòng và checksum `md5` của nội dung đã sắp xếp. Cột `events.speaker_id` bị đóng băng từ M2 (mã không còn ghi), nên manifest chỉ gồm các cột bất biến; **không** đưa `events.status` vào checksum, vì trạng thái event đổi hợp lệ sau M2 (publish, hủy, hoàn thành). Đối chiếu lại với DB ngay trước khi migrate: số dòng và checksum phải khớp.
+2. **Disposition cho từng dòng manifest.** Mỗi `event id` trong manifest có đúng một disposition trong báo cáo chuyển đổi, thuộc tập kín: `backfilled` (event đã được M2 chuyển; danh sách id do M2 ghi lại, provenance `review_note = 'Chuyển đổi tự động từ events.speaker_id (v1.2)'`), `attendee_kept` (ca bỏ qua do va chạm, đăng ký Attendee được giữ), `draft_published` hoặc `draft_deleted` (event draft đã được Admin xử lý), hoặc `not_assigned` (Product ký "không gán Speaker"). Disposition là sự kiện đã xảy ra, ghi một lần, và **không** được tính lại từ dữ liệu sống.
+3. **Chạy ở release script, trước `db migrate`.** Script của bước thu hẹp kiểm tra (1) và (2): thiếu manifest, lệch số dòng hoặc checksum, hoặc có event trong manifest mà không có disposition thì dừng và không xóa gì. Migration xóa (mới) chỉ tự kiểm tra bất biến phụ: không có giá trị `speaker_id` nào ngoài manifest (cách truyền checksum cho migration, ví dụ biến môi trường, do hiện thực chọn). Precheck `m20261305_000001_contract_legacy_speaker.rs` là lớp bảo vệ bổ sung, không thay cổng này.
 
-Hai bảng v1.2 chỉ được `DROP` khi có đủ: bản xuất (`pg_dump -t speaker_applications -t speaker_profiles` và CSV) kèm số dòng và checksum, ghi nhận phê duyệt Q39, và đã qua ít nhất một chu kỳ phát hành ổn định sau M3.
+Hai bảng v1.2 chỉ được `DROP` (**V50**) khi có đủ: cổng M5 ở trên, bản xuất (`pg_dump -t speaker_applications -t speaker_profiles` và CSV) kèm số dòng và checksum, ghi nhận phê duyệt **Q39**/**Q50**, và đã qua ít nhất một chu kỳ phát hành ổn định sau M3. Sau khắc phục P6, `deploy/m5_gate.sh` và `deploy/release.sh` (`--maintenance`, `--m5-dir DIR`, `--m5-gate auto|always`, `--backup-dir DIR`, `--stop-timeout SEC`) đã hiện thực bước xuất, checksum, kiểm tra disposition và cửa sổ bảo trì (**V49**), được diễn tập qua `deploy/rehearsals/test_m5_gate_and_release.sh`; riêng **V50** (`DROP` vật lý) tiếp tục giữ ở trạng thái hoãn chờ Q39/Q50 và diễn tập Compose đa container sống (**V51**).
 
 #### 16.3.4. Dữ liệu hiện có: cách xử lý và phương án thay thế
 
@@ -7013,17 +8178,19 @@ Hai bảng v1.2 chỉ được `DROP` khi có đủ: bản xuất (`pg_dump -t s
 | Tài khoản `users.role = 'speaker'` | M3: đổi sang `user`, `token_version + 1`, ghi số đếm trước và sau. Không mất năng lực vì Speaker nay là theo event | Giữ `speaker` như giá trị chết tới M5: bị loại vì giữ nhánh chết trong `Role` và CHECK | — |
 | `speaker_applications` (đơn toàn cục) | Đóng băng từ M3, xuất ra, giữ tới M5. Không ánh xạ được sang đơn theo event vì thiếu tham chiếu event | Xóa ở M5 ngay sau khi xuất | Q39 |
 | `speaker_profiles` | Đóng băng như trên; `bio` dùng một lần cho `speaker_submissions.speaker_bio` ở M2 (cắt 2000 ký tự) | Giữ làm hồ sơ cấp user để điền sẵn biểu mẫu: bị loại vì thêm nguồn thứ hai cho bio công khai (YAGNI) | Q39 |
-| `events.speaker_id` của event không phải `draft` | M2: tạo bản ghi `speaker` `approved` và đơn tự động, `approved_speaker_count = 1`. Bỏ qua và báo cáo nếu người đó đã có bản ghi `attendee` `registered` trên chính event (đăng ký được giữ) | (b) không backfill rồi xóa cột: mất thông tin ai là diễn giả; (c) backfill cả draft: phá quy tắc "chỉ event non-draft có bản ghi tham gia" và việc xóa draft | Q40 |
-| `events.speaker_id` của event `draft` | Không backfill; liệt kê trong báo cáo chuyển đổi. Admin quyết định publish hay xóa (Speaker cũ không còn quyền sửa draft). Trước M5: mỗi event có quyết định ghi lại (gán qua backfill sau khi publish, hoặc "không gán") và cột được xuất ra CSV kèm checksum (16.3.3, M5) | Như trên | Q40 |
+| `events.speaker_id` của event không phải `draft` | M2: tạo bản ghi `speaker` `approved` và đơn tự động, `approved_speaker_count = 1`. Bỏ qua và báo cáo nếu người đó đang có bản ghi `registered`/`pending`/`approved` trên chính event (thực tế chỉ là đăng ký `attendee` `registered`, được giữ); không chạy lại backfill sau đó (6.13.3) | (b) không backfill rồi xóa cột: mất thông tin ai là diễn giả; (c) backfill cả draft: phá quy tắc "chỉ event non-draft có bản ghi tham gia" và việc xóa draft | Q40 |
+| `events.speaker_id` của event `draft` | Không backfill; liệt kê trong báo cáo chuyển đổi. Admin quyết định publish hay xóa (Speaker cũ không còn quyền sửa draft). Trước khi xóa cột: mỗi event có disposition ghi lại (publish rồi người đó nộp đơn theo luồng thường, xóa draft, hoặc "không gán") và cột được xuất ra manifest CSV kèm checksum (16.3.3, cổng M5) | Như trên | Q40 |
 | `events.created_by` là Speaker cũ | Giữ nguyên làm dữ liệu kiểm toán; không dùng để cấp quyền | — | — |
 | `event_registrations` | M1: đổi tên, `participation_type = 'attendee'`; mọi `id`, `pid`, trạng thái, thời gian giữ nguyên; kiểm chứng bằng 19.3 và TC-MIG-01 | Bảng mới + backfill + xóa sau: bị loại (ADR-023) | — |
 | `registered_count` | Giữ cột và trường API; nghĩa mới là số bản ghi `attendee` ở `registered`; giá trị không đổi ở M1 | Đổi tên `attendee_count`: bị loại, chỉ gây churn | — |
 
-**Báo cáo chuyển đổi** là kết quả của các truy vấn đếm và liệt kê, do script release chạy và lưu cùng ghi chú phát hành (không thêm bảng): số tài khoản Speaker được chuyển, số event được backfill, danh sách event `draft` có `speaker_id` chưa được backfill, danh sách ca bỏ qua do va chạm đăng ký, số dòng `event_participations`/`speaker_submissions` trước và sau, và kết quả truy vấn kiểm chứng của 19.3. Riêng dữ liệu sẽ bị xóa ở M5 (`events.speaker_id`, hai bảng v1.2) không chỉ nằm trong báo cáo: nó được xuất ra tệp lưu cùng artefact phát hành, có số dòng và checksum, và mỗi ca bỏ qua hoặc draft có quyết định được Product ký duyệt (16.3.3, M5).
+**Báo cáo chuyển đổi** là kết quả của các truy vấn đếm và liệt kê, do script release chạy và lưu cùng ghi chú phát hành (không thêm bảng): số tài khoản Speaker được chuyển, số event được backfill, danh sách event `draft` có `speaker_id` chưa được backfill, danh sách ca bỏ qua do va chạm đăng ký, số dòng `event_participations`/`speaker_submissions` trước và sau, và kết quả truy vấn kiểm chứng của 19.3. Riêng dữ liệu sẽ bị xóa ở M5 (`events.speaker_id`, hai bảng v1.2) không chỉ nằm trong báo cáo: nó được xuất ra tệp lưu cùng artefact phát hành, có số dòng và checksum, và mỗi event trong manifest có disposition được ghi lại (16.3.3, cổng M5).
+
+**Hai đường áp dụng (Q50, chưa chốt).** Các quyết định ở bảng trên được viết cho đường (B): có dữ liệu v1.2 cần bảo toàn. Nếu Product xác nhận bằng văn bản rằng không có dữ liệu cần giữ (đường A), hàng M2 và cổng M5 không còn dòng nào để xử lý và có thể giản lược; cho tới khi có xác nhận đó, tài liệu không coi đường A là quyết định đã chốt. Dù đường nào, các migration `m20261301` đến `m20261305` đã áp dụng là bất biến.
 
 #### 16.3.5. Endpoint: v1.2 #1–45 sang v1.3
 
-Không có endpoint nào ở trạng thái **deprecated**. Không có client ngoài (SPA chưa được xây), nên endpoint lỗi thời bị **gỡ** ngay trong phase thay thế nó thay vì chạy song song; tài liệu không liệt kê API cũ và mới cùng hợp lệ (8.2 chỉ có API-01 đến API-48). Cột "Xử lý": Giữ, Sửa, Gỡ (thay bằng endpoint khác), Gỡ (không thay), Chuyển đường dẫn.
+Không có endpoint nào ở trạng thái **deprecated**. Không có client ngoài (SPA nội bộ cùng origin là client duy nhất), nên endpoint lỗi thời bị **gỡ** ngay trong phase thay thế nó thay vì chạy song song; tài liệu không liệt kê API cũ và mới cùng hợp lệ (8.2 chỉ có API-01 đến API-49). Cột "Xử lý": Giữ, Sửa, Gỡ (thay bằng endpoint khác), Gỡ (không thay), Chuyển đường dẫn.
 
 | # | Method và đường dẫn v1.2 | Xử lý | v1.3 | Phase |
 |---|---|---|---|---|
@@ -7069,11 +8236,11 @@ Không có endpoint nào ở trạng thái **deprecated**. Không có client ngo
 | 40 | `POST /api/v1/admin/users/{id}/reactivate` | Giữ | API-46 | — |
 | 41 | `POST /api/v1/admin/users/{id}/revoke-speaker` | Gỡ (không thay; Q30 hết hiệu lực) | — | M3 |
 | 42 | `GET /api/v1/admin/events` | Sửa (bỏ bộ lọc `speaker_id`) | API-30 | M2 |
-| 43 | `GET /api/v1/admin/events/{event_id}/notification-summary` | Giữ | API-37 | — |
+| 43 | `GET /api/v1/admin/events/{event_id}/notification-summary` | Giữ | API-37 | Hợp đồng: `200` với outbox `null` cho event tồn tại chưa có outbox (xem 8.6.7); `404` chỉ khi không có event. |
 | 44 | `GET /api/v1/admin/email-notifications` | Giữ | API-47 | — |
 | 45 | `POST /api/v1/admin/email-notifications/{notification_id}/retry` | Giữ | API-48 | — |
 
-**Endpoint mới (không có số v1.2):** API-16 `GET /api/v1/events/{event_id}/program` (M3); API-24 sửa đơn, API-25 rút đơn (M3); API-26 đến API-29 tệp của người nộp và API-42 tải tệp cho Admin (M4). Tổng kết: trong 45 endpoint v1.2 có 19 endpoint giữ nguyên, 8 sửa, 6 chuyển đường dẫn, 7 bị gỡ và thay bằng endpoint khác (đơn Speaker toàn cục thành đơn trình bày), 5 bị gỡ không thay; catalog đích thêm 8 endpoint hoàn toàn mới (API-16, API-24 đến API-29, API-42). Phép cộng: 19 + 8 + 6 + 7 + 8 = 48 endpoint (8.2).
+**Endpoint mới (không có số v1.2):** API-16 `GET /api/v1/events/{event_id}/program` (M3); API-24 sửa đơn, API-25 rút đơn (M3); API-26 đến API-29 tệp của người nộp và API-42 tải tệp cho Admin (M4); API-49 đổi vai trò user (thêm bởi `ce151f1`, ngoài các phase M1 đến M5). Tổng kết: trong 45 endpoint v1.2 có 19 endpoint giữ nguyên, 8 sửa, 6 chuyển đường dẫn, 7 bị gỡ và thay bằng endpoint khác (đơn Speaker toàn cục thành đơn trình bày), 5 bị gỡ không thay; catalog đích thêm 9 endpoint hoàn toàn mới (API-16, API-24 đến API-29, API-42, API-49). Phép cộng: 19 + 8 + 6 + 7 + 9 = 49 endpoint (8.2).
 
 Hai đường dẫn của v1.2 vẫn tồn tại ở v1.3 nhưng khác nghĩa: `POST /api/v1/events/{event_id}/registrations` (API-17, đăng ký tham dự, giữ) và `GET /api/v1/events/{event_id}/registrations` (danh sách người tham dự v1.2, nay trả `405` vì đường dẫn chỉ còn phương thức `POST`).
 
@@ -7089,7 +8256,7 @@ Hai đường dẫn của v1.2 vẫn tồn tại ở v1.3 nhưng khác nghĩa: `
 | `can_assign_speaker(role)`, `is_eligible_speaker(role, status)` | Gỡ | Không có (Speaker không còn gắn vào event) | M2 |
 | `can_view_event(event_status, can_manage)` | Sửa | `can_view_event(event_status, is_admin)` | M2 |
 | `can_view_online_url(can_manage, has_registered_registration)` | Sửa | `can_view_online_url(is_admin, viewer_participation)` | M2, M3 |
-| `can_view_registration(actor_id, role, reg_user_id)` | Đổi tên, sửa | `can_view_participation(actor_id, role, owner_id)` | M1, M3 |
+| `can_view_registration(actor_id, role, reg_user_id)` | Đổi tên, sửa | `can_view_own_participation(actor_id, owner_id)` | M1, M3 |
 | `can_view_attendees(can_manage)`, `can_view_attendee_email(role)` | Gộp, sửa | `can_view_attendees(role)` (chỉ Admin) | M2 |
 | `can_change_user_status(actor, target_id, target_role)` | Giữ | Không đổi | — |
 | `Role::Speaker` | Gỡ | Enum chỉ `User`, `Admin` | M3 |
@@ -7101,12 +8268,14 @@ Chi tiết từng file và từng test ở 15.7. Tóm tắt: các file test ch�
 
 #### 16.3.8. Tương thích và trình tự triển khai
 
-Chưa có triển khai production (Phase 6 chỉ chạy cục bộ và prod-like), nên mỗi phase M là một release. Mỗi release: sao lưu (`pg_dump`) trước, dừng API và worker khi cần, chạy `db migrate`, chạy báo cáo chuyển đổi và 19.3, rồi khởi động bản mới.
+Chưa có triển khai production (Phase 6 chỉ chạy cục bộ và prod-like), nên mỗi phase M là một release. Mỗi release: sao lưu (`pg_dump`) trước, dừng API, worker và scheduler khi cần, chạy `db migrate`, chạy báo cáo chuyển đổi và 19.3, rồi khởi động bản mới.
+
+**Điều kiện tiên quyết (F11).** Cột "Dừng API và worker khi migrate" ở bảng dưới là **yêu cầu cho thủ tục phát hành**. Sau đợt khắc phục trên `main` (2026-11-15), `deploy/release.sh --maintenance` đã hiện thực quy trình dừng `worker` và `api`, kiểm tra kết nối app trước khi `migrate`, và được kiểm chứng logic + PG-17 trong `deploy/rehearsals/test_m5_gate_and_release.sh` (dùng stub CLI `docker compose`); biên bản diễn tập trên stack Compose đa container thật với binary cũ vẫn chờ thực hiện (14.6, V51). Toàn bộ migration `m20261301..m20261306` đã được kiểm chứng trên DB test qua `tc_mig_01..07_and_08`.
 
 | Phase | Dừng API và worker khi migrate | Binary phát hành trước chạy được trên schema mới? | Điểm quay lại bằng binary | Ghi chú |
 |---|---|---|---|---|
 | M1 | **Có** (đổi tên bảng, đổi unique) | Không (v1.2 không tìm thấy `event_registrations`) | Không: sau M1, quay lại v1.2 = phục hồi bản sao lưu trước M1 | Đồng thời cập nhật `harden.sql` và mọi truy vấn vận hành nêu tên bảng cũ (16.2) |
-| M2 | **Có**, ngắn (backfill đọc `events.speaker_id`, trong khi binary M1 vẫn cho Speaker publish draft, Admin đổi `speaker_id` và Speaker tạo event; ghi song song làm backfill bỏ sót event hoặc gắn sai Speaker, và backfill chỉ chèn nên lần chạy lại không sửa được dòng đã chèn) | Binary M1 chạy được: `events.speaker_id` vẫn còn và dữ liệu backfill chỉ thêm dòng, với điều kiện mọi truy vấn của M1 trên `event_participations` lọc `participation_type = 'attendee'` (yêu cầu của M1, 16.4) | Có (về binary M1); sau khi quay lại, M2 phải chạy lại cả backfill và truy vấn kiểm chứng, và mọi `speaker_id` bị đổi trong lúc đó được đối chiếu bằng tay (16.3.9) | Route cũ bị gỡ cùng release; template email đổi |
+| M2 | **Có**, ngắn (backfill đọc `events.speaker_id`, trong khi binary M1 vẫn cho Speaker publish draft, Admin đổi `speaker_id` và Speaker tạo event; ghi song song làm backfill bỏ sót event hoặc gắn sai Speaker, và backfill chỉ chèn nên không sửa được dòng đã chèn; backfill chỉ chạy một lần, chạy lại bằng tay không được hỗ trợ: 6.13.3) | Binary M1 chạy được: `events.speaker_id` vẫn còn và dữ liệu backfill chỉ thêm dòng, với điều kiện mọi truy vấn của M1 trên `event_participations` lọc `participation_type = 'attendee'` (yêu cầu của M1, 16.4) | Có (về binary M1) bằng cách khôi phục bản sao lưu trước M2 (gồm cả `seaql_migrations`) rồi chạy lại M2 từ đầu trên bản khôi phục; không chạy lại SQL backfill trên cơ sở dữ liệu đã có hoạt động sau M2; mọi `speaker_id` bị đổi trong lúc binary M1 chạy được đối chiếu bằng tay trước khi chạy lại (16.3.9) | Route cũ bị gỡ cùng release; template email đổi |
 | M3 | **Có**, ngắn (bước chuyển vai trò và thay `ck_users_role` không được chạy song song với luồng duyệt đơn Speaker v1.2 còn trong binary M2; nếu chạy song song, migration thất bại an toàn và phải chạy lại) | Binary M2 chạy được cho các route còn lại; riêng luồng duyệt đơn Speaker của v1.2 (còn trong binary M2) sẽ lỗi `23514` ở `ck_users_role` nếu bị gọi, nên quay về binary M2 chỉ là biện pháp tạm (16.3.9) | Có (về binary M2) | Đóng băng hai bảng v1.2 |
 | M4 | Không bắt buộc | Binary M3 chạy được: bảng mới chưa được dùng | Có (về binary M3) | Thêm storage, biến môi trường, task dọn dẹp |
 | M5 | **Có** (xóa cột và bảng) | Không (binary M4 còn tham chiếu cột bị xóa nếu mã chưa gỡ hết) | Không: phục hồi bản sao lưu trước M5 | Chỉ sau kiểm chứng sạch và (với hai bảng v1.2) chấp thuận Q39 |
@@ -7120,29 +8289,30 @@ Quy tắc phối hợp trong cùng release: mã mới và migration đi cùng m�
 - **Dữ liệu cũ được giữ tới khi kiểm chứng xong:** `events.speaker_id` (tới M5), `speaker_applications`, `speaker_profiles` (tới M5 và Q39), nên không bước nào trước M5 phá hủy thông tin không thể dựng lại.
 - **Sau M1** không thể quay về binary v1.2 mà không phục hồi; vì vậy M1 phải chạy trọn bộ test hồi quy (TC-CON, TC-AZ-07, TC-MIG-01, TC-MIG-08) trước khi phát hành, và bản sao lưu trước M1 phải được kiểm tra khôi phục được (TC-MIG-07).
 - **Quay về binary trước sau M3:** binary M2 vẫn chứa luồng duyệt đơn Speaker của v1.2; sau M3 luồng đó ghi `role = 'speaker'` và bị `ck_users_role` mới từ chối (`23514`, trả `500`). Vì vậy sau M3 hướng chuẩn là sửa tiến (roll-forward) hoặc phục hồi bản sao lưu; quay về binary M2 chỉ nên dùng ngắn hạn và chặn route đó ở proxy.
-- **Sự cố giữa chừng của migration:** mỗi migration chạy trong một transaction khi PostgreSQL cho phép; nếu migration dữ liệu dài (M2) chạy từng lô, nó phải idempotent (`NOT EXISTS`) để chạy lại được sau khi dừng.
+- **Sự cố giữa chừng của migration:** mỗi migration chạy trong một transaction khi PostgreSQL cho phép. Backfill M2 đã hiện thực (`m20261302_000001_backfill_speakers.rs`) là một lệnh SQL duy nhất trong một transaction, không chạy từng lô; nếu bị ngắt, transaction được hoàn tác và cơ sở dữ liệu giữ nguyên trạng thái trước M2, nên chạy lại từ đầu là an toàn **chỉ trong trường hợp đó**. Migration dữ liệu nào chia lô trong tương lai phải tự có provenance bất biến để chạy lại được; không được dựa vào `NOT EXISTS` trên trạng thái hoạt động hiện tại (6.13.3).
 
 #### 16.3.10. Phụ thuộc phải hoàn thành trước khi Phase 6 nối lại
 
-1. M1 đến M5 qua tiêu chí chấp nhận (16.4), gồm TC-MIG-01 đến 08 và bộ hồi quy.
-2. Các quyết định sản phẩm ảnh hưởng triển khai đã được xác nhận hoặc mặc định được chấp nhận (18.2): tối thiểu Q31, Q32, Q33, Q36, Q39, Q40, Q44.
-3. Các [Verify] V18 đến V26 (18.3) đã xác minh, đặc biệt V18 (presigned URL), V21 (fallback SPA của `static` middleware) và V25 (`cargo audit`/`deny` với cây phụ thuộc OpenDAL).
-4. P6-R hoàn thành (16.5), gồm việc cập nhật mọi sản phẩm Phase 6 nêu ở 16.2.
-5. Frontend: Vite SPA cùng origin không chặn M1 đến M5, nhưng Dockerfile của Phase 6 phải build và phục vụ SPA (hoặc một bản tối thiểu) trước khi bước tích hợp Phase 6 kiểm tra image, CSP và smoke test thật. Việc xây SPA nằm ngoài các phase M. Release đầu tiên đưa SPA vào image cũng bật `static` middleware và gỡ CORS của API (`server.middlewares.cors`, `FRONTEND_ORIGIN`, kiểm tra CORS trong `settings::enforce_production`), như 13.3, 13.5, 11.9 và 14.1 mô tả; CORS của bucket và `connect-src` của CSP thuộc M4.
+1. M1 đến M5 qua tiêu chí chấp nhận (16.4), gồm TC-MIG-01 đến 08 (`tests/migration/tc_mig.rs` 7/7 pass) và TC-MIG-05 (a..h) / TC-MIG-09 (`deploy/rehearsals/test_m5_gate_and_release.sh` pass trên PG 17 thật với stub `docker compose`; biên bản diễn tập trên stack Compose đa container thật với binary cũ vẫn Pending).
+2. Các quyết định sản phẩm ảnh hưởng triển khai đã được xác nhận hoặc mặc định được chấp nhận (18.2): tối thiểu Q31, Q32, Q33, Q36, Q39, Q40, Q44, Q47–Q51.
+3. Các [Verify] V18 đến V26 (18.3) đã có kết quả ở mức Verified hoặc Partially Verified (V18, V19, V20 kiểm chứng trên MinIO; V21 fallback SPA của `static` middleware và V25 `cargo audit`/`deny` với cây phụ thuộc OpenDAL Verified; V26 Risk Acceptance Proposed); V27, V28 và V35 (nhánh AWS S3 thật) vẫn **Pending** (18.4).
+4. P6-R hoàn tất rà soát (16.5) và khắc phục `BL-01..BL-17` đạt kiểm chứng cục bộ 0 thất bại; điều kiện nghiệm thu Phase 6 ở cuối 16.2 và 18.4 vẫn **Pending** cho tới khi đóng các cổng hạ tầng ngoài và quyết định mở.
+5. Frontend: Vite SPA cùng origin đã được build vào Dockerfile (`frontend/dist`), bật `static` middleware với `api_fallback_routes()`, gỡ CORS của API (`server.middlewares.cors`, `FRONTEND_ORIGIN`), và cấu hình CORS bucket + `connect-src` của CSP.
 
 ### 16.4. Phase M1–M5
 
-Mỗi phase là một release (16.3.8), có tiêu chí chấp nhận cụ thể và đã hoàn tất cùng bộ test của từng phase và bộ hồi quy (15.3.2, 15.4, 15.4.1). Trạng thái hiện hành của cả năm phase trên `main`: **Hoàn thành (2026-11-15)**.
+Mỗi phase là một release (16.3.8), có tiêu chí chấp nhận cụ thể gắn với bộ test của từng phase và bộ hồi quy (15.3.2, 15.4, 15.4.1). Trạng thái hiện hành trên `main` (2026-11-15, sau khắc phục atop `ce151f1`): M1 đến M4 + M6 (`m20261306_000001_add_participation_user_event_index`) **Implemented & Verified locally (`tc_mig_01..07_and_08`)**, M5 **Implemented ở mức precheck (`m20261305`) + cổng manifest/disposition (`deploy/m5_gate.sh`)**, riêng `DROP` vật lý (V50) tiếp tục hoãn có chủ đích tới khi Q39/Q50 được phê duyệt.
 
 | Mã | Phase | Phụ thuộc | Trạng thái (2026-11-15) |
 |---|---|---|---|
-| G0 | Draft v1.3 được duyệt; người dùng cho phép triển khai | Tài liệu này | Hoàn thành |
-| M1 | Mở rộng schema và chuyển đăng ký tham dự sang `event_participations` | G0 | **Hoàn thành (2026-11-15)** |
-| M2 | Quản lý event chỉ Admin | M1 | **Hoàn thành (2026-11-15)** |
-| M3 | Đơn trình bày, duyệt và chương trình công khai | M2 | **Hoàn thành (2026-11-15)** |
-| M4 | Tệp trình bày và object storage | M3 | **Hoàn thành (2026-11-15)** |
-| M5 | Thu hẹp schema và vai trò | M4 | **Hoàn thành cổng kiểm chứng (2026-11-15)** |
-| P6-R | Đánh giá lại Phase 6 | M5 | **Hoàn thành (2026-11-15)** |
+| G0 | Draft v1.3 được duyệt; người dùng cho phép triển khai | Tài liệu này | Đã đáp ứng (cổng khởi động, lịch sử) |
+| M1 | Mở rộng schema và chuyển đăng ký tham dự sang `event_participations` | G0 | **Implemented & Verified locally** (`tc_mig_01`, `tc_mig_06..08`) |
+| M2 | Quản lý event chỉ Admin | M1 | **Implemented & Verified locally** (`tc_mig_02`; gán lại hàng loạt V48 giữ Pending theo Q50) |
+| M3 | Đơn trình bày, duyệt và chương trình công khai | M2 | **Implemented & Verified locally** (`tc_mig_03`, `tc_sub_09`, `tc_az_04/10`, `tc_role_07..09`) |
+| M4 | Tệp trình bày và object storage | M3 | **Implemented & Partially Verified** (MinIO + STS Policy B Verified; AWS S3 thật V27/V28/V35 **Pending**) |
+| M5 | Thu hẹp schema và vai trò | M4 | **Implemented precheck (`m20261305`) + `deploy/m5_gate.sh`** (`TC-MIG-05 (a..h)` pass với stub `docker compose`; `DROP` vật lý V50 hoãn tới khi Q39/Q50 chốt) |
+| M6 | Chỉ mục `ix_event_participations_user_event` cho quota upload `(user, event)` | M4 | **Implemented & Verified** (`m20261306_000001_add_participation_user_event_index`; EXPLAIN `0.034 ms`; `tc_mig_04`) |
+| P6-R & Khắc phục | Đánh giá lại Phase 6 & khắc phục backlog `BL-01..BL-17` | M5, M6 | **Implemented & Locally Verified** (`0` thất bại trên lib/mod/e2e/Vitest/MinIO/PG-17); **nghiệm thu Phase 6 = Pending** (chờ AWS S3, release V11, live Compose V51, `Q47–Q51`) |
 
 #### Phase M1: Mở rộng schema và chuyển đăng ký tham dự sang `event_participations`
 
@@ -7151,20 +8321,21 @@ Mỗi phase là một release (16.3.8), có tiêu chí chấp nhận cụ thể 
 | Mục tiêu | Đưa schema về dạng mở rộng của v1.3 mà không đổi hành vi nghiệp vụ nhìn thấy được: đăng ký tham dự, hủy, sức chứa chạy như v1.2 trên bảng mới tên |
 | Công việc | Migration 16.3.3 (M1): thêm cột `events`, bỏ `ck_events_speaker_required`, đổi tên bảng và thêm `participation_type`, thay unique bằng `uq_event_participations_active`, thêm `uq_event_participations_id_type`, tạo `speaker_submissions` rỗng với khóa ngoại ghép (6.6). Sinh lại entity (V24); `models/event_participations.rs`; `services/registrations.rs` đổi truy vấn, **mọi truy vấn trên `event_participations` lọc `participation_type = 'attendee'`** để binary M1 còn chạy đúng khi M2 thêm dòng `speaker`; quy tắc kích hoạt lại thay cho `ON CONFLICT` (6.5); hàng `CONSTRAINT_ERRORS` mới; `App::truncate`; `check_registration_counters` và `src/services/ops.rs`; cập nhật mọi tham chiếu tên bảng cũ: `deploy/postgres/harden.sql`, `deploy/monitoring/queries.sql`, `deploy/restore.sh`, `deploy/loadtest/run.sh`, `deploy/loadtest/seed.sql` (sửa cơ học tên bảng, đánh giá nghiệp vụ để P6-R). Viết test migration và fixture FX-V12 (15.3.8) |
 | Dependencies | G0 |
+| Điều kiện tiên quyết | Thủ tục dừng-rồi-migrate: dừng API, worker và scheduler trước khi chạy DDL không tương thích ngược. `deploy/release.sh --maintenance` đã hiện thực bước này và được kiểm chứng trên PG-17 + stub `docker compose` (`deploy/rehearsals/test_m5_gate_and_release.sh`); diễn tập Compose đa container thật với binary cũ vẫn Pending (14.6, V51). |
 | Deliverables | Migration `migration/src/m20261301_000001_event_participations.rs`; entity & model `event_participations`; `src/services/registrations.rs`; `App::truncate` (`src/app.rs`); `check_registration_counters` & `src/services/ops.rs` |
 | Acceptance criteria | TC-MIG-01, TC-MIG-08, TC-MIG-07; TC-CON-01..05, TC-AZ-07, TC-PART-02 (d), 03, 09, 10; toàn bộ hồi quy v1.2 giữ xanh; `check_registration_counters` thoát `0`; truy vấn 19.3 rỗng |
-| Trạng thái | **Hoàn thành (2026-11-15)** — Đã áp dụng `m20261301_000001_event_participations.rs` (đổi tên tại chỗ sang `event_participations`, thêm 5 cột trên `events`, bỏ `ck_events_speaker_required`, tạo `uq_event_participations_active`, `uq_event_participations_id_type`, bảng `speaker_submissions` và FK ghép); cập nhật `registrations.rs`, `errors.rs`, `ops.rs`, `restore.sh`, `queries.sql`, `harden.sql` |
+| Trạng thái | **Implemented & Verified locally (2026-11-15)** — `m20261301_000001_event_participations.rs`, `tests/migration/tc_mig.rs` (`tc_mig_01`, `tc_mig_06..08`), `deploy/rehearsals/test_m5_gate_and_release.sh` pass trên PG 17; diễn tập stack Compose đa container thật với binary cũ còn Pending (V51). |
 
 #### Phase M2: Quản lý event chỉ Admin
 
 | Mục | Nội dung |
 |---|---|
 | Mục tiêu | Chỉ Admin tạo, sửa, xóa draft, publish, hủy event; publish không cần Speaker; hoàn tất việc bỏ `events.speaker_id` khỏi mã |
-| Công việc | Route `/api/v1/admin/events` (API-30 đến API-36) và gỡ route ghi cũ (#17, #26–31); policy `can_manage_events`, `can_view_event(.., is_admin)`, `can_view_attendees(role)`; viết lại service `events` theo thứ tự khóa `events` → `users` (actor) `FOR SHARE` (5.6): bỏ `resolve_speaker`, `speaker_of`, `load_speakers`, `lock_and_guard` còn khóa actor; `EventView` bỏ `speaker`, thêm `speaker_application_window`, `speaker_materials_closes_at`, `max_speakers`, `approved_speaker_count`; trường cấu hình trong body tạo và sửa, kiểm tra `speaker_limit_below_approved`; bỏ lỗi `speaker_required`, `speaker_not_eligible`, `invalid_speaker_id`; bỏ `managed_event_count` ở chi tiết user; **migration dữ liệu backfill** (16.3.3, M2) và đóng băng ghi `events.speaker_id`; template email và truy vấn render bỏ Speaker (10.6); `check_registration_counters` kiểm tra `approved_speaker_count`; fixture test không còn Speaker; bộ test của 15.7 đánh dấu M2 |
+| Công việc | Route `/api/v1/admin/events` (API-30 đến API-36) và gỡ route ghi cũ (#17, #26–31); policy `can_manage_events`, `can_view_event(.., is_admin)`, `can_view_attendees(role)`; viết lại service `events` theo thứ tự khóa `events` → `users` (tăng dần theo `id`, `FOR SHARE`, 5.6): bỏ `resolve_speaker`, `speaker_of`, `load_speakers`, `lock_and_guard` còn khóa actor; `EventView` bỏ `speaker`, thêm `speaker_application_window`, `speaker_materials_closes_at`, `max_speakers`, `approved_speaker_count`; trường cấu hình trong body tạo và sửa, kiểm tra `speaker_limit_below_approved`; bỏ lỗi `speaker_required`, `speaker_not_eligible`, `invalid_speaker_id`; bỏ `managed_event_count` ở chi tiết user; **migration dữ liệu backfill** (16.3.3, M2) và đóng băng ghi `events.speaker_id`; template email và truy vấn render bỏ Speaker (10.6); `check_registration_counters` kiểm tra `approved_speaker_count`; fixture test không còn Speaker; bộ test của 15.7 đánh dấu M2 |
 | Dependencies | M1 |
 | Deliverables | API quản trị event (`src/controllers/admin_events.rs`); `src/services/events.rs`; migration dữ liệu `migration/src/m20261302_000001_backfill_speakers.rs` |
 | Acceptance criteria | TC-EVT-01..03, 05..07; TC-AZ-01, 02, 03, 05, 06, 08; TC-PUB-01, 03, 04, TC-PUB-CON-01; TC-NOTI-01, 03, 04; TC-MIG-02; truy vấn kiểm chứng backfill (16.3.3) rỗng; `TC-SPK-CON-01 (a)(c)` thay bằng TC-EVT-07 |
-| Trạng thái | **Hoàn thành (2026-11-15)** — Đã áp dụng `m20261302_000001_backfill_speakers.rs` (backfill idempotent `events.speaker_id` của event không phải `draft` sang `event_participations`/`speaker_submissions` và `approved_speaker_count`); route `/api/v1/admin/events`, policy `can_manage_events` (`src/authz/policies.rs`), template email & `EventView` v1.3 đã hoàn tất |
+| Trạng thái | **Implemented & Verified locally (2026-11-15; V48 giữ Pending theo Q50)** — `m20261302_000001_backfill_speakers.rs` được kiểm chứng qua `tc_mig_02_m2_backfill_collision_and_non_replay` (`tests/migration/tc_mig.rs`); đường gán lại hàng loạt (V48) tiếp tục hoãn cho tới khi Q50 được quyết định. |
 
 #### Phase M3: Đơn trình bày, duyệt và chương trình công khai
 
@@ -7174,8 +8345,8 @@ Mỗi phase là một release (16.3.8), có tiêu chí chấp nhận cụ thể 
 | Công việc | Service `speaker_submissions` (nộp, sửa, rút đơn, chương trình công khai; dùng chung model `event_participations` với service `registrations`), duyệt và từ chối với `approved_speaker_count` và `max_speakers` (6.11, ADR-020), `participation_conflict` giữa hai loại tham gia; API-16, API-21 đến API-25, API-38 đến API-41; policy mới (16.3.6); migration **chuyển vai trò** (16.3.3, M3) và thay `ck_users_role`; gỡ route #18–23, #33–36, #41, `Role::Speaker` và các policy cũ; sửa API-04, API-08, API-43, API-44; bỏ mã lỗi `already_speaker`, `application_already_pending`, `application_not_pending`; `ops_report` và `queries.sql` bỏ bất biến `speaker_without_profile`; đóng băng hai bảng v1.2; `can_manage_files` kiểm soát theo thời điểm M4. Email quyết định (10.13.1) **không** thuộc phase này trừ khi Product duyệt Q36 |
 | Dependencies | M2 |
 | Deliverables | `src/services/speaker_submissions.rs`; `src/controllers/speaker_submissions.rs`; `src/controllers/admin_speaker_submissions.rs`; `src/views/speaker_submissions.rs`; `migration/src/m20261303_000001_transition_user_roles.rs` |
-| Acceptance criteria | TC-SUB-01..08, TC-REV-01..08, TC-PRG-01..04, TC-PART-01..10, TC-AZ-04, TC-ROLE-01..05, TC-MIG-03, TC-MIG-04, TC-NOTI-02; không còn `Role::Speaker` và route Speaker v1.2; `deploy/postgres/harden.sql` đóng băng `speaker_applications` và `speaker_profiles` |
-| Trạng thái | **Hoàn thành (2026-11-15)** — Đã áp dụng `m20261303_000001_transition_user_roles.rs` (`users.role` `'speaker'` → `'user'`, `token_version + 1`, `ck_users_role IN ('user','admin')`); hoàn tất API-16 (`GET /api/v1/events/{event_id}/program` với `PublicProgramItemView` ẩn `notes_to_admin`, `review_note`, `email`), API-21..25, API-38..41 (kèm kiểm tra chống tự duyệt `admin.id == part.user_id` → `403 forbidden`), và `REVOKE INSERT, UPDATE, DELETE` trên `speaker_applications`/`speaker_profiles` trong `deploy/postgres/harden.sql` |
+| Acceptance criteria | TC-SUB-01..08, TC-REV-01..08, TC-PRG-01..04, TC-PART-01..10, TC-AZ-04, TC-ROLE-01..05, TC-MIG-03, TC-MIG-04, TC-NOTI-02; không còn `Role::Speaker` và route Speaker v1.2; `deploy/postgres/harden.sql` đóng băng `speaker_applications` và `speaker_profiles`. Lưu ý: TC-SUB-09, TC-ROLE-06..09, TC-AZ-10 và TC-AZ-11 là bổ sung sau rà soát, được ánh xạ ở 18.4 (V43, V44, V46, V47, V52) |
+| Trạng thái | **Implemented (2026-11-15)** — Đã áp dụng `m20261303_000001_transition_user_roles.rs` (`users.role` `'speaker'` → `'user'`, `token_version + 1`, `ck_users_role IN ('user','admin')`); hoàn tất API-16 (`GET /api/v1/events/{event_id}/program` với `PublicProgramItemView` ẩn `notes_to_admin`, `review_note`, `email`), API-21..25, API-38..41 (kèm kiểm tra chống tự duyệt `admin.id == part.user_id` → `403 forbidden`), và `REVOKE INSERT, UPDATE, DELETE` trên `speaker_applications`/`speaker_profiles` trong `deploy/postgres/harden.sql` |
 
 #### Phase M4: Tệp trình bày và object storage
 
@@ -7185,23 +8356,23 @@ Mỗi phase là một release (16.3.8), có tiêu chí chấp nhận cụ thể 
 | Công việc | Bật feature `storage_aws_s3` của Loco (OpenDAL) và khối `storage:`; `settings.submission_files` (mục 13); migration tạo `speaker_submission_files` (6.7); service `submission_files`; API-26 đến API-29 và API-42; task `submission_file_cleanup` và khai báo scheduler (10.1); MinIO trong compose phát triển và service container trong CI; CSP `connect-src 'self' <STORAGE_PUBLIC_ORIGIN>` và CORS của bucket (11.9, 11.18); biến môi trường `STORAGE_*`; `can_manage_files` và `file` trong `SpeakerSubmissionView` hoạt động; log không chứa URL ký trước; chính sách khóa storage và `missing_object_reported_as_not_found`, probe quyền storage trong `submission_file_cleanup` và cảnh báo `storage_probe_failed` (4.5.9, 10.10); xác minh V18, V19, V20, V22, V23, V25 |
 | Dependencies | M3 |
 | Deliverables | `Cargo.toml` (`storage_aws_s3`); `migration/src/m20261304_000001_speaker_submission_files.rs`; `src/services/submission_files.rs`; `src/tasks/submission_file_cleanup.rs`; `src/settings.rs` (`SubmissionFilesSettings`); `config/production.yaml` |
-| Acceptance criteria | TC-FILE-01..18 qua; TC-NOTI-03; `cargo audit` và `cargo deny` sạch với cây phụ thuộc OpenDAL (V25); V18 đến V26 ghi vào 18.3; quyết định Q44 ghi nhận ở 18.2 & `docs/security-review.md`; `deploy/postgres/harden.sql` bảo vệ `speaker_submission_files` |
-| Trạng thái | **Hoàn thành (2026-11-15)** — Đã bật `storage_aws_s3` (`Cargo.toml`), áp dụng `m20261304_000001_speaker_submission_files.rs`, hiện thực `src/services/submission_files.rs` (TTL ngắn 600s/300s, giới hạn 5 init/giờ/đơn, kiểm tra tên tệp/MIME/kích thước/`%PDF-`/`PK\x03\x04` bằng `read_magic_prefix`, `probe_storage`, `run_cleanup`), API-26..29 & API-42 (header `Cache-Control: no-store` trên URL tải xuống), scheduler `submission_file_cleanup` (mỗi 10 phút), `REVOKE DELETE ON speaker_submission_files` trong `harden.sql`, Query 8 trong `deploy/monitoring/queries.sql`, **7/7 test tích hợp MinIO thật** (`tests/requests/submission_files.rs`) và service `minio` + bucket `event-platform-test` trong `.github/workflows/ci.yaml` |
+| Acceptance criteria | TC-FILE-01..18 qua (TC-FILE-19..24 là bổ sung sau rà soát, được ánh xạ ở 18.4: V27, V28, V35 đến V38); TC-NOTI-03; `cargo audit` và `cargo deny` sạch với cây phụ thuộc OpenDAL (V25); V18 đến V26 ghi vào 18.3; quyết định Q44 ghi nhận ở 18.2 & `docs/security-review.md`; `deploy/postgres/harden.sql` bảo vệ `speaker_submission_files` |
+| Trạng thái | **Implemented (2026-11-15 + khắc phục P6); Partially Verified (MinIO Verified cho V18–V23, V25, V28 MinIO STS Policy B, V31–V38, M6 index; AWS S3 thật `V27`, `V28` AWS leg, `V35` AWS leg còn Pending; `V26`/`ADR-022`/`Q44` là Risk Acceptance Proposed)** — Đã bật `storage_aws_s3` (`Cargo.toml`), áp dụng `m20261304_000001_speaker_submission_files.rs` & `m20261306_000001_add_participation_user_event_index.rs` (`ix_event_participations_user_event`), hiện thực `src/services/submission_files.rs` (`SubmissionStorage::RawS3`, `classify_opendal_error` theo `err.kind()` + `err.is_temporary()`, `compute_remaining_upload_presign_ttl`, khóa `pg_advisory_xact_lock(hashtextextended($1, 0))` + `count_inits_since_for_user_event` theo `(user, event)` 5 init/giờ), `src/models/speaker_submission_files.rs` (`claim_purge_batch` với `pending_upload_grace_seconds`, `soft_delete_expired_retention` 4 nhánh gồm event `completed` + đơn `pending`), API-26..29 & API-42 (`Cache-Control: no-store`), `submission_file_cleanup`, `harden.sql`, Query 8 (`deploy/monitoring/queries.sql`), **15/15 test MinIO thật** (`tests/requests/submission_files.rs`, gồm race `Barrier` và `minio_slow_put_spanning_expiry_and_grace_purge_behavior` `25 MiB` PUT=393ms/complete=40ms), `tests_e2e/` (`f15_to_f19_storage` 25, `b15_to_b19_storage` 25) và `24 frontend Vitest` (`SlideUploader`) |
 
 #### Phase M5: Thu hẹp schema và vai trò
 
 | Mục | Nội dung |
 |---|---|
 | Mục tiêu | Thực thi cổng kiểm chứng trước thu hẹp và bảo đảm tính nhất quán dữ liệu sau M1–M4; xóa vật lý cột/bảng cũ chỉ thực hiện sau khi đáp ứng đủ cổng bảo toàn dữ liệu và phê duyệt Q39 |
-| Công việc | Chạy truy vấn kiểm chứng (16.3.3, M5) trước thu hẹp; kiểm tra `approved_speaker_count_drift` và các bất biến 19.3; cập nhật `deploy/postgres/harden.sql` và `deploy/monitoring/queries.sql`; giữ nguyên hai bảng `speaker_applications`, `speaker_profiles` ở trạng thái đóng băng (`REVOKE INSERT, UPDATE, DELETE`) và `events.speaker_id` chưa `DROP` cho tới khi bản xuất dữ liệu kèm checksum và phê duyệt Q39 / hậu phát hành theo 16.3.3 hoàn tất |
-| Dependencies | M4; kiểm chứng đầy đủ M1–M4 |
-| Deliverables | Migration `migration/src/m20261305_000001_contract_legacy_speaker.rs`; `deploy/monitoring/queries.sql` (Queries 6 & 8); `src/services/ops.rs`; `deploy/restore.sh`; `deploy/postgres/harden.sql` |
-| Acceptance criteria | Migration M5 thực thi truy vấn kiểm chứng `events.speaker_id` không rỗng ở event không phải `draft` và `RAISE EXCEPTION` nếu còn ca chưa backfill/va chạm; truy vấn 19.3 (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`) và Query 8 đều `0`; `check_registration_counters` thoát `0`; không còn `Role::Speaker` hay route Speaker v1.2 |
-| Trạng thái | **Hoàn thành (2026-11-15) — cổng kiểm chứng trước thu hẹp** — Đã áp dụng `m20261305_000001_contract_legacy_speaker.rs`: thực thi truy vấn kiểm chứng §16.3.3 / §19.3.4 và fail-fast (`RAISE EXCEPTION`) nếu có event không phải `draft` có `speaker_id IS NOT NULL` mà chưa có bản ghi `speaker` hoặc `attendee` `registered` hợp lệ trong `event_participations`. Lưu ý theo đúng §16.3.3: bước `DROP` vật lý cột `events.speaker_id` và hai bảng v1.2 đã đóng băng (`speaker_applications`, `speaker_profiles`, vẫn chỉ đọc ở vài lookup fallback và bị `harden.sql` chặn mọi `INSERT, UPDATE, DELETE` đối với `app_runtime`) được giữ lại sau cổng phê duyệt Q39 / xuất dữ liệu kèm checksum hậu phát hành |
+| Công việc | Chạy precheck (16.3.3, M5) trước thu hẹp; xuất manifest, ghi disposition và kiểm tra cổng M5 (16.3.3) trước migration xóa riêng; kiểm tra `approved_speaker_count_drift` và các bất biến 19.3; cập nhật `deploy/postgres/harden.sql` và `deploy/monitoring/queries.sql`; giữ nguyên hai bảng `speaker_applications`, `speaker_profiles` ở trạng thái đóng băng (`REVOKE INSERT, UPDATE, DELETE`) và `events.speaker_id` chưa `DROP` cho tới khi bản xuất dữ liệu kèm checksum và phê duyệt Q39 / hậu phát hành theo 16.3.3 hoàn tất |
+| Dependencies | M4; M1–M4 đã hiện thực |
+| Deliverables | Migration `migration/src/m20261305_000001_contract_legacy_speaker.rs`; `deploy/m5_gate.sh`; `deploy/release.sh` (`--maintenance`); `deploy/rehearsals/test_m5_gate_and_release.sh`; `deploy/monitoring/queries.sql` (Queries 6 & 8); `src/services/ops.rs`; `deploy/restore.sh`; `deploy/postgres/harden.sql` |
+| Acceptance criteria | Migration M5 đã hiện thực là precheck (`RAISE EXCEPTION` nếu còn event không phải `draft` có `speaker_id` mà không có bản ghi `speaker` ở mọi trạng thái lẫn Attendee `registered`) kết hợp cổng M5 đầy đủ (`deploy/m5_gate.sh` + `deploy/release.sh --maintenance` cho `V49`, `TC-MIG-05 (a..h)` & `TC-MIG-09`); truy vấn 19.3 (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`) và Query 8 đều `0`; `check_registration_counters` thoát `0`; không còn `Role::Speaker` hay route Speaker v1.2; `DROP` vật lý (`V50`) chờ Q39/Q50 và diễn tập Compose sống (`V51`) |
+| Trạng thái | **Implemented (2026-11-15 + khắc phục P6); Partially Verified cục bộ (`tc_mig_01..08` + `V49` verified qua PG 17 + stub Compose; `V50` `DROP` vật lý hoãn chờ Q39/Q50; `V51` Compose đa container sống Pending)** — `m20261305_000001_contract_legacy_speaker.rs` giữ nguyên vai trò precheck không xóa dữ liệu; phần cổng M5 (manifest export, SHA-256 checksum, kiểm tra disposition và cắt bảo trì) đã hiện thực trong `deploy/m5_gate.sh` và `deploy/release.sh --maintenance` (`--m5-dir`, `--m5-gate auto|always`), kiểm chứng cục bộ bằng `tests/migration/tc_mig.rs` (`tc_mig_01..tc_mig_07_and_08`, PG 17) và `bash deploy/rehearsals/test_m5_gate_and_release.sh` (PG 17 + stub `docker compose`); `speaker_applications` và `speaker_profiles` giữ đóng băng chờ phê duyệt Q39/Q50 cho `V50` |
 
 ### 16.5. Phase P6-R: Đánh giá lại Phase 6
 
-**Mục tiêu.** Kiểm tra lại từng sản phẩm của Phase 6 đã làm ở đường cơ sở v1.2 (16.2) với kiến trúc v1.3 đã được hiện thực trên `main`, cập nhật và xác minh lại trước khi hoàn tất tích hợp Phase 6.
+**Mục tiêu.** Kiểm tra lại từng sản phẩm của Phase 6 đã làm ở đường cơ sở v1.2 (16.2) với kiến trúc v1.3 đã được hiện thực trên `main`, cập nhật và xác minh lại trước khi tích hợp Phase 6 (nghiệm thu Phase 6 theo 18.4).
 
 **Phương pháp & kết quả (2026-11-15).** Đối chiếu trên `main` mọi sản phẩm từ các commit nền v1.2 (`f27fefc`, `b72b283`, `83029f2`, `800e0ec`, `df4b2e0`, `49badaa`, `034f89f`, `b822cf2`, `3a495eb`) với mô hình v1.3 và ghi kết luận **Giữ**, **Sửa**, hoặc **Chạy lại** kèm bằng chứng cụ thể:
 
@@ -7209,18 +8380,18 @@ Mỗi phase là một release (16.3.8), có tiêu chí chấp nhận cụ thể 
 |---|---|---|---|
 | WS-A (`f27fefc`, `b72b283`) | `Dockerfile` | **Sửa** (đã cập nhật) | `Dockerfile` dùng multi-stage: `node:22-bookworm-slim` build `frontend/` → `frontend/dist`, `rust:1.95.0-slim-bookworm` build `--locked` với `Cargo.toml` đã bật feature `storage_aws_s3` (OpenDAL, 526 crate trong `Cargo.lock`), stage runtime Debian 12 không root (`10001:10001`) kèm binary, `config/production.yaml` và `frontend/dist` |
 | WS-A | `deploy/docker-compose.prod.yml`, `deploy/.env.prod.example` | **Sửa** (đã thêm `STORAGE_*`; còn `FRONTEND_ORIGIN` thừa) | Đã khai báo `STORAGE_BUCKET`, `STORAGE_REGION`, `STORAGE_ENDPOINT`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `STORAGE_PUBLIC_ORIGIN`; giữ tách mạng `edge`/`backend`, `mem_limit`/`pids_limit`, không đặt MinIO trên đường production (`--profile local` chỉ có Mailpit). Lưu ý tồn đọng nhẹ: `docker-compose.prod.yml:33` và `.env.prod.example:32` vẫn giữ khai báo biến `FRONTEND_ORIGIN` cũ dù `config/production.yaml` đã tắt CORS và không còn đọc biến này (đã bỏ yêu cầu này khỏi `docs/runbooks/go-live-checklist.md`) |
-| WS-A | `deploy/nginx/*` | **Giữ** (đã kiểm chứng) | `deploy/nginx/nginx.conf.template` giữ proxy `location /` phục vụ SPA + API cùng origin, `client_max_body_size 1m` (tệp PUT thẳng lên storage), `resolver` động, `location = /api/v1/me/password` vào auth limit zone, TLS 1.2/1.3 Mozilla intermediate; `src/app.rs::api_fallback_routes()` (`/api`, `/api/{*rest}`) ngăn fallback HTML nuốt 404 JSON của `/api/*` (V21) |
+| WS-A | `deploy/nginx/*` | **Giữ** (đã đối chiếu ở P6-R) | `deploy/nginx/nginx.conf.template` giữ proxy `location /` phục vụ SPA + API cùng origin, `client_max_body_size 1m` (tệp PUT thẳng lên storage), `resolver` động, `location = /api/v1/me/password` vào auth limit zone, TLS 1.2/1.3 Mozilla intermediate; `src/app.rs::api_fallback_routes()` (`/api`, `/api/{*rest}`) ngăn fallback HTML nuốt 404 JSON của `/api/*` (V21) |
 | WS-A | `deploy/postgres/{roles.sql,harden.sql}` | **Sửa** (đã cập nhật `harden.sql`; **Giữ** `roles.sql`) | `roles.sql` giữ tách `app_owner`, `app_runtime`, `app_queue` (`loco_queue`, V7); `harden.sql` cập nhật `REVOKE DELETE` cho `users, speaker_applications, event_participations, speaker_submissions, speaker_submission_files` và thêm `REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime` |
-| WS-A | `deploy/release.sh`, `deploy/smoke.sh`, `src/transport.rs` (+ `src/settings.rs`) | **Sửa & chạy lại** (đã cập nhật boot guard, mở rộng `smoke.sh` 1–11 & xác minh live) | `src/transport.rs` thêm kiểm tra `STORAGE_ENDPOINT` bắt buộc `https://` ở production (`test` phủ đủ); `src/settings.rs::enforce_production` & `production_storage_findings` kiểm tra `STORAGE_*`, `STORAGE_PUBLIC_ORIGIN` (`https://` không path) và bắt buộc tắt `cors`/`fallback` khi bật `static`. `bash deploy/release.sh --env-file deploy/.env.prod.local --local` chạy thành công (`event-platform:3a495eb`, migrate tới M5, `harden.sql`, `doctor` 3/3 xanh); kiểm tra trực tiếp trên DB prod xác nhận `app_runtime` bị `ERROR: permission denied` khi `DELETE FROM speaker_submission_files` và `INSERT INTO speaker_applications`; `deploy/smoke.sh` đạt **10/10** kiểm tra đang bật (1–6 + SPA `/`, `/events`, `/api/v1/does-not-exist` JSON `404`, `/program`; `SMOKE_RUN_STORAGE_PROBE=1` bỏ qua có chủ đích do `.env.prod.local` dùng `STORAGE_ENDPOINT=""` giả lập, còn luồng MinIO/probe thật được kiểm chứng bởi 7 test `tests/requests/submission_files.rs` và job `test` có service `minio` ở `.github/workflows/ci.yaml`) |
+| WS-A | `deploy/release.sh`, `deploy/m5_gate.sh`, `deploy/smoke.sh`, `src/transport.rs` (+ `src/settings.rs`) | **Sửa & chạy lại** (`--maintenance` và `m5_gate.sh` đã bổ sung & kiểm chứng PG-17 với stub `docker compose`; riêng diễn tập stack Compose đa container thật với binary cũ vẫn Pending V51) | `src/transport.rs` thêm kiểm tra `STORAGE_ENDPOINT` bắt buộc `https://` ở production (`test` phủ đủ); `src/settings.rs::enforce_production` & `production_storage_findings` kiểm tra `STORAGE_*`, `STORAGE_PUBLIC_ORIGIN` (`https://` không path) và bắt buộc tắt `cors`/`fallback` khi bật `static`. `bash deploy/release.sh --env-file deploy/.env.prod.local --local` chạy thành công (`event-platform:3a495eb`, migrate tới M5, `harden.sql`, `doctor` 3/3 xanh); `deploy/smoke.sh` đạt **10/10** kiểm tra đang bật (`SMOKE_RUN_STORAGE_PROBE=1` bỏ qua có chủ đích do `.env.prod.local` dùng `STORAGE_ENDPOINT=""` giả lập). Sau `ce151f1`, bổ sung `deploy/release.sh --maintenance` (dừng `worker`/`api` và kiểm tra kết nối app trước migrate) và `deploy/m5_gate.sh` (kiểm tra manifest/checksum/disposition trước thu hẹp M5), được kiểm chứng trên PG 17 thật + stub CLI `docker compose` qua `deploy/rehearsals/test_m5_gate_and_release.sh` (biên bản diễn tập Compose đa container thật với binary cũ vẫn Pending, 14.6, V51). |
 | WS-B (`83029f2`, `800e0ec`) | `deploy/backup.sh`, `deploy/restore.sh` | **Sửa & chạy lại** (đã cập nhật `restore.sh` & diễn tập lại sau khi sửa `harden.sql`) | `backup.sh` giữ `pg_dump -Fc` (`public` + `loco_queue`, tạo bản sao `61.418 byte` trong `3s`); `restore.sh` bỏ `speaker_without_profile`, thay bằng `speaker_count_drift` (`approved_speaker_count` so với `event_participations` loại `speaker`), áp dụng `harden.sql` v1.3 và chạy lại sau cập nhật P6-R: `outbox_sweep` (`0`), `email_notification_sweep` (`0`), bất biến 19.3 `0\|0\|0\|0`, `check_registration_counters` (`0`), `ops_report` (`healthy: true`), đạt **`RESTORE DRILL PASSED`** (`15s`); quy trình đồng bộ object storage (`speaker_submission_files`, đối soát PITR và orphan `submission-files/`) ghi ở `docs/runbooks/db-restore.md` §5 |
-| WS-B | `ops_report`, `deploy/monitoring/queries.sql`, `src/services/ops.rs` | **Sửa** (đã cập nhật) | `src/services/ops.rs` đọc `event_participations` và thêm chỉ số `approved_speaker_count_drift`; `deploy/monitoring/queries.sql` đã cập nhật Query 6 và bổ sung Query 8 giám sát 5 chỉ số của `speaker_submission_files` (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`) |
+| WS-B | `ops_report`, `deploy/monitoring/queries.sql`, `src/services/ops.rs` | **Sửa** (đã cập nhật) | `src/services/ops.rs` đọc `event_participations` và thêm chỉ số `approved_speaker_count_drift`; `deploy/monitoring/queries.sql` đã cập nhật Query 6 và bổ sung Query 8 giám sát 5 chỉ số của `speaker_submission_files` (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`, gồm cả nhánh V38 `completed` + `pending`) |
 | WS-B | `docs/runbooks/*` | **Sửa** (đã cập nhật) | Đã cập nhật `docs/runbooks/db-restore.md` (thay bất biến cũ bằng `approved_speaker_count` drift / `speaker_count_drift = 0`, cập nhật bước 4 `harden.sql`, thêm mục 5 về sao lưu/khôi phục đồng bộ object storage, đối soát thiếu object sau PITR, lọc orphan `submission-files/` bỏ qua `submission-files/_probe/`, chạy `submission_file_cleanup` & Query 8) và `docs/runbooks/go-live-checklist.md` (cập nhật §1 thay `FRONTEND_ORIGIN` bằng `STORAGE_*` & `STORAGE_PUBLIC_ORIGIN`, thêm §7 cho bucket ACL riêng tư, CORS `PUT` từ `FRONTEND_URL`, IAM/V19, CSP `connect-src`, probe/scheduler `submission_file_cleanup`) |
 | WS-C (`df4b2e0`, `49badaa`) | `deploy/loadtest/{seed.sql,reads.js,publish_fanout.js,contended_speaker_approval.js,file_upload_lifecycle.js,run.sh}`, `docs/load-test-report.md` | **Chạy lại** (đã chạy đủ 5 kịch bản v1.3 & cập nhật báo cáo 2026-11-15) | `deploy/loadtest/run.sh --env-file deploy/.env.prod.local` chạy đủ 5 kịch bản trên `event-platform:3a495eb` và đạt **`LOADTEST SUITE PASSED`**: `reads.js` `122.571` reqs (`2.042,37/s`, p95 **`20,86 ms`**), `contended_registration.js` (`201`×25 / `409`×25, p95 **`105,77 ms`**), `contended_speaker_approval.js` (`200`×5 / `409`×5 `speaker_limit_reached`, p95 **`53,90 ms`**), `file_upload_lifecycle.js` (`100/100` checks, `status_500 = 0`, `local_api` 90 reqs p95 **`16,10 ms`**, 10 `/complete` gọi AWS S3 ngoài WAN do `.env.prod.local` không có MinIO trả `503` ~`1,07–1,09 s`), `publish_fanout.js` (`fanout_start_ms = 651 ms`, `fanout_created_ms = 756 ms`, 60 người nhận); DB check **`25\|25\|5\|5\|60\|0\|0\|0`**, `ops_report` `healthy: true`; `docs/load-test-report.md` đã ghi đầy đủ số liệu 2026-11-15 (giữ đường cơ sở 2026-11-14 ở §5) và dọn sạch stack (`down -v`) |
 | WS-C | `cargo audit`/`deny`, kiểm tra header và CORS | **Chạy lại** (đã xác minh 2026-11-15) | `cargo audit` (526 crate gồm OpenDAL/`storage_aws_s3`, 1.509 advisory): 0 lỗ hổng, 1 allowed warning `RUSTSEC-2024-0449` (`unsafe-libyaml 0.2.11` qua `loco-rs 1.3.1`, ghi trong `deny.toml`); `cargo deny check`: `advisories ok, bans ok, licenses ok, sources ok`; kiểm tra live HTTPS trên `https://localhost:8443/` xác nhận `Strict-Transport-Security`, CSP `connect-src 'self' https://localhost:8443`, `Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`, `COOP: same-origin` và `Cache-Control: no-store` trên `/api/*` (`src/transport.rs::tests::production_secure_headers_are_strict` & `docs/load-test-report.md` §4) |
-| WS-D (`034f89f`, `b822cf2`, `3a495eb`) | `docs/security-review.md` và các sửa | **Sửa** (đã review chênh lệch 2026-11-15) | Đã cập nhật `docs/security-review.md`: bảo toàn báo cáo WS-D gốc (`df4b2e0`), cập nhật bảng kiểm soát (`harden.sql`, inventory, CSP/CORS), và bổ sung **v1.3 + P6-R Security Delta Review (2026-11-15)** bao gồm BOLA/policy trên đơn & tệp, chống tự duyệt co-admin (`403`), ẩn `notes_to_admin`/`review_note` ở API-16, kiểm soát presigned PUT/GET & magic bytes, rủi ro tồn dư ADR-022 (Q44 hoãn quét mã độc ở MVP), SPA cùng origin ADR-024, đánh giá lại SEC-12 (hết hiệu lực khi chỉ Admin publish) & SEC-14 (hết đối tượng khi API tắt CORS) |
-| Tích hợp Phase 6 | Bước hoàn tất Phase 6 trên v1.3 | **Hoàn thành** (2026-11-15) | Đã đồng bộ cập nhật `.github/workflows/ci.yaml` (`minio` service + bucket `event-platform-test`), 0.1, 0.9, 0.10, 16.2, 16.4, 16.5, 18.2 (Q8 đã quyết, Q44 hoãn có ADR-022), 18.3 (V7, V11, V18–V26), `docs/load-test-report.md`, `docs/security-review.md` và các runbook trên `main` |
+| WS-D (`034f89f`, `b822cf2`, `3a495eb`) | `docs/security-review.md` và các sửa | **Sửa** (đã đồng bộ sau khắc phục `ce151f1`, 2026-11-15) | Đã cập nhật `docs/security-review.md`: bảo toàn báo cáo WS-D gốc (`df4b2e0`), cập nhật bảng kiểm soát (`harden.sql`, inventory, CSP/CORS), bổ sung **v1.3 + P6-R Security Delta Review** và **Section 7 (Post-`ce151f1` Remediation Verification)** phủ `V52` (`API-49`), `V43`/`V44` (`/me/*` owner-only), `V27`/`V28`/`V31–38`, `V41`/`V42`/`V49`/`V51`; giữ `ADR-022`/`Q44`/`V26` ở **Risk Acceptance Proposed** |
+| Tích hợp Phase 6 | Bước tích hợp Phase 6 & khắc phục `BL-01..BL-17` trên `main` | **Implemented & Locally Verified (`0` thất bại); nghiệm thu Phase 6 = Pending** (2026-11-15) | Đã đồng bộ `.github/workflows/ci.yaml`, `0.1..0.10`, `16.2..16.5`, `18.2..18.4`, `docs/IMPLEMENTATION_BACKLOG_v1.3.md`, `docs/SYSTEM_DESIGN_v1.3_REVIEW.md`, `docs/security-review.md` và `.agents/*`; còn chờ AWS S3 thật (`V27`/`V28`/`V35`), release `V11`, diễn tập Compose thật (`V51`) và `Q47–Q51`/`Q39`/`Q44` |
 
-**Tiêu chí chấp nhận P6-R (đã đạt 2026-11-15).** Mọi dòng ở bảng trên đã có kết luận **Giữ**, **Sửa** hoặc **Chạy lại** kèm bằng chứng kiểm chứng; `docs/security-review.md` có phần rà soát chênh lệch v1.3 không còn finding mức HIGH hay MEDIUM mở; Q44 (quét mã độc) và Q8 đã ghi nhận đầy đủ ở 18.2; V18–V26 đã cập nhật ở 18.3.
+**Tiêu chí chấp nhận P6-R & Khắc phục (2026-11-15).** Phạm vi rà soát P6-R và toàn bộ kiểm chứng cục bộ cho `BL-01..BL-17` (`V27–V52`) đã đạt 0 thất bại sau lần sửa mã cuối; riêng nghiệm thu Phase 6 (§16.2, §18.4) giữ **Pending** cho tới khi hoàn tất các điều kiện hạ tầng ngoài (AWS S3 `V27/V28/V35`, release `V11`, live Compose `V51`) và xác nhận quyết định mở (`Q47–Q51`, `Q39`, `Q44`/`V26`).
 
 ### 16.6. Sơ đồ phụ thuộc
 
@@ -7240,29 +8411,73 @@ flowchart LR
 
 Ghi chú: M1 đến M5 tuần tự, vì mỗi phase dựa vào schema và mã của phase trước; không có phase nào chạy song song với phase khác trên cùng DB test. Vite SPA không chặn M1 đến M5 và có thể bắt đầu khi API của M2 và M3 ổn định; nó là điều kiện của bước tích hợp Phase 6 (16.3.10). Phase 4 và Phase 5 của v1.2 từng có thể làm song song sau Phase 3; điều đó đã là lịch sử.
 
+
+### 16.7. Kế hoạch v1.4: đăng ký tham dự dựa trên duyệt (Đề xuất, chưa thực hiện)
+
+**Trạng thái: Proposed. Không pha nào dưới đây đã bắt đầu; tài liệu này không thực hiện chúng.** Kế hoạch độc lập với nghiệm thu Phase 6 của v1.3 (16.2, 18.4): hoàn thành hay chưa hoàn thành R1..R5 không đổi trạng thái Implemented/Verified của v1.3.
+
+**Cổng G1 (bắt buộc trước R1).** (1) Người dùng/Product duyệt thiết kế v1.4 và trả lời hoặc chấp nhận mặc định Q52..Q60 (18.2.3); (2) người dùng đưa yêu cầu hiện thực riêng bằng văn bản; (3) bộ test v1.3 hiện có xanh làm đường cơ sở hồi quy. Chưa có điều kiện nào được đáp ứng.
+
+```mermaid
+flowchart LR
+    g1["G1<br/>Duyệt thiết kế v1.4<br/>và yêu cầu hiện thực riêng"] --> r1["R1<br/>Schema và model"]
+    r1 --> r2["R2<br/>Service và đồng thời"]
+    r2 --> r3["R3<br/>API và views"]
+    r2 --> r4["R4<br/>Thông báo"]
+    r3 --> r5["R5<br/>Frontend, vận hành, phát hành"]
+    r4 --> r5
+```
+
+R1..R3 phát hành **cùng một lần** (14.6: binary v1.3 không được còn chạy sau khi có schema v1.4); R4 phát hành sau theo trình tự 10.15; R5 gồm giao diện và vận hành.
+
+| Mã | Phase | Phụ thuộc | Công việc (dự kiến) | Tiêu chí chấp nhận | Trạng thái |
+|---|---|---|---|---|---|
+| R1 | Schema và model | G1 | Migration `m20261401_000001_attendee_applications` (6.14, 19.2.4): thay `ck_event_participations_status`, tạo `attendee_applications`, chỉ mục `ix_event_participations_pending_queue`; entity và model `attendee_applications` (sinh lại entity, V24); `harden.sql` (`REVOKE DELETE`); `App::truncate` thêm bảng mới trước `event_participations`; ánh xạ `CONSTRAINT_ERRORS` (12.2); cập nhật `check_registration_counters`, `ops_report`, `deploy/monitoring/queries.sql` với 19.3.6 | TC-MIG-10..12, TC-APP-25; `TC-MIG-01..09` và 19.3 giữ xanh; không sửa migration cũ; `cargo fmt`, `clippy -D warnings`, `cargo test` | **Pending** |
+| R2 | Service và đồng thời | R1 | `apply` thay `register` (T1), nhánh T4/T5 của `cancel`, `approve` (T2), `reject` (T3) với chuỗi khóa 5.6; policy `can_review_attendee_application(s)`, đổi `can_view_online_url`; `AppError` mới (`already_applied`, `registration_not_pending`, `registration_not_active`, `application_limit_reached`, mở rộng `event_not_open_for_registration`); cấu hình `settings.registration` (13.4.4) và kiểm tra lúc boot | TC-APP-01..16, 19..23, TC-CON-06..10, bảng chân trị policy, TC-PART/TC-CON cập nhật theo 15.7.4; V55 đo trễ p95 < 500 ms khi tranh chấp; không code path nào ghi `registered` ngoài `approve` | **Pending** |
+| R3 | API và views | R2 | Controller `admin_registrations` (API-50..53); `RegistrationView` v1.4 (`applied_at`, `registered_at` nullable, `application`, `can_cancel_until`), `AdminRegistrationView`; thay đổi API-17..20, API-36 (`status`, `application`, `summary`), `EventView` (`registration_window`, `pending_application_count` cho Admin); đăng ký route | TC-APP-17, 18, 24, 26, 27; hợp đồng 8.7, 8.12 khớp; không có `reason`/`review_note` ở API công khai | **Pending** |
+| R4 | Thông báo | R2 | Migration `m20261402`; nhánh `create_single_recipient`; mẫu email; ghi outbox trong T1/T2/T3; bật theo trình tự 10.15 | TC-NOTI-10..13; TC-NOTI-01..04, TC-FAN-*, TC-LEASE-* giữ xanh; V58 | **Pending** |
+| R5 | Frontend, vận hành, phát hành | R3, R4 | Form đơn có ô lý do; huy hiệu `pending`/`rejected`/`registered`/`application_expired`; lịch sử và kết quả duyệt; hàng đợi và chi tiết duyệt của Admin; số liệu "đơn chờ / đã xác nhận / còn lại"; cập nhật Vitest; `release.sh --maintenance` diễn tập; mở rộng load test sang duyệt tranh chấp; cập nhật runbook và `docs/security-review.md` | Vitest và e2e xanh; V56 diễn tập phát hành; V55 load test; V57 đo truy vấn đếm; V59, V60; Phase 6 acceptance vẫn đánh giá riêng | **Pending** |
+
+**Tiêu chí chấp nhận chung của v1.4.** (a) `registered_count = COUNT(attendee AND registered)` ở mọi test và mọi truy vấn 19.3; (b) nộp, từ chối, rút không bao giờ đổi `registered_count`; duyệt tăng đúng một lần; hủy `registered` giảm đúng một lần; (c) không tồn tại đường nào dẫn bản ghi `attendee` tới `registered` ngoài API-50; (d) bộ test Speaker (TC-SUB, TC-REV, TC-FILE, TC-PRG) và bộ hồi quy xác thực/outbox giữ xanh không đổi; (e) bản ghi trước v1.4 giữ nguyên và không có metadata duyệt bịa (TC-MIG-11); (f) `reason`/`review_note` không xuất hiện ở API công khai, email, log (TC-APP-18, TC-NOTI-13); (g) mọi tài liệu và runbook liên quan được cập nhật cùng phase.
+
+**Rủi ro và giảm thiểu.**
+
+| Rủi ro | Giảm thiểu |
+|---|---|
+| Binary v1.3 còn chạy sau migration: đăng ký xác nhận ngay, vượt duyệt | Phát hành R1..R3 một lần theo `--maintenance`; kiểm tra không còn instance cũ (V56) |
+| Hàng đợi `pending` phình lên, Admin không kịp duyệt | Hàng đợi sắp theo thời điểm nộp, chỉ số `pending_oldest_age` ở `ops_report`, hạn mức nộp lại (Q55); duyệt hàng loạt là Q60 (ngoài MVP) |
+| `reason` chứa dữ liệu cá nhân tự do | Chỉ chủ đơn và Admin xem; không log, không email, không `EventView`; `DELETE` bị thu hồi; chính sách xóa/ẩn danh là phạm vi sau MVP cùng Q4 |
+| `COUNT` đơn chờ chậm khi dữ liệu lớn | Chỉ mục hiện có và chỉ mục một phần; đo ở V57; chỉ khi cần mới thêm bộ đếm lưu (đổi ADR-025 ghi chú) |
+| Người dùng hiểu nhầm "đã nộp" là "đã đăng ký" | Văn bản UI nêu rõ "chờ duyệt, suất chưa được giữ"; email "đã nhận đơn" nói rõ chưa xác nhận |
+
+**Ngoài phạm vi v1.4.** Waitlist, tự động duyệt, duyệt hàng loạt, sửa `reason` sau khi nộp, bộ câu hỏi tùy biến theo event, thông báo khi event bị hủy cho người có đơn `pending`, tự động đóng đơn khi event bắt đầu (Q57).
+
 ---
 
 ## 17. Architecture Decision Records
 
 Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận định về hiệu năng/độ tin cậy chỉ dựa trên đặc tính đã biết của công nghệ, không dựa trên benchmark chưa thực hiện.
 
-**Quy tắc lịch sử (v1.3).** ADR không bị xóa. Khi một quyết định bị thay thế, ADR cũ giữ nguyên văn bản, đổi trạng thái thành **Superseded (bị thay thế bởi ADR-0xx)** và ADR mới ghi rõ nó thay thế phần nào. ADR-001 đến ADR-016 ghi quyết định của v1.0 đến v1.2 (Hiện trạng v1.2, phần lớn đã hiện thực ở Phase 1 đến 5). ADR-017 đến ADR-024 là quyết định của v1.3 (Đích v1.3); chúng có trạng thái **Accepted** khi là quyết định đã được người dùng xác nhận ngày 2026-11-14, và **Proposed** khi là đề xuất thiết kế chờ review của Draft v1.3. Chưa ADR nào của v1.3 được hiện thực.
+**Quy tắc lịch sử (v1.3).** ADR không bị xóa. Khi một quyết định bị thay thế, ADR cũ giữ nguyên văn bản, đổi trạng thái thành **Superseded (bị thay thế bởi ADR-0xx)** và ADR mới ghi rõ nó thay thế phần nào. ADR-001 đến ADR-016 ghi quyết định của v1.0 đến v1.2 (Hiện trạng v1.2, phần lớn đã hiện thực ở Phase 1 đến 5). ADR-025 đến ADR-027 là quyết định **đề xuất** của v1.4 (trạng thái Proposed, chưa Implemented, chưa Verified; không sửa nội dung ADR cũ). ADR-017 đến ADR-024 là quyết định của v1.3 (Đích v1.3); chúng có trạng thái **Accepted** khi là quyết định đã được người dùng xác nhận ngày 2026-11-14, và **Proposed** khi là đề xuất thiết kế chờ review của Draft v1.3 (câu này mô tả thời điểm thiết kế; trạng thái hiện hành của từng ADR ở bảng index bên dưới). Ba lớp độc lập: (a) chấp nhận kiến trúc (Accepted, Superseded; rủi ro: Risk Acceptance Proposed khi chờ chủ rủi ro, Risk Accepted khi đã có xác nhận), (b) hiện thực (Implemented), (c) xác minh (Verified, Partially Verified, nêu ở cột "Xác minh"). "Implemented" không có nghĩa "Accepted" và không có nghĩa "Verified"; "Accepted" không có nghĩa "Verified".
 
-| ADR | Tiêu đề | Trạng thái | Quan hệ với ADR khác |
-|---|---|---|---|
-| ADR-001 đến ADR-006 | Loco, Modular Monolith, PostgreSQL, SeaORM, queue Postgres, tách gửi email | Accepted | Không đổi |
-| ADR-007 | RBAC kèm policy theo quyền sở hữu | **Superseded (ADR-017, ADR-019)** | Phần vai trò bị ADR-017 thay, phần sở hữu event bị ADR-019 thay |
-| ADR-008, ADR-009, ADR-010 | Outbox, Redis, microservices | Accepted | Không đổi |
-| ADR-011 | Kiểm soát sức chứa bằng khóa dòng event + counter + CHECK | Accepted | Mở rộng bởi ADR-020 |
-| ADR-012 đến ADR-016 | JWT và `token_version`; retry do DB điều khiển; `AuthEmailWorker`; fan-out có checkpoint; email thông báo | Accepted | Không đổi, được bảo toàn qua chuyển đổi (10.14) |
-| ADR-017 | Vai trò nền tảng `user`/`admin`; Speaker là loại tham gia theo event | Accepted | Thay ADR-007 (phần vai trò) |
-| ADR-018 | Mô hình tham gia hợp nhất `event_participations` + `speaker_submissions` (phương án A) | Proposed | Dựa trên ADR-011 |
-| ADR-019 | Chỉ Admin quản lý event | Accepted | Thay ADR-007 (phần sở hữu) và quyết định Q2 ở 18.0 |
-| ADR-020 | Giới hạn Speaker bằng khóa dòng event + bộ đếm + CHECK | Proposed | Mở rộng ADR-011 (không thay) |
-| ADR-021 | Tệp trình bày trên object storage riêng tư, presigned PUT/GET qua `ctx.storage` của Loco | Proposed | Mới |
-| ADR-022 | Hoãn quét mã độc ở MVP, ghi nhận rủi ro tồn dư | Proposed | Mới, bổ sung ADR-021 |
-| ADR-023 | Chuyển đổi forward-only theo expand/contract; đổi tên `event_registrations` tại chỗ; đóng băng bảng v1.2 | Proposed | Mới |
-| ADR-024 | Vite SPA cùng origin, phục vụ bởi static middleware của Loco | Accepted | Ghi lại quyết định của người dùng, thay mặc định của Q26 |
+| ADR | Tiêu đề | Trạng thái | Xác minh | Quan hệ với ADR khác |
+|---|---|---|---|---|
+| ADR-001 đến ADR-006 | Loco, Modular Monolith, PostgreSQL, SeaORM, queue Postgres, tách gửi email | Accepted | Không áp dụng (quyết định nền) | Không đổi |
+| ADR-007 | RBAC kèm policy theo quyền sở hữu | **Superseded (ADR-017, ADR-019)** | Không áp dụng | Phần vai trò bị ADR-017 thay, phần sở hữu event bị ADR-019 thay |
+| ADR-008, ADR-009, ADR-010 | Outbox, Redis, microservices | Accepted | Không áp dụng (quyết định nền) | Không đổi |
+| ADR-011 | Kiểm soát sức chứa bằng khóa dòng event + counter + CHECK | Accepted | Theo 18.3 và TC-CON | Mở rộng bởi ADR-020 |
+| ADR-012 đến ADR-016 | JWT và `token_version`; retry do DB điều khiển; `AuthEmailWorker`; fan-out có checkpoint; email thông báo | Accepted | Theo 18.3 (V1, V13 đến V17) | Không đổi, được bảo toàn qua chuyển đổi (10.14) |
+| ADR-017 | Vai trò nền tảng `user`/`admin`; Speaker là loại tham gia theo event | Accepted | Verified cho phân quyền (`V43`/`F08` & `TC-AZ`), `V44` và API-49 `V52` (409 `last_admin_protected` + concurrency test); còn mở phần Audit DB `V53`/`Q51` | Thay ADR-007 (phần vai trò) |
+| ADR-018 | Mô hình tham gia hợp nhất `event_participations` + `speaker_submissions` (phương án A) | Implemented (chờ xác nhận Accepted) | Verified cục bộ (`TC-PART`/`TC-REV` và `tests/migration/tc_mig.rs` `tc_mig_01..08` đã chạy trên PG 17) | Dựa trên ADR-011 |
+| ADR-019 | Chỉ Admin quản lý event | Accepted | Verified (`TC-EVT`, `TC-AZ`) | Thay ADR-007 (phần sở hữu) và quyết định Q2 ở 18.0 |
+| ADR-020 | Giới hạn Speaker bằng khóa dòng event + bộ đếm + CHECK | Implemented (chờ xác nhận Accepted) | Partially Verified (`TC-CON`/concurrency & CHECK đã test; Q47 theo account & giữ dữ liệu cũ V48/Q50 còn mở) | Mở rộng ADR-011 (không thay) |
+| ADR-021 | Tệp trình bày trên object storage riêng tư, presigned PUT/GET qua `ctx.storage` của Loco | Implemented (chờ xác nhận Accepted) | Partially Verified (đã Verified trên MinIO cho `V28` Policy B STS, `V31–V38` gồm slow-PUT `25 MiB` và M6 index; **AWS S3 thật `V27`, `V28` AWS leg, `V35` AWS leg còn Pending**) | Mới |
+| ADR-022 | Hoãn quét mã độc ở MVP, ghi nhận rủi ro tồn dư | **Risk Acceptance Proposed (chờ xác nhận của chủ rủi ro)** (ghi nhận ở P6-R, Q44); chờ Security/Product xác nhận bằng văn bản | Không áp dụng (không phải kết quả xác minh) | Mới, bổ sung ADR-021 |
+| ADR-023 | Chuyển đổi forward-only theo expand/contract; đổi tên `event_registrations` tại chỗ; đóng băng bảng v1.2 | Implemented (chờ xác nhận Accepted) | Partially Verified (`tc_mig_01..08` + cổng M5 `V49` trong `deploy/m5_gate.sh` & `deploy/release.sh --maintenance` Verified trên PG 17 + stub Compose; hoãn `DROP` vật lý `V50` chờ Q39/Q50; diễn tập Compose sống `V51` Pending) | Mới |
+| ADR-024 | Vite SPA cùng origin, phục vụ bởi static middleware của Loco | Accepted | Verified (`V21` + 24 frontend Vitest) | Ghi lại quyết định của người dùng, thay mặc định của Q26 |
+| ADR-025 | Đăng ký tham dự dựa trên duyệt: đơn `pending` không tiêu thụ sức chứa | **Proposed (v1.4)** | Chưa có (Pending, 16.7) | Mở rộng ADR-011 (không thay); thay **hành vi** xác nhận ngay của v1.3 |
+| ADR-026 | `attendee_applications` 1:1 với bản ghi `attendee`; mỗi đơn là một bản ghi tham gia mới (không kích hoạt lại) | **Proposed (v1.4)** | Chưa có (Pending) | Mở rộng ADR-018; thay quy tắc "kích hoạt lại bản ghi `cancelled`" của v1.3 (6.5), không thay văn bản ADR-018 |
+| ADR-027 | Thông báo giao dịch của đơn đăng ký qua outbox, tách khỏi email quảng bá | **Proposed (v1.4)** | Chưa có (Pending) | Mở rộng ADR-008, ADR-013..016; cùng khuôn mẫu 10.13.1 |
 
 ### ADR-001: Dùng Loco thay vì Axum thuần
 
@@ -7366,6 +8581,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 - **Trade-offs**: Tuần tự hóa đăng ký trên một event; counter là dữ liệu dẫn xuất phải giữ đồng bộ.
 - **Consequences**: Load test ở Phase 6; truy vấn đối soát (19.3); nếu nghẽn, chuyển sang update có điều kiện.
 - **Ghi chú v1.3**: Quyết định **không bị thay thế**; được mở rộng bởi ADR-020 cho giới hạn Speaker. Bảng chứa bản ghi đăng ký nay là `event_participations` (ADR-018) và chỉ các dòng `attendee` ở `registered` tính vào `capacity`; cơ chế `events FOR UPDATE` → kiểm tra → ghi → `registered_count` bằng biểu thức SQL → CHECK được giữ từng chữ.
+- **Ghi chú v1.4 (Proposed)**: quyết định vẫn **không bị thay thế**. Cơ chế khóa, bộ đếm và CHECK được giữ nguyên; thay đổi duy nhất là *thời điểm* tăng `registered_count`: từ lúc đăng ký (v1.3) sang lúc Admin duyệt (ADR-025). Ngày áp dụng: khi R2 được hiện thực.
 
 ### ADR-012: JWT Bearer, kiểm tra user mỗi request, thu hồi bằng `token_version`
 
@@ -7428,13 +8644,14 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 ### ADR-018: Mô hình tham gia hợp nhất `event_participations` + `speaker_submissions` (phương án A)
 
-- **Trạng thái**: **Proposed** (đề xuất của Draft v1.3, chờ review). Xây trên ADR-011.
+- **Trạng thái**: **Implemented & Locally Verified** trên `main` (uncommitted atop `ce151f1`, 2026-11-15); chờ người dùng xác nhận chuyển thành **Accepted** (mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận). Xây trên ADR-011. Xác minh: **Verified locally** (`tests/migration/tc_mig.rs` 7/7 pass, `TC-PART`, `TC-REV`, `TC-SUB`; riêng gán lại lịch sử V48 giữ Pending theo Q50).
 - **Context**: Cần biểu diễn "ai tham gia event nào, theo loại nào, ở trạng thái nào" cho Attendee và Speaker, với bất biến cốt lõi: một người chỉ có một bản ghi tham gia hoạt động mỗi event, và nếu bị từ chối làm Speaker thì vẫn đăng ký tham dự được khi còn chỗ, an toàn dưới đồng thời. Đã có bảng `event_registrations` đang chứa dữ liệu (Phase 4).
 - **Decision**: Phương án A: một bảng `event_participations` (`participation_type` ∈ `attendee`, `speaker`; trạng thái ghép theo loại bằng `ck_event_participations_status`) cộng bảng `speaker_submissions` (1:1 với bản ghi `speaker`, chứa nội dung chủ đề). Bất biến "một bản ghi hoạt động mỗi (event, user)" được chốt bằng unique index một phần `uq_event_participations_active ... WHERE status IN ('registered','pending','approved')`. Trạng thái của đơn trình bày là `event_participations.status`; `speaker_submissions` không có cột trạng thái. Đơn chỉ trỏ được vào bản ghi `speaker` nhờ khóa ngoại ghép `fk_speaker_submissions_participation (participation_id, participation_type)` tới `uq_event_participations_id_type`. Hiện thực bằng cách đổi tên `event_registrations` tại chỗ (ADR-023).
 - **Alternatives**: Phương án B: giữ bảng đăng ký tham dự cho Attendee và thêm một bảng đơn trình bày riêng theo event, cộng một cơ chế chéo loại (trigger, bảng chặn hoặc kiểm tra ở ứng dụng). Bảng so sánh hai phương án theo tám tiêu chí nằm ở 6.5; ADR này không lặp lại bảng đó.
 - **Rationale**: Chỉ phương án A chốt được bất biến cốt lõi bằng ràng buộc PostgreSQL thay vì chỉ bằng kiểm tra ứng dụng, đồng thời giữ cơ chế Attendee đã được chứng minh (khóa dòng event, counter, CHECK, ADR-011). Không lưu cùng một trạng thái ở hai bảng.
 - **Trade-offs**: Cột `status` gánh hai vòng đời, an toàn nhờ CHECK ghép; `registered_at` và `cancelled_at` mang nghĩa theo loại (đăng ký, nộp đơn; hủy, rút); quy tắc "`approved`/`rejected` kéo theo `reviewed_at`" nằm ở service và được đối soát bởi 19.3, không phải CHECK chéo bảng. Mở rộng sang nhiều chủ đề mỗi Speaker mỗi event sau này cần bỏ `uq_speaker_submissions_participation` và chuyển trạng thái về từng đơn (chỉ ghi nhận, không làm ở MVP).
 - **Consequences**: Mục 6.5, 6.6; thứ tự khóa 5.6; policy 7.10; TC-PART, TC-SUB, TC-REV; mọi truy vấn trên `event_participations` của mã Attendee lọc `participation_type = 'attendee'`.
+- **Ghi chú v1.4 (Proposed)**: ADR-018 không bị viết lại. Phương án A được mở rộng bằng `attendee_applications` (ADR-026), `status` của `attendee` thêm `pending`/`rejected`, và mệnh đề "mỗi (event, user) có tối đa một dòng `attendee`" cùng quy tắc kích hoạt lại của v1.3 không còn đúng ở v1.4.
 
 ### ADR-019: Chỉ Admin quản lý event
 
@@ -7448,7 +8665,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 ### ADR-020: Giới hạn Speaker bằng khóa dòng event + bộ đếm + CHECK
 
-- **Trạng thái**: **Proposed** (Draft v1.3, chờ review). Mở rộng ADR-011 (không thay thế).
+- **Trạng thái**: **Implemented & Locally Verified** trên `main` (2026-11-15); chờ người dùng xác nhận chuyển thành **Accepted** (mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận). Mở rộng ADR-011 (không thay thế). Xác minh: **Verified locally** (TC-CON, TC-REV, `contended_speaker_approval.js`; gán lại lịch sử V48 giữ Pending theo Q50).
 - **Context**: Event có thể đặt `max_speakers` tùy chọn; nhiều Admin duyệt đơn đồng thời không được vượt giới hạn; rút đơn đã duyệt phải trả lại chỗ.
 - **Decision**: Duyệt: `events FOR UPDATE` → kiểm tra `approved_speaker_count < max_speakers` (nếu đặt) → `approved_speaker_count = approved_speaker_count + 1` bằng biểu thức SQL cùng lúc cập nhật bản ghi tham gia; `ck_events_approved_speaker_count_range` là lưới an toàn (`23514` thành `409 speaker_limit_reached`). Rút đơn đã duyệt giảm bộ đếm có điều kiện `WHERE approved_speaker_count > 0` (0 dòng là `Internal`). Hạ `max_speakers` dưới số đã duyệt bị từ chối (`409 speaker_limit_below_approved`). Đối soát: 19.3 và `check_registration_counters`.
 - **Alternatives**: Đếm động `COUNT(*)` dưới khóa event (không có counter, không có ràng buộc DB); `UPDATE ... WHERE approved_speaker_count < max_speakers` không khóa trước; advisory lock; `SERIALIZABLE`.
@@ -7458,17 +8675,17 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 ### ADR-021: Tệp trình bày trên object storage riêng tư, presigned PUT/GET qua `ctx.storage` của Loco
 
-- **Trạng thái**: **Proposed** (Draft v1.3, chờ review).
+- **Trạng thái**: **Implemented & Partially Verified** trên `main` (2026-11-15); chờ người dùng xác nhận chuyển thành **Accepted** (mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận). Đã khắc phục và kiểm chứng trên MinIO cục bộ (gồm STS Policy B) cho quota `(user, event)` (V31/V32), ký URL theo TTL còn lại (V37), biên grace xóa (V36), retention `completed`+`pending` (V38, mặc định Q48) và bypass `RetryLayer` (`SubmissionStorage::RawS3`); kiểm chứng **AWS S3 thật** (V27, V28 AWS leg, V35 AWS leg) vẫn **Pending**.
 - **Context**: Speaker có thể gửi tệp PDF hoặc PPTX (mặc định tối đa 25 MB) cho đơn trình bày; tệp là riêng tư (chủ đơn và Admin). Loco 1.3.1 có `Storage` với `presign_put` (chỉ ký `Content-Type`, không ký kích thước), `presign_get` (không có tùy chọn header phản hồi), `stat`, `download_stream`, `delete`, qua feature `storage_aws_s3` (OpenDAL); không có API POST policy. SPA cùng origin nên trình duyệt sẽ nói chuyện với origin của storage.
 - **Decision**: Bucket S3-compatible riêng tư (MinIO ở dev; S3 hoặc tương thích ở production, không cố định tài khoản, Region hay nền tảng). PostgreSQL giữ metadata và quyền sở hữu ở `speaker_submission_files`; nhị phân ở storage. Luồng: init (tạo dòng `pending` trước, sau đó cấp URL, "dòng trước, URL sau") → trình duyệt `PUT` trực tiếp → complete (ngoài transaction: `stat` kiểm tra kích thước, `download_stream` đọc vài byte đầu kiểm tra chữ ký `%PDF-` hoặc `PK\x03\x04`; sau đó transaction đặt `active` hoặc `rejected`). Tải xuống bằng presigned GET sau khi kiểm tra quyền. `object_key` là `submission-files/<file_pid>` (UUID v4, không chứa dữ liệu người dùng). Không đưa khóa storage cho trình duyệt, không URL công khai. Dọn dẹp bằng task `submission_file_cleanup`.
 - **Alternatives**: (1) POST policy với `content-length-range` ép kích thước ở storage: Loco 1.3.1 không có API, cần thêm crate S3, trái nguyên tắc dùng thứ Loco đã có. (2) Tải lên qua API (proxy): không cần CORS bucket nhưng phải mở ngoại lệ cho `client_max_body_size 1m` của nginx, `limit_payload` 1 MB và `timeout_request` 10 s của Loco và giữ thân 25 MB trong tiến trình API. (3) Lưu nhị phân trong PostgreSQL (`bytea` hoặc large object): làm phình DB và bản sao lưu. (4) Bucket công khai với URL khó đoán: không chấp nhận.
 - **Rationale**: Presigned URL giữ nhị phân ngoài API và DB, dùng đúng `ctx.storage` của Loco, và cho phép kiểm tra sau tải lên bằng `stat` và vài byte đầu. Mô hình "dòng trước, URL sau" bảo đảm mọi object có thể tồn tại đều có dòng quản lý.
-- **Trade-offs**: **Rủi ro tồn dư:** storage không giới hạn kích thước của một lần `PUT`; người cầm URL hợp lệ có thể tải lên vật thể lớn hơn trong thời gian URL sống. Giảm thiểu: một URL cho mỗi dòng `pending` và tối đa `max_upload_inits_per_hour` (5) lần khởi tạo mỗi đơn trong 60 phút (nên tối đa 5 URL PUT còn sống mỗi đơn), TTL 600 s, giới hạn tốc độ ở edge, kiểm tra kích thước khi complete, vật thể lệch bị `rejected` rồi dọn. Trình duyệt phải được phép gọi origin storage (CSP `connect-src` và CORS của bucket, 11.9). PDF có thể hiển thị inline trên origin storage vì Loco không đặt được `response-content-disposition` (V20); origin đó không giữ thông tin xác thực của ứng dụng. Phụ thuộc thêm cây OpenDAL (V25).
+- **Trade-offs**: **Rủi ro tồn dư:** storage không giới hạn kích thước của một lần `PUT`; người cầm URL hợp lệ có thể tải lên vật thể lớn hơn trong thời gian URL sống. Giảm thiểu: một URL cho mỗi dòng `pending` và tối đa `max_upload_inits_per_hour` (5) lần khởi tạo mỗi `(user, event)` trong 60 phút (đếm xuyên mọi đơn qua `count_inits_since_for_user_event` + khóa quota `acquire_user_event_upload_quota_lock`, 4.5.3), TTL 600 s, giới hạn tốc độ ở edge, kiểm tra kích thước khi complete, vật thể lệch bị `rejected` rồi dọn. Trình duyệt phải được phép gọi origin storage (CSP `connect-src` và CORS của bucket, 11.9). PDF có thể hiển thị inline trên origin storage vì Loco không đặt được `response-content-disposition` (V20); origin đó không giữ thông tin xác thực của ứng dụng. Phụ thuộc thêm cây OpenDAL (V25).
 - **Consequences**: Mục 4.5, 6.7, 11.18, mục 13; M4; TC-FILE-01 đến 18; V18, V19, V20, V22, V23, V25, V26; sao lưu và khôi phục phải gồm object storage (14.7, P6-R).
 
 ### ADR-022: Hoãn quét mã độc ở MVP, ghi nhận rủi ro tồn dư
 
-- **Trạng thái**: **Proposed** (Draft v1.3, chờ review). Bổ sung ADR-021.
+- **Trạng thái**: **Risk Acceptance Proposed (chờ xác nhận của chủ rủi ro), có điều kiện** (ghi nhận ở P6-R, 2026-11-15, `docs/security-review.md` mục 5; chưa có xác nhận của chủ rủi ro Security/Product). Không phải kết quả xác minh. Bổ sung ADR-021. Điều kiện đổi: nếu Q37 cho tải công khai tệp đã duyệt thì quét bắt buộc trước go-live.
 - **Context**: Tệp PDF và PPTX do người dùng tải lên có thể chứa mã độc nhắm vào trình xem của Admin hoặc của chính chủ đơn. MVP không có hạ tầng quét.
 - **Decision**: Không bắt buộc quét mã độc trước khi tệp `active`. Biện pháp giảm thiểu: tệp riêng tư (chủ đơn và Admin), allowlist chỉ `pdf` và `pptx` (không `ppt`, `pptm`), kiểm tra chữ ký tệp, giới hạn kích thước, không phân phối công khai, không xem trước phía server. Rủi ro tồn dư được ghi nhận rõ: Admin hoặc chủ đơn có thể tải về một PDF hoặc PPTX độc hại khai thác lỗi trình xem. Đánh giá lại ở P6-R trước go-live (Q44).
 - **Alternatives**: ClamAV hoặc dịch vụ quét thêm vào đường tải lên (thêm hạ tầng và trạng thái `scanning`); chuyển đổi sang định dạng an toàn (ví dụ render PDF phía server); chặn mọi tệp cho tới khi Admin xem.
@@ -7478,7 +8695,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 ### ADR-023: Chuyển đổi forward-only theo expand/contract; đổi tên `event_registrations` tại chỗ; đóng băng bảng v1.2
 
-- **Trạng thái**: **Proposed** (Draft v1.3, chờ review).
+- **Trạng thái**: **Implemented & Partially Verified** trên `main` (2026-11-15); chờ người dùng xác nhận chuyển thành **Accepted**. Sau khắc phục Phase 6, `deploy/release.sh --maintenance` (V51) và `deploy/m5_gate.sh` (V49) đã được hiện thực và kiểm chứng trên PostgreSQL 17 thật với stub CLI `docker compose`; còn thiếu biên bản diễn tập stack Compose đa container thật với binary cũ (V51) và phê duyệt Q39/Q50 trước khi chạy `DROP` vật lý (V50).
 - **Context**: Phase 1 đến 5 đã hiện thực mô hình v1.2 cùng dữ liệu. Chưa có triển khai production nhưng có dữ liệu trong DB phát triển và prod-like. Mục tiêu: sang mô hình v1.3 mà không phá hủy dữ liệu đã lưu và không sửa migration đã áp dụng.
 - **Decision**: (1) Migration chỉ tiến theo năm phase M1 đến M5 (16.3, 16.4); `down` chỉ cho dev. (2) Mở rộng trước, thu hẹp sau, mỗi phase có kiểm chứng. (3) Đổi tên `event_registrations` thành `event_participations` tại chỗ, thêm `participation_type` (mặc định `attendee` chỉ để điền rồi bỏ mặc định), đổi tên constraint và index, thay `uq_event_registrations_event_user` bằng unique một phần: mọi `id`, `pid`, trạng thái, thời gian và `registered_count` giữ nguyên. (4) `speaker_applications` và `speaker_profiles` bị đóng băng chỉ đọc từ M3, xuất ra, giữ tới M5, và chỉ xóa khi Product duyệt (Q39). (5) `events.speaker_id` được backfill thành bản ghi Speaker đã duyệt cho event không phải `draft` (M2), đóng băng, rồi xóa ở M5 sau khi truy vấn kiểm chứng rỗng.
 - **Alternatives**: Bảng mới + backfill + đọc kép + xóa bảng cũ (nhiều bước hơn, nguy cơ lệch dữ liệu, không có lợi ích khi chưa có triển khai); viết lại migration đã áp dụng (vi phạm chỉ tiến); giữ hai mô hình bằng feature flag (độ phức tạp, lộ chức năng dở dang).
@@ -7496,6 +8713,37 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 - **Trade-offs**: Tài sản tĩnh đi qua tiến trình Rust (nginx vẫn có thể cache); không có SSR hay tối ưu SEO; CSP phải cho phép origin storage (`connect-src 'self' <STORAGE_PUBLIC_ORIGIN>`); cần xác minh fallback của `static` middleware (V21).
 - **Consequences**: Mục 11.9, mục 13, mục 14, 8.11; Dockerfile build SPA (P6-R); Q26 chuyển thành đã quyết (18.2); frontend nằm ngoài các phase M (16.6).
 
+
+### ADR-025: Đăng ký tham dự dựa trên duyệt: đơn `pending` không tiêu thụ sức chứa
+
+- **Trạng thái**: **Proposed (v1.4)**; chưa Implemented, chưa Verified; chờ cổng G1 (16.7) và Product xác nhận Q52..Q60. Xây trên ADR-011, ADR-017, ADR-018.
+- **Context**: Ở v1.3 người dùng đã xác minh email xác nhận ngay và tăng `registered_count`, nên có thể chiếm suất mà không qua Admin. Yêu cầu mới: Admin duyệt từng đăng ký, và nộp đơn không bao giờ đặt chỗ.
+- **Decision**: Đăng ký là một **đơn** `pending` kèm lý do bắt buộc. Chỉ bản ghi `attendee` ở `registered` (đã duyệt) tiêu thụ `capacity` và được đếm vào `registered_count`; `pending`, `rejected`, `cancelled` không. Kiểm tra suất và tăng bộ đếm diễn ra trong transaction **duyệt** dưới `events FOR UPDATE`; lúc nộp đơn chỉ có kiểm tra thông tin `event_full` (không giữ suất). Máy trạng thái và chuyển trạng thái ở 2.3.5 (T1..T6); trình tự SQL ở 6.11.8.
+- **Alternatives**: (a) Giữ suất khi `pending`: tái tạo đúng vấn đề cần giải quyết (người dùng chiếm suất mà chưa được duyệt) và buộc Admin hoàn trả suất khi từ chối. (b) Giữ suất tạm có TTL: thêm trạng thái, job hết hạn, đổi định nghĩa bộ đếm, và vẫn cho phép chiếm suất trong TTL. (c) Waitlist: ngoài phạm vi MVP, thêm hàng đợi thứ tự và chuyển suất tự động. (d) Tự động duyệt kèm thu hồi: không đáp ứng yêu cầu kiểm soát trước.
+- **Rationale**: Giữ nguyên bất biến đã kiểm chứng (`registered_count = COUNT(attendee AND registered)`) và toàn bộ cơ chế khóa/CHECK của ADR-011; chỉ chuyển điểm tăng bộ đếm sang duyệt, nên quá trình đúng-đắn dưới đồng thời dùng lại cùng một khóa `events`. `registered` được giữ làm trạng thái xác nhận nên dữ liệu và API cũ tương thích.
+- **Trade-offs**: Admin có thể có nhiều đơn `pending` hơn số suất; duyệt có thể thất bại với `event_full`; người dùng không biết chắc có suất cho tới khi được duyệt (UI nêu rõ); khối lượng việc của Admin tăng.
+- **Consequences**: 2.3.5, 2.5, 6.5, 6.11.8..6.11.9, 7.10.1 (I7..I9, R10..R18), 8.7, 8.12, 9.5, 9.9.1, 9.10, 15.3.9, 16.7; thay đổi hợp đồng API-17..20; đối soát 19.3.1 không đổi.
+
+### ADR-026: `attendee_applications` 1:1 với bản ghi `attendee`; mỗi đơn là một bản ghi tham gia mới
+
+- **Trạng thái**: **Proposed (v1.4)**; chưa Implemented, chưa Verified. Mở rộng ADR-018 (không thay).
+- **Context**: Cần lưu lý do, thời điểm nộp và quyết định duyệt của đơn đăng ký mà không tạo nguồn sự thật thứ hai cho trạng thái, không làm hỏng bản ghi đã có, và không để đăng ký lại bỏ qua duyệt.
+- **Decision**: (1) Bảng `attendee_applications` đối xứng `speaker_submissions`: một đơn cho mỗi bản ghi `attendee` (`uq_attendee_applications_participation`), FK ghép `(participation_id, participation_type)` bảo đảm đơn chỉ trỏ vào `attendee`; không có cột trạng thái. (2) `event_participations` giữ loại và trạng thái; `status` của `attendee` thêm `pending`, `rejected`; `uq_event_participations_active` giữ nguyên vì `pending` đã thuộc tập hoạt động. (3) Mỗi lần nộp đơn tạo bản ghi tham gia **mới** và đơn mới; không kích hoạt lại `cancelled`/`rejected`; số đơn mỗi (event, user) bị giới hạn (`max_applications_per_event`, Q55). (4) Bản ghi trước v1.4 không có đơn; không điền dữ liệu duyệt giả. (5) Thời điểm xác nhận là `attendee_applications.reviewed_at` (suy ra), phân biệt với thời điểm nộp `event_participations.registered_at`.
+- **Alternatives**: (A) Thêm cột `reason`/`reviewed_*` vào `event_participations`: bảng phình, cột NULL vĩnh viễn với Speaker và bản ghi cũ, dữ liệu riêng tư lẫn vào bảng dùng chung. (C) Bảng đơn có cột trạng thái riêng: hai nguồn sự thật. (D) Giữ một bản ghi tham gia cho mỗi (event, user) và kích hoạt lại, kèm nhiều dòng `attendee_applications` mỗi bản ghi: phải thêm cột quyết định để biết kết quả từng lần (trùng trạng thái), và nới `uq_attendee_applications_participation`.
+- **Rationale**: Chỉ phương án này giữ "một trạng thái, một nơi lưu", đối xứng và tái dùng mẫu Speaker đã được kiểm chứng (FK ghép, quyền sở hữu, DTO), không cần backfill, và lịch sử mỗi lần nộp tự nhiên nằm ở từng bản ghi.
+- **Trade-offs**: Một (event, user) có thể có nhiều bản ghi `attendee` (lịch sử) và cần hạn mức; API-18 trả lịch sử; phải thêm một `JOIN` cho API đọc; mệnh đề "tối đa một dòng `attendee`" của v1.3 và `registration_id` ổn định sau đăng ký lại không còn đúng.
+- **Consequences**: 6.5, 6.5.1, 6.14, 19.2.4, 19.3.6; chiều "bản ghi cha phải có đơn" do service và đối soát giữ (như `speaker_submissions`).
+
+### ADR-027: Thông báo giao dịch của đơn đăng ký qua outbox, tách khỏi email quảng bá
+
+- **Trạng thái**: **Proposed (v1.4)**; chưa Implemented, chưa Verified. Mở rộng ADR-008, ADR-013..016.
+- **Context**: Người nộp cần biết đơn đã được nhận và kết quả duyệt; việc bỏ sót là lỗi nghiệp vụ; thông báo `event.published` là quảng bá, opt-in, hàng loạt.
+- **Decision**: Ghi `outbox_events` (`attendee_application.received`/`reviewed`) trong **cùng transaction** với nộp, duyệt, từ chối; `OutboxDispatchWorker` có nhánh một người nhận tạo đúng một `email_notifications` (khóa dedupe theo đơn và kết quả); gửi bằng `SendEmailNotificationWorker` hiện có. Không phụ thuộc preference, không có link hủy nhận, không chứa `reason`/`review_note`/`online_url`; recheck trước khi gửi (`application_status_changed`).
+- **Alternatives**: Enqueue trực tiếp sau commit (mất thông báo nếu process chết giữa commit và enqueue, ADR-008); dùng lại fan-out `event.published` (không hợp một người nhận, lẫn quy tắc đồng ý); không gửi email (người dùng phải tự kiểm tra trạng thái).
+- **Rationale**: Dùng nguyên lease, fencing, retry, sweep và admin retry đã kiểm chứng; atomic với quyết định; không tăng bề mặt mới.
+- **Trade-offs**: Mở rộng hai CHECK và một nhánh dispatch; chuyển phát at-least-once (cửa sổ trùng ở 10.8); cần trình tự triển khai để worker cũ không gặp `event_type` lạ.
+- **Consequences**: 10.15, 6.14 (bước 2), 15.3.9 (TC-NOTI-10..13), V58.
+
 ---
 
 ## 18. Assumptions & Open Questions
@@ -7511,6 +8759,12 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | (mới) | Phase 6 tạm dừng cho tới khi chuyển đổi miền nghiệp vụ được hiện thực; không hoàn tất Phase 6 trên mô hình Speaker cũ; không sửa hay merge `wip/phase6-ws-a-review-fixes` | 16.2, 16.5 |
 | (mới) | Toàn bộ tài liệu giữ bằng tiếng Việt, giữ nguyên tên Rust, Loco, API, PostgreSQL, SeaORM, trường DB và định danh mã | — |
 | (mới) | Phase 1 đến 5 là đã hiện thực, không phải kế hoạch xây mới; tài liệu phân biệt Hiện trạng v1.2, Đích v1.3 và Chuyển đổi; lộ trình theo hướng chuyển đổi từng bước | 0.10, 16 |
+
+**Quyết định của người dùng, 2026-11-15.**
+
+| ID | Quyết định | Tác động |
+|---|---|---|
+| Q51 (phần chính sách) | Không hạ vai trò và không vô hiệu hóa Admin `active` cuối cùng; trả `409 last_admin_protected` khi hạ Admin cuối. **Đã hiện thực & kiểm chứng cục bộ** trên `main` (`src/services/admin_users.rs`, `can_demote_active_admin`, `tc_role_07..09`, `role_concurrency::*` `6/6`) | V52 (Verified locally), TC-ROLE-07..09, FR-ADM-06, 7.9.1, 8.2; phần audit DB của Q51 (V53) vẫn mở chờ quyết định |
 
 **Quyết định của v1.2 (người dùng, 2026-11-12), nay được cập nhật.** Các giả định tương ứng ở 18.1 chuyển từ "chưa xác nhận" sang "đã xác nhận".
 
@@ -7537,7 +8791,7 @@ Các giả định dưới đây là phương án mặc định để thiết k�
 | A3 | Event chỉ publish một lần, không unpublish | Nếu cho unpublish: `dedupe_key` của outbox phải kèm lần publish |
 | A4 | Yêu cầu gốc bắt buộc chỉ gửi cho người đã đồng ý. Thiết kế: preference `event_published` opt-in, mặc định tắt, bật bằng checkbox khi đăng ký hoặc trang cài đặt (**đã xác nhận** 2026-11-12: checkbox không chọn sẵn khi đăng ký + trang cài đặt, Q27) | Nếu mặc định bật hoặc coi mọi tài khoản đủ điều kiện là đã đồng ý: chỉ đổi giá trị mặc định khi tạo user và dữ liệu migration; thuật toán fan-out không đổi. Cần cơ sở pháp lý cho việc gửi |
 | A5 | Hủy đăng ký tham dự được tới `cancellation_deadline`, mặc định `starts_at` | Thêm cấu hình mặc định (ví dụ 24 giờ trước) |
-| A6 | Admin chỉ được tạo qua CLI (task `create_admin`) | Thêm API cấp quyền và audit |
+| A6 | (Đã đổi bởi `ce151f1` và hoàn thiện V52 trên `main`) Admin có thể cấp/thu hồi vai trò qua API-49 ngoài CLI `create_admin` kèm bảo vệ Admin `active` cuối cùng (`409 last_admin_protected`); audit trong DB vẫn chưa có (Q51, V53) | Thêm bảng audit nếu Q51 yêu cầu (V53) |
 | A7 | Đăng ký tham dự lại sau khi hủy được phép nếu còn chỗ và còn hạn; dùng lại bản ghi `attendee` đã hủy gần nhất (6.5) | Thêm cờ chặn |
 | A8 | Hủy event không đổi trạng thái bản ghi tham gia (đăng ký, đơn trình bày); không gửi email hủy trong MVP; tệp của event bị hủy theo retention (Q43) | Người tham dự không được báo tự động; Admin tự liên hệ. Nếu cần đổi trạng thái hàng loạt: thêm xử lý khi hủy event |
 | A9 | **Sửa ở v1.3:** danh sách người tham dự (kèm email) chỉ Admin xem (API-36); Speaker đã duyệt không xem được danh sách, chỉ thấy số lượng công khai nếu có. (v1.2: Speaker phụ trách thấy tên, không thấy email) | Nếu Speaker cần xem tên người tham dự: thêm policy riêng và cân nhắc quyền riêng tư (Q6) |
@@ -7548,12 +8802,15 @@ Các giả định dưới đây là phương án mặc định để thiết k�
 | A14 | Email viết bằng tiếng Việt, một ngôn ngữ | Q25 |
 | A15 | Tải MVP vừa phải: hàng chục nghìn user, sức chứa event tới hàng nghìn | Q1; ảnh hưởng load test, pool, fan-out |
 | A16 | Phạm vi duyệt của một lần publish là giới hạn ID `id <= fanout_upper_bound` (`max(users.id)` mà transaction publish nhìn thấy), không phải tập user đã commit trước publish; điều kiện nhận đánh giá khi fan-out xét tới user, kiểm tra lại trước khi gửi (**đã xác nhận** 2026-11-12, Q28, Q29) | Nếu Product cần snapshot chính xác theo thời điểm publish: chuyển sang phương án B ở 10.5.1 (chọn người nhận trong transaction publish), chấp nhận publish chậm và khóa event lâu hơn với N lớn. Nếu muốn gồm cả user mới đăng ký trong lúc fan-out: bỏ `fanout_upper_bound`, mất điểm kết thúc cố định |
-| A17 | Mỗi user có tối đa một bản ghi tham gia hoạt động (`registered`, `pending`, `approved`) cho mỗi event, bất kể loại (Q32) | Đổi `uq_event_participations_active` thành `(event_id, user_id, participation_type)`; viết lại TC-PART-02 |
+| A17 | Mỗi user có tối đa một bản ghi tham gia hoạt động (`registered`, `pending`, `approved`) cho mỗi event, bất kể loại (Q32; v1.4: `pending` của `attendee` cũng là bản ghi hoạt động) | Đổi `uq_event_participations_active` thành `(event_id, user_id, participation_type)`; viết lại TC-PART-02 |
 | A18 | Mỗi user có tối đa một đơn trình bày hoạt động cho mỗi event (Q33) | Bỏ `uq_speaker_submissions_participation`, thêm trạng thái theo từng đơn (ADR-018) |
 | A19 | Tệp trình bày là tùy chọn khi nộp đơn, có thể tải lên hoặc thay tới `speaker_materials_closes_at` (mặc định `starts_at`); PDF hoặc PPTX, tối đa 25 MB mặc định, riêng tư (Q34, Q37) | Nếu bắt buộc khi nộp đơn: cần khái niệm đơn nháp hoặc tải lên trước, thêm trạng thái (tránh nếu có thể) |
 | A20 | Speaker `pending` và `approved` không tiêu thụ sức chứa Attendee (Q35); `max_speakers` là giới hạn riêng, tùy chọn | Nếu Speaker chiếm chỗ: duyệt phải kiểm tra `capacity`, đổi 6.11 |
 | A21 | Chưa có triển khai production và chưa có frontend; mỗi phase M1 đến M5 là một release nội bộ, được phép dừng API và worker ở M1, M2, M3 và M5 | Nếu đã có người dùng thật: cần kế hoạch không downtime cho M1 và M5 (đổi tên bảng và xóa cột không tương thích ngược), và cho M2, M3 thì cần tắt các route ghi v1.2 liên quan bằng cấu hình trước khi chạy bước dữ liệu |
 | A22 | Object storage là dịch vụ S3-compatible do người vận hành chọn (MinIO ở dev); không cố định nhà cung cấp, tài khoản hay Region | Nếu nhà cung cấp không hỗ trợ presigned PUT với `Content-Type` được ký: đổi cơ chế tải lên (ADR-021) |
+| A23 | **[Đề xuất v1.4]** Nộp đơn đăng ký tham dự không giữ suất; chỉ bản ghi `registered` (đã duyệt) tiêu thụ `registered_count` (ADR-025) | Nếu cần giữ suất tạm khi chờ duyệt: thêm trạng thái giữ chỗ có TTL và job hết hạn, đổi định nghĩa `registered_count`, viết lại 6.11 |
+| A24 | **[Đề xuất v1.4]** Lý do tham gia bắt buộc, 10–1000 ký tự (Q52); `reason` và `review_note` chỉ chủ đơn và Admin xem | Đổi độ dài: sửa `ck_attendee_applications_reason` bằng migration; nếu cho phép lý do tùy chọn: bỏ NOT NULL, đổi UI |
+| A25 | **[Đề xuất v1.4]** Rút đơn `pending` tới `starts_at`; hủy `registered` theo `cancellation_deadline`; đăng ký lại tạo đơn mới và phải được duyệt lại, tối đa 5 đơn mỗi (event, user) (Q55, Q56) | Nếu muốn kích hoạt lại bản ghi cũ: đổi ADR-026 và bỏ `max_applications_per_event`; nếu muốn bỏ qua duyệt khi đăng ký lại: vi phạm mục tiêu v1.4 |
 
 ### 18.2. Câu hỏi mở
 
@@ -7594,9 +8851,9 @@ Cột "Mặc định tạm thời" ghi trạng thái ở v1.3. **Superseded** ng
 | Q29 | Có yêu cầu nghiệp vụ (pháp lý, hợp đồng) bắt buộc tập người nhận phải đúng bằng snapshot tại thời điểm publish không? | Product, Legal | Không; dùng phương án A (giới hạn ID, đánh giá động) ở 10.5.1 |
 | Q30 | **Hết hiệu lực ở v1.3** (v1.2: lý do thu hồi quyền Speaker của `revoke-speaker` có cần lưu không?). Endpoint `revoke-speaker` bị gỡ ở M3 | Product | Hết hiệu lực. Ở v1.2 chỉ kiểm tra 1–1000 ký tự và log `speaker_revoked` với pid và `reason_len` (0.5) |
 
-#### 18.2.2. Quyết định sản phẩm mới của v1.3 (Q31 đến Q46)
+#### 18.2.2. Quyết định sản phẩm mới của v1.3 (Q31 đến Q46) và câu hỏi mở từ đợt rà soát (Q47 đến Q51)
 
-Các mặc định đề xuất dưới đây đã được áp dụng làm đặc tả hiện thực trong M1–M5 và kiểm chứng trên `main` (2026-11-15); phương án thay thế và hệ quả khi đổi sau MVP được giữ lại để đối chiếu (`Q39` kiểm soát thời điểm `DROP` vật lý hai bảng v1.2 đóng băng sau M5; `Q44` được xác nhận lại ở P6-R).
+Các mặc định đề xuất dưới đây đã được áp dụng làm đặc tả hiện thực trong M1–M5 trên `main` (2026-11-15; mức xác minh theo 18.3, không phải mọi mặc định đều Verified); phương án thay thế và hệ quả khi đổi sau MVP được giữ lại để đối chiếu (`Q39` kiểm soát thời điểm `DROP` vật lý hai bảng v1.2 đóng băng sau M5; `Q44` được ghi nhận lại ở P6-R, chờ xác nhận bằng văn bản).
 
 | ID | Câu hỏi | Người quyết định | Mặc định áp dụng (đã hiện thực ở v1.3, 2026-11-15) | Phương án thay thế | Hệ quả khi đổi |
 |---|---|---|---|---|---|
@@ -7609,46 +8866,103 @@ Các mặc định đề xuất dưới đây đã được áp dụng làm đ�
 | Q37 | Tệp đã duyệt có được tải công khai không? | Product, Security | **Không**: riêng tư (chủ đơn và Admin) | Công khai cho tệp của Speaker đã duyệt | Cần chính sách tải công khai, kiểm duyệt nội dung, quét mã độc bắt buộc (xem lại ADR-022), có thể CDN; đổi 11.18 |
 | Q38 | Admin có mở lại đơn đã bị từ chối không? | Product | **Không**; người nộp có thể nộp đơn mới nếu cửa sổ còn mở | Admin mở lại (`rejected` về `pending`) | Thêm chuyển trạng thái, endpoint và ghi vết; đổi bảng trạng thái ở 2.3 |
 | Q39 | Số phận dữ liệu `speaker_applications` và `speaker_profiles` của v1.2? | Product, Legal | **Đóng băng, xuất ra, giữ qua cổng M5; chỉ xóa khi được duyệt rõ ràng** (hiện `harden.sql` đã thu hồi `INSERT, UPDATE, DELETE` của `app_runtime`) | Xóa ở M5 ngay sau khi xuất; hoặc giữ vĩnh viễn làm lưu trữ chỉ đọc | Quyết định có xóa vật lý hai bảng hay không (16.3.3); liên quan Q4 (dữ liệu cá nhân) |
-| Q40 | Có backfill `events.speaker_id` thành Speaker đã duyệt không? | Product | **Có** cho event không phải `draft` (đã chạy ở M2 `m20261302_000001_backfill_speakers`); draft chỉ báo cáo. Trước khi `DROP` vật lý `events.speaker_id` phải có bản xuất `(id, pid, status, speaker_id)` kèm số dòng/checksum và quyết định Product (16.3.3, 16.4 M5) | Không backfill rồi xóa cột (mất thông tin diễn giả); hoặc backfill cả draft | Phương án thay thế đổi migration M2 và truy vấn kiểm chứng M5 (16.3.3, 16.3.4); backfill cả draft phá quy tắc "chỉ event không phải draft có bản ghi tham gia" |
+| Q40 | Có backfill `events.speaker_id` thành Speaker đã duyệt không? | Product | **Có** cho event không phải `draft` (đã chạy ở M2 `m20261302_000001_backfill_speakers`); draft chỉ báo cáo. Trước khi `DROP` vật lý `events.speaker_id` phải có bản xuất `(id, pid, speaker_id)` kèm số dòng/checksum (không có status) và disposition ghi lại cho từng event (cổng M5, 16.3.3, 16.4 M5) | Không backfill rồi xóa cột (mất thông tin diễn giả); hoặc backfill cả draft | Phương án thay thế đổi migration M2 và truy vấn kiểm chứng M5 (16.3.3, 16.3.4); backfill cả draft phá quy tắc "chỉ event không phải draft có bản ghi tham gia" |
 | Q41 | Admin có được nộp đơn trình bày không, và ai duyệt? | Product | **Được nộp; không tự duyệt đơn của mình** (`403`); Admin khác duyệt | Admin không được nộp; hoặc tự động duyệt | Đổi `can_review_submission` và TC-REV-04, TC-SUB-08 |
 | Q42 | Admin có gỡ Speaker đã được duyệt không? | Product | **Không có ở MVP**; Speaker tự rút đơn | Endpoint `revoke-approval` chuyển `approved` về `rejected` kèm ghi chú | Thêm endpoint và chuyển trạng thái; giảm `approved_speaker_count`; test mới |
-| Q43 | Thời hạn giữ tệp? | Product, Legal | **30 ngày** sau khi đơn bị từ chối hoặc rút, hoặc event bị hủy; giữ tệp của đơn đã duyệt ở event hoàn thành | Xóa ngay; hoặc giữ đến N tháng sau event hoàn thành; hoặc giữ vĩnh viễn | Đổi `ended_file_retention_days` và `submission_file_cleanup` (10.1, mục 13); liên quan Q4 |
-| Q44 | Có bắt buộc quét mã độc trước khi tệp được dùng, trước go-live? | Security | **Đã xác nhận ở P6-R (2026-11-15): Hoãn ở MVP, ghi nhận rủi ro tồn dư (ADR-022)** trong `docs/security-review.md` (giảm nhẹ bằng allowlist PDF/PPTX, magic bytes, bucket riêng tư, isolated `STORAGE_PUBLIC_ORIGIN`, TTL ngắn, chỉ chủ đơn & Admin tải) | Quét bắt buộc (ví dụ ClamAV) với trạng thái `scanning` giữa `pending` và `active` | Thêm hạ tầng quét, trạng thái, độ trễ trước khi `active`; cập nhật 4.5, 11.18, TC-FILE |
+| Q43 | Thời hạn giữ tệp? | Product, Legal | **30 ngày** sau khi đơn bị từ chối hoặc rút, hoặc event bị hủy, và 30 ngày sau `events.completed_at` cho đơn chưa được duyệt khi event hoàn thành (mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận; xem Q48); giữ tệp của đơn đã duyệt ở event hoàn thành | Xóa ngay; hoặc giữ đến N tháng sau event hoàn thành; hoặc giữ vĩnh viễn | Đổi `ended_file_retention_days` và `submission_file_cleanup` (10.1, mục 13); liên quan Q4 |
+| Q44 | Có bắt buộc quét mã độc trước khi tệp được dùng, trước go-live? | Security | **Ghi nhận ở P6-R (2026-11-15): Hoãn ở MVP, rủi ro tồn dư (ADR-022); chờ Security/Product xác nhận bằng văn bản (Risk Acceptance Proposed, chưa phải Risk Accepted, không phải Verified)** trong `docs/security-review.md` (giảm nhẹ bằng allowlist PDF/PPTX, magic bytes, bucket riêng tư, isolated `STORAGE_PUBLIC_ORIGIN`, TTL ngắn, chỉ chủ đơn & Admin tải) | Quét bắt buộc (ví dụ ClamAV) với trạng thái `scanning` giữa `pending` và `active` | Thêm hạ tầng quét, trạng thái, độ trễ trước khi `active`; cập nhật 4.5, 11.18, TC-FILE |
 | Q45 | Speaker đã duyệt mà sau đó bị khóa tài khoản có còn xuất hiện trong chương trình công khai không? | Product | **Còn** (mặc định MVP, như thiết kế hiện tại): khóa tài khoản không đổi bản ghi tham gia (FR-ADM-02), Admin không gỡ được Speaker đã duyệt (Q42) | (b) API-16 chỉ liệt kê mục có `users.status = 'active'` (không thêm trạng thái); (c) dùng phương án `revoke-approval` của Q42 | (b) đổi truy vấn chương trình 6.6 và `is_public_program_entry` (thêm trạng thái tài khoản), thêm TC-PRG; (c) như Q42 |
 | Q46 | Giữ metadata `speaker_submission_files` (kể cả `original_filename`) bao lâu sau khi object đã bị xóa? | Product, Legal | **Giữ dòng** (chỉ object bị xóa; `object_deleted_at` ghi vết), như 6.12 | Thêm quy tắc xóa dòng đã `object_deleted_at` quá N ngày vào `purge_history`; hoặc xóa `original_filename` khi dọn object | Sửa 6.12, 10.1 và TC-FILE-09; liên quan Q4 và Q43 |
+| Q47 | Có cần quota khởi tạo tải lên theo tài khoản cho mọi event, ngoài quota theo (user, event)? | Product | Mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận: chỉ quota (user, event), `max_upload_inits_per_hour` = 5; không có bằng chứng ghi sẵn trong repo | Quota theo tài khoản (mọi event) thêm vào quota (user, event) | Đổi truy vấn đếm ở 4.5.3, khóa quota, TC-FILE-16, 11.10 |
+| Q48 | Đơn `pending` khi event hoàn thành: disposition và mốc bắt đầu retention của tệp? | Product, Legal | Mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận: không được duyệt (DB giữ `pending`, hiển thị `event_completed`), tệp giữ 30 ngày từ `events.completed_at` | Tính từ `ends_at`; giữ như đơn `approved`; xóa ngay khi event hoàn thành; hoặc trạng thái riêng | `submission_file_cleanup`, 4.5.6, 8.9, 8.11, 19.3.2; liên quan Q4, Q43 |
+| Q49 | Phần "Đơn trình bày" của trang "Tham gia của tôi" có cần bộ lọc thời gian (`upcoming`/`past`) lọc phía server không, hay chỉ giữ lọc `status`? | Product | Mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận: thêm `time` phía server cho API-22 (V46) | Bỏ bộ lọc thời gian khỏi phần này, chỉ giữ lọc `status` | Cập nhật 8.8.3, 8.11.5, FR-SUB-02, TC-SUB-09 |
+| Q50 | Có dữ liệu v1.2 thật nào cần bảo toàn qua chuyển đổi M1–M5 (user, đăng ký, event có `speaker_id`) không, hay môi trường đích có thể khởi tạo hoặc cutover trên dữ liệu rỗng? | Product (chủ sản phẩm), Ops | **Chưa được xác nhận bằng văn bản trong repo; câu hỏi mở.** Không ghi "không có dữ liệu cần giữ" như một quyết định. Bằng chứng gián tiếp, không phải quyết định: 16.3.8 ghi "chưa có triển khai production"; các stack prod-like của Phase 6 đã hủy cùng volume. Mặc định đề xuất, chưa phải quyết định sản phẩm đã xác nhận: giữ cả hai đường trong tài liệu cho tới khi Product trả lời | (A) Không có dữ liệu cần giữ: khởi tạo DB sạch hoặc cutover có kiểm soát; backfill M2 và cổng M5 không còn dòng nào để xử lý, có thể bỏ yêu cầu manifest và disposition cho `events.speaker_id` (chỉ khi Product xác nhận bằng văn bản). (B) Có dữ liệu cần giữ: bắt buộc thủ tục dừng-rồi-migrate đã diễn tập (14.6, V51), cổng M5 manifest + disposition (16.3.3, V49), không chạy lại backfill (6.13.3), và công cụ gán lại hàng loạt an toàn nếu cần (V48) | Đường A: V48, V49/V50 ghi "không áp dụng" kèm lý do; TC-MIG-02, 05 chỉ chạy trên DB trống. Đường B: giữ các mục V-NEW và TC-MIG-02, 05, 09 làm điều kiện trước khi chạm DB có dữ liệu. Migration `m20261301` đến `m20261305` bất biến ở cả hai đường |
+| Q51 | API đổi vai trò (`PATCH /api/v1/admin/users/{id}/role`, API-49, commit `ce151f1`): chính sách bảo vệ Admin cuối cùng đã chốt và đã hiện thực/kiểm chứng (**V52**); còn mở: có cần ghi audit trong DB không (**V53**)? | Product, Security | **Chính sách đã chốt và đã hiện thực & kiểm chứng (V52):** hệ thống không cho hạ hoặc vô hiệu hóa Admin `active` cuối cùng; hạ Admin ngang hàng vẫn được phép khi còn ít nhất một Admin `active` khác; tự đổi vai trò vẫn cấm. `src/services/admin_users.rs` (`change_role`) khóa theo thứ tự `users.id` tăng dần tập `(Admin active ∪ actor ∪ target)` `FOR UPDATE`, gọi `can_demote_active_admin` (`src/authz/policies.rs`), trả `409 last_admin_protected` (`src/errors.rs`); đã sửa comment lỗi thời ở `src/tasks/create_admin.rs:5`. Phần còn mở (audit, V53): giữ log `user_role_changed`, chưa thêm bảng audit | (a) Chỉ log (hiện tại). (b) Bảng audit `user_role_changes` ghi trong cùng transaction | Bảng audit `user_role_changes` ở 6.x/7.9.1 và V53 nếu Q51 chọn (b) |
+
+**Câu hỏi mở từ đợt rà soát v1.3 (Q47 đến Q51).** **Q47** (quota theo account), **Q48** (retention đơn pending ở event completed — đã hiện thực và kiểm chứng theo mặc định đề xuất trong V38 nhưng Product chưa ký chốt), **Q49** (bộ lọc `time` server cho API-22 — đã hiện thực và kiểm chứng theo mặc định đề xuất trong V46 nhưng Product chưa ký chốt), **Q50** (dữ liệu v1.2 cần giữ, liên quan Q39), và phần **audit DB của Q51 (V53)** vẫn là câu hỏi mở cần xác nhận Product/Security. Riêng chính sách bảo vệ Admin `active` cuối cùng của **Q51** đã được hiện thực và kiểm chứng ở **V52**.
+
+#### 18.2.3. Quyết định sản phẩm của v1.4 (Q52 đến Q60, Proposed)
+
+**Chưa có quyết định nào của v1.4 được Product xác nhận.** Các mặc định dưới đây là thiết kế đề xuất (không phải quyết định đã chốt); cột cuối nêu hệ quả kiến trúc khi đổi. Q52..Q60 không chặn nghiệm thu Phase 6 của v1.3; chúng là điều kiện của cổng G1 (16.7).
+
+| ID | Câu hỏi | Người quyết định | Mặc định đề xuất | Phương án thay thế | Hệ quả khi đổi |
+|---|---|---|---|---|---|
+| Q52 | Lý do tham gia: bắt buộc và độ dài? | Product | **Bắt buộc, 10–1000 ký tự sau trim** (`ck_attendee_applications_reason`) | Tùy chọn; độ dài khác | Đổi CHECK bằng migration, bỏ NOT NULL nếu tùy chọn; đổi validation API-17, UI |
+| Q53 | Cho nộp đơn khi event đã đầy? | Product | **Không**: `409 event_full` (không có waitlist ngầm); đơn đã `pending` trước đó vẫn tồn tại, duyệt trả `event_full` | Cho nộp (hàng đợi ngầm); hoặc waitlist chính thức | Bỏ kiểm tra `registered_count < capacity` ở T1; hàng đợi có thể phình; waitlist cần ADR và trạng thái mới |
+| Q54 | Có duyệt được sau `registration_closes_at`? | Product | **Có**, tới `starts_at` | `registration_closes_at` cũng là hạn duyệt | Thêm kiểm tra hạn ở T2 và mã `event_not_open_for_registration` (`registration_closed`); đơn nộp sát hạn dễ hết hạn mà chưa được duyệt |
+| Q55 | Giới hạn nộp lại? | Product | **Tối đa 5 đơn mỗi (event, user)** (`max_applications_per_event`) | Không giới hạn; thời gian chờ giữa hai lần | Bỏ/đổi truy vấn đếm ở T1 và mã `application_limit_reached` |
+| Q56 | Hạn rút đơn `pending`? | Product | **Tới `starts_at`** | Theo `cancellation_deadline` | Đổi điều kiện nhánh T4; đồng bộ `can_cancel_until` |
+| Q57 | Đơn `pending` khi event bắt đầu? | Product | **Giữ `pending`, hiển thị `application_expired`; Admin từ chối được tới khi event kết thúc; không tự quyết định** | Task `expire_pending_applications` tự từ chối hoặc đặt `cancelled` bằng tác nhân hệ thống | Cần định nghĩa quyết định của "System" (không có `reviewed_by`), CHECK `ck_attendee_applications_review`, email mới; thêm trạng thái hoặc ghi chú hệ thống |
+| Q58 | Admin nộp đơn và tự duyệt? | Product | **Được nộp; không tự duyệt/từ chối (`403`)**, giống Q41 | Admin được tự duyệt | Bỏ `can_review_attendee_application` kiểm tra `actor.id`; mất kiểm soát hai người |
+| Q59 | Email giao dịch cho đơn? | Product | **Có**: "đã nhận đơn" và "kết quả duyệt", không phụ thuộc preference (10.15) | Không email (chỉ trạng thái trong ứng dụng, như Q36 mặc định) | Bỏ R4 và `m20261402`; UI phải hướng dẫn người dùng tự kiểm tra |
+| Q60 | Duyệt hàng loạt? | Product | **Không thuộc MVP** | Endpoint duyệt/từ chối nhiều đơn | Thêm API và transaction nhiều đơn (khóa nhiều dòng theo `id` tăng dần, giới hạn số lượng) |
 
 ### 18.3. Điểm cần xác minh kỹ thuật ([Verify])
 
-V1 đến V17 là các điểm của v1.2 (bao gồm V7 và V11 đã cập nhật từ Phase 6). V18 đến V26 là các điểm mới của v1.3, **đều đã được xác minh trên `main` (2026-11-15)** cùng kết quả triển khai tương ứng:
+V1 đến V17 là các điểm của v1.2 (V7 và V11 cập nhật từ Phase 6). V18 đến V26 là các điểm mới của v1.3. V27 đến V53 là hạng mục mở từ đợt rà soát tài liệu (V52, V53 do API đổi vai trò thêm vào); phân loại chặn Phase 6 của chúng ở 18.4. Cột "Trạng thái" dùng từ vựng ở đầu tài liệu (Implemented, Verified, Partially Verified, Pending, Risk Acceptance Proposed, Risk Accepted); nhãn "Đã xác minh" cũ **không còn được hiểu là Verified** nếu không nêu tên test, lệnh hoặc biên bản. Phân loại sau khắc phục Phase 6 (chưa commit trên `ce151f1`):
+
+- **Verified (cục bộ / hoặc theo mặc định đề xuất Q48–Q49 cho tới khi chốt)**: V1, V3, V5 (phạm vi đã ghi), V7 (V42 tự động), V10, V12, V13, V14, V15 (gián tiếp), V16, V17, V21, V22, V23, V24 (PG 17 `tc_mig_01..08`), V25 (điểm thời gian; CI chạy lại), V30 (bảng ánh xạ `15.7.3`), V31, V32, V33 (M6 index + PG 17 EXPLAIN), V34, V36, V37, V38 (mặc định Q48), V39, V40, V41, V42, V43, V44, V45, V46 (mặc định Q49), V47, V49 (PG 17 + stub Compose), V52 (Q51 chính sách Admin cuối cùng).
+- **Partially Verified**: V2 (thủ công, phase 1), V4 (lịch sử; M1 thay `ON CONFLICT`), V6 (thủ công), V8 (quan sát thủ công), V9 (lịch sử, ADR-024), V11 (`argon2id_release_timing` tồn tại nhưng `#[ignore]`, cần đo `--release` trên phần cứng chuẩn), V18, V19, V20, V28 (`classify_opendal_error` theo `err.kind()` + MinIO STS Policy B Verified; **chân AWS S3 Pending**), V35 (MinIO slow-PUT `25 MiB` Verified; **chân AWS S3 Pending**), V51 (`release.sh --maintenance` đã diễn tập trên PG 17 + stub Compose; **diễn tập Compose đa container sống Pending**), V53 (đã sửa comment `src/tasks/create_admin.rs:5`; **bảng audit DB Q51 còn Open**).
+- **Risk Acceptance Proposed (chờ xác nhận của chủ rủi ro)**: V26 (`ADR-022`/`Q44`, có ghi nhận ở `docs/security-review.md`; chưa thấy chữ ký chủ rủi ro nên chưa phải Risk Accepted; V29 nếu muốn đóng).
+- **Pending**: V27 (AWS S3 thật chưa xác minh), V29 (tùy chọn `etag`), V48 (công cụ gán lại Speaker lịch sử, chặn nếu Q50 = B), V50 (`DROP` vật lý hoãn có chủ đích chờ Q39/Q50). Xem 18.4 cho ma trận chặn Phase 6 (mục tiêu ngoài môi trường cục bộ như AWS S3 `V27`/`V28`/`V35`, Compose sống `V51`, và Q47–Q51/Q39 vẫn giữ cổng nghiệm thu Phase 6 ở **Pending**).
+
+Mỗi dòng V1 đến V26 giữ bằng chứng lịch sử; các dòng V7, V18–V20, V24 và V27–V53 đã cập nhật theo bằng chứng kiểm thử và trạng thái hậu khắc phục mới nhất.
 
 | ID | Nội dung | Mục | Thời điểm | Trạng thái |
 |---|---|---|---|---|
-| V1 | Retry tự động của Postgres queue chạy đúng như mã nguồn `v1.3.1` (đã đọc `handle_failure`, `retry_job`; tài liệu CLI mâu thuẫn). Chỉ `AuthEmailWorker` phụ thuộc | 0.3, 10.4.6 | Phase 1, TC-QUEUE-RETRY-01 | **Đã xác minh (Phase 1)**: 4 lần chạy, backoff 1/2/4 s đo được; 0.4 |
-| V2 | Wizard `loco new` với đủ cờ vẫn cho chọn template "Rest API"; `Cargo.toml` dùng `loco-rs` 1.3 | 16.1 (Phase 1) | Phase 1 | **Đã xác minh (Phase 1)**: đủ 3 cờ bỏ qua wizard; Cargo `"1.3"` → ghim `=1.3.1`; 0.4 |
-| V3 | `updated_at` có được Loco/SeaORM tự cập nhật | 6.1 | Phase 1 | **Đã xác minh (Phase 1)**: không tự cập nhật, app đặt trong `before_save`; 6.1, 0.4 |
-| V4 | `OnConflict` của SeaORM 2.0 biểu diễn được `DO UPDATE ... WHERE` | 6.11 | Phase 4 | **Đã xác minh (Phase 4)**: `OnConflict::action_and_where`, có unit test so khớp SQL; 0.7. **Đích v1.3:** quy tắc kích hoạt lại thay cho `ON CONFLICT` ở M1 (6.5) |
-| V5 | Autoescape Tera với file `html.t` trong mailer | 10.6 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `html.t` không autoescape, dùng `escape_html`; 10.6, 0.4 |
-| V6 | Phân loại lỗi `lettre` 0.11 (`is_transient`, `is_permanent`) và variant lỗi Loco tương ứng | 10.8 | Phase 5 | **Đã xác minh sớm (Phase 1)**: predicates có sẵn; Loco tự log lỗi gửi; 0.4 |
-| V7 | Quyền DB tối thiểu cho role kết nối queue | 11.15 | Phase 6 | **Đã xác minh (Phase 6 WS-A, `f27fefc`, duyệt ở `a2d2e07`; giữ qua P6-R)**: Loco 1.3.1 chạy `CREATE INDEX IF NOT EXISTS` mỗi lần boot nên `app_queue` cần `CREATE` trên schema riêng `loco_queue`; `app_runtime` không đọc được bảng queue; `deploy/postgres/harden.sql` cập nhật cho bảng v1.3 |
-| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 | **Đã xác minh (Phase 1, 3, 5)**: `get_env` trong list YAML; cú pháp tiếng Anh và cron 7 trường được chấp nhận; đã quan sát `outbox_sweep` chạy theo lịch với `start --all`; 0.4, 0.6, 0.8. Dùng lại cho lịch `submission_file_cleanup` (10.1) |
-| V9 | Preset `secure_headers` không cản CORS | 11.7 | Phase 1 | **Đã xác minh (Phase 1)**: CORS + secure headers cùng hoạt động; 0.4. **Đích v1.3:** API không bật CORS (ADR-024), nên điểm này chỉ còn là lịch sử |
-| V10 | Thay `mailer` trong `AppContext` cho test fake SMTP | 15.5 | Phase 5 | **Đã xác minh sớm (Phase 1)**: `into_builder().mailer(..)`; 0.4 |
-| V11 | Tham số Argon2 mặc định và thời gian băm trên phần cứng production | 7.6 | Phase 6 | **Đã xác minh (Phase 6 WS-C)**: `$argon2id$v=19$m=19456,t=2,p=1`, trung vị 51,34 ms ở bản release (n = 10, min 45,44, max 55,68); quyết định giữ mặc định của Loco, giới hạn đồng thời bằng `argon2_semaphore()` (`src/services/identity.rs`) |
-| V12 | Các đường rejection JSON của Loco còn lọt khỏi `ValidJson` | 8.1 | Phase 1 | **Đã xác minh (Phase 1), có sai khác**: 404/405/408 ngoài `ErrorDetail`; 8.1, 0.4; trong v1.3 `/api` và `/api/{*rest}` trả JSON `404 not_found` qua `api_fallback_routes()` (V21) |
-| V13 | `Queue::enqueue_unique` gọi qua `ctx.queue_provider` với `AuthEmailWorker::class_name()` được worker đã đăng ký nhận (tên class khớp), và `perform_later_unique` dùng priority 0 như mã nguồn | 10.1 | Phase 1 | **Đã xác minh (Phase 1)**: priority 100 chỉ qua `Queue::enqueue_unique`; 0.4 |
-| V14 | `make_interval(secs => ...)` với tham số `double precision`, `power()` và `ANY($ids)` bind đúng kiểu qua `Statement::from_sql_and_values` của SeaORM | 10.4.4, 10.5.2 | Phase 5 | **Đã xác minh (Phase 5)**: cần ép kiểu `$n::double precision`; 0.8 |
-| V15 | Data-modifying CTE (`WITH batch AS (...), ins AS (INSERT ...) SELECT ...`) chạy được qua SeaORM `query_one` và trả đúng `array_agg` | 10.5.2 | Phase 5 | **Đã xác minh (Phase 5)**: qua `query_one_raw`; 0.8 |
-| V16 | Retry/reaper của Loco đưa job về `queued` qua `requeue_unless_twin`, chỉ huỷ job khi có job `queued` cùng `unique_key` (đã đọc `pg.rs`); với key chứa thế hệ, job của hai thế hệ không gộp và không huỷ lẫn nhau | 10.4.6 | Phase 1, TC-AUTH-STALE-02 (b), TC-AUTH-STALE-04 | **Đã xác minh (Phase 1)**: chỉ huỷ khi trùng `unique_key`; 0.4 |
-| V17 | Bộ giới hạn hạn mức trong process có `acquire_within(timeout)` (tự viết trên `tokio::time` hoặc crate nhỏ); chọn implementation và đo độ chính xác | 10.4.5, 10.11 | Phase 5, TC-EMAIL-LEASE-01 | **Đã xác minh (Phase 5)**: token bucket tự viết trên `tokio::time`; 0.8 |
-| V18 | `Storage::presign_put` và `presign_get` của Loco 1.3.1 (feature `storage_aws_s3`, OpenDAL) hoạt động với MinIO (endpoint path-style, host mà trình duyệt truy cập được nằm trong chữ ký) và với S3; `Content-Type` được ký; `PUT` với `Content-Type` khác bị từ chối | 4.5, 11.18, ADR-021, TC-FILE-06, TC-FILE-15 | M4 | **Đã xác minh (2026-11-15)**: bật feature `storage_aws_s3` trong `Cargo.toml`; `init_upload` (`presign_put` với `PresignPutOptions { content_type }`, TTL 600s) và `presign_download_inner` (`presign_get`, TTL 300s) trong `src/services/submission_files.rs`; kiểm chứng trên **MinIO thật** (`tests/requests/submission_files.rs`: `minio_live_full_lifecycle_pdf_and_pptx_end_to_end`, `minio_cors_preflight_and_signed_content_type_enforcement` — `OPTIONS` preflight `204`, `PUT` sai `Content-Type` bị MinIO từ chối `403`, `PUT` hợp lệ `200`, `7/7` xanh, CI có service `minio` ở `.github/workflows/ci.yaml`) cùng `tests_e2e/tier1_features/f15_to_f19_storage.rs` (`test_f15_02_private_access_enforced`, `test_f16_02_presigned_put_url_generated_with_ttl`) và `b15_to_b19_storage.rs` |
-| V19 | `Storage::stat` trả đúng `content_length`, và phân biệt được object tồn tại, object không tồn tại và lỗi quyền thật trên AWS S3 và trên MinIO với khóa ứng dụng đã giảm quyền (11.18.5). Tiêu chí đạt chi tiết ở bảng ngay dưới | 4.5.2, 4.5.9, 11.18.5, 13.4.1, TC-FILE-05, TC-FILE-17, TC-FILE-18 | M4 | **Đã xác minh (2026-11-15)**: `complete_upload` và `probe_storage` trong `src/services/submission_files.rs` gọi `ctx.storage.stat()`, phân loại `StorageFailureKind::{NotFound, PermissionDenied, Transient, Other}` qua `classify_storage_error` (HTTP 403 → `AppError::StoragePermissionDenied` → `503` + `Retry-After: 5`); cấu hình `settings.submission_files.missing_object_reported_as_not_found: true` (`config/production.yaml` & `src/settings.rs`); kiểm chứng bằng unit test `classify_storage_errors_per_design_4_5_9` và test **MinIO thật** `minio_invalid_credentials_permission_denied_and_probe` (`503` + `Retry-After: 5`, `ProbeOutcome::Failed("read_write")`), `minio_unavailable_endpoint_and_signing_failure` (`503` + `Retry-After: 1`, `ProbeOutcome::Unavailable`), `minio_cleanup_task_probes_expires_pending_and_purges_real_objects` (`ProbeOutcome::Ok` trên `_probe/sentinel`) |
-| V20 | Presigned GET của Loco 1.3.1 không đặt được `response-content-disposition`: xác nhận chấp nhận PDF hiển thị inline trên origin storage (không có thông tin xác thực của ứng dụng), hoặc dùng endpoint tải xuống streaming qua API | ADR-021, 11.18 | M4 | **Đã xác minh (2026-11-15)**: chấp nhận presigned GET inline trên origin object storage tách biệt (`STORAGE_PUBLIC_ORIGIN`, bắt buộc là `https://` origin riêng và đưa vào `connect-src`, đã kiểm chứng header live trên `https://localhost:8443/`, không chứa cookie/JWT/`sessionStorage` của SPA); endpoint API-29 (`/api/v1/me/speaker-submissions/{id}/files/{file_id}/download-url`) và API-42 (`/api/v1/admin/speaker-submissions/{id}/files/{file_id}/download-url`) trả URL ngắn hạn (`300s`) kèm `Cache-Control: no-store`, đã kiểm chứng tải `GET` khớp byte trên **MinIO thật** trong `minio_live_full_lifecycle_pdf_and_pptx_end_to_end` & `minio_authorization_bola_and_admin_download_access` |
-| V21 | `static` middleware của Loco: fallback SPA về `index.html` không nuốt phản hồi 404 của `/api/*` và các route health | ADR-024, mục 14 | Khi có bản SPA, trước P6-R | **Đã xác minh (2026-11-15)**: `config/production.yaml` bật `static` (`frontend/dist`, fallback `frontend/dist/index.html`) và tắt `fallback: enable: false` (bị chặn khi boot bởi `src/settings.rs::enforce_production` nếu bật nhầm); `src/app.rs::api_fallback_routes()` bắt `/api` và `/api/{*rest}` trả JSON `404 not_found`; kiểm chứng bởi `test_f23_02_get_events_serves_spa_fallback`, `test_f23_04_nonexistent_api_route_returns_json_404`, `test_f23_05_health_routes_return_plain_text_or_json`, và `deploy/smoke.sh` (`GET /` `200`, `GET /events` `200`, `GET /api/v1/does-not-exist` `404 JSON not_found`) |
-| V22 | Cú pháp YAML của khối `storage:` ở Loco 1.3.1 và `get_env` trong cấu hình đó | mục 13 | M4 | **Đã xác minh (2026-11-15)**: `config/production.yaml`, `config/development.yaml` và `config/test.yaml` dùng `storage: kind: Aws` với `<%= get_env(...) %>`; `src/settings.rs` validate `SubmissionFilesSettings` & `production_storage_findings`, và `src/transport.rs::tests::production_yaml_enforces_json_logging_and_safe_flags` cùng `doctor --environment production` pass |
-| V23 | Chỉ đọc vài byte đầu của tệp qua `download_stream` (không tải toàn bộ tệp) để kiểm tra chữ ký | 4.5, TC-FILE-05 | M4 | **Đã xác minh (2026-11-15)**: `read_magic_prefix(stream, MAX_MAGIC_BYTES)` (`MAX_MAGIC_BYTES = 5`) trong `src/services/submission_files.rs` đọc tối đa 5 byte từ `ctx.storage.download_stream()` rồi kiểm tra `%PDF-` / `PK\x03\x04` bằng `has_valid_magic_bytes`; kiểm chứng bởi unit test `read_magic_prefix_reads_only_first_bytes_from_stream`, `magic_bytes_check_matches_pdf_and_pptx_only`, và test **MinIO thật** `minio_live_full_lifecycle_pdf_and_pptx_end_to_end` + `minio_missing_magic_and_size_mismatch_rejections` (`file_missing`, `file_signature_mismatch`, `file_size_mismatch`) |
-| V24 | Đổi tên bảng ở M1: `cargo loco db entities` sinh lại đúng entity, thứ tự `App::truncate` đúng, các migration chạy được qua `Migrator::up(db, Some(n))` cho test TC-MIG | 16.4 (M1), 15.5, TC-MIG-06 | M1 | **Đã xác minh (2026-11-15)**: toàn bộ 11 migration M1–M5 đăng ký trong `migration/src/lib.rs`, tái sinh entity SeaORM `src/models/_entities/*` (`event_participations`, `speaker_submissions`, `speaker_submission_files`), và `App::truncate` (`src/app.rs`) dọn đúng 10 bảng theo thứ tự con → cha |
-| V25 | `cargo audit` và `cargo deny check` chạy sạch với cây phụ thuộc OpenDAL; giấy phép và kích thước ảnh chấp nhận được | 15.6, ADR-021 | M4 | **Đã xác minh (2026-11-15)**: `cargo audit` quét 526 crate trong `Cargo.lock` đối chiếu 1.509 advisory cho **0 lỗ hổng** (chỉ 1 allowed warning `RUSTSEC-2024-0449` `unsafe-libyaml 0.2.11` qua `loco-rs 1.3.1`, ghi trong `deny.toml`); `cargo deny check` trả `advisories ok, bans ok, licenses ok, sources ok`; build image `--locked` với `Dockerfile` multi-stage |
-| V26 | `Storage::stat` của Loco 1.3.1 trả `etag` ổn định trên S3 và MinIO (không đổi giữa hai lần `stat` khi object không đổi, đổi khi object bị ghi đè), đủ để phát hiện ghi đè sau complete (R2, RR2) | 4.5.8, 11.18.9 | M4 | **Đã xác minh trạng thái áp dụng tại P6-R (2026-11-15)**: `complete_upload` dùng `ctx.storage.stat()` xác nhận `content_length == declared_size_bytes <= max_size_bytes` (`25 MiB` ở production); kiểm chứng mã nguồn (`m20261304_000001_speaker_submission_files.rs`, `src/models/_entities/speaker_submission_files.rs`, `presign_download_inner`) xác nhận schema v1.3 hiện hành **chưa lưu cột `etag`** và API-29/42 không gọi lại `stat` khi cấp URL tải xuống — rủi ro ghi đè sau complete trong cửa sổ TTL `600s` (R2/RR2) được chấp nhận có kiểm soát và ghi nhận trong `docs/security-review.md` |
+| V1 | Retry tự động của Postgres queue chạy đúng như mã nguồn `v1.3.1` (đã đọc `handle_failure`, `retry_job`; tài liệu CLI mâu thuẫn). Chỉ `AuthEmailWorker` phụ thuộc | 0.3, 10.4.6 | Phase 1, TC-QUEUE-RETRY-01 | **Verified (Phase 1)**: 4 lần chạy, backoff 1/2/4 s đo được; 0.4 |
+| V2 | Wizard `loco new` với đủ cờ vẫn cho chọn template "Rest API"; `Cargo.toml` dùng `loco-rs` 1.3 | 16.1 (Phase 1) | Phase 1 | **Partially Verified (Phase 1, thủ công)**: đủ 3 cờ bỏ qua wizard; Cargo `"1.3"` → ghim `=1.3.1`; 0.4 |
+| V3 | `updated_at` có được Loco/SeaORM tự cập nhật | 6.1 | Phase 1 | **Verified (Phase 1)**: không tự cập nhật, app đặt trong `before_save`; 6.1, 0.4 |
+| V4 | `OnConflict` của SeaORM 2.0 biểu diễn được `DO UPDATE ... WHERE` | 6.11 | Phase 4 | **Partially Verified (Phase 4, lịch sử)**: `OnConflict::action_and_where`, có unit test so khớp SQL; 0.7. **Đích v1.3:** quy tắc kích hoạt lại thay cho `ON CONFLICT` ở M1 (6.5) |
+| V5 | Autoescape Tera với file `html.t` trong mailer | 10.6 | Phase 5 | **Verified (phạm vi đã ghi; xác minh sớm Phase 1)**: `html.t` không autoescape, dùng `escape_html`; 10.6, 0.4. Test hiện có: `mailers::event_notifications::tests::user_values_are_escaped_in_html_only` (`src/mailers/event_notifications.rs:253`) cho mẫu thông báo và `mailers::auth::tests::user_supplied_name_is_never_echoed_in_auth_mails` cho email xác thực (không echo tên người dùng); không có test escape riêng cho mẫu xác thực |
+| V6 | Phân loại lỗi `lettre` 0.11 (`is_transient`, `is_permanent`) và variant lỗi Loco tương ứng | 10.8 | Phase 5 | **Partially Verified (xác minh sớm Phase 1, thủ công, không test riêng)**: predicates có sẵn; Loco tự log lỗi gửi; 0.4 |
+| V7 | Quyền DB tối thiểu cho role kết nối queue | 11.15 | Phase 6 + P6 (`V42`) | **Verified (tự động qua `tests/queue/db_roles.rs`, 2 test)**: Loco 1.3.1 chạy `CREATE INDEX IF NOT EXISTS` mỗi lần boot nên `app_queue` cần `CREATE` trên schema riêng `loco_queue`; `app_runtime` không đọc được bảng queue; `deploy/postgres/harden.sql` cập nhật cho bảng v1.3; `tests/queue/db_roles.rs` xác minh tự động trên PG 17 quyền tối thiểu của `app_queue` và phân tách `app_runtime`/`loco_queue` (TC-DB-QUEUE-01, V42) |
+| V8 | `get_env` trong list YAML, cú pháp scheduler `run every 1 minute` | 13.4 | Phase 1/5 | **Partially Verified (Phase 1, 3, 5; quan sát thủ công, không test scheduler)**: `get_env` trong list YAML; cú pháp tiếng Anh và cron 7 trường được chấp nhận; đã quan sát `outbox_sweep` chạy theo lịch với `start --all`; 0.4, 0.6, 0.8. Dùng lại cho lịch `submission_file_cleanup` (10.1) |
+| V9 | Preset `secure_headers` không cản CORS | 11.7 | Phase 1 | **Partially Verified (Phase 1, lịch sử)**: CORS + secure headers cùng hoạt động; 0.4. **Đích v1.3:** API không bật CORS (ADR-024), nên điểm này chỉ còn là lịch sử |
+| V10 | Thay `mailer` trong `AppContext` cho test fake SMTP | 15.5 | Phase 5 | **Verified (xác minh sớm Phase 1)**: `into_builder().mailer(..)`; 0.4 |
+| V11 | Tham số Argon2 mặc định và thời gian băm trên phần cứng production | 7.6 | Phase 6 | **Partially Verified (Phase 6 WS-C; đo thủ công)**: `$argon2id$v=19$m=19456,t=2,p=1`, trung vị 51,34 ms ở bản release (n = 10, min 45,44, max 55,68); quyết định giữ mặc định của Loco, giới hạn đồng thời bằng `argon2_semaphore()` (`src/services/identity.rs`). Kết quả đo thủ công ở Phase 6, không có test tự động ở HEAD; test `argon2id_release_timing` là `#[ignore]` |
+| V12 | Các đường rejection JSON của Loco còn lọt khỏi `ValidJson` | 8.1 | Phase 1 | **Verified (Phase 1), có sai khác**: 404/405/408 ngoài `ErrorDetail`; 8.1, 0.4; trong v1.3 `/api` và `/api/{*rest}` trả JSON `404 not_found` qua `api_fallback_routes()` (V21) |
+| V13 | `Queue::enqueue_unique` gọi qua `ctx.queue_provider` với `AuthEmailWorker::class_name()` được worker đã đăng ký nhận (tên class khớp), và `perform_later_unique` dùng priority 0 như mã nguồn | 10.1 | Phase 1 | **Verified (Phase 1)**: priority 100 chỉ qua `Queue::enqueue_unique`; 0.4 |
+| V14 | `make_interval(secs => ...)` với tham số `double precision`, `power()` và `ANY($ids)` bind đúng kiểu qua `Statement::from_sql_and_values` của SeaORM | 10.4.4, 10.5.2 | Phase 5 | **Verified (Phase 5, gián tiếp qua test worker)**: cần ép kiểu `$n::double precision`; 0.8 |
+| V15 | Data-modifying CTE (`WITH batch AS (...), ins AS (INSERT ...) SELECT ...`) chạy được qua SeaORM `query_one` và trả đúng `array_agg` | 10.5.2 | Phase 5 | **Verified (Phase 5, gián tiếp qua test worker)**: qua `query_one_raw`; 0.8 |
+| V16 | Retry/reaper của Loco đưa job về `queued` qua `requeue_unless_twin`, chỉ huỷ job khi có job `queued` cùng `unique_key` (đã đọc `pg.rs`); với key chứa thế hệ, job của hai thế hệ không gộp và không huỷ lẫn nhau | 10.4.6 | Phase 1, TC-AUTH-STALE-02 (b), TC-AUTH-STALE-04 | **Verified (Phase 1)**: chỉ huỷ khi trùng `unique_key`; 0.4 |
+| V17 | Bộ giới hạn hạn mức trong process có `acquire_within(timeout)` (tự viết trên `tokio::time` hoặc crate nhỏ); chọn implementation và đo độ chính xác | 10.4.5, 10.11 | Phase 5, TC-EMAIL-LEASE-01 | **Verified (Phase 5)**: token bucket tự viết trên `tokio::time`; 0.8 |
+| V18 | `Storage::presign_put` và `presign_get` của Loco 1.3.1 (feature `storage_aws_s3`, OpenDAL) hoạt động với MinIO (endpoint path-style, host mà trình duyệt truy cập được nằm trong chữ ký) và với S3; `Content-Type` được ký; `PUT` với `Content-Type` khác bị từ chối | 4.5, 11.18, ADR-021, TC-FILE-06, TC-FILE-15 | M4 + P6 | **Partially Verified: Verified trên MinIO (15/15 test); AWS S3 thật: Pending (V27)**: bật feature `storage_aws_s3` trong `Cargo.toml`; `init_upload` (`presign_put` với `PresignPutOptions { content_type }`, TTL còn lại tối đa `600s` qua `compute_remaining_upload_presign_ttl`) và `presign_download_inner` (`presign_get`, TTL `300s`) trong `src/services/submission_files.rs`; kiểm chứng trên **MinIO thật** (`tests/requests/submission_files.rs` **15/15** test xanh, CI có service `minio` ở `.github/workflows/ci.yaml`) cùng `tests_e2e/tier1_features/f15_to_f19_storage.rs` (25) và `tests_e2e/tier2_boundaries/b15_to_b19_storage.rs` (25) |
+| V19 | `Storage::stat` trả đúng `content_length`, và phân biệt được object tồn tại, object không tồn tại và lỗi quyền thật trên AWS S3 và trên MinIO với khóa ứng dụng đã giảm quyền (11.18.5). Tiêu chí đạt chi tiết ở bảng ngay dưới | 4.5.2, 4.5.9, 11.18.5, 13.4.1, TC-FILE-05, TC-FILE-17, TC-FILE-18 | M4 + P6 (`V28`) | **Partially Verified: Verified trên MinIO (gồm khóa STS giảm quyền Policy B); AWS S3 thật: Pending (V28)**: `complete_upload` và `probe_storage` dùng `SubmissionStorage::RawS3(opendal::Operator)` và `classify_opendal_error(err: &opendal::Error)` theo `err.kind()` + `err.is_temporary()` (bỏ `classify_opendal_display` & `RetryLayer`); cấu hình `settings.submission_files.missing_object_reported_as_not_found` (`config/production.yaml` & `src/settings.rs`); đã kiểm chứng trên **MinIO thật** trong `tests/requests/submission_files.rs` (15/15, gồm khóa sai, Policy B không `s3:ListBucket` / bỏ `s3:GetObject`, endpoint unavailable và cleanup probe) |
+| V20 | Presigned GET của Loco 1.3.1 không đặt được `response-content-disposition`: xác nhận chấp nhận PDF hiển thị inline trên origin storage (không có thông tin xác thực của ứng dụng), hoặc dùng endpoint tải xuống streaming qua API | ADR-021, 11.18 | M4 + P6 | **Partially Verified (chỉ MinIO 15/15; AWS S3 thật ở V27, V28)**: chấp nhận presigned GET inline trên origin object storage tách biệt (`STORAGE_PUBLIC_ORIGIN`, bắt buộc là `https://` origin riêng và đưa vào `connect-src`, không chứa cookie/JWT/`sessionStorage` của SPA); endpoint API-29 (`/api/v1/me/speaker-submissions/{id}/files/{file_id}/download-url`) và API-42 (`/api/v1/admin/speaker-submissions/{id}/files/{file_id}/download-url`) trả URL ngắn hạn (`300s`) kèm `Cache-Control: no-store`, đã kiểm chứng tải `GET` khớp byte trên **MinIO thật** trong `tests/requests/submission_files.rs` (15/15) |
+| V21 | `static` middleware của Loco: fallback SPA về `index.html` không nuốt phản hồi 404 của `/api/*` và các route health | ADR-024, mục 14 | Khi có bản SPA, trước P6-R | **Verified (2026-11-15)**: `config/production.yaml` bật `static` (`frontend/dist`, fallback `frontend/dist/index.html`) và tắt `fallback: enable: false` (bị chặn khi boot bởi `src/settings.rs::enforce_production` nếu bật nhầm); `src/app.rs::api_fallback_routes()` bắt `/api` và `/api/{*rest}` trả JSON `404 not_found`; kiểm chứng bởi `test_f23_02_get_events_serves_spa_fallback`, `test_f23_04_nonexistent_api_route_returns_json_404`, `test_f23_05_health_routes_return_plain_text_or_json`, và `deploy/smoke.sh` (`GET /` `200`, `GET /events` `200`, `GET /api/v1/does-not-exist` `404 JSON not_found`) |
+| V22 | Cú pháp YAML của khối `storage:` ở Loco 1.3.1 và `get_env` trong cấu hình đó | mục 13 | M4 | **Verified (2026-11-15)**: `config/production.yaml`, `config/development.yaml` và `config/test.yaml` dùng `storage: kind: Aws` với `<%= get_env(...) %>`; `src/settings.rs` validate `SubmissionFilesSettings` & `production_storage_findings`, và `src/transport.rs::tests::production_yaml_enforces_json_logging_and_safe_flags` cùng `doctor --environment production` pass |
+| V23 | Chỉ đọc vài byte đầu của tệp qua `download_stream` (không tải toàn bộ tệp) để kiểm tra chữ ký | 4.5, TC-FILE-05 | M4 | **Verified (2026-11-15)**: `read_magic_prefix(stream, MAX_MAGIC_BYTES)` (`MAX_MAGIC_BYTES = 5`) trong `src/services/submission_files.rs` đọc tối đa 5 byte từ `ctx.storage.download_stream()` rồi kiểm tra `%PDF-` / `PK\x03\x04` bằng `has_valid_magic_bytes`; kiểm chứng bởi unit test `read_magic_prefix_reads_only_first_bytes_from_stream`, `magic_bytes_check_matches_pdf_and_pptx_only`, và test **MinIO thật** `minio_live_full_lifecycle_pdf_and_pptx_end_to_end` + `minio_missing_magic_and_size_mismatch_rejections` (`file_missing`, `file_signature_mismatch`, `file_size_mismatch`) |
+| V24 | Đổi tên bảng ở M1: `cargo loco db entities` sinh lại đúng entity, thứ tự `App::truncate` đúng, các migration chạy được qua `Migrator::up(db, Some(n))` cho test TC-MIG | 16.4 (M1), 15.5, TC-MIG-06 | M1 + P6 | **Verified (PG 17 qua `tests/migration/tc_mig.rs`, 7 test)**: toàn bộ 12 file migration (gồm 6 file `m20261301..m20261306`) đăng ký trong `migration/src/lib.rs`, tái sinh entity SeaORM `src/models/_entities/*` (`event_participations`, `speaker_submissions`, `speaker_submission_files`), `App::truncate` dọn bảng đúng thứ tự con → cha, và `tests/migration/tc_mig.rs` (`tc_mig_01..tc_mig_07_and_08` + `fixtures/fx_v12.sql`) kiểm chứng chạy từng bước `Migrator::up` trên PostgreSQL 17 |
+| V25 | `cargo audit` và `cargo deny check` chạy sạch với cây phụ thuộc OpenDAL; giấy phép và kích thước ảnh chấp nhận được | 15.6, ADR-021 | M4 | **Verified (2026-11-15; điểm thời gian, CI chạy lại)**: `cargo audit` quét 526 crate trong `Cargo.lock` đối chiếu 1.509 advisory cho **0 lỗ hổng** (chỉ 1 allowed warning `RUSTSEC-2024-0449` `unsafe-libyaml 0.2.11` qua `loco-rs 1.3.1`, ghi trong `deny.toml`); `cargo deny check` trả `advisories ok, bans ok, licenses ok, sources ok`; build image `--locked` với `Dockerfile` multi-stage |
+| V26 | `Storage::stat` của Loco 1.3.1 trả `etag` ổn định trên S3 và MinIO (không đổi giữa hai lần `stat` khi object không đổi, đổi khi object bị ghi đè), đủ để phát hiện ghi đè sau complete (R2, RR2) | 4.5.8, 11.18.9 | M4 | **Risk Acceptance Proposed (2026-11-15; chờ xác nhận của chủ rủi ro; không phải Verified; chưa thấy chữ ký chủ rủi ro)**: `complete_upload` dùng `ctx.storage.stat()` xác nhận `content_length == declared_size_bytes <= max_size_bytes` (`25 MiB` ở production); kiểm chứng mã nguồn (`m20261304_000001_speaker_submission_files.rs`, `src/models/_entities/speaker_submission_files.rs`, `presign_download_inner`) xác nhận schema v1.3 hiện hành **chưa lưu cột `etag`** và API-29/42 không gọi lại `stat` khi cấp URL tải xuống — rủi ro ghi đè sau complete trong cửa sổ TTL `600s` (R2/RR2) được chấp nhận có kiểm soát và ghi nhận trong `docs/security-review.md` |
+| V27 | `presign_put`/`presign_get` với AWS S3 thật (virtual-hosted, region, `Content-Type` được ký) | 4.5, 11.18 | Trước go-live | **Pending**: chưa xác minh trên AWS S3 thật; MinIO 15/15 đã có (`V18`) |
+| V28 | `stat` phân biệt 404/403 trên AWS S3 thật và trên MinIO với khóa ứng dụng đã giảm quyền (không `s3:ListBucket`); phân loại theo `kind()` như 4.5.9 | 4.5.9, 11.18.5, TC-FILE-19 | Trước go-live + P6 | **Partially Verified (mã + MinIO STS Policy B Verified; chân AWS S3 Pending)**: `src/services/submission_files.rs` dùng `SubmissionStorage::RawS3` + `classify_opendal_error` (`err.kind()` + `err.is_temporary()`; bỏ `classify_opendal_display` & `RetryLayer`); `tests/requests/submission_files.rs` (15/15) kiểm chứng trên MinIO với khóa STS Policy B (không `s3:ListBucket` & bỏ `s3:GetObject`); chưa test trên AWS S3 thật |
+| V29 | `etag` ổn định (mở rộng V26): chỉ cần nếu bỏ chấp nhận rủi ro R2/RR2 | 4.5.8, 11.18.9 | Tùy chọn | **Pending** (mở; chờ quyết định nếu bỏ V26/Q44) |
+| V30 | Ánh xạ TC-id (15.3) sang test hiện có và bổ sung test còn thiếu | 15 | P6 | **Verified**: bảng ánh xạ `15.7.3` đối chiếu đầy đủ `442 tests/mod` + `312 tests_e2e` + `153 src/` + `24 frontend/` + `deploy/rehearsals/test_m5_gate_and_release.sh` |
+| V31 | Quota API-26 theo (user, event) xuyên đơn: JOIN `speaker_submissions → event_participations` (4.5.3); TC-FILE-16 (5), (6) xanh | 4.5.3, 4.5.8, 8.8.6, 11.18.3 | P6, TC-FILE-16 | **Verified**: `count_inits_since_for_user_event` (`src/models/speaker_submission_files.rs`) JOIN `speaker_submissions → event_participations`; bỏ `count_inits_since_for_submission` (`rg` = 0); test xanh trong `tests/requests/submission_files.rs` (15/15) & `tests_e2e/` (`f15_to_f19_storage`, `b15_to_b19_storage`) |
+| V32 | Đối tượng tuần tự hóa quota: advisory lock theo `(user, event)` + `lock_timeout 3s`, bảo toàn thứ tự khóa 5.6 | 4.5.3, 5.6 | P6, TC-FILE-16 (6) | **Verified**: `acquire_user_event_upload_quota_lock` dùng `pg_advisory_xact_lock(hashtextextended($1, 0))` (`src/models/speaker_submission_files.rs`); test cạnh tranh xanh trong `tests/requests/submission_files.rs` (15/15) & `tests/services/concurrency.rs` (8) |
+| V33 | EXPLAIN truy vấn đếm theo `(user, event)` + migration MỚI nếu cần index | 6.7, 4.5.3 | P6 | **Verified (PG 17)**: `migration/src/m20261306_000001_add_participation_user_event_index.rs` thêm `ix_event_participations_user_event`; `EXPLAIN (ANALYZE, BUFFERS)` xác nhận `Index Scan using ix_event_participations_user_event on event_participations p` (`Planning Time: 3.342 ms`, `Execution Time: 0.034 ms`) |
+| V34 | Test đua cho complete: (i) hai complete cùng thành công, (ii) hai complete cùng lỗi nội dung, (iii) lỗi nội dung vs init lại vs API-28 | 4.5.3, 8.8.7, 9.8 | P6, TC-FILE-05 (g)(h), TC-FILE-07 | **Verified**: test `Barrier` xanh trong `tests/requests/submission_files.rs` (15/15) & `tests/services/concurrency.rs` (8) |
+| V35 | Kiểm chứng PUT bắt đầu trước expiry và hoàn tất sau expiry; đo thời gian PUT tối đa | 4.5.3, 4.5.6, 11.18.9 (RR7) | P6, TC-FILE-22 | **Partially Verified (MinIO slow-PUT `25 MiB` Verified; chân AWS S3 Pending)**: `minio_slow_put_spanning_expiry_and_grace_purge_behavior` (`tests/requests/submission_files.rs`) xanh trên MinIO (`25 MiB = 26214400 bytes`, `PUT=393ms, complete_upload=40ms (ttl=600s, grace=3600s)`); chưa kiểm chứng trên AWS S3 thật |
+| V36 | Biên `pending_upload_grace_seconds` trong `claim_purge_batch`: `greatest(ended_at, upload_expires_at + grace)` | 4.5.6, 11.18.8, 19.3.2 | P6, TC-FILE-23 | **Verified**: `claim_purge_batch` (`src/models/speaker_submission_files.rs`) dùng `greatest(ended_at, upload_expires_at + ($2::bigint * interval '1 second')) <= now()`; test xanh trong `tests/requests/submission_files.rs` (15/15) & `tests_e2e/` |
+| V37 | Ký URL PUT bằng thời lượng còn lại `upload_expires_at − now()` (tối thiểu 1 giây) sau commit | 4.5.3 | P6, TC-FILE-23 | **Verified**: `compute_remaining_upload_presign_ttl` (`src/services/submission_files.rs`) ký theo phần dư TTL tối thiểu 1s; test xanh trong `tests/requests/submission_files.rs` (15/15) & `tests_e2e/` |
+| V38 | Nhánh retention (event `completed` + đơn `pending`, tính từ `events.completed_at`) trong `soft_delete_expired_retention` và 19.3.2 | 4.5.6, 19.3.2 | P6, TC-FILE-24 | **Verified (theo mặc định đề xuất Q48; Q48 vẫn Open)**: `soft_delete_expired_retention` (`src/models/speaker_submission_files.rs`) có nhánh `e.status = 'completed' AND p.status = 'pending' AND e.completed_at < now() - make_interval(days => $1)`; test xanh trong `tests/requests/submission_files.rs` & `tests_e2e/` |
+| V39 | Hành vi UI cho đơn `pending` + event `completed` (chủ đơn, Admin) | 8.11 | P6 | **Verified**: `MySubmissionDetailPage.tsx`, `AdminEventDetailPage.tsx`, `AdminSubmissionDetailPage.tsx`, `MyParticipationsPage.tsx` hiển thị trạng thái `event_completed`/`event_cancelled` và ẩn Sửa/Rút/tải lên; kiểm chứng qua 24 `frontend/` Vitest & `tests_e2e/` |
+| V40 | `SlideUploader.tsx`: chỉ hiện "Xác minh lại" sau lỗi xác minh tạm thời (`503`/`500`), xóa `pendingFileId` sau `400`/`409`/lỗi PUT | 8.11.5, 8.11.2 | P6 | **Verified**: `SlideUploader.tsx` giữ `pendingFileId` chỉ cho `failureKind === 'verify_transient'`; `frontend/` Vitest (4 file / 24 test) kiểm chứng `error → verifying` và `error → selected` |
+| V41 | Test mọi nhánh register/login thực hiện đúng một lần Argon2 và `503` khi semaphore đầy | 7.2, 7.3, 9.1, 9.2, TC-AUTH-TIMING-01 | P6 | **Verified**: `tests/services/auth_timing.rs` (2 test) kiểm chứng cả nhánh `dummy_verify` và `503` semaphore |
+| V42 | Test tự động quyền tối thiểu của `app_queue` và schema `loco_queue` (V7) | 11.15, V7, TC-DB-QUEUE-01 | P6 | **Verified**: `tests/queue/db_roles.rs` (2 test) chạy trên PG 17 |
+| V43 | Thay `can_view_participation`/`can_view_registration` bằng `can_view_own_participation(actor_id, owner_id)` được service gọi; bảng chân trị | 7.10, 11.4 | P6 | **Verified**: `src/authz/policies.rs` chỉ còn `can_view_own_participation` (`rg` = 0 ký hiệu cũ ở `src/` & `tests/`); Admin không phải chủ → `false` trong unit test |
+| V44 | Test HTTP Admin trên route `/me/*` và so với route Admin (API-36, 39, 42) | 11.4, TC-AZ-04, TC-AZ-10, TC-FILE-01 | P6 | **Verified**: test xanh trong `tests/requests/registrations_read.rs` (15), `tests/requests/speaker_submissions.rs` (2), `tests/requests/submission_files.rs` (15), `tests/requests/security_fixes.rs` (6), `tests/security/` (20) & `tests_e2e/` |
+| V45 | Test summary API-37 khi event có `email_notifications` nhưng không có `outbox_events` (outbox đã purge) | 8.6.7, 16.3.5, TC-NOTI-09 | P6 | **Verified**: test xanh trong `tests/requests/admin_notifications.rs` (14) |
+| V46 | `GET /me/speaker-submissions` lọc `time` (`upcoming`/`past`/`all`) trong SQL trước phân trang; `MyParticipationsPage` truyền `time` | 8.8.3, 8.11.5, TC-SUB-09 | P6 | **Verified (theo mặc định đề xuất Q49; Q49 vẫn Open)**: `speaker_submissions::list_mine` (`src/services/speaker_submissions.rs`) lọc SQL qua `apply_event_time_filter`; `MyParticipationsPage.tsx` gọi API với `time` và reset trang; test xanh trong `tests/requests/speaker_submissions.rs`, `tests_e2e/` & `frontend/` |
+| V47 | Hiện thực `event_id` và `sort` trong API-22 (`GET /me/speaker-submissions`) & UI | 8.8.3, FR-SUB-02 | P6 | **Verified**: `list_mine` (`src/services/speaker_submissions.rs`) lọc `event_id` + `sort` (`submitted_at`/`-submitted_at`/`event_starts_at`/`-event_starts_at` + tiebreak `Id`); `MyParticipationsPage.tsx` truyền đầy đủ; test xanh |
+| V48 | Gán lại Speaker lịch sử an toàn (danh sách event id tường minh, provenance bất biến, counter check) | 6.13.3, 16.3.3 | M2 (nếu Q50=B) | **Pending (chờ Q50)**: chưa hiện thực (chỉ cần nếu Q50 = đường B và Product yêu cầu gán lại hàng loạt; `tests/migration/tc_mig.rs` đã cover `tc_mig_01..08`) |
+| V49 | Cổng M5 thống nhất (manifest + disposition, release script kiểm tra trước `db migrate`) | 16.3.3, 16.4 M5, 19.3.4 | P6, TC-MIG-05 (a..h) | **Verified cục bộ (phụ thuộc Q50 cho dữ liệu thật)**: `deploy/m5_gate.sh` + `deploy/release.sh --maintenance` (`--m5-dir`, `--m5-gate auto|always`); diễn tập pass qua `bash deploy/rehearsals/test_m5_gate_and_release.sh` trên PG 17 + stub `docker compose` |
+| V50 | Migration `DROP` vật lý `events.speaker_id` và hai bảng v1.2 (migration mới, sau cổng, sau Q39) | 16.3.3, Q39 | M5 | **Pending**: hoãn có chủ đích (`m20261305` không xóa gì; chờ Q39/Q50) |
+| V51 | Thủ tục dừng-rồi-migrate đã diễn tập (`release.sh --maintenance`) làm điều kiện migration không tương thích ngược | 14.6, 16.3.8, 16.4 M1 | P6, TC-MIG-09 | **Partially Verified (`release.sh --maintenance` hiện thực & diễn tập PG 17 + stub Compose; Compose đa container sống Pending)**: `deploy/rehearsals/test_m5_gate_and_release.sh` kiểm chứng dừng `api`/`worker` + `pg_dump` trước migrate bằng PG 17 + stub `docker compose`; diễn tập trên Docker Compose đa container sống còn Pending |
+| V52 | Bảo vệ Admin `active` cuối cùng (chính sách Q51): không hạ vai trò (API-49) và không vô hiệu hóa Admin `active` cuối cùng; đếm/khóa đồng thời; trả `409 last_admin_protected` | 7.9.1, 7.10, 7.10.1 (I6), 8.10, Q51 | P6, TC-ROLE-07..09 | **Verified**: `can_change_user_role` + `can_demote_active_admin` (`src/authz/policies.rs`), `AdminUsers::change_role` (`src/services/admin_users.rs`) khóa `(Admin active ∪ actor ∪ target)` `FOR UPDATE` theo `users.id` tăng dần, trả `AppError::LastAdminProtected` (`409 last_admin_protected`, `src/errors.rs`); test HTTP & đua xanh trong `tests/requests/admin_users.rs` (29) và `tests/services/role_concurrency.rs` (6) |
+| V53 | Audit đổi vai trò trong DB (phần audit của Q51); sửa comment lỗi thời `src/tasks/create_admin.rs:5` | 7.9.1, Q51 | Sau Q51 (phần audit) | **Partially Verified**: đã sửa comment `src/tasks/create_admin.rs:5` (`/// Operator CLI fallback to grant the admin role alongside API-49 (design 7.9).`); phần bảng audit DB tiếp tục Pending chờ quyết định Q51 |
 
 **Tiêu chí đạt của V19.** Chạy riêng trên AWS S3 (bucket dành riêng, ở môi trường staging hoặc production trước khi bật tính năng) và trên MinIO (phiên bản dùng ở dev và CI), qua `Storage::stat` của Loco 1.3.1 với feature `storage_aws_s3`, mỗi lần với một khóa có đúng chính sách nêu ở cột đầu. Không dùng khóa root hay khóa quản trị của MinIO, vì khóa đó che mất khác biệt `404`/`403`. "NotFound" và "PermissionDenied" là `kind()` của lỗi OpenDAL trong `StorageError::Store`.
 
@@ -7660,6 +8974,72 @@ V1 đến V17 là các điểm của v1.2 (bao gồm V7 và V11 đã cập nhậ
 | C: như A nhưng `ListBucket` có điều kiện `s3:prefix` | Thành công | Ghi nhận kết quả | Ghi nhận | Ghi nhận |
 
 V19 **đạt** cho một môi trường khi hai dòng "Bắt buộc" đúng trên storage của môi trường đó; khi đó môi trường dùng phương án A với `missing_object_reported_as_not_found = true`. Nếu dòng C cho NotFound trên cả S3 và MinIO, có thể thay A bằng C (hẹp hơn). Nếu dòng A cho PermissionDenied với object không tồn tại, V19 **không đạt** cho môi trường đó: dùng phương án B với `missing_object_reported_as_not_found = false` và các hệ quả ở 4.5.9. Trong mọi kết quả, dòng "bỏ `GetObject`" phải cho PermissionDenied với object tồn tại: đó là bằng chứng rằng `403` cũng xuất hiện khi object có thật, nên ở cả hai phương án `403` không chứng minh object không tồn tại. Kết quả của S3 và MinIO được ghi riêng; kết quả trên MinIO không thay cho S3.
+
+#### 18.3.1. Hạng mục xác minh của v1.4 (V54 đến V60, Pending)
+
+Các hạng mục dưới đây gắn với thiết kế đề xuất v1.4; **tất cả Pending** (chưa có mã, chưa có bằng chứng). Chúng nằm ngoài ma trận V27..V53 và **không** là điều kiện nghiệm thu Phase 6 của v1.3.
+
+| ID | Cần xác minh | Tham chiếu | Phase | Trạng thái | Tiêu chí chấp nhận |
+|---|---|---|---|---|---|
+| V54 | Thay `ck_event_participations_status` bằng `DROP` + `ADD ... NOT VALID` + `VALIDATE` trên PostgreSQL 17: mọi dòng cũ hợp lệ; thời gian giữ khóa `ACCESS EXCLUSIVE` trong cửa sổ bảo trì đủ ngắn | 6.14, 19.2.4 | R1 | **Pending** | Đo thời gian giữ khóa `ACCESS EXCLUSIVE` trên dữ liệu prod-like; `convalidated = true`; TC-MIG-10 |
+| V55 | Duyệt tranh chấp: đúng, không `500`/`40P01`, p95 < 500 ms khi nhiều Admin duyệt cùng event | 6.11.8, 3.2 | R2, R5 | **Pending** | TC-APP-09, TC-CON-07, kịch bản load test duyệt tranh chấp |
+| V56 | Phát hành dừng-rồi-migrate cho v1.4: không binary v1.3 nào còn chạy sau migration (tránh xác nhận ngay vượt duyệt) | 14.6, 6.14 | R5 | **Pending** | Biên bản diễn tập `release.sh --maintenance` với binary v1.3 thật, smoke test nộp đơn trả `pending` |
+| V57 | Hiệu năng `pending_application_count` và hàng đợi (`COUNT`, chỉ mục một phần) ở quy mô dự kiến; quyết định có cần bộ đếm lưu | 6.4, 6.5 | R2, R5 | **Pending** | `EXPLAIN (ANALYZE)` trên dữ liệu lớn; ngưỡng trễ API-30/API-36 |
+| V58 | Mở rộng `ck_outbox_events_type`/`ck_email_notifications_type` và thứ tự triển khai worker: worker cũ gặp loại mới | 10.15 | R4 | **Pending** | TC-NOTI-10..13; thử worker cũ với `event_type` lạ → `failed`/`unknown_event_type`, không mất dữ liệu |
+| V59 | Giao diện: ô lý do, huy hiệu trạng thái, lịch sử, hàng đợi và hành động duyệt của Admin, số liệu phân biệt đơn đã nộp với đăng ký đã xác nhận | 8.11.5, 8.12 | R5 | **Pending** | Vitest và e2e theo màn hình ở 8.11.5 |
+| V60 | Tương thích dữ liệu lịch sử trên dữ liệu prod-like: bản ghi cũ không bị coi là lỗi, API `application = null`, mốc cutover của 19.3.6 lấy từ `seaql_migrations` | 6.5.1, 19.3.6 | R1, R3 | **Pending** | TC-MIG-11; 19.3.6 rỗng sau migration và sau vài đơn mới |
+
+### 18.4. Ma trận V27–V53 và cổng Phase 6
+
+**Quy tắc phân loại.** **Blocking**: liên quan bảo mật, phân quyền, toàn vẹn dữ liệu, thực thi hạn mức, mất dữ liệu, an toàn migration hoặc cutover production; phải Closed kèm bằng chứng trước nghiệm thu Phase 6. **Conditionally Blocking**: lỗi chức năng ảnh hưởng tiêu chí chấp nhận hoặc luồng quan trọng; được hoãn chỉ khi có đánh giá và chấp nhận rủi ro bằng văn bản. **Non-blocking**: lệch tài liệu hoặc cải tiến không thiết yếu; cần mục backlog. Giữ nguyên phân loại **13 Blocking / 7 Conditionally Blocking / 7 Non-blocking**; các bảng dưới đây ghi **hiện trạng hậu khắc phục Phase 6 (chưa commit trên `ce151f1`)**, tách bạch phần đã **Closed / Verified cục bộ** với phần còn chờ môi trường ngoài (**AWS S3**, **Compose đa container sống**) hoặc quyết định mở (**Q39, Q47–Q51, V26/ADR-022/Q44**). F01 đến F12 là mã finding của `SYSTEM_DESIGN_v1.3_REVIEW.md`. Điều kiện nghiệm thu Phase 6 ở cuối 16.2 (hiện **Pending**).
+
+**Tổng 27 hạng mục (V27 đến V53): 13 Blocking (V27, V28, V31, V32, V35, V36, V37, V38, V43, V44, V49, V51, V52), 7 Conditionally Blocking (V34, V39, V40, V41, V42, V46, V48), 7 Non-blocking (V29, V30, V33, V45, V47, V50, V53).**
+
+**Phạm vi ma trận.** Ma trận này chỉ phủ V27..V53 của v1.3 và cổng Phase 6; V54..V60 (v1.4, 18.3.1) nằm ngoài và không đổi các con số ở trên.
+
+#### Blocking
+
+| ID | Yêu cầu / finding | Trạng thái hậu khắc phục (trên `ce151f1` chưa commit) | Mức độ và tác động thực | Lý do chặn | Tiêu chí chấp nhận; TC | Bằng chứng thực thi & phần còn lại |
+|---|---|---|---|---|---|---|
+| V27 (hạ tầng) | `presign_put`/`presign_get` đúng trên AWS S3 thật | **Pending (chưa có kiểm chứng AWS S3)**; MinIO 15/15 đã có (`V18`) | Cao nếu production dùng S3: chữ ký virtual-hosted, region, `Content-Type` chưa biết | Cutover production | PUT đúng/sai `Content-Type`, GET đúng nội dung, URL virtual-hosted; TC-FILE-20 | Chờ biên bản chạy trên bucket staging S3 thật với khóa giảm quyền (hoặc quyết định bằng văn bản dùng MinIO) |
+| V28 (hạ tầng) | `stat` phân biệt 404/403 với khóa giảm quyền; phân loại theo `kind()` | **Partially Verified (mã + MinIO STS Policy B Verified; chân AWS S3 Pending)** | Trung bình/Cao nếu sai trên S3 | Cutover production, toàn vẹn file | Chính sách khóa A/B/C của bảng V19; phân loại bằng `kind()`; TC-FILE-19, TC-FILE-17, TC-FILE-18 | `SubmissionStorage::RawS3` + `classify_opendal_error` (`err.kind()` + `err.is_temporary()`, bỏ `classify_opendal_display` & `RetryLayer`, `src/services/submission_files.rs`); MinIO STS Policy B pass (`tests/requests/submission_files.rs` 15/15); **còn chờ chân AWS S3** |
+| V31 (F01) | Quota API-26 theo (user, event) xuyên đơn | **Closed (Verified cục bộ)** | Cao: vượt quota URL PUT nếu đếm theo đơn | Thực thi hạn mức | Sau 5 init ở event E, rút đơn, nộp lại, init thứ 6 trong 60 phút bị `upload_limit_reached`; TC-FILE-16 | `count_inits_since_for_user_event` JOIN `speaker_submissions → event_participations` (`src/models/speaker_submission_files.rs`), xóa `count_inits_since_for_submission` (`rg` = 0); `tests/requests/submission_files.rs` (15/15) & `tests_e2e/` pass |
+| V32 (F01) | Đối tượng tuần tự hóa quota (`pg_advisory_xact_lock` theo `(user, event)`) | **Closed (Verified cục bộ)** | Cao: race song song giữa 2 đơn cùng `(user, event)` | Thực thi hạn mức | Test đồng thời trên hai đơn không vượt `max_upload_inits_per_hour`; `lock_timeout 3s` áp dụng; không đảo thứ tự khóa 5.6; TC-FILE-16 | `acquire_user_event_upload_quota_lock` dùng `pg_advisory_xact_lock(hashtextextended($1, 0))`; `tests/requests/submission_files.rs` (15/15) & `tests/services/concurrency.rs` (8) pass |
+| V35 (F04) | PUT bắt đầu trước expiry, xong sau expiry; thời gian PUT tối đa | **Partially Verified (MinIO slow-PUT Verified; chân AWS S3 Pending)** | Trung bình: xác định biên xóa object (V36) | Mất dữ liệu / mồ côi storage | Kết quả đo ghi cho MinIO và S3 riêng; chốt `pending_upload_grace_seconds`; TC-FILE-22 | `minio_slow_put_spanning_expiry_and_grace_purge_behavior` pass (`25 MiB = 26214400 bytes`, `PUT=393ms, complete_upload=40ms (ttl=600s, grace=3600s)`); **còn chờ chân AWS S3** |
+| V36 (F04) | Biên `pending_upload_grace_seconds` trong `claim_purge_batch` | **Closed (Verified cục bộ)** | Trung bình: PUT muộn tạo object sau khi dọn | Mất dữ liệu / mồ côi | `claim_purge_batch` không chọn dòng có `greatest(ended_at, upload_expires_at + grace) > now()`; TC-FILE-23, TC-FILE-22 | `claim_purge_batch` (`src/models/speaker_submission_files.rs`) dùng `greatest(ended_at, upload_expires_at + ($2::bigint * interval '1 second')) <= now()`; `tests/requests/submission_files.rs` (15/15) & `tests_e2e/` pass |
+| V37 (F04) | Ký PUT bằng thời lượng còn lại `upload_expires_at − now()` (tối thiểu 1 s) | **Closed (Verified cục bộ)** | Trung bình: URL sống quá `upload_expires_at` sau commit | Toàn vẹn dữ liệu | `X-Amz-Expires` ≤ `upload_expires_at − now()`, ≥ 1 s; TC-FILE-23 | `compute_remaining_upload_presign_ttl` (`src/services/submission_files.rs`); `tests/requests/submission_files.rs` (15/15) & `tests_e2e/` pass |
+| V38 (F05) | Retention cho đơn `pending` ở event `completed` | **Implemented & Verified cục bộ (mặc định Q48; Q48 vẫn Open)** | Trung bình: tệp giữ vô thời hạn ngoài chính sách | Mất kiểm soát dữ liệu (retention); phụ thuộc Q48 | Sau `events.completed_at + 30 ngày` tệp `active` của đơn pending thành `deleted`; đơn `approved` giữ; TC-FILE-24 | Nhánh `e.status = 'completed' AND p.status = 'pending' AND e.completed_at < now() - make_interval(days => $1)` trong `soft_delete_expired_retention`; `tests/requests/submission_files.rs` & `tests_e2e/` pass; **cần xác nhận Q48 bằng văn bản** |
+| V43 (F08) | Thay `can_view_participation`/`can_view_registration` bằng policy owner-only được service gọi; bảng chân trị | **Closed (Verified)** | Trung bình, tiềm ẩn: BOLA nếu policy cũ được gắn nhầm | Phân quyền | `can_view_own_participation(actor_id, owner_id)` được service gọi; hàm cũ bị xóa; Admin không phải chủ → `false`; TC-ROLE-05, TC-AZ-10 | `src/authz/policies.rs` cập nhật, `rg` không còn ký hiệu cũ trong `src/` & `tests/`; `cargo test --lib` (153 passed) pass |
+| V44 (F08) | Test HTTP Admin trên `/me/*` và đối ngẫu route Admin | **Closed (Verified)** | Trung bình: quyền cần hồi quy tự động | Phân quyền | Admin gọi API-19, 22, 23, 29 trên tài nguyên người khác: `404`; API-36, 39, 42 thành công; TC-AZ-04, TC-AZ-10, TC-FILE-01 | `tests/requests/{registrations_read,speaker_submissions,submission_files,security_fixes}.rs`, `tests/security/`, `tests_e2e/` pass |
+| V49 (F10) | Cổng M5 thống nhất (manifest + disposition) trước `db migrate` | **Verified cục bộ (phụ thuộc Q50 cho dữ liệu v1.2 thật)** | Cao nếu có dữ liệu v1.2 thật (Q50 mở) | An toàn migration, cutover | TC-MIG-05 (a) đến (h) đạt; release script kiểm cổng trước migrate | `deploy/m5_gate.sh` + `deploy/release.sh --maintenance`; `bash deploy/rehearsals/test_m5_gate_and_release.sh` pass trên PG 17 + stub `docker compose`; chờ xác nhận Q50 |
+| V51 (F11) | Thủ tục dừng-rồi-migrate đã diễn tập | **Partially Verified (`release.sh --maintenance` hiện thực & PG 17 stub Compose; Compose đa container sống Pending)** | Cao nếu binary cũ phục vụ trong lúc migrate | Cutover, mất dữ liệu | `api` và `worker` dừng và được xác minh trước `migrate`; `pg_dump` trước; TC-MIG-09 | `deploy/release.sh --maintenance` pass qua `test_m5_gate_and_release.sh` trên PG 17 + stub Compose; **còn chờ diễn tập Compose đa container sống** |
+| V52 (API-49, Q51) | Bảo vệ Admin `active` cuối cùng: không hạ vai trò (API-49) khi chỉ còn một Admin `active`, kể cả khi đồng thời; trả `409 last_admin_protected` | **Closed (Verified)** | Cao về sẵn sàng nếu hai Admin hạ nhau đồng thời | Phân quyền và sẵn sàng (chính sách Q51 đã chốt & hiện thực) | Không bao giờ còn 0 Admin `active`, kể cả đồng thời; TC-ROLE-07, TC-ROLE-08, TC-ROLE-09 | `can_change_user_role` + `can_demote_active_admin` (`src/authz/policies.rs`), `AdminUsers::change_role` (`src/services/admin_users.rs`) khóa `(Admin active ∪ actor ∪ target)` `FOR UPDATE` theo `id` tăng dần, trả `409 last_admin_protected`; `tests/requests/admin_users.rs` (29) & `tests/services/role_concurrency.rs` (6) pass |
+
+#### Conditionally Blocking
+
+| ID | Yêu cầu / finding | Trạng thái hậu khắc phục | Mức độ và tác động thực | Điều kiện hoãn | Tiêu chí chấp nhận; TC | Bằng chứng thực thi |
+|---|---|---|---|---|---|---|
+| V34 (F03) | Test race cho complete | **Closed (Verified)** | Trung bình | Đã đóng bằng test `Barrier` | Hai complete cùng thành công; hai complete cùng lỗi nội dung; lỗi nội dung vs init lại vs API-28; TC-FILE-05 (g)(h), TC-FILE-07 | `tests/requests/submission_files.rs` (15/15) & `tests/services/concurrency.rs` (8) pass |
+| V39 | Hành vi UI đơn `pending` + event `completed` | **Closed (Verified theo Q48 mặc định)** | Thấp/Trung bình | Cập nhật lại nếu Q48 chọn phương án khác | Không có Sửa/Rút/bộ tải; còn Tải xuống tới retention; TC-FILE-24 (UI) | `MySubmissionDetailPage.tsx`, `AdminEventDetailPage.tsx`, `AdminSubmissionDetailPage.tsx`, `MyParticipationsPage.tsx`; `frontend/` (24 Vitest) & `tests_e2e/` pass |
+| V40 | `SlideUploader` chỉ hiện "Xác minh lại" sau 503/500; xóa `pendingFileId` sau 400/409/lỗi PUT | **Closed (Verified)** | Trung bình | Đã đóng | Test `error → verifying` và `error → selected` | `SlideUploader.tsx` (`failureKind === 'verify_transient'`), `frontend/` Vitest (4 file / 24 test) pass |
+| V41 (F06) | Test một lần băm Argon2 mỗi nhánh register/login, 503 khi semaphore đầy | **Closed (Verified)** | Trung bình | Đã đóng (`cargo test --lib` giữ `argon2id_release_timing` `#[ignore]` cho benchmark release V11) | TC-AUTH-TIMING-01 | `tests/services/auth_timing.rs` (2 test) pass |
+| V42 (F07) | Test tự động quyền `app_queue` và `loco_queue` | **Closed (Verified trên PG 17)** | Trung bình | Đã đóng bằng test PG 17 tự động | TC-DB-QUEUE-01 | `tests/queue/db_roles.rs` (2 test) pass |
+| V46 (F12) | `time` phía server cho API-22; UI gọi API với `time` | **Implemented & Verified cục bộ (mặc định Q49; quyết định Q49 vẫn Open)** | Trung bình | Hoặc giữ hiện thực khi Q49 chốt (a), hoặc bỏ nếu Q49 chọn ngược | `time` lọc trong SQL trước phân trang, meta đúng; TC-SUB-09 | `speaker_submissions::list_mine` (`JOIN events`, `apply_event_time_filter`) + `MyParticipationsPage.tsx`; `tests/requests/speaker_submissions.rs`, `tests_e2e/`, `frontend/` pass; **chờ Product chốt Q49** |
+| V48 (F02) | Gán lại Speaker lịch sử an toàn | **Pending (chờ quyết định Q50)** | Cao nếu Q50 = B và cần gán hàng loạt | Thành Blocking nếu Q50 = B; N/A nếu Q50 = A | TC-MIG-02 (e)(f) | Chưa hiện thực cho tới khi Product/Ops quyết Q50; migration backfill M2 `tests/migration/tc_mig.rs` pass trên PG 17 |
+
+#### Non-blocking
+
+| ID | Yêu cầu / finding | Trạng thái hậu khắc phục | Mức độ và tác động thực | Lý do không chặn | Tiêu chí; TC | Bằng chứng / backlog |
+|---|---|---|---|---|---|---|
+| V29 | `etag` ổn định (bỏ chấp nhận R2/RR2) | **Pending (tùy chọn)** | Thấp: ghi đè sau complete trong TTL 600 s | `V26`/`ADR-022`/`Q44` là Risk Acceptance Proposed (chờ chữ ký chủ rủi ro) | Không có TC riêng | Backlog; xem lại nếu bỏ chấp nhận R2/RR2 |
+| V30 | Ánh xạ TC sang test hiện có, bổ sung test thiếu | **Closed (Verified)** | Thấp trực tiếp; tiền đề minh bạch bằng chứng | Đã hoàn tất ánh xạ | Bảng ánh xạ `15.7.3` | 442 `tests/mod` + 312 `tests_e2e` + 153 `src/` + 24 `frontend/` + `test_m5_gate_and_release.sh` |
+| V33 | EXPLAIN truy vấn đếm `(user, event)` | **Closed (Verified trên PG 17)** | Thấp: hiệu năng | Đã thêm migration M6 `m20261306` + `EXPLAIN (ANALYZE, BUFFERS)` | Không có TC riêng | `Index Scan using ix_event_participations_user_event` (`Planning Time: 3.342 ms`, `Execution Time: 0.034 ms`) |
+| V45 (F09) | Test API-37 khi outbox đã purge | **Closed (Verified)** | Thấp: hồi quy contract màn vận hành | Đã bổ sung test | TC-NOTI-09 | `tests/requests/admin_notifications.rs` (14 test) pass |
+| V47 | `event_id`/`sort` của API-22 | **Closed (Verified)** | Thấp: tài liệu khớp mã | Đã hiện thực SQL + UI + test | TC-SUB-09 | `speaker_submissions::list_mine` + `MyParticipationsPage.tsx` + tests pass |
+| V50 | `DROP` vật lý `events.speaker_id` và hai bảng v1.2 | **Pending (hoãn có chủ đích chờ Q39/Q50)** | Thấp: hoãn có chủ ý | Không phá an toàn | TC-MIG-05 (h), TC-MIG-06 | Migration mới sau cổng V49, Q39/Q50 và diễn tập V51; backlog |
+| V53 (API-49, Q51) | Audit đổi vai trò trong DB; sửa comment lỗi thời `src/tasks/create_admin.rs:5` | **Partially Verified (comment đã sửa; audit DB chờ Q51)** | Thấp/Trung bình: truy vết DB phụ thuộc Q51 | Có log `user_role_changed`; phần bảng audit DB thành Conditionally Blocking nếu Q51 bắt buộc trước go-live | Không có TC riêng | `src/tasks/create_admin.rs:5` đã sửa; phần bảng audit DB chờ quyết định Q51 |
+
+**Chuẩn Closed.** Một dòng chỉ chuyển sang Closed (hậu kiểm cục bộ hoặc toàn diện) khi cột bằng chứng đã đính kèm (đường dẫn test/lệnh/biên bản, trạng thái đổi sang **Verified** hoặc **Risk Accepted** kèm văn bản chấp nhận). Verified cục bộ trên MinIO, PG 17 hoặc stub `docker compose` **không** tự động đóng các cổng môi trường thực tế ngoài cục bộ: **AWS S3 thật (`V27`, `V28` AWS leg, `V35` AWS leg), diễn tập Compose đa container sống (`V51`), benchmark `--release` (`V11`), phê duyệt rủi ro `V26`/`ADR-022`/`Q44`, và các câu hỏi mở `Q39`, `Q47–Q51`**. Vì vậy **nghiệm thu Phase 6 giữ ở Pending** cho đến khi các cổng còn lại được khép.
 
 ---
 
@@ -7692,13 +9072,15 @@ V19 **đạt** cho một môi trường khi hai dòng "Bắt buộc" đúng trê
 
 Mục này có ba phần, mỗi phần gắn nhãn rõ:
 
-1. **Đích v1.3 (19.2.1):** schema **sau khi** chạy hết migration của Phase M1 đến M5 (không tính việc drop tùy chọn hai bảng v1.2). Dùng để review và đối chiếu, không chạy trực tiếp ở production. Chưa có migration nào của đích v1.3.
+1. **Đích v1.3 (19.2.1):** schema **sau khi** chạy hết migration của Phase M1 đến M5 (không tính việc drop tùy chọn hai bảng v1.2). Dùng để review và đối chiếu, không chạy trực tiếp ở production. Các migration của đích v1.3 đã có trong `migration/src/` (`m20261301` đến `m20261305`); DDL ở 19.2.1 vẫn chỉ để review và đối chiếu.
 2. **Chuyển đổi (19.2.2):** các câu DDL tham chiếu để đi từ v1.2 sang v1.3 theo từng pha. Đây là minh họa thiết kế, không phải file migration; migration thực tế viết bằng Loco DSL + SQL thô, forward-only (ADR-023).
 3. **Hiện trạng v1.2 (19.2.3):** DDL của hai bảng bị đóng băng từ M3 (`speaker_applications`, `speaker_profiles`), còn giữ tới M5.
 
 Bảng `users` gốc do migration starter tạo. Schema hiện trạng v1.2 của `events` và `event_registrations` nằm ở hai migration `m20261220_000001_events` và `m20261225_000001_event_registrations`; phần khác biệt với đích được mô tả ở 19.2.2.
 
 #### 19.2.1. DDL đích v1.3
+
+> **Đề xuất v1.4.** DDL dưới đây là đường cơ sở v1.3 đã hiện thực. Phần thay đổi của v1.4 (trạng thái `attendee` mở rộng, bảng `attendee_applications`, chỉ mục hàng đợi) nằm riêng ở 19.2.4, không sửa lên DDL này.
 
 ```sql
 -- users: phần bổ sung trên bảng của starter (Đích v1.3: role chỉ gồm user, admin)
@@ -8051,7 +9433,11 @@ ALTER TABLE event_participations
 
 -- ===== M2: backfill từ events.speaker_id cho event không phải draft =====
 -- (dừng API và worker trong lúc chạy: binary M1 còn ghi events.speaker_id; backfill chỉ chèn, không sửa)
--- (idempotent; tuân thủ thứ tự khóa events -> event_participations -> speaker_submissions)
+-- (tuân thủ thứ tự khóa events -> event_participations -> speaker_submissions)
+-- CẢNH BÁO: đây là migration lịch sử CHẠY MỘT LẦN (m20261302_000001_backfill_speakers.rs, đã áp dụng, bất biến).
+-- KHÔNG chạy lại bằng tay trên cơ sở dữ liệu đã có hoạt động: NOT EXISTS chỉ loại trạng thái
+-- registered/pending/approved nên Speaker đã withdrawn sẽ bị chèn lại, và UPDATE bộ đếm chỉ chạy khi
+-- approved_speaker_count = 0 (gán cứng 1, không COUNT(*), không kiểm tra max_speakers).
 WITH src AS (
   SELECT e.id AS event_id, e.speaker_id AS user_id, e.title, e.created_at, e.published_at,
          left(sp.bio, 2000) AS bio
@@ -8095,8 +9481,11 @@ ALTER TABLE users DROP CONSTRAINT ck_users_role,
 -- deploy/postgres/harden.sql sau migration M4 (thêm vào khối của M1 và M3):
 --   REVOKE DELETE ON speaker_submission_files FROM app_runtime;
 
--- ===== M5: thu hẹp (chỉ khi truy vấn kiểm chứng ở 19.3 rỗng, đã có bản xuất events.speaker_id
--- kèm số dòng và checksum, và quyết định ký duyệt cho từng ca bỏ qua hoặc draft: 16.3.3) =====
+-- ===== M5: thu hẹp (chỉ sau cổng M5 ở 16.3.3: manifest events.speaker_id kèm số dòng và checksum khớp DB, và
+-- disposition ghi lại cho từng event trong manifest; không dựa vào trạng thái nghiệp vụ sống).
+-- Sau khắc phục Phase 6 trên `main`: đã có precheck `m20261305_000001_contract_legacy_speaker.rs`, cổng kiểm tra
+-- `deploy/m5_gate.sh` (test PostgreSQL 17 `deploy/rehearsals/test_m5_gate_and_release.sh`), và `deploy/release.sh --maintenance`;
+-- các câu DROP vật lý dưới đây tiếp tục hoãn có chủ đích tới khi Q39/Q50 được phê duyệt (V50) =====
 DROP INDEX ix_events_speaker_starts_at;
 ALTER TABLE events DROP COLUMN speaker_id;          -- kéo theo FK của cột
 -- Tùy chọn, chỉ sau khi xuất dữ liệu và Product chấp thuận (Q39):
@@ -8153,6 +9542,70 @@ CREATE TABLE speaker_profiles (
   CONSTRAINT uq_speaker_profiles_user UNIQUE (user_id)
 );
 ```
+
+#### 19.2.4. DDL đề xuất v1.4: đăng ký tham dự dựa trên duyệt (Proposed, chưa tồn tại)
+
+Chỉ cộng thêm; không động tới migration đã áp dụng; không backfill (6.14).
+
+```sql
+-- m20261401_000001_attendee_applications (Đề xuất v1.4; chưa có trong migration/src)
+BEGIN;
+
+-- 1. Mở rộng trạng thái hợp lệ của attendee (tập mới là tập cha của tập cũ nên mọi dòng hiện có vẫn hợp lệ).
+--    Chạy trong cửa sổ bảo trì (API và worker v1.3 đã dừng, 14.6).
+ALTER TABLE event_participations DROP CONSTRAINT ck_event_participations_status;
+ALTER TABLE event_participations ADD CONSTRAINT ck_event_participations_status CHECK (
+  (participation_type = 'attendee' AND status IN ('pending','registered','rejected','cancelled'))
+  OR (participation_type = 'speaker' AND status IN ('pending','approved','rejected','withdrawn'))
+) NOT VALID;
+ALTER TABLE event_participations VALIDATE CONSTRAINT ck_event_participations_status;
+-- Không đổi: ck_event_participations_cancel, uq_event_participations_active
+-- (WHERE status IN ('registered','pending','approved') đã gồm 'pending'), uq_event_participations_id_type.
+
+-- 2. attendee_applications: lý do và quyết định duyệt của đơn đăng ký tham dự, 1:1 với bản ghi attendee.
+--    Không có cột trạng thái: trạng thái là event_participations.status.
+CREATE TABLE attendee_applications (
+  id                 bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  pid                uuid NOT NULL,
+  participation_id   bigint NOT NULL,
+  participation_type varchar(16) NOT NULL DEFAULT 'attendee',
+  reason             text NOT NULL,
+  submitted_at       timestamptz NOT NULL DEFAULT now(),
+  reviewed_by        bigint REFERENCES users(id) ON DELETE RESTRICT,
+  reviewed_at        timestamptz,
+  review_note        text,
+  created_at         timestamptz NOT NULL DEFAULT now(),
+  updated_at         timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT uq_attendee_applications_pid UNIQUE (pid),
+  CONSTRAINT uq_attendee_applications_participation UNIQUE (participation_id),
+  CONSTRAINT ck_attendee_applications_type CHECK (participation_type = 'attendee'),
+  CONSTRAINT fk_attendee_applications_participation
+    FOREIGN KEY (participation_id, participation_type)
+    REFERENCES event_participations (id, participation_type) ON DELETE RESTRICT,
+  CONSTRAINT ck_attendee_applications_reason CHECK (char_length(btrim(reason)) BETWEEN 10 AND 1000),
+  CONSTRAINT ck_attendee_applications_review CHECK ((reviewed_by IS NULL) = (reviewed_at IS NULL)),
+  CONSTRAINT ck_attendee_applications_note CHECK (review_note IS NULL OR char_length(review_note) BETWEEN 1 AND 1000)
+);
+
+-- 3. Hàng đợi duyệt xuyên event (API-52): chỉ đơn đang chờ, theo thời điểm nộp.
+CREATE INDEX ix_event_participations_pending_queue
+  ON event_participations (registered_at, id)
+  WHERE participation_type = 'attendee' AND status = 'pending';
+
+COMMIT;
+
+-- deploy/postgres/harden.sql (thêm): app_runtime chỉ INSERT/UPDATE, không DELETE (6.12)
+-- REVOKE DELETE ON attendee_applications FROM app_runtime;
+```
+
+```sql
+-- m20261402_000001_attendee_notification_types (Đề xuất v1.4, R4; mẫu như 10.13.1)
+-- Thêm 'attendee_application.received', 'attendee_application.reviewed' vào ck_outbox_events_type
+-- và 'attendee_application_received', 'attendee_application_reviewed' vào ck_email_notifications_type,
+-- theo kiểu ADD CONSTRAINT ... NOT VALID rồi VALIDATE CONSTRAINT.
+```
+
+Không có `UPDATE`/`INSERT` dữ liệu trong cả hai migration: bản ghi `attendee` hiện có giữ nguyên và không có đơn (6.5.1, 6.14). `registered_count` không bị đụng.
 
 ### 19.3. Truy vấn đối soát
 
@@ -8230,7 +9683,7 @@ WHERE status = 'pending'
 SELECT id, status, ended_at FROM speaker_submission_files
 WHERE object_deleted_at IS NULL
   AND status IN ('superseded','rejected','expired','deleted')
-  AND greatest(ended_at, upload_expires_at) < now() - interval '24 hours';
+  AND greatest(ended_at, upload_expires_at + interval '3600 seconds') < now() - interval '24 hours';
 
 -- Tệp không do chủ của đơn tải lên, hoặc object_key không đúng quy ước: kết quả phải rỗng
 SELECT f.id FROM speaker_submission_files f
@@ -8239,7 +9692,7 @@ JOIN event_participations p ON p.id = s.participation_id
 WHERE f.uploaded_by <> p.user_id
    OR f.object_key <> 'submission-files/' || f.pid::text;
 
--- Tệp active của đơn đã bị từ chối hoặc rút, hoặc của event bị hủy, quá hạn retention mà chưa deleted: kết quả phải rỗng
+-- Tệp active của đơn đã bị từ chối hoặc rút, của event bị hủy, hoặc của đơn pending ở event completed, quá hạn retention mà chưa deleted: kết quả phải rỗng
 -- (days = settings.submission_files.ended_file_retention_days, mặc định 30, cộng một ngày đệm)
 SELECT f.id FROM speaker_submission_files f
 JOIN speaker_submissions s ON s.id = f.submission_id
@@ -8248,13 +9701,14 @@ JOIN events e ON e.id = p.event_id
 WHERE f.status = 'active'
   AND ((p.status = 'rejected'  AND s.reviewed_at  < now() - interval '31 days')
     OR (p.status = 'withdrawn' AND p.cancelled_at < now() - interval '31 days')
-    OR (e.status = 'cancelled' AND e.cancelled_at < now() - interval '31 days'));
+    OR (e.status = 'cancelled' AND e.cancelled_at < now() - interval '31 days')
+    OR (e.status = 'completed' AND p.status = 'pending' AND e.completed_at < now() - interval '31 days'));
 ```
 
 Hai kiểm tra không biểu diễn được bằng SQL, thực hiện bằng script vận hành có credential chỉ đọc của storage (định kỳ, ví dụ hằng ngày, và sau mỗi lần khôi phục DB hay bucket, xem 4.5.10):
 
 1. **Tệp `active` mà object không tồn tại:** với mỗi dòng `active`, `stat(object_key)` phải thành công và `content_length = size_bytes`. Khóa vận hành có `s3:ListBucket` (cần cho bước 2), nên NotFound là bằng chứng object mất; PermissionDenied là lỗi cấu hình của script, không phải bằng chứng object mất (4.5.9). Dòng có NotFound được chuyển `deleted` và chủ đơn tải lại (tệp mất sau khôi phục).
-2. **Object mồ côi:** liệt kê tiền tố `submission-files/` (bỏ qua `submission-files/_probe/` của probe, 4.5.9) và so với `object_key` trong bảng; object không có dòng, hoặc có dòng với `object_deleted_at IS NOT NULL`, được báo cáo. Chỉ xóa sau khi xác nhận thủ công.
+2. **Object mồ côi:** liệt kê tiền tố `submission-files/` (bỏ qua `submission-files/_probe/` của probe, 4.5.9) và so với `object_key` trong bảng; object không có dòng, hoặc có dòng với `object_deleted_at IS NOT NULL`, được báo cáo. Nhóm cần chú ý: dòng có `object_deleted_at IS NOT NULL` nhưng object còn tồn tại (do `PUT` chạy qua mốc cleanup); sau khi xác nhận thủ công, đặt `object_deleted_at = NULL` để lần cleanup sau xóa lại. Chỉ xóa sau khi xác nhận thủ công.
 
 #### 19.3.3. Hàng đợi thông báo (Đích v1.3, không đổi so với v1.2)
 
@@ -8297,7 +9751,9 @@ SELECT coalesce(sum(registered_count), 0) AS total_registered_count FROM events;
 SELECT participation_type, count(*) FROM event_participations GROUP BY participation_type;   -- chỉ 'attendee'
 
 -- M2: event không phải draft có speaker_id nhưng thiếu bản ghi Speaker đã duyệt và không thuộc
--- danh sách bỏ qua có lý do (người đó đang có đăng ký tham dự ở event): kết quả phải rỗng
+-- danh sách bỏ qua có lý do (người đó đang có đăng ký tham dự ở event): kết quả phải rỗng.
+-- Chỉ có nghĩa NGAY SAU M2, trong cùng cửa sổ bảo trì, trước khi mở lại API (Speaker rút đơn sau đó
+-- làm truy vấn này khác rỗng một cách hợp lệ). KHÔNG dùng làm điều kiện của M5 (xem cổng M5 ở 16.3.3).
 SELECT e.id FROM events e
 WHERE e.status <> 'draft' AND e.speaker_id IS NOT NULL
   AND NOT EXISTS (SELECT 1 FROM event_participations p
@@ -8331,12 +9787,16 @@ SELECT has_table_privilege('app_runtime', 'speaker_applications', 'INSERT,UPDATE
        has_table_privilege('app_runtime', 'speaker_profiles',     'INSERT,UPDATE,DELETE') AS profiles_writable;
 -- cả hai phải là false sau M3
 
--- M5 (điều kiện tiên quyết để drop events.speaker_id): kiểm chứng M2 ở trên phải rỗng; báo cáo các
--- event bị bỏ qua và draft có quyết định ký duyệt cho từng event; và bản xuất sau tồn tại cùng
--- artefact phát hành với số dòng và checksum khớp DB (16.3.3, M5). Không còn mã nào đọc hoặc ghi speaker_id.
+-- M5 (điều kiện tiên quyết để drop events.speaker_id): cổng M5 duy nhất ở 16.3.3 (manifest và disposition đã
+-- ghi cho từng event). KHÔNG dùng truy vấn kiểm chứng M2 ở trên làm điều kiện (nó phụ thuộc trạng thái Speaker
+-- hiện tại). Số dòng và checksum dưới đây, chỉ trên cột bất biến (không có status), phải khớp manifest lưu cùng
+-- artefact phát hành. Không còn mã nào đọc hoặc ghi speaker_id.
 SELECT count(*) AS rows,
-       md5(string_agg(id::text || ':' || pid::text || ':' || status || ':' || speaker_id::text, ',' ORDER BY id)) AS checksum
+       md5(string_agg(id::text || ':' || pid::text || ':' || speaker_id::text, ',' ORDER BY id)) AS checksum
 FROM events WHERE speaker_id IS NOT NULL;
+-- Precheck đã hiện thực ở m20261305_000001_contract_legacy_speaker.rs (không thay cổng): event không phải draft có
+-- speaker_id mà không có bản ghi speaker (mọi trạng thái) và không có attendee registered; phải trả 0.
+-- Cổng manifest + disposition (V49): đã hiện thực tại deploy/m5_gate.sh + deploy/release.sh --maintenance và diễn tập qua deploy/rehearsals/test_m5_gate_and_release.sh (PG 17 + stub docker compose); DROP vật lý (V50) hoãn chờ Q39/Q50.
 ```
 
 #### 19.3.5. Hiện trạng v1.2 (chỉ chạy trước M3)
@@ -8356,6 +9816,51 @@ HAVING e.registered_count <> COUNT(r.id) FILTER (WHERE r.status = 'registered');
 
 Truy vấn thứ nhất mất ý nghĩa từ M3 (vai trò `speaker` không còn tồn tại, `speaker_profiles` đóng băng). Truy vấn thứ hai được thay bằng truy vấn đầu tiên của 19.3.1 sau M1.
 
+#### 19.3.6. Đơn đăng ký tham dự (Đề xuất v1.4, Proposed)
+
+Chạy sau R1. Truy vấn (1) đến (4) phải rỗng; (5) và (6) là chỉ số vận hành. Truy vấn 19.3.1 về `registered_count` **không đổi** và phải rỗng ngay cả khi có nhiều đơn `pending` (đơn `pending` không nằm trong bộ đếm). `$cutover` là thời điểm áp dụng migration v1.4 (`seaql_migrations.applied_at`), dùng để phân biệt bản ghi `attendee` trước v1.4 (hợp lệ, không có đơn) với lỗi.
+
+```sql
+-- (1) Bản ghi attendee tạo từ v1.4 mà không có đơn: phải rỗng
+--     (bản ghi trước cutover không có đơn là hợp lệ, xem 6.5.1)
+SELECT p.id AS participation_id
+  FROM event_participations p
+  LEFT JOIN attendee_applications a ON a.participation_id = p.id
+ WHERE p.participation_type = 'attendee' AND a.id IS NULL
+   AND p.created_at >= (SELECT to_timestamp(applied_at) FROM seaql_migrations
+                         WHERE version = 'm20261401_000001_attendee_applications');
+
+-- (2) Quyết định không khớp trạng thái: phải rỗng
+--     pending không có quyết định; rejected có reviewed_at và review_note; registered kèm đơn có reviewed_at
+SELECT p.id AS participation_id, p.status
+  FROM event_participations p
+  JOIN attendee_applications a ON a.participation_id = p.id
+ WHERE p.participation_type = 'attendee'
+   AND ( (p.status = 'pending'    AND (a.reviewed_at IS NOT NULL OR a.reviewed_by IS NOT NULL OR a.review_note IS NOT NULL))
+      OR (p.status = 'rejected'   AND (a.reviewed_at IS NULL OR a.review_note IS NULL))
+      OR (p.status = 'registered' AND a.reviewed_at IS NULL) );
+
+-- (3) Người duyệt chính là người nộp (tự duyệt): phải rỗng
+SELECT a.id FROM attendee_applications a
+  JOIN event_participations p ON p.id = a.participation_id
+ WHERE a.reviewed_by = p.user_id;
+
+-- (4) Hai bản ghi hoạt động của cùng (event, user): phải rỗng (phòng thủ; uq_event_participations_active đã chặn)
+SELECT event_id, user_id, count(*) FROM event_participations
+ WHERE status IN ('registered','pending','approved')
+ GROUP BY event_id, user_id HAVING count(*) > 1;
+
+-- (5) Chỉ số vận hành: số đơn chờ và tuổi đơn cũ nhất (cảnh báo khi quá ngưỡng, không phải bất biến)
+SELECT count(*) AS pending_total, min(registered_at) AS oldest_pending_at
+  FROM event_participations
+ WHERE participation_type = 'attendee' AND status = 'pending';
+
+-- (6) Thông tin: (event, user) vượt hạn mức đơn hiện hành (bản ghi trước v1.4 được tính); không phải lỗi nếu hạn mức đã giảm
+SELECT event_id, user_id, count(*) AS attempts FROM event_participations
+ WHERE participation_type = 'attendee'
+ GROUP BY event_id, user_id HAVING count(*) > $max_applications_per_event;
+```
+
 ### 19.4. Kiểm tra nhất quán giữa các phần
 
 Bảng dưới là kết quả rà soát chéo của Draft v1.3 (đích v1.3). Các kiểm tra của v1.2 về outbox, lease, fan-out và email xác thực vẫn đúng vì các cơ chế đó không đổi (mục 10).
@@ -8365,8 +9870,8 @@ Bảng dưới là kết quả rà soát chéo của Draft v1.3 (đích v1.3). C
 | Enum trạng thái giống nhau ở FR (2), ERD/bảng (6), DDL (19.2), API (8), workflow (9), test (15) | `users.role` 2 giá trị (`user`, `admin`), `users.status` 2, `events.status` 4, `event_participations.participation_type` 2, `event_participations.status` 6 (`attendee`: `registered`, `cancelled`; `speaker`: `pending`, `approved`, `rejected`, `withdrawn`), `speaker_submission_files.status` 6 (`pending`, `active`, `superseded`, `rejected`, `expired`, `deleted`), `outbox_events.status` 4, `email_notifications.status` 5. `speaker_submissions` không có cột trạng thái |
 | Trạng thái suy ra không lưu | `effective_status` ∈ `event_cancelled`, `event_completed` cho đăng ký tham dự và đơn (2.3.5, 6.5, 8.7.3, 8.8.1) |
 | Mọi mã lỗi dùng trong API (8) và workflow (9) có trong danh mục 12.2 | Có, gồm các mã mới `participation_conflict`, `event_not_open_for_speaker_applications`, `submission_not_pending`, `withdrawal_window_closed`, `speaker_limit_reached`, `speaker_limit_below_approved`, `materials_window_closed`, `upload_not_pending`, `upload_expired`, `upload_limit_reached`; các mã v1.2 bị gỡ chỉ xuất hiện trong ngữ cảnh Hiện trạng v1.2 |
-| Mọi FR có endpoint tương ứng | FR-AUTH-01..07 → API-01..07; FR-USER-01..06 → API-08..13, API-18, API-19; FR-EVT-01, 04..07 → API-31..35; FR-EVT-02, 03 → API-14, API-15; FR-EVT-08 → task `complete_past_events`; FR-EVT-10 → API-36; FR-EVT-11 → API-30; FR-REG-01..03 → API-17, API-20, API-18/19; FR-SUB-01..08 → API-21..25, API-38..41; FR-FILE-01..05 → API-26..29, API-42; FR-FILE-06 → task `submission_file_cleanup`; FR-PRG-01 → API-16; FR-NOTI-01..07 → worker, task, API-11..13, API-37, API-47, API-48; FR-ADM-01..07 → API-30..48, task `create_admin` |
-| Danh mục endpoint đích và sổ chuyển đổi | 8.2 liệt kê đúng API-01..API-48 và route health; 16.3.5 ánh xạ đủ 45 endpoint v1.2 (`#1`..`#45`) sang giữ, sửa, chuyển sang `/admin/events`, gỡ và thay, gỡ không thay, kèm 8 endpoint mới. Không endpoint v1.2 nào bị coi là còn hiệu lực song song với endpoint thay thế; không có endpoint "deprecated" |
+| Mọi FR có endpoint tương ứng | FR-AUTH-01..07 → API-01..07; FR-USER-01..06 → API-08..13, API-18, API-19; FR-EVT-01, 04..07 → API-31..35; FR-EVT-02, 03 → API-14, API-15; FR-EVT-08 → task `complete_past_events`; FR-EVT-10 → API-36; FR-EVT-11 → API-30; FR-REG-01..03 → API-17, API-20, API-18/19; FR-SUB-01..08 → API-21..25, API-38..41; FR-FILE-01..05 → API-26..29, API-42; FR-FILE-06 → task `submission_file_cleanup`; FR-PRG-01 → API-16; FR-NOTI-01..07 → worker, task, API-11..13, API-37, API-47, API-48; FR-ADM-01..07 → API-30..49, task `create_admin` (FR-ADM-06 → API-49 và task `create_admin`) |
+| Danh mục endpoint đích và sổ chuyển đổi | 8.2 liệt kê đúng API-01..API-49 và route health; 16.3.5 ánh xạ đủ 45 endpoint v1.2 (`#1`..`#45`) sang giữ, sửa, chuyển sang `/admin/events`, gỡ và thay, gỡ không thay, kèm 9 endpoint mới (API-49 do `ce151f1` thêm, ngoài sổ chuyển đổi v1.2). Không endpoint v1.2 nào bị coi là còn hiệu lực song song với endpoint thay thế; không có endpoint "deprecated" |
 | Mọi ô ❌ của ma trận phân quyền (7.13) có test | TC-AZ-01..08, TC-ROLE-01..05, TC-REV-04, TC-REV-08, TC-FILE-01, TC-FILE-02, TC-PRG-02 (15.3) |
 | Không còn quyền Speaker toàn cục ở đích | `Role` có hai biến thể; không policy nào dựa vào quyền sở hữu event; mọi route `/api/v1/admin/*` dùng `RequireAdmin`; `can_manage_events` là policy duy nhất cho ghi event (7.10, ADR-017, ADR-019); cổng tĩnh TC-ROLE-04 |
 | Thứ tự khóa (5.6) khớp transaction ở 6.11, 7.10.1 và sơ đồ ở 9 | `events` → `event_participations` → `speaker_submissions` → `speaker_submission_files` → `users` (nhiều dòng theo `id` tăng dần); bỏ qua tầng không cần; `outbox_events` và `email_notifications` chỉ khóa trong transaction riêng của worker; `submission_file_cleanup` chỉ khóa `speaker_submission_files` (`SKIP LOCKED`); bảng v1.2 không bị transaction đích nào khóa |
@@ -8379,6 +9884,14 @@ Bảng dưới là kết quả rà soát chéo của Draft v1.3 (đích v1.3). C
 | Hiện trạng, đích và chuyển đổi tách bạch | Mọi tham chiếu tới `speaker_id`, vai trò `speaker`, `speaker_applications`, `speaker_profiles`, `can_create_event`, `can_manage_event`, `revoke-speaker`, Q2 nằm trong khối Hiện trạng v1.2, khối hoặc bảng Chuyển đổi, hay ADR đã bị thay thế |
 | Release cần dừng API và worker | M1, M2, M3, M5 (16.3.8, 14.6, 6.13.4, ADR-023); `harden.sql` chỉ nêu bảng đã tồn tại ở từng phase (M1, M3, M4 ở 19.2.2) |
 | Roadmap phủ mọi thay đổi | M1: bảng tham gia, cột event, `speaker_submissions`; M2: quản lý event chỉ Admin, backfill `speaker_id`; M3: đơn trình bày, duyệt, chương trình, chuyển vai trò; M4: `speaker_submission_files`, storage, cleanup; M5: thu hẹp; P6-R rồi tích hợp Phase 6 (16.4, 16.5) |
+| **[v1.4]** Enum trạng thái `attendee` | Bốn giá trị `pending`, `registered`, `rejected`, `cancelled` giống nhau ở 2.3.5, 6.5, 6.5.1, 19.2.4, 8.7, 8.12, 9.5, 9.10, 15.3.9; `effective_status` thêm `application_expired`; `registered` giữ nghĩa "đã xác nhận" |
+| **[v1.4]** Bộ đếm và sức chứa | `registered_count` chỉ gồm `attendee` `registered`; chỉ T2 (duyệt) tăng và chỉ T5 (hủy `registered`) giảm; T1, T3, T4 không ghi `events`; nhất quán ở 2.3.5, 6.11.8, 7.10.1 (I7), 9.9.1, 9.10, ADR-025; đối soát 19.3.1 (không đổi) và 19.3.6 |
+| **[v1.4]** Thứ tự khóa và transaction | `events` → `event_participations` → `attendee_applications` → `users` → insert outbox (lá) khớp ở 5.6, 6.11.8, 7.10.1 và sơ đồ 9.5, 9.9.1, 9.10 |
+| **[v1.4]** Danh mục endpoint và mã lỗi | 8.2 thêm API-50..53, không đánh số lại API-01..49 (API-17..20 và 36 giữ id, đổi hợp đồng); mọi mã mới (`already_applied`, `registration_not_pending`, `registration_not_active`, `application_limit_reached`, reason `started`) có ở 12.2 và 8.7, 8.12, 9.10 |
+| **[v1.4]** Phân quyền và quyền riêng tư | Policy mới ở 7.10 và ma trận 7.13; `reason`/`review_note` chỉ DTO của chủ đơn và Admin, không có trong `EventView`, API-14..16, email, log (8.5.1, 10.15, 11.4, 11.13); `online_url` chỉ cho `registered` |
+| **[v1.4]** Tên và ID test không trùng ID cũ | TC-APP-01..27, TC-CON-06..10, TC-MIG-10..12 (TC-MIG-01..09 đã tồn tại), TC-NOTI-10..13 (TC-NOTI-01..09 đã tồn tại); giả định A23..A25 (A17..A22 đã tồn tại); Q52..Q60 (Q31..Q51 đã tồn tại); V54..V60 (V1..V53 đã tồn tại); ADR-025..027 |
+| **[v1.4]** Nhãn bằng chứng | Mọi hạng mục v1.4 là **Proposed/Pending**; không có Implemented hay Verified (0.11, 16.7, 18.3.1); trạng thái v1.3, khắc phục và nghiệm thu Phase 6 giữ nguyên |
+| **[v1.4]** Tương thích dữ liệu | Bản ghi `attendee` trước v1.4 giữ nguyên, không có đơn, không có metadata duyệt giả (6.5.1, 6.14); migration chỉ cộng thêm, không sửa migration đã áp dụng (19.2.4) |
 
 ### 19.5. Tài liệu tham khảo
 

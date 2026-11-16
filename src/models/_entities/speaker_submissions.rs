@@ -35,12 +35,14 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(
         belongs_to = "super::event_participations::Entity",
-        from = "Column::ParticipationId",
-        to = "super::event_participations::Column::Id",
+        from = "(Column::ParticipationId, Column::ParticipationType)",
+        to = "(super::event_participations::Column::Id, super::event_participations::Column::ParticipationType)",
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
     EventParticipations,
+    #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
+    SpeakerSubmissionFiles,
     #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::ReviewedBy",
@@ -49,8 +51,6 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Users,
-    #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
-    SpeakerSubmissionFiles,
 }
 
 impl Related<super::event_participations::Entity> for Entity {
@@ -59,14 +59,14 @@ impl Related<super::event_participations::Entity> for Entity {
     }
 }
 
-impl Related<super::users::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::Users.def()
-    }
-}
-
 impl Related<super::speaker_submission_files::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSubmissionFiles.def()
+    }
+}
+
+impl Related<super::users::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::Users.def()
     }
 }

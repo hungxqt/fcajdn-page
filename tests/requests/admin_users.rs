@@ -371,6 +371,7 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
         let (_, body) = get(&request, &token, &path(&lan)).await;
         assert_eq!(body["speaker_submission_count"], 0);
         assert_eq!(body["registration_count"], 0);
+        assert_eq!(body["pending_application_count"], 0);
         assert!(body.get("managed_event_count").is_none());
 
         let mut events = Vec::new();
@@ -382,6 +383,8 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
         let att_event_1_id = row(&ctx, &att_event_1).await.id;
         let att_event_2 = insert_event(&ctx, boss.id, "cancelled", &[]).await;
         let att_event_2_id = row(&ctx, &att_event_2).await.id;
+        let att_event_3 = insert_event(&ctx, boss.id, "published", &[]).await;
+        let att_event_3_id = row(&ctx, &att_event_3).await.id;
 
         for (event_id, sp_status, cancelled_at) in [
             (events[0], "pending", "NULL"),
@@ -434,24 +437,39 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
             vec![],
         )
         .await;
+        execute(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status) \
+                 VALUES (gen_random_uuid(), {att_event_3_id}, {}, 'attendee', 'pending')",
+                lan.id
+            ),
+            vec![],
+        )
+        .await;
 
         let (status, body) = get(&request, &token, &path(&lan)).await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(body["speaker_submission_count"], 4);
-        assert_eq!(body["registration_count"], 2);
+        assert_eq!(body["registration_count"], 3);
+        assert_eq!(body["pending_application_count"], 1);
         assert_eq!(body["email"], "lan@example.com");
         let (_, body) = get(&request, &token, &path(&other)).await;
         assert_eq!(body["speaker_submission_count"], 1);
         assert_eq!(body["registration_count"], 0);
+        assert_eq!(body["pending_application_count"], 0);
         let (_, body) = get(&request, &token, &path(&plain)).await;
         assert_eq!(body["speaker_submission_count"], 0);
         assert_eq!(body["registration_count"], 0);
+        assert_eq!(body["pending_application_count"], 0);
 
         // Detail only: neither the list nor the action responses have it.
         let (_, listed) = list(&request, &token, &[]).await;
         for user in listed["data"].as_array().unwrap() {
             assert!(user.get("speaker_submission_count").is_none());
             assert!(user.get("registration_count").is_none());
+            assert!(user.get("pending_application_count").is_none());
             assert!(user.get("managed_event_count").is_none());
         }
         let (_, suspended) = post(
@@ -463,6 +481,7 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
         .await;
         assert!(suspended.get("speaker_submission_count").is_none());
         assert!(suspended.get("registration_count").is_none());
+        assert!(suspended.get("pending_application_count").is_none());
         assert!(suspended.get("managed_event_count").is_none());
     })
     .await;
@@ -1178,4 +1197,429 @@ async fn change_role_logs_pids_and_roles() {
         assert!(!line.contains("target-log@example.com"), "{line}");
     })
     .await;
+}
+
+async fn active_admin_count(ctx: &AppContext) -> i64 {
+    use sea_orm::{ConnectionTrait, DbBackend, Statement};
+    ctx.db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT count(*)::bigint AS n FROM users WHERE role = 'admin' AND status = 'active'",
+        ))
+        .await
+        .expect("query active admins")
+        .expect("count row")
+        .try_get("", "n")
+        .expect("count value")
+}
+
+async fn fire_write_race(
+    server: &std::sync::Arc<TestServer>,
+    calls: Vec<(&'static str, String, String, Value)>,
+) -> Vec<(u16, Value)> {
+    let local = tokio::task::LocalSet::new();
+    let server = server.clone();
+    local
+        .run_until(async move {
+            let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(calls.len()));
+            let handles: Vec<_> = calls
+                .into_iter()
+                .map(|(method, token, path, body)| {
+                    let (server, barrier) = (server.clone(), barrier.clone());
+                    tokio::task::spawn_local(async move {
+                        barrier.wait().await;
+                        let req = match method {
+                            "PATCH" => server.patch(&path),
+                            _ => server.post(&path),
+                        };
+                        let resp = req.authorization_bearer(&token).json(&body).await;
+                        (resp.status_code().as_u16(), json_body(&resp.text()))
+                    })
+                })
+                .collect();
+            let mut out = Vec::with_capacity(handles.len());
+            for handle in handles {
+                out.push(handle.await.expect("write race task"));
+            }
+            out
+        })
+        .await
+}
+
+async fn fire_patch_race(
+    server: &std::sync::Arc<TestServer>,
+    calls: Vec<(String, String, Value)>,
+) -> Vec<(u16, Value)> {
+    let typed = calls
+        .into_iter()
+        .map(|(token, path, body)| ("PATCH", token, path, body))
+        .collect();
+    fire_write_race(server, typed).await
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_role_07_peer_admin_demote_allowed_self_forbidden_and_suspended_admin_demote_succeeds() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (a1, t1) = admin(&request, &ctx, "tc07-a1@example.com").await;
+        let (a2, t2) = admin(&request, &ctx, "tc07-a2@example.com").await;
+        let suspended_admin = create_admin(&ctx, "tc07-susp-admin@example.com").await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'test suspension' WHERE id = $1",
+            vec![suspended_admin.id.into()],
+        )
+        .await;
+        assert_eq!(active_admin_count(&ctx).await, 2);
+
+        // Peer demote succeeds when >= 2 active admins exist.
+        let (status, body) = patch(
+            &request,
+            &t1,
+            &format!("{BASE}/{}/role", a2.pid),
+            &json!({"role": "user"}),
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["role"], "user");
+        assert_eq!(active_admin_count(&ctx).await, 1);
+
+        // Demoted a2's stale JWT fails with 401; fresh login gets 403 on admin routes.
+        let (stale_status, _) = get(&request, &t2, BASE).await;
+        assert_eq!(stale_status, 401);
+        let fresh_t2 = login(&request, "tc07-a2@example.com", TEST_PASSWORD).await;
+        let (fresh_status, fresh_body) = get(&request, &fresh_t2, BASE).await;
+        assert_eq!(fresh_status, 403, "{fresh_body}");
+        assert_eq!(fresh_body["error"], "forbidden");
+
+        // Self-demote by remaining active admin a1 returns 403 and preserves active admin count = 1.
+        let (self_status, self_body) = patch(
+            &request,
+            &t1,
+            &format!("{BASE}/{}/role", a1.pid),
+            &json!({"role": "user"}),
+        )
+        .await;
+        assert_eq!(self_status, 403, "{self_body}");
+        assert_eq!(self_body["error"], "forbidden");
+        assert_eq!(active_admin_count(&ctx).await, 1);
+
+        // Demoting a suspended admin succeeds (`200`) without reducing active admin count.
+        let (susp_status, susp_body) = patch(
+            &request,
+            &t1,
+            &format!("{BASE}/{}/role", suspended_admin.pid),
+            &json!({"role": "user"}),
+        )
+        .await;
+        assert_eq!(susp_status, 200, "{susp_body}");
+        assert_eq!(susp_body["role"], "user");
+        assert_eq!(reload(&ctx, suspended_admin.id).await.role, "user");
+        assert_eq!(active_admin_count(&ctx).await, 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_role_08_http_concurrent_mutual_demote_across_30_rounds_never_leaves_zero_admins() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context.clone();
+    let server = std::sync::Arc::new(crate::support::app_server(&boot));
+
+    let a1 = create_admin(&ctx, "tc08-a1@example.com").await;
+    let a2 = create_admin(&ctx, "tc08-a2@example.com").await;
+    execute(
+        &ctx,
+        "UPDATE users SET token_version = 1 WHERE id IN ($1, $2)",
+        vec![a1.id.into(), a2.id.into()],
+    )
+    .await;
+    let t1 = login(&server, "tc08-a1@example.com", TEST_PASSWORD).await;
+    let t2 = login(&server, "tc08-a2@example.com", TEST_PASSWORD).await;
+
+    for round in 0..30 {
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'admin', status = 'active', token_version = 1 WHERE id IN ($1, $2)",
+            vec![a1.id.into(), a2.id.into()],
+        )
+        .await;
+
+        let mut results = fire_patch_race(
+            &server,
+            vec![
+                (
+                    t1.clone(),
+                    format!("{BASE}/{}/role", a2.pid),
+                    json!({"role": "user"}),
+                ),
+                (
+                    t2.clone(),
+                    format!("{BASE}/{}/role", a1.pid),
+                    json!({"role": "user"}),
+                ),
+            ],
+        )
+        .await;
+
+        results.sort_by_key(|(s, _)| *s);
+        let (s_win, ref b_win) = results[0];
+        let (s_lose, ref b_lose) = results[1];
+
+        assert_eq!(s_win, 200, "round {round}: {results:?}");
+        assert_eq!(b_win["role"], "user");
+        assert!(
+            (s_lose == 409 && b_lose["error"] == "last_admin_protected")
+                || (s_lose == 401 && b_lose["error"] == "unauthorized")
+                || (s_lose == 403 && b_lose["error"] == "forbidden"),
+            "round {round}: unexpected loser response: {s_lose} {b_lose}"
+        );
+        assert_eq!(
+            active_admin_count(&ctx).await,
+            1,
+            "round {round}: must never reach 0 active admins"
+        );
+    }
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_role_09_three_admin_http_races_and_suspended_or_non_admin_actors() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context.clone();
+    let server = std::sync::Arc::new(crate::support::app_server(&boot));
+
+    let a1 = create_admin(&ctx, "tc09-a1@example.com").await;
+    let a2 = create_admin(&ctx, "tc09-a2@example.com").await;
+    let a3 = create_admin(&ctx, "tc09-a3@example.com").await;
+    let plain = create_user(&ctx, "tc09-user@example.com", TEST_PASSWORD, true).await;
+    execute(
+        &ctx,
+        "UPDATE users SET token_version = 1 WHERE id IN ($1, $2, $3)",
+        vec![a1.id.into(), a2.id.into(), a3.id.into()],
+    )
+    .await;
+
+    let t1 = login(&server, "tc09-a1@example.com", TEST_PASSWORD).await;
+    let t2 = login(&server, "tc09-a2@example.com", TEST_PASSWORD).await;
+    let t3 = login(&server, "tc09-a3@example.com", TEST_PASSWORD).await;
+    let t_plain = login(&server, "tc09-user@example.com", TEST_PASSWORD).await;
+
+    // (a1) 30 rounds: a1 and a3 concurrently demote the same target a2.
+    for round in 0..30 {
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'admin', status = 'active', token_version = 1 WHERE id IN ($1, $2, $3)",
+            vec![a1.id.into(), a2.id.into(), a3.id.into()],
+        )
+        .await;
+
+        let target_path = format!("{BASE}/{}/role", a2.pid);
+        let results = fire_patch_race(
+            &server,
+            vec![
+                (t1.clone(), target_path.clone(), json!({"role": "user"})),
+                (t3.clone(), target_path, json!({"role": "user"})),
+            ],
+        )
+        .await;
+
+        for (status, body) in &results {
+            assert_eq!(
+                *status, 200,
+                "round {round}: same-target race failed: {body}"
+            );
+        }
+        let refreshed_a2 = reload(&ctx, a2.id).await;
+        assert_eq!(refreshed_a2.role, "user");
+        assert_eq!(refreshed_a2.token_version, 2);
+        assert_eq!(active_admin_count(&ctx).await, 2);
+    }
+
+    // (a2) 30 rounds: a2 remains demoted; remaining active admins a1 and a3 race each other.
+    for round in 0..30 {
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'admin', status = 'active', token_version = 1 WHERE id IN ($1, $2)",
+            vec![a1.id.into(), a3.id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'user', status = 'active', token_version = 2 WHERE id = $1",
+            vec![a2.id.into()],
+        )
+        .await;
+
+        let mut results = fire_patch_race(
+            &server,
+            vec![
+                (
+                    t1.clone(),
+                    format!("{BASE}/{}/role", a3.pid),
+                    json!({"role": "user"}),
+                ),
+                (
+                    t3.clone(),
+                    format!("{BASE}/{}/role", a1.pid),
+                    json!({"role": "user"}),
+                ),
+            ],
+        )
+        .await;
+
+        results.sort_by_key(|(s, _)| *s);
+        assert_eq!(results[0].0, 200, "round {round}: {results:?}");
+        let (s_lose, ref b_lose) = results[1];
+        assert!(
+            (s_lose == 409 && b_lose["error"] == "last_admin_protected")
+                || (s_lose == 401 && b_lose["error"] == "unauthorized")
+                || (s_lose == 403 && b_lose["error"] == "forbidden"),
+            "round {round}: unexpected loser: {s_lose} {b_lose}"
+        );
+        assert_eq!(active_admin_count(&ctx).await, 1);
+    }
+
+    // (b) Admin suspend stays 403 forbidden; demoted stale token gets 401; non-admin gets 403.
+    execute(
+        &ctx,
+        "UPDATE users SET role = 'admin', status = 'active', token_version = 1 WHERE id IN ($1, $2)",
+        vec![a1.id.into(), a3.id.into()],
+    )
+    .await;
+    let (susp_s, susp_b) = post(
+        &server,
+        &t1,
+        &format!("{BASE}/{}/suspend", a3.pid),
+        &json!({"reason": "policy check"}),
+    )
+    .await;
+    assert_eq!(susp_s, 403, "{susp_b}");
+    assert_eq!(susp_b["error"], "forbidden");
+
+    let (stale_s, _) = patch(
+        &server,
+        &t2,
+        &format!("{BASE}/{}/role", a1.pid),
+        &json!({"role": "user"}),
+    )
+    .await;
+    assert_eq!(stale_s, 401);
+
+    let (user_s, user_b) = patch(
+        &server,
+        &t_plain,
+        &format!("{BASE}/{}/role", a3.pid),
+        &json!({"role": "user"}),
+    )
+    .await;
+    assert_eq!(user_s, 403, "{user_b}");
+    assert_eq!(user_b["error"], "forbidden");
+    let _ = plain;
+    assert_eq!(active_admin_count(&ctx).await, 2);
+}
+
+#[tokio::test]
+#[serial]
+async fn suspend_and_reactivate_racing_demote_never_deadlock_or_bypass_authz() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = boot.app_context.clone();
+    let server = std::sync::Arc::new(crate::support::app_server(&boot));
+
+    let victim_active = create_user(&ctx, "sr-http-act@example.com", TEST_PASSWORD, true).await;
+    let victim_susp = create_user(&ctx, "sr-http-susp@example.com", TEST_PASSWORD, true).await;
+    let a1 = create_admin(&ctx, "sr-http-a1@example.com").await;
+    let a2 = create_admin(&ctx, "sr-http-a2@example.com").await;
+
+    execute(
+        &ctx,
+        "UPDATE users SET token_version = 1 WHERE id IN ($1, $2)",
+        vec![a1.id.into(), a2.id.into()],
+    )
+    .await;
+    let t1 = login(&server, "sr-http-a1@example.com", TEST_PASSWORD).await;
+    let t2 = login(&server, "sr-http-a2@example.com", TEST_PASSWORD).await;
+
+    for round in 0..15 {
+        execute(
+            &ctx,
+            "UPDATE users SET role = 'admin', status = 'active', status_reason = NULL, token_version = 1 WHERE id IN ($1, $2)",
+            vec![a1.id.into(), a2.id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'active', status_reason = NULL, token_version = 1 WHERE id = $1",
+            vec![victim_active.id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'seeded', token_version = 1 WHERE id = $1",
+            vec![victim_susp.id.into()],
+        )
+        .await;
+
+        let second_call = if round % 2 == 0 {
+            (
+                "POST",
+                t2.clone(),
+                format!("{BASE}/{}/suspend", victim_active.pid),
+                json!({"reason": "http race"}),
+            )
+        } else {
+            (
+                "POST",
+                t2.clone(),
+                format!("{BASE}/{}/reactivate", victim_susp.pid),
+                json!({}),
+            )
+        };
+
+        let results = fire_write_race(
+            &server,
+            vec![
+                (
+                    "PATCH",
+                    t1.clone(),
+                    format!("{BASE}/{}/role", a2.pid),
+                    json!({"role": "user"}),
+                ),
+                second_call,
+            ],
+        )
+        .await;
+
+        let (demote_s, ref demote_b) = results[0];
+        let (act_s, ref act_b) = results[1];
+        assert_eq!(demote_s, 200, "round {round}: {demote_b}");
+        assert!(
+            act_s == 200 || act_s == 401 || act_s == 403,
+            "round {round}: unexpected status {act_s} {act_b}"
+        );
+        if act_s != 200 {
+            let expected = if round % 2 == 0 {
+                "active"
+            } else {
+                "suspended"
+            };
+            let id = if round % 2 == 0 {
+                victim_active.id
+            } else {
+                victim_susp.id
+            };
+            assert_eq!(reload(&ctx, id).await.status, expected);
+        }
+    }
+
+    // After demotion is committed, stale t2 cannot suspend or reactivate.
+    let (post_s, _) = post(
+        &server,
+        &t2,
+        &format!("{BASE}/{}/suspend", victim_active.pid),
+        &json!({"reason": "after demote"}),
+    )
+    .await;
+    assert_eq!(post_s, 401);
 }

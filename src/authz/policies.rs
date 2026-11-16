@@ -12,9 +12,27 @@ pub fn can_change_user_status(actor: &Actor, target_id: i64, target_role: Role) 
 }
 
 /// Change global role: an active admin acting on someone else (never self-change).
+/// Active-admin count enforcement (`last_admin_protected`) is also checked via
+/// `can_demote_active_admin` inside the role-change transaction.
 #[must_use]
 pub fn can_change_user_role(actor: &Actor, target_id: i64) -> bool {
     actor.role == Role::Admin && actor.status == AccountStatus::Active && target_id != actor.id
+}
+
+/// Last-active-admin protection: demoting an active `Admin` to `User` requires at least one
+/// other active `Admin` (`active_admin_count > 1`). Promoting a user, no-op transitions, or
+/// demoting a suspended `Admin` does not reduce the active admin count (design 7.9.1 / API-49).
+#[must_use]
+pub fn can_demote_active_admin(
+    target_role: Role,
+    target_status: AccountStatus,
+    new_role: Role,
+    active_admin_count: usize,
+) -> bool {
+    !(target_role == Role::Admin
+        && target_status == AccountStatus::Active
+        && new_role == Role::User
+        && active_admin_count <= 1)
 }
 
 /// Event management (create, update, delete draft, publish, cancel): active admin only (design 7.10).
@@ -35,22 +53,25 @@ pub fn can_view_attendees(role: Role) -> bool {
     role == Role::Admin
 }
 
-/// Online URL is visible to active admins or participants with access (design 7.10).
+/// Online URL is visible to active admins, `attendee` + `registered` users, or
+/// `speaker` + `approved` users (design 7.10.1, I9 / R16). Pending, rejected, and
+/// cancelled attendee applications never reveal `online_url`.
 #[must_use]
-pub const fn can_view_online_url(is_admin: bool, viewer_has_access: bool) -> bool {
-    is_admin || viewer_has_access
+pub fn can_view_online_url(is_admin: bool, viewer_participation: Option<(&str, &str)>) -> bool {
+    if is_admin {
+        return true;
+    }
+    matches!(
+        viewer_participation,
+        Some(("attendee", "registered")) | Some(("speaker", "approved"))
+    )
 }
 
-/// A participation is visible to its owner and to an admin (design 7.10).
+/// Own participation (`/me/registrations/*`, `/me/speaker-submissions/*`): strictly owner-only.
+/// Global role never bypasses ownership on `/me/*` endpoints (design 7.10, BL-06 / V43).
 #[must_use]
-pub fn can_view_participation(actor_id: i64, role: Role, owner_id: i64) -> bool {
-    role == Role::Admin || actor_id == owner_id
-}
-
-/// Backward compatibility alias for `can_view_participation`.
-#[must_use]
-pub fn can_view_registration(actor_id: i64, actor_role: Role, owner_id: i64) -> bool {
-    can_view_participation(actor_id, actor_role, owner_id)
+pub const fn can_view_own_participation(actor_id: i64, owner_id: i64) -> bool {
+    actor_id == owner_id
 }
 
 /// Cancelling own participation is allowed for the record owner.
@@ -81,6 +102,19 @@ pub fn can_review_submissions(role: Role) -> bool {
 #[must_use]
 pub fn can_review_submission(actor: &Actor, applicant_id: i64) -> bool {
     actor.role == Role::Admin && actor.id != applicant_id
+}
+
+/// Listing or inspecting the admin attendee-application review queue is strictly for admins (design 7.10).
+#[must_use]
+pub fn can_review_attendee_applications(role: Role) -> bool {
+    role == Role::Admin
+}
+
+/// Admin review of an attendee application: active Admin only, and cannot review own application
+/// (design 7.10, Q59 / I10).
+#[must_use]
+pub fn can_review_attendee_application(actor: &Actor, applicant_id: i64) -> bool {
+    actor.role == Role::Admin && actor.status == AccountStatus::Active && actor.id != applicant_id
 }
 
 /// Public program entries: non-draft event and approved speaker participation.
@@ -186,6 +220,27 @@ mod tests {
     }
 
     #[test]
+    fn demote_active_admin_every_combination() {
+        for target_role in ROLES {
+            for target_status in STATUSES {
+                for new_role in ROLES {
+                    for count in 0..=3 {
+                        let is_demoting_last_active_admin = target_role == Role::Admin
+                            && target_status == AccountStatus::Active
+                            && new_role == Role::User
+                            && count <= 1;
+                        assert_eq!(
+                            can_demote_active_admin(target_role, target_status, new_role, count),
+                            !is_demoting_last_active_admin,
+                            "target_role={target_role:?} status={target_status:?} new_role={new_role:?} count={count}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn manage_events_only_for_active_admin() {
         for role in ROLES {
             for status in STATUSES {
@@ -218,33 +273,51 @@ mod tests {
 
     #[test]
     fn online_url_every_combination() {
+        let combinations: &[Option<(&str, &str)>] = &[
+            None,
+            Some(("attendee", "pending")),
+            Some(("attendee", "registered")),
+            Some(("attendee", "rejected")),
+            Some(("attendee", "cancelled")),
+            Some(("speaker", "pending")),
+            Some(("speaker", "approved")),
+            Some(("speaker", "rejected")),
+            Some(("speaker", "withdrawn")),
+        ];
         for is_admin in [false, true] {
-            for has_access in [false, true] {
+            for part in combinations {
+                let expected = is_admin
+                    || matches!(
+                        *part,
+                        Some(("attendee", "registered")) | Some(("speaker", "approved"))
+                    );
                 assert_eq!(
-                    can_view_online_url(is_admin, has_access),
-                    is_admin || has_access,
-                    "{is_admin} {has_access}"
+                    can_view_online_url(is_admin, *part),
+                    expected,
+                    "is_admin={is_admin} part={part:?}"
                 );
             }
         }
     }
 
     #[test]
-    fn view_participation_every_combination() {
+    fn view_own_participation_truth_table() {
         for role in ROLES {
-            for own in [false, true] {
-                let owner_id = if own { 7 } else { 8 };
-                assert_eq!(
-                    can_view_participation(7, role, owner_id),
-                    own || role == Role::Admin,
-                    "{role:?} own {own}"
-                );
-                assert_eq!(
-                    can_view_registration(7, role, owner_id),
-                    own || role == Role::Admin
-                );
+            for status in STATUSES {
+                for own in [false, true] {
+                    let a = actor(7, role, status);
+                    let owner_id = if own { 7 } else { 8 };
+                    assert_eq!(
+                        can_view_own_participation(a.id, owner_id),
+                        own,
+                        "role={role:?} status={status:?} own={own}"
+                    );
+                }
             }
         }
+        // Explicitly assert admin calling on non-owner -> false, owner -> true.
+        assert!(!can_view_own_participation(1, 2));
+        assert!(can_view_own_participation(1, 1));
     }
 
     #[test]
@@ -281,6 +354,22 @@ mod tests {
         // Non-admin reviewing anyone -> FALSE
         assert!(!can_review_submission(&user, 3));
         assert!(!can_review_submission(&user, 2));
+    }
+
+    #[test]
+    fn review_attendee_applications_truth_table() {
+        for role in ROLES {
+            assert_eq!(can_review_attendee_applications(role), role == Role::Admin);
+        }
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let suspended_admin = actor(4, Role::Admin, AccountStatus::Suspended);
+        let user = actor(2, Role::User, AccountStatus::Active);
+        assert!(can_review_attendee_application(&admin, 2));
+        assert!(!can_review_attendee_application(&admin, 1));
+        assert!(!can_review_attendee_application(&suspended_admin, 2));
+        assert!(!can_review_attendee_application(&suspended_admin, 4));
+        assert!(!can_review_attendee_application(&user, 3));
+        assert!(!can_review_attendee_application(&user, 2));
     }
 
     #[test]

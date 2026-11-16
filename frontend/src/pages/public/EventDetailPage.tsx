@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Calendar, ExternalLink, MapPin, Mic, Shield, Ticket, Users } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
@@ -8,19 +8,28 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { Modal } from '../../components/ui/Modal';
 import { ProgramTab } from '../../components/events/ProgramTab';
 import { ParticipationModal } from '../../components/events/ParticipationModal';
+import { RegistrationApplicationModal } from '../../components/events/RegistrationApplicationModal';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
+import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
+  computeEffectiveRegistrationStatus,
   eventStatusBadgeTone,
   eventStatusLabel,
   formatDateRange,
   formatEventDateTime,
   formatLocationLabel,
+  registrationStatusBadgeTone,
+  registrationStatusLabel,
   submissionStatusBadgeTone,
   submissionStatusLabel,
 } from '../../lib/format';
-import type { EventView, ListResponse, PublicProgramItemView } from '../../types/api';
+import type {
+  EventView,
+  ListResponse,
+  PublicProgramItemView,
+  RegistrationView,
+} from '../../types/api';
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -42,24 +51,59 @@ export function EventDetailPage() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [participationModalOpen, setParticipationModalOpen] = useState(false);
+  const [applyModalOpen, setApplyModalOpen] = useState(false);
+  const [applyFormError, setApplyFormError] = useState<string | null>(null);
+  const [applyFieldErrors, setApplyFieldErrors] = useState<Record<string, string>>({});
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false);
+  const [lastClosedReg, setLastClosedReg] = useState<RegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const loadReqIdRef = useRef(0);
 
   const loadEvent = useCallback(async () => {
     if (!eventId) return;
+    const reqId = ++loadReqIdRef.current;
     await Promise.resolve();
+    if (reqId !== loadReqIdRef.current) return;
     setLoading(true);
     setLoadError(null);
+    setLastClosedReg(null);
     try {
       const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
+      if (reqId !== loadReqIdRef.current) return;
       setEvent(ev);
       setNowMs(Date.now());
+      if (user && !ev.viewer?.participation) {
+        apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
+          query: {
+            event_id: ev.id,
+            sort: '-applied_at',
+            page: 1,
+            page_size: 1,
+          },
+        })
+          .then((res) => {
+            if (reqId !== loadReqIdRef.current) return;
+            const latest = res.data[0] ?? null;
+            if (latest && (latest.status === 'rejected' || latest.status === 'cancelled')) {
+              setLastClosedReg(latest);
+            } else {
+              setLastClosedReg(null);
+            }
+          })
+          .catch(() => {
+            if (reqId !== loadReqIdRef.current) return;
+            setLastClosedReg(null);
+          });
+      }
     } catch (err) {
+      if (reqId !== loadReqIdRef.current) return;
       setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      setLoading(false);
+      if (reqId === loadReqIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [eventId]);
+  }, [eventId, user]);
 
   const loadProgram = useCallback(async () => {
     if (!eventId) return;
@@ -99,28 +143,53 @@ export function EventDetailPage() {
     };
   }, [loadProgram]);
 
-  const handleRegisterAttendee = async () => {
+  const openApplyModal = () => {
+    setParticipationModalOpen(false);
+    setApplyFormError(null);
+    setApplyFieldErrors({});
+    setActionError(null);
+    setActionSuccess(null);
+    setApplyModalOpen(true);
+  };
+
+  const handleApplyAttendee = async (reason: string) => {
     if (!event) return;
+    setApplyFormError(null);
+    setApplyFieldErrors({});
     setActionError(null);
     setActionSuccess(null);
     setActionBusy(true);
     try {
-      await apiFetch(`/api/v1/events/${encodeURIComponent(event.id)}/registrations`, {
-        method: 'POST',
-      });
-      setParticipationModalOpen(false);
-      setActionSuccess('Đăng ký tham dự sự kiện thành công!');
+      await apiFetch<RegistrationView>(
+        `/api/v1/events/${encodeURIComponent(event.id)}/registrations`,
+        {
+          method: 'POST',
+          body: { reason },
+        },
+      );
+      setApplyModalOpen(false);
+      setActionSuccess(
+        'Đơn của bạn đã được gửi và đang chờ duyệt. Suất tham dự chưa được giữ.',
+      );
       await loadEvent();
     } catch (err) {
-      setParticipationModalOpen(false);
-      setActionError(getFriendlyErrorMessage(err));
-      if (
+      if (err instanceof ApiError && err.code === 'validation_failed') {
+        setApplyFieldErrors(extractFieldErrors(err));
+        setApplyFormError(getFriendlyErrorMessage(err));
+      } else if (
         err instanceof ApiError &&
         (err.code === 'participation_conflict' ||
           err.code === 'already_registered' ||
-          err.code === 'event_full')
+          err.code === 'already_applied' ||
+          err.code === 'event_full' ||
+          err.code === 'application_limit_reached' ||
+          err.code === 'event_not_open_for_registration')
       ) {
+        setApplyModalOpen(false);
+        setActionError(getFriendlyErrorMessage(err));
         await loadEvent();
+      } else {
+        setApplyFormError(getFriendlyErrorMessage(err));
       }
     } finally {
       setActionBusy(false);
@@ -134,15 +203,31 @@ export function EventDetailPage() {
     setActionSuccess(null);
     setActionBusy(true);
     try {
-      await apiFetch(`/api/v1/me/registrations/${encodeURIComponent(regId)}/cancel`, {
-        method: 'POST',
-      });
+      const res = await apiFetch<RegistrationView>(
+        `/api/v1/me/registrations/${encodeURIComponent(regId)}/cancel`,
+        {
+          method: 'POST',
+        },
+      );
       setCancelConfirmOpen(false);
-      setActionSuccess('Đã hủy đăng ký tham dự sự kiện.');
+      setActionSuccess(
+        res.registered_at
+          ? 'Đã hủy đăng ký tham dự sự kiện.'
+          : 'Đã rút đơn đăng ký tham dự sự kiện.',
+      );
       await loadEvent();
     } catch (err) {
       setCancelConfirmOpen(false);
       setActionError(getFriendlyErrorMessage(err));
+      if (
+        err instanceof ApiError &&
+        (err.code === 'withdrawal_window_closed' ||
+          err.code === 'cancellation_window_closed' ||
+          err.code === 'registration_not_active' ||
+          err.code === 'event_not_open_for_registration')
+      ) {
+        await loadEvent();
+      }
     } finally {
       setActionBusy(false);
     }
@@ -165,23 +250,31 @@ export function EventDetailPage() {
     );
   }
 
-  const regWindowClosed =
-    Boolean(event.registration_closes_at) && new Date(event.registration_closes_at!).getTime() <= nowMs;
+  const isPublished = event.status === 'published';
+  const regWindowOpen = event.registration_window
+    ? event.registration_window.is_open
+    : isPublished &&
+      new Date(event.registration_closes_at ?? event.starts_at).getTime() > nowMs;
   const cancelWindowClosed =
-    Boolean(event.cancellation_deadline) && new Date(event.cancellation_deadline!).getTime() <= nowMs;
+    new Date(event.cancellation_deadline ?? event.starts_at).getTime() <= nowMs;
+  const withdrawWindowClosed = new Date(event.starts_at).getTime() <= nowMs;
   const speakerQuotaFull =
     event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
 
-  const isPublished = event.status === 'published';
-  const canAttend = isPublished && event.seats_remaining > 0 && !regWindowClosed;
+  const canAttend = isPublished && event.seats_remaining > 0 && regWindowOpen;
   const canSpeak = isPublished && event.speaker_application_window.is_open && !speakerQuotaFull;
 
   const participation = event.viewer?.participation ?? null;
-  const hasActiveAttendee =
+  const hasConfirmedAttendee =
     participation?.type === 'attendee' && participation.status === 'registered';
+  const hasPendingAttendee =
+    participation?.type === 'attendee' && participation.status === 'pending';
   const hasActiveSpeaker =
     participation?.type === 'speaker' &&
     (participation.status === 'pending' || participation.status === 'approved');
+  const pendingEffectiveStatus = hasPendingAttendee
+    ? computeEffectiveRegistrationStatus('pending', event.status, event.starts_at, undefined, nowMs)
+    : 'pending';
 
   const programCount = program?.meta.total_items ?? event.approved_speaker_count;
 
@@ -249,7 +342,10 @@ export function EventDetailPage() {
                 <MapPin size={16} style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
                 <span>{formatLocationLabel(event.location)}</span>
               </div>
-              {event.location.online_url ? (
+              {event.location.online_url &&
+              (event.viewer?.can_manage ||
+                hasConfirmedAttendee ||
+                (participation?.type === 'speaker' && participation.status === 'approved')) ? (
                 <div className="flex items-center gap-2">
                   <ExternalLink size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
                   <a
@@ -360,7 +456,7 @@ export function EventDetailPage() {
                     Đăng nhập để đăng ký
                   </Link>
                   <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                    Bạn cần đăng nhập để đăng ký tham dự hoặc gửi đề xuất diễn giả.
+                    Bạn cần đăng nhập để nộp đơn tham dự hoặc gửi đề xuất diễn giả.
                   </p>
                 </div>
               ) : (
@@ -368,11 +464,11 @@ export function EventDetailPage() {
                   Sự kiện hiện không mở đăng ký.
                 </p>
               )
-            ) : hasActiveAttendee ? (
+            ) : hasConfirmedAttendee ? (
               <div className="flex flex-col gap-3">
                 <Badge tone="ink">
                   <Ticket size={13} aria-hidden="true" />
-                  Bạn đã đăng ký tham dự
+                  {registrationStatusLabel('registered', 'registered')}
                 </Badge>
                 <p className="text-xs text-subtle" style={{ margin: 0 }}>
                   Mỗi người dùng chỉ tham gia với 1 vai trò (Người tham dự hoặc Diễn giả) cho mỗi sự kiện.
@@ -393,6 +489,44 @@ export function EventDetailPage() {
                   Xem vé trong Tham gia của tôi
                 </Link>
               </div>
+            ) : hasPendingAttendee ? (
+              <div className="flex flex-col gap-3">
+                <Badge tone={registrationStatusBadgeTone(pendingEffectiveStatus)}>
+                  <Ticket size={13} aria-hidden="true" />
+                  {registrationStatusLabel(pendingEffectiveStatus, 'pending')}
+                </Badge>
+                <p className="text-xs text-subtle" style={{ margin: 0 }}>
+                  {pendingEffectiveStatus === 'application_expired'
+                    ? 'Sự kiện đã bắt đầu khi đơn vẫn đang chờ duyệt nên không thể phê duyệt hoặc rút đơn.'
+                    : pendingEffectiveStatus === 'event_cancelled'
+                      ? 'Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.'
+                      : pendingEffectiveStatus === 'event_completed'
+                        ? 'Sự kiện đã kết thúc khi đơn vẫn đang chờ duyệt.'
+                        : 'Đơn đăng ký của bạn đang chờ Admin xét duyệt. Suất tham dự chưa được giữ.'}
+                </p>
+                <Link to="/me/participations" className="btn btn-secondary">
+                  Xem đơn của tôi
+                </Link>
+                {isPublished && !withdrawWindowClosed ? (
+                  <Button
+                    variant="destructive-outline"
+                    onClick={() => setCancelConfirmOpen(true)}
+                  >
+                    Rút đơn đăng ký
+                  </Button>
+                ) : null}
+                {event.speaker_application_window.enabled ? (
+                  <div className="flex flex-col gap-1 pt-2" style={{ borderTop: '1px solid var(--border-hairline)' }}>
+                    <Button variant="outline" disabled>
+                      <Mic size={15} />
+                      Đăng ký làm diễn giả
+                    </Button>
+                    <span className="text-xs text-subtle">
+                      Bạn đang có đơn tham dự chờ duyệt — hãy rút đơn trước nếu muốn nộp đề xuất diễn giả.
+                    </span>
+                  </div>
+                ) : null}
+              </div>
             ) : hasActiveSpeaker ? (
               <div className="flex flex-col gap-3">
                 <Badge tone={submissionStatusBadgeTone(participation!.status)}>
@@ -400,7 +534,7 @@ export function EventDetailPage() {
                   Diễn giả: {submissionStatusLabel(participation!.status)}
                 </Badge>
                 <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                  Bạn đã gửi đề xuất diễn giả cho sự kiện này nên không cần đăng ký vé tham dự.
+                  Bạn đã gửi đề xuất diễn giả cho sự kiện này nên không cần đăng ký tham dự.
                 </p>
                 {participation?.submission_id ? (
                   <Link
@@ -417,10 +551,25 @@ export function EventDetailPage() {
               </p>
             ) : (
               <div className="flex flex-col gap-3">
+                {lastClosedReg ? (
+                  <div className="flex flex-col gap-1">
+                    <div>
+                      <Badge tone={registrationStatusBadgeTone(lastClosedReg.status)}>
+                        {registrationStatusLabel(lastClosedReg.status, lastClosedReg.status)}
+                      </Badge>
+                    </div>
+                    <p className="text-xs text-subtle" style={{ margin: 0 }}>
+                      {lastClosedReg.status === 'rejected'
+                        ? 'Đơn trước đây đã bị từ chối. Bạn có thể xem phản hồi ở Tham gia của tôi hoặc nộp đơn mới để được xét duyệt lại.'
+                        : 'Bạn đã hủy/rút đơn trước đó. Nộp đơn lại sẽ tạo đơn mới và cần Admin xét duyệt.'}
+                    </p>
+                  </div>
+                ) : null}
+
                 {canAttend ? (
-                  <Button loading={actionBusy} onClick={handleRegisterAttendee}>
+                  <Button loading={actionBusy} onClick={openApplyModal}>
                     <Ticket size={15} />
-                    Đăng ký tham dự
+                    {lastClosedReg ? 'Nộp đơn lại' : 'Đăng ký tham dự'}
                   </Button>
                 ) : (
                   <Button disabled>
@@ -471,30 +620,54 @@ export function EventDetailPage() {
         canSpeak={canSpeak}
         registering={actionBusy}
         onClose={() => setParticipationModalOpen(false)}
-        onRegisterAttendee={handleRegisterAttendee}
+        onRegisterAttendee={openApplyModal}
         onGoApplySpeaker={() => {
           setParticipationModalOpen(false);
           navigate(`/events/${event.id}/apply`);
         }}
       />
 
+      {applyModalOpen ? (
+        <RegistrationApplicationModal
+          open={applyModalOpen}
+          eventTitle={event.title}
+          isReapply={Boolean(lastClosedReg)}
+          submitting={actionBusy}
+          formError={applyFormError}
+          fieldErrors={applyFieldErrors}
+          onClose={() => setApplyModalOpen(false)}
+          onSubmit={handleApplyAttendee}
+        />
+      ) : null}
+
       <Modal
         open={cancelConfirmOpen}
-        title="Hủy đăng ký tham dự"
+        title={hasPendingAttendee ? 'Rút đơn đăng ký tham dự' : 'Hủy đăng ký tham dự'}
         onClose={() => !actionBusy && setCancelConfirmOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCancelConfirmOpen(false)} disabled={actionBusy}>
-              Giữ vé
+              {hasPendingAttendee ? 'Giữ đơn' : 'Giữ vé'}
             </Button>
             <Button variant="destructive" loading={actionBusy} onClick={handleCancelRegistration}>
-              Xác nhận hủy đăng ký
+              {hasPendingAttendee ? 'Xác nhận rút đơn' : 'Xác nhận hủy đăng ký'}
             </Button>
           </>
         }
       >
         <p className="text-muted" style={{ margin: 0 }}>
-          Sau khi hủy đăng ký tham dự <strong>{event.title}</strong>, chỗ ngồi của bạn sẽ được giải phóng và bạn có thể đăng ký lại (nếu còn chỗ) hoặc gửi đề xuất làm diễn giả nếu cổng còn mở.
+          {hasPendingAttendee ? (
+            <>
+              Sau khi rút đơn đăng ký tham dự <strong>{event.title}</strong>, bạn có thể nộp đơn lại
+              hoặc gửi đề xuất làm diễn giả nếu cổng vẫn đang mở.
+            </>
+          ) : (
+            <>
+              Sau khi hủy đăng ký tham dự <strong>{event.title}</strong>, chỗ ngồi của bạn sẽ được
+              giải phóng và bạn có thể nộp đơn đăng ký lại (cần duyệt lại) hoặc gửi đề xuất làm diễn
+              giả nếu cổng còn mở.
+            </>
+          )}
         </p>
       </Modal>
     </div>

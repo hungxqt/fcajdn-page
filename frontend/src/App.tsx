@@ -18,6 +18,8 @@ import { MySubmissionDetailPage } from './pages/me/MySubmissionDetailPage';
 import { AdminEventsPage } from './pages/admin/AdminEventsPage';
 import { AdminEventFormPage } from './pages/admin/AdminEventFormPage';
 import { AdminEventDetailPage } from './pages/admin/AdminEventDetailPage';
+import { AdminRegistrationDetailPage } from './pages/admin/AdminRegistrationDetailPage';
+import { AdminRegistrationsQueuePage } from './pages/admin/AdminRegistrationsQueuePage';
 import { AdminReviewQueuePage } from './pages/admin/AdminReviewQueuePage';
 import { AdminSubmissionDetailPage } from './pages/admin/AdminSubmissionDetailPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
@@ -132,6 +134,22 @@ export function AppRoutes() {
           element={
             <RequireAdmin>
               <AdminEventFormPage mode="edit" />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/registrations"
+          element={
+            <RequireAdmin>
+              <AdminRegistrationsQueuePage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/registrations/:registrationId"
+          element={
+            <RequireAdmin>
+              <AdminRegistrationDetailPage />
             </RequireAdmin>
           }
         />

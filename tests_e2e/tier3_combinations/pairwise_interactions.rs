@@ -32,8 +32,9 @@
 //! Total: 27 tests
 
 use crate::common::{
-    assert_error_code, assert_status_code, create_draft_event, create_published_event,
-    create_test_user, parse_json, run_test, send_get, CreateTestEventParams, TestClient,
+    apply_pending, apply_registration, approve_registration, assert_error_code, assert_status_code,
+    cancel_registration, create_draft_event, create_published_event, create_test_user, parse_json,
+    registered_count, run_test, send_get, CreateTestEventParams, TestClient,
 };
 use axum::http::StatusCode;
 use chrono::Utc;
@@ -55,14 +56,15 @@ async fn test_p01_f01_f10_attendee_registration_persists_in_renamed_participatio
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let user_client = TestClient::new(&server, Some(&user.token));
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 201);
+        let reg_json: Value = parse_json(&reg_res);
+        assert_eq!(reg_json["status"], "pending");
+        let reg_id = reg_json["id"].as_str().unwrap().to_string();
+
+        // Approve so the participation transitions to registered and increments registered_count
+        let app_res = approve_registration(&server, &reg_id, &admin.token).await;
+        assert_status_code(&app_res, 200);
 
         // 1. Verify old event_registrations table does not exist
         let old_table_exists = crate::tier1_features::f01_to_f07_db_schema::check_table_exists(
@@ -75,7 +77,7 @@ async fn test_p01_f01_f10_attendee_registration_persists_in_renamed_participatio
             "Pair 1: Old table 'event_registrations' must not exist after rename"
         );
 
-        // 2. Verify new event_participations table exists and contains the registration
+        // 2. Verify new event_participations & attendee_applications tables persist the approved registration
         let new_table_exists = crate::tier1_features::f01_to_f07_db_schema::check_table_exists(
             &ctx.db,
             "event_participations",
@@ -88,9 +90,10 @@ async fn test_p01_f01_f10_attendee_registration_persists_in_renamed_participatio
 
         let stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT p.participation_type, p.status, p.cancelled_at, e.registered_count 
+            "SELECT p.participation_type, p.status, p.cancelled_at, e.registered_count, aa.reviewed_at IS NOT NULL
              FROM event_participations p
              JOIN events e ON e.id = p.event_id
+             JOIN attendee_applications aa ON aa.participation_id = p.id
              WHERE e.pid = $1 AND p.user_id = $2",
             vec![Uuid::parse_str(&event_pid).unwrap().into(), user.id.into()],
         );
@@ -105,11 +108,13 @@ async fn test_p01_f01_f10_attendee_registration_persists_in_renamed_participatio
         let status: String = row.try_get_by_index(1).unwrap();
         let cancelled_at: Option<chrono::DateTime<Utc>> = row.try_get_by_index(2).ok();
         let reg_count: i32 = row.try_get_by_index(3).unwrap();
+        let has_reviewed_at: bool = row.try_get_by_index(4).unwrap();
 
         assert_eq!(p_type, "attendee");
         assert_eq!(status, "registered");
         assert!(cancelled_at.is_none());
         assert_eq!(reg_count, 1);
+        assert!(has_reviewed_at);
     })
     .await;
 }
@@ -345,14 +350,8 @@ async fn test_p05_f04_f11_partial_unique_index_enforces_cross_type_exclusivity()
 
         let user_client = TestClient::new(&server, Some(&user.token));
 
-        // Register as attendee -> status = registered
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
+        // Submit attendee application -> status = pending (active in uq_event_participations_active)
+        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // Submit speaker proposal -> rejected with 409 participation_conflict
         let sub_res = user_client
@@ -672,30 +671,29 @@ async fn test_p10_f08_f10_platform_roles_can_register_as_attendees() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        // User role registers as attendee
-        let user_client = TestClient::new(&server, Some(&user.token));
-        let u_reg = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&u_reg, 201);
+        // User role applies as attendee -> 201 pending
+        let u_reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // Admin role registers as attendee
-        let admin2_client = TestClient::new(&server, Some(&admin2.token));
-        let a_reg = admin2_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&a_reg, 201);
+        // Admin2 role applies as attendee -> 201 pending
+        let a_reg_id = apply_pending(&server, &event_pid, &admin2.token).await;
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
+
+        // Co-admin approves both (admin2 self-approve is forbidden 403)
+        assert_status_code(
+            &approve_registration(&server, &a_reg_id, &admin2.token).await,
+            403,
+        );
+        assert_status_code(
+            &approve_registration(&server, &u_reg_id, &admin.token).await,
+            200,
+        );
+        assert_status_code(
+            &approve_registration(&server, &a_reg_id, &admin.token).await,
+            200,
+        );
 
         // Both successfully registered
-        let event_res = send_get(&server, &format!("/api/v1/events/{event_pid}"), None).await;
-        let event_json: Value = parse_json(&event_res);
-        assert_eq!(event_json["registered_count"], 2);
+        assert_eq!(registered_count(&server, &event_pid).await, 2);
     })
     .await;
 }
@@ -811,18 +809,8 @@ async fn test_p13_f10_f11_attendee_registration_blocks_subsequent_speaker_applic
 
         let user_client = TestClient::new(&server, Some(&user.token));
 
-        // 1. User registers as Attendee -> 201
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
-        let reg_id = parse_json::<Value>(&reg_res)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        // 1. User applies as Attendee -> 201 pending
+        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // 2. User attempts Speaker proposal -> 409 participation_conflict
         let sub_res = user_client
@@ -834,13 +822,8 @@ async fn test_p13_f10_f11_attendee_registration_blocks_subsequent_speaker_applic
         assert_status_code(&sub_res, 409);
         assert_error_code(&sub_res, "participation_conflict");
 
-        // 3. User cancels Attendee registration -> 200
-        let cancel_res = user_client
-            .post(
-                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
-                &json!({}),
-            )
-            .await;
+        // 3. User withdraws pending Attendee application -> 200
+        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
         assert_status_code(&cancel_res, 200);
 
         // 4. Now Speaker proposal succeeds -> 201
@@ -883,13 +866,8 @@ async fn test_p14_f11_f12_pending_speaker_proposal_blocks_attendee_registration(
             .unwrap()
             .to_string();
 
-        // 2. User attempts attendee registration -> 409 participation_conflict
-        let reg_fail = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // 2. User attempts attendee application -> 409 participation_conflict
+        let reg_fail = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_fail, 409);
         assert_error_code(&reg_fail, "participation_conflict");
 
@@ -902,14 +880,8 @@ async fn test_p14_f11_f12_pending_speaker_proposal_blocks_attendee_registration(
             .await;
         assert_status_code(&withdraw_res, 200);
 
-        // 4. User can now register as attendee -> 201
-        let reg_success = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_success, 201);
+        // 4. User can now apply as attendee -> 201 pending
+        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
     })
     .await;
 }
@@ -949,13 +921,8 @@ async fn test_p15_f11_f13_approved_speaker_cannot_register_as_attendee() {
             .await;
         assert_status_code(&app_res, 200);
 
-        // User attempts attendee registration -> 409 participation_conflict
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // User attempts attendee application -> 409 participation_conflict
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 409);
         assert_error_code(&reg_res, "participation_conflict");
     })

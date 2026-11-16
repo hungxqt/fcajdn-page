@@ -1,3 +1,4 @@
+mod migration;
 mod models;
 mod queue;
 mod requests;

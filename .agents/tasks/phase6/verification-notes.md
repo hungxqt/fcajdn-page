@@ -296,7 +296,7 @@ Completed final Phase 6 + P6-R closeout across waves (#46–#64, 2026-11-15):
   - `frontend/.gitignore`: ignores `dist`/`dist/`.
   - `deploy/monitoring/queries.sql`: Query 6 replaces legacy `speaker_without_profile` with `approved_speaker_count_drift` (`event_participations` `speaker`/`approved`); added Query 8 (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`). Verified against `event_platform_development` (`ON_ERROR_STOP=1`, exit 0, all drift/invariant columns `0`).
   - `deploy/postgres/harden.sql`: revokes `DELETE` on `speaker_submission_files` and freezes `speaker_applications`, `speaker_profiles` (`REVOKE INSERT, UPDATE, DELETE FROM app_runtime`).
-  - `docs/SYSTEM_DESIGN_v1.3_REVIEW.md`: prepended historical baseline status note (`3a495eb`, findings resolved in v1.3 + Phase 6 closeout).
+  - `docs/SYSTEM_DESIGN_v1.3_REVIEW.md`: prepended historical baseline status note (`3a495eb`). Superseded at `ce151f1`: the note no longer claims closure; the per-finding status table (documentation resolved vs implementation gap open) lives in that file and in `docs/IMPLEMENTATION_BACKLOG_v1.3.md`.
 - **CI MinIO service (`#55`, `.github/workflows/ci.yaml`):**
   - Added `services.minio` (`minio/minio`, `command: server /data`, `MINIO_ROOT_USER`/`MINIO_ROOT_PASSWORD=minioadmin`, port `9000:9000`, healthcheck `mc ready local`), `STORAGE_*` env vars, and `Create MinIO test bucket` (`minio/mc` creating `local/event-platform-test`) before `cargo test --workspace`. Validated with PyYAML `yaml.safe_load`.
 - **Live MinIO integration suite (`#51`, `tests/requests/submission_files.rs`, `tests/requests/mod.rs`):**
@@ -311,3 +311,25 @@ Completed final Phase 6 + P6-R closeout across waves (#46–#64, 2026-11-15):
   - Frontend: `npm run lint` clean, `npm test` (`Test Files 4 passed`, `Tests 13 passed` in 5.47s), `npm run build` clean (`2139` modules, 1.96s).
   - Backend: `cargo fmt --all -- --check` exit 0; `cargo clippy --all-targets -- -D warnings` exit 0; `cargo test --workspace` **`863 passed; 0 failed; 1 ignored`** (`src/lib.rs`: 147 passed / 1 ignored `argon2id_release_timing`, `tests/mod.rs`: 404 passed incl. 7/7 live MinIO tests, `tests_e2e/main.rs`: 312 passed); `local/event-platform-test` & `local/event-platform-dev` buckets empty.
   - Security & Config: `cargo audit` (526 deps / 1,509 advisories, 0 vulns, 1 allowed warning `RUSTSEC-2024-0449`), `cargo deny check` (`advisories ok, bans ok, licenses ok, sources ok`), `docker compose config --quiet` (dev + prod `--profile local`), 11 migrations on `event_platform_development` + `deploy/monitoring/queries.sql` (`ON_ERROR_STOP=1`, 0 drift / 0 Query 8 invariants). Note: `deploy/.env.prod.local` stays gitignored.
+
+## Post-`ce151f1` v1.3 Remediation & Verification Log (2026-11-15)
+
+Following the documentation acceptance review at baseline `ce151f1`, the v1.3 & Phase 6 remediation backlog (`BL-01..BL-17` / `V27–V53`, `F01–F12`, `V52`) was implemented in the working tree on `main` and verified **after the final code edit**:
+
+| Check | Exact Scope & Conditions | Observed Result |
+|---|---|---|
+| `cargo fmt --all -- --check` | Workspace formatting check | Exit `0` |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Workspace clippy with `-D warnings` | Exit `0` |
+| `cargo test --lib` | Unit tests (debug build) | Exit `0` — **`153 passed; 0 failed; 1 ignored`** (`services::identity::tests::argon2id_release_timing`, `17.05s`) |
+| `cargo test --test mod -- --test-threads=1` | Integration suite against Docker PostgreSQL 17 (`55432`) & local MinIO (`9000`, incl. STS Policy B without `s3:ListBucket`) + Mailpit | Exit `0` — **`442 passed; 0 failed; 0 ignored`** (`442.61s`) |
+| `cargo test --test mod requests::submission_files::minio_slow_put_spanning_expiry_and_grace_purge_behavior -- --nocapture --test-threads=1` | Slow-PUT timing diagnostic on local MinIO (NOT AWS S3) | Exit `0` (`9.05s`): `25 MiB (26214400 bytes) PUT=393ms, complete_upload=40ms (ttl=600s, grace=3600s)` |
+| `cargo test --test e2e -- --test-threads=1` | E2E matrix (`tests_e2e/`) against Docker PostgreSQL 17 & local MinIO | Exit `0` — **`312 passed; 0 failed; 0 ignored`** (`144.00s`) |
+| `bash deploy/rehearsals/test_m5_gate_and_release.sh` | Real PostgreSQL 17 DDL/queries + host script checks for `deploy/m5_gate.sh` (`TC-MIG-05 a..h`, incl. 3 tamper cases) & `deploy/release.sh --maintenance` (`TC-MIG-09`), with **stubbed `docker compose` CLI** | Exit `0` (all assertions passed; does **not** substitute for live multi-container Docker Compose cutover log) |
+| `frontend`: `npm run lint`, `npm test -- --run`, `npm run build` | ESLint, Vitest component/lib tests, Vite production bundle | Exit `0` (`4` test files, **`24 passed`**, `6.91s`; build `1.21s`) |
+| PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)` | `ix_event_participations_user_event` (`btree (user_id, event_id, participation_type)`) from `m20261306_000001_add_participation_user_event_index.rs` | Index Scan using `ix_event_participations_user_event` (`Planning Time: 3.342 ms`, `Execution Time: 0.034 ms`) |
+
+**External / Decision Boundaries Still Pending:**
+- **Live AWS S3:** `V27` (retry/404 behavior under real S3), `V28` AWS S3 leg (Policy B without `s3:ListBucket`), and `V35` AWS S3 WAN max-PUT behavior remain **Pending** (all local checks ran against MinIO / mock HTTP server).
+- **Release Argon2 benchmark (`V11`):** `argon2id_release_timing` remains `#[ignore]` in debug `--lib`.
+- **Live multi-container Compose cutover (`V51`):** `test_m5_gate_and_release.sh` uses a stubbed `docker compose` CLI; full multi-container stop-before-migrate transcript against a running older image remains **Pending** operational rehearsal.
+- **Open Product & Risk Decisions:** `Q47`, `Q48`, `Q49`, `Q50`+`Q39`, `Q51` (DB audit part / `V53`), and `Q44` / `ADR-022` / `V26` (`Risk Acceptance Proposed`).

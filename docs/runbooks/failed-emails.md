@@ -1,6 +1,6 @@
 # Runbook: Failed Notification & Auth Emails
 
-Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_pending_stale_1h_gt_0`, or when `deploy/monitoring/queries.sql` shows growing `email_notifications` rows in `failed` or overdue `pending`.
+Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_pending_stale_1h_gt_0`, or when `deploy/monitoring/queries.sql` shows growing `email_notifications` rows in `failed` or overdue `pending`. Since v1.4, `email_notifications` includes both broadcast `event_published` notifications and single-recipient transactional emails (`attendee_application_received`, `attendee_application_reviewed`).
 
 ## 1. Triage (Read-Only)
 
@@ -13,6 +13,7 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
    - `GET /api/v1/admin/events/<event_id>/notification-summary`
    - `GET /api/v1/admin/email-notifications?status=failed&page=1&per_page=50`
      (Returns masked emails `l***@example.com`, `attempts`, `last_error_code`, and `last_error`.)
+   Note: rows marked `status = 'skipped'` with `skipped_reason = 'event_not_published'` or `'application_status_changed'` (applicant withdrew/cancelled or decision changed before dispatch) are normal terminal states and must not be retried.
 2. Check worker logs for structured SMTP errors (`outcome`, `error_code`, `email_notification_id`):
    ```sh
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --no-log-prefix --tail=200 worker \

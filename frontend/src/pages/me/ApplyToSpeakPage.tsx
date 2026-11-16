@@ -80,7 +80,10 @@ export function ApplyToSpeakPage() {
 
   const participation = event.viewer?.participation ?? null;
   const activeAttendee =
-    participation?.type === 'attendee' && participation.status === 'registered';
+    participation?.type === 'attendee' &&
+    (participation.status === 'registered' || participation.status === 'pending');
+  const pendingAttendee =
+    participation?.type === 'attendee' && participation.status === 'pending';
   const activeSpeaker =
     participation?.type === 'speaker' &&
     (participation.status === 'pending' || participation.status === 'approved');
@@ -109,11 +112,13 @@ export function ApplyToSpeakPage() {
       {activeAttendee ? (
         <Card>
           <Alert tone="warning" title="Không thể nộp đề xuất diễn giả lúc này">
-            Bạn đang giữ vé tham dự cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng hủy vé tham dự trước.
+            {pendingAttendee
+              ? 'Bạn đang có đơn đăng ký tham dự chờ duyệt cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng rút đơn đăng ký trước.'
+              : 'Bạn đang giữ vé tham dự cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng hủy vé tham dự trước.'}
           </Alert>
           <div className="flex gap-2 mt-4">
             <Link to={`/events/${event.id}`} className="btn btn-primary">
-              Quay lại sự kiện để hủy vé
+              {pendingAttendee ? 'Quay lại sự kiện để rút đơn' : 'Quay lại sự kiện để hủy vé'}
             </Link>
             <Link to="/me/participations" className="btn btn-secondary">
               Tham gia của tôi

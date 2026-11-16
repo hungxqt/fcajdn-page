@@ -1,32 +1,34 @@
-# Phase 6 checkpoint: Production Readiness (v1.3 + P6-R Closeout complete 2026-11-15)
+# Phase 6 checkpoint: Production Readiness (v1.3 + Phase 6 Remediation Implemented 2026-11-15; Phase 6 Acceptance = Pending)
 
-Read this first, then `PLAN.md` (decisions P1–P11), `verification-notes.md` (`## ws-A` .. `## Final Closeout (v1.3 + P6-R)`), `REPORT.md`, and `review-a.md`..`review-c.md`. Everything another agent needs to continue is here.
+Read this first, then `PLAN.md` (decisions P1–P11), `verification-notes.md` (`## ws-A` .. `## 10. Post-ce151f1 v1.3 Remediation & Verification Log`), `REPORT.md`, and `review-a.md`..`review-c.md`. Everything another agent needs to continue is here.
 
 ## 1. Status
 
 | Step | Where | Review | State |
 |---|---|---|---|
 | Plan | `main` `39bcc25` | — | done |
-| WS-A: image, nginx, prod compose, DB roles, release/smoke | `main` `f27fefc` → `b72b283` | `review-a.md`: **APPROVED** | done (all A4 + MAJOR-1/2 + m1–m10 verified; extended `smoke.sh` 1–10 + `harden.sql` live verified) |
-| WS-B: backup/restore drill, JSON logs, monitoring, runbooks | `main` `83029f2` → `800e0ec` | `review-b.md`: **APPROVED** (re-review of `800e0ec`) | done (`queries.sql` Query 6/8, `restore.sh` `0\|0\|0\|0`, runbooks reconciled for v1.3/S3) |
+| WS-A: image, nginx, prod compose, DB roles, release/smoke | `main` `f27fefc` → `b72b283` | `review-a.md`: **APPROVED** | done (`--maintenance` + `deploy/m5_gate.sh` added post-`ce151f1`) |
+| WS-B: backup/restore drill, JSON logs, monitoring, runbooks | `main` `83029f2` → `800e0ec` | `review-b.md`: **APPROVED** (re-review of `800e0ec`) | done (`queries.sql` Query 6/8 incl. V38 `completed`+`pending`, `restore.sh` `0\|0\|0\|0`, runbooks reconciled) |
 | WS-C: k6 load test, `cargo audit`/`deny`, header and CORS checks | `main` `df4b2e0` → `49badaa` (+ n1) | `review-c.md`: **APPROVED** (re-review of `49badaa`) | done (5-scenario v1.3 k6 rerun + `docs/load-test-report.md`, `cargo audit`/`deny` on 526 crates) |
-| WS-D: Opus security review, then fixes | `main` `034f89f` (`docs/security-review.md`) | baseline 0 HIGH, 4 MEDIUM; v1.3 delta 0 HIGH, 0 MEDIUM | done (v1.3 + P6-R Security Delta Review & live checks complete) |
-| Integration & Closeout (v1.3 + P6-R) | working tree (`3a495eb` + v1.3/Phase 6) | Wave 1–3 verified | **done** (Dockerfile SPA, CI Postgres+Mailpit+MinIO, 7/7 live MinIO suite, `harden.sql` + `queries.sql`, 10-check `smoke.sh`, 5-scenario k6 rerun, restore drill, full `docs/*` & `.agents/*` sync) |
+| WS-D: Opus security review, then fixes | `main` `034f89f` (`docs/security-review.md`) | baseline 0 HIGH, 4 MEDIUM; post-remediation 0 HIGH, 0 MEDIUM | done (v1.3 delta + `V52`/`F01..F12` synced) |
+| Post-`ce151f1` v1.3 Remediation & Local Verification | uncommitted working tree atop `ce151f1` | 3 independent Swarm reviewers (`reviewer-consistency`, `reviewer-functional`, `reviewer-security`): **0 HIGH / 0 MEDIUM** | **Implemented & Locally Verified** (`Phase 6 Acceptance = Pending` until external AWS S3 `V27/V28/V35`, release `V11`, live Compose cutover `V51`, and open `Q47–Q51`/`Q39`/`Q44` are resolved) |
 
-- **Git:** v1.3 Milestone 1–5 + Phase 6 + P6-R closeout changes are in the local working tree (`3a495eb` + uncommitted closeout work; `wip/phase6-ws-a-review-fixes` ref does not exist).
+- **Git:** v1.3 Milestone 1–6 + Phase 6 + P6-R + post-`ce151f1` remediation (`BL-01..BL-17`) changes sit uncommitted on `main` atop HEAD `ce151f1` (`wip/phase6-ws-a-review-fixes` ref does not exist).
 - **Runtime state:**
   - The dev server (`start --all`) is **stopped**.
   - Production & loadtest Compose stacks (`event-platform-prod`, `event-platform-loadtest`) are **down** (`down -v`, zero leftover containers or volumes; `deploy/backups/` is empty).
-  - The dev Compose services (`web-source-postgres-1` on `55432`, `web-source-mailpit-1` on `1025`/`8025`, `web-source-minio-1` on `9000`/`9001`, plus `web-source-minio-init-1` Exited 0) are running with healthy status and empty `event-platform-dev` / `event-platform-test` buckets.
-  - Image `event-platform:3a495eb` (v1.3 with `frontend/dist`) was built and verified locally.
+  - The dev Compose services (`web-source-postgres-1` on `55432`, `web-source-mailpit-1` on `1025`/`8025`, `web-source-minio-1` on `9000`/`9001`, plus `web-source-minio-init-1` Exited 0) are running healthy.
   - `deploy/.env.prod.local` stays local-only and **git-ignored** (matched by `.gitignore` `.env.*`). Generate secrets with `openssl rand -hex`; `-base64` adds CRLF on Git for Windows and breaks `JWT_SECRET`.
-- **Last green gates (v1.3 + P6-R Closeout, 2026-11-15):**
-  - `cargo fmt --all -- --check`: exit 0
-  - `cargo clippy --all-targets -- -D warnings`: exit 0 (note: on Windows `x86_64-pc-windows-msvc`, unset `CC`/`CXX` first so `aws-lc-sys` links cleanly with MSVC)
-  - Rust `cargo test --workspace`: **863 passed; 0 failed; 1 ignored** (`147` lib unit / `1` ignored `argon2id_release_timing`, `404` integration including `7/7` live-MinIO `submission_files` tests, `312` E2E)
-  - Frontend (`frontend/`): `npm run lint` clean, `npm test` (`4` files, `13` passed), `npm run build` clean (`frontend/dist/` ignored by `frontend/.gitignore`)
-  - Security & Schema: `cargo audit` (526 crates / 1,509 advisories, 0 vulns, 1 allowed warning `RUSTSEC-2024-0449`), `cargo deny check` (`advisories ok, bans ok, licenses ok, sources ok`), `docker compose config --quiet` (dev + prod `--profile local`), `deploy/monitoring/queries.sql` (`ON_ERROR_STOP=1` on `event_platform_development` with 11 migrations: 0 drift, all 5 Query 8 invariants 0)
-  - Live prod drills: `release.sh --local`, 10-check `smoke.sh` (check 11 skipped on dummy `STORAGE_ENDPOINT`), `app_runtime` `permission denied` check (`DELETE speaker_submission_files`, `INSERT speaker_applications`), `backup.sh` + `restore.sh` (`0|0|0|0`, `RESTORE DRILL PASSED` in 15s), 5-scenario k6 suite (`LOADTEST SUITE PASSED`, `25|25|5|5|60|0|0|0`, `ops_report` `healthy: true`), clean `down -v`.
+- **Latest Verified Gates After Final Code Edit (2026-11-15):**
+  - `cargo fmt --all -- --check`: exit `0`
+  - `cargo clippy --workspace --all-targets -- -D warnings`: exit `0` (Windows `x86_64-pc-windows-msvc`: unset `CC`/`CXX` first so `aws-lc-sys` links cleanly with MSVC)
+  - `cargo test --lib`: exit `0` — **`153 passed; 0 failed; 1 ignored`** (`services::identity::tests::argon2id_release_timing`, `17.05s`)
+  - `cargo test --test mod -- --test-threads=1`: exit `0` — **`442 passed; 0 failed; 0 ignored`** (`442.61s`, incl. `tc_mig_01..07_and_08`, `queue::db_roles::*`, MinIO STS Policy B `V28`, quota/grace/TTL/retention, `role_concurrency::*`, `tc_role_07..09`, `tc_az_04/10`, `tc_sub_09`, `tc_noti_09`, `auth_timing::*`)
+  - Slow-PUT timing (`cargo test --test mod requests::submission_files::minio_slow_put_spanning_expiry_and_grace_purge_behavior -- --nocapture --test-threads=1`): exit `0` (`9.05s`), `25 MiB (26214400 bytes) PUT=393ms, complete_upload=40ms (ttl=600s, grace=3600s)` *(MinIO only, not AWS S3)*
+  - `cargo test --test e2e -- --test-threads=1`: exit `0` — **`312 passed; 0 failed; 0 ignored`** (`144.00s`)
+  - `bash deploy/rehearsals/test_m5_gate_and_release.sh`: exit `0` — `TC-MIG-05 (a..h)` (incl. 3 tamper cases) & `TC-MIG-09` host checks against real PG 17 with **stubbed `docker compose` CLI**
+  - Frontend (`frontend/`): `npm run lint` exit `0`, `npm test -- --run` exit `0` (`Test Files 4 passed`, **`24 passed`** in `6.91s`), `npm run build` exit `0` (`1.21s`)
+  - PostgreSQL `EXPLAIN (ANALYZE, BUFFERS)`: `ix_event_participations_user_event` (`btree (user_id, event_id, participation_type)`) used via Index Scan (`Planning Time: 3.342 ms`, `Execution Time: 0.034 ms`).
 
 ## 2. What WS-A built (`f27fefc`)
 
@@ -81,14 +83,15 @@ Read this first, then `PLAN.md` (decisions P1–P11), `verification-notes.md` (`
 | API queue pool is 5 (design 13.5 says 2–3) | `API_QUEUE_MAX_CONNECTIONS` default 2 | **yes** |
 | Deferred to WS-B | (1) `app_runtime` can't read `loco_queue.pg_loco_queue`, so the monitoring queries need a grant or must run as `app_queue`; (2) the per-database `search_path` isn't in `pg_dump`, so re-run it after restoring into a new database; (3) if `QUEUE_URL` points at `app_owner`, a second queue is silently created in `public`. Document it in the runbook. | — |
 
-## 4. Final Closeout Status (2026-11-15)
+## 4. Post-`ce151f1` Remediation & Remaining External/Product Gates (2026-11-15)
 
-All Phase 6 workstreams (WS-A..WS-D), historical `review-a`..`review-c` review fixes, v1.3 M1–M5 integration, and P6-R closeout tasks are **complete** and verified:
+Following the documentation review baseline at `ce151f1`, all implementation & automated local verification items in `docs/IMPLEMENTATION_BACKLOG_v1.3.md` (`BL-01..BL-17`) were completed in the uncommitted working tree on `main` and approved (`0 HIGH / 0 MEDIUM`) by the three independent Swarm reviewers (`reviewer-consistency`, `reviewer-functional`, `reviewer-security`).
 
-1. **Historical WS-A..WS-D work:** Merged into `main` (`b72b283` / `a2d2e07`, `800e0ec`, `49badaa`, `3a495eb`); `wip/phase6-ws-a-review-fixes` was cleaned up.
-2. **Wave 1 closeout:** `frontend/.gitignore` (`dist`/`dist/`), `deploy/postgres/harden.sql` (`REVOKE DELETE` on `speaker_submission_files` + M3 freeze on `speaker_applications`/`speaker_profiles`), `deploy/monitoring/queries.sql` (Query 6 `approved_speaker_count_drift` + Query 8 `speaker_submission_files`), `docs/SYSTEM_DESIGN_v1.3_REVIEW.md` historical baseline note, `docs/SYSTEM_DESIGN.md` / `docs/security-review.md` / `docs/runbooks/*` v1.3 + P6-R reconciliation, `deploy/loadtest/*` & `deploy/smoke.sh` extensions, and 7 live-MinIO integration tests (`tests/requests/submission_files.rs`).
-3. **Wave 2 & Final Gate closeout:** `.github/workflows/ci.yaml` (`minio` service + `event-platform-test` bucket + `STORAGE_*`), live `release.sh --local` + 10-check `smoke.sh` + live `app_runtime` grant rejection + `backup.sh`/`restore.sh` (`0|0|0|0`) + 5-scenario k6 suite + `docs/load-test-report.md` (2026-11-15), updated `docs/SYSTEM_DESIGN.md` + `docs/security-review.md`, and clean full gate (`863 passed; 0 failed; 1 ignored`, frontend 13/13, `cargo audit`/`deny` clean).
-4. **Remaining operator actions before production traffic:** Only environment/infrastructure provisioning steps in `docs/runbooks/go-live-checklist.md` (TLS cert, real S3 bucket ACLs/CORS/IAM, SES sandbox exit + DNS SPF/DKIM/DMARC, VM daemon `userland-proxy: false`, secret injection, `create_admin` CLI bootstrap, and target-VM capacity rerun). Remember `deploy/.env.prod.local` stays gitignored and never commit secrets.
+**Remaining gates before Phase 6 Acceptance can move from Pending to Passed:**
+1. **External Infrastructure:** Live AWS S3 staging runs for **V27**, **V28** (Policy B without `s3:ListBucket` on AWS S3), and **V35** (WAN slow PUT spanning expiry), or a written decision confirming MinIO for production.
+2. **Release Benchmark (`V11`):** Run `cargo test --release --lib services::identity::tests::argon2id_release_timing -- --ignored` in a release build.
+3. **Live Multi-Container Compose Cutover (`V51`):** Capture a live multi-container Compose stop-then-migrate transcript (`deploy/release.sh --maintenance`) against a running older binary (`test_m5_gate_and_release.sh` verified logic & PG-17 host checks with a stubbed `docker compose` CLI).
+4. **Open Product / Risk Owner Decisions:** `Q47` (account-wide upload quota), `Q48` (`completed`+`pending` retention), `Q49` (`time` filter semantics), `Q50`+`Q39` (legacy data retention & `V48` / `V50` physical `DROP`), `Q51` (DB audit `V53`), and formal risk-owner acceptance for `Q44` / `ADR-022` / `V26` (`Risk Acceptance Proposed`). Also retain `deploy/.env.prod.local` gitignored.
 
 ## 5. How the work was run (for future reference)
 

@@ -430,3 +430,114 @@ pub fn assert_error_code(response: &TestResponse, expected_code: &str) {
 pub fn parse_json<T: DeserializeOwned>(response: &TestResponse) -> T {
     response.json::<T>()
 }
+
+// ---------------------------------------------------------------------------------------------
+// v1.4 approval-based attendee registration helpers (API-17, API-20, API-50, API-51)
+// ---------------------------------------------------------------------------------------------
+
+/// A valid application `reason` (10..=1000 characters after trim, design 8.7.1).
+pub const VALID_REASON: &str = "I would like to attend to learn from the community.";
+
+/// The JSON body of a valid application (API-17).
+#[must_use]
+pub fn apply_body() -> Value {
+    json!({ "reason": VALID_REASON })
+}
+
+/// Submits an attendee application (API-17) with a valid `reason`.
+pub async fn apply_registration(server: &TestServer, event_pid: &str, token: &str) -> TestResponse {
+    send_post(
+        server,
+        &format!("/api/v1/events/{event_pid}/registrations"),
+        &apply_body(),
+        Some(token),
+    )
+    .await
+}
+
+/// Withdraws a `pending` application or cancels a `registered` one (API-20).
+pub async fn cancel_registration(
+    server: &TestServer,
+    registration_id: &str,
+    token: &str,
+) -> TestResponse {
+    send_post(
+        server,
+        &format!("/api/v1/me/registrations/{registration_id}/cancel"),
+        &json!({}),
+        Some(token),
+    )
+    .await
+}
+
+/// Approves an application as an Admin (API-50). The Admin must not be the applicant.
+pub async fn approve_registration(
+    server: &TestServer,
+    registration_id: &str,
+    admin_token: &str,
+) -> TestResponse {
+    send_post(
+        server,
+        &format!("/api/v1/admin/registrations/{registration_id}/approve"),
+        &json!({}),
+        Some(admin_token),
+    )
+    .await
+}
+
+/// Rejects an application as an Admin (API-51) with a mandatory `review_note`.
+pub async fn reject_registration(
+    server: &TestServer,
+    registration_id: &str,
+    admin_token: &str,
+    review_note: &str,
+) -> TestResponse {
+    send_post(
+        server,
+        &format!("/api/v1/admin/registrations/{registration_id}/reject"),
+        &json!({ "review_note": review_note }),
+        Some(admin_token),
+    )
+    .await
+}
+
+/// Applies (asserting `201 pending`) and returns the registration id.
+pub async fn apply_pending(server: &TestServer, event_pid: &str, token: &str) -> String {
+    let res = apply_registration(server, event_pid, token).await;
+    assert_status_code(&res, 201);
+    let body: Value = res.json();
+    assert_eq!(
+        body["status"], "pending",
+        "API-17 creates a pending application"
+    );
+    body["id"]
+        .as_str()
+        .expect("registration id in API-17 response")
+        .to_string()
+}
+
+/// Applies and has `admin_token` approve it (asserting `201 pending` then `200 registered`);
+/// returns the registration id. `admin_token` must belong to an Admin other than the applicant.
+pub async fn apply_and_approve(
+    server: &TestServer,
+    event_pid: &str,
+    user_token: &str,
+    admin_token: &str,
+) -> String {
+    let id = apply_pending(server, event_pid, user_token).await;
+    let res = approve_registration(server, &id, admin_token).await;
+    assert_status_code(&res, 200);
+    let body: Value = res.json();
+    assert_eq!(body["status"], "registered", "API-50 confirms the seat");
+    id
+}
+
+/// Reads `registered_count` from the public event detail (API-15).
+pub async fn registered_count(server: &TestServer, event_pid: &str) -> i64 {
+    let res = send_get(server, &format!("/api/v1/events/{event_pid}"), None).await;
+    assert_status_code(&res, 200);
+    let body: Value = res.json();
+    body["registered_count"]
+        .as_i64()
+        .expect("registered_count in EventView")
+}

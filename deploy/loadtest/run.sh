@@ -113,9 +113,10 @@ run_k6() {
     "$k6_image" run - < "$script"
 }
 
-echo "==> 3/5 Benchmarks: reads, contended_registration, contended_speaker_approval, file_upload_lifecycle, publish_fanout"
+echo "==> 3/5 Benchmarks: reads, contended_registration, contended_attendee_approval, contended_speaker_approval, file_upload_lifecycle, publish_fanout"
 run_k6 deploy/loadtest/reads.js
 run_k6 deploy/loadtest/contended_registration.js
+run_k6 deploy/loadtest/contended_attendee_approval.js
 run_k6 deploy/loadtest/contended_speaker_approval.js
 run_k6 deploy/loadtest/file_upload_lifecycle.js
 run_k6 deploy/loadtest/publish_fanout.js
@@ -123,20 +124,37 @@ run_k6 deploy/loadtest/publish_fanout.js
 echo "==> 4/5 Wait up to 20s for Mailpit deliveries from fan-out to drain"
 deadline=$((SECONDS + 20))
 while [ $SECONDS -lt $deadline ]; do
-  pending="$(psql_owner -tAc "SELECT COUNT(*) FROM email_notifications WHERE status IN ('pending', 'sending')" | tr -d ' \r\n')"
+  pending="$(psql_owner -tAc "SELECT (SELECT COUNT(*) FROM outbox_events WHERE status IN ('pending', 'processing')) + (SELECT COUNT(*) FROM email_notifications WHERE status IN ('pending', 'sending'))" | tr -d ' \r\n')"
   [ "$pending" = "0" ] && break
   sleep 1
 done
 
-echo "==> 5/5 Verifying contended counters, 19.3 invariants, and ops_report"
+echo "==> 5/5 Verifying contended counters, 19.3 + 19.3.6 invariants, V57 query plans, and ops_report"
 db_check="$(psql_owner -t -A -F '|' <<'SQL'
+WITH cutover AS (
+  SELECT COALESCE(
+    (SELECT to_timestamp(applied_at) FROM seaql_migrations WHERE version = 'm20261401_000001_attendee_applications'),
+    'infinity'::timestamptz
+  ) AS ts
+)
 SELECT
   (SELECT registered_count FROM events WHERE pid = '00000000-0000-4000-9000-000000000001'::uuid),
   (SELECT COUNT(*) FROM event_participations er
      JOIN events e ON e.id = er.event_id
     WHERE e.pid = '00000000-0000-4000-9000-000000000001'::uuid
       AND er.participation_type = 'attendee'
+      AND er.status = 'pending'),
+  (SELECT registered_count FROM events WHERE pid = '00000000-0000-4000-9000-000000000005'::uuid),
+  (SELECT COUNT(*) FROM event_participations er
+     JOIN events e ON e.id = er.event_id
+    WHERE e.pid = '00000000-0000-4000-9000-000000000005'::uuid
+      AND er.participation_type = 'attendee'
       AND er.status = 'registered'),
+  (SELECT COUNT(*) FROM event_participations er
+     JOIN events e ON e.id = er.event_id
+    WHERE e.pid = '00000000-0000-4000-9000-000000000005'::uuid
+      AND er.participation_type = 'attendee'
+      AND er.status = 'pending'),
   (SELECT approved_speaker_count FROM events WHERE pid = '00000000-0000-4000-9000-000000000003'::uuid),
   (SELECT COUNT(*) FROM event_participations ep
      JOIN events e ON e.id = ep.event_id
@@ -163,15 +181,35 @@ SELECT
        ON r.event_id = e.id AND r.participation_type = 'speaker'
      GROUP BY e.id
      HAVING e.approved_speaker_count <> COUNT(r.id) FILTER (WHERE r.status = 'approved')
-   ) speaker_drift);
+   ) speaker_drift),
+  (SELECT COUNT(*) FROM event_participations p, cutover c
+    WHERE p.participation_type = 'attendee' AND p.created_at >= c.ts
+      AND NOT EXISTS (SELECT 1 FROM attendee_applications a WHERE a.participation_id = p.id));
 SQL
 )"
-echo "loadtest DB verification (cap_count|reg_rows|spk_cap_count|spk_approved_rows|fanout_recipients|drift|missing_outbox|speaker_count_drift) = $db_check"
-# The project's database is fresh, so exactly the 60 seeded opted-in users receive the fan-out.
-[ "$db_check" = "25|25|5|5|60|0|0|0" ] || {
+echo "loadtest DB verification (submit_reg_count|submit_pending|appr_cap_count|appr_reg_rows|appr_pending_rows|spk_cap_count|spk_approved_rows|fanout_recipients|drift|missing_outbox|speaker_count_drift|orphan_attendee) = $db_check"
+# Fresh DB checks: 50 pending without seat hold, 25/25 approval split, 5/5 speaker split, 60 fan-out recipients, 0 drift/orphan anomalies.
+[ "$db_check" = "0|50|25|25|25|5|5|60|0|0|0|0" ] || {
   echo "loadtest DB assertion failed: $db_check" >&2
   exit 1
 }
+
+echo "==> V57 EXPLAIN (ANALYZE, BUFFERS) for pending_application_count & API-52 queue"
+psql_owner <<'SQL'
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT e.id, COUNT(*) FILTER (WHERE p.participation_type = 'attendee' AND p.status = 'pending')
+  FROM events e
+  LEFT JOIN event_participations p
+    ON p.event_id = e.id AND p.participation_type = 'attendee' AND p.status = 'pending'
+ GROUP BY e.id;
+
+EXPLAIN (ANALYZE, BUFFERS)
+SELECT p.id, p.pid, p.registered_at
+  FROM event_participations p
+ WHERE p.participation_type = 'attendee' AND p.status = 'pending'
+ ORDER BY p.registered_at ASC, p.id ASC
+ LIMIT 25;
+SQL
 
 docker compose --profile tools -f deploy/docker-compose.prod.yml --env-file "$env_file" \
   run --rm --no-deps api task ops_report

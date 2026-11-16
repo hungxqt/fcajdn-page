@@ -31,8 +31,9 @@ export const options = {
   },
   thresholds: {
     checks: ['rate==1'],
-    status_201: ['count==25'],
-    status_409: ['count==25'],
+    // v1.4 (TC-CON-06): 50 pending applications without holding seats on capacity=25.
+    status_201: ['count==50'],
+    status_409: ['count==0'],
     status_5xx: ['count==0'],
     status_other: ['count==0'],
     http_req_duration: ['p(95)<500'],
@@ -55,10 +56,13 @@ export default function () {
 
   const res = http.post(
     `${BASE_URL}/api/v1/events/${EVENT_PID}/registrations`,
-    null,
+    JSON.stringify({ reason: `Load test application from user ${__VU}: verifying non-blocking pending queue.` }),
     {
-      headers: { Authorization: `Bearer ${token}` },
-      responseCallback: http.expectedStatuses(201, 409),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      responseCallback: http.expectedStatuses(201),
     }
   );
 
@@ -73,7 +77,9 @@ export default function () {
   }
 
   check(res, {
-    '201 or 409 event_full': (r) =>
-      r.status === 201 || (r.status === 409 && r.body && r.body.indexOf('event_full') !== -1),
+    '201 pending without seat hold': (r) =>
+      r.status === 201 &&
+      r.json('status') === 'pending' &&
+      r.json('registered_at') === null,
   });
 }

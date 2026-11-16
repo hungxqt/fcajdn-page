@@ -1,4 +1,5 @@
 pub mod _entities;
+pub mod attendee_applications;
 pub mod email_notifications;
 pub mod event_participations;
 pub mod event_registrations;

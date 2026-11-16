@@ -201,3 +201,8 @@ settings:
     cleanup_batch_size: 100
     missing_object_reported_as_not_found: true
     storage_public_origin: <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>
+  registration:
+    reason_min_length: 10
+    reason_max_length: 1000
+    review_note_max_length: 1000
+    max_applications_per_event: 5

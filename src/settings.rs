@@ -10,7 +10,12 @@ use loco_rs::{
 };
 use serde::Deserialize;
 
-use crate::models::speaker_submission_files::MAX_DECLARED_SIZE_BYTES;
+use crate::models::{
+    attendee_applications::{REASON_MAX_LENGTH, REASON_MIN_LENGTH, REVIEW_NOTE_MAX_LENGTH},
+    speaker_submission_files::MAX_DECLARED_SIZE_BYTES,
+};
+
+pub const MAX_APPLICATIONS_PER_EVENT_LIMIT: u64 = 20;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct AppSettings {
@@ -22,6 +27,8 @@ pub struct AppSettings {
     pub notifications: NotificationSettings,
     #[serde(default)]
     pub submission_files: SubmissionFilesSettings,
+    #[serde(default)]
+    pub registration: RegistrationSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -413,6 +420,67 @@ impl SubmissionFilesSettings {
     }
 }
 
+/// `settings.registration` (design 13.4.4).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct RegistrationSettings {
+    pub reason_min_length: usize,
+    pub reason_max_length: usize,
+    pub review_note_max_length: usize,
+    pub max_applications_per_event: u64,
+}
+
+impl Default for RegistrationSettings {
+    fn default() -> Self {
+        Self {
+            reason_min_length: REASON_MIN_LENGTH,
+            reason_max_length: REASON_MAX_LENGTH,
+            review_note_max_length: REVIEW_NOTE_MAX_LENGTH,
+            max_applications_per_event: 5,
+        }
+    }
+}
+
+impl RegistrationSettings {
+    /// Validate `settings.registration` ranges (design 13.4.4).
+    ///
+    /// Configuration may only narrow the database CHECK constraints
+    /// (`REASON_MIN_LENGTH..=REASON_MAX_LENGTH`, `1..=REVIEW_NOTE_MAX_LENGTH`),
+    /// and `max_applications_per_event` must stay within `1..=20`.
+    ///
+    /// # Errors
+    /// A message containing `settings.registration.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if self.reason_min_length < REASON_MIN_LENGTH {
+            return Err(format!(
+                "settings.registration.reason_min_length must be at least {REASON_MIN_LENGTH}"
+            ));
+        }
+        if self.reason_max_length > REASON_MAX_LENGTH {
+            return Err(format!(
+                "settings.registration.reason_max_length must be at most {REASON_MAX_LENGTH}"
+            ));
+        }
+        if self.reason_min_length > self.reason_max_length {
+            return Err(
+                "settings.registration.reason_min_length must not exceed settings.registration.reason_max_length"
+                    .to_string(),
+            );
+        }
+        if !(1..=REVIEW_NOTE_MAX_LENGTH).contains(&self.review_note_max_length) {
+            return Err(format!(
+                "settings.registration.review_note_max_length must be between 1 and {REVIEW_NOTE_MAX_LENGTH}"
+            ));
+        }
+        if !(1..=MAX_APPLICATIONS_PER_EVENT_LIMIT).contains(&self.max_applications_per_event) {
+            return Err(format!(
+                "settings.registration.max_applications_per_event must be between 1 and {MAX_APPLICATIONS_PER_EVENT_LIMIT}"
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// What is wrong with the production secrets and URLs (an empty list means all fine). The
 /// messages never include the values.
 #[must_use]
@@ -584,6 +652,10 @@ impl AppSettings {
             .submission_files
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .registration
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
     }
 
@@ -627,6 +699,10 @@ mod tests {
         assert_eq!(s.notifications.send_timeout_seconds, 30);
         assert_eq!(s.notifications.outbox_retention_days, 30);
         assert_eq!(s.notifications.email_retention_days, 180);
+        assert_eq!(s.registration.reason_min_length, 10);
+        assert_eq!(s.registration.reason_max_length, 1000);
+        assert_eq!(s.registration.review_note_max_length, 1000);
+        assert_eq!(s.registration.max_applications_per_event, 5);
     }
 
     const GOOD_JWT: &str =
@@ -1073,5 +1149,50 @@ mod tests {
         assert_eq!(s.notifications.outbox_max_attempts, 6);
         assert_eq!(s.notifications.max_sends_per_second, 10);
         s.notifications.validate().unwrap();
+    }
+
+    #[test]
+    fn registration_settings_validation_rejects_out_of_range_and_accepts_narrowed() {
+        let reject = |edit: fn(&mut RegistrationSettings), key: &str| {
+            let mut r = RegistrationSettings::default();
+            edit(&mut r);
+            let err = r.validate().expect_err("expected validation failure");
+            assert!(err.contains(key), "missing {key} in: {err}");
+        };
+
+        reject(|r| r.reason_min_length = 9, "reason_min_length");
+        reject(|r| r.reason_max_length = 1001, "reason_max_length");
+        reject(
+            |r| {
+                r.reason_min_length = 100;
+                r.reason_max_length = 50;
+            },
+            "reason_min_length",
+        );
+        reject(|r| r.review_note_max_length = 0, "review_note_max_length");
+        reject(
+            |r| r.review_note_max_length = 1001,
+            "review_note_max_length",
+        );
+        reject(
+            |r| r.max_applications_per_event = 0,
+            "max_applications_per_event",
+        );
+        reject(
+            |r| r.max_applications_per_event = 21,
+            "max_applications_per_event",
+        );
+
+        let mut narrowed = RegistrationSettings {
+            reason_min_length: 20,
+            reason_max_length: 500,
+            review_note_max_length: 200,
+            max_applications_per_event: 3,
+        };
+        narrowed.validate().unwrap();
+        narrowed.max_applications_per_event = 1;
+        narrowed.validate().unwrap();
+        narrowed.max_applications_per_event = 20;
+        narrowed.validate().unwrap();
     }
 }

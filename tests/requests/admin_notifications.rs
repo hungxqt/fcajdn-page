@@ -268,6 +268,64 @@ async fn summary_of_an_event_without_outbox_has_null_outbox_fields_and_zero_coun
 
 #[tokio::test]
 #[serial]
+async fn tc_noti_09_summary_of_published_event_with_purged_outbox_and_emails_returns_null_outbox_and_counts(
+) {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "noti09-boss@example.com").await;
+        let user = create_user(&ctx, "noti09-user@example.com", TEST_PASSWORD, true).await;
+
+        let pid = insert_event(&ctx, boss, "published", &[]).await;
+        let event_id = row(&ctx, &pid).await.id;
+        let other_pid = insert_event(&ctx, boss, "published", &[]).await;
+        let other_id = row(&ctx, &other_pid).await.id;
+
+        // No outbox_events row exists for `event_id` (simulating purged outbox retention),
+        // while 3 email_notifications rows remain (2 sent, 1 failed).
+        email_row(
+            &ctx,
+            user.id,
+            event_id,
+            "s1@example.com",
+            &[("status", "'sent'"), ("sent_at", "now()")],
+        )
+        .await;
+        email_row(
+            &ctx,
+            user.id,
+            event_id,
+            "s2@example.com",
+            &[("status", "'sent'"), ("sent_at", "now()")],
+        )
+        .await;
+        email_row(&ctx, user.id, event_id, "f1@example.com", FAILED).await;
+        // Another event's email row must not be included.
+        email_row(&ctx, user.id, other_id, "other@example.com", FAILED).await;
+
+        let (status, body) = summary(&request, &token, &pid).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(
+            body,
+            json!({
+                "event_id": pid,
+                "outbox_status": null,
+                "outbox_attempts": null,
+                "fanout_cursor": null,
+                "fanout_upper_bound": null,
+                "recipients_created": null,
+                "total": 3,
+                "pending": 0,
+                "sending": 0,
+                "sent": 2,
+                "failed": 1,
+                "skipped": 0
+            })
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn summary_of_an_unknown_or_malformed_event_is_404() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = admin(&request, &ctx, "boss@example.com").await;
@@ -368,11 +426,13 @@ async fn list_defaults_to_failed_masks_the_address_and_shows_the_event() {
                 "id",
                 "last_error",
                 "last_error_code",
+                "notification_type",
                 "recipient_email",
                 "sent_at",
                 "status"
             ]
         );
+        assert_eq!(item["notification_type"], "event_published");
         assert_eq!(item["status"], "failed");
         assert_eq!(item["recipient_email"], "l***@rcpt.test");
         assert_eq!(item["attempts"], 5);
@@ -591,6 +651,7 @@ async fn retry_of_a_failed_email_answers_202_pending_then_the_job_sends_it() {
         assert_eq!(status, 202, "{body}");
         // The response is the reset row, whatever the (inline) worker did next.
         assert_eq!(body["id"], pid);
+        assert_eq!(body["notification_type"], "event_published");
         assert_eq!(body["status"], "pending");
         assert_eq!(body["attempts"], 0);
         assert!(body["last_error_code"].is_null() && body["last_error"].is_null());
@@ -734,8 +795,113 @@ async fn opted_in_signup_then_publish_sends_one_email_and_the_summary_shows_it()
         assert_eq!(summary["failed"], 0);
         // #44 shows it under `sent`, masked.
         let (_, listed) = list(&request, &token, &[("status", "sent"), ("event_id", &pid)]).await;
+        assert_eq!(listed["data"][0]["notification_type"], "event_published");
         assert_eq!(listed["data"][0]["recipient_email"], "y***@rcpt.test");
         assert_eq!(listed["data"][0]["event"]["title"], "Launch Day");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn summary_excludes_attendee_application_emails_and_list_reports_notification_type() {
+    request::<App, _, _>(|request, ctx| async move {
+        let f = fixture(&request, &ctx).await;
+
+        let dedupe = format!("'event.published:{}'", f.event_a.1);
+        let outbox_sql = crate::support::outbox_insert_sql(
+            f.event_a.1,
+            &[
+                ("dedupe_key", dedupe.as_str()),
+                ("status", "'processed'"),
+                ("processed_at", "now()"),
+                ("recipients_created", "1"),
+            ],
+        );
+        execute(&ctx, &outbox_sql, vec![]).await;
+
+        // One broadcast event_published row (sent) plus two transactional attendee_application_* rows.
+        email_row(
+            &ctx,
+            f.user_id,
+            f.event_a.1,
+            "pub@rcpt.test",
+            &[("status", "'sent'"), ("sent_at", "now()")],
+        )
+        .await;
+        email_row(
+            &ctx,
+            f.user_id,
+            f.event_a.1,
+            "recv@rcpt.test",
+            &[
+                ("notification_type", "'attendee_application_received'"),
+                ("dedupe_key", "'attendee_application_received:9001'"),
+                ("status", "'sent'"),
+                ("sent_at", "now()"),
+            ],
+        )
+        .await;
+        let rev_failed_pid = email_row(
+            &ctx,
+            f.user_id,
+            f.event_a.1,
+            "rev@rcpt.test",
+            &[
+                ("notification_type", "'attendee_application_reviewed'"),
+                (
+                    "dedupe_key",
+                    "'attendee_application_reviewed:9001:rejected'",
+                ),
+                ("status", "'failed'"),
+                ("attempts", "3"),
+                ("failed_at", "now()"),
+                ("last_error_code", "'smtp_permanent'"),
+                ("last_error", "'smtp_permanent'"),
+            ],
+        )
+        .await;
+
+        // Summary (#43) counts strictly `event_published`, unaffected by transactional emails.
+        let (status, sum_body) = summary(&request, &f.token, &f.event_a.0).await;
+        assert_eq!(status, 200, "{sum_body}");
+        assert_eq!(sum_body["recipients_created"], 1);
+        assert_eq!(sum_body["total"], 1);
+        assert_eq!(sum_body["sent"], 1);
+        assert_eq!(sum_body["failed"], 0);
+        assert_eq!(sum_body["pending"], 0);
+        assert_eq!(sum_body["sending"], 0);
+        assert_eq!(sum_body["skipped"], 0);
+
+        // Email list (#44) exposes `notification_type` for both broadcast and transactional rows.
+        let (code, failed_list) = list(
+            &request,
+            &f.token,
+            &[("status", "failed"), ("event_id", &f.event_a.0)],
+        )
+        .await;
+        assert_eq!(code, 200, "{failed_list}");
+        assert_eq!(ids(&failed_list), vec![rev_failed_pid]);
+        assert_eq!(
+            failed_list["data"][0]["notification_type"],
+            "attendee_application_reviewed"
+        );
+
+        let (code, sent_list) = list(
+            &request,
+            &f.token,
+            &[("status", "sent"), ("event_id", &f.event_a.0)],
+        )
+        .await;
+        assert_eq!(code, 200, "{sent_list}");
+        let mut types: Vec<&str> = sent_list["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["notification_type"].as_str().unwrap())
+            .collect();
+        types.sort_unstable();
+        assert_eq!(types, ["attendee_application_received", "event_published"]);
     })
     .await;
 }

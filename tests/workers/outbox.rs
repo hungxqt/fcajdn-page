@@ -23,17 +23,29 @@ use std::{
 
 use event_platform::{
     app::App,
-    models::{_entities::outbox_events, outbox_events::OutboxStatus},
-    services::outbox::{self, BatchStep},
+    authz::{AccountStatus, Actor, Role},
+    models::{
+        _entities::{email_notifications, outbox_events},
+        outbox_events::OutboxStatus,
+    },
+    services::{
+        begin_locking_tx,
+        outbox::{self, BatchStep, SingleRecipientStep},
+        participation,
+    },
     settings::{AppSettings, NotificationSettings},
     workers::outbox_dispatch::{OutboxDispatchArgs, OutboxDispatchWorker},
 };
 use loco_rs::{app::AppContext, bgworker::BackgroundWorker, testing::prelude::*};
-use sea_orm::{ConnectionTrait, DbBackend, EntityTrait, Statement, TransactionTrait};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter, Statement, TransactionTrait,
+};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{create_admin, insert_event, log_capture, outbox_insert_sql, row};
+use crate::support::{
+    create_admin, create_user, insert_event, log_capture, outbox_insert_sql, row, TEST_PASSWORD,
+};
 
 // ---------------------------------------------------------------------------------------------
 // helpers (shared with outbox_publish.rs)
@@ -1473,10 +1485,10 @@ impl Drop for Undo {
 
 /// Restores `ck_outbox_events_type` (and removes any row that would violate it).
 const RESTORE_TYPE_CHECK: &str =
-    "DELETE FROM outbox_events WHERE event_type <> 'event.published'; \
+    "DELETE FROM outbox_events WHERE event_type NOT IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed'); \
      ALTER TABLE outbox_events DROP CONSTRAINT IF EXISTS ck_outbox_events_type; \
      ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_type \
-     CHECK (event_type IN ('event.published'))";
+     CHECK (event_type IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed'))";
 
 /// Removes the trigger that makes the `processed` write fail.
 const REMOVE_WRITE_FAULT: &str = "DROP TRIGGER IF EXISTS ws_e_fail_processed ON outbox_events; \
@@ -1618,6 +1630,242 @@ async fn perform_returns_err_when_the_result_cannot_be_written_and_the_sweep_rec
         assert_eq!((done.status.as_str(), done.attempts), ("processed", 2));
         assert_eq!(email_count(&ctx, fx.event_id).await, 4, "no duplicate rows");
         assert_no_duplicates(&ctx, fx.event_id).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_without_fanout_cursor(
+) {
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = &boot.app_context;
+        let reg_settings = AppSettings::get(ctx).unwrap().registration.clone();
+
+        let admin_user = create_admin(ctx, "outbox-admin@test.local").await;
+        let admin = Actor {
+            id: admin_user.id,
+            pid: admin_user.pid,
+            role: Role::Admin,
+            status: AccountStatus::Active,
+        };
+        let event_pid = insert_event(ctx, admin.id, "published", &[]).await;
+        let event_id = row(ctx, &event_pid).await.id;
+        let event_pid_str = event_pid.to_string();
+
+        let u1 = create_user(ctx, "app1@test.local", TEST_PASSWORD, true).await;
+        let a1 = Actor {
+            id: u1.id,
+            pid: u1.pid,
+            role: Role::User,
+            status: AccountStatus::Active,
+        };
+        let u2 = create_user(ctx, "app2@test.local", TEST_PASSWORD, true).await;
+        let a2 = Actor {
+            id: u2.id,
+            pid: u2.pid,
+            role: Role::User,
+            status: AccountStatus::Active,
+        };
+
+        // Submit u1 + u2 inside tx without running inline workers yet.
+        let tx = begin_locking_tx(&ctx.db).await.unwrap();
+        let (p1, app1, _, ob_recv1) = participation::apply_in_tx_with_outbox(
+            &tx,
+            &a1,
+            &reg_settings,
+            &event_pid_str,
+            "Need hands-on Rust architecture workshop",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ob_recv1 = ob_recv1.unwrap();
+
+        let tx = begin_locking_tx(&ctx.db).await.unwrap();
+        let (p2, app2, _, ob_recv2) = participation::apply_in_tx_with_outbox(
+            &tx,
+            &a2,
+            &reg_settings,
+            &event_pid_str,
+            "Excited for backend scaling session",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ob_recv2 = ob_recv2.unwrap();
+
+        // Dispatch received outbox rows with queue_down so SendEmailNotificationWorker does not fire inline.
+        perform(&queue_down(ctx), ob_recv1).await;
+        perform(&queue_down(ctx), ob_recv2).await;
+
+        let ob1_after = outbox_row(ctx, ob_recv1).await;
+        assert_eq!(ob1_after.status, "processed");
+        assert_eq!(ob1_after.recipients_created, 1);
+        assert_eq!(ob1_after.fanout_cursor, 0);
+        assert_eq!(ob1_after.fanout_upper_bound, None);
+
+        // Approve u1, reject u2.
+        let tx = begin_locking_tx(&ctx.db).await.unwrap();
+        let (_, ob_approve1) = participation::approve_in_tx_with_outbox(
+            &tx,
+            &admin,
+            &reg_settings,
+            &p1.pid.to_string(),
+            Some("Approved seat".to_string()),
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ob_approve1 = ob_approve1.unwrap();
+
+        let tx = begin_locking_tx(&ctx.db).await.unwrap();
+        let (_, ob_reject2) = participation::reject_in_tx_with_outbox(
+            &tx,
+            &admin,
+            &reg_settings,
+            &p2.pid.to_string(),
+            "Capacity exhausted",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ob_reject2 = ob_reject2.unwrap();
+
+        perform(&queue_down(ctx), ob_approve1).await;
+        perform(&queue_down(ctx), ob_reject2).await;
+
+        let emails = email_notifications::Entity::find()
+            .filter(email_notifications::Column::EventId.eq(event_id))
+            .all(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(emails.len(), 4);
+        let keys: Vec<&str> = emails.iter().map(|e| e.dedupe_key.as_str()).collect();
+        assert!(keys
+            .iter()
+            .any(|&k| k == format!("attendee_application_received:{}", app1.id)));
+        assert!(keys
+            .iter()
+            .any(|&k| k == format!("attendee_application_received:{}", app2.id)));
+        assert!(keys
+            .iter()
+            .any(|&k| k == format!("attendee_application_reviewed:{}:approved", app1.id)));
+        assert!(keys
+            .iter()
+            .any(|&k| k == format!("attendee_application_reviewed:{}:rejected", app2.id)));
+        assert!(emails
+            .iter()
+            .all(|e| e.notification_type != "event_published"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn single_recipient_dispatch_handles_lease_loss_dedupe_invalid_payload_and_v58_recovery() {
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = &boot.app_context;
+        let notif_settings = AppSettings::get(ctx).unwrap().notifications.clone();
+        let reg_settings = AppSettings::get(ctx).unwrap().registration.clone();
+
+        let admin_user = create_admin(ctx, "outbox-lease-admin@test.local").await;
+        let event_pid = insert_event(ctx, admin_user.id, "published", &[]).await;
+        let event_id = row(ctx, &event_pid).await.id;
+        let applicant = create_user(ctx, "outbox-lease-app@test.local", TEST_PASSWORD, true).await;
+        let applicant_actor = Actor {
+            id: applicant.id,
+            pid: applicant.pid,
+            role: Role::User,
+            status: AccountStatus::Active,
+        };
+
+        let tx = begin_locking_tx(&ctx.db).await.unwrap();
+        let (_part, app, _, ob_id) = participation::apply_in_tx_with_outbox(
+            &tx,
+            &applicant_actor,
+            &reg_settings,
+            &event_pid.to_string(),
+            "Interested in systems design",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let ob_id = ob_id.unwrap();
+
+        // 1. Wrong lease token -> LeaseLost, 0 email rows created.
+        let real_token = Uuid::new_v4();
+        let claimed = outbox::claim(&ctx.db, &notif_settings, ob_id, real_token)
+            .await
+            .unwrap()
+            .expect("should claim");
+        assert_eq!(claimed.event_type, "attendee_application.received");
+        let wrong_step = outbox::create_single_recipient(&ctx.db, &notif_settings, ob_id, Uuid::new_v4())
+            .await
+            .unwrap();
+        assert_eq!(wrong_step, SingleRecipientStep::LeaseLost);
+        assert_eq!(email_count(ctx, event_id).await, 0);
+
+        // 2. Real token succeeds (1 email created), second call with same token sees ON CONFLICT DO NOTHING -> Done { inserted_id: None }, recipients_created stays 1.
+        let ok_step = outbox::create_single_recipient(&ctx.db, &notif_settings, ob_id, real_token)
+            .await
+            .unwrap();
+        assert!(matches!(ok_step, SingleRecipientStep::Done { inserted_id: Some(_) }));
+        let dup_step = outbox::create_single_recipient(&ctx.db, &notif_settings, ob_id, real_token)
+            .await
+            .unwrap();
+        assert_eq!(dup_step, SingleRecipientStep::Done { inserted_id: None });
+        assert_eq!(outbox::complete(&ctx.db, ob_id, real_token).await.unwrap(), 1);
+        assert_eq!(email_count(ctx, event_id).await, 1);
+        assert_eq!(outbox_row(ctx, ob_id).await.recipients_created, 1);
+
+        // 3. Invalid decision payload fails permanently without creating emails.
+        let bad_ob_id = int(
+            ctx,
+            &format!(
+                "INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+                 VALUES ('attendee_application.reviewed', 'attendee_application', {}, 'bad-dec:{}',
+                         jsonb_build_object('application_id', {}, 'decision', 'maybe'))
+                 RETURNING id",
+                app.id, app.id, app.id
+            ),
+        )
+        .await;
+        perform(&queue_down(ctx), bad_ob_id).await;
+        let bad_after = outbox_row(ctx, bad_ob_id).await;
+        assert_eq!(bad_after.status, "failed");
+        assert_eq!(
+            bad_after.last_error.as_deref(),
+            Some("outbox:invalid_decision_payload")
+        );
+        assert_eq!(email_count(ctx, event_id).await, 1);
+
+        // 4. V58 rolling-deploy note: an unrecognised event type pauses in `failed / unknown_event_type`
+        //    rather than being dropped, while existing rows stay recoverable if transitioned back.
+        let mut undo = Undo::new(ctx, RESTORE_TYPE_CHECK);
+        sql(
+            ctx,
+            "ALTER TABLE outbox_events DROP CONSTRAINT ck_outbox_events_type",
+        )
+        .await;
+        let v58_id = int(
+            ctx,
+            &format!(
+                "INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+                 VALUES ('attendee_application.future_v99', 'attendee_application', {}, 'v58:{}',
+                         jsonb_build_object('application_id', {}))
+                 RETURNING id",
+                app.id, app.id, app.id
+            ),
+        )
+        .await;
+        perform(&queue_down(ctx), v58_id).await;
+        let v58_after = outbox_row(ctx, v58_id).await;
+        assert_eq!(v58_after.status, "failed");
+        assert_eq!(v58_after.last_error.as_deref(), Some("unknown_event_type"));
+        undo.finish(ctx).await;
     })
     .await;
 }

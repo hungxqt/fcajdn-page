@@ -16,9 +16,9 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        email_notifications, event_participations, events, notification_preferences, outbox_events,
-        speaker_applications, speaker_profiles, speaker_submission_files, speaker_submissions,
-        users,
+        attendee_applications, email_notifications, event_participations, events,
+        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
+        speaker_submission_files, speaker_submissions, users,
     },
     services::rate_limiter::RateLimiter,
     settings::AppSettings,
@@ -78,6 +78,7 @@ impl Hooks for App {
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
+            .add_route(controllers::admin_registrations::routes())
             .add_route(controllers::events::routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())
@@ -143,16 +144,18 @@ impl Hooks for App {
         // FK order (child before parent, design 6.13, 15.5):
         // 1. speaker_submission_files references speaker_submissions and users
         // 2. speaker_submissions references event_participations and users
-        // 3. email_notifications references events, users, outbox_events
-        // 4. outbox_events referenced by email_notifications
-        // 5. notification_preferences references users (ON DELETE CASCADE)
-        // 6. event_participations references events and users
-        // 7. events references users (speaker_id, created_by)
-        // 8. speaker_profiles references speaker_applications and users
-        // 9. speaker_applications references users
-        // 10. users is the root parent
+        // 3. attendee_applications references event_participations and users
+        // 4. email_notifications references events, users, outbox_events
+        // 5. outbox_events referenced by email_notifications
+        // 6. notification_preferences references users (ON DELETE CASCADE)
+        // 7. event_participations references events and users
+        // 8. events references users (speaker_id, created_by)
+        // 9. speaker_profiles references speaker_applications and users
+        // 10. speaker_applications references users
+        // 11. users is the root parent
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
+        truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, email_notifications::Entity).await?;
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;

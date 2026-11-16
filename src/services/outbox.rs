@@ -16,7 +16,16 @@ use uuid::Uuid;
 
 use crate::{
     errors::db_sqlstate,
-    models::outbox_events::EVENT_PUBLISHED,
+    models::{
+        email_notifications::{
+            self as email_model, ApplicationDecision, TYPE_ATTENDEE_APPLICATION_RECEIVED,
+            TYPE_ATTENDEE_APPLICATION_REVIEWED,
+        },
+        outbox_events::{
+            self as outbox_model, AGGREGATE_ATTENDEE_APPLICATION, ATTENDEE_APPLICATION_RECEIVED,
+            ATTENDEE_APPLICATION_REVIEWED, EVENT_PUBLISHED,
+        },
+    },
     settings::NotificationSettings,
     workers::{
         outbox_dispatch::{OutboxDispatchArgs, OutboxDispatchWorker},
@@ -577,10 +586,279 @@ pub async fn sweep_and_enqueue(
     })
 }
 
-/// Event types the worker knows how to fan out.
+/// Best-effort post-commit enqueue of `OutboxDispatchWorker`; a failure is logged only and the
+/// outbox row remains `pending` for `outbox_sweep` to pick up.
+pub async fn enqueue_after_commit(ctx: &AppContext, outbox_id: i64) {
+    if let Err(err) = enqueue(ctx, outbox_id).await {
+        tracing::warn!(
+            outbox_event_id = outbox_id,
+            error = %err,
+            "outbox post-commit enqueue failed; outbox_sweep will recover"
+        );
+    }
+}
+
+/// Insert an `attendee_application.received` outbox row inside the caller's transaction.
+///
+/// The payload carries only `{ "application_id": <i64> }` (no `reason`, `review_note`, or
+/// `online_url`).
+///
+/// # Errors
+/// A database error.
+pub async fn insert_attendee_application_received<C: ConnectionTrait>(
+    db: &C,
+    application_id: i64,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key = outbox_model::attendee_application_received_dedupe_key(application_id);
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('application_id', $3::bigint))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            ATTENDEE_APPLICATION_RECEIVED.into(),
+            AGGREGATE_ATTENDEE_APPLICATION.into(),
+            application_id.into(),
+            dedupe_key.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Insert an `attendee_application.reviewed` outbox row inside the caller's transaction.
+///
+/// The payload carries only `{ "application_id": <i64>, "decision": "approved"|"rejected" }`.
+///
+/// # Errors
+/// A database error.
+pub async fn insert_attendee_application_reviewed<C: ConnectionTrait>(
+    db: &C,
+    application_id: i64,
+    decision: ApplicationDecision,
+) -> Result<Option<i64>, DbErr> {
+    let dedupe_key =
+        outbox_model::attendee_application_reviewed_dedupe_key(application_id, decision.as_str());
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('application_id', $3::bigint, 'decision', $5::text))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            ATTENDEE_APPLICATION_REVIEWED.into(),
+            AGGREGATE_ATTENDEE_APPLICATION.into(),
+            application_id.into(),
+            dedupe_key.into(),
+            decision.as_str().into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+// ---------------------------------------------------------------------------------------------
+// single-recipient dispatch (10.15: attendee_application.*)
+// ---------------------------------------------------------------------------------------------
+
+/// Result of one single-recipient dispatch transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SingleRecipientStep {
+    /// The lease was lost; nothing was committed.
+    LeaseLost,
+    /// Transaction committed (`inserted_id` is `None` when `dedupe_key` already existed).
+    Done { inserted_id: Option<i64> },
+}
+
+struct SingleRecipientRenewed {
+    event_type: String,
+    aggregate_id: i64,
+    decision: Option<String>,
+}
+
+async fn renew_single_recipient_lease<C: ConnectionTrait>(
+    db: &C,
+    s: &NotificationSettings,
+    id: i64,
+    token: Uuid,
+) -> Result<Option<SingleRecipientRenewed>, DbErr> {
+    let row = db
+        .query_one_raw(stmt(
+            r"UPDATE outbox_events
+   SET lease_expires_at = now() + make_interval(secs => $1::double precision), updated_at = now()
+ WHERE id = $2::bigint AND status = 'processing' AND lease_token = $3::uuid
+RETURNING event_type, aggregate_id, payload ->> 'decision' AS decision",
+            vec![
+                (s.outbox_lease_seconds as f64).into(),
+                id.into(),
+                token.into(),
+            ],
+        ))
+        .await?;
+    let Some(r) = row else { return Ok(None) };
+    Ok(Some(SingleRecipientRenewed {
+        event_type: r.try_get("", "event_type")?,
+        aggregate_id: r.try_get("", "aggregate_id")?,
+        decision: r.try_get("", "decision")?,
+    }))
+}
+
+fn single_recipient_spec(st: &SingleRecipientRenewed) -> Result<(&'static str, String), DbErr> {
+    match st.event_type.as_str() {
+        ATTENDEE_APPLICATION_RECEIVED => Ok((
+            TYPE_ATTENDEE_APPLICATION_RECEIVED,
+            email_model::attendee_application_received_dedupe_key(st.aggregate_id),
+        )),
+        ATTENDEE_APPLICATION_REVIEWED => {
+            let decision = st
+                .decision
+                .as_deref()
+                .ok_or_else(|| DbErr::Custom("outbox:invalid_decision_payload".to_string()))?
+                .parse::<ApplicationDecision>()
+                .map_err(|_| DbErr::Custom("outbox:invalid_decision_payload".to_string()))?;
+            Ok((
+                TYPE_ATTENDEE_APPLICATION_REVIEWED,
+                email_model::attendee_application_reviewed_dedupe_key(st.aggregate_id, decision),
+            ))
+        }
+        _ => Err(DbErr::Custom("outbox:unknown_event_type".to_string())),
+    }
+}
+
+/// Single-recipient dispatch inside an open transaction: renew lease, look up the application's
+/// `(user_id, event_id, email)`, insert into `email_notifications` (`ON CONFLICT DO NOTHING`),
+/// and bump `recipients_created` under lease fencing.
+///
+/// **Test seam: production code must call [`create_single_recipient`]**, which configures
+/// `lock_timeout` and `statement_timeout`.
+///
+/// # Errors
+/// A database error or `outbox:*` permanent payload error.
+#[doc(hidden)]
+pub async fn create_single_recipient_in_tx(
+    tx: &DatabaseTransaction,
+    s: &NotificationSettings,
+    outbox_id: i64,
+    token: Uuid,
+) -> Result<SingleRecipientStep, DbErr> {
+    let Some(st) = renew_single_recipient_lease(tx, s, outbox_id, token).await? else {
+        return Ok(SingleRecipientStep::LeaseLost);
+    };
+    let (notification_type, email_dedupe_key) = single_recipient_spec(&st)?;
+
+    let row = tx
+        .query_one_raw(stmt(
+            r"WITH target AS (
+    SELECT p.user_id, p.event_id, u.email
+      FROM attendee_applications a
+      JOIN event_participations p ON p.id = a.participation_id
+      JOIN users u ON u.id = p.user_id
+     WHERE a.id = $1::bigint
+),
+ins AS (
+    INSERT INTO email_notifications
+           (pid, notification_type, user_id, event_id, outbox_event_id,
+            recipient_email, dedupe_key, status, available_at, queued_at)
+    SELECT gen_random_uuid(), $2::text, t.user_id, t.event_id, $3::bigint,
+           t.email, $4::text, 'pending', now(), now()
+      FROM target t
+    ON CONFLICT (dedupe_key) DO NOTHING
+    RETURNING id
+)
+SELECT (SELECT count(*) FROM target) AS target_count,
+       (SELECT id FROM ins LIMIT 1) AS inserted_id",
+            vec![
+                st.aggregate_id.into(),
+                notification_type.into(),
+                outbox_id.into(),
+                email_dedupe_key.into(),
+            ],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("outbox:single_recipient_select_returned_no_row".into()))?;
+
+    let target_count: i64 = row.try_get("", "target_count")?;
+    if target_count == 0 {
+        return Err(DbErr::Custom("outbox:application_not_found".to_string()));
+    }
+    let inserted_id: Option<i64> = row.try_get("", "inserted_id")?;
+    if inserted_id.is_some() {
+        let updated = tx
+            .execute_raw(stmt(
+                r"UPDATE outbox_events
+   SET recipients_created = recipients_created + 1,
+       updated_at = now()
+ WHERE id = $1::bigint AND lease_token = $2::uuid",
+                vec![outbox_id.into(), token.into()],
+            ))
+            .await?
+            .rows_affected();
+        if updated == 0 {
+            return Ok(SingleRecipientStep::LeaseLost);
+        }
+    }
+    Ok(SingleRecipientStep::Done { inserted_id })
+}
+
+/// Dispatch one single-recipient outbox row in its own timeout-bounded transaction.
+///
+/// # Errors
+/// A database error or `outbox:*` permanent error; the transaction is rolled back.
+pub async fn create_single_recipient(
+    db: &DatabaseConnection,
+    s: &NotificationSettings,
+    outbox_id: i64,
+    token: Uuid,
+) -> Result<SingleRecipientStep, DbErr> {
+    let tx = db.begin().await?;
+    tx.execute_unprepared("SET LOCAL lock_timeout = '3s'")
+        .await?;
+    tx.execute_unprepared(&format!(
+        "SET LOCAL statement_timeout = '{}s'",
+        s.fanout_statement_timeout_seconds
+    ))
+    .await?;
+    let step = create_single_recipient_in_tx(&tx, s, outbox_id, token).await?;
+    if step == SingleRecipientStep::LeaseLost {
+        tx.rollback().await?;
+    } else {
+        tx.commit().await?;
+    }
+    Ok(step)
+}
+
+/// Dispatch a transactional `attendee_application.*` outbox row and enqueue the created email row
+/// (best-effort after commit).
+pub async fn dispatch_attendee_application(
+    ctx: &AppContext,
+    s: &NotificationSettings,
+    outbox_id: i64,
+    token: Uuid,
+) -> FanOutResult {
+    match create_single_recipient(&ctx.db, s, outbox_id, token).await {
+        Ok(SingleRecipientStep::LeaseLost) => FanOutResult::LeaseLost,
+        Ok(SingleRecipientStep::Done { inserted_id }) => {
+            if let Some(email_id) = inserted_id {
+                enqueue_emails(ctx, outbox_id, &[email_id]).await;
+            }
+            FanOutResult::Done
+        }
+        Err(err) => classify_fan_out_error(&err),
+    }
+}
+
+/// Event types the worker knows how to dispatch.
 #[must_use]
 pub fn is_known_event_type(event_type: &str) -> bool {
-    event_type == EVENT_PUBLISHED
+    matches!(
+        event_type,
+        EVENT_PUBLISHED | ATTENDEE_APPLICATION_RECEIVED | ATTENDEE_APPLICATION_REVIEWED
+    )
 }
 
 #[cfg(test)]

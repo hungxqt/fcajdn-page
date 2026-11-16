@@ -1,0 +1,870 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { EventDetailPage } from '../../pages/public/EventDetailPage';
+import { ApplyToSpeakPage } from '../../pages/me/ApplyToSpeakPage';
+import { MyParticipationsPage } from '../../pages/me/MyParticipationsPage';
+import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
+import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
+import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistrationDetailPage';
+import { AdminUsersPage } from '../../pages/admin/AdminUsersPage';
+import { clearSession, saveSession } from '../../lib/storage';
+
+const futureIso = (hoursOffset: number) =>
+  new Date(Date.now() + hoursOffset * 3600 * 1000).toISOString();
+
+const { mockUseAuth } = vi.hoisted(() => ({
+  mockUseAuth: vi.fn(),
+}));
+
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: mockUseAuth,
+}));
+
+function buildPublicEvent(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 'ev-1',
+    title: 'Rust & React Workshop',
+    description: 'Chi tiết sự kiện',
+    status: 'published',
+    starts_at: futureIso(48),
+    ends_at: futureIso(52),
+    timezone: 'Asia/Ho_Chi_Minh',
+    location: { type: 'online', online_url: null },
+    capacity: 50,
+    registered_count: 10,
+    seats_remaining: 40,
+    registration_closes_at: futureIso(47),
+    cancellation_deadline: futureIso(40),
+    registration_window: {
+      is_open: true,
+      closes_at: futureIso(47),
+    },
+    max_speakers: 5,
+    approved_speaker_count: 1,
+    speaker_application_window: {
+      enabled: true,
+      is_open: true,
+      opens_at: futureIso(-24),
+      closes_at: futureIso(24),
+      max_speakers: 5,
+      approved_speaker_count: 1,
+    },
+    viewer: {
+      can_manage: false,
+      participation: null,
+    },
+    ...overrides,
+  };
+}
+
+describe('v1.4 Attendee Application & Admin Approval flows', () => {
+  beforeEach(() => {
+    saveSession('test-access', 3600);
+    mockUseAuth.mockReturnValue({
+      user: { id: 'u-user', name: 'Nguyen Van A', email: 'a@example.com', role: 'user' },
+      loading: false,
+      isAdmin: false,
+    });
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearSession();
+  });
+
+  it('requires reason (10-1000 chars) on EventDetailPage, shows pending state with hidden online_url, and supports reapplication after rejection', async () => {
+    let submittedReason: string | null = null;
+    let withdrawn = false;
+
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url.startsWith('/api/v1/events/ev-1/program')) {
+        return new Response(
+          JSON.stringify({ data: [], meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 } }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/events/ev-1') {
+        if (submittedReason && !withdrawn) {
+          return new Response(
+            JSON.stringify(
+              buildPublicEvent({
+                location: { type: 'online', online_url: null },
+                viewer: {
+                  can_manage: false,
+                  participation: {
+                    type: 'attendee',
+                    status: 'pending',
+                    registration_id: 'reg-1',
+                  },
+                },
+              }),
+            ),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify(buildPublicEvent()), { status: 200 });
+      }
+
+      if (url.startsWith('/api/v1/me/registrations?event_id=ev-1')) {
+        return new Response(
+          JSON.stringify({
+            data: withdrawn
+              ? []
+              : [
+                  {
+                    id: 'reg-prev',
+                    status: 'rejected',
+                    effective_status: 'rejected',
+                    applied_at: futureIso(-5),
+                    registered_at: null,
+                    cancelled_at: null,
+                    can_cancel_until: null,
+                    application: {
+                      reason: 'Đơn cũ quá ngắn gọn.',
+                      reviewed_at: futureIso(-3),
+                      review_note: 'Cần nêu rõ kinh nghiệm Rust.',
+                    },
+                    event: {
+                      id: 'ev-1',
+                      title: 'Rust & React Workshop',
+                      status: 'published',
+                      starts_at: futureIso(48),
+                      ends_at: futureIso(52),
+                      timezone: 'Asia/Ho_Chi_Minh',
+                    },
+                  },
+                ],
+            meta: { page: 1, page_size: 1, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/events/ev-1/registrations' && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body));
+        submittedReason = body.reason;
+        return new Response(
+          JSON.stringify({
+            id: 'reg-1',
+            status: 'pending',
+            effective_status: 'pending',
+            applied_at: futureIso(0),
+            registered_at: null,
+            cancelled_at: null,
+            can_cancel_until: null,
+            application: { reason: body.reason, reviewed_at: null, review_note: null },
+            event: {
+              id: 'ev-1',
+              title: 'Rust & React Workshop',
+              status: 'published',
+              starts_at: futureIso(48),
+              ends_at: futureIso(52),
+              timezone: 'Asia/Ho_Chi_Minh',
+            },
+          }),
+          { status: 201 },
+        );
+      }
+
+      if (url === '/api/v1/me/registrations/reg-1/cancel' && init?.method === 'POST') {
+        withdrawn = true;
+        return new Response(
+          JSON.stringify({
+            id: 'reg-1',
+            status: 'cancelled',
+            effective_status: 'cancelled',
+            applied_at: futureIso(-1),
+            registered_at: null,
+            cancelled_at: futureIso(0),
+            can_cancel_until: null,
+            application: { reason: submittedReason, reviewed_at: null, review_note: null },
+            event: {
+              id: 'ev-1',
+              title: 'Rust & React Workshop',
+              status: 'published',
+              starts_at: futureIso(48),
+              ends_at: futureIso(52),
+              timezone: 'Asia/Ho_Chi_Minh',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/events/ev-1']}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Đơn trước đây đã bị từ chối/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Nộp đơn lại/i }));
+
+    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    fireEvent.change(reasonInput, { target: { value: 'Quá ngắn' } });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn mới/i }));
+
+    expect(await screen.findByText(/tối thiểu 10 ký tự/i)).toBeInTheDocument();
+    expect(submittedReason).toBeNull();
+
+    fireEvent.change(reasonInput, {
+      target: { value: 'Tôi đã làm việc với Rust 2 năm và muốn trao đổi về Loco.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn mới/i }));
+
+    expect(
+      await screen.findByText(/Đơn đăng ký của bạn đang chờ Admin xét duyệt\. Suất tham dự chưa được giữ/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/^Chờ duyệt$/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Rút đơn đăng ký/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận rút đơn/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Đã rút đơn đăng ký tham dự sự kiện/i)).toBeInTheDocument();
+    });
+    expect(fetchMock).toHaveBeenCalled();
+  });
+
+  it('blocks ApplyToSpeakPage when viewer has an active pending attendee application', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/events/ev-1') {
+        return new Response(
+          JSON.stringify(
+            buildPublicEvent({
+              viewer: {
+                can_manage: false,
+                participation: {
+                  type: 'attendee',
+                  status: 'pending',
+                  registration_id: 'reg-1',
+                },
+              },
+            }),
+          ),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/events/ev-1/apply']}>
+        <Routes>
+          <Route path="/events/:eventId/apply" element={<ApplyToSpeakPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(
+      await screen.findByText(/đơn đăng ký tham dự chờ duyệt cho sự kiện này/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Gửi đề xuất/i })).not.toBeInTheDocument();
+  });
+
+  it('renders MyParticipationsPage history, plain-text XSS protection, filters, legacy records, and withdraw vs cancel labels', async () => {
+    const requestedUrls: string[] = [];
+    const xssPayload = '<script>alert("xss")</script> Tôi muốn học Loco';
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.startsWith('/api/v1/me/registrations')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'reg-pending',
+                status: 'pending',
+                effective_status: 'pending',
+                applied_at: futureIso(-2),
+                registered_at: null,
+                cancelled_at: null,
+                can_cancel_until: null,
+                application: {
+                  reason: xssPayload,
+                  reviewed_at: null,
+                  review_note: null,
+                },
+                event: {
+                  id: 'ev-1',
+                  title: 'Rust & React Workshop',
+                  status: 'published',
+                  starts_at: futureIso(48),
+                  ends_at: futureIso(52),
+                  timezone: 'Asia/Ho_Chi_Minh',
+                },
+              },
+              {
+                id: 'reg-legacy',
+                status: 'registered',
+                effective_status: 'registered',
+                applied_at: futureIso(-10),
+                registered_at: futureIso(-10),
+                cancelled_at: null,
+                can_cancel_until: futureIso(36),
+                application: null,
+                event: {
+                  id: 'ev-2',
+                  title: 'Legacy Confirmed Event',
+                  status: 'published',
+                  starts_at: futureIso(72),
+                  ends_at: futureIso(76),
+                  timezone: 'Asia/Ho_Chi_Minh',
+                },
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 2 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/me/speaker-submissions')) {
+        return new Response(
+          JSON.stringify({ data: [], meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 } }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/me/participations']}>
+        <Routes>
+          <Route path="/me/participations" element={<MyParticipationsPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Rust & React Workshop')).toBeInTheDocument();
+    expect(screen.getByText(/<script>alert\("xss"\)<\/script> Tôi muốn học Loco/)).toBeInTheDocument();
+    expect(container.querySelector('script')).toBeNull();
+    expect(screen.getByText('Legacy Confirmed Event')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Hủy đăng ký$/i })).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Lọc trạng thái đăng ký/i), {
+      target: { value: 'rejected' },
+    });
+    await waitFor(() => {
+      expect(requestedUrls.some((u) => u.includes('status=rejected'))).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: /^Rút đơn$/i }));
+    expect(await screen.findByText(/Xác nhận rút đơn đăng ký/i)).toBeInTheDocument();
+  });
+
+  it('shows AdminEventDetailPage separated counts, 4-status filter, and AdminRegistrationsQueuePage + DetailPage review actions', async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 'u-admin', name: 'Admin', email: 'admin@example.com', role: 'admin' },
+      loading: false,
+      isAdmin: true,
+    });
+
+    let approveAttempts = 0;
+    let rejectPayload: { review_note?: string } | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url === '/api/v1/events/ev-1') {
+        return new Response(
+          JSON.stringify({
+            ...buildPublicEvent({
+              registered_count: 49,
+              seats_remaining: 1,
+              viewer: { can_manage: true, participation: null },
+            }),
+            created_at: futureIso(-100),
+            updated_at: futureIso(-10),
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/admin/events/ev-1/notification-summary') {
+        return new Response(JSON.stringify({ total_sent: 0, total_failed: 0 }), { status: 200 });
+      }
+
+      if (url.startsWith('/api/v1/admin/events/ev-1/registrations')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'reg-1',
+                status: 'pending',
+                effective_status: 'pending',
+                applied_at: futureIso(-2),
+                registered_at: null,
+                attendee: { id: 'u-1', name: 'Applicant One', email: 'one@example.com' },
+                application: {
+                  reason: 'Quan tâm sâu đến hệ thống backend.',
+                  reviewed_by: null,
+                  reviewed_at: null,
+                  review_note: null,
+                },
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+            summary: {
+              pending: 3,
+              registered: 49,
+              rejected: 2,
+              cancelled: 1,
+              capacity: 50,
+              seats_remaining: 1,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url.startsWith('/api/v1/admin/speaker-submissions')) {
+        return new Response(
+          JSON.stringify({ data: [], meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 } }),
+          { status: 200 },
+        );
+      }
+
+      if (url.startsWith('/api/v1/admin/registrations?')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'reg-own',
+                status: 'pending',
+                effective_status: 'pending',
+                applied_at: futureIso(-4),
+                registered_at: null,
+                cancelled_at: null,
+                applicant: { id: 'u-admin', name: 'Admin', email: 'admin@example.com', status: 'active' },
+                event: {
+                  id: 'ev-1',
+                  title: 'Rust & React Workshop',
+                  status: 'published',
+                  starts_at: futureIso(48),
+                  capacity: 50,
+                  registered_count: 49,
+                  seats_remaining: 1,
+                },
+                application: {
+                  reason: 'Đơn tự nộp của admin.',
+                  reviewed_by: null,
+                  reviewed_at: null,
+                  review_note: null,
+                },
+                review: {
+                  can_approve: false,
+                  can_reject: false,
+                  approve_blocked_reason: 'own_application',
+                },
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/admin/registrations/reg-started') {
+        return new Response(
+          JSON.stringify({
+            id: 'reg-started',
+            status: 'pending',
+            effective_status: 'application_expired',
+            applied_at: futureIso(-12),
+            registered_at: null,
+            cancelled_at: null,
+            applicant: { id: 'u-2', name: 'Tran Thi B', email: 'b@example.com', status: 'active' },
+            event: {
+              id: 'ev-started',
+              title: 'Started Event',
+              status: 'published',
+              starts_at: futureIso(-1),
+              capacity: 50,
+              registered_count: 20,
+              seats_remaining: 30,
+            },
+            application: {
+              reason: 'Tôi muốn tham dự sự kiện đã bắt đầu này.',
+              reviewed_by: null,
+              reviewed_at: null,
+              review_note: null,
+            },
+            review: {
+              can_approve: false,
+              can_reject: true,
+              approve_blocked_reason: 'started',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/admin/registrations/reg-started/reject' && init?.method === 'POST') {
+        rejectPayload = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            id: 'reg-started',
+            status: 'rejected',
+            effective_status: 'rejected',
+            applied_at: futureIso(-12),
+            registered_at: null,
+            cancelled_at: null,
+            applicant: { id: 'u-2', name: 'Tran Thi B', email: 'b@example.com', status: 'active' },
+            event: {
+              id: 'ev-started',
+              title: 'Started Event',
+              status: 'published',
+              starts_at: futureIso(-1),
+              capacity: 50,
+              registered_count: 20,
+              seats_remaining: 30,
+            },
+            application: {
+              reason: 'Tôi muốn tham dự sự kiện đã bắt đầu này.',
+              reviewed_by: { id: 'u-admin', name: 'Admin' },
+              reviewed_at: futureIso(0),
+              review_note: rejectPayload?.review_note ?? null,
+            },
+            review: {
+              can_approve: false,
+              can_reject: false,
+              approve_blocked_reason: 'not_pending',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/admin/registrations/reg-race') {
+        return new Response(
+          JSON.stringify({
+            id: 'reg-race',
+            status: 'pending',
+            effective_status: 'pending',
+            applied_at: futureIso(-2),
+            registered_at: null,
+            cancelled_at: null,
+            applicant: { id: 'u-3', name: 'Le Van C', email: 'c@example.com', status: 'active' },
+            event: {
+              id: 'ev-1',
+              title: 'Rust & React Workshop',
+              status: 'published',
+              starts_at: futureIso(48),
+              capacity: 50,
+              registered_count: approveAttempts > 0 ? 50 : 49,
+              seats_remaining: approveAttempts > 0 ? 0 : 1,
+            },
+            application: {
+              reason: 'Tôi muốn tham gia buổi chia sẻ cuối tuần.',
+              reviewed_by: null,
+              reviewed_at: null,
+              review_note: null,
+            },
+            review: {
+              can_approve: approveAttempts === 0,
+              can_reject: true,
+              approve_blocked_reason: approveAttempts > 0 ? 'event_full' : null,
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/admin/registrations/reg-race/approve' && init?.method === 'POST') {
+        approveAttempts += 1;
+        return new Response(
+          JSON.stringify({ error: 'event_full', description: 'Event reached capacity' }),
+          { status: 409 },
+        );
+      }
+
+      return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+    });
+
+    // 1. AdminEventDetailPage
+    const eventDetail = render(
+      <MemoryRouter initialEntries={['/admin/events/ev-1']}>
+        <Routes>
+          <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Đơn chờ duyệt')).toBeInTheDocument();
+    expect(screen.getByText('49 / 50')).toBeInTheDocument();
+    expect(screen.getByText('Chờ duyệt (3)')).toBeInTheDocument();
+    eventDetail.unmount();
+
+    // 2. AdminRegistrationsQueuePage with own_application
+    const queue = render(
+      <MemoryRouter initialEntries={['/admin/registrations?event_id=ev-1']}>
+        <Routes>
+          <Route path="/admin/registrations" element={<AdminRegistrationsQueuePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Hàng chờ duyệt tham dự')).toBeInTheDocument();
+    const quickApproveBtn = screen.getByRole('button', { name: /Duyệt nhanh/i });
+    expect(quickApproveBtn).toBeDisabled();
+    expect(screen.getByText(/không thể tự duyệt đơn/i)).toBeInTheDocument();
+    queue.unmount();
+
+    // 3. AdminRegistrationDetailPage with started/application_expired allowing reject
+    const startedDetail = render(
+      <MemoryRouter initialEntries={['/admin/registrations/reg-started']}>
+        <Routes>
+          <Route path="/admin/registrations/:registrationId" element={<AdminRegistrationDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Sự kiện đã bắt đầu — đơn đã hết hạn xử lý/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Phê duyệt đơn/i })).toBeDisabled();
+    const rejectBtn = screen.getByRole('button', { name: /Từ chối đơn/i });
+    expect(rejectBtn).toBeEnabled();
+
+    fireEvent.click(rejectBtn);
+    expect(await screen.findByText(/Vui lòng nhập lý do từ chối/i)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(/Lý do từ chối/i), {
+      target: { value: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' },
+    });
+    fireEvent.click(rejectBtn);
+    expect(await screen.findByText(/Đã từ chối đơn đăng ký tham dự/i)).toBeInTheDocument();
+    expect(rejectPayload).toEqual({ review_note: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' });
+    startedDetail.unmount();
+
+    // 4. AdminRegistrationDetailPage auto-refreshes state after 409 event_full on approve
+    render(
+      <MemoryRouter initialEntries={['/admin/registrations/reg-race']}>
+        <Routes>
+          <Route path="/admin/registrations/:registrationId" element={<AdminRegistrationDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    const approveBtn = await screen.findByRole('button', { name: /Phê duyệt đơn/i });
+    fireEvent.click(approveBtn);
+
+    expect(await screen.findByText(/Sự kiện đã đủ số lượng người tham dự/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Sự kiện đã hết chỗ/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Phê duyệt đơn/i })).toBeDisabled();
+  });
+
+  it('enforces client online_url gate, event_cancelled pending helper, and registered_at cancel toast', async () => {
+    let phase: 'pending_speaker' | 'cancelled_pending' | 'concurrent_approved' = 'pending_speaker';
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+
+      if (url.startsWith('/api/v1/events/ev-1/program')) {
+        return new Response(
+          JSON.stringify({ data: [], meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 } }),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/events/ev-1') {
+        if (phase === 'pending_speaker') {
+          return new Response(
+            JSON.stringify(
+              buildPublicEvent({
+                location: { type: 'online', online_url: 'https://meet.example.com/should-hide' },
+                viewer: {
+                  can_manage: false,
+                  participation: {
+                    type: 'speaker',
+                    status: 'pending',
+                    submission_id: 'sub-1',
+                  },
+                },
+              }),
+            ),
+            { status: 200 },
+          );
+        }
+        if (phase === 'cancelled_pending') {
+          return new Response(
+            JSON.stringify(
+              buildPublicEvent({
+                status: 'cancelled',
+                location: { type: 'online', online_url: 'https://meet.example.com/should-hide' },
+                viewer: {
+                  can_manage: false,
+                  participation: {
+                    type: 'attendee',
+                    status: 'pending',
+                    registration_id: 'reg-1',
+                  },
+                },
+              }),
+            ),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify(
+            buildPublicEvent({
+              location: { type: 'online', online_url: 'https://meet.example.com/confirmed' },
+              viewer: {
+                can_manage: false,
+                participation: {
+                  type: 'attendee',
+                  status: 'pending',
+                  registration_id: 'reg-1',
+                },
+              },
+            }),
+          ),
+          { status: 200 },
+        );
+      }
+
+      if (url === '/api/v1/me/registrations/reg-1/cancel' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            id: 'reg-1',
+            status: 'cancelled',
+            effective_status: 'cancelled',
+            applied_at: futureIso(-2),
+            registered_at: futureIso(-1),
+            cancelled_at: futureIso(0),
+            can_cancel_until: futureIso(36),
+            application: null,
+            event: {
+              id: 'ev-1',
+              title: 'Rust & React Workshop',
+              status: 'published',
+              starts_at: futureIso(48),
+              ends_at: futureIso(52),
+              timezone: 'Asia/Ho_Chi_Minh',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+
+      return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+    });
+
+    // Pending speaker must not render online_url even if unexpectedly present
+    const view1 = render(
+      <MemoryRouter initialEntries={['/events/ev-1']}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText(/Diễn giả: Chờ duyệt/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
+    view1.unmount();
+
+    // Cancelled event + pending registration shows cancelled helper text and hides online_url
+    phase = 'cancelled_pending';
+    const view2 = render(
+      <MemoryRouter initialEntries={['/events/ev-1']}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(
+      await screen.findByText(/Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
+    view2.unmount();
+
+    // Concurrent approval before withdraw: cancel returns registered_at != null => cancel toast
+    phase = 'concurrent_approved';
+    render(
+      <MemoryRouter initialEntries={['/events/ev-1']}>
+        <Routes>
+          <Route path="/events/:eventId" element={<EventDetailPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    fireEvent.click(await screen.findByRole('button', { name: /Rút đơn đăng ký/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận rút đơn/i }));
+
+    expect(await screen.findByText(/Đã hủy đăng ký tham dự sự kiện/i)).toBeInTheDocument();
+  });
+
+  it('displays status_reason and pending_application_count on AdminUsersPage detail modal', async () => {
+    mockUseAuth.mockReturnValue({
+      user: { id: 'u-admin', name: 'Admin', email: 'admin@example.com', role: 'admin' },
+      loading: false,
+      isAdmin: true,
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.startsWith('/api/v1/admin/users?')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'u-susp',
+                email: 'susp@example.com',
+                name: 'Suspended User',
+                role: 'user',
+                status: 'suspended',
+                email_verified: true,
+                created_at: futureIso(-100),
+                status_reason: 'Vi phạm quy tắc sự kiện.',
+                status_changed_at: futureIso(-10),
+                last_login_at: futureIso(-20),
+                email_verified_at: futureIso(-99),
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/users/u-susp') {
+        return new Response(
+          JSON.stringify({
+            id: 'u-susp',
+            email: 'susp@example.com',
+            name: 'Suspended User',
+            role: 'user',
+            status: 'suspended',
+            email_verified: true,
+            created_at: futureIso(-100),
+            status_reason: 'Vi phạm quy tắc sự kiện.',
+            status_changed_at: futureIso(-10),
+            last_login_at: futureIso(-20),
+            email_verified_at: futureIso(-99),
+            registration_count: 4,
+            pending_application_count: 2,
+            speaker_submission_count: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: 'not_found' }), { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users']}>
+        <Routes>
+          <Route path="/admin/users" element={<AdminUsersPage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(await screen.findByRole('button', { name: /Chi tiết/i }));
+    expect(await screen.findByText(/Đã bị khóa: Vi phạm quy tắc sự kiện\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Đơn chờ duyệt: 2/i)).toBeInTheDocument();
+  });
+});

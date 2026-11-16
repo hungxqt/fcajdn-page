@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    services::outbox::{self, FanOutResult},
+    models::outbox_events::{
+        ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED, EVENT_PUBLISHED,
+    },
+    services::outbox::{self, Claimed, FanOutResult},
     settings::AppSettings,
 };
 
@@ -88,16 +91,30 @@ enum Outcome {
 
 fn log_run(
     id: i64,
-    event_id: Option<i64>,
-    attempt: i32,
+    claimed: Option<&Claimed>,
     outcome: &str,
     error_code: Option<&str>,
     started: std::time::Instant,
 ) {
+    let (event_type, aggregate_id, event_id, attempt) = match claimed {
+        Some(c) => (
+            c.event_type.as_str(),
+            c.aggregate_id,
+            if c.event_type == EVENT_PUBLISHED {
+                c.aggregate_id
+            } else {
+                0
+            },
+            c.attempts,
+        ),
+        None => ("", 0, 0, 0),
+    };
     tracing::info!(
         worker = "OutboxDispatchWorker",
         outbox_event_id = id,
-        event_id = event_id.unwrap_or(0),
+        event_type,
+        aggregate_id,
+        event_id,
         attempt,
         outcome,
         duration_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
@@ -127,7 +144,7 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
         let claimed = match outbox::claim(&self.ctx.db, s, id, token).await {
             Ok(Some(row)) => row,
             Ok(None) => {
-                log_run(id, None, 0, "noop", None, started);
+                log_run(id, None, "noop", None, started);
                 return Ok(());
             }
             Err(err) => {
@@ -138,22 +155,25 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
                     error_code = code.as_str(),
                     "outbox claim failed"
                 );
-                log_run(id, None, 0, "error", Some(&code), started);
+                log_run(id, None, "error", Some(&code), started);
                 return Err(Error::Message(format!("outbox_claim_failed:{code}")));
             }
         };
         let attempt = claimed.attempts;
-        let event_id = Some(claimed.aggregate_id);
 
-        let outcome = if outbox::is_known_event_type(&claimed.event_type) {
-            match outbox::fan_out_event_published(&self.ctx, s, id, token).await {
-                FanOutResult::Done => Outcome::Complete,
-                FanOutResult::LeaseLost => Outcome::LeaseLost,
-                FanOutResult::Transient(e) => Outcome::Transient(e),
-                FanOutResult::Permanent(e) => Outcome::Permanent(e),
+        let result = match claimed.event_type.as_str() {
+            EVENT_PUBLISHED => Some(outbox::fan_out_event_published(&self.ctx, s, id, token).await),
+            ATTENDEE_APPLICATION_RECEIVED | ATTENDEE_APPLICATION_REVIEWED => {
+                Some(outbox::dispatch_attendee_application(&self.ctx, s, id, token).await)
             }
-        } else {
-            Outcome::Permanent("unknown_event_type".to_string())
+            _ => None,
+        };
+        let outcome = match result {
+            Some(FanOutResult::Done) => Outcome::Complete,
+            Some(FanOutResult::LeaseLost) => Outcome::LeaseLost,
+            Some(FanOutResult::Transient(e)) => Outcome::Transient(e),
+            Some(FanOutResult::Permanent(e)) => Outcome::Permanent(e),
+            None => Outcome::Permanent("unknown_event_type".to_string()),
         };
 
         let db = &self.ctx.db;
@@ -165,7 +185,7 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
                     attempt,
                     "outbox_lease_lost"
                 );
-                log_run(id, event_id, attempt, "lease_lost", None, started);
+                log_run(id, Some(&claimed), "lease_lost", None, started);
                 return Ok(());
             }
             Outcome::Complete => (
@@ -192,11 +212,11 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
                     attempt,
                     "outbox_lease_lost"
                 );
-                log_run(id, event_id, attempt, "lease_lost", error, started);
+                log_run(id, Some(&claimed), "lease_lost", error, started);
                 Ok(())
             }
             Ok(_) => {
-                log_run(id, event_id, attempt, label, error, started);
+                log_run(id, Some(&claimed), label, error, started);
                 Ok(())
             }
             Err(err) => {
@@ -208,7 +228,7 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
                     error_code = code.as_str(),
                     "outbox result not written; the lease will expire and the sweep retries"
                 );
-                log_run(id, event_id, attempt, "error", Some(&code), started);
+                log_run(id, Some(&claimed), "error", Some(&code), started);
                 Err(Error::Message(format!("outbox_write_failed:{code}")))
             }
         }

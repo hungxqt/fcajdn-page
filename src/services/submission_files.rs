@@ -15,7 +15,8 @@ use axum::body::{Body, Bytes, HttpBody as _};
 use chrono::{DateTime, Utc};
 use loco_rs::{
     app::AppContext,
-    storage::{drivers::PresignPutOptions, StorageError},
+    config::StorageConfig,
+    storage::{drivers::PresignPutOptions, Storage, StorageError, StorageResult},
 };
 use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QuerySelect};
 use serde_json::json;
@@ -23,7 +24,10 @@ use uuid::Uuid;
 
 use crate::{
     authz::{
-        policies::{can_download_submission_file, can_manage_own_submission_files},
+        policies::{
+            can_download_submission_file, can_manage_own_submission_files,
+            can_view_own_participation,
+        },
         AccountStatus, Actor, Role,
     },
     errors::AppError,
@@ -297,34 +301,42 @@ fn classify_io_kind(kind: ErrorKind) -> StorageFailureKind {
     }
 }
 
-fn classify_opendal_display(msg: &str) -> StorageFailureKind {
-    if msg.starts_with("NotFound (") || msg.contains("NotFound (") {
-        StorageFailureKind::NotFound
-    } else if msg.starts_with("PermissionDenied (") || msg.contains("PermissionDenied (") {
-        StorageFailureKind::PermissionDenied
-    } else if msg.starts_with("RateLimited (")
-        || msg.contains("RateLimited (")
-        || msg.contains(" (temporary) ")
-        || msg.contains(" (persistent) ")
-    {
-        StorageFailureKind::Transient
-    } else {
-        StorageFailureKind::Other
+fn classify_opendal_error(err: &opendal::Error) -> StorageFailureKind {
+    match err.kind() {
+        opendal::ErrorKind::NotFound => StorageFailureKind::NotFound,
+        opendal::ErrorKind::PermissionDenied => StorageFailureKind::PermissionDenied,
+        opendal::ErrorKind::RateLimited => StorageFailureKind::Transient,
+        // Do NOT treat `err.is_persistent()` as `Transient`: OpenDAL's `RetryLayer`
+        // (applied unconditionally by Loco's `OpendalAdapter::new`) calls `.set_persistent()`
+        // on EVERY failed operation—including permanent `ConfigInvalid` (`NoSuchBucket`),
+        // `ConditionNotMatch` (304/412), and HTTP 400 `Unexpected` failures.
+        _ if err.is_temporary() => StorageFailureKind::Transient,
+        _ => StorageFailureKind::Other,
     }
 }
 
 fn classify_error_chain(err: &(dyn StdError + 'static)) -> StorageFailureKind {
     let mut cur: Option<&(dyn StdError + 'static)> = Some(err);
     while let Some(e) = cur {
+        if let Some(opendal_err) = e.downcast_ref::<opendal::Error>() {
+            let opendal_kind = classify_opendal_error(opendal_err);
+            if opendal_kind != StorageFailureKind::Other {
+                return opendal_kind;
+            }
+        }
         if let Some(io_err) = e.downcast_ref::<std::io::Error>() {
             let io_kind = classify_io_kind(io_err.kind());
             if io_kind != StorageFailureKind::Other {
                 return io_kind;
             }
-        }
-        let opendal_kind = classify_opendal_display(&e.to_string());
-        if opendal_kind != StorageFailureKind::Other {
-            return opendal_kind;
+            // `std::io::Error::source()` skips `Custom::error` and forwards directly to its
+            // inner source, so inspect `get_ref()` explicitly to catch `io::Error::other(...)`.
+            if let Some(inner) = io_err.get_ref() {
+                let inner_kind = classify_error_chain(inner);
+                if inner_kind != StorageFailureKind::Other {
+                    return inner_kind;
+                }
+            }
         }
         cur = e.source();
     }
@@ -335,19 +347,15 @@ fn classify_error_chain(err: &(dyn StdError + 'static)) -> StorageFailureKind {
 #[must_use]
 pub fn classify_storage_error(err: &StorageError) -> StorageFailureKind {
     match err {
-        StorageError::Io(io_err) => {
-            let k = classify_io_kind(io_err.kind());
-            if k != StorageFailureKind::Other {
-                return k;
-            }
-            classify_error_chain(io_err)
-        }
-        StorageError::Store(opendal_err) => classify_opendal_display(&opendal_err.to_string()),
+        StorageError::Io(io_err) => classify_error_chain(io_err),
+        StorageError::Store(opendal_err) => classify_error_chain(opendal_err.as_ref()),
         StorageError::Any(boxed) => classify_error_chain(boxed.as_ref()),
         StorageError::StoreNotFound(_)
         | StorageError::UnableToReadBytes { .. }
         | StorageError::Multi(_) => StorageFailureKind::Other,
-        _ => classify_error_chain(err),
+        _ => err
+            .source()
+            .map_or(StorageFailureKind::Other, classify_error_chain),
     }
 }
 
@@ -416,7 +424,7 @@ fn map_storage_verify_error(
 async fn read_magic_prefix(
     stream: loco_rs::storage::stream::BytesStream,
     needed: usize,
-) -> Result<Vec<u8>, StorageFailureKind> {
+) -> StorageResult<Vec<u8>> {
     let mut body = Body::from_stream(stream);
     let mut prefix = Vec::with_capacity(needed);
 
@@ -429,12 +437,117 @@ async fn read_magic_prefix(
                     prefix.extend_from_slice(&data[..take]);
                 }
             }
-            Some(Err(err)) => return Err(classify_error_chain(&err)),
+            Some(Err(err)) => return Err(StorageError::Any(Box::new(err))),
             None => break,
         }
     }
 
     Ok(prefix)
+}
+
+/// Storage backend view used for HTTP/S3 object operations (`stat`, `read`, `write`, `delete`).
+///
+/// For `StorageConfig::Aws`, builds a raw OpenDAL `S3` `Operator` without Loco's
+/// `OpendalAdapter` `RetryLayer`, preserving pre-retry `Error::is_temporary()` so transient S3
+/// responses (`500`/`502`/`503`/`504`/`409`) remain distinguishable from permanent `ConfigInvalid`
+/// (`NoSuchBucket`), `ConditionNotMatch` (`304`/`412`), and HTTP `400` errors.
+enum SubmissionStorage<'a> {
+    RawS3(opendal::Operator),
+    Loco(&'a Storage),
+}
+
+fn build_raw_s3_operator(
+    cfg: &loco_rs::config::AwsStorageConfig,
+) -> StorageResult<opendal::Operator> {
+    let non_empty = |v: &Option<String>| {
+        v.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    };
+    let mut s3 = opendal::services::S3::default()
+        .bucket(&cfg.bucket)
+        .region(&cfg.region);
+    if let Some(endpoint) = non_empty(&cfg.endpoint) {
+        s3 = s3.endpoint(&endpoint);
+    }
+    if let (Some(ak), Some(sk)) = (
+        non_empty(&cfg.access_key_id),
+        non_empty(&cfg.secret_access_key),
+    ) {
+        s3 = s3.access_key_id(&ak).secret_access_key(&sk);
+        if let Some(token) = non_empty(&cfg.session_token) {
+            s3 = s3.session_token(&token);
+        }
+    }
+    Ok(opendal::Operator::new(s3)?)
+}
+
+fn resolve_submission_storage(ctx: &AppContext) -> StorageResult<SubmissionStorage<'_>> {
+    match &ctx.config.storage {
+        StorageConfig::Aws(cfg) => Ok(SubmissionStorage::RawS3(build_raw_s3_operator(cfg)?)),
+        _ => Ok(SubmissionStorage::Loco(&ctx.storage)),
+    }
+}
+
+impl SubmissionStorage<'_> {
+    async fn stat_len(&self, path: &Path) -> StorageResult<Option<u64>> {
+        match self {
+            Self::RawS3(op) => {
+                let meta = op.stat(&path.display().to_string()).await?;
+                Ok(Some(meta.content_length()))
+            }
+            Self::Loco(storage) => Ok(storage.stat(path).await?.content_length),
+        }
+    }
+
+    async fn read_magic_prefix(
+        &self,
+        path: &Path,
+        actual_size_u64: u64,
+        needed: usize,
+    ) -> StorageResult<Vec<u8>> {
+        match self {
+            Self::RawS3(op) => {
+                let key = path.display().to_string();
+                let prefix_len = actual_size_u64.min(u64::try_from(needed).unwrap_or(u64::MAX));
+                let buf = if prefix_len > 0 {
+                    op.read_with(&key).range(0..prefix_len).await?
+                } else {
+                    op.read(&key).await?
+                };
+                Ok(buf.to_vec())
+            }
+            Self::Loco(storage) => {
+                let stream = storage.download_stream(path).await?;
+                read_magic_prefix(stream, needed).await
+            }
+        }
+    }
+
+    async fn upload_bytes(&self, path: &Path, data: &'static [u8]) -> StorageResult<()> {
+        match self {
+            Self::RawS3(op) => {
+                op.write(&path.display().to_string(), Bytes::from_static(data))
+                    .await?;
+                Ok(())
+            }
+            Self::Loco(storage) => {
+                storage.upload(path, &Bytes::from_static(data)).await?;
+                Ok(())
+            }
+        }
+    }
+
+    async fn delete_object(&self, path: &Path) -> StorageResult<()> {
+        match self {
+            Self::RawS3(op) => {
+                op.delete(&path.display().to_string()).await?;
+                Ok(())
+            }
+            Self::Loco(storage) => storage.delete(path).await,
+        }
+    }
 }
 
 fn rejection_validation_error(reason: RejectionReason) -> AppError {
@@ -502,11 +615,21 @@ async fn reject_and_fail(
     Err(rejection_validation_error(reason))
 }
 
+fn compute_remaining_upload_presign_ttl(
+    expires_at_utc: DateTime<Utc>,
+    now_utc: DateTime<Utc>,
+) -> Duration {
+    let remaining_secs = (expires_at_utc - now_utc).num_seconds().max(1);
+    Duration::from_secs(u64::try_from(remaining_secs).unwrap_or(1))
+}
+
 /// Initialize a presigned upload (`POST .../files`, API-26).
 ///
-/// Follows "row first, URL second": inserts the `pending` DB row (after superseding any prior
-/// `pending` row as `deleted` and checking hourly rate limit under `speaker_submissions FOR UPDATE`),
-/// commits, then calls `ctx.storage.presign_put`.
+/// Follows "row first, URL second": inserts the `pending` DB row (after checking the
+/// `(user, event)` hourly quota under `speaker_submissions FOR UPDATE` + transaction-scoped
+/// advisory lock and superseding any prior `pending` row as `deleted`), commits, then calls
+/// `ctx.storage.presign_put` with the remaining TTL so `X-Amz-Expires` never outlives
+/// `upload_expires_at` (design 4.5.3, BL-01 / BL-03 / BL-06).
 pub async fn init_upload(
     ctx: &AppContext,
     actor: &Actor,
@@ -529,7 +652,7 @@ pub async fn init_upload(
         .one(&ctx.db)
         .await?
         .ok_or(AppError::NotFound)?;
-    if part.user_id != actor.id {
+    if !can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
 
@@ -546,30 +669,37 @@ pub async fn init_upload(
         .one(&tx)
         .await?
         .ok_or(AppError::NotFound)?;
-    if part.user_id != actor.id {
+    if !can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, sub_pid)
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let now_utc = Utc::now();
-    ensure_materials_editable(&event, &part, now_utc)?;
+    let pre_lock_now = Utc::now();
+    ensure_materials_editable(&event, &part, pre_lock_now)?;
     if !can_manage_own_submission_files(
         actor,
         part.user_id,
         &part.status,
         event.status_enum()?,
-        now_utc,
+        pre_lock_now,
         materials_deadline(&event),
     ) {
         return Err(AppError::Forbidden);
     }
 
+    // Serialize upload-init quota across submissions of `(actor.id, event.id)` AFTER
+    // `speaker_submissions FOR UPDATE` and BEFORE reading/mutating `speaker_submission_files`.
+    speaker_submission_files::Model::acquire_user_event_upload_quota_lock(&tx, actor.id, event.id)
+        .await?;
+
+    let now_utc = Utc::now();
     let one_hour_ago = (now_utc - chrono::Duration::hours(1)).fixed_offset();
-    let recent_inits = speaker_submission_files::Model::count_inits_since_for_submission(
+    let recent_inits = speaker_submission_files::Model::count_inits_since_for_user_event(
         &tx,
-        sub.id,
+        actor.id,
+        event.id,
         one_hour_ago,
     )
     .await?;
@@ -613,12 +743,14 @@ pub async fn init_upload(
     let file = new_file.insert(&tx).await?;
     tx.commit().await?;
 
-    // URL second (outside DB tx; never network-blocking, local SigV4 failure is 500)
+    // URL second (outside DB tx; never network-blocking, local SigV4 failure is 500).
+    // Sign only with remaining lifetime (`>= 1s`) so `X-Amz-Expires` never outlives DB `upload_expires_at`.
+    let remaining_ttl = compute_remaining_upload_presign_ttl(expires_at_utc, Utc::now());
     let mut opts = PresignPutOptions::default();
     opts.content_type = Some(validated.content_type.clone());
     let presigned = ctx
         .storage
-        .presign_put(Path::new(&object_key), Duration::from_secs(ttl_secs), opts)
+        .presign_put(Path::new(&object_key), remaining_ttl, opts)
         .await
         .map_err(|e| {
             AppError::Internal(format!(
@@ -682,7 +814,7 @@ pub async fn complete_upload(
         .one(&ctx.db)
         .await?
         .ok_or(AppError::NotFound)?;
-    if part.user_id != actor.id {
+    if !can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
 
@@ -706,10 +838,8 @@ pub async fn complete_upload(
 
     let file_kind = file.file_kind_enum()?;
     let object_path = Path::new(&file.object_key);
-
-    // 2. Storage stat & prefix verification OUTSIDE any DB transaction
-    let entry = match ctx.storage.stat(object_path).await {
-        Ok(entry) => entry,
+    let storage = match resolve_submission_storage(ctx) {
+        Ok(s) => s,
         Err(err) => {
             let reason = map_storage_verify_error(
                 classify_storage_error(&err),
@@ -722,7 +852,22 @@ pub async fn complete_upload(
         }
     };
 
-    let Some(actual_size_u64) = entry.content_length else {
+    // 2. Storage stat & prefix verification OUTSIDE any DB transaction
+    let actual_size_opt = match storage.stat_len(object_path).await {
+        Ok(len) => len,
+        Err(err) => {
+            let reason = map_storage_verify_error(
+                classify_storage_error(&err),
+                "stat",
+                file.pid,
+                sf_settings,
+                err.to_string(),
+            )?;
+            return reject_and_fail(ctx, file.pid, reason, None).await;
+        }
+    };
+
+    let Some(actual_size_u64) = actual_size_opt else {
         tracing::error!(
             file_pid = %file.pid,
             "storage_metadata_missing"
@@ -762,8 +907,11 @@ pub async fn complete_upload(
         AppError::Internal(format!("file size overflow for file_pid={}", file.pid))
     })?;
 
-    let stream = match ctx.storage.download_stream(object_path).await {
-        Ok(s) => s,
+    let prefix = match storage
+        .read_magic_prefix(object_path, actual_size_u64, MAX_MAGIC_BYTES)
+        .await
+    {
+        Ok(bytes) => bytes,
         Err(err) => {
             let reason = map_storage_verify_error(
                 classify_storage_error(&err),
@@ -771,20 +919,6 @@ pub async fn complete_upload(
                 file.pid,
                 sf_settings,
                 err.to_string(),
-            )?;
-            return reject_and_fail(ctx, file.pid, reason, Some(verified_size_i64)).await;
-        }
-    };
-
-    let prefix = match read_magic_prefix(stream, MAX_MAGIC_BYTES).await {
-        Ok(bytes) => bytes,
-        Err(failure_kind) => {
-            let reason = map_storage_verify_error(
-                failure_kind,
-                "read_head",
-                file.pid,
-                sf_settings,
-                "stream read failed during magic byte check".to_string(),
             )?;
             return reject_and_fail(ctx, file.pid, reason, Some(verified_size_i64)).await;
         }
@@ -812,7 +946,7 @@ pub async fn complete_upload(
         .one(&tx)
         .await?
         .ok_or(AppError::NotFound)?;
-    if part.user_id != actor.id {
+    if !can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, sub_pid)
@@ -908,7 +1042,7 @@ pub async fn delete_file(
         .one(&ctx.db)
         .await?
         .ok_or(AppError::NotFound)?;
-    if part.user_id != actor.id {
+    if !can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
 
@@ -923,7 +1057,7 @@ pub async fn delete_file(
         .one(&tx)
         .await?
         .ok_or(AppError::NotFound)?;
-    if part.user_id != actor.id {
+    if !can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, sub_pid)
@@ -1006,7 +1140,7 @@ async fn presign_download_inner(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if !admin_route && part.user_id != actor.id {
+    if !admin_route && !can_view_own_participation(actor.id, part.user_id) {
         return Err(AppError::NotFound);
     }
 
@@ -1081,20 +1215,33 @@ pub async fn probe_storage(ctx: &AppContext) -> ProbeOutcome {
         tracing::error!(check = "settings", "storage_probe_failed");
         return ProbeOutcome::Failed("settings");
     };
+    let storage = match resolve_submission_storage(ctx) {
+        Ok(s) => s,
+        Err(err) => {
+            if classify_storage_error(&err) == StorageFailureKind::Transient {
+                tracing::warn!(error = %err, "storage_probe_unavailable");
+                return ProbeOutcome::Unavailable;
+            }
+            tracing::error!(check = "read_write", error = %err, "storage_probe_failed");
+            return ProbeOutcome::Failed("read_write");
+        }
+    };
+    probe_storage_with(&storage, &settings.submission_files).await
+}
 
+async fn probe_storage_with(
+    storage: &SubmissionStorage<'_>,
+    sf: &SubmissionFilesSettings,
+) -> ProbeOutcome {
     let sentinel = Path::new("submission-files/_probe/sentinel");
-    match ctx.storage.stat(sentinel).await {
+    match storage.stat_len(sentinel).await {
         Ok(_) => {}
         Err(err) => {
             if classify_storage_error(&err) == StorageFailureKind::Transient {
                 tracing::warn!(error = %err, "storage_probe_unavailable");
                 return ProbeOutcome::Unavailable;
             }
-            if let Err(up_err) = ctx
-                .storage
-                .upload(sentinel, &Bytes::from_static(b"ok"))
-                .await
-            {
+            if let Err(up_err) = storage.upload_bytes(sentinel, b"ok").await {
                 if classify_storage_error(&up_err) == StorageFailureKind::Transient {
                     tracing::warn!(error = %up_err, "storage_probe_unavailable");
                     return ProbeOutcome::Unavailable;
@@ -1102,7 +1249,7 @@ pub async fn probe_storage(ctx: &AppContext) -> ProbeOutcome {
                 tracing::error!(check = "read_write", error = %up_err, "storage_probe_failed");
                 return ProbeOutcome::Failed("read_write");
             }
-            if let Err(st_err) = ctx.storage.stat(sentinel).await {
+            if let Err(st_err) = storage.stat_len(sentinel).await {
                 if classify_storage_error(&st_err) == StorageFailureKind::Transient {
                     tracing::warn!(error = %st_err, "storage_probe_unavailable");
                     return ProbeOutcome::Unavailable;
@@ -1113,12 +1260,9 @@ pub async fn probe_storage(ctx: &AppContext) -> ProbeOutcome {
         }
     }
 
-    if settings
-        .submission_files
-        .missing_object_reported_as_not_found
-    {
+    if sf.missing_object_reported_as_not_found {
         let absent_key = format!("submission-files/_probe/absent-{}", Uuid::new_v4());
-        match ctx.storage.stat(Path::new(&absent_key)).await {
+        match storage.stat_len(Path::new(&absent_key)).await {
             Err(err) => match classify_storage_error(&err) {
                 StorageFailureKind::NotFound => {}
                 StorageFailureKind::Transient => {
@@ -1163,35 +1307,49 @@ pub async fn run_cleanup(ctx: &AppContext) -> Result<CleanupSummary, AppError> {
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let candidates =
-        speaker_submission_files::Model::claim_purge_batch(&tx, sf.cleanup_batch_size).await?;
+        speaker_submission_files::Model::claim_purge_batch(&tx, sf.cleanup_batch_size, grace_i64)
+            .await?;
     tx.commit().await?;
 
     let mut deleted_ids = Vec::with_capacity(candidates.len());
     let mut failed_purge_objects = 0_u64;
 
-    for candidate in &candidates {
-        match ctx.storage.delete(Path::new(&candidate.object_key)).await {
-            Ok(()) => deleted_ids.push(candidate.id),
-            Err(err) => match classify_storage_error(&err) {
-                StorageFailureKind::NotFound => deleted_ids.push(candidate.id),
-                StorageFailureKind::PermissionDenied => {
-                    failed_purge_objects += 1;
-                    log_permission_denied(
-                        "delete",
-                        candidate.pid,
-                        sf.missing_object_reported_as_not_found,
-                        &err.to_string(),
-                    );
+    if !candidates.is_empty() {
+        match resolve_submission_storage(ctx) {
+            Ok(storage) => {
+                for candidate in &candidates {
+                    match storage
+                        .delete_object(Path::new(&candidate.object_key))
+                        .await
+                    {
+                        Ok(()) => deleted_ids.push(candidate.id),
+                        Err(err) => match classify_storage_error(&err) {
+                            StorageFailureKind::NotFound => deleted_ids.push(candidate.id),
+                            StorageFailureKind::PermissionDenied => {
+                                failed_purge_objects += 1;
+                                log_permission_denied(
+                                    "delete",
+                                    candidate.pid,
+                                    sf.missing_object_reported_as_not_found,
+                                    &err.to_string(),
+                                );
+                            }
+                            StorageFailureKind::Transient | StorageFailureKind::Other => {
+                                failed_purge_objects += 1;
+                                tracing::warn!(
+                                    file_pid = %candidate.pid,
+                                    error = %err,
+                                    "storage object delete failed during cleanup"
+                                );
+                            }
+                        },
+                    }
                 }
-                StorageFailureKind::Transient | StorageFailureKind::Other => {
-                    failed_purge_objects += 1;
-                    tracing::warn!(
-                        file_pid = %candidate.pid,
-                        error = %err,
-                        "storage object delete failed during cleanup"
-                    );
-                }
-            },
+            }
+            Err(err) => {
+                failed_purge_objects += u64::try_from(candidates.len()).unwrap_or(0);
+                tracing::warn!(error = %err, "storage unavailable for cleanup object delete");
+            }
         }
     }
 
@@ -1217,9 +1375,9 @@ mod tests {
     use std::sync::Mutex;
 
     use async_trait::async_trait;
-    use loco_rs::storage::{
-        drivers::{GetResponse, ListEntry, PresignedRequest, StoreDriver, UploadResponse},
-        Storage,
+    use loco_rs::storage::drivers::{
+        opendal_adapter::OpendalAdapter, GetResponse, ListEntry, PresignedRequest, StoreDriver,
+        UploadResponse,
     };
 
     fn default_sf() -> SubmissionFilesSettings {
@@ -1356,18 +1514,153 @@ mod tests {
         let to = StorageError::Io(std::io::Error::from(ErrorKind::TimedOut));
         assert_eq!(classify_storage_error(&to), StorageFailureKind::Transient);
 
-        let opendal_pd: StorageError =
-            std::io::Error::other("PermissionDenied (permanent) at stat => AccessDenied").into();
+        let opendal_nf = StorageError::Store(Box::new(opendal::Error::new(
+            opendal::ErrorKind::NotFound,
+            "missing key",
+        )));
+        assert_eq!(
+            classify_storage_error(&opendal_nf),
+            StorageFailureKind::NotFound
+        );
+
+        let opendal_pd = StorageError::Store(Box::new(opendal::Error::new(
+            opendal::ErrorKind::PermissionDenied,
+            "access denied",
+        )));
         assert_eq!(
             classify_storage_error(&opendal_pd),
             StorageFailureKind::PermissionDenied
         );
 
-        let opendal_temp: StorageError =
-            std::io::Error::other("Unexpected (temporary) at stat => 503 Slow Down").into();
+        let opendal_rl = StorageError::Store(Box::new(opendal::Error::new(
+            opendal::ErrorKind::RateLimited,
+            "slow down",
+        )));
+        assert_eq!(
+            classify_storage_error(&opendal_rl),
+            StorageFailureKind::Transient
+        );
+
+        let opendal_temp = StorageError::Store(Box::new(
+            opendal::Error::new(opendal::ErrorKind::Unexpected, "503 slow down").set_temporary(),
+        ));
         assert_eq!(
             classify_storage_error(&opendal_temp),
             StorageFailureKind::Transient
+        );
+
+        // Bare `.set_persistent()` without `RateLimited` or a transient `source()` must NOT map
+        // to `Transient`: OpenDAL's `RetryLayer` calls `.set_persistent()` on permanent HTTP 400
+        // and `ConfigInvalid` (`NoSuchBucket`) failures too.
+        let opendal_persistent_unexpected = StorageError::Store(Box::new(
+            opendal::Error::new(opendal::ErrorKind::Unexpected, "400 or exhausted")
+                .set_persistent(),
+        ));
+        assert_eq!(
+            classify_storage_error(&opendal_persistent_unexpected),
+            StorageFailureKind::Other
+        );
+
+        let opendal_persistent_rl = StorageError::Store(Box::new(
+            opendal::Error::new(opendal::ErrorKind::RateLimited, "429 persisted").set_persistent(),
+        ));
+        assert_eq!(
+            classify_storage_error(&opendal_persistent_rl),
+            StorageFailureKind::Transient
+        );
+
+        let opendal_persistent_io_temp = StorageError::Store(Box::new(
+            opendal::Error::new(opendal::ErrorKind::Unexpected, "connect failed")
+                .set_source(std::io::Error::new(ErrorKind::ConnectionRefused, "refused"))
+                .set_persistent(),
+        ));
+        assert_eq!(
+            classify_storage_error(&opendal_persistent_io_temp),
+            StorageFailureKind::Transient
+        );
+
+        let opendal_perm_unexpected = StorageError::Store(Box::new(opendal::Error::new(
+            opendal::ErrorKind::Unexpected,
+            "permanent malformed response",
+        )));
+        assert_eq!(
+            classify_storage_error(&opendal_perm_unexpected),
+            StorageFailureKind::Other
+        );
+
+        let opendal_cfg_invalid = StorageError::Store(Box::new(
+            opendal::Error::new(opendal::ErrorKind::ConfigInvalid, "NoSuchBucket").set_persistent(),
+        ));
+        assert_eq!(
+            classify_storage_error(&opendal_cfg_invalid),
+            StorageFailureKind::Other
+        );
+
+        let opendal_cond_not_match = StorageError::Store(Box::new(
+            opendal::Error::new(opendal::ErrorKind::ConditionNotMatch, "412 precond")
+                .set_persistent(),
+        ));
+        assert_eq!(
+            classify_storage_error(&opendal_cond_not_match),
+            StorageFailureKind::Other
+        );
+
+        let stream_wrapped_pd: StorageError = std::io::Error::other(opendal::Error::new(
+            opendal::ErrorKind::PermissionDenied,
+            "wrapped in io::Error",
+        ))
+        .into();
+        assert_eq!(
+            classify_storage_error(&stream_wrapped_pd),
+            StorageFailureKind::PermissionDenied
+        );
+
+        let double_wrapped_rate_limited: StorageError =
+            std::io::Error::other(std::io::Error::other(opendal::Error::new(
+                opendal::ErrorKind::RateLimited,
+                "doubly wrapped in io::Error",
+            )))
+            .into();
+        assert_eq!(
+            classify_storage_error(&double_wrapped_rate_limited),
+            StorageFailureKind::Transient
+        );
+
+        let any_wrapped_temp = StorageError::Any(Box::new(
+            opendal::Error::new(opendal::ErrorKind::Unexpected, "transient").set_temporary(),
+        ));
+        assert_eq!(
+            classify_storage_error(&any_wrapped_temp),
+            StorageFailureKind::Transient
+        );
+    }
+
+    #[test]
+    fn compute_remaining_upload_presign_ttl_clamps_and_truncates_safely() {
+        let base = DateTime::parse_from_rfc3339("2026-11-15T12:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let expires = base + chrono::Duration::seconds(600);
+
+        assert_eq!(
+            compute_remaining_upload_presign_ttl(expires, base),
+            Duration::from_secs(600)
+        );
+        assert_eq!(
+            compute_remaining_upload_presign_ttl(expires, base + chrono::Duration::milliseconds(1)),
+            Duration::from_secs(599)
+        );
+        assert_eq!(
+            compute_remaining_upload_presign_ttl(expires, base + chrono::Duration::seconds(120)),
+            Duration::from_secs(480)
+        );
+        assert_eq!(
+            compute_remaining_upload_presign_ttl(expires, expires),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            compute_remaining_upload_presign_ttl(expires, expires + chrono::Duration::seconds(30)),
+            Duration::from_secs(1)
         );
     }
 
@@ -1492,5 +1785,322 @@ mod tests {
             .unwrap();
         let prefix = read_magic_prefix(stream, MAX_MAGIC_BYTES).await.unwrap();
         assert_eq!(prefix, b"%PDF-");
+    }
+
+    async fn spawn_mock_s3_server() -> (String, tokio::task::JoinHandle<()>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock s3");
+        let endpoint = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                tokio::spawn(async move {
+                    let mut buf = Vec::with_capacity(4096);
+                    let mut chunk = [0_u8; 1024];
+                    let header_end = loop {
+                        let Ok(n) = stream.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            return;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break pos + 4;
+                        }
+                        if buf.len() > 32 * 1024 {
+                            return;
+                        }
+                    };
+                    let (method, path, content_length) = {
+                        let head = String::from_utf8_lossy(&buf[..header_end]);
+                        let mut lines = head.lines();
+                        let req_line = lines.next().unwrap_or("");
+                        let mut parts = req_line.split_whitespace();
+                        let method = parts.next().unwrap_or("GET").to_string();
+                        let path = parts.next().unwrap_or("/").to_string();
+                        let content_length: usize = lines
+                            .find_map(|line| {
+                                let (k, v) = line.split_once(':')?;
+                                k.trim()
+                                    .eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse().ok())
+                                    .flatten()
+                            })
+                            .unwrap_or(0);
+                        (method, path, content_length)
+                    };
+                    while buf.len() < header_end + content_length {
+                        let Ok(n) = stream.read(&mut chunk).await else {
+                            return;
+                        };
+                        if n == 0 {
+                            break;
+                        }
+                        buf.extend_from_slice(&chunk[..n]);
+                    }
+
+                    let (status, extra_headers, body): (&str, &str, &[u8]) = if path
+                        .contains("nosuchbucket")
+                    {
+                        (
+                            "404 Not Found",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchBucket</Code><Message>bucket missing</Message></Error>"#,
+                        )
+                    } else if path.contains("bad400") {
+                        (
+                            "400 Bad Request",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>InvalidArgument</Code><Message>bad arg</Message></Error>"#,
+                        )
+                    } else if path.contains("precond412") {
+                        ("412 Precondition Failed", "", b"")
+                    } else if path.contains("missing404") {
+                        (
+                            "404 Not Found",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchKey</Code><Message>missing</Message></Error>"#,
+                        )
+                    } else if path.contains("denied403") {
+                        (
+                            "403 Forbidden",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>denied</Message></Error>"#,
+                        )
+                    } else if path.contains("ratelimit429") {
+                        (
+                            "429 Too Many Requests",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>TooManyRequests</Code><Message>slow down</Message></Error>"#,
+                        )
+                    } else if path.contains("unavail503") {
+                        (
+                            "503 Service Unavailable",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>ServiceUnavailable</Code><Message>busy</Message></Error>"#,
+                        )
+                    } else if path.contains("okpdf") {
+                        if method == "HEAD" {
+                            ("200 OK", "Content-Length: 9\r\n", b"")
+                        } else {
+                            (
+                                "206 Partial Content",
+                                "Content-Range: bytes 0-4/9\r\n",
+                                b"%PDF-",
+                            )
+                        }
+                    } else if path.contains("sentinel") && path.contains("bucket-missing") {
+                        (
+                            "404 Not Found",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>NoSuchBucket</Code><Message>bucket missing</Message></Error>"#,
+                        )
+                    } else if path.contains("sentinel") && path.contains("bucket-bad400") {
+                        ("400 Bad Request", "", b"")
+                    } else if path.contains("sentinel") && path.contains("bucket-503") {
+                        (
+                            "503 Service Unavailable",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>ServiceUnavailable</Code><Message>busy</Message></Error>"#,
+                        )
+                    } else if path.contains("sentinel") && path.contains("bucket-429") {
+                        (
+                            "429 Too Many Requests",
+                            "Content-Type: application/xml\r\n",
+                            br#"<?xml version="1.0" encoding="UTF-8"?><Error><Code>TooManyRequests</Code><Message>slow</Message></Error>"#,
+                        )
+                    } else {
+                        ("404 Not Found", "", b"")
+                    };
+
+                    let header = if method == "HEAD" {
+                        if extra_headers.contains("Content-Length:") {
+                            format!("HTTP/1.1 {status}\r\n{extra_headers}Connection: close\r\n\r\n")
+                        } else {
+                            format!(
+                                "HTTP/1.1 {status}\r\n{extra_headers}Content-Length: 0\r\nConnection: close\r\n\r\n"
+                            )
+                        }
+                    } else {
+                        format!(
+                            "HTTP/1.1 {status}\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        )
+                    };
+                    let _ = stream.write_all(header.as_bytes()).await;
+                    if method != "HEAD" && !body.is_empty() {
+                        let _ = stream.write_all(body).await;
+                    }
+                    let _ = stream.flush().await;
+                });
+            }
+        });
+
+        (endpoint, handle)
+    }
+
+    fn mock_s3_config(bucket: &str, endpoint: &str) -> loco_rs::config::AwsStorageConfig {
+        loco_rs::config::AwsStorageConfig {
+            bucket: bucket.to_string(),
+            region: "us-east-1".to_string(),
+            endpoint: Some(endpoint.to_string()),
+            access_key_id: Some("test-ak".to_string()),
+            secret_access_key: Some("test-sk".to_string()),
+            session_token: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn retry_layer_wrapped_opendal_adapter_and_raw_s3_classification() {
+        let (endpoint, server_handle) = spawn_mock_s3_server().await;
+
+        let closed_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral closed port");
+        let closed_endpoint = format!(
+            "http://127.0.0.1:{}",
+            closed_listener.local_addr().unwrap().port()
+        );
+        drop(closed_listener);
+
+        let adapter_cfg = mock_s3_config("bucket-ok", &endpoint);
+        let adapter = Storage::single(Box::new(OpendalAdapter::new(
+            build_raw_s3_operator(&adapter_cfg).expect("build s3 operator for adapter"),
+        )));
+
+        // Non-retryable errors through Loco's `OpendalAdapter` (`RetryLayer` calls `.set_persistent()`
+        // even on `ConfigInvalid` / `400` / `412`) must remain `StorageFailureKind::Other` (0 retries).
+        // `download_stream` is lazy in `OpendalAdapter`, so pull from the stream to trigger the GET.
+        let nosuchbucket_err = match adapter.download_stream(Path::new("nosuchbucket")).await {
+            Err(err) => err,
+            Ok(stream) => read_magic_prefix(stream, 8)
+                .await
+                .expect_err("NoSuchBucket error when reading stream"),
+        };
+        assert_eq!(
+            classify_storage_error(&nosuchbucket_err),
+            StorageFailureKind::Other,
+            "NoSuchBucket/ConfigInvalid under RetryLayer must stay Other: {nosuchbucket_err}"
+        );
+
+        let bad400_err = adapter
+            .stat(Path::new("bad400"))
+            .await
+            .expect_err("400 error");
+        assert_eq!(
+            classify_storage_error(&bad400_err),
+            StorageFailureKind::Other,
+            "HTTP 400 under RetryLayer must stay Other: {bad400_err}"
+        );
+
+        let precond_err = adapter
+            .stat(Path::new("precond412"))
+            .await
+            .expect_err("412 error");
+        assert_eq!(
+            classify_storage_error(&precond_err),
+            StorageFailureKind::Other,
+            "ConditionNotMatch under RetryLayer must stay Other: {precond_err}"
+        );
+
+        let nf_err = adapter
+            .stat(Path::new("missing404"))
+            .await
+            .expect_err("404 error");
+        assert_eq!(
+            classify_storage_error(&nf_err),
+            StorageFailureKind::NotFound
+        );
+
+        let pd_err = adapter
+            .stat(Path::new("denied403"))
+            .await
+            .expect_err("403 error");
+        assert_eq!(
+            classify_storage_error(&pd_err),
+            StorageFailureKind::PermissionDenied
+        );
+
+        // RateLimited + TCP connect-refused transient errors through `OpendalAdapter` (`RetryLayer`)
+        // run concurrently so backoff retries do not serialize test time.
+        let closed_cfg = mock_s3_config("bucket-ok", &closed_endpoint);
+        let closed_adapter = Storage::single(Box::new(OpendalAdapter::new(
+            build_raw_s3_operator(&closed_cfg).expect("build closed s3 operator"),
+        )));
+        let (rl_res, conn_res) = tokio::join!(
+            adapter.stat(Path::new("ratelimit429")),
+            closed_adapter.stat(Path::new("any"))
+        );
+        let rl_err = rl_res.expect_err("429 RateLimited error");
+        assert_eq!(
+            classify_storage_error(&rl_err),
+            StorageFailureKind::Transient,
+            "RateLimited under RetryLayer must map to Transient: {rl_err}"
+        );
+        let conn_err = conn_res.expect_err("connection refused error");
+        assert_eq!(
+            classify_storage_error(&conn_err),
+            StorageFailureKind::Transient,
+            "TCP connection refused under RetryLayer must map to Transient: {conn_err}"
+        );
+
+        // Raw S3 `Operator` (`SubmissionStorage::RawS3`) preserves `is_temporary()` for HTTP 503
+        // as well as 429 while keeping `NoSuchBucket` and HTTP 400 as `Failed("read_write")`.
+        let sf = default_sf();
+        let raw_ok = SubmissionStorage::RawS3(build_raw_s3_operator(&adapter_cfg).unwrap());
+        let unavail_err = raw_ok.stat_len(Path::new("unavail503")).await.unwrap_err();
+        assert_eq!(
+            classify_storage_error(&unavail_err),
+            StorageFailureKind::Transient
+        );
+        assert_eq!(raw_ok.stat_len(Path::new("okpdf")).await.unwrap(), Some(9));
+        assert_eq!(
+            raw_ok
+                .read_magic_prefix(Path::new("okpdf"), 9, MAX_MAGIC_BYTES)
+                .await
+                .unwrap(),
+            b"%PDF-"
+        );
+
+        let raw_503 = SubmissionStorage::RawS3(
+            build_raw_s3_operator(&mock_s3_config("bucket-503", &endpoint)).unwrap(),
+        );
+        assert_eq!(
+            probe_storage_with(&raw_503, &sf).await,
+            ProbeOutcome::Unavailable
+        );
+
+        let raw_429 = SubmissionStorage::RawS3(
+            build_raw_s3_operator(&mock_s3_config("bucket-429", &endpoint)).unwrap(),
+        );
+        assert_eq!(
+            probe_storage_with(&raw_429, &sf).await,
+            ProbeOutcome::Unavailable
+        );
+
+        let raw_missing_bucket = SubmissionStorage::RawS3(
+            build_raw_s3_operator(&mock_s3_config("bucket-missing", &endpoint)).unwrap(),
+        );
+        assert_eq!(
+            probe_storage_with(&raw_missing_bucket, &sf).await,
+            ProbeOutcome::Failed("read_write")
+        );
+
+        let raw_bad400 = SubmissionStorage::RawS3(
+            build_raw_s3_operator(&mock_s3_config("bucket-bad400", &endpoint)).unwrap(),
+        );
+        assert_eq!(
+            probe_storage_with(&raw_bad400, &sf).await,
+            ProbeOutcome::Failed("read_write")
+        );
+
+        server_handle.abort();
     }
 }

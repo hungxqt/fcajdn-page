@@ -1,4 +1,4 @@
-//! Tier 4 Real-World Application Scenarios (14 complex multi-feature user journeys).
+//! Tier 4 Real-World Application Scenarios (15 complex multi-feature user journeys).
 //!
 //! Covers:
 //! - Scenario 1: Complete Speaker Journey
@@ -15,12 +15,15 @@
 //! - Scenario 12: Same-Origin SPA Delivery & Strict Route Protection
 //! - Scenario 13: Forward-Only Migration & Data Backfill Invariants
 //! - Scenario 14: High-Concurrency Registration Race Simulation
+//! - Scenario 15: Attendee Application Privacy, Self-Review Block, Queue & Expiration
 //!
-//! Total: 14 tests
+//! Total: 15 tests
 
 use crate::common::{
-    assert_error_code, assert_status_code, create_draft_event, create_published_event,
-    create_test_user, parse_json, run_test, send_get, CreateTestEventParams, TestClient,
+    apply_and_approve, apply_body, apply_pending, apply_registration, approve_registration,
+    assert_error_code, assert_status_code, cancel_registration, create_draft_event,
+    create_published_event, create_test_user, parse_json, registered_count, run_test, send_get,
+    CreateTestEventParams, TestClient,
 };
 use axum::http::StatusCode;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
@@ -156,75 +159,48 @@ async fn test_s02_attendee_journey_with_capacity_exclusivity() {
         let params = CreateTestEventParams::default().with_capacity(2);
         let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
 
-        let client_a = TestClient::new(&server, Some(&user_a.token));
-        let client_b = TestClient::new(&server, Some(&user_b.token));
-        let client_c = TestClient::new(&server, Some(&user_c.token));
-        let client_d = TestClient::new(&server, Some(&user_d.token));
+        // 2. Users A, B, and C all submit applications while seats remain -> all 201 pending, count still 0
+        let reg_a_id = apply_pending(&server, &event_pid, &user_a.token).await;
+        let reg_b_id = apply_pending(&server, &event_pid, &user_b.token).await;
+        let reg_c_id = apply_pending(&server, &event_pid, &user_c.token).await;
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
 
-        // 2. User A registers -> 201
-        let reg_a = client_a
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_a, 201);
-        let reg_a_id = parse_json::<Value>(&reg_a)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        // 3. Admin approves A and B (capacity now 2/2)
+        assert_status_code(
+            &approve_registration(&server, &reg_a_id, &admin.token).await,
+            200,
+        );
+        assert_status_code(
+            &approve_registration(&server, &reg_b_id, &admin.token).await,
+            200,
+        );
+        assert_eq!(registered_count(&server, &event_pid).await, 2);
 
-        // 3. User B registers -> 201 (capacity now reached: 2/2)
-        let reg_b = client_b
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_b, 201);
+        // 4. Approving C fails with 409 event_full; User D's new application also fails 409 event_full
+        let app_c_fail = approve_registration(&server, &reg_c_id, &admin.token).await;
+        assert_status_code(&app_c_fail, 409);
+        assert_error_code(&app_c_fail, "event_full");
 
-        // 4. User C attempts registration -> 409 event_full
-        let reg_c_fail = client_c
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_c_fail, 409);
-        assert_error_code(&reg_c_fail, "event_full");
-
-        // 5. User A cancels registration -> 200 (capacity now 1/2)
-        let cancel_a = client_a
-            .post(
-                &format!("/api/v1/me/registrations/{reg_a_id}/cancel"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&cancel_a, 200);
-
-        // 6. User C retries registration -> 201 Created (capacity now 2/2)
-        let reg_c_success = client_c
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_c_success, 201);
-
-        // 7. User D attempts registration -> 409 event_full
-        let reg_d_fail = client_d
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        let reg_d_fail = apply_registration(&server, &event_pid, &user_d.token).await;
         assert_status_code(&reg_d_fail, 409);
         assert_error_code(&reg_d_fail, "event_full");
 
+        // 5. User A cancels confirmed registration -> capacity becomes 1/2
+        let cancel_a = cancel_registration(&server, &reg_a_id, &user_a.token).await;
+        assert_status_code(&cancel_a, 200);
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
+
+        // 6. Admin can now approve C's waiting pending application -> 200 registered (capacity 2/2)
+        let app_c_ok = approve_registration(&server, &reg_c_id, &admin.token).await;
+        assert_status_code(&app_c_ok, 200);
+
+        // 7. User D still gets 409 event_full
+        let reg_d_fail2 = apply_registration(&server, &event_pid, &user_d.token).await;
+        assert_status_code(&reg_d_fail2, 409);
+        assert_error_code(&reg_d_fail2, "event_full");
+
         // Verify final registered_count is exactly 2
-        let event_res = send_get(&server, &format!("/api/v1/events/{event_pid}"), None).await;
-        let event_json: Value = parse_json(&event_res);
-        assert_eq!(event_json["registered_count"], 2);
+        assert_eq!(registered_count(&server, &event_pid).await, 2);
     })
     .await;
 }
@@ -244,18 +220,8 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
 
         let user_client = TestClient::new(&server, Some(&user.token));
 
-        // 1. User registers as Attendee -> 201
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
-        let reg_id = parse_json::<Value>(&reg_res)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        // 1. User applies as Attendee -> 201 pending
+        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // 2. User attempts to submit speaker proposal while active attendee -> 409 participation_conflict
         let sub_fail = user_client
@@ -267,13 +233,8 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
         assert_status_code(&sub_fail, 409);
         assert_error_code(&sub_fail, "participation_conflict");
 
-        // 3. User cancels attendee registration -> 200
-        let cancel_res = user_client
-            .post(
-                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
-                &json!({}),
-            )
-            .await;
+        // 3. User withdraws attendee application -> 200
+        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
         assert_status_code(&cancel_res, 200);
 
         // 4. User submits speaker proposal -> succeeds with 201
@@ -289,13 +250,8 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
             .unwrap()
             .to_string();
 
-        // 5. User attempts to re-register as attendee while proposal is pending -> 409 participation_conflict
-        let reg_conflict = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // 5. User attempts to re-apply as attendee while proposal is pending -> 409 participation_conflict
+        let reg_conflict = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_conflict, 409);
         assert_error_code(&reg_conflict, "participation_conflict");
 
@@ -308,14 +264,9 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
             .await;
         assert_status_code(&withdraw_res, 200);
 
-        // 7. User can now re-register as attendee -> 201
-        let reg_reactivate = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_reactivate, 201);
+        // 7. User can now re-apply as attendee -> 201 pending with new id
+        let new_reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        assert_ne!(new_reg_id, reg_id);
     })
     .await;
 }
@@ -382,14 +333,8 @@ async fn test_s04_speaker_proposal_lifecycle_and_rejection_recovery() {
         assert_eq!(view_json["status"], "rejected");
         assert_eq!(view_json["review_note"], "Track already oversubscribed.");
 
-        // 5. User registers as Attendee for that same event -> 201 (rejection clears lock)
-        let reg_res = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
+        // 5. User applies as Attendee for that same event -> 201 pending (rejection clears lock)
+        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
     })
     .await;
 }
@@ -1033,11 +978,12 @@ async fn test_s13_forward_only_migration_and_data_backfill_invariants() {
 #[serial]
 async fn test_s14_high_concurrency_registration_race_simulation() {
     run_test(|server, ctx| async move {
-        let admin = create_test_user(&ctx, "admin").await;
+        let admin1 = create_test_user(&ctx, "admin").await;
+        let admin2 = create_test_user(&ctx, "admin").await;
 
         // 1. Create event with capacity = 5
         let params = CreateTestEventParams::default().with_capacity(5);
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let (event_pid, _) = create_published_event(&server, &admin1.token, &params).await;
 
         // 2. Pre-create 20 distinct users
         let mut users = Vec::new();
@@ -1045,8 +991,9 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             users.push(create_test_user(&ctx, "user").await);
         }
 
-        // 3. Concurrently execute 20 registration requests via tokio::join!
+        // 3. Concurrently execute 20 attendee applications (`TC-CON-06`) -> ALL 20 succeed as pending
         let reg_path = format!("/api/v1/events/{event_pid}/registrations");
+        let body = apply_body();
         let (
             r0,
             r1,
@@ -1072,131 +1019,254 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[0].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[1].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[2].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[3].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[4].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[5].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[6].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[7].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[8].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[9].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[10].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[11].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[12].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[13].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[14].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[15].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[16].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[17].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[18].token)
-                .json(&json!({})),
+                .json(&body),
             server
                 .post(&reg_path)
                 .authorization_bearer(&users[19].token)
-                .json(&json!({})),
+                .json(&body),
         );
 
-        let responses = vec![
+        let reg_responses = vec![
             r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11, r12, r13, r14, r15, r16, r17, r18,
             r19,
+        ];
+        let mut reg_ids = Vec::with_capacity(20);
+        for res in reg_responses {
+            assert_status_code(&res, 201);
+            let parsed: Value = parse_json(&res);
+            assert_eq!(parsed["status"], "pending");
+            reg_ids.push(parsed["id"].as_str().unwrap().to_string());
+        }
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
+
+        // 4. Two Admins concurrently approve all 20 pending applications (`TC-APP-09` / `TC-CON-07`)
+        let approve_paths: Vec<String> = reg_ids
+            .iter()
+            .map(|id| format!("/api/v1/admin/registrations/{id}/approve"))
+            .collect();
+        let empty = json!({});
+        let (
+            a0,
+            a1,
+            a2,
+            a3,
+            a4,
+            a5,
+            a6,
+            a7,
+            a8,
+            a9,
+            a10,
+            a11,
+            a12,
+            a13,
+            a14,
+            a15,
+            a16,
+            a17,
+            a18,
+            a19,
+        ) = tokio::join!(
+            server
+                .post(&approve_paths[0])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[1])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[2])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[3])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[4])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[5])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[6])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[7])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[8])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[9])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[10])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[11])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[12])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[13])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[14])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[15])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[16])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[17])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[18])
+                .authorization_bearer(&admin1.token)
+                .json(&empty),
+            server
+                .post(&approve_paths[19])
+                .authorization_bearer(&admin2.token)
+                .json(&empty),
+        );
+
+        let approve_responses = vec![
+            a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16, a17, a18,
+            a19,
         ];
 
         let mut success_count = 0;
         let mut conflict_count = 0;
 
-        for res in responses {
+        for res in approve_responses {
             let code = res.status_code().as_u16();
-            if code == 201 {
+            if code == 200 {
                 success_count += 1;
             } else if code == 409 {
+                assert_error_code(&res, "event_full");
                 conflict_count += 1;
             }
         }
 
-        // 4. Assert exactly 5 succeeded and 15 received 409
+        // 5. Assert exactly 5 approvals succeeded and 15 received 409 event_full
         assert_eq!(
             success_count, 5,
-            "Exactly 5 concurrent registrations must succeed for capacity 5"
+            "Exactly 5 concurrent approvals must succeed for capacity 5"
         );
         assert_eq!(
             conflict_count, 15,
-            "Exactly 15 concurrent registrations must receive 409 event_full"
+            "Exactly 15 concurrent approvals must receive 409 event_full"
         );
 
-        // 5. Verify database row lock ensured exactly 5 rows in event_participations
+        // 6. Verify database row lock ensured 5 registered and 15 pending rows in event_participations
         let count_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "SELECT COUNT(*) FROM event_participations p 
+            "SELECT
+                COUNT(*) FILTER (WHERE p.status = 'registered'),
+                COUNT(*) FILTER (WHERE p.status = 'pending')
+             FROM event_participations p
              JOIN events e ON e.id = p.event_id
-             WHERE e.pid = $1 AND p.status = 'registered'",
+             WHERE e.pid = $1 AND p.participation_type = 'attendee'",
             vec![Uuid::parse_str(&event_pid).unwrap().into()],
         );
-        let registered_rows: i64 = ctx
-            .db
-            .query_one_raw(count_stmt)
-            .await
-            .unwrap()
-            .unwrap()
-            .try_get_by_index(0)
-            .unwrap();
+        let counts_row = ctx.db.query_one_raw(count_stmt).await.unwrap().unwrap();
+        let registered_rows: i64 = counts_row.try_get_by_index(0).unwrap();
+        let pending_rows: i64 = counts_row.try_get_by_index(1).unwrap();
         assert_eq!(registered_rows, 5);
+        assert_eq!(pending_rows, 15);
 
-        // 6. Verify events.registered_count in DB is exactly 5
+        // 7. Verify events.registered_count in DB is exactly 5
         let reg_count_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "SELECT registered_count FROM events WHERE pid = $1",
@@ -1211,6 +1281,195 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             .try_get_by_index(0)
             .unwrap();
         assert_eq!(db_reg_count, 5);
+    })
+    .await;
+}
+
+// =================================================================================================
+// Scenario 15: Attendee Application Privacy, Self-Review Block, Admin Queue & Expiration
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_s15_attendee_application_review_privacy_and_expiration() {
+    run_test(|server, ctx| async move {
+        let admin_a = create_test_user(&ctx, "admin").await;
+        let admin_b = create_test_user(&ctx, "admin").await;
+        let pending_user = create_test_user(&ctx, "user").await;
+        let rejected_user = create_test_user(&ctx, "user").await;
+        let approved_user = create_test_user(&ctx, "user").await;
+
+        let secret_url = "https://meet.example.test/private-v14-room";
+        let private_reason = "SECRET-APPLICANT-MOTIVATION-123";
+        let private_note = "SECRET-ADMIN-FEEDBACK-456";
+
+        // Create hybrid event with online_url
+        let admin_a_client = TestClient::new(&server, Some(&admin_a.token));
+        let create_res = admin_a_client
+            .post(
+                "/api/v1/admin/events",
+                &json!({
+                    "title": "Hybrid Attendee Approval Event",
+                    "description": "Hybrid event for online_url and privacy verification.",
+                    "starts_at": (chrono::Utc::now() + chrono::Duration::days(7)).to_rfc3339(),
+                    "ends_at": (chrono::Utc::now() + chrono::Duration::days(7) + chrono::Duration::hours(2)).to_rfc3339(),
+                    "timezone": "UTC",
+                    "location": {
+                        "type": "hybrid",
+                        "venue_name": "Main Hall",
+                        "venue_address": "123 Event St",
+                        "online_url": secret_url
+                    },
+                    "capacity": 20
+                }),
+            )
+            .await;
+        assert_status_code(&create_res, 201);
+        let event_pid = parse_json::<Value>(&create_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_status_code(
+            &crate::common::publish_event(&server, &admin_a.token, &event_pid).await,
+            200,
+        );
+
+        // 1. Admin A applies; Admin A cannot self-approve/self-reject (403); Co-admin B can
+        let admin_app_res = crate::common::send_post(
+            &server,
+            &format!("/api/v1/events/{event_pid}/registrations"),
+            &json!({ "reason": private_reason }),
+            Some(&admin_a.token),
+        )
+        .await;
+        assert_status_code(&admin_app_res, 201);
+        let admin_app_id = parse_json::<Value>(&admin_app_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        assert_status_code(
+            &approve_registration(&server, &admin_app_id, &admin_a.token).await,
+            403,
+        );
+        assert_status_code(
+            &crate::common::reject_registration(
+                &server,
+                &admin_app_id,
+                &admin_a.token,
+                private_note,
+            )
+            .await,
+            403,
+        );
+        // Queue detail marks own_application
+        let queue_detail = TestClient::new(&server, Some(&admin_a.token))
+            .get(&format!("/api/v1/admin/registrations/{admin_app_id}"))
+            .await;
+        assert_status_code(&queue_detail, 200);
+        let queue_json: Value = parse_json(&queue_detail);
+        assert_eq!(
+            queue_json["review"]["approve_blocked_reason"],
+            "own_application"
+        );
+        assert_eq!(queue_json["review"]["can_approve"], false);
+        assert_eq!(queue_json["review"]["can_reject"], false);
+
+        // Co-admin B approves Admin A
+        assert_status_code(
+            &approve_registration(&server, &admin_app_id, &admin_b.token).await,
+            200,
+        );
+
+        // 2. Three regular users apply -> pending, rejected (with private note), registered
+        let pending_id = apply_pending(&server, &event_pid, &pending_user.token).await;
+        let rejected_id = apply_pending(&server, &event_pid, &rejected_user.token).await;
+        let _approved_id =
+            apply_and_approve(&server, &event_pid, &approved_user.token, &admin_a.token).await;
+
+        assert_status_code(
+            &crate::common::reject_registration(
+                &server,
+                &rejected_id,
+                &admin_a.token,
+                private_note,
+            )
+            .await,
+            200,
+        );
+
+        // 3. online_url gating + privacy (`TC-APP-18`)
+        let pending_ev =
+            send_get(&server, &format!("/api/v1/events/{event_pid}"), Some(&pending_user.token))
+                .await;
+        assert_status_code(&pending_ev, 200);
+        let rejected_ev = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}"),
+            Some(&rejected_user.token),
+        )
+        .await;
+        assert_status_code(&rejected_ev, 200);
+        let approved_ev = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}"),
+            Some(&approved_user.token),
+        )
+        .await;
+        assert_status_code(&approved_ev, 200);
+
+        assert!(pending_ev.text().find(secret_url).is_none());
+        assert!(rejected_ev.text().find(secret_url).is_none());
+        assert_eq!(
+            parse_json::<Value>(&approved_ev)["location"]["online_url"],
+            secret_url
+        );
+        assert!(pending_ev.text().find(private_reason).is_none());
+        assert!(pending_ev.text().find(private_note).is_none());
+        assert!(approved_ev.text().find(private_reason).is_none());
+        assert!(approved_ev.text().find(private_note).is_none());
+
+        // Public events list & program never expose pending count, online_url, reason, or review_note
+        let public_list = send_get(&server, "/api/v1/events", None).await;
+        assert_status_code(&public_list, 200);
+        assert!(public_list.text().find("pending_application_count").is_none());
+        assert!(public_list.text().find(secret_url).is_none());
+
+        // 4. Event starts (`starts_at` < now) -> pending shows `effective_status = application_expired`,
+        // approve blocked (`started`), reject still succeeds (`TC-APP-19`)
+        let start_stmt = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE events SET starts_at = $1 WHERE pid = $2",
+            vec![
+                (chrono::Utc::now() - chrono::Duration::minutes(5)).into(),
+                Uuid::parse_str(&event_pid).unwrap().into(),
+            ],
+        );
+        ctx.db.execute_raw(start_stmt).await.expect("start event");
+
+        let me_pending = send_get(
+            &server,
+            &format!("/api/v1/me/registrations/{pending_id}"),
+            Some(&pending_user.token),
+        )
+        .await;
+        assert_status_code(&me_pending, 200);
+        let me_pending_json: Value = parse_json(&me_pending);
+        assert_eq!(me_pending_json["status"], "pending");
+        assert_eq!(me_pending_json["effective_status"], "application_expired");
+
+        let expired_app = approve_registration(&server, &pending_id, &admin_a.token).await;
+        assert_status_code(&expired_app, 409);
+        assert_error_code(&expired_app, "event_not_open_for_registration");
+
+        let expired_rej = crate::common::reject_registration(
+            &server,
+            &pending_id,
+            &admin_a.token,
+            "Event already started before review.",
+        )
+        .await;
+        assert_status_code(&expired_rej, 200);
     })
     .await;
 }

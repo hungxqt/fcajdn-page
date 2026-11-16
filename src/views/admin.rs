@@ -34,13 +34,15 @@ impl AdminUserView {
 }
 
 /// `GET /admin/users/{id}`: the admin view plus `speaker_submission_count` (all speaker
-/// participations, any status) and `registration_count` (all attendee participations, any status).
+/// participations, any status), `registration_count` (all attendee participations, any status),
+/// and `pending_application_count` (attendee participations currently `pending`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminUserDetailView {
     #[serde(flatten)]
     pub base: AdminUserView,
     pub speaker_submission_count: u64,
     pub registration_count: u64,
+    pub pending_application_count: u64,
 }
 
 impl AdminUserDetailView {
@@ -49,11 +51,13 @@ impl AdminUserDetailView {
         user: &users::Model,
         speaker_submission_count: u64,
         registration_count: u64,
+        pending_application_count: u64,
     ) -> Self {
         Self {
             base: AdminUserView::new(user),
             speaker_submission_count,
             registration_count,
+            pending_application_count,
         }
     }
 }

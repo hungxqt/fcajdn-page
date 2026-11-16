@@ -1,4 +1,7 @@
 export const MAX_SLIDE_SIZE_BYTES = 26_214_400; // 25 MiB
+export const REGISTRATION_REASON_MIN = 10;
+export const REGISTRATION_REASON_MAX = 1000;
+export const REVIEW_NOTE_MAX = 1000;
 
 const ALLOWED_SLIDE_EXTENSIONS = ['.pdf', '.pptx'];
 const ALLOWED_SLIDE_MIME_TYPES = new Set([
@@ -74,4 +77,41 @@ export function resolveSlideContentType(file: File): string {
     return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
   }
   return file.type || 'application/octet-stream';
+}
+
+export function countChars(value: string): number {
+  return Array.from(value).length;
+}
+
+export function validateRegistrationReason(reason: string): string | null {
+  if (reason.includes('\0')) {
+    return 'Lý do tham gia chứa ký tự không hợp lệ.';
+  }
+  const trimmed = reason.trim();
+  const length = countChars(trimmed);
+  if (length === 0) {
+    return 'Vui lòng nhập lý do tham gia sự kiện.';
+  }
+  if (length < REGISTRATION_REASON_MIN) {
+    return `Lý do tham gia cần tối thiểu ${REGISTRATION_REASON_MIN} ký tự.`;
+  }
+  if (length > REGISTRATION_REASON_MAX) {
+    return `Lý do tham gia tối đa ${REGISTRATION_REASON_MAX} ký tự.`;
+  }
+  return null;
+}
+
+export function validateReviewNote(note: string, required: boolean): string | null {
+  if (note.includes('\0')) {
+    return 'Ghi chú xét duyệt chứa ký tự không hợp lệ.';
+  }
+  const trimmed = note.trim();
+  const length = countChars(trimmed);
+  if (required && length === 0) {
+    return `Vui lòng nhập lý do từ chối (tối đa ${REVIEW_NOTE_MAX} ký tự).`;
+  }
+  if (length > REVIEW_NOTE_MAX) {
+    return `Ghi chú xét duyệt tối đa ${REVIEW_NOTE_MAX} ký tự.`;
+  }
+  return null;
 }

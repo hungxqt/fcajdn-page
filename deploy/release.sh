@@ -2,21 +2,28 @@
 # Release on the VM (design 14.6). Idempotent: running it twice on the same commit changes nothing
 # but restarts the containers.
 #
-#   deploy/release.sh [--env-file deploy/.env.prod.local] [--base-url https://localhost:8443] [--skip-smoke] [--local] [--minio|--s3]
+#   deploy/release.sh [--env-file deploy/.env.prod.local] [--base-url https://localhost:8443]
+#                     [--skip-smoke] [--local] [--minio|--s3] [--maintenance]
+#                     [--m5-dir deploy/artifacts/m5] [--m5-gate auto|always|off]
+#                     [--backup-dir deploy/backups]
 #
-# --local  the local stack: `--profile local` (starts Mailpit) and a smoke test that registers and
-#          verifies a user through it. Without it nothing local is started and smoke needs no inbox
-#          (set SMOKE_EMAIL and SMOKE_PASSWORD to also test a login).
-# --minio  enable bundled MinIO object storage (`--profile minio`), overriding STORAGE_PROVIDER.
-# --s3     use external S3-compatible object storage (no bundled MinIO), overriding STORAGE_PROVIDER.
+# --local        the local stack: `--profile local` (starts Mailpit) and a smoke test that registers and
+#                verifies a user through it. Without it nothing local is started and smoke needs no inbox
+#                (set SMOKE_EMAIL and SMOKE_PASSWORD to also test a login).
+# --minio        enable bundled MinIO object storage (`--profile minio`), overriding STORAGE_PROVIDER.
+# --s3           use external S3-compatible object storage (no bundled MinIO), overriding STORAGE_PROVIDER.
+# --maintenance  stop `api` and `worker`, fail closed if app sessions remain in `pg_stat_activity`,
+#                create a verified pre-migration `pg_dump`, run `m5_gate.sh verify`, then migrate.
 #
-# 1. build and tag the image by commit SHA        4. restart worker (graceful stop, new image)
-# 2. migrate as app_owner, then harden grants     5. restart api, wait for /_readiness
-# 3. doctor --environment production              6. smoke test through the proxy
+# Standard (zero-downtime backward-compatible migrations):
+#   1. build and tag the image by commit SHA        4. restart worker (graceful stop, new image)
+#   2. verify no non-compat migrations pending      5. restart api, wait for /_readiness
+#      then migrate as app_owner & harden grants    6. smoke test through the proxy
+#   3. doctor --environment production
 #
-# Migrations must be backward compatible with the code that is still running (expand -> migrate ->
-# contract): the old api serves traffic while the new schema is applied. Rollback: see
-# docs/runbooks/release.md (redeploy the previous tag; never roll a migration back automatically).
+# Standard migrations must be backward compatible with the code that is still running (expand -> migrate
+# -> contract); non-backward-compatible transitions (`M1..M5` or schema contractions) require `--maintenance`.
+# Rollback: see docs/runbooks/release.md (redeploy previous tag or restore pre-migrate dump; never `db down`).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -26,6 +33,12 @@ base_url=""
 smoke=1
 local_profile=0
 storage_provider=""
+maintenance=0
+m5_dir="deploy/artifacts/m5"
+m5_gate="auto"
+backup_dir="deploy/backups"
+stop_timeout="${RELEASE_STOP_TIMEOUT:-45}"
+drain_wait_secs="${RELEASE_DRAIN_WAIT_SECS:-5}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --env-file) env_file="$2"; shift 2 ;;
@@ -34,10 +47,23 @@ while [ $# -gt 0 ]; do
     --local) local_profile=1; shift ;;
     --minio) storage_provider="minio"; shift ;;
     --s3) storage_provider="s3"; shift ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    --maintenance) maintenance=1; shift ;;
+    --m5-dir) m5_dir="$2"; [ "$m5_gate" = "auto" ] && m5_gate="always"; shift 2 ;;
+    --m5-gate) m5_gate="$2"; shift 2 ;;
+    --backup-dir) backup_dir="$2"; shift 2 ;;
+    --stop-timeout) stop_timeout="$2"; shift 2 ;;
+    -h|--help)
+      sed -n '2,15p' "$0"
+      echo "  [--maintenance] [--m5-dir DIR] [--m5-gate auto|always] [--backup-dir DIR] [--stop-timeout SEC]"
+      exit 0
+      ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
+case "$m5_gate" in
+  auto|always) ;;
+  *) echo "invalid --m5-gate value: $m5_gate (expected auto|always)" >&2; exit 2 ;;
+esac
 [ -f "$env_file" ] || { echo "env file not found: $env_file (copy deploy/.env.prod.example)" >&2; exit 2; }
 
 read_env_var() {
@@ -65,15 +91,35 @@ compose() {
   docker compose "${profile[@]}" -f deploy/docker-compose.prod.yml --env-file "$env_file" "$@"
 }
 
+psql_owner() {
+  compose run -T --rm --no-deps --entrypoint psql db-grants -X -v ON_ERROR_STOP=1 "$@"
+}
+
+pg_dump_owner() {
+  compose run -T --rm --no-deps --entrypoint pg_dump db-grants "$@"
+}
+
+pg_restore_owner() {
+  compose run -T --rm --no-deps --entrypoint pg_restore db-grants "$@"
+}
+
+calc_sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  else
+    shasum -a 256 "$1" | awk '{print $1}'
+  fi
+}
+
 previous="$(compose ps --format '{{.Image}}' api 2>/dev/null | head -n1 || true)"
-echo "release: $sha   storage: $storage_provider   previous api image: ${previous:-none}"
+echo "release: $sha   storage: $storage_provider   maintenance: $maintenance   previous api image: ${previous:-none}"
 
 log "1/6 build image event-platform:$sha"
 docker build -t "event-platform:$sha" --build-arg "BUILD_SHA=$sha" .
 # Infrastructure images have their own tag (INFRA_TAG): this is a cached no-op unless their files changed.
 compose build postgres proxy
 
-log "2/6 backing services up (postgres, certs${storage_provider:+", storage=$storage_provider"}), migrate as app_owner, harden grants"
+log "2/6 backing services up (postgres, certs${storage_provider:+", storage=$storage_provider"}), pre-migrate gates, migrate as app_owner, harden grants"
 compose run --rm --no-deps proxy-certs
 backing=(postgres)
 [ "$local_profile" = 1 ] && backing+=(mailpit)
@@ -82,17 +128,106 @@ compose up -d --wait "${backing[@]}"
 if [ "$storage_provider" = minio ]; then
   compose run --rm --no-deps minio-init
 fi
+
+events_exists="$(psql_owner -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'events')" | tr -d '[:space:]')"
+migrations_exists="$(psql_owner -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'seaql_migrations')" | tr -d '[:space:]')"
+pending_non_compat=""
+m5_pending=f
+if [ "$events_exists" = "t" ]; then
+  if [ "$migrations_exists" != "t" ]; then
+    pending_non_compat="m20261301_000001_event_participations,m20261302_000001_backfill_speakers,m20261303_000001_transition_user_roles,m20261305_000001_contract_legacy_speaker,m20261401_000001_attendee_applications,m20261402_000001_attendee_notification_types"
+    m5_pending=t
+  else
+    pending_non_compat="$(psql_owner -tAc "
+      SELECT COALESCE(string_agg(v, ','), '')
+      FROM (VALUES
+        ('m20261301_000001_event_participations'),
+        ('m20261302_000001_backfill_speakers'),
+        ('m20261303_000001_transition_user_roles'),
+        ('m20261305_000001_contract_legacy_speaker'),
+        ('m20261401_000001_attendee_applications'),
+        ('m20261402_000001_attendee_notification_types')
+      ) AS req(v)
+      WHERE NOT EXISTS (SELECT 1 FROM public.seaql_migrations m WHERE m.version = req.v)
+    " | tr -d '[:space:]')"
+    m5_applied="$(psql_owner -tAc "SELECT EXISTS (SELECT 1 FROM public.seaql_migrations WHERE version = 'm20261305_000001_contract_legacy_speaker')" | tr -d '[:space:]')"
+    [ "$m5_applied" != "t" ] && m5_pending=t
+  fi
+fi
+
+if [ "$maintenance" != 1 ] && [ -n "$pending_non_compat" ]; then
+  echo "release FAILED CLOSED: non-backward-compatible migration(s) pending ($pending_non_compat) on an existing database." >&2
+  echo "Re-run with --maintenance (design 14.6 stop-then-migrate) so api/worker stop, connections drain, backup runs, and gates verify before db migrate." >&2
+  exit 1
+fi
+
+if [ "$maintenance" = 1 ]; then
+  log "2a/6 maintenance stop-then-migrate: stopping api and worker cleanly (timeout=${stop_timeout}s)"
+  compose stop -t "$stop_timeout" api worker
+  compose rm -sf api worker >/dev/null 2>&1 || true
+
+  running_apps="$(compose ps -q --status running api worker 2>/dev/null || true)"
+  if [ -n "$running_apps" ]; then
+    echo "maintenance FAILED CLOSED: api/worker containers remain running before migrate: $running_apps" >&2
+    exit 1
+  fi
+
+  log "2b/6 verifying zero active app_runtime/app_queue sessions in pg_stat_activity"
+  active_app_conns=0
+  attempt=0
+  while [ "$attempt" -le "$drain_wait_secs" ]; do
+    active_app_conns="$(psql_owner -tAc "SELECT count(*)::bigint FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND usename IN ('app_runtime', 'app_queue')" | tr -d '[:space:]')"
+    if [ "$active_app_conns" = "0" ]; then
+      break
+    fi
+    attempt=$((attempt + 1))
+    [ "$attempt" -le "$drain_wait_secs" ] && sleep 1
+  done
+  if [ "$active_app_conns" != "0" ]; then
+    echo "maintenance FAILED CLOSED: $active_app_conns app_runtime/app_queue session(s) still connected in pg_stat_activity:" >&2
+    psql_owner -c "SELECT pid, usename, state, application_name, client_addr, backend_start FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid() AND usename IN ('app_runtime', 'app_queue')" >&2 || true
+    exit 1
+  fi
+
+  if [ "$events_exists" = "t" ]; then
+    log "2c/6 creating and verifying pre-migration pg_dump backup"
+    mkdir -p "$backup_dir"
+    backup_ts="$(date -u +%Y%m%dT%H%M%SZ)"
+    backup_file="$backup_dir/pre-migrate-${backup_ts}-${sha}.dump"
+    pg_dump_owner -Fc --no-owner --no-acl > "$backup_file"
+    [ -s "$backup_file" ] || { echo "maintenance FAILED CLOSED: pre-migration pg_dump produced empty file: $backup_file" >&2; exit 1; }
+    pg_restore_owner -l < "$backup_file" > "$backup_file.toc"
+    grep -q 'TABLE public events' "$backup_file.toc" || { echo "maintenance FAILED CLOSED: pg_dump TOC missing 'TABLE public events' in $backup_file" >&2; exit 1; }
+    backup_sha="$(calc_sha256_file "$backup_file")"
+    printf '%s  %s\n' "$backup_sha" "$(basename "$backup_file")" > "$backup_file.sha256"
+    log "verified backup: $backup_file (sha256=$backup_sha)"
+  else
+    log "2c/6 clean database detected (public.events absent); skipping pre-migration pg_dump"
+  fi
+fi
+
+if [ "$m5_gate" = "always" ] || [ "$m5_pending" = "t" ]; then
+  log "2d/6 running pre-migrate M5 manifest + disposition gate ($m5_dir)"
+  gate_args=(--m5-dir "$m5_dir" --env-file "$env_file")
+  [ "$local_profile" = 1 ] && gate_args+=(--local)
+  [ "$storage_provider" = minio ] && gate_args+=(--minio)
+  "$BASH" "$root/deploy/m5_gate.sh" verify "${gate_args[@]}"
+fi
+
 compose run --rm --no-deps migrate
-if [ -z "$previous" ]; then
+has_queue_table="$(psql_owner -tAc "SELECT 1 FROM pg_tables WHERE schemaname = 'loco_queue' AND tablename = 'pg_loco_queue'" | tr -d '[:space:]')"
+if [ "$has_queue_table" != "1" ]; then
   # Cold first deploy: Loco creates loco_queue.pg_loco_queue on first worker/api boot, not in `db migrate`.
   compose up -d --no-deps worker
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
-    if compose run --rm --no-deps --entrypoint psql db-grants -tAc \
-      "SELECT 1 FROM pg_tables WHERE schemaname = 'loco_queue' AND tablename = 'pg_loco_queue'" | grep -q 1; then
+    if psql_owner -tAc "SELECT 1 FROM pg_tables WHERE schemaname = 'loco_queue' AND tablename = 'pg_loco_queue'" | grep -q 1; then
       break
     fi
     sleep 1
   done
+  if [ "$maintenance" = 1 ]; then
+    compose stop -t "$stop_timeout" worker
+  fi
 fi
 compose run --rm --no-deps db-grants
 

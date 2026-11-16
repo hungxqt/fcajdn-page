@@ -15,31 +15,45 @@ const ERROR_MESSAGES: Record<string, string> = {
   unauthorized: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
   forbidden: 'Bạn không có quyền thực hiện thao tác này.',
   invalid_role: 'Vai trò được chọn không hợp lệ.',
+  last_admin_protected: 'Không thể hạ vai trò của Admin hoạt động cuối cùng.',
   cannot_review_own_submission: 'Bạn không thể tự duyệt đề xuất của chính mình.',
 
   // Events & Registrations
+  not_found: 'Không tìm thấy tài nguyên yêu cầu.',
   event_not_found: 'Sự kiện không tồn tại hoặc đã bị gỡ.',
   event_not_open_for_registration: 'Sự kiện hiện không mở đăng ký.',
   registration_window_closed: 'Đã quá thời hạn đăng ký tham dự.',
   cancellation_window_closed: 'Đã quá thời hạn hủy đăng ký cho sự kiện này.',
+  withdrawal_window_closed: 'Không thể rút đơn sau thời điểm bắt đầu sự kiện.',
   event_full: 'Sự kiện đã đủ số lượng người tham dự.',
   already_registered: 'Bạn đã đăng ký tham dự sự kiện này.',
+  already_applied: 'Bạn đã gửi đơn đăng ký tham dự sự kiện này và đơn đang chờ duyệt.',
+  registration_not_pending: 'Đơn đăng ký này không còn ở trạng thái chờ duyệt.',
+  registration_not_active: 'Đơn đăng ký đã bị từ chối nên không thể hủy hoặc rút.',
+  application_limit_reached: 'Bạn đã đạt giới hạn số lần nộp đơn đăng ký cho sự kiện này.',
   participation_conflict:
     'Bạn chỉ có thể tham gia với một vai trò (Người tham dự hoặc Diễn giả) cho mỗi sự kiện.',
   already_cancelled: 'Đăng ký này đã được hủy trước đó.',
   invalid_event_state: 'Thao tác không hợp lệ ở trạng thái hiện tại của sự kiện.',
+  invalid_state_transition: 'Trạng thái hiện tại không cho phép thực hiện thao tác này.',
+  capacity_below_registrations: 'Sức chứa không được thấp hơn số người đã được xác nhận.',
   cannot_edit_non_draft_or_published: 'Không thể chỉnh sửa sự kiện đã kết thúc hoặc đã hủy.',
   cannot_delete_non_draft: 'Chỉ có thể xóa sự kiện đang ở trạng thái bản nháp.',
 
   // Speaker Submissions & Slide Storage
   speaker_applications_disabled: 'Sự kiện này không mở nhận đăng ký diễn giả.',
   speaker_application_window_closed: 'Đã quá thời hạn nộp đề xuất diễn giả.',
+  event_not_open_for_speaker_applications: 'Sự kiện hiện không nhận đề xuất diễn giả.',
   speaker_quota_full: 'Sự kiện đã đạt số lượng diễn giả tối đa.',
+  speaker_limit_reached: 'Sự kiện đã đủ số lượng diễn giả được duyệt.',
+  speaker_limit_below_approved: 'Giới hạn diễn giả không được thấp hơn số diễn giả đã duyệt.',
   submission_not_found: 'Không tìm thấy đề xuất diễn giả.',
   submission_not_editable: 'Không thể chỉnh sửa đề xuất ở trạng thái hiện tại.',
   submission_not_withdrawable: 'Không thể rút đề xuất ở trạng thái hiện tại.',
   submission_already_reviewed: 'Đề xuất này đã được xét duyệt trước đó.',
+  submission_not_pending: 'Đề xuất không còn ở trạng thái chờ duyệt.',
   submission_invalid_state: 'Trạng thái đề xuất không hợp lệ cho thao tác này.',
+  applicant_not_active: 'Tài khoản người nộp đang bị tạm khóa.',
   review_note_required: 'Vui lòng nhập lý do từ chối đề xuất.',
   materials_window_closed: 'Đã quá thời hạn nộp hoặc chỉnh sửa slide cho sự kiện này.',
   upload_limit_reached: 'Bạn đã đạt giới hạn số lần tải slide trong giờ qua. Vui lòng thử lại sau.',
@@ -55,9 +69,64 @@ const ERROR_MESSAGES: Record<string, string> = {
   storage_unavailable: 'Kho lưu trữ tạm thời bận. Vui lòng thử lại sau ít phút.',
   storage_not_configured: 'Dịch vụ lưu trữ tệp chưa được cấu hình.',
   service_unavailable: 'Hệ thống tạm thời bận. Vui lòng thử lại sau giây lát.',
+  internal_server_error: 'Hệ thống đang gặp sự cố khi xử lý yêu cầu. Vui lòng thử lại sau.',
+  invalid_time: 'Bộ lọc thời gian không hợp lệ.',
+  invalid_sort: 'Tham số sắp xếp không hợp lệ.',
+  invalid_event_id: 'Mã sự kiện không hợp lệ.',
+  too_many_requests: 'Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.',
   rate_limited: 'Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại.',
   network_error: 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra đường truyền.',
 };
+
+const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {
+  required: 'Trường này là bắt buộc.',
+  length: 'Độ dài giá trị không nằm trong giới hạn cho phép.',
+  contains_nul: 'Nội dung chứa ký tự không hợp lệ.',
+};
+
+function getContextualErrorMessage(err: ApiError): string | null {
+  const reason =
+    err.errors && typeof err.errors.reason === 'string' ? err.errors.reason : null;
+
+  if (err.code === 'event_not_open_for_registration' && reason) {
+    switch (reason) {
+      case 'started':
+        return 'Sự kiện đã bắt đầu nên không thể phê duyệt đơn đăng ký.';
+      case 'registration_closed':
+        return 'Đã quá thời hạn nộp đơn đăng ký tham dự.';
+      case 'cancelled':
+        return 'Sự kiện đã bị hủy nên không thể đăng ký hoặc xét duyệt.';
+      case 'completed':
+        return 'Sự kiện đã kết thúc nên không thể đăng ký hoặc xét duyệt.';
+      default:
+        break;
+    }
+  }
+
+  if (err.code === 'event_not_open_for_speaker_applications' && reason) {
+    switch (reason) {
+      case 'disabled':
+        return 'Sự kiện này không mở nhận đăng ký diễn giả.';
+      case 'closed':
+        return 'Đã quá thời hạn nộp đề xuất diễn giả.';
+      case 'cancelled':
+        return 'Sự kiện đã bị hủy.';
+      case 'completed':
+        return 'Sự kiện đã kết thúc.';
+      default:
+        break;
+    }
+  }
+
+  if (err.code === 'application_limit_reached') {
+    const limit = err.errors && typeof err.errors.limit === 'number' ? err.errors.limit : null;
+    if (limit !== null) {
+      return `Bạn đã đạt giới hạn tối đa ${limit} lần nộp đơn đăng ký cho sự kiện này.`;
+    }
+  }
+
+  return null;
+}
 
 export function getFriendlyErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
@@ -72,9 +141,16 @@ export function getFriendlyErrorMessage(err: unknown): string {
             if (first.message) {
               return first.message;
             }
+            if (first.code && FALLBACK_VALIDATION_MESSAGES[first.code]) {
+              return FALLBACK_VALIDATION_MESSAGES[first.code];
+            }
           }
         }
       }
+    }
+    const contextual = getContextualErrorMessage(err);
+    if (contextual) {
+      return contextual;
     }
     if (ERROR_MESSAGES[err.code]) {
       return ERROR_MESSAGES[err.code];
@@ -100,7 +176,8 @@ export function extractFieldErrors(err: unknown): Record<string, string> {
       } else if (first && typeof first.message === 'string' && first.message) {
         result[field] = first.message;
       } else if (first && typeof first.code === 'string') {
-        result[field] = ERROR_MESSAGES[first.code] ?? first.code;
+        result[field] =
+          ERROR_MESSAGES[first.code] ?? FALLBACK_VALIDATION_MESSAGES[first.code] ?? first.code;
       }
     } else if (typeof value === 'string') {
       result[field] = value;

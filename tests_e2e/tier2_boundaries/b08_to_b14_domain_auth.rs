@@ -12,9 +12,10 @@
 //! Total: 35 tests
 
 use crate::common::{
-    assert_error_code, assert_status_code, create_draft_event, create_published_event,
-    create_test_user, create_user, parse_json, run_test, send_get, CreateTestEventParams,
-    TestClient,
+    apply_and_approve, apply_pending, apply_registration, approve_registration, assert_error_code,
+    assert_status_code, cancel_registration, create_draft_event, create_published_event,
+    create_test_user, create_user, parse_json, registered_count, run_test, send_get, send_post,
+    CreateTestEventParams, TestClient,
 };
 use chrono::Utc;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
@@ -212,10 +213,34 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
+        let user_pending = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        // Manually close registration in the past
+        // Reason validation boundary (`TC-APP-02`): missing/short reason rejected before deadline close
+        let missing = send_post(
+            &server,
+            &format!("/api/v1/events/{event_pid}/registrations"),
+            &json!({}),
+            Some(&user.token),
+        )
+        .await;
+        assert_status_code(&missing, 400);
+
+        let too_short = send_post(
+            &server,
+            &format!("/api/v1/events/{event_pid}/registrations"),
+            &json!({ "reason": "short" }),
+            Some(&user.token),
+        )
+        .await;
+        assert_status_code(&too_short, 400);
+        assert_error_code(&too_short, "validation_failed");
+
+        // Pre-deadline application can still be approved after registration_closes_at (< starts_at, Q54/TC-APP-20)
+        let pending_id = apply_pending(&server, &event_pid, &user_pending.token).await;
+
+        // Manually close registration in the past (while starts_at stays in future)
         let past = Utc::now() - chrono::Duration::hours(1);
         let update_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -227,15 +252,12 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
             .await
             .expect("close registration");
 
-        let user_client = TestClient::new(&server, Some(&user.token));
-        let reg_res = user_client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 409);
         assert_error_code(&reg_res, "event_not_open_for_registration");
+
+        let late_app = approve_registration(&server, &pending_id, &admin.token).await;
+        assert_status_code(&late_app, 200);
     })
     .await;
 }
@@ -252,24 +274,12 @@ async fn test_b10_02_registration_when_capacity_reached_fails_event_full_409() {
         let params = CreateTestEventParams::default().with_capacity(1);
         let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
 
-        // User 1 registers -> 201
-        let client1 = TestClient::new(&server, Some(&user1.token));
-        let reg1 = client1
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg1, 201);
+        // User 1 applies and is approved -> capacity 1/1 reached
+        let _reg1 = apply_and_approve(&server, &event_pid, &user1.token, &admin.token).await;
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
 
-        // User 2 registers -> 409 event_full
-        let client2 = TestClient::new(&server, Some(&user2.token));
-        let reg2 = client2
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // User 2 applies when capacity is already full -> 409 event_full
+        let reg2 = apply_registration(&server, &event_pid, &user2.token).await;
         assert_status_code(&reg2, 409);
         assert_error_code(&reg2, "event_full");
     })
@@ -285,23 +295,19 @@ async fn test_b10_03_duplicate_registration_returns_409_already_registered() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let client = TestClient::new(&server, Some(&user.token));
-        // First registration -> 201
-        let reg1 = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg1, 201);
+        // First application -> 201 pending
+        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // Second registration -> 409 already_registered
-        let reg2 = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // Second application while pending -> 409 already_applied (`TC-APP-16`)
+        let dup_pending = apply_registration(&server, &event_pid, &user.token).await;
+        assert_status_code(&dup_pending, 409);
+        assert_error_code(&dup_pending, "already_applied");
+
+        // Admin approves -> registered; duplicate attempt -> 409 already_registered
+        let app_res = approve_registration(&server, &reg_id, &admin.token).await;
+        assert_status_code(&app_res, 200);
+
+        let reg2 = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg2, 409);
         assert_error_code(&reg2, "already_registered");
     })
@@ -314,23 +320,15 @@ async fn test_b10_04_cancellation_past_deadline_fails_409() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
+        let user2 = create_test_user(&ctx, "user").await;
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let client = TestClient::new(&server, Some(&user.token));
-        let reg_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
-        let reg_id = parse_json::<Value>(&reg_res)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        // User 1 gets approved (`registered`), User 2 stays `pending`
+        let reg_id = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
+        let pending_id = apply_pending(&server, &event_pid, &user2.token).await;
 
-        // Expire cancellation deadline in DB
+        // Expire cancellation_deadline in DB (starts_at remains in future)
         let past = Utc::now() - chrono::Duration::hours(2);
         let update_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -342,15 +340,38 @@ async fn test_b10_04_cancellation_past_deadline_fails_409() {
             .await
             .expect("expire cancellation deadline");
 
-        // Attempt cancel -> 409 cancellation_window_closed
-        let cancel_res = client
-            .post::<Value>(
-                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
-                &json!({}),
-            )
-            .await;
+        // Cancel confirmed registration past cancellation_deadline -> 409 cancellation_window_closed
+        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
         assert_status_code(&cancel_res, 409);
         assert_error_code(&cancel_res, "cancellation_window_closed");
+
+        // Withdraw pending application past cancellation_deadline (before starts_at) -> 200 OK (Q58)
+        let withdraw_res = cancel_registration(&server, &pending_id, &user2.token).await;
+        assert_status_code(&withdraw_res, 200);
+
+        // Pending withdrawal after starts_at -> 409 withdrawal_window_closed (`TC-APP-19`)
+        let user3 = create_test_user(&ctx, "user").await;
+        let pending_id3 = apply_pending(&server, &event_pid, &user3.token).await;
+        let past_start_ts = Utc::now() - chrono::Duration::minutes(30);
+        let earlier_deadline = past_start_ts - chrono::Duration::hours(1);
+        let past_start = Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "UPDATE events SET starts_at = $1, ends_at = $2, registration_closes_at = $3, cancellation_deadline = $3, speaker_application_closes_at = $3, speaker_materials_closes_at = $3 WHERE pid = $4",
+            vec![
+                past_start_ts.into(),
+                (Utc::now() + chrono::Duration::hours(2)).into(),
+                earlier_deadline.into(),
+                Uuid::parse_str(&event_pid).unwrap().into(),
+            ],
+        );
+        ctx.db
+            .execute_raw(past_start)
+            .await
+            .expect("move starts_at to past");
+
+        let late_withdraw = cancel_registration(&server, &pending_id3, &user3.token).await;
+        assert_status_code(&late_withdraw, 409);
+        assert_error_code(&late_withdraw, "withdrawal_window_closed");
     })
     .await;
 }
@@ -364,39 +385,19 @@ async fn test_b10_05_cancelled_registration_can_be_reactivated() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let client = TestClient::new(&server, Some(&user.token));
-        // 1. Register
-        let reg_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
-        let reg_id = parse_json::<Value>(&reg_res)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        // 1. Apply + Approve -> registered
+        let reg_id = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
 
         // 2. Cancel
-        let cancel_res = client
-            .post::<Value>(
-                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
-                &json!({}),
-            )
-            .await;
+        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
         assert_status_code(&cancel_res, 200);
 
-        // 3. Re-register (reactivate) -> succeeds with 201
-        let reactivate_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reactivate_res, 201);
-        let new_reg_json = parse_json::<Value>(&reactivate_res);
-        assert_eq!(new_reg_json["status"], "registered");
+        // 3. Re-apply in v1.4 -> 201 pending with a NEW participation ID (no silent reactivation)
+        let reapply_res = apply_registration(&server, &event_pid, &user.token).await;
+        assert_status_code(&reapply_res, 201);
+        let new_reg_json: Value = parse_json(&reapply_res);
+        assert_eq!(new_reg_json["status"], "pending");
+        assert_ne!(new_reg_json["id"].as_str(), Some(reg_id.as_str()));
     })
     .await;
 }
@@ -424,13 +425,8 @@ async fn test_b11_01_active_speaker_cannot_register_as_attendee_409() {
             .await;
         assert_status_code(&sub_res, 201);
 
-        // User attempts to register as attendee -> 409 participation_conflict
-        let reg_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // User attempts to apply as attendee -> 409 participation_conflict
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 409);
         assert_error_code(&reg_res, "participation_conflict");
     })
@@ -446,17 +442,11 @@ async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        // User registers as attendee
-        let client = TestClient::new(&server, Some(&user.token));
-        let reg_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        assert_status_code(&reg_res, 201);
+        // User applies as attendee (`pending` is active)
+        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // User attempts to submit speaker proposal -> 409 participation_conflict
+        let client = TestClient::new(&server, Some(&user.token));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
@@ -501,14 +491,10 @@ async fn test_b11_03_rejected_speaker_can_register_as_attendee() {
             .await;
         assert_status_code(&reject_res, 200);
 
-        // 3. User registers as attendee -> 201 OK
-        let reg_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // 3. User applies as attendee -> 201 OK (pending)
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 201);
+        assert_eq!(parse_json::<Value>(&reg_res)["status"], "pending");
     })
     .await;
 }
@@ -544,14 +530,10 @@ async fn test_b11_04_withdrawn_speaker_can_register_as_attendee() {
             .await;
         assert_status_code(&withdraw_res, 200);
 
-        // 3. Register as attendee -> 201 OK
-        let reg_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
+        // 3. Apply as attendee -> 201 OK (pending)
+        let reg_res = apply_registration(&server, &event_pid, &user.token).await;
         assert_status_code(&reg_res, 201);
+        assert_eq!(parse_json::<Value>(&reg_res)["status"], "pending");
     })
     .await;
 }
@@ -565,29 +547,15 @@ async fn test_b11_05_cancelled_attendee_can_submit_speaker_proposal() {
         let (event_pid, _) =
             create_published_event(&server, &admin.token, &CreateTestEventParams::default()).await;
 
-        let client = TestClient::new(&server, Some(&user.token));
-        // 1. Register as attendee
-        let reg_res = client
-            .post::<Value>(
-                &format!("/api/v1/events/{event_pid}/registrations"),
-                &json!({}),
-            )
-            .await;
-        let reg_id = parse_json::<Value>(&reg_res)["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
+        // 1. Apply as attendee
+        let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // 2. Cancel registration
-        let cancel_res = client
-            .post::<Value>(
-                &format!("/api/v1/me/registrations/{reg_id}/cancel"),
-                &json!({}),
-            )
-            .await;
+        // 2. Withdraw/cancel registration
+        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
         assert_status_code(&cancel_res, 200);
 
         // 3. Submit speaker proposal -> 201 OK
+        let client = TestClient::new(&server, Some(&user.token));
         let sub_res = client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),

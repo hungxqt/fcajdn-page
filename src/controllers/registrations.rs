@@ -1,7 +1,8 @@
-//! Registrations: reads #14, #15, #31 and writes #32 `POST /events/{event_id}/registrations`,
-//! #16 `POST /me/registrations/{registration_id}/cancel` (design 8.6.8, 8.7). The POSTs read no
-//! body. The `/events/{id}/registrations` path differs from every route in the `events`
-//! controller, so there is no conflict.
+//! Attendee registrations & applications: API-17..20 (`POST /events/{event_id}/registrations`,
+//! `GET /me/registrations`, `GET /me/registrations/{registration_id}`,
+//! `POST /me/registrations/{registration_id}/cancel`, design 8.7).
+//! The `/events/{id}/registrations` path differs from every route in the `events` controller, so
+//! there is no conflict.
 
 use loco_rs::prelude::{
     debug_handler, format, get, post, AppContext, Path, Response, Result, Routes, State,
@@ -10,65 +11,81 @@ use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
-    extractors::{current_user::CurrentUser, listing::PageParams, valid_json::ValidQuery},
+    extractors::{
+        current_user::CurrentUser,
+        listing::PageParams,
+        valid_json::{multi_line, ValidJson, ValidQuery},
+    },
     services::registrations::{self, MyRegistrationFilter},
     views::{common::ListResponse, registrations::RegistrationView},
 };
 
-/// Values stay strings here; `MyRegistrationFilter::parse` reports each bad one on its field.
+/// Values stay strings here; `MyRegistrationFilter::parse_v14` reports each bad one on its field.
 #[derive(Debug, Deserialize, Validate)]
 pub struct MyRegistrationsQuery {
     pub status: Option<String>,
     pub time: Option<String>,
+    pub event_id: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
 }
 
-/// `GET /api/v1/me/registrations` (#14).
+#[derive(Debug, Deserialize, Validate)]
+pub struct ApplyRegistrationParams {
+    #[serde(deserialize_with = "multi_line")]
+    pub reason: String,
+}
+
+/// `GET /api/v1/me/registrations` (API-18).
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,
     current: CurrentUser,
     ValidQuery(query): ValidQuery<MyRegistrationsQuery>,
 ) -> Result<Response> {
-    let filter = MyRegistrationFilter::parse(
+    let filter = MyRegistrationFilter::parse_v14(
         query.status.as_deref(),
         query.time.as_deref(),
+        query.event_id.as_deref(),
         query.sort.as_deref(),
     )?;
-    let page = registrations::list_mine(&ctx, &current.actor, filter, &query.page).await?;
+    let page =
+        registrations::list_mine_with_applications(&ctx, &current.actor, filter, &query.page)
+            .await?;
     let meta = page.meta;
     let data = page
         .page
         .iter()
-        .map(|(reg, event)| RegistrationView::new(reg, event))
+        .map(RegistrationView::from_row)
         .collect::<std::result::Result<Vec<_>, _>>()?;
     format::json(ListResponse { data, meta })
 }
 
-/// `GET /api/v1/me/registrations/{registration_id}` (#15).
+/// `GET /api/v1/me/registrations/{registration_id}` (API-19).
 #[debug_handler]
 async fn show(
     State(ctx): State<AppContext>,
     current: CurrentUser,
     Path(registration_id): Path<String>,
 ) -> Result<Response> {
-    let (registration, event) =
-        registrations::get_mine(&ctx, &current.actor, &registration_id).await?;
-    format::json(RegistrationView::new(&registration, &event)?)
+    let row =
+        registrations::get_mine_with_application(&ctx, &current.actor, &registration_id).await?;
+    format::json(RegistrationView::from_row(&row)?)
 }
 
-/// `POST /api/v1/events/{event_id}/registrations` (#32). 201 + `Location`.
+/// `POST /api/v1/events/{event_id}/registrations` (API-17). 201 + `Location`.
 #[debug_handler]
 async fn register(
     State(ctx): State<AppContext>,
     current: CurrentUser,
     Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<ApplyRegistrationParams>,
 ) -> Result<Response> {
-    let (registration, event) = registrations::register(&ctx, &current.actor, &event_id).await?;
-    let view = RegistrationView::new(&registration, &event)?;
+    let (registration, application, event) =
+        registrations::apply(&ctx, &current.actor, &event_id, &params.reason).await?;
+    let view = RegistrationView::new(&registration, Some(&application), &event)?;
     format::render()
         .status(201)
         .header(
@@ -78,16 +95,20 @@ async fn register(
         .json(view)
 }
 
-/// `POST /api/v1/me/registrations/{registration_id}/cancel` (#16).
+/// `POST /api/v1/me/registrations/{registration_id}/cancel` (API-20).
 #[debug_handler]
 async fn cancel(
     State(ctx): State<AppContext>,
     current: CurrentUser,
     Path(registration_id): Path<String>,
 ) -> Result<Response> {
-    let (registration, event) =
-        registrations::cancel(&ctx, &current.actor, &registration_id).await?;
-    format::json(RegistrationView::new(&registration, &event)?)
+    let (registration, application, event) =
+        registrations::cancel_with_application(&ctx, &current.actor, &registration_id).await?;
+    format::json(RegistrationView::new(
+        &registration,
+        application.as_ref(),
+        &event,
+    )?)
 }
 
 pub fn event_routes() -> Routes {
