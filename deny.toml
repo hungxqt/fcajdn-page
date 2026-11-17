@@ -7,6 +7,9 @@ all-features = false
 ignore = [
     # Transitive via loco-gen -> serde_yaml_ng. Unmaintained notice, no vulnerability; follows the pinned loco-rs 1.3.1.
     { id = "RUSTSEC-2024-0449", reason = "transitive via loco-rs 1.3.1 (loco-gen); unmaintained notice only" },
+    # Direct and transitive via loco-rs 1.3.1, sea-orm 2.0, sqlx 0.9, ts-rs 12. Unmaintained notices only, no vulnerability.
+    { id = "RUSTSEC-2026-0543", reason = "chrono 0.4 required across loco-rs 1.3.1, sea-orm 2.0, and sqlx 0.9; unmaintained notice only" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz 0.10 paired with chrono 0.4 for IANA timezone rendering; unmaintained notice only" },
 ]
 
 [licenses]

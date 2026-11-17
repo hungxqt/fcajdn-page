@@ -73,11 +73,26 @@ where
     T: Send + 'static,
     Fut: Future<Output = T> + Send + 'static,
 {
+    spread_with_step(round, n, 150, make).await
+}
+
+/// Like [`spread`], with an explicit per-slot busy-wait step in microseconds (`0` releases every
+/// task at the barrier with no artificial stagger).
+async fn spread_with_step<T, Fut>(
+    round: u64,
+    n: usize,
+    step_micros: u64,
+    make: impl Fn(usize) -> Fut,
+) -> (Vec<T>, bool)
+where
+    T: Send + 'static,
+    Fut: Future<Output = T> + Send + 'static,
+{
     let barrier = Arc::new(Barrier::new(n));
     let handles: Vec<_> = (0..n)
         .map(|i| {
             let (fut, barrier) = (make(i), barrier.clone());
-            let delay = Duration::from_micros((round + i as u64) % 5 * 150);
+            let delay = Duration::from_micros((round + i as u64) % 5 * step_micros);
             tokio::spawn(async move {
                 barrier.wait().await;
                 spin(delay).await;
@@ -496,7 +511,10 @@ async fn tc_email_lease_03_variant_nobody_claims_after_a_revalidate() {
                 .await
                 .unwrap());
 
-            let (winners, overlapped) = spread(round, 10, |_| {
+            // `claim` after `revalidate` is a single non-matching `UPDATE` (~100-300 us on
+            // localhost Postgres without row-lock contention), so release all 10 claimers at the
+            // barrier with no artificial stagger so their query intervals genuinely overlap.
+            let (winners, overlapped) = spread_with_step(round, 10, 0, |_| {
                 let (db, s) = (ctx.db.clone(), s.clone());
                 async move {
                     email_svc::claim(&db, &s, id, Uuid::new_v4())
