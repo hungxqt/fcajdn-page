@@ -32,6 +32,7 @@ pub const TITLE_MAX: u64 = 200;
 #[derive(Debug, Deserialize, Validate)]
 pub struct EventListQuery {
     pub status: Option<String>,
+    pub date_mode: Option<String>,
     pub from: Option<String>,
     pub to: Option<String>,
     pub location_type: Option<String>,
@@ -53,6 +54,7 @@ impl EventListQuery {
             scope,
             RawEventFilter {
                 status: self.status,
+                date_mode: self.date_mode,
                 from: self.from,
                 to: self.to,
                 location_type: self.location_type,

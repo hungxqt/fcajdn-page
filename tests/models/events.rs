@@ -2,10 +2,14 @@
 
 use event_platform::{
     app::App,
-    errors::{db_constraint, db_sqlstate},
+    errors::{db_constraint, db_sqlstate, AppError},
+    extractors::listing::PageParams,
     models::{
         _entities::events,
-        events::{EventStatus, LocationType, Model as EventModel},
+        events::{
+            EventDateMode, EventFilter, EventStatus, EventStatusSelection, ListScope, LocationType,
+            Model as EventModel, RawEventFilter,
+        },
         users::Model as UserModel,
     },
 };
@@ -421,4 +425,184 @@ async fn truncate_hook_clears_events_before_users() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[test]
+fn event_filter_parse_enforces_scope_and_overlap_bounds() {
+    let pub_default = EventFilter::parse(ListScope::Public, RawEventFilter::default()).unwrap();
+    assert_eq!(
+        pub_default.status,
+        EventStatusSelection::Exact(EventStatus::Published)
+    );
+    assert_eq!(pub_default.date_mode, EventDateMode::Starts);
+    assert!(pub_default.from.is_some());
+
+    let pub_all = EventFilter::parse(
+        ListScope::Public,
+        RawEventFilter {
+            status: Some("all".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(pub_all.status, EventStatusSelection::AllPublic);
+    assert!(pub_all.from.is_none());
+
+    let own_default = EventFilter::parse(ListScope::Own, RawEventFilter::default()).unwrap();
+    assert_eq!(own_default.status, EventStatusSelection::AnyInternal);
+    assert!(own_default.from.is_none());
+
+    // Admin rejects literal "all"; Public rejects "draft".
+    for (scope, status) in [
+        (ListScope::Own, "all"),
+        (ListScope::Public, "draft"),
+        (ListScope::Public, "DRAFT"),
+    ] {
+        let Err(AppError::ValidationFailed(v)) = EventFilter::parse(
+            scope,
+            RawEventFilter {
+                status: Some(status.to_string()),
+                ..Default::default()
+            },
+        ) else {
+            panic!("expected validation error for {scope:?} status={status}");
+        };
+        assert_eq!(v["status"][0]["code"], "invalid_status");
+    }
+
+    // Exactly 62 days accepted; 62 days + 1s rejected.
+    let ok_62 = EventFilter::parse(
+        ListScope::Public,
+        RawEventFilter {
+            date_mode: Some("overlap".to_string()),
+            from: Some("2026-11-01T00:00:00Z".to_string()),
+            to: Some("2027-01-02T00:00:00Z".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert_eq!(ok_62.date_mode, EventDateMode::Overlap);
+
+    let Err(AppError::ValidationFailed(v)) = EventFilter::parse(
+        ListScope::Public,
+        RawEventFilter {
+            date_mode: Some("overlap".to_string()),
+            from: Some("2026-11-01T00:00:00Z".to_string()),
+            to: Some("2027-01-02T00:00:01Z".to_string()),
+            ..Default::default()
+        },
+    ) else {
+        panic!("expected range_too_large");
+    };
+    assert_eq!(v["to"][0]["code"], "range_too_large");
+}
+
+#[tokio::test]
+#[serial]
+async fn model_find_list_page_enforces_public_allowlist_and_overlap_validation() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let owner = create_user(ctx, "finder@example.test", TEST_PASSWORD, true).await;
+
+    for (status, title) in [
+        ("draft", "'Hidden draft'"),
+        ("published", "'Visible published'"),
+    ] {
+        let mut overrides = vec![
+            (
+                "status",
+                if status == "draft" {
+                    "'draft'"
+                } else {
+                    "'published'"
+                },
+            ),
+            ("title", title),
+            ("starts_at", "'2031-11-10T10:00:00Z'"),
+            ("ends_at", "'2031-11-10T12:00:00Z'"),
+        ];
+        if status == "published" {
+            overrides.push(("published_at", "now()"));
+        }
+        ctx.db
+            .execute_unprepared(&event_insert_sql(owner.id, &overrides))
+            .await
+            .unwrap();
+    }
+
+    // Even when manually constructed without EventFilter::parse, Public scope rejects AnyInternal and Exact(Draft).
+    for bad_status in [
+        EventStatusSelection::AnyInternal,
+        EventStatusSelection::Exact(EventStatus::Draft),
+    ] {
+        let Err(AppError::ValidationFailed(v)) = EventModel::find_list_page(
+            &ctx.db,
+            ListScope::Public,
+            EventFilter {
+                status: bad_status,
+                ..Default::default()
+            },
+            &PageParams::default(),
+        )
+        .await
+        else {
+            panic!("expected invalid_status for {bad_status:?}");
+        };
+        assert_eq!(v["status"][0]["code"], "invalid_status");
+    }
+
+    // Own scope rejects AllPublic if constructed manually.
+    let Err(AppError::ValidationFailed(v)) = EventModel::find_list_page(
+        &ctx.db,
+        ListScope::Own,
+        EventFilter {
+            status: EventStatusSelection::AllPublic,
+            ..Default::default()
+        },
+        &PageParams::default(),
+    )
+    .await
+    else {
+        panic!("expected invalid_status for Own AllPublic");
+    };
+    assert_eq!(v["status"][0]["code"], "invalid_status");
+
+    // Manual overlap filter without bounds is rejected before querying.
+    let Err(AppError::ValidationFailed(v)) = EventModel::find_list_page(
+        &ctx.db,
+        ListScope::Public,
+        EventFilter {
+            status: EventStatusSelection::AllPublic,
+            date_mode: EventDateMode::Overlap,
+            from: None,
+            to: None,
+            ..Default::default()
+        },
+        &PageParams::default(),
+    )
+    .await
+    else {
+        panic!("expected required error for unbounded overlap");
+    };
+    assert_eq!(v["from"][0]["code"], "required");
+    assert_eq!(v["to"][0]["code"], "required");
+
+    // Valid AllPublic under ListScope::Public returns published and excludes draft.
+    let filter = EventFilter::parse(
+        ListScope::Public,
+        RawEventFilter {
+            status: Some("all".to_string()),
+            date_mode: Some("overlap".to_string()),
+            from: Some("2031-11-01T00:00:00Z".to_string()),
+            to: Some("2031-12-01T00:00:00Z".to_string()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let res =
+        EventModel::find_list_page(&ctx.db, ListScope::Public, filter, &PageParams::default())
+            .await
+            .unwrap();
+    assert_eq!(res.page.len(), 1);
+    assert_eq!(res.page[0].title, "Visible published");
 }

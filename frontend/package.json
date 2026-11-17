@@ -12,10 +12,12 @@
   },
   "dependencies": {
     "@fontsource/geist": "^5.2.0",
+    "@fullcalendar/react": "7.1.5",
     "lucide-react": "^1.73.0",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "react-router-dom": "^7.18.0"
+    "react-router-dom": "^7.18.0",
+    "temporal-polyfill": "1.0.8"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

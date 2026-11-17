@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { Search } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import { Calendar as CalendarIcon, LayoutGrid, Search } from 'lucide-react';
 import { EventCard } from '../../components/events/EventCard';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Alert } from '../../components/ui/Alert';
@@ -8,55 +8,100 @@ import { Pagination } from '../../components/ui/Pagination';
 import { Card } from '../../components/ui/Card';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
-import type { EventStatus, EventSummaryView, ListResponse, LocationType } from '../../types/api';
+import {
+  MAX_CALENDAR_SEARCH_LENGTH,
+  MIN_CALENDAR_SEARCH_LENGTH,
+  normalizeCalendarSearchQuery,
+  readCalendarUrl,
+  writeCalendarUrl,
+  type CalendarPeriod,
+  type CalendarUrlState,
+  type PublicEventStatus,
+} from '../../lib/eventCalendar';
+import type { EventSummaryView, ListResponse, LocationType } from '../../types/api';
+
+const EventsCalendar = lazy(() =>
+  import('../../components/events/EventsCalendar').then((module) => ({
+    default: module.EventsCalendar,
+  })),
+);
+
+const VALID_PUBLIC_STATUSES = new Set<string>(['published', 'completed', 'cancelled', 'all']);
+
+function capSearchInput(raw: string): string {
+  return Array.from(raw).slice(0, MAX_CALENDAR_SEARCH_LENGTH).join('');
+}
 
 export function EventsDiscoveryPage() {
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const status = (searchParams.get('status') as EventStatus | 'all' | null) || 'published';
-  const locationType = (searchParams.get('location_type') as LocationType | '' | null) || '';
+  const urlState = useMemo(() => readCalendarUrl(searchParams, new Date()), [searchParams]);
   const sort = searchParams.get('sort') || 'starts_at';
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
-  const qParam = searchParams.get('q') || '';
+  const navKey = `${location.key}:${searchParams.toString()}`;
 
-  const [searchInput, setSearchInput] = useState(qParam);
+  const [searchInput, setSearchInput] = useState(urlState.q);
+  const [syncedNavKey, setSyncedNavKey] = useState(navKey);
   const [result, setResult] = useState<ListResponse<EventSummaryView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const trimmed = searchInput.trim();
-      if (trimmed !== qParam) {
-        const next = new URLSearchParams(searchParams);
-        if (trimmed.length >= 2) {
-          next.set('q', trimmed);
-        } else if (trimmed.length === 0) {
-          next.delete('q');
-        }
-        next.set('page', '1');
-        setSearchParams(next, { replace: true });
-      }
-    }, 300);
-    return () => window.clearTimeout(timer);
-  }, [searchInput, qParam, searchParams, setSearchParams]);
+  const debounceTimerRef = useRef<number | null>(null);
+  const searchParamsRef = useRef(searchParams);
+  const urlStateRef = useRef(urlState);
 
   useEffect(() => {
+    searchParamsRef.current = searchParams;
+    urlStateRef.current = urlState;
+  }, [searchParams, urlState]);
+
+  const clearDebounceTimer = useCallback(() => {
+    if (debounceTimerRef.current !== null) {
+      window.clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, []);
+
+  // Synchronize searchInput whenever router history or URL search params change (e.g. Back/Forward or Reset).
+  if (navKey !== syncedNavKey) {
+    setSyncedNavKey(navKey);
+    setSearchInput(urlState.q);
+  }
+
+  useEffect(() => {
+    clearDebounceTimer();
+  }, [navKey, clearDebounceTimer]);
+
+  useEffect(() => () => clearDebounceTimer(), [clearDebounceTimer]);
+
+  // Normalize conflicting direct URLs (e.g. status=cancelled with period!=all) without adding history.
+  useEffect(() => {
+    if (urlState.view !== 'calendar') return;
+    const rawPeriod = searchParams.get('period');
+    if (urlState.status === 'cancelled' && rawPeriod && rawPeriod !== 'all') {
+      setSearchParams(writeCalendarUrl(searchParams, urlState), { replace: true });
+    }
+  }, [searchParams, setSearchParams, urlState]);
+
+  // Cards mode fetcher: stops and aborts when Calendar mode is active.
+  useEffect(() => {
+    if (urlState.view === 'calendar') {
+      return undefined;
+    }
+
     const controller = new AbortController();
-
     const query: Record<string, string | number | undefined> = {
+      status: urlState.status,
       sort,
       page,
       page_size: 12,
     };
-    if (status !== 'all') {
-      query.status = status;
+    if (urlState.locationType) {
+      query.location_type = urlState.locationType;
     }
-    if (locationType) {
-      query.location_type = locationType;
-    }
-    if (qParam.trim().length >= 2) {
-      query.q = qParam.trim();
+    if (urlState.q.length >= MIN_CALENDAR_SEARCH_LENGTH) {
+      query.q = urlState.q;
     }
 
     Promise.resolve()
@@ -81,20 +126,140 @@ export function EventsDiscoveryPage() {
       });
 
     return () => controller.abort();
-  }, [status, locationType, sort, page, qParam]);
+  }, [urlState.view, urlState.status, urlState.locationType, urlState.q, sort, page]);
 
-  const updateParam = (key: string, value: string) => {
+  const calendarFilters = useMemo(
+    () => ({
+      status: urlState.status,
+      locationType: urlState.locationType,
+      q: urlState.q,
+    }),
+    [urlState.status, urlState.locationType, urlState.q],
+  );
+
+  const commitUrlState = useCallback(
+    (nextState: CalendarUrlState, options?: { resetPage?: boolean; replace?: boolean }) => {
+      const next = writeCalendarUrl(searchParamsRef.current, nextState);
+      if (options?.resetPage && nextState.view === 'cards') {
+        next.set('page', '1');
+      }
+      setSearchParams(next, options?.replace ? { replace: true } : undefined);
+    },
+    [setSearchParams],
+  );
+
+  const handleSearchChange = (rawValue: string) => {
+    const capped = capSearchInput(rawValue);
+    setSearchInput(capped);
+    clearDebounceTimer();
+
+    debounceTimerRef.current = window.setTimeout(() => {
+      debounceTimerRef.current = null;
+      const normalized = normalizeCalendarSearchQuery(capped);
+      const currentState = urlStateRef.current;
+      if (normalized === currentState.q) return;
+
+      if (normalized.length >= MIN_CALENDAR_SEARCH_LENGTH || normalized.length === 0) {
+        commitUrlState(
+          { ...currentState, q: normalized },
+          { resetPage: true, replace: true },
+        );
+      }
+    }, 300);
+  };
+
+  const handleViewSwitch = (nextView: CalendarUrlState['view']) => {
+    if (nextView === urlState.view) return;
+    clearDebounceTimer();
+
+    if (nextView === 'calendar') {
+      const rawStatus = searchParams.get('status');
+      const hasValidExplicitStatus = rawStatus !== null && VALID_PUBLIC_STATUSES.has(rawStatus);
+      const nextStatus: PublicEventStatus = hasValidExplicitStatus ? urlState.status : 'all';
+      const nextPeriod: CalendarPeriod = nextStatus === 'cancelled' ? 'all' : urlState.period;
+      commitUrlState({
+        ...urlState,
+        view: 'calendar',
+        status: nextStatus,
+        period: nextPeriod,
+      });
+      return;
+    }
+
+    commitUrlState({
+      ...urlState,
+      view: 'cards',
+    });
+  };
+
+  const handleStatusChange = (nextStatus: PublicEventStatus) => {
+    commitUrlState(
+      {
+        ...urlState,
+        status: nextStatus,
+        period: nextStatus === 'cancelled' ? 'all' : urlState.period,
+      },
+      { resetPage: true },
+    );
+  };
+
+  const handleLocationChange = (nextLocation: '' | LocationType) => {
+    commitUrlState(
+      {
+        ...urlState,
+        locationType: nextLocation,
+      },
+      { resetPage: true },
+    );
+  };
+
+  const handlePeriodChange = (nextPeriod: CalendarPeriod) => {
+    commitUrlState({
+      ...urlState,
+      period: urlState.status === 'cancelled' ? 'all' : nextPeriod,
+    });
+  };
+
+  const handleSortChange = (nextSort: string) => {
     const next = new URLSearchParams(searchParams);
-    if (value) {
-      next.set(key, value);
-    } else {
-      next.delete(key);
-    }
-    if (key !== 'page') {
-      next.set('page', '1');
-    }
+    next.set('sort', nextSort);
+    next.set('page', '1');
     setSearchParams(next);
   };
+
+  const handlePageChange = (nextPage: number) => {
+    const next = new URLSearchParams(searchParams);
+    next.set('page', String(nextPage));
+    setSearchParams(next);
+  };
+
+  const handleMonthChange = useCallback(
+    (nextMonth: string) => {
+      if (nextMonth === urlStateRef.current.month) return;
+      commitUrlState({
+        ...urlStateRef.current,
+        view: 'calendar',
+        month: nextMonth,
+      });
+    },
+    [commitUrlState],
+  );
+
+  const handleResetCalendarFilters = useCallback(() => {
+    clearDebounceTimer();
+    setSearchInput('');
+    commitUrlState({
+      ...urlStateRef.current,
+      view: 'calendar',
+      status: 'all',
+      period: 'all',
+      locationType: '',
+      q: '',
+    });
+  }, [clearDebounceTimer, commitUrlState]);
+
+  const isCalendarMode = urlState.view === 'calendar';
+  const isCancelledFilter = urlState.status === 'cancelled';
 
   return (
     <div>
@@ -105,11 +270,32 @@ export function EventsDiscoveryPage() {
             Tham dự hoặc gửi đề xuất diễn giả cho các sự kiện công nghệ sắp diễn ra.
           </p>
         </div>
+
+        <div className="tabs" role="group" aria-label="Chế độ xem sự kiện">
+          <button
+            type="button"
+            className={`tab-btn flex items-center gap-2 ${!isCalendarMode ? 'active' : ''}`}
+            aria-pressed={!isCalendarMode}
+            onClick={() => handleViewSwitch('cards')}
+          >
+            <LayoutGrid size={14} aria-hidden="true" />
+            <span>Thẻ</span>
+          </button>
+          <button
+            type="button"
+            className={`tab-btn flex items-center gap-2 ${isCalendarMode ? 'active' : ''}`}
+            aria-pressed={isCalendarMode}
+            onClick={() => handleViewSwitch('calendar')}
+          >
+            <CalendarIcon size={14} aria-hidden="true" />
+            <span>Lịch</span>
+          </button>
+        </div>
       </div>
 
       <Card compact className="mb-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div style={{ flex: '1 1 260px', position: 'relative' }}>
+          <div style={{ flex: '1 1 260px', position: 'relative', minWidth: 0 }}>
             <Search
               size={15}
               style={{
@@ -126,9 +312,10 @@ export function EventsDiscoveryPage() {
               aria-label="Tìm kiếm sự kiện"
               className="input"
               style={{ paddingLeft: 38 }}
-              placeholder="Tìm sự kiện theo tiêu đề hoặc địa điểm (tối thiểu 2 ký tự)..."
+              maxLength={MAX_CALENDAR_SEARCH_LENGTH}
+              placeholder="Tìm sự kiện theo tiêu đề (tối thiểu 2 ký tự)..."
               value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
+              onChange={(e) => handleSearchChange(e.target.value)}
             />
           </div>
 
@@ -136,21 +323,21 @@ export function EventsDiscoveryPage() {
             aria-label="Lọc trạng thái sự kiện"
             className="select"
             style={{ width: 'auto', minWidth: 160 }}
-            value={status}
-            onChange={(e) => updateParam('status', e.target.value)}
+            value={urlState.status}
+            onChange={(e) => handleStatusChange(e.target.value as PublicEventStatus)}
           >
-            <option value="published">Đang mở</option>
-            <option value="completed">Đã kết thúc</option>
-            <option value="cancelled">Đã hủy</option>
             <option value="all">Tất cả công khai</option>
+            <option value="published">Đã công bố</option>
+            <option value="completed">Đã hoàn thành</option>
+            <option value="cancelled">Đã hủy</option>
           </select>
 
           <select
             aria-label="Lọc hình thức tổ chức"
             className="select"
             style={{ width: 'auto', minWidth: 160 }}
-            value={locationType}
-            onChange={(e) => updateParam('location_type', e.target.value)}
+            value={urlState.locationType}
+            onChange={(e) => handleLocationChange(e.target.value as '' | LocationType)}
           >
             <option value="">Mọi hình thức</option>
             <option value="in_person">Trực tiếp</option>
@@ -158,44 +345,80 @@ export function EventsDiscoveryPage() {
             <option value="hybrid">Kết hợp</option>
           </select>
 
-          <select
-            aria-label="Sắp xếp sự kiện"
-            className="select"
-            style={{ width: 'auto', minWidth: 170 }}
-            value={sort}
-            onChange={(e) => updateParam('sort', e.target.value)}
-          >
-            <option value="starts_at">Sắp diễn ra gần nhất</option>
-            <option value="-starts_at">Diễn ra muộn nhất</option>
-            <option value="-published_at">Mới công bố</option>
-          </select>
+          {isCalendarMode ? (
+            <select
+              aria-label="Lọc thời điểm"
+              aria-describedby="calendar-period-hint"
+              className="select"
+              style={{ width: 'auto', minWidth: 170 }}
+              value={urlState.period}
+              disabled={isCancelledFilter}
+              onChange={(e) => handlePeriodChange(e.target.value as CalendarPeriod)}
+            >
+              <option value="all">Tất cả thời điểm</option>
+              <option value="upcoming">Sắp diễn ra</option>
+              <option value="ongoing">Đang diễn ra</option>
+              <option value="past">Đã diễn ra</option>
+            </select>
+          ) : (
+            <select
+              aria-label="Sắp xếp sự kiện"
+              className="select"
+              style={{ width: 'auto', minWidth: 170 }}
+              value={sort}
+              onChange={(e) => handleSortChange(e.target.value)}
+            >
+              <option value="starts_at">Sắp diễn ra gần nhất</option>
+              <option value="-starts_at">Diễn ra muộn nhất</option>
+              <option value="-published_at">Mới công bố</option>
+            </select>
+          )}
         </div>
+
+        {isCalendarMode ? (
+          <p id="calendar-period-hint" className="field-hint mt-2" style={{ marginBottom: 0 }}>
+            {isCancelledFilter
+              ? 'Trong khoảng ngày đang xem · Sự kiện đã hủy luôn hiển thị theo tất cả thời điểm.'
+              : 'Trong khoảng ngày đang xem'}
+          </p>
+        ) : null}
       </Card>
 
-      {errorMsg ? (
-        <Alert tone="destructive" className="mb-4">
-          {errorMsg}
-        </Alert>
-      ) : null}
-
-      {loading && !result ? (
-        <LoadingState label="Đang tải danh sách sự kiện..." />
-      ) : !result || result.data.length === 0 ? (
-        <EmptyState
-          title="Không tìm thấy sự kiện phù hợp"
-          description="Hãy thử thay đổi từ khóa tìm kiếm hoặc bộ lọc trạng thái."
-        />
+      {isCalendarMode ? (
+        <Suspense fallback={<LoadingState label="Đang tải chế độ xem lịch..." />}>
+          <EventsCalendar
+            month={urlState.month}
+            period={urlState.period}
+            filters={calendarFilters}
+            onMonthChange={handleMonthChange}
+            onResetFilters={handleResetCalendarFilters}
+          />
+        </Suspense>
       ) : (
         <>
-          <div className="grid-3">
-            {result.data.map((ev) => (
-              <EventCard key={ev.id} event={ev} to={`/events/${ev.id}`} />
-            ))}
-          </div>
-          <Pagination
-            meta={result.meta}
-            onPageChange={(nextPage) => updateParam('page', String(nextPage))}
-          />
+          {errorMsg ? (
+            <Alert tone="destructive" className="mb-4">
+              {errorMsg}
+            </Alert>
+          ) : null}
+
+          {loading && !result ? (
+            <LoadingState label="Đang tải danh sách sự kiện..." />
+          ) : !result || result.data.length === 0 ? (
+            <EmptyState
+              title="Không tìm thấy sự kiện phù hợp"
+              description="Hãy thử thay đổi từ khóa tìm kiếm hoặc bộ lọc trạng thái."
+            />
+          ) : (
+            <>
+              <div className="grid-3">
+                {result.data.map((ev) => (
+                  <EventCard key={ev.id} event={ev} to={`/events/${ev.id}`} />
+                ))}
+              </div>
+              <Pagination meta={result.meta} onPageChange={handlePageChange} />
+            </>
+          )}
         </>
       )}
     </div>

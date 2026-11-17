@@ -7,24 +7,25 @@
 //! Publish writes the `event.published` outbox row in the same transaction (design 10.4.4) and
 //! enqueues the dispatch job after the commit.
 
-use std::{collections::HashMap, str::FromStr};
+use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::{Expr, NullOrdering},
-    ActiveModelTrait,
-    ActiveValue::Set,
-    ColumnTrait, Condition, ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait,
-    IntoActiveModel, Order, QueryFilter, QueryOrder, QuerySelect, Statement,
+    sea_query::NullOrdering, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition,
+    ConnectionTrait, DatabaseTransaction, DbBackend, EntityTrait, IntoActiveModel, Order,
+    QueryFilter, QueryOrder, QuerySelect, Statement,
 };
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
+pub use crate::models::events::{
+    EventDateMode, EventFilter, EventSort, EventStatusSelection, ListScope, RawEventFilter,
+};
 use crate::{
     authz::{policies, Actor},
     errors::AppError,
-    extractors::listing::{ilike_pattern, invalid_sort, PageParams},
+    extractors::listing::PageParams,
     models::{
         _entities::users,
         events::{ActiveModel, Column as EventColumn, Entity, EventStatus, LocationType, Model},
@@ -662,184 +663,17 @@ pub struct AdminEventRow {
     pub pending_application_count: i64,
 }
 
-/// Which list a filter is for (E11).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListScope {
-    /// `GET /events`: no drafts, defaults to upcoming published events.
-    Public,
-    /// `GET /admin/events`: every status, no defaults.
-    Own,
-}
-
-/// `sort` of the event lists. `id` is always the tiebreak, in the same direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum EventSort {
-    #[default]
-    StartsAtAsc,
-    StartsAtDesc,
-    PublishedAtAsc,
-    PublishedAtDesc,
-}
-
-impl EventSort {
-    /// `starts_at` (default), `-starts_at`, `published_at` or `-published_at`.
-    ///
-    /// # Errors
-    /// `validation_failed` on `sort` for any other value.
-    pub fn parse(value: Option<&str>) -> Result<Self, AppError> {
-        match value {
-            None | Some("starts_at") => Ok(Self::StartsAtAsc),
-            Some("-starts_at") => Ok(Self::StartsAtDesc),
-            Some("published_at") => Ok(Self::PublishedAtAsc),
-            Some("-published_at") => Ok(Self::PublishedAtDesc),
-            Some(_) => Err(invalid_sort()),
-        }
-    }
-}
-
-/// Query parameters as received (strings), before parsing.
-#[derive(Debug, Default)]
-pub struct RawEventFilter {
-    pub status: Option<String>,
-    pub from: Option<String>,
-    pub to: Option<String>,
-    pub location_type: Option<String>,
-    pub q: Option<String>,
-    pub sort: Option<String>,
-}
-
-/// Parsed filters of an event list.
-#[derive(Debug, Default)]
-pub struct EventFilter {
-    pub status: Option<EventStatus>,
-    pub from: Option<DateTime<Utc>>,
-    pub to: Option<DateTime<Utc>>,
-    pub location_type: Option<LocationType>,
-    /// Raw search text (2-100 chars); escaped when the query is built.
-    pub q: Option<String>,
-    pub sort: EventSort,
-}
-
-fn invalid_status() -> AppError {
-    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
-}
-
-fn parse_time(field: &str, raw: Option<&str>) -> Result<Option<DateTime<Utc>>, AppError> {
-    raw.map(|v| {
-        DateTime::parse_from_rfc3339(v)
-            .map(|t| t.to_utc())
-            .map_err(|_| {
-                AppError::validation(
-                    field,
-                    "invalid_datetime",
-                    "Giá trị phải theo định dạng RFC 3339.",
-                )
-            })
-    })
-    .transpose()
-}
-
-impl EventFilter {
-    /// Parse and apply the E11 rules for `scope`.
-    ///
-    /// # Errors
-    /// `validation_failed` on `status` (unknown, or `draft` on the public list), `from`, `to`,
-    /// `location_type`, or `sort`.
-    pub fn parse(scope: ListScope, raw: RawEventFilter) -> Result<Self, AppError> {
-        let mut status = raw
-            .status
-            .as_deref()
-            .map(|v| EventStatus::from_str(v).map_err(|_| invalid_status()))
-            .transpose()?;
-        if scope == ListScope::Public {
-            match status {
-                Some(EventStatus::Draft) => return Err(invalid_status()),
-                None => status = Some(EventStatus::Published),
-                Some(_) => {}
-            }
-        }
-        let mut from = parse_time("from", raw.from.as_deref())?;
-        if scope == ListScope::Public && from.is_none() && status == Some(EventStatus::Published) {
-            from = Some(Utc::now());
-        }
-        let location_type = raw
-            .location_type
-            .as_deref()
-            .map(|v| {
-                LocationType::from_str(v).map_err(|_| {
-                    AppError::validation(
-                        "location_type",
-                        "invalid_location_type",
-                        "Giá trị location_type không hợp lệ.",
-                    )
-                })
-            })
-            .transpose()?;
-        Ok(Self {
-            status,
-            from,
-            to: parse_time("to", raw.to.as_deref())?,
-            location_type,
-            q: raw.q,
-            sort: EventSort::parse(raw.sort.as_deref())?,
-        })
-    }
-}
-
-async fn list_rows(
-    ctx: &AppContext,
-    filter: EventFilter,
-    page: &PageParams,
-) -> Result<PageResponse<Model>, AppError> {
-    let mut select = Entity::find();
-    if let Some(status) = filter.status {
-        select = select.filter(EventColumn::Status.eq(status.as_str()));
-    }
-    if let Some(from) = filter.from {
-        select = select.filter(EventColumn::StartsAt.gte(from.fixed_offset()));
-    }
-    if let Some(to) = filter.to {
-        select = select.filter(EventColumn::StartsAt.lt(to.fixed_offset()));
-    }
-    if let Some(kind) = filter.location_type {
-        select = select.filter(EventColumn::LocationType.eq(kind.as_str()));
-    }
-    if let Some(q) = filter.q.as_deref() {
-        select = select.filter(Expr::cust_with_values(
-            r#""events"."title" ILIKE $1 ESCAPE chr(92)"#,
-            [ilike_pattern(q)],
-        ));
-    }
-    let select = match filter.sort {
-        EventSort::StartsAtAsc => select
-            .order_by_asc(EventColumn::StartsAt)
-            .order_by_asc(EventColumn::Id),
-        EventSort::StartsAtDesc => select
-            .order_by_desc(EventColumn::StartsAt)
-            .order_by_desc(EventColumn::Id),
-        EventSort::PublishedAtAsc => select
-            .order_by_with_nulls(EventColumn::PublishedAt, Order::Asc, NullOrdering::Last)
-            .order_by_asc(EventColumn::Id),
-        EventSort::PublishedAtDesc => select
-            .order_by_with_nulls(EventColumn::PublishedAt, Order::Desc, NullOrdering::Last)
-            .order_by_desc(EventColumn::Id),
-    };
-    fetch_page(&ctx.db, select, page).await
-}
-
 /// `GET /events` (#24). Drafts never appear.
 ///
 /// # Errors
-/// `validation_failed` when the filter asks for drafts or has no status, database errors.
+/// `validation_failed` when the filter asks for drafts or violates scope/range rules, database
+/// errors.
 pub async fn list_public(
     ctx: &AppContext,
     filter: EventFilter,
     page: &PageParams,
 ) -> Result<PageResponse<Model>, AppError> {
-    if matches!(filter.status, None | Some(EventStatus::Draft)) {
-        return Err(invalid_status());
-    }
-    list_rows(ctx, filter, page).await
+    Model::find_list_page(&ctx.db, ListScope::Public, filter, page).await
 }
 
 /// `GET /admin/events` (#42): every event.
@@ -855,7 +689,7 @@ pub async fn list_admin(
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
-    list_rows(ctx, filter, page).await
+    Model::find_list_page(&ctx.db, ListScope::Own, filter, page).await
 }
 
 /// `GET /admin/events` (API-30 v1.4): every event with derived `pending_application_count`.
@@ -871,7 +705,7 @@ pub async fn list_admin_with_pending_counts(
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
-    let fetched = list_rows(ctx, filter, page).await?;
+    let fetched = Model::find_list_page(&ctx.db, ListScope::Own, filter, page).await?;
     let event_ids: Vec<i64> = fetched.page.iter().map(|e| e.id).collect();
     let counts =
         crate::models::event_participations::Model::pending_application_counts_by_event_ids(

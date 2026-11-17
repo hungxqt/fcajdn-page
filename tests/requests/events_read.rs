@@ -1006,3 +1006,531 @@ async fn published_at_sorts_put_drafts_last_in_both_directions() {
     })
     .await;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Calendar extensions (API-14 & shared API-30 parser, CAL-02..CAL-11, CAL-23)
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn calendar_all_public_excludes_drafts() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, owner_token) = admin(&request, &ctx, "calendar@example.com").await;
+        let public = event_at(&ctx, &owner, "published", "Future", 48, &[]).await;
+        let past = event_at(&ctx, &owner, "completed", "Past", -48, &[]).await;
+        let cancelled = event_at(&ctx, &owner, "cancelled", "Cancelled", 72, &[]).await;
+        let draft = event_at(
+            &ctx,
+            &owner,
+            "draft",
+            "Private",
+            96,
+            &[
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", "'https://meet.example.com/secret'"),
+            ],
+        )
+        .await;
+
+        // CAL-03: status=all includes published, completed, cancelled and excludes draft (guest & Admin).
+        for token in [None, Some(owner_token.as_str())] {
+            let (status, body) = get(&request, token, BASE, &[("status", "all")]).await;
+            assert_eq!(status, 200, "{body}");
+            let result = ids(&body);
+            assert!(result.contains(&public));
+            assert!(result.contains(&past));
+            assert!(result.contains(&cancelled));
+            assert!(!result.contains(&draft));
+            assert_eq!(result.len(), 3);
+            assert!(!body.to_string().contains("meet.example.com"));
+            assert!(!body.to_string().contains("pending_application_count"));
+        }
+
+        // CAL-04: explicit public status=draft remains rejected even for Admin.
+        for token in [None, Some(owner_token.as_str())] {
+            let (status, body) = get(&request, token, BASE, &[("status", "draft")]).await;
+            assert_eq!(status, 400, "{body}");
+            assert_eq!(body["error"], "validation_failed");
+            assert_eq!(body["errors"]["status"][0]["code"], "invalid_status");
+        }
+
+        // CAL-02: omitted status on public still defaults to upcoming published only.
+        let (status, body) = get(&request, None, BASE, &[]).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), std::slice::from_ref(&public));
+
+        // CAL-11: Admin defaults remain all statuses including drafts, and Admin rejects status=all.
+        let (status, body) = get(&request, Some(&owner_token), ADMIN, &[]).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body).len(), 4);
+        assert!(ids(&body).contains(&draft));
+
+        let (status, body) = get(&request, Some(&owner_token), ADMIN, &[("status", "all")]).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["error"], "validation_failed");
+        assert_eq!(body["errors"]["status"][0]["code"], "invalid_status");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn public_list_overlap_boundaries_and_spanning_events() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, owner_token) = admin(&request, &ctx, "overlap@example.com").await;
+
+        let insert_range = |title: &'static str,
+                            status: &'static str,
+                            starts: &'static str,
+                            ends: &'static str| {
+            let ctx = &ctx;
+            let owner = &owner;
+            async move {
+                let title_sql = format!("'{title}'");
+                let starts_sql = format!("'{starts}'");
+                let ends_sql = format!("'{ends}'");
+                insert_event(
+                    ctx,
+                    owner.id,
+                    status,
+                    &[
+                        ("title", title_sql.as_str()),
+                        ("starts_at", starts_sql.as_str()),
+                        ("ends_at", ends_sql.as_str()),
+                    ],
+                )
+                .await
+            }
+        };
+
+        // Visible window: [2031-11-01T00:00:00+07:00, 2031-12-01T00:00:00+07:00)
+        // CAL-07: ends exactly at range start -> excluded.
+        insert_range(
+            "Ends at from",
+            "published",
+            "2031-10-31T22:00:00+07:00",
+            "2031-11-01T00:00:00+07:00",
+        )
+        .await;
+        // CAL-08: starts exactly at range end -> excluded.
+        insert_range(
+            "Starts at to",
+            "published",
+            "2031-12-01T00:00:00+07:00",
+            "2031-12-01T02:00:00+07:00",
+        )
+        .await;
+        // CAL-06: spans entire range -> included once.
+        let spans = insert_range(
+            "Spans all",
+            "cancelled",
+            "2031-10-15T00:00:00+07:00",
+            "2031-12-15T00:00:00+07:00",
+        )
+        .await;
+        // CAL-05: starts before range, ends inside -> included.
+        let starts_before = insert_range(
+            "Starts before",
+            "completed",
+            "2031-10-31T20:00:00+07:00",
+            "2031-11-01T01:00:00+07:00",
+        )
+        .await;
+        // CAL-09: starts exactly at range start -> included.
+        let starts_at_from = insert_range(
+            "Starts at from",
+            "published",
+            "2031-11-01T00:00:00+07:00",
+            "2031-11-01T01:00:00+07:00",
+        )
+        .await;
+        // CAL-09: ends exactly at range end -> included.
+        let ends_at_to = insert_range(
+            "Ends at to",
+            "published",
+            "2031-11-30T23:00:00+07:00",
+            "2031-12-01T00:00:00+07:00",
+        )
+        .await;
+        // Draft inside range -> excluded even for Admin calling public endpoint.
+        insert_range(
+            "Hidden draft",
+            "draft",
+            "2031-11-15T10:00:00+07:00",
+            "2031-11-15T12:00:00+07:00",
+        )
+        .await;
+
+        let params = [
+            ("status", "all"),
+            ("date_mode", "overlap"),
+            ("from", "2031-11-01T00:00:00+07:00"),
+            ("to", "2031-12-01T00:00:00+07:00"),
+            ("sort", "starts_at"),
+        ];
+        for token in [None, Some(owner_token.as_str())] {
+            let (status, body) = get(&request, token, BASE, &params).await;
+            assert_eq!(status, 200, "{body}");
+            assert_eq!(
+                ids(&body),
+                [
+                    spans.clone(),
+                    starts_before.clone(),
+                    starts_at_from.clone(),
+                    ends_at_to.clone(),
+                ]
+            );
+            assert_eq!(body["meta"]["total_items"], 4);
+        }
+
+        // Overlap must not inject default from=now when status is omitted (published).
+        let past_published = insert_range(
+            "Past published",
+            "published",
+            "2020-11-10T10:00:00Z",
+            "2020-11-10T12:00:00Z",
+        )
+        .await;
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("date_mode", "overlap"),
+                ("from", "2020-11-01T00:00:00Z"),
+                ("to", "2020-12-01T00:00:00Z"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), [past_published]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn overlap_validation_and_admin_compatibility() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, owner_token) = admin(&request, &ctx, "validation@example.com").await;
+        let draft = event_at(
+            &ctx,
+            &owner,
+            "draft",
+            "Draft in window",
+            1,
+            &[
+                ("starts_at", "'2026-11-10T10:00:00Z'"),
+                ("ends_at", "'2026-11-10T12:00:00Z'"),
+            ],
+        )
+        .await;
+        let published = event_at(
+            &ctx,
+            &owner,
+            "published",
+            "Published in window",
+            1,
+            &[
+                ("starts_at", "'2026-11-15T10:00:00Z'"),
+                ("ends_at", "'2026-11-15T12:00:00Z'"),
+            ],
+        )
+        .await;
+
+        // Unknown date_mode -> 400 validation_failed (field: date_mode, code: invalid_date_mode).
+        for bad_mode in ["ends", "", "OVERLAP"] {
+            for (path, token) in [(BASE, None), (ADMIN, Some(owner_token.as_str()))] {
+                let (status, body) = get(&request, token, path, &[("date_mode", bad_mode)]).await;
+                assert_eq!(status, 400, "{path} date_mode={bad_mode}: {body}");
+                assert_eq!(body["error"], "validation_failed");
+                assert_eq!(body["errors"]["date_mode"][0]["code"], "invalid_date_mode");
+            }
+        }
+
+        // Legacy date_mode=starts preserves reversed-range empty 200 behavior and optional bounds.
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("date_mode", "starts"),
+                ("from", "2031-12-01T00:00:00Z"),
+                ("to", "2031-11-01T00:00:00Z"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert!(ids(&body).is_empty());
+
+        // Missing bounds in overlap mode -> field & code "required".
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[("date_mode", "overlap"), ("to", "2026-12-01T00:00:00Z")],
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["errors"]["from"][0]["code"], "required");
+
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[("date_mode", "overlap"), ("from", "2026-11-01T00:00:00Z")],
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["errors"]["to"][0]["code"], "required");
+
+        let (status, body) = get(&request, None, BASE, &[("date_mode", "overlap")]).await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["errors"]["from"][0]["code"], "required");
+        assert_eq!(body["errors"]["to"][0]["code"], "required");
+
+        // Malformed bounds in overlap mode -> invalid_datetime.
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("date_mode", "overlap"),
+                ("from", "2026-11-01"),
+                ("to", "2026-12-01T00:00:00Z"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["errors"]["from"][0]["code"], "invalid_datetime");
+
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("date_mode", "overlap"),
+                ("from", "2026-11-01T00:00:00Z"),
+                ("to", "not-a-date"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["errors"]["to"][0]["code"], "invalid_datetime");
+
+        // Zero-length (including cross-offset equal instant) & reversed bounds -> to / invalid_date_range.
+        for (from, to) in [
+            ("2026-11-01T00:00:00Z", "2026-11-01T00:00:00Z"),
+            ("2026-11-01T00:00:00+07:00", "2026-10-31T17:00:00Z"),
+            ("2026-12-01T00:00:00Z", "2026-11-01T00:00:00Z"),
+        ] {
+            let (status, body) = get(
+                &request,
+                None,
+                BASE,
+                &[("date_mode", "overlap"), ("from", from), ("to", to)],
+            )
+            .await;
+            assert_eq!(status, 400, "{from}..{to}: {body}");
+            assert_eq!(body["errors"]["to"][0]["code"], "invalid_date_range");
+        }
+
+        // > 62 days -> to / range_too_large; exactly 62 days -> 200.
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("date_mode", "overlap"),
+                ("from", "2026-11-01T00:00:00Z"),
+                ("to", "2027-01-02T00:00:01Z"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["errors"]["to"][0]["code"], "range_too_large");
+
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("status", "all"),
+                ("date_mode", "overlap"),
+                ("from", "2026-11-01T00:00:00Z"),
+                ("to", "2027-01-02T00:00:00Z"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), std::slice::from_ref(&published));
+
+        // Admin endpoint supports date_mode=overlap under the same bounded rules and includes drafts.
+        let (status, body) = get(
+            &request,
+            Some(&owner_token),
+            ADMIN,
+            &[
+                ("date_mode", "overlap"),
+                ("from", "2026-11-01T00:00:00Z"),
+                ("to", "2027-01-02T00:00:00Z"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), [draft, published]);
+
+        let (status, body) = get(
+            &request,
+            Some(&owner_token),
+            ADMIN,
+            &[
+                ("date_mode", "overlap"),
+                ("from", "2026-11-01T00:00:00Z"),
+                ("to", "2027-01-02T00:00:01Z"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 400, "{body}");
+        assert_eq!(body["errors"]["to"][0]["code"], "range_too_large");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn public_list_overlap_intersects_title_search_location_and_status() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, _) = admin(&request, &ctx, "intersect@example.com").await;
+
+        let match_pub = event_at(
+            &ctx,
+            &owner,
+            "published",
+            "Rust Calendar Online",
+            1,
+            &[
+                ("starts_at", "'2031-11-05T10:00:00Z'"),
+                ("ends_at", "'2031-11-05T12:00:00Z'"),
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", "'https://meet.example.com/1'"),
+            ],
+        )
+        .await;
+        let match_completed = event_at(
+            &ctx,
+            &owner,
+            "completed",
+            "Rust Retrospective Online",
+            1,
+            &[
+                ("starts_at", "'2031-10-31T23:00:00Z'"),
+                ("ends_at", "'2031-11-01T01:00:00Z'"),
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", "'https://meet.example.com/2'"),
+            ],
+        )
+        .await;
+        // Excluded by title
+        event_at(
+            &ctx,
+            &owner,
+            "published",
+            "Go Online",
+            1,
+            &[
+                ("starts_at", "'2031-11-06T10:00:00Z'"),
+                ("ends_at", "'2031-11-06T12:00:00Z'"),
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", "'https://meet.example.com/3'"),
+            ],
+        )
+        .await;
+        // Excluded by location_type
+        event_at(
+            &ctx,
+            &owner,
+            "published",
+            "Rust In-Person",
+            1,
+            &[
+                ("starts_at", "'2031-11-07T10:00:00Z'"),
+                ("ends_at", "'2031-11-07T12:00:00Z'"),
+                ("location_type", "'in_person'"),
+            ],
+        )
+        .await;
+        // Excluded by range
+        event_at(
+            &ctx,
+            &owner,
+            "published",
+            "Rust Outside Range",
+            1,
+            &[
+                ("starts_at", "'2031-12-01T00:00:00Z'"),
+                ("ends_at", "'2031-12-01T02:00:00Z'"),
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", "'https://meet.example.com/4'"),
+            ],
+        )
+        .await;
+        // Excluded by draft status
+        event_at(
+            &ctx,
+            &owner,
+            "draft",
+            "Rust Draft Online",
+            1,
+            &[
+                ("starts_at", "'2031-11-08T10:00:00Z'"),
+                ("ends_at", "'2031-11-08T12:00:00Z'"),
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", "'https://meet.example.com/5'"),
+            ],
+        )
+        .await;
+
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("status", "all"),
+                ("date_mode", "overlap"),
+                ("from", "2031-11-01T00:00:00Z"),
+                ("to", "2031-12-01T00:00:00Z"),
+                ("location_type", "online"),
+                ("q", "rust"),
+                ("sort", "starts_at"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), [match_completed, match_pub.clone()]);
+
+        let (status, body) = get(
+            &request,
+            None,
+            BASE,
+            &[
+                ("status", "published"),
+                ("date_mode", "overlap"),
+                ("from", "2031-11-01T00:00:00Z"),
+                ("to", "2031-12-01T00:00:00Z"),
+                ("location_type", "online"),
+                ("q", "rust"),
+            ],
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(ids(&body), [match_pub]);
+    })
+    .await;
+}
