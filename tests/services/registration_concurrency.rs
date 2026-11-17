@@ -1786,7 +1786,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
         .await;
 
     // 1. u0 has pending speaker submission -> attendee apply gets ParticipationConflict(speaker, submission_id)
-    let (sub0, _, _) = speaker_submissions::submit_proposal(
+    let (sub0, _, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[0],
         &pid,
@@ -1797,6 +1797,8 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
+            attendee_fallback_requested: None,
+            attendee_fallback_reason: None,
         },
     )
     .await
@@ -1828,6 +1830,8 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
+            attendee_fallback_requested: None,
+            attendee_fallback_reason: None,
         },
     )
     .await
@@ -1842,7 +1846,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     ));
 
     // 3. u2 speaker is rejected -> attendee apply succeeds!
-    let (sub2, _, _) = speaker_submissions::submit_proposal(
+    let (sub2, _, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[2],
         &pid,
@@ -1853,6 +1857,8 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
+            attendee_fallback_requested: None,
+            attendee_fallback_reason: None,
         },
     )
     .await

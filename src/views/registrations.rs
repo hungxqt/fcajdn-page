@@ -67,7 +67,12 @@ fn confirmation_timestamp(
         (RegistrationStatus::Registered | RegistrationStatus::Cancelled, None) => {
             Some(rfc3339(part.registered_at))
         }
-        (RegistrationStatus::Pending | RegistrationStatus::Rejected, _) => None,
+        (
+            RegistrationStatus::Waitlisted
+            | RegistrationStatus::Pending
+            | RegistrationStatus::Rejected,
+            _,
+        ) => None,
     }
 }
 
@@ -95,7 +100,10 @@ impl RegistrationView {
         let reg_status: RegistrationStatus = registration.status.parse()?;
         let event_status: EventStatus = event.status.parse()?;
         let can_cancel_until = match reg_status {
-            RegistrationStatus::Pending => Some(rfc3339(event.starts_at)),
+            // A waitlisted entry can be left (API-20, T9) until the event starts, like T4.
+            RegistrationStatus::Waitlisted | RegistrationStatus::Pending => {
+                Some(rfc3339(event.starts_at))
+            }
             RegistrationStatus::Registered => Some(rfc3339(
                 event.cancellation_deadline.unwrap_or(event.starts_at),
             )),

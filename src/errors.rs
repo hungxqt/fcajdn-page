@@ -61,8 +61,22 @@ pub enum AppError {
     RegistrationNotActive { status: Option<String> },
     /// 409 `application_limit_reached`. `limit` becomes `errors.limit`.
     ApplicationLimitReached { limit: u64 },
-    /// 409 `event_full`. `capacity` becomes `errors.capacity` when known.
-    EventFull { capacity: Option<i32> },
+    /// 409 `event_full`. `capacity` becomes `errors.capacity` and `waitlist_available` becomes
+    /// `errors.waitlist_available` when known (v1.7).
+    EventFull {
+        capacity: Option<i32>,
+        waitlist_available: Option<bool>,
+    },
+    /// 409 `already_waitlisted` (v1.7). `registration_id` becomes `errors.registration_id` when known.
+    AlreadyWaitlisted { registration_id: Option<Uuid> },
+    /// 409 `event_not_full` (v1.7): the event still has seats and no eligible waitlist entry.
+    EventNotFull,
+    /// 409 `registration_not_waitlisted` (v1.7). `status` becomes `errors.status` when known.
+    RegistrationNotWaitlisted { status: Option<String> },
+    /// 409 `waitlist_fifo_violation` (v1.7). `head_registration_id` becomes `errors.head_registration_id`.
+    WaitlistFifoViolation { head_registration_id: Option<Uuid> },
+    /// 409 `registration_window_closed_for_fallback` (v1.7). `errors.reason = "registration_closed"`.
+    RegistrationWindowClosedForFallback,
     /// 409 `event_not_open_for_registration`. `reason` becomes `errors.reason`
     /// (`cancelled`, `completed`, `registration_closed`, or `started`).
     EventNotOpenForRegistration { reason: &'static str },
@@ -151,6 +165,11 @@ impl AppError {
             | Self::RegistrationNotActive { .. }
             | Self::ApplicationLimitReached { .. }
             | Self::EventFull { .. }
+            | Self::AlreadyWaitlisted { .. }
+            | Self::EventNotFull
+            | Self::RegistrationNotWaitlisted { .. }
+            | Self::WaitlistFifoViolation { .. }
+            | Self::RegistrationWindowClosedForFallback
             | Self::EventNotOpenForRegistration { .. }
             | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. }
@@ -205,6 +224,11 @@ impl AppError {
             Self::RegistrationNotActive { .. } => "registration_not_active",
             Self::ApplicationLimitReached { .. } => "application_limit_reached",
             Self::EventFull { .. } => "event_full",
+            Self::AlreadyWaitlisted { .. } => "already_waitlisted",
+            Self::EventNotFull => "event_not_full",
+            Self::RegistrationNotWaitlisted { .. } => "registration_not_waitlisted",
+            Self::WaitlistFifoViolation { .. } => "waitlist_fifo_violation",
+            Self::RegistrationWindowClosedForFallback => "registration_window_closed_for_fallback",
             Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
             Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
@@ -274,6 +298,17 @@ impl AppError {
                 "Bạn đã đạt giới hạn số đơn đăng ký cho sự kiện này."
             }
             Self::EventFull { .. } => "Sự kiện đã hết chỗ.",
+            Self::AlreadyWaitlisted { .. } => "Bạn đã nằm trong danh sách chờ của sự kiện này.",
+            Self::EventNotFull => {
+                "Sự kiện vẫn còn chỗ, vui lòng nộp đơn đăng ký tham dự thông thường."
+            }
+            Self::RegistrationNotWaitlisted { .. } => "Đơn không còn ở trạng thái danh sách chờ.",
+            Self::WaitlistFifoViolation { .. } => {
+                "Còn người đứng trước trong danh sách chờ theo thứ tự FIFO."
+            }
+            Self::RegistrationWindowClosedForFallback => {
+                "Đã hết hạn đăng ký nên không thể bật tùy chọn đăng ký tham dự dự phòng."
+            }
             Self::EventNotOpenForRegistration { .. } => "Sự kiện hiện không nhận đăng ký.",
             Self::CancellationWindowClosed => "Đã quá thời hạn hủy đăng ký.",
             Self::InvalidStateTransition { .. } => {
@@ -445,8 +480,34 @@ impl From<AppError> for loco_rs::Error {
                     } => Some(json!({ "status": status })),
                     AppError::ApplicationLimitReached { limit } => Some(json!({ "limit": limit })),
                     AppError::EventFull {
-                        capacity: Some(capacity),
-                    } => Some(json!({ "capacity": capacity })),
+                        capacity,
+                        waitlist_available,
+                    } => {
+                        let mut map = serde_json::Map::new();
+                        if let Some(capacity) = capacity {
+                            map.insert("capacity".to_string(), json!(capacity));
+                        }
+                        if let Some(available) = waitlist_available {
+                            map.insert("waitlist_available".to_string(), json!(available));
+                        }
+                        if map.is_empty() {
+                            None
+                        } else {
+                            Some(Value::Object(map))
+                        }
+                    }
+                    AppError::AlreadyWaitlisted {
+                        registration_id: Some(id),
+                    } => Some(json!({ "registration_id": id })),
+                    AppError::RegistrationNotWaitlisted {
+                        status: Some(status),
+                    } => Some(json!({ "status": status })),
+                    AppError::WaitlistFifoViolation {
+                        head_registration_id: Some(id),
+                    } => Some(json!({ "head_registration_id": id })),
+                    AppError::RegistrationWindowClosedForFallback => {
+                        Some(json!({ "reason": "registration_closed" }))
+                    }
                     AppError::ParticipationConflict {
                         participation_type,
                         registration_id,
@@ -579,8 +640,38 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             submission_id: None,
         }
     }),
+    (
+        "23505",
+        "uq_attendee_applications_source_submission",
+        || AppError::ParticipationConflict {
+            participation_type: None,
+            registration_id: None,
+            submission_id: None,
+        },
+    ),
+    (
+        "23505",
+        "uq_speaker_submission_fallbacks_submission",
+        || AppError::ParticipationConflict {
+            participation_type: None,
+            registration_id: None,
+            submission_id: None,
+        },
+    ),
+    (
+        "23505",
+        "uq_speaker_submission_fallbacks_participation",
+        || AppError::ParticipationConflict {
+            participation_type: None,
+            registration_id: None,
+            submission_id: None,
+        },
+    ),
     ("23514", "ck_events_registered_count_range", || {
-        AppError::EventFull { capacity: None }
+        AppError::EventFull {
+            capacity: None,
+            waitlist_available: None,
+        }
     }),
     ("23514", "ck_events_approved_speaker_count_range", || {
         AppError::SpeakerQuotaExceeded
@@ -871,9 +962,41 @@ mod tests {
                 "application_limit_reached",
             ),
             (
-                AppError::EventFull { capacity: None },
+                AppError::EventFull {
+                    capacity: None,
+                    waitlist_available: None,
+                },
                 StatusCode::CONFLICT,
                 "event_full",
+            ),
+            (
+                AppError::AlreadyWaitlisted {
+                    registration_id: None,
+                },
+                StatusCode::CONFLICT,
+                "already_waitlisted",
+            ),
+            (
+                AppError::EventNotFull,
+                StatusCode::CONFLICT,
+                "event_not_full",
+            ),
+            (
+                AppError::RegistrationNotWaitlisted { status: None },
+                StatusCode::CONFLICT,
+                "registration_not_waitlisted",
+            ),
+            (
+                AppError::WaitlistFifoViolation {
+                    head_registration_id: None,
+                },
+                StatusCode::CONFLICT,
+                "waitlist_fifo_violation",
+            ),
+            (
+                AppError::RegistrationWindowClosedForFallback,
+                StatusCode::CONFLICT,
+                "registration_window_closed_for_fallback",
             ),
             (
                 AppError::EventNotOpenForRegistration {
@@ -1072,13 +1195,25 @@ mod tests {
         });
         assert_eq!(d.error.as_deref(), Some("event_not_open_for_registration"));
         assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
-        assert!(detail(AppError::EventFull { capacity: None })
-            .errors
-            .is_none());
+        assert!(detail(AppError::EventFull {
+            capacity: None,
+            waitlist_available: None,
+        })
+        .errors
+        .is_none());
         let d = detail(AppError::EventFull {
             capacity: Some(100),
+            waitlist_available: None,
         });
         assert_eq!(d.errors, Some(json!({ "capacity": 100 })));
+        let d = detail(AppError::EventFull {
+            capacity: Some(100),
+            waitlist_available: Some(true),
+        });
+        assert_eq!(
+            d.errors,
+            Some(json!({ "capacity": 100, "waitlist_available": true }))
+        );
 
         let d = detail(AppError::AlreadyApplied {
             registration_id: Some(id),
@@ -1128,6 +1263,51 @@ mod tests {
         .errors
         .is_none());
         assert!(detail(AppError::CancellationWindowClosed).errors.is_none());
+    }
+
+    #[test]
+    fn waitlist_errors_fill_errors() {
+        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
+            let loco_rs::Error::CustomError(status, detail) = loco_rs::Error::from(err) else {
+                panic!("expected CustomError");
+            };
+            assert_eq!(status, StatusCode::CONFLICT);
+            detail
+        }
+        let id = Uuid::new_v4();
+        let d = detail(AppError::AlreadyWaitlisted {
+            registration_id: Some(id),
+        });
+        assert_eq!(d.error.as_deref(), Some("already_waitlisted"));
+        assert_eq!(d.errors, Some(json!({ "registration_id": id })));
+        assert!(detail(AppError::AlreadyWaitlisted {
+            registration_id: None
+        })
+        .errors
+        .is_none());
+
+        let d = detail(AppError::EventNotFull);
+        assert_eq!(d.error.as_deref(), Some("event_not_full"));
+        assert!(d.errors.is_none());
+
+        let d = detail(AppError::RegistrationNotWaitlisted {
+            status: Some("pending".into()),
+        });
+        assert_eq!(d.error.as_deref(), Some("registration_not_waitlisted"));
+        assert_eq!(d.errors, Some(json!({ "status": "pending" })));
+
+        let d = detail(AppError::WaitlistFifoViolation {
+            head_registration_id: Some(id),
+        });
+        assert_eq!(d.error.as_deref(), Some("waitlist_fifo_violation"));
+        assert_eq!(d.errors, Some(json!({ "head_registration_id": id })));
+
+        let d = detail(AppError::RegistrationWindowClosedForFallback);
+        assert_eq!(
+            d.error.as_deref(),
+            Some("registration_window_closed_for_fallback")
+        );
+        assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
     }
 
     #[test]
@@ -1219,8 +1399,24 @@ mod tests {
         ));
         assert!(matches!(
             find("23514", "ck_events_registered_count_range"),
-            Some(AppError::EventFull { capacity: None })
+            Some(AppError::EventFull {
+                capacity: None,
+                waitlist_available: None
+            })
         ));
+        for name in [
+            "uq_attendee_applications_source_submission",
+            "uq_speaker_submission_fallbacks_submission",
+            "uq_speaker_submission_fallbacks_participation",
+        ] {
+            assert!(
+                matches!(
+                    find("23505", name),
+                    Some(AppError::ParticipationConflict { .. })
+                ),
+                "{name}"
+            );
+        }
         assert!(matches!(
             find("23505", "uq_attendee_applications_participation"),
             Some(AppError::Internal(_))

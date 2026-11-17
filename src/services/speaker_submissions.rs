@@ -2,7 +2,11 @@
 //! (design 6.6, 6.11.3, 8.8, 8.9, 9.7).
 //!
 //! Lock order:
-//! `events FOR UPDATE` -> `event_participations FOR UPDATE` -> `speaker_submissions FOR UPDATE` -> `users FOR SHARE`.
+//! `events FOR UPDATE` -> `event_participations FOR UPDATE` -> `speaker_submissions FOR UPDATE`
+//! -> `speaker_submission_fallbacks FOR UPDATE` -> `attendee_applications` -> `users FOR SHARE`.
+//! The v1.7 attendee fallback (design 2.6.1, 9.13.2) lives in `speaker_submission_fallbacks`: it
+//! never consumes capacity and only becomes an attendee row when the speaker submission is
+//! rejected (API-41, D4).
 //! Self-review prevention: An admin who submitted a proposal cannot approve or reject it (returns 403 `cannot_review_own_submission`).
 
 use std::{
@@ -25,21 +29,29 @@ use crate::{
     extractors::listing::{invalid_sort, PageParams},
     models::{
         _entities::{
+            attendee_applications,
             event_participations::{self, Relation as ParticipationRelation},
-            events,
+            events, speaker_submission_fallbacks,
             speaker_submissions::{self, Relation as SubmissionRelation},
             users,
         },
-        event_participations::{ParticipationType, SpeakerParticipationStatus},
+        attendee_applications::SOURCE_TYPE_SPEAKER_FALLBACK,
+        event_participations::{ParticipationType, SpeakerParticipationStatus, ACTIVE_STATUSES},
         events::EventStatus,
         speaker_profiles,
+        speaker_submission_fallbacks::{IntentStatus, Model as FallbackModel, OutcomeReason},
         speaker_submissions::{MAX_TAGS_COUNT, REVIEW_NOTE_MAX_LENGTH, REVIEW_NOTE_MIN_LENGTH},
     },
     services::{
-        begin_locking_tx, fetch_page,
-        participation::{self, TimeFilter},
+        begin_locking_tx, fetch_page, outbox,
+        participation::{self, normalize_reason_for_field, TimeFilter},
+        waitlist,
     },
+    settings::{AppSettings, RegistrationSettings},
 };
+
+/// Error field of the attendee fallback reason (API-21/24).
+const FALLBACK_REASON_FIELD: &str = "attendee_fallback_reason";
 
 fn parse_pid(raw: &str) -> Result<Uuid, AppError> {
     Uuid::parse_str(raw).map_err(|_| AppError::NotFound)
@@ -84,6 +96,9 @@ pub struct NewProposalInput {
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
+    /// Opt in to an attendee fallback application if this proposal is rejected (v1.7, D5).
+    pub attendee_fallback_requested: Option<bool>,
+    pub attendee_fallback_reason: Option<String>,
 }
 
 /// Patch proposal input payload.
@@ -95,6 +110,215 @@ pub struct UpdateProposalInput {
     pub tags: Option<Vec<String>>,
     pub estimated_duration_minutes: Option<Option<i32>>,
     pub notes_to_admin: Option<Option<String>>,
+    /// `None` leaves the fallback unchanged, `Some(false)` cancels it, `Some(true)` requests or
+    /// keeps it (v1.7, D5).
+    pub attendee_fallback_requested: Option<bool>,
+    pub attendee_fallback_reason: Option<String>,
+}
+
+/// Attendee fallback state of a submission after a service call, for the `attendee_fallback`
+/// block of the owner/admin views (D6).
+#[derive(Debug, Clone, Default)]
+pub struct FallbackSnapshot {
+    pub fallback: Option<FallbackModel>,
+    /// The attendee participation a fallback activation created (`activated` fallbacks only).
+    pub activated_participation: Option<event_participations::Model>,
+}
+
+/// Fallback rows of `submission_ids` with their activated participation, keyed by submission id,
+/// for list/detail rendering of `attendee_fallback` (D6).
+///
+/// # Errors
+/// A database error.
+pub async fn load_fallback_view_data(
+    db: &impl sea_orm::ConnectionTrait,
+    submission_ids: &[i64],
+) -> Result<HashMap<i64, (FallbackModel, Option<event_participations::Model>)>, AppError> {
+    let fallbacks = FallbackModel::find_map_by_submission_ids(db, submission_ids).await?;
+    let participation_ids: Vec<i64> = fallbacks
+        .values()
+        .filter_map(|f| f.activated_participation_id)
+        .collect();
+    let activated: HashMap<i64, event_participations::Model> = if participation_ids.is_empty() {
+        HashMap::new()
+    } else {
+        event_participations::Entity::find()
+            .filter(event_participations::Column::Id.is_in(participation_ids))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|p| (p.id, p))
+            .collect()
+    };
+    Ok(fallbacks
+        .into_iter()
+        .map(|(submission_id, fb)| {
+            let part = fb
+                .activated_participation_id
+                .and_then(|id| activated.get(&id).cloned());
+            (submission_id, (fb, part))
+        })
+        .collect())
+}
+
+async fn snapshot_of(
+    db: &impl sea_orm::ConnectionTrait,
+    fallback: Option<FallbackModel>,
+) -> Result<FallbackSnapshot, AppError> {
+    let activated_participation = match fallback.as_ref().and_then(|f| f.activated_participation_id)
+    {
+        Some(id) => event_participations::Entity::find_by_id(id).one(db).await?,
+        None => None,
+    };
+    Ok(FallbackSnapshot {
+        fallback,
+        activated_participation,
+    })
+}
+
+fn fallback_reason_not_allowed() -> AppError {
+    AppError::validation(
+        FALLBACK_REASON_FIELD,
+        "not_allowed",
+        "Chỉ nhập lý do tham dự dự phòng khi bật tùy chọn đăng ký tham dự dự phòng.",
+    )
+}
+
+fn non_empty(raw: Option<&str>) -> Option<&str> {
+    raw.filter(|r| !r.trim().is_empty())
+}
+
+/// Validate the fallback fields of API-21: `requested = true` needs a valid reason, otherwise a
+/// non-empty reason is a `400`. Returns the normalized reason when a fallback is requested.
+fn validate_submit_fallback(
+    requested: Option<bool>,
+    reason: Option<&str>,
+    settings: &RegistrationSettings,
+) -> Result<Option<String>, AppError> {
+    if requested.unwrap_or(false) {
+        normalize_reason_for_field(reason.unwrap_or_default(), settings, FALLBACK_REASON_FIELD)
+            .map(Some)
+    } else if non_empty(reason).is_some() {
+        Err(fallback_reason_not_allowed())
+    } else {
+        Ok(None)
+    }
+}
+
+/// What API-24 does to the fallback row.
+#[derive(Debug)]
+enum FallbackPatch {
+    Unchanged,
+    Uncheck,
+    /// Request (or keep) the fallback; the reason is already normalized.
+    Request(Option<String>),
+}
+
+fn parse_edit_fallback(
+    requested: Option<bool>,
+    reason: Option<&str>,
+    settings: &RegistrationSettings,
+) -> Result<FallbackPatch, AppError> {
+    match requested {
+        None => {
+            if non_empty(reason).is_some() {
+                Err(fallback_reason_not_allowed())
+            } else {
+                Ok(FallbackPatch::Unchanged)
+            }
+        }
+        Some(false) => {
+            if non_empty(reason).is_some() {
+                Err(fallback_reason_not_allowed())
+            } else {
+                Ok(FallbackPatch::Uncheck)
+            }
+        }
+        Some(true) => {
+            let normalized = reason
+                .map(|r| normalize_reason_for_field(r, settings, FALLBACK_REASON_FIELD))
+                .transpose()?;
+            Ok(FallbackPatch::Request(normalized))
+        }
+    }
+}
+
+/// `now < coalesce(registration_closes_at, starts_at)`: required to opt in to the fallback.
+fn ensure_fallback_window_open(event: &events::Model) -> Result<(), AppError> {
+    let closes_at = event.registration_closes_at.unwrap_or(event.starts_at);
+    if Utc::now() >= closes_at {
+        return Err(AppError::RegistrationWindowClosedForFallback);
+    }
+    Ok(())
+}
+
+/// Attendee rows of `(event, user)` must stay below `max_applications_per_event` (D5, D18).
+async fn ensure_fallback_quota(
+    tx: &DatabaseTransaction,
+    event_id: i64,
+    user_id: i64,
+    settings: &RegistrationSettings,
+) -> Result<(), AppError> {
+    let attempts =
+        event_participations::Model::count_attendee_for_event_user(tx, event_id, user_id).await?;
+    if attempts >= settings.max_applications_per_event {
+        return Err(AppError::ApplicationLimitReached {
+            limit: settings.max_applications_per_event,
+        });
+    }
+    Ok(())
+}
+
+async fn insert_fallback(
+    tx: &DatabaseTransaction,
+    submission_id: i64,
+    reason: String,
+) -> Result<FallbackModel, AppError> {
+    Ok(speaker_submission_fallbacks::ActiveModel {
+        pid: Set(Uuid::new_v4()),
+        submission_id: Set(submission_id),
+        attendee_reason: Set(reason),
+        intent_status: Set(IntentStatus::Requested.as_str().to_string()),
+        outcome_reason: Set(None),
+        activated_participation_id: Set(None),
+        requested_at: Set(Utc::now().fixed_offset()),
+        resolved_at: Set(None),
+        ..Default::default()
+    }
+    .insert(tx)
+    .await?)
+}
+
+/// Leave `requested`: set the intent status, outcome and `resolved_at` together (the CHECKs
+/// require the pair), and the activated participation for `activated`.
+async fn resolve_fallback(
+    tx: &DatabaseTransaction,
+    fallback: FallbackModel,
+    outcome: OutcomeReason,
+    activated_participation_id: Option<i64>,
+) -> Result<FallbackModel, AppError> {
+    let now = Utc::now().fixed_offset();
+    let mut am = fallback.into_active_model();
+    am.intent_status = Set(outcome.intent_status().as_str().to_string());
+    am.outcome_reason = Set(Some(outcome.as_str().to_string()));
+    am.activated_participation_id = Set(activated_participation_id);
+    am.resolved_at = Set(Some(now));
+    am.updated_at = Set(now);
+    Ok(am.update(tx).await?)
+}
+
+/// `requested -> <outcome>` for a locked fallback; any other state is left untouched.
+async fn resolve_if_requested(
+    tx: &DatabaseTransaction,
+    fallback: Option<FallbackModel>,
+    outcome: OutcomeReason,
+) -> Result<Option<FallbackModel>, AppError> {
+    match fallback {
+        Some(f) if f.intent_status == IntentStatus::Requested.as_str() => {
+            Ok(Some(resolve_fallback(tx, f, outcome, None).await?))
+        }
+        other => Ok(other),
+    }
 }
 
 /// Increment `events.approved_speaker_count = approved_speaker_count + 1`.
@@ -131,7 +355,8 @@ async fn drop_speaker_counter(tx: &DatabaseTransaction, event_id: i64) -> Result
     Ok(())
 }
 
-/// Submit a speaker proposal for a published event (API-21).
+/// Submit a speaker proposal for a published event (API-21), optionally opting in to an attendee
+/// fallback (v1.7). Returns the submission, its participation, the event and the fallback state.
 pub async fn submit_proposal(
     ctx: &AppContext,
     actor: &Actor,
@@ -142,6 +367,7 @@ pub async fn submit_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
+        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -151,6 +377,12 @@ pub async fn submit_proposal(
 
     let pid = parse_pid(event_pid)?;
     let tags = sanitize_tags(input.tags)?;
+    let settings = AppSettings::get(ctx)?;
+    let fallback_reason = validate_submit_fallback(
+        input.attendee_fallback_requested,
+        input.attendee_fallback_reason.as_deref(),
+        &settings.registration,
+    )?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
 
@@ -187,7 +419,7 @@ pub async fn submit_proposal(
     let active_part = event_participations::Entity::find()
         .filter(event_participations::Column::EventId.eq(event.id))
         .filter(event_participations::Column::UserId.eq(actor.id))
-        .filter(event_participations::Column::Status.is_in(["registered", "pending", "approved"]))
+        .filter(event_participations::Column::Status.is_in(ACTIVE_STATUSES))
         .lock_exclusive()
         .one(&tx)
         .await?;
@@ -209,6 +441,12 @@ pub async fn submit_proposal(
             registration_id: None,
             submission_id: sub.map(|s| s.pid),
         });
+    }
+
+    // 2b. Opt-in checks of the attendee fallback (no event_full check: it never holds a seat).
+    if fallback_reason.is_some() {
+        ensure_fallback_window_open(&event)?;
+        ensure_fallback_quota(&tx, event.id, actor.id, &settings.registration).await?;
     }
 
     // 3. Atomically insert event_participations and speaker_submissions
@@ -243,19 +481,33 @@ pub async fn submit_proposal(
     };
     let submission = sub_model.insert(&tx).await?;
 
+    let fallback = match fallback_reason {
+        Some(reason) => Some(insert_fallback(&tx, submission.id, reason).await?),
+        None => None,
+    };
+
     tx.commit().await?;
 
     tracing::info!(
         submission_pid = %submission.pid,
         event_pid = %event.pid,
         actor_pid = %actor.pid,
+        fallback_requested = fallback.is_some(),
         "speaker proposal submitted"
     );
 
-    Ok((submission, participation, event))
+    Ok((
+        submission,
+        participation,
+        event,
+        FallbackSnapshot {
+            fallback,
+            activated_participation: None,
+        },
+    ))
 }
 
-/// Edit a pending proposal by its applicant (API-24).
+/// Edit a pending proposal by its applicant (API-24), including the attendee fallback intent.
 pub async fn edit_pending_proposal(
     ctx: &AppContext,
     actor: &Actor,
@@ -266,10 +518,17 @@ pub async fn edit_pending_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
+        FallbackSnapshot,
     ),
     AppError,
 > {
     let pid = parse_pid(submission_pid)?;
+    let settings = AppSettings::get(ctx)?;
+    let fallback_patch = parse_edit_fallback(
+        patch.attendee_fallback_requested,
+        patch.attendee_fallback_reason.as_deref(),
+        &settings.registration,
+    )?;
 
     // 1. Initial lookup to verify existence & ownership
     let sub = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
@@ -354,13 +613,107 @@ pub async fn edit_pending_proposal(
     am.updated_at = Set(Utc::now().fixed_offset());
     let updated_sub = am.update(&tx).await?;
 
+    // speaker_submissions FOR UPDATE -> speaker_submission_fallbacks FOR UPDATE.
+    let existing = FallbackModel::find_by_submission_id_for_update(&tx, updated_sub.id).await?;
+    let fallback = apply_fallback_patch(
+        &tx,
+        &event,
+        part.user_id,
+        &settings.registration,
+        updated_sub.id,
+        existing,
+        fallback_patch,
+    )
+    .await?;
+
     tx.commit().await?;
 
     tracing::info!(submission_pid = %updated_sub.pid, "speaker proposal edited");
-    Ok((updated_sub, part, event))
+    Ok((
+        updated_sub,
+        part,
+        event,
+        FallbackSnapshot {
+            fallback,
+            activated_participation: None,
+        },
+    ))
+}
+
+/// API-24 fallback rules (D5). The submission is `pending`, so the row can only be absent,
+/// `requested` or `cancelled`.
+async fn apply_fallback_patch(
+    tx: &DatabaseTransaction,
+    event: &events::Model,
+    user_id: i64,
+    settings: &RegistrationSettings,
+    submission_id: i64,
+    existing: Option<FallbackModel>,
+    patch: FallbackPatch,
+) -> Result<Option<FallbackModel>, AppError> {
+    let required_reason = |reason: Option<String>| {
+        reason.ok_or_else(|| {
+            AppError::validation_with_params(
+                FALLBACK_REASON_FIELD,
+                "required",
+                &format!(
+                    "Vui lòng nhập lý do tham dự dự phòng ({} đến {} ký tự).",
+                    settings.reason_min_length, settings.reason_max_length
+                ),
+                serde_json::json!({
+                    "min": settings.reason_min_length,
+                    "max": settings.reason_max_length,
+                }),
+            )
+        })
+    };
+    match patch {
+        FallbackPatch::Unchanged => Ok(existing),
+        FallbackPatch::Uncheck => {
+            resolve_if_requested(tx, existing, OutcomeReason::UserUnchecked).await
+        }
+        FallbackPatch::Request(reason) => match existing {
+            Some(row) if row.intent_status == IntentStatus::Requested.as_str() => {
+                // Keep `requested_at`; a reason update is allowed after the window closed.
+                match reason {
+                    Some(text) => {
+                        let mut am = row.into_active_model();
+                        am.attendee_reason = Set(text);
+                        am.updated_at = Set(Utc::now().fixed_offset());
+                        Ok(Some(am.update(tx).await?))
+                    }
+                    None => Ok(Some(row)),
+                }
+            }
+            Some(row) if row.intent_status == IntentStatus::Cancelled.as_str() => {
+                let text = required_reason(reason)?;
+                ensure_fallback_window_open(event)?;
+                ensure_fallback_quota(tx, event.id, user_id, settings).await?;
+                let now = Utc::now().fixed_offset();
+                let mut am = row.into_active_model();
+                am.intent_status = Set(IntentStatus::Requested.as_str().to_string());
+                am.attendee_reason = Set(text);
+                am.requested_at = Set(now);
+                am.resolved_at = Set(None);
+                am.outcome_reason = Set(None);
+                am.activated_participation_id = Set(None);
+                am.updated_at = Set(now);
+                Ok(Some(am.update(tx).await?))
+            }
+            Some(other) => Ok(Some(other)),
+            None => {
+                let text = required_reason(reason)?;
+                ensure_fallback_window_open(event)?;
+                ensure_fallback_quota(tx, event.id, user_id, settings).await?;
+                Ok(Some(insert_fallback(tx, submission_id, text).await?))
+            }
+        },
+    }
 }
 
 /// Withdraw a proposal by its applicant (API-25). Allowed if pending or approved before event start.
+/// Withdrawing a `pending` proposal cancels a requested fallback (`speaker_withdrawn`); it never
+/// activates it.
 pub async fn withdraw_proposal(
     ctx: &AppContext,
     actor: &Actor,
@@ -370,6 +723,7 @@ pub async fn withdraw_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
+        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -408,7 +762,9 @@ pub async fn withdraw_proposal(
         let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
             .await?
             .ok_or(AppError::NotFound)?;
-        return Ok((sub, part, event));
+        let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
+        let snapshot = snapshot_of(&tx, fallback).await?;
+        return Ok((sub, part, event, snapshot));
     }
 
     if part.status == "rejected" {
@@ -437,6 +793,10 @@ pub async fn withdraw_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
+    // speaker_submissions FOR UPDATE -> speaker_submission_fallbacks FOR UPDATE.
+    let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
+
+    let was_pending = part.status == "pending";
     if part.status == "approved" {
         drop_speaker_counter(&tx, event.id).await?;
         event.approved_speaker_count -= 1;
@@ -448,6 +808,13 @@ pub async fn withdraw_proposal(
     part_am.updated_at = Set(Utc::now().fixed_offset());
     let updated_part = part_am.update(&tx).await?;
 
+    let fallback = if was_pending {
+        resolve_if_requested(&tx, fallback, OutcomeReason::SpeakerWithdrawn).await?
+    } else {
+        fallback
+    };
+    let snapshot = snapshot_of(&tx, fallback).await?;
+
     tx.commit().await?;
 
     tracing::info!(
@@ -456,12 +823,14 @@ pub async fn withdraw_proposal(
         "speaker proposal withdrawn"
     );
 
-    Ok((sub, updated_part, event))
+    Ok((sub, updated_part, event, snapshot))
 }
 
 /// Admin approve proposal (API-40).
-/// Lock order: events FOR UPDATE -> event_participations FOR UPDATE -> speaker_submissions FOR UPDATE -> users FOR SHARE.
+/// Lock order: events FOR UPDATE -> event_participations FOR UPDATE -> speaker_submissions FOR UPDATE
+/// -> speaker_submission_fallbacks FOR UPDATE -> users FOR SHARE.
 /// Enforces self-review prevention (admin.id != applicant.id -> 403 cannot_review_own_submission).
+/// A requested attendee fallback becomes `superseded_approved` (no attendee row is ever created).
 pub async fn admin_approve(
     ctx: &AppContext,
     admin: &Actor,
@@ -474,6 +843,7 @@ pub async fn admin_approve(
         events::Model,
         users::Model,
         Option<users::Model>,
+        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -509,6 +879,9 @@ pub async fn admin_approve(
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
+
+    // 3b. speaker_submission_fallbacks FOR UPDATE
+    let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
 
     // 4. users FOR SHARE (admin and applicant, ordered by ID)
     let user_ids = if admin.id == part.user_id {
@@ -549,7 +922,8 @@ pub async fn admin_approve(
         } else {
             None
         };
-        return Ok((sub, part, event, applicant, reviewer));
+        let snapshot = snapshot_of(&tx, fallback).await?;
+        return Ok((sub, part, event, applicant, reviewer, snapshot));
     }
 
     if part.status != "pending" {
@@ -603,6 +977,10 @@ pub async fn admin_approve(
     sub_am.updated_at = Set(now);
     let updated_sub = sub_am.update(&tx).await?;
 
+    // A speaker slot supersedes the attendee fallback.
+    let fallback = resolve_if_requested(&tx, fallback, OutcomeReason::SpeakerApproved).await?;
+    let snapshot = snapshot_of(&tx, fallback).await?;
+
     tx.commit().await?;
 
     tracing::info!(
@@ -611,10 +989,25 @@ pub async fn admin_approve(
         "speaker proposal approved"
     );
 
-    Ok((updated_sub, updated_part, event, applicant, Some(admin_row)))
+    Ok((
+        updated_sub,
+        updated_part,
+        event,
+        applicant,
+        Some(admin_row),
+        snapshot,
+    ))
 }
 
-/// Admin reject proposal (API-41).
+/// Admin reject proposal (API-41) and attendee fallback activation (D4, design 9.13.2).
+///
+/// Lock order: events FOR UPDATE -> all `(event, user)` participations ORDER BY id FOR UPDATE
+/// (includes the speaker row) -> speaker_submissions FOR UPDATE -> speaker_submission_fallbacks
+/// FOR UPDATE -> users FOR SHARE -> inserts -> outbox.
+///
+/// A `requested` fallback is resolved in the same transaction (`unavailable`, Case A `pending`
+/// or Case B `waitlisted`); the rejection always commits. Repeating the call on an already
+/// rejected submission is a `200` without any fallback work.
 pub async fn admin_reject(
     ctx: &AppContext,
     admin: &Actor,
@@ -627,6 +1020,7 @@ pub async fn admin_reject(
         events::Model,
         users::Model,
         Option<users::Model>,
+        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -640,6 +1034,7 @@ pub async fn admin_reject(
     }
 
     let pid = parse_pid(submission_pid)?;
+    let settings = AppSettings::get(ctx)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
 
@@ -660,17 +1055,22 @@ pub async fn admin_reject(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    // 2. event_participations FOR UPDATE
-    let part = event_participations::Entity::find_by_id(part_pre.id)
-        .lock_exclusive()
-        .one(&tx)
-        .await?
+    // 2. every (event, user) participation FOR UPDATE, ascending id (includes the speaker row)
+    let locked_rows =
+        event_participations::Model::find_all_for_update(&tx, event.id, part_pre.user_id).await?;
+    let part = locked_rows
+        .iter()
+        .find(|p| p.id == part_pre.id)
+        .cloned()
         .ok_or(AppError::NotFound)?;
 
     // 3. speaker_submissions FOR UPDATE
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
+
+    // 3b. speaker_submission_fallbacks FOR UPDATE
+    let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
 
     // 4. users FOR SHARE
     let user_ids = if admin.id == part.user_id {
@@ -703,14 +1103,15 @@ pub async fn admin_reject(
         return Err(AppError::Forbidden);
     }
 
-    // Idempotent 200 if already rejected
+    // Idempotent 200 if already rejected: no fallback work (it was resolved by the first call).
     if part.status == "rejected" {
         let reviewer = if let Some(r_id) = sub.reviewed_by {
             users::Entity::find_by_id(r_id).one(&tx).await?
         } else {
             None
         };
-        return Ok((sub, part, event, applicant, reviewer));
+        let snapshot = snapshot_of(&tx, fallback).await?;
+        return Ok((sub, part, event, applicant, reviewer, snapshot));
     }
 
     if part.status != "pending" {
@@ -744,15 +1145,155 @@ pub async fn admin_reject(
     sub_am.updated_at = Set(now);
     let updated_sub = sub_am.update(&tx).await?;
 
+    let mut outbox_id = None;
+    let fallback = match fallback {
+        Some(fb) if fb.intent_status == IntentStatus::Requested.as_str() => {
+            let (fb, id) = activate_fallback(
+                &tx,
+                &settings.registration,
+                &event,
+                &applicant,
+                &locked_rows,
+                &updated_part,
+                &updated_sub,
+                fb,
+            )
+            .await?;
+            outbox_id = id;
+            Some(fb)
+        }
+        other => other,
+    };
+    let snapshot = snapshot_of(&tx, fallback).await?;
+
     tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
 
     tracing::info!(
         submission_pid = %updated_sub.pid,
         admin_pid = %admin.pid,
+        fallback_outcome = snapshot
+            .fallback
+            .as_ref()
+            .and_then(|f| f.outcome_reason.as_deref())
+            .unwrap_or("none"),
         "speaker proposal rejected"
     );
 
-    Ok((updated_sub, updated_part, event, applicant, Some(admin_row)))
+    Ok((
+        updated_sub,
+        updated_part,
+        event,
+        applicant,
+        Some(admin_row),
+        snapshot,
+    ))
+}
+
+/// D4: resolve a `requested` fallback after the speaker row became `rejected`. Checks in the
+/// exact D4 order; `registration_closes_at` is deliberately not rechecked (grandfathered, ADR-034).
+/// Returns the resolved fallback and the id of the outbox row to enqueue after commit.
+#[allow(clippy::too_many_arguments)]
+async fn activate_fallback(
+    tx: &DatabaseTransaction,
+    settings: &RegistrationSettings,
+    event: &events::Model,
+    applicant: &users::Model,
+    locked_rows: &[event_participations::Model],
+    rejected_speaker: &event_participations::Model,
+    submission: &speaker_submissions::Model,
+    fallback: FallbackModel,
+) -> Result<(FallbackModel, Option<i64>), AppError> {
+    let unavailable_reason = match event.status_enum()? {
+        EventStatus::Cancelled | EventStatus::Draft => Some(OutcomeReason::EventCancelled),
+        EventStatus::Completed => Some(OutcomeReason::EventCompleted),
+        EventStatus::Published => {
+            if Utc::now() >= event.starts_at {
+                Some(OutcomeReason::EventStarted)
+            } else if applicant.account_status()? != AccountStatus::Active {
+                Some(OutcomeReason::ApplicantNotActive)
+            } else if locked_rows.iter().any(|p| {
+                p.id != rejected_speaker.id && ACTIVE_STATUSES.contains(&p.status.as_str())
+            }) {
+                Some(OutcomeReason::ActiveConflict)
+            } else {
+                let attendee_rows = locked_rows
+                    .iter()
+                    .filter(|p| p.participation_type == ParticipationType::Attendee.as_str())
+                    .count();
+                if u64::try_from(attendee_rows).unwrap_or(u64::MAX)
+                    >= settings.max_applications_per_event
+                {
+                    Some(OutcomeReason::ApplicationLimitReached)
+                } else {
+                    None
+                }
+            }
+        }
+    };
+
+    if let Some(reason) = unavailable_reason {
+        let fb = resolve_fallback(tx, fallback, reason, None).await?;
+        let outbox_id =
+            outbox::insert_speaker_fallback_unavailable(tx, fb.id, reason.as_str()).await?;
+        return Ok((fb, outbox_id));
+    }
+
+    // Case A: a free seat and nobody ahead on the waiting list -> `pending`.
+    // Case B: full, or the waiting list is not empty -> `waitlisted` (no overtaking).
+    let case_a = event.registered_count < event.capacity
+        && waitlist::eligible_waitlist_count(tx, event.id).await? == 0;
+    let now = Utc::now().fixed_offset();
+    let status = if case_a {
+        crate::models::event_participations::RegistrationStatus::Pending
+    } else {
+        crate::models::event_participations::RegistrationStatus::Waitlisted
+    };
+    let participation = event_participations::ActiveModel {
+        pid: Set(Uuid::new_v4()),
+        event_id: Set(event.id),
+        user_id: Set(applicant.id),
+        participation_type: Set(ParticipationType::Attendee.as_str().to_string()),
+        status: Set(status.as_str().to_string()),
+        registered_at: Set(now),
+        cancelled_at: Set(None),
+        ..Default::default()
+    }
+    .insert(tx)
+    .await?;
+    let application = attendee_applications::ActiveModel {
+        pid: Set(Uuid::new_v4()),
+        participation_id: Set(participation.id),
+        participation_type: Set(ParticipationType::Attendee.as_str().to_string()),
+        reason: Set(fallback.attendee_reason.clone()),
+        submitted_at: Set(now),
+        source_type: Set(SOURCE_TYPE_SPEAKER_FALLBACK.to_string()),
+        source_speaker_submission_id: Set(Some(submission.id)),
+        waitlisted_at: Set(if case_a { None } else { Some(now) }),
+        reviewed_by: Set(None),
+        reviewed_at: Set(None),
+        review_note: Set(None),
+        ..Default::default()
+    }
+    .insert(tx)
+    .await?;
+
+    let (outcome, outbox_id) = if case_a {
+        (
+            OutcomeReason::CreatedPending,
+            outbox::insert_attendee_application_received(tx, application.id).await?,
+        )
+    } else {
+        (
+            OutcomeReason::CreatedWaitlisted,
+            outbox::insert_waitlist_joined(tx, application.id, SOURCE_TYPE_SPEAKER_FALLBACK)
+                .await?,
+        )
+    };
+    let fb = resolve_fallback(tx, fallback, outcome, Some(participation.id)).await?;
+    Ok((fb, outbox_id))
 }
 
 /// Fetch applicant's own proposal by PID (API-23).

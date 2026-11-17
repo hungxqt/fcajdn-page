@@ -11,7 +11,10 @@ use loco_rs::{
 use serde::Deserialize;
 
 use crate::models::{
-    attendee_applications::{REASON_MAX_LENGTH, REASON_MIN_LENGTH, REVIEW_NOTE_MAX_LENGTH},
+    attendee_applications::{
+        PROMOTION_OVERRIDE_REASON_MAX_LENGTH, REASON_MAX_LENGTH, REASON_MIN_LENGTH,
+        REVIEW_NOTE_MAX_LENGTH,
+    },
     speaker_submission_files::MAX_DECLARED_SIZE_BYTES,
 };
 
@@ -29,6 +32,8 @@ pub struct AppSettings {
     pub submission_files: SubmissionFilesSettings,
     #[serde(default)]
     pub registration: RegistrationSettings,
+    #[serde(default)]
+    pub waitlist: WaitlistSettings,
     #[serde(default)]
     pub avatars: AvatarsSettings,
     #[serde(default)]
@@ -485,6 +490,48 @@ impl RegistrationSettings {
     }
 }
 
+/// Upper bound of `settings.waitlist.max_batch_promote` (design 13.4.4, v1.7).
+pub const WAITLIST_MAX_BATCH_PROMOTE_LIMIT: u64 = 100;
+
+/// `settings.waitlist` (design 13.4.4, v1.7).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct WaitlistSettings {
+    /// Upper bound of `count` of API-68 (`1..=100`).
+    pub max_batch_promote: u64,
+    /// Upper bound of `override_reason` of API-67 (`1..=500`).
+    pub override_reason_max_length: usize,
+}
+
+impl Default for WaitlistSettings {
+    fn default() -> Self {
+        Self {
+            max_batch_promote: 50,
+            override_reason_max_length: PROMOTION_OVERRIDE_REASON_MAX_LENGTH,
+        }
+    }
+}
+
+impl WaitlistSettings {
+    /// Validate `settings.waitlist` ranges.
+    ///
+    /// # Errors
+    /// A message containing `settings.waitlist.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=WAITLIST_MAX_BATCH_PROMOTE_LIMIT).contains(&self.max_batch_promote) {
+            return Err(format!(
+                "settings.waitlist.max_batch_promote must be between 1 and {WAITLIST_MAX_BATCH_PROMOTE_LIMIT}"
+            ));
+        }
+        if !(1..=PROMOTION_OVERRIDE_REASON_MAX_LENGTH).contains(&self.override_reason_max_length) {
+            return Err(format!(
+                "settings.waitlist.override_reason_max_length must be between 1 and {PROMOTION_OVERRIDE_REASON_MAX_LENGTH}"
+            ));
+        }
+        Ok(())
+    }
+}
+
 pub const AVATAR_MAX_SIZE_BYTES_CAP: i64 = 2_097_152;
 pub const AVATAR_MAX_BODY_BYTES_CAP: usize = 2_162_688;
 pub const AVATAR_MIN_DIMENSION_FLOOR: u32 = 32;
@@ -814,6 +861,10 @@ impl AppSettings {
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
+            .waitlist
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
             .avatars
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
@@ -864,6 +915,8 @@ mod tests {
         assert_eq!(s.registration.reason_max_length, 1000);
         assert_eq!(s.registration.review_note_max_length, 1000);
         assert_eq!(s.registration.max_applications_per_event, 5);
+        assert_eq!(s.waitlist.max_batch_promote, 50);
+        assert_eq!(s.waitlist.override_reason_max_length, 500);
     }
 
     const GOOD_JWT: &str = "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==";
@@ -1354,6 +1407,39 @@ mod tests {
         narrowed.validate().unwrap();
         narrowed.max_applications_per_event = 20;
         narrowed.validate().unwrap();
+    }
+
+    #[test]
+    fn waitlist_settings_validation_rejects_out_of_range_and_accepts_narrowed() {
+        WaitlistSettings::default().validate().unwrap();
+        let reject = |edit: fn(&mut WaitlistSettings), key: &str| {
+            let mut w = WaitlistSettings::default();
+            edit(&mut w);
+            let err = w.validate().expect_err("expected validation failure");
+            assert!(err.contains(key), "missing {key} in: {err}");
+        };
+        reject(|w| w.max_batch_promote = 0, "max_batch_promote");
+        reject(|w| w.max_batch_promote = 101, "max_batch_promote");
+        reject(
+            |w| w.override_reason_max_length = 0,
+            "override_reason_max_length",
+        );
+        reject(
+            |w| w.override_reason_max_length = 501,
+            "override_reason_max_length",
+        );
+        WaitlistSettings {
+            max_batch_promote: 100,
+            override_reason_max_length: 1,
+        }
+        .validate()
+        .unwrap();
+        WaitlistSettings {
+            max_batch_promote: 1,
+            override_reason_max_length: 500,
+        }
+        .validate()
+        .unwrap();
     }
 
     #[test]

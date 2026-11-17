@@ -37,7 +37,7 @@ use crate::{
         event_participations::{ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
-    services::{begin_locking_tx, fetch_page, outbox},
+    services::{begin_locking_tx, fetch_page, outbox, waitlist},
     settings::{AppSettings, RegistrationSettings},
 };
 
@@ -60,7 +60,7 @@ pub(crate) fn parse_optional_event_id(raw: Option<&str>) -> Result<Option<Uuid>,
 }
 
 /// `errors.reason` for an event that is not (or no longer) open for attendee applications/actions.
-const fn not_open_reason(status: EventStatus) -> &'static str {
+pub(crate) const fn not_open_reason(status: EventStatus) -> &'static str {
     match status {
         EventStatus::Cancelled => "cancelled",
         EventStatus::Completed => "completed",
@@ -68,7 +68,7 @@ const fn not_open_reason(status: EventStatus) -> &'static str {
     }
 }
 
-fn sorted_unique_pair(a: i64, b: i64) -> Vec<i64> {
+pub(crate) fn sorted_unique_pair(a: i64, b: i64) -> Vec<i64> {
     match a.cmp(&b) {
         std::cmp::Ordering::Equal => vec![a],
         std::cmp::Ordering::Less => vec![a, b],
@@ -76,13 +76,22 @@ fn sorted_unique_pair(a: i64, b: i64) -> Vec<i64> {
     }
 }
 
-fn normalize_reason(raw: &str, settings: &RegistrationSettings) -> Result<String, AppError> {
+pub(crate) fn normalize_reason(
+    raw: &str,
+    settings: &RegistrationSettings,
+) -> Result<String, AppError> {
+    normalize_reason_for_field(raw, settings, "reason")
+}
+
+/// Normalize an attendee reason with the `settings.registration` limits, reporting errors under
+/// `field` (`reason` for API-17/65, `attendee_fallback_reason` for API-21/24).
+pub(crate) fn normalize_reason_for_field(
+    raw: &str,
+    settings: &RegistrationSettings,
+    field: &str,
+) -> Result<String, AppError> {
     let cleaned = clean_multi_line(raw).map_err(|_| {
-        AppError::validation(
-            "reason",
-            "contains_nul",
-            "Giá trị không được chứa ký tự NUL.",
-        )
+        AppError::validation(field, "contains_nul", "Giá trị không được chứa ký tự NUL.")
     })?;
     let len = cleaned.chars().count();
     let params = json!({
@@ -91,7 +100,7 @@ fn normalize_reason(raw: &str, settings: &RegistrationSettings) -> Result<String
     });
     if len == 0 {
         return Err(AppError::validation_with_params(
-            "reason",
+            field,
             "required",
             &format!(
                 "Vui lòng nhập lý do tham gia ({} đến {} ký tự).",
@@ -102,7 +111,7 @@ fn normalize_reason(raw: &str, settings: &RegistrationSettings) -> Result<String
     }
     if len < settings.reason_min_length || len > settings.reason_max_length {
         return Err(AppError::validation_with_params(
-            "reason",
+            field,
             "length",
             &format!(
                 "Lý do tham dự phải từ {} đến {} ký tự.",
@@ -148,7 +157,7 @@ fn normalize_optional_review_note(
     Ok(Some(cleaned))
 }
 
-fn normalize_required_review_note(
+pub(crate) fn normalize_required_review_note(
     raw: &str,
     settings: &RegistrationSettings,
 ) -> Result<String, AppError> {
@@ -223,7 +232,7 @@ async fn drop_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), App
     Ok(())
 }
 
-async fn guarded_transition_attendee(
+pub(crate) async fn guarded_transition_attendee(
     tx: &DatabaseTransaction,
     participation_id: i64,
     from_status: RegistrationStatus,
@@ -265,6 +274,52 @@ async fn guarded_transition_attendee(
 // ---------------------------------------------------------------------------------------------
 // Attendee application write paths (T1 apply, T2 approve, T3 reject, T4/T5 cancel)
 // ---------------------------------------------------------------------------------------------
+
+/// Per-user conflict checks of API-17 / API-65 over all locked `(event, user)` rows, in
+/// ascending id order: `already_registered`, `already_applied`, `already_waitlisted` (v1.7) and
+/// `participation_conflict` (speaker `pending`/`approved`). Returns the number of attendee rows
+/// (all statuses) for the `max_applications_per_event` quota.
+pub(crate) async fn check_attendee_conflicts(
+    tx: &DatabaseTransaction,
+    participations: &[event_participations::Model],
+) -> Result<u64, AppError> {
+    let mut attendee_attempts: u64 = 0;
+    for p in participations {
+        if p.participation_type == ParticipationType::Attendee.as_str() {
+            attendee_attempts += 1;
+        }
+        match (p.participation_type.as_str(), p.status.as_str()) {
+            ("attendee", "registered") => {
+                return Err(AppError::AlreadyRegistered {
+                    registration_id: Some(p.pid),
+                });
+            }
+            ("attendee", "pending") => {
+                return Err(AppError::AlreadyApplied {
+                    registration_id: Some(p.pid),
+                });
+            }
+            ("attendee", "waitlisted") => {
+                return Err(AppError::AlreadyWaitlisted {
+                    registration_id: Some(p.pid),
+                });
+            }
+            ("speaker", "pending" | "approved") => {
+                let sub = speaker_submissions::Entity::find()
+                    .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
+                    .one(tx)
+                    .await?;
+                return Err(AppError::ParticipationConflict {
+                    participation_type: Some("speaker"),
+                    registration_id: None,
+                    submission_id: sub.map(|s| s.pid),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(attendee_attempts)
+}
 
 /// Submit a new attendee registration application inside an existing transaction (design 6.11.8, T1).
 ///
@@ -332,36 +387,7 @@ pub async fn apply_in_tx_with_outbox(
         event_participations::Model::find_all_for_update(tx, event.id, actor.id).await?;
 
     // 3. Exclusivity, active-status, and per-event application limit checks
-    let mut attendee_attempts: u64 = 0;
-    for p in &participations {
-        if p.participation_type == ParticipationType::Attendee.as_str() {
-            attendee_attempts += 1;
-        }
-        match (p.participation_type.as_str(), p.status.as_str()) {
-            ("attendee", "registered") => {
-                return Err(AppError::AlreadyRegistered {
-                    registration_id: Some(p.pid),
-                });
-            }
-            ("attendee", "pending") => {
-                return Err(AppError::AlreadyApplied {
-                    registration_id: Some(p.pid),
-                });
-            }
-            ("speaker", "pending" | "approved") => {
-                let sub = speaker_submissions::Entity::find()
-                    .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
-                    .one(tx)
-                    .await?;
-                return Err(AppError::ParticipationConflict {
-                    participation_type: Some("speaker"),
-                    registration_id: None,
-                    submission_id: sub.map(|s| s.pid),
-                });
-            }
-            _ => {}
-        }
-    }
+    let attendee_attempts = check_attendee_conflicts(tx, &participations).await?;
 
     if attendee_attempts >= settings.max_applications_per_event {
         return Err(AppError::ApplicationLimitReached {
@@ -369,10 +395,15 @@ pub async fn apply_in_tx_with_outbox(
         });
     }
 
-    // Informational capacity check (no seat held, Q53)
-    if event.registered_count >= event.capacity {
+    // Capacity check (no seat held, Q53) plus the v1.7 Bypass Guard: a direct application never
+    // overtakes a non-empty (eligible) waiting list (D2). The window is open at this point, so
+    // the waiting list can always be joined.
+    if event.registered_count >= event.capacity
+        || waitlist::eligible_waitlist_count(tx, event.id).await? > 0
+    {
         return Err(AppError::EventFull {
             capacity: Some(event.capacity),
+            waitlist_available: Some(true),
         });
     }
 
@@ -461,15 +492,15 @@ pub struct AttendeeReviewOutcome {
     pub transitioned: bool,
 }
 
-struct LockedReviewContext {
-    event: events::Model,
-    part: event_participations::Model,
-    application: Option<AttendeeAppModel>,
-    applicant: users::Model,
-    admin_row: users::Model,
+pub(crate) struct LockedReviewContext {
+    pub(crate) event: events::Model,
+    pub(crate) part: event_participations::Model,
+    pub(crate) application: Option<AttendeeAppModel>,
+    pub(crate) applicant: users::Model,
+    pub(crate) admin_row: users::Model,
 }
 
-async fn load_reviewer_opt(
+pub(crate) async fn load_reviewer_opt(
     tx: &DatabaseTransaction,
     reviewed_by: Option<i64>,
     current_admin: &users::Model,
@@ -483,7 +514,7 @@ async fn load_reviewer_opt(
     Ok(users::Entity::find_by_id(reviewer_id).one(tx).await?)
 }
 
-async fn lock_application_for_review(
+pub(crate) async fn lock_application_for_review(
     tx: &DatabaseTransaction,
     admin: &Actor,
     registration_pid: Uuid,
@@ -642,6 +673,7 @@ pub async fn approve_in_tx_with_outbox(
     if ctx.event.registered_count >= ctx.event.capacity {
         return Err(AppError::EventFull {
             capacity: Some(ctx.event.capacity),
+            waitlist_available: None,
         });
     }
 
@@ -739,7 +771,8 @@ pub async fn reject_in_tx(
 }
 
 /// [`reject_in_tx`] plus the id of the `attendee_application.reviewed` outbox row (`None` on
-/// idempotent repeat).
+/// idempotent repeat). Auto-promotion outbox rows written by the transaction are not returned
+/// (the outbox sweeper delivers them); use [`reject_in_tx_full`] to enqueue them.
 pub async fn reject_in_tx_with_outbox(
     tx: &DatabaseTransaction,
     admin: &Actor,
@@ -747,11 +780,25 @@ pub async fn reject_in_tx_with_outbox(
     registration_pid: &str,
     review_note: &str,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
+    reject_in_tx_full(tx, admin, settings, registration_pid, review_note)
+        .await
+        .map(|(outcome, decision, _)| (outcome, decision))
+}
+
+/// [`reject_in_tx_with_outbox`] plus the ids of the `waitlist.promoted` outbox rows written by the
+/// FIFO auto-promotion that runs after T3 (D1).
+pub async fn reject_in_tx_full(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    registration_pid: &str,
+    review_note: &str,
+) -> Result<(AttendeeReviewOutcome, Option<i64>, Vec<i64>), AppError> {
     ensure_active_review_admin(admin)?;
     let cleaned_note = normalize_required_review_note(review_note, settings)?;
     let pid = parse_pid(registration_pid)?;
 
-    let ctx = lock_application_for_review(tx, admin, pid).await?;
+    let mut ctx = lock_application_for_review(tx, admin, pid).await?;
 
     // Idempotent 200 if already rejected (preserve original review_note and decision metadata)
     if ctx.part.status == RegistrationStatus::Rejected.as_str() {
@@ -771,6 +818,7 @@ pub async fn reject_in_tx_with_outbox(
                 transitioned: false,
             },
             None,
+            Vec::new(),
         ));
     }
 
@@ -829,6 +877,9 @@ pub async fn reject_in_tx_with_outbox(
     )
     .await?;
 
+    // T3 frees a pending slot: promote the FIFO head of the waiting list (D1).
+    let promoted_ids = waitlist::promote_eligible_in_tx(tx, &mut ctx.event).await?;
+
     Ok((
         AttendeeReviewOutcome {
             participation: updated_part,
@@ -839,6 +890,7 @@ pub async fn reject_in_tx_with_outbox(
             transitioned: true,
         },
         outbox_id,
+        promoted_ids,
     ))
 }
 
@@ -855,7 +907,7 @@ pub async fn reject(
     let _ = parse_pid(registration_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (outcome, outbox_id) = reject_in_tx_with_outbox(
+    let (outcome, outbox_id, promoted_ids) = reject_in_tx_full(
         &tx,
         admin,
         &settings.registration,
@@ -864,7 +916,7 @@ pub async fn reject(
     )
     .await?;
     tx.commit().await?;
-    if let Some(id) = outbox_id {
+    for id in outbox_id.into_iter().chain(promoted_ids) {
         outbox::enqueue_after_commit(ctx, id).await;
     }
 
@@ -889,7 +941,9 @@ pub async fn reject(
 /// inside an existing transaction (design 6.11.8, 8.7.2).
 ///
 /// Returns `(participation, application, event, previous_status)` where `previous_status` is the
-/// post-lock status observed before any transition.
+/// post-lock status observed before any transition. Auto-promotion outbox rows written by the
+/// transaction are not returned (the outbox sweeper delivers them); use [`cancel_in_tx_full`] to
+/// enqueue them.
 pub async fn cancel_in_tx(
     tx: &DatabaseTransaction,
     actor: &Actor,
@@ -900,6 +954,27 @@ pub async fn cancel_in_tx(
         Option<AttendeeAppModel>,
         events::Model,
         String,
+    ),
+    AppError,
+> {
+    cancel_in_tx_full(tx, actor, owned)
+        .await
+        .map(|(part, app, event, prev, _)| (part, app, event, prev))
+}
+
+/// [`cancel_in_tx`] plus the ids of the `waitlist.promoted` outbox rows written by the FIFO
+/// auto-promotion that runs after T4 and T5 (D1). T9 (`waitlisted -> cancelled`) never promotes.
+pub async fn cancel_in_tx_full(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    owned: &event_participations::Model,
+) -> Result<
+    (
+        event_participations::Model,
+        Option<AttendeeAppModel>,
+        events::Model,
+        String,
+        Vec<i64>,
     ),
     AppError,
 > {
@@ -928,7 +1003,7 @@ pub async fn cancel_in_tx(
 
     // 3. Idempotent return if already cancelled
     if part.status == RegistrationStatus::Cancelled.as_str() {
-        return Ok((part, app, event, prev_status));
+        return Ok((part, app, event, prev_status, Vec::new()));
     }
 
     // 4. Rejected applications cannot be cancelled/withdrawn
@@ -954,11 +1029,28 @@ pub async fn cancel_in_tx(
     let now = now_utc.fixed_offset();
 
     // 6. Branch strictly on post-lock status (T4 vs T5)
+    let mut promote = false;
     let updated_part = match RegistrationStatus::from_str(&part.status)? {
+        // T9: leaving the waiting list never frees a seat or a pending slot.
+        RegistrationStatus::Waitlisted => {
+            if now_utc >= event.starts_at {
+                return Err(AppError::WithdrawalWindowClosed);
+            }
+            guarded_transition_attendee(
+                tx,
+                part.id,
+                RegistrationStatus::Waitlisted,
+                RegistrationStatus::Cancelled,
+                Some(now_utc),
+                now,
+            )
+            .await?
+        }
         RegistrationStatus::Pending => {
             if now_utc >= event.starts_at {
                 return Err(AppError::WithdrawalWindowClosed);
             }
+            promote = true;
             guarded_transition_attendee(
                 tx,
                 part.id,
@@ -985,6 +1077,7 @@ pub async fn cancel_in_tx(
             .await?;
             drop_counter(tx, event.id).await?;
             event.registered_count -= 1;
+            promote = true;
             updated
         }
         RegistrationStatus::Rejected | RegistrationStatus::Cancelled => {
@@ -995,7 +1088,14 @@ pub async fn cancel_in_tx(
         }
     };
 
-    Ok((updated_part, app, event, prev_status))
+    // T4 and T5 free a pending slot or a seat: promote the FIFO head of the waiting list (D1).
+    let promoted_ids = if promote {
+        waitlist::promote_eligible_in_tx(tx, &mut event).await?
+    } else {
+        Vec::new()
+    };
+
+    Ok((updated_part, app, event, prev_status, promoted_ids))
 }
 
 /// Withdraw/cancel the actor's own attendee application or registration (`API-20`), returning any linked application.
@@ -1020,8 +1120,12 @@ pub async fn cancel_with_application(
         .ok_or(AppError::NotFound)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (registration, application, event, prev_status) = cancel_in_tx(&tx, actor, &owned).await?;
+    let (registration, application, event, prev_status, promoted_ids) =
+        cancel_in_tx_full(&tx, actor, &owned).await?;
     tx.commit().await?;
+    for id in promoted_ids {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
 
     tracing::info!(
         event_pid = %event.pid,
@@ -1158,6 +1262,34 @@ pub struct MyApplicationRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
     pub event: events::Model,
+    /// `pid` of the speaker submission a fallback application originates from (v1.7).
+    pub source_submission_pid: Option<Uuid>,
+    /// 1-based FIFO position among eligible waitlisted rows (D7); `None` unless it applies.
+    pub waitlist_position: Option<i64>,
+}
+
+/// `pid` of the source speaker submissions of `applications`, keyed by submission id.
+pub(crate) async fn source_submission_pids<'a, I>(
+    db: &impl sea_orm::ConnectionTrait,
+    applications: I,
+) -> Result<HashMap<i64, Uuid>, AppError>
+where
+    I: IntoIterator<Item = &'a AttendeeAppModel>,
+{
+    let ids: Vec<i64> = applications
+        .into_iter()
+        .filter_map(|a| a.source_speaker_submission_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    Ok(speaker_submissions::Entity::find()
+        .filter(speaker_submissions::Column::Id.is_in(ids))
+        .all(db)
+        .await?
+        .into_iter()
+        .map(|s| (s.id, s.pid))
+        .collect())
 }
 
 /// `GET /me/registrations`: caller's historical & active attendee applications with application metadata.
@@ -1217,6 +1349,16 @@ pub async fn list_mine_with_applications(
     let part_ids: Vec<i64> = fetched.page.iter().map(|r| r.id).collect();
     let apps_by_part_id =
         AttendeeAppModel::find_map_by_participation_ids(&ctx.db, &part_ids).await?;
+    let source_pids = source_submission_pids(&ctx.db, apps_by_part_id.values()).await?;
+    // Waiting-list positions only matter for the actor's own waitlisted rows of published events.
+    let waitlisted_event_ids: Vec<i64> = fetched
+        .page
+        .iter()
+        .filter(|r| r.status == RegistrationStatus::Waitlisted.as_str())
+        .map(|r| r.event_id)
+        .collect();
+    let positions = waitlist::fifo_positions_for_events(&ctx.db, &waitlisted_event_ids).await?;
+    let actor_active = actor.status == AccountStatus::Active;
 
     let mut rows = Vec::with_capacity(fetched.page.len());
     for part in fetched.page {
@@ -1225,10 +1367,21 @@ pub async fn list_mine_with_applications(
             .cloned()
             .ok_or_else(|| AppError::Internal("registration without event".into()))?;
         let application = apps_by_part_id.get(&part.id).cloned();
+        let source_submission_pid = application
+            .as_ref()
+            .and_then(|a| a.source_speaker_submission_id)
+            .and_then(|id| source_pids.get(&id).copied());
+        let waitlist_position = if actor_active && waitlist::position_applies(&part, &event) {
+            positions.get(&part.id).copied()
+        } else {
+            None
+        };
         rows.push(MyApplicationRow {
             participation: part,
             application,
             event,
+            source_submission_pid,
+            waitlist_position,
         });
     }
 
@@ -1254,10 +1407,27 @@ pub async fn get_mine_with_application(
         .await?
         .ok_or_else(|| AppError::Internal("registration without event".into()))?;
     let application = AttendeeAppModel::find_by_participation_id(&ctx.db, part.id).await?;
+    let source_submission_pid = match application
+        .as_ref()
+        .and_then(|a| a.source_speaker_submission_id)
+    {
+        Some(id) => speaker_submissions::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await?
+            .map(|s| s.pid),
+        None => None,
+    };
+    let waitlist_position = if actor.status == AccountStatus::Active {
+        waitlist::waitlist_position_for_event(&ctx.db, &part, &event).await?
+    } else {
+        None
+    };
     Ok(MyApplicationRow {
         participation: part,
         application,
         event,
+        source_submission_pid,
+        waitlist_position,
     })
 }
 
@@ -1311,6 +1481,7 @@ impl AttendeeFilter {
 /// Summary counts for `GET /api/v1/admin/events/{event_id}/registrations` (API-36, design 8.6.6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttendeeSummary {
+    pub waitlisted: i64,
     pub pending: i64,
     pub registered: i64,
     pub rejected: i64,
@@ -1327,6 +1498,10 @@ pub struct AttendeeApplicationRow {
     pub attendee: users::Model,
     pub email: Option<String>,
     pub reviewer: Option<users::Model>,
+    /// `pid` of the source speaker submission of a fallback application (v1.7).
+    pub source_submission_pid: Option<Uuid>,
+    /// Admin who promoted a waitlisted entry (`None` for auto-promotion or no promotion).
+    pub promoted_by_user: Option<users::Model>,
 }
 
 /// Legacy single attendee item for compatibility until R3 updates `controllers/admin_events.rs`.
@@ -1347,6 +1522,7 @@ async fn batch_load_users_and_apps(
 
     let mut user_ids: Vec<i64> = parts.iter().map(|r| r.user_id).collect();
     user_ids.extend(apps.values().filter_map(|a| a.reviewed_by));
+    user_ids.extend(apps.values().filter_map(|a| a.promoted_by));
     user_ids.sort_unstable();
     user_ids.dedup();
 
@@ -1405,6 +1581,7 @@ pub async fn list_attendees_v14(
 
     let fetched = fetch_page(&ctx.db, select, page).await?;
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &fetched.page).await?;
+    let source_pids = source_submission_pids(&ctx.db, apps.values()).await?;
     let show_email = policies::can_view_attendees(actor.role);
 
     let mut rows = Vec::with_capacity(fetched.page.len());
@@ -1419,12 +1596,22 @@ pub async fn list_attendees_v14(
             .and_then(|a| a.reviewed_by)
             .and_then(|id| users_by_id.get(&id).cloned());
         let email = show_email.then(|| attendee.email.clone());
+        let source_submission_pid = application
+            .as_ref()
+            .and_then(|a| a.source_speaker_submission_id)
+            .and_then(|id| source_pids.get(&id).copied());
+        let promoted_by_user = application
+            .as_ref()
+            .and_then(|a| a.promoted_by)
+            .and_then(|id| users_by_id.get(&id).cloned());
         rows.push(AttendeeApplicationRow {
             participation: part,
             application,
             attendee,
             email,
             reviewer,
+            source_submission_pid,
+            promoted_by_user,
         });
     }
 
@@ -1442,11 +1629,13 @@ pub async fn list_attendees_v14(
         .all(&ctx.db)
         .await?;
 
+    let mut waitlisted = 0_i64;
     let mut pending = 0_i64;
     let mut rejected = 0_i64;
     let mut cancelled = 0_i64;
     for (st, cnt) in status_counts {
         match st.as_str() {
+            "waitlisted" => waitlisted = cnt,
             "pending" => pending = cnt,
             "rejected" => rejected = cnt,
             "cancelled" => cancelled = cnt,
@@ -1455,6 +1644,7 @@ pub async fn list_attendees_v14(
     }
 
     let summary = AttendeeSummary {
+        waitlisted,
         pending,
         registered: i64::from(event.registered_count),
         rejected,
@@ -1602,6 +1792,10 @@ pub struct AdminApplicationRow {
     pub event: events::Model,
     pub applicant: users::Model,
     pub reviewer: Option<users::Model>,
+    /// `pid` of the source speaker submission of a fallback application (v1.7).
+    pub source_submission_pid: Option<Uuid>,
+    /// Admin who promoted a waitlisted entry (`None` for auto-promotion or no promotion).
+    pub promoted_by_user: Option<users::Model>,
     pub can_approve: bool,
     pub can_reject: bool,
     pub approve_blocked_reason: Option<ApproveBlockReason>,
@@ -1665,6 +1859,7 @@ pub async fn admin_list_applications(
     };
 
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &fetched.page).await?;
+    let source_pids = source_submission_pids(&ctx.db, apps.values()).await?;
     let now = Utc::now();
 
     let mut rows = Vec::with_capacity(fetched.page.len());
@@ -1682,6 +1877,14 @@ pub async fn admin_list_applications(
             .as_ref()
             .and_then(|a| a.reviewed_by)
             .and_then(|id| users_by_id.get(&id).cloned());
+        let source_submission_pid = application
+            .as_ref()
+            .and_then(|a| a.source_speaker_submission_id)
+            .and_then(|id| source_pids.get(&id).copied());
+        let promoted_by_user = application
+            .as_ref()
+            .and_then(|a| a.promoted_by)
+            .and_then(|id| users_by_id.get(&id).cloned());
         let approve_blocked_reason =
             compute_approve_block_reason(actor, &applicant, &part, &event, now);
         let can_approve = approve_blocked_reason.is_none();
@@ -1692,6 +1895,8 @@ pub async fn admin_list_applications(
             event,
             applicant,
             reviewer,
+            source_submission_pid,
+            promoted_by_user,
             can_approve,
             can_reject,
             approve_blocked_reason,
@@ -1736,6 +1941,20 @@ pub async fn admin_get_application(
         Some(reviewer_id) => users::Entity::find_by_id(reviewer_id).one(&ctx.db).await?,
         None => None,
     };
+    let promoted_by_user = match application.as_ref().and_then(|a| a.promoted_by) {
+        Some(promoter_id) => users::Entity::find_by_id(promoter_id).one(&ctx.db).await?,
+        None => None,
+    };
+    let source_submission_pid = match application
+        .as_ref()
+        .and_then(|a| a.source_speaker_submission_id)
+    {
+        Some(id) => speaker_submissions::Entity::find_by_id(id)
+            .one(&ctx.db)
+            .await?
+            .map(|s| s.pid),
+        None => None,
+    };
 
     let now = Utc::now();
     let approve_blocked_reason =
@@ -1749,6 +1968,8 @@ pub async fn admin_get_application(
         event,
         applicant,
         reviewer,
+        source_submission_pid,
+        promoted_by_user,
         can_approve,
         can_reject,
         approve_blocked_reason,

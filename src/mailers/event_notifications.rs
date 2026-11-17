@@ -432,6 +432,7 @@ mod tests {
             notifications,
             submission_files: Default::default(),
             registration: Default::default(),
+            waitlist: Default::default(),
             avatars: Default::default(),
             account_verification: Default::default(),
         }

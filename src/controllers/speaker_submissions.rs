@@ -122,7 +122,8 @@ async fn create(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<CreateSubmissionParams>,
 ) -> Result<Response> {
-    let (submission, participation, event) = speaker_submissions::submit_proposal(
+    // WS3b wires `attendee_fallback_*` request fields and the `attendee_fallback` response block.
+    let (submission, participation, event, _fallback) = speaker_submissions::submit_proposal(
         &ctx,
         &current.actor,
         &event_id,
@@ -133,6 +134,8 @@ async fn create(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
+            attendee_fallback_requested: None,
+            attendee_fallback_reason: None,
         },
     )
     .await?;
@@ -232,7 +235,7 @@ async fn update(
         }
     }
 
-    let (sub, part, event) = speaker_submissions::edit_pending_proposal(
+    let (sub, part, event, _fallback) = speaker_submissions::edit_pending_proposal(
         &ctx,
         &current.actor,
         &id,
@@ -243,6 +246,8 @@ async fn update(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
+            attendee_fallback_requested: None,
+            attendee_fallback_reason: None,
         },
     )
     .await?;
@@ -258,7 +263,7 @@ async fn withdraw(
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (sub, part, event) =
+    let (sub, part, event, _fallback) =
         speaker_submissions::withdraw_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
     format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))

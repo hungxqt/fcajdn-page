@@ -6,3 +6,5 @@ pub(crate) mod event_concurrency;
 mod notification_concurrency;
 mod registration_concurrency;
 mod role_concurrency;
+mod speaker_fallback_service;
+pub(crate) mod waitlist_service;

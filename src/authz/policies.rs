@@ -117,6 +117,30 @@ pub fn can_review_attendee_application(actor: &Actor, applicant_id: i64) -> bool
     actor.role == Role::Admin && actor.status == AccountStatus::Active && actor.id != applicant_id
 }
 
+/// Joining the waiting list directly (API-65) is allowed for active users (design 7.10, v1.7).
+#[must_use]
+pub fn can_join_waitlist(actor_status: AccountStatus) -> bool {
+    actor_status == AccountStatus::Active
+}
+
+/// Listing and managing the waiting list (API-66..69, promote-next): active Admin only (v1.7).
+#[must_use]
+pub fn can_manage_waitlist(role: Role, status: AccountStatus) -> bool {
+    role == Role::Admin && status == AccountStatus::Active
+}
+
+/// Promoting a waitlisted entry to `pending`: active Admin only, never their own entry (v1.7).
+#[must_use]
+pub fn can_promote_waitlist_entry(admin: &Actor, applicant_id: i64) -> bool {
+    can_manage_waitlist(admin.role, admin.status) && admin.id != applicant_id
+}
+
+/// Rejecting a waitlisted entry: active Admin only, never their own entry (v1.7).
+#[must_use]
+pub fn can_reject_waitlist_entry(admin: &Actor, applicant_id: i64) -> bool {
+    can_manage_waitlist(admin.role, admin.status) && admin.id != applicant_id
+}
+
 /// Public program entries: non-draft event and approved speaker participation.
 #[must_use]
 pub fn is_public_program_entry(event_status: EventStatus, participation_status: &str) -> bool {
@@ -411,6 +435,30 @@ mod tests {
         assert!(!can_review_attendee_application(&suspended_admin, 4));
         assert!(!can_review_attendee_application(&user, 3));
         assert!(!can_review_attendee_application(&user, 2));
+    }
+
+    #[test]
+    fn waitlist_policies_truth_table() {
+        for status in STATUSES {
+            assert_eq!(can_join_waitlist(status), status == AccountStatus::Active);
+            for role in ROLES {
+                assert_eq!(
+                    can_manage_waitlist(role, status),
+                    role == Role::Admin && status == AccountStatus::Active
+                );
+            }
+        }
+        let admin = actor(1, Role::Admin, AccountStatus::Active);
+        let suspended_admin = actor(4, Role::Admin, AccountStatus::Suspended);
+        let user = actor(2, Role::User, AccountStatus::Active);
+        assert!(can_promote_waitlist_entry(&admin, 2));
+        assert!(!can_promote_waitlist_entry(&admin, 1));
+        assert!(!can_promote_waitlist_entry(&suspended_admin, 2));
+        assert!(!can_promote_waitlist_entry(&user, 3));
+        assert!(can_reject_waitlist_entry(&admin, 2));
+        assert!(!can_reject_waitlist_entry(&admin, 1));
+        assert!(!can_reject_waitlist_entry(&suspended_admin, 2));
+        assert!(!can_reject_waitlist_entry(&user, 3));
     }
 
     #[test]

@@ -30,7 +30,7 @@ use crate::{
         _entities::users,
         events::{ActiveModel, Column as EventColumn, Entity, EventStatus, LocationType, Model},
     },
-    services::{begin_locking_tx, fetch_page, outbox},
+    services::{begin_locking_tx, fetch_page, outbox, waitlist},
     views::events::ViewerParticipationView,
 };
 
@@ -483,8 +483,18 @@ pub async fn update(
         }
     }
 
-    let event = am.update(&tx).await?;
+    let mut event = am.update(&tx).await?;
+    // v1.7 (D1): a capacity increase can open slots for the waiting list. A no-op unless the
+    // event is published and has free slots; draft events have no waiting list.
+    let promoted_ids = if event.status == EventStatus::Published.as_str() {
+        waitlist::promote_eligible_in_tx(&tx, &mut event).await?
+    } else {
+        Vec::new()
+    };
     tx.commit().await?;
+    for id in promoted_ids {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event updated");
     Ok(event)
 }
@@ -777,11 +787,10 @@ pub async fn get_for_viewer(
         let p_opt = event_participations::Entity::find()
             .filter(event_participations::Column::EventId.eq(event.id))
             .filter(event_participations::Column::UserId.eq(actor.id))
-            .filter(event_participations::Column::Status.is_in([
-                "registered",
-                "pending",
-                "approved",
-            ]))
+            .filter(
+                event_participations::Column::Status
+                    .is_in(crate::models::event_participations::ACTIVE_STATUSES),
+            )
             .one(&ctx.db)
             .await?;
 

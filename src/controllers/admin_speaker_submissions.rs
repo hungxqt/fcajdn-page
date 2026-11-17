@@ -116,7 +116,8 @@ async fn approve(
     Path(id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<AdminApproveParams>,
 ) -> Result<Response> {
-    let (sub, part, event, applicant, reviewer) =
+    // WS3b renders `attendee_fallback` from the returned snapshot.
+    let (sub, part, event, applicant, reviewer, _fallback) =
         speaker_submissions::admin_approve(&ctx, &admin.actor, &id, params.review_note).await?;
 
     let profile =
@@ -144,7 +145,8 @@ async fn reject(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRejectParams>,
 ) -> Result<Response> {
-    let (sub, part, event, applicant, reviewer) =
+    // WS3b renders `attendee_fallback` from the returned snapshot.
+    let (sub, part, event, applicant, reviewer, _fallback) =
         speaker_submissions::admin_reject(&ctx, &admin.actor, &id, params.review_note).await?;
 
     let profile =
