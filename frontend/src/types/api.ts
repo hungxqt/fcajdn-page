@@ -388,6 +388,7 @@ export interface SubmissionFileView {
 
 export interface SpeakerSubmissionView {
   id: string;
+  participation_id: string;
   event: SubmissionEventSummary;
   topic_title: string;
   topic_description: string | null;
@@ -625,4 +626,95 @@ export interface PromoteNextResult {
   promoted_count: number;
   remaining_eligible_waitlist_count: number;
   promoted: { registration_id: string; user_id: string; promoted_at: string }[];
+}
+
+export type TicketAdmissionStatus = 'eligible' | 'ineligible';
+
+export type TicketBlockedReason =
+  | 'participation_ineligible'
+  | 'participant_suspended'
+  | 'event_cancelled'
+  | 'event_completed'
+  | 'event_not_published'
+  | 'event_ended';
+
+export interface TicketEventSummary {
+  id: string;
+  title: string;
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+}
+
+export interface TicketParticipantSummary {
+  name: string;
+  type: ViewerParticipationType;
+}
+
+/** API-70 response. */
+export interface TicketView {
+  ticket_id: string;
+  qr_payload: string;
+  participation_id: string;
+  participant: TicketParticipantSummary;
+  event: TicketEventSummary;
+  issued_at: string;
+  admission_status: TicketAdmissionStatus;
+  blocked_reason: TicketBlockedReason | null;
+  check_in_opens_at: string;
+  check_in_closes_at: string;
+  checked_in_at: string | null;
+}
+
+export type CheckInMethod = 'qr' | 'manual';
+
+export type CheckInCredential =
+  | { method: 'qr'; qr_payload: string }
+  | { method: 'manual'; ticket_id: string };
+
+export type CheckInResultKind = 'checked_in' | 'already_checked_in';
+
+export interface CheckInActorSummary {
+  id: string;
+  name: string;
+}
+
+export interface CheckInReceiptView {
+  id: string;
+  checked_in_at: string;
+  method: CheckInMethod;
+  checked_in_by: CheckInActorSummary;
+}
+
+export interface CheckInParticipantSummary {
+  name: string;
+  type: ViewerParticipationType;
+}
+
+/** API-71 response. */
+export interface CheckInResponse {
+  result: CheckInResultKind;
+  ticket_id: string;
+  participant: CheckInParticipantSummary;
+  check_in: CheckInReceiptView;
+}
+
+export interface CheckInSummaryView {
+  checked_in_total: number;
+  checked_in_attendees: number;
+  checked_in_speakers: number;
+}
+
+export interface CheckInHistoryItemView {
+  id: string;
+  ticket_id: string;
+  participant: CheckInParticipantSummary;
+  checked_in_at: string;
+  method: CheckInMethod;
+  checked_in_by: CheckInActorSummary;
+}
+
+/** API-72 response. */
+export interface CheckInHistoryResponse extends ListResponse<CheckInHistoryItemView> {
+  summary: CheckInSummaryView;
 }

@@ -871,6 +871,7 @@ describe('Role guards & slide uploader security', () => {
         return new Response(
           JSON.stringify({
             id: 'sub-ended',
+            participation_id: 'part-sub-ended',
             event: {
               id: 'ev-ended',
               title: 'Completed Conf',
@@ -1056,6 +1057,7 @@ describe('Role guards & slide uploader security', () => {
               data: [
                 {
                   id: 'sub-up-1',
+                  participation_id: 'part-sub-up-1',
                   event: {
                     id: 'ev-up',
                     title: 'Server Upcoming Event',
@@ -1101,6 +1103,7 @@ describe('Role guards & slide uploader security', () => {
             data: [
               {
                 id: `sub-page-${page}`,
+                participation_id: `part-sub-page-${page}`,
                 event: {
                   id: 'ev-1',
                   title: 'Completed Conf',

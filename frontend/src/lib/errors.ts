@@ -105,6 +105,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   animated_image: 'Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh JPEG, PNG hoặc WebP.',
   invalid_precondition: 'Thông tin phiên bản ảnh đại diện (If-Match) không hợp lệ.',
 
+  // Tickets & Check-in
+  ticket_not_issued: 'Vé tham dự chưa được cấp cho đơn này.',
+  ticket_not_found: 'Không tìm thấy vé hợp lệ cho sự kiện đã chọn.',
+  participation_ineligible: 'Vé không còn đủ điều kiện check-in.',
+  participant_suspended: 'Tài khoản người tham gia đang bị tạm khóa nên không thể check-in.',
+  check_in_unavailable: 'Cổng check-in hiện không khả dụng cho sự kiện này.',
+  invalid_ticket_id: 'Mã vé không hợp lệ. Vui lòng nhập mã gồm 20 ký tự hệ thập lục phân (0-9, A-F).',
+  invalid_qr_payload: 'Mã QR không hợp lệ.',
+
   // Raw HTTP status fallbacks (e.g. non-JSON proxy responses like 413/408/502/504)
   http_408: 'Yêu cầu quá thời gian chờ. Vui lòng kiểm tra lại trạng thái trước khi thử lại.',
   http_413: 'Ảnh vượt quá dung lượng tối đa 2 MiB.',
@@ -181,7 +190,62 @@ function getContextualErrorMessage(err: ApiError): string | null {
     }
   }
 
+  if (err.code === 'check_in_unavailable' && reason) {
+    switch (reason) {
+      case 'not_published':
+        return 'Sự kiện chưa được công bố nên chưa mở cổng check-in.';
+      case 'cancelled':
+        return 'Sự kiện đã bị hủy nên không thể check-in.';
+      case 'completed':
+        return 'Sự kiện đã kết thúc nên cổng check-in đã đóng.';
+      case 'not_open':
+        return 'Chưa đến thời gian mở cổng check-in (mở 2 giờ trước khi bắt đầu).';
+      case 'ended':
+        return 'Sự kiện đã qua thời gian kết thúc nên cổng check-in đã đóng.';
+      default:
+        break;
+    }
+  }
+
   return null;
+}
+
+export const CHECK_IN_UNCERTAIN_RETRY_MESSAGE =
+  'Chưa xác nhận kết quả. Thử lại cùng mã vé.';
+
+export function isUncertainCheckInError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return true;
+  }
+  if (err instanceof ApiError) {
+    return (
+      err.status === 0 ||
+      err.code === 'network_error' ||
+      err.status === 408 ||
+      err.code === 'http_408' ||
+      err.status === 502 ||
+      err.code === 'http_502' ||
+      err.status === 504 ||
+      err.code === 'http_504'
+    );
+  }
+  return false;
+}
+
+export function getCheckInErrorMessage(err: unknown): string {
+  if (isUncertainCheckInError(err)) {
+    return CHECK_IN_UNCERTAIN_RETRY_MESSAGE;
+  }
+  const base = getFriendlyErrorMessage(err);
+  if (
+    err instanceof ApiError &&
+    typeof err.retryAfterSeconds === 'number' &&
+    Number.isFinite(err.retryAfterSeconds) &&
+    err.retryAfterSeconds > 0
+  ) {
+    return `${base} Vui lòng thử lại sau ${err.retryAfterSeconds} giây.`;
+  }
+  return base;
 }
 
 export function getFriendlyErrorMessage(err: unknown): string {

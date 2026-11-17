@@ -16,9 +16,11 @@ import { ApplyToSpeakPage } from './pages/me/ApplyToSpeakPage';
 import { EmailOwnershipConfirmPage } from './pages/me/EmailOwnershipConfirmPage';
 import { MyParticipationsPage } from './pages/me/MyParticipationsPage';
 import { MySubmissionDetailPage } from './pages/me/MySubmissionDetailPage';
+import { MyTicketPage } from './pages/me/MyTicketPage';
 import { AdminEventsPage } from './pages/admin/AdminEventsPage';
 import { AdminEventFormPage } from './pages/admin/AdminEventFormPage';
 import { AdminEventDetailPage } from './pages/admin/AdminEventDetailPage';
+import { AdminCheckInPage } from './pages/admin/AdminCheckInPage';
 import { AdminRegistrationDetailPage } from './pages/admin/AdminRegistrationDetailPage';
 import { AdminRegistrationsQueuePage } from './pages/admin/AdminRegistrationsQueuePage';
 import { AdminWaitlistPage } from './pages/admin/AdminWaitlistPage';
@@ -109,6 +111,14 @@ export function AppRoutes() {
           }
         />
         <Route
+          path="/me/participations/:participationId/ticket"
+          element={
+            <RequireAuth>
+              <MyTicketPage />
+            </RequireAuth>
+          }
+        />
+        <Route
           path="/me/submissions/:submissionId"
           element={
             <RequireAuth>
@@ -117,6 +127,14 @@ export function AppRoutes() {
           }
         />
 
+        <Route
+          path="/admin/check-in"
+          element={
+            <RequireAdmin>
+              <AdminCheckInPage />
+            </RequireAdmin>
+          }
+        />
         <Route
           path="/admin/events"
           element={

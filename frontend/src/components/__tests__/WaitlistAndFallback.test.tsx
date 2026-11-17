@@ -213,7 +213,7 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
       }
       if (url === '/api/v1/events/ev-1/speaker-submissions' && init?.method === 'POST') {
         body = JSON.parse(String(init.body));
-        return json({ id: 'sub-1' }, 201);
+        return json({ id: 'sub-1', participation_id: 'part-sub-1' }, 201);
       }
       return json({ error: 'not_found' }, 404);
     });

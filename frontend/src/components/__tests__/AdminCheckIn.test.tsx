@@ -1,0 +1,697 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { AppRoutes } from '../../App';
+import { AuthProvider } from '../../context/AuthContext';
+import { clearSession, saveSession } from '../../lib/storage';
+import type { CheckInHistoryResponse, CheckInResponse, EventSummaryView } from '../../types/api';
+
+function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView {
+  const now = Date.now();
+  const startsAt = new Date(now + 60 * 60 * 1000).toISOString(); // starts in 1h -> check-in window is open!
+  const endsAt = new Date(now + 4 * 60 * 60 * 1000).toISOString();
+  return {
+    id: 'ev-1',
+    title: 'Vietnam Rust Meetup',
+    status: 'published',
+    starts_at: startsAt,
+    ends_at: endsAt,
+    timezone: 'Asia/Ho_Chi_Minh',
+    location: {
+      type: 'in_person',
+      venue_name: 'Hall A',
+      venue_address: 'District 1, HCMC',
+      online_url: null,
+    },
+    capacity: 100,
+    registered_count: 42,
+    seats_remaining: 58,
+    registration_closes_at: null,
+    cancellation_deadline: null,
+    speaker_application_window: { enabled: true, closes_at: null, is_open: false },
+    speaker_materials_closes_at: null,
+    max_speakers: 5,
+    approved_speaker_count: 3,
+    published_at: '2026-11-01T00:00:00Z',
+    cancelled_at: null,
+    cancellation_reason: null,
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function makeAdminUser() {
+  return {
+    id: 'u-admin',
+    email: 'admin@example.com',
+    name: 'Quản Trị Viên',
+    role: 'admin',
+    status: 'active',
+    email_verified: true,
+    created_at: '2026-01-01T00:00:00Z',
+  };
+}
+
+function emptyHistory(overrides: Partial<CheckInHistoryResponse> = {}): CheckInHistoryResponse {
+  return {
+    data: [],
+    meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 },
+    summary: {
+      checked_in_total: 0,
+      checked_in_attendees: 0,
+      checked_in_speakers: 0,
+    },
+    ...overrides,
+  };
+}
+
+describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
+  beforeEach(() => {
+    clearSession();
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    clearSession();
+  });
+
+  it('guards /admin/check-in for admins only and exposes Check-in links in AppShell and AdminEventDetailPage', async () => {
+    // 1. Regular user blocked
+    saveSession('user-token', 3600);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(
+          JSON.stringify({
+            id: 'u-regular',
+            email: 'user@example.com',
+            name: 'Regular User',
+            role: 'user',
+            status: 'active',
+            email_verified: true,
+            created_at: '2026-01-01T00:00:00Z',
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const userRender = render(
+      <MemoryRouter initialEntries={['/admin/check-in']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Không có quyền truy cập')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Mã vé/i)).toBeNull();
+    userRender.unmount();
+
+    // 2. Admin sees Check-in link in AdminEventDetailPage and AppShell sidebar
+    vi.restoreAllMocks();
+    saveSession('admin-token', 3600);
+    const ev1 = makeEvent();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
+      }
+      if (url === '/api/v1/events/ev-1') {
+        return new Response(
+          JSON.stringify({ ...ev1, description: 'Chi tiết sự kiện', viewer: null }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/admin/events/ev-1/registrations')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/admin/speaker-submissions')) {
+        return new Response(
+          JSON.stringify({
+            data: [],
+            meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/notification-summary')) {
+        return new Response(
+          JSON.stringify({
+            event_id: 'ev-1',
+            outbox_status: null,
+            outbox_attempts: null,
+            fanout_cursor: null,
+            fanout_upper_bound: null,
+            recipients_created: null,
+            total: 0,
+            pending: 0,
+            sending: 0,
+            sent: 0,
+            failed: 0,
+            skipped: 0,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/events/ev-1']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText('Vietnam Rust Meetup')).toBeInTheDocument();
+    const sidebarNav = screen.getByLabelText('Điều hướng quản trị');
+    expect(sidebarNav.querySelector('a[href="/admin/check-in"]')).not.toBeNull();
+
+    const detailCheckInLinks = screen
+      .getAllByRole('link', { name: /Check-in/i })
+      .filter((el) => el.getAttribute('href') === '/admin/check-in?event_id=ev-1');
+    expect(detailCheckInLinks.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('preselects event from URL without submitting, normalizes leading-zero ID on Enter, distinguishes checked_in vs already_checked_in vs errors, and filters/refreshes history', async () => {
+    saveSession('admin-token', 3600);
+    const ev1 = makeEvent();
+    const postBodies: unknown[] = [];
+    const historyUrls: string[] = [];
+    let checkedInOnce = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/events?')) {
+        return new Response(
+          JSON.stringify({
+            data: [ev1],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/events/ev-1') {
+        return new Response(
+          JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/events/ev-1/check-ins' && init?.method === 'POST') {
+        const parsed = JSON.parse(String(init.body)) as { method: string; ticket_id: string };
+        postBodies.push(parsed);
+
+        if (parsed.ticket_id === 'FFFFFFFFFFFFFFFFFFFF') {
+          return new Response(
+            JSON.stringify({
+              error: 'ticket_not_found',
+              description: 'Ticket not found',
+            }),
+            { status: 404 },
+          );
+        }
+
+        const payload: CheckInResponse = {
+          result: checkedInOnce ? 'already_checked_in' : 'checked_in',
+          ticket_id: '00129C10BD63E08452AC',
+          participant: { name: 'Lê Minh Khoa', type: 'speaker' },
+          check_in: {
+            id: 'ci-1',
+            checked_in_at: '2026-12-20T01:15:00Z',
+            method: 'manual',
+            checked_in_by: { id: 'u-admin', name: 'Quản Trị Viên' },
+          },
+        };
+        checkedInOnce = true;
+        return new Response(JSON.stringify(payload), {
+          status: payload.result === 'checked_in' ? 201 : 200,
+        });
+      }
+      if (url.startsWith('/api/v1/admin/events/ev-1/check-ins')) {
+        historyUrls.push(url);
+        return new Response(
+          JSON.stringify(
+            checkedInOnce
+              ? {
+                  data: [
+                    {
+                      id: 'ci-1',
+                      ticket_id: '00129C10BD63E08452AC',
+                      participant: { name: 'Lê Minh Khoa', type: 'speaker' },
+                      checked_in_at: '2026-12-20T01:15:00Z',
+                      method: 'manual',
+                      checked_in_by: { id: 'u-admin', name: 'Quản Trị Viên' },
+                    },
+                  ],
+                  meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+                  summary: {
+                    checked_in_total: 1,
+                    checked_in_attendees: 0,
+                    checked_in_speakers: 1,
+                  },
+                }
+              : emptyHistory(),
+          ),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/check-in?event_id=ev-1']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Vietnam Rust Meetup' })).toBeInTheDocument();
+    expect(postBodies).toHaveLength(0);
+
+    const input = screen.getByLabelText(/Mã vé/i) as HTMLInputElement;
+    expect(input.maxLength).toBe(64);
+    expect(input.getAttribute('autocorrect')).toBe('off');
+    expect(input.getAttribute('spellcheck')).toBe('false');
+
+    // Invalid input rejected locally with aria-invalid + aria-describedby
+    fireEvent.change(input, { target: { value: '0012-9C10-BD63-E084-52AG' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input.getAttribute('aria-describedby')).toBeTruthy();
+    expect(postBodies).toHaveLength(0);
+
+    // Valid leading-zero grouped lowercase ID normalized on Enter / form submit
+    fireEvent.change(input, { target: { value: '  0012-9c10-bd63-e084-52ac  ' } });
+    fireEvent.submit(input.closest('form')!);
+
+    await waitFor(() => {
+      expect(postBodies).toEqual([
+        { method: 'manual', ticket_id: '00129C10BD63E08452AC' },
+      ]);
+    });
+    expect(await screen.findByText('Check-in thành công')).toBeInTheDocument();
+    expect(screen.getAllByText('Lê Minh Khoa').length).toBeGreaterThanOrEqual(1);
+
+    // Duplicate submission shows Đã check-in with original time
+    fireEvent.change(input, { target: { value: '00129C10BD63E08452AC' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(await screen.findByText('Đã check-in')).toBeInTheDocument();
+    expect(within(screen.getByRole('status')).getByText(/20\/12\/2026, 08:15/)).toBeInTheDocument();
+
+    // Unknown / wrong-event ticket shows generic error without leaking another event/person
+    fireEvent.change(input, { target: { value: 'FFFF-FFFF-FFFF-FFFF-FFFF' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(
+      await screen.findByText(/Không tìm thấy vé hợp lệ cho sự kiện đã chọn/i),
+    ).toBeInTheDocument();
+
+    // Filter history by speaker role & manual refresh
+    const filterSelect = screen.getByLabelText(/Lọc vai trò check-in/i);
+    fireEvent.change(filterSelect, { target: { value: 'speaker' } });
+    await waitFor(() => {
+      expect(historyUrls.some((u) => u.includes('type=speaker'))).toBe(true);
+    });
+
+    const beforeRefreshCount = historyUrls.length;
+    fireEvent.click(screen.getByRole('button', { name: /Làm mới danh sách/i }));
+    await waitFor(() => {
+      expect(historyUrls.length).toBeGreaterThan(beforeRefreshCount);
+    });
+  });
+
+  it('explains unavailable check-in window for closed/cancelled events and handles server check_in_unavailable', async () => {
+    saveSession('admin-token', 3600);
+    const cancelledEvent = makeEvent({
+      id: 'ev-cancelled',
+      title: 'Cancelled Summit',
+      status: 'cancelled',
+    });
+    const earlyEvent = makeEvent({
+      id: 'ev-early',
+      title: 'Early Future Conf',
+      status: 'published',
+      starts_at: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+      ends_at: new Date(Date.now() + 28 * 3600 * 1000).toISOString(),
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/events?')) {
+        return new Response(
+          JSON.stringify({
+            data: [cancelledEvent, earlyEvent],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 2 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/events/ev-cancelled') {
+        return new Response(
+          JSON.stringify({ ...cancelledEvent, description: 'Desc', viewer: null }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/events/ev-early') {
+        return new Response(
+          JSON.stringify({ ...earlyEvent, description: 'Desc', viewer: null }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/admin/events/ev-cancelled/check-ins')) {
+        return new Response(
+          JSON.stringify(
+            emptyHistory({
+              summary: { checked_in_total: 3, checked_in_attendees: 2, checked_in_speakers: 1 },
+            }),
+          ),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/events/ev-early/check-ins' && init?.method === 'POST') {
+        return new Response(
+          JSON.stringify({
+            error: 'check_in_unavailable',
+            description: 'Check-in is not open yet',
+            errors: { reason: 'not_open' },
+          }),
+          { status: 409 },
+        );
+      }
+      if (url.startsWith('/api/v1/admin/events/ev-early/check-ins')) {
+        return new Response(JSON.stringify(emptyHistory()), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const cancelledView = render(
+      <MemoryRouter initialEntries={['/admin/check-in?event_id=ev-cancelled']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Cancelled Summit' })).toBeInTheDocument();
+    expect(screen.getByText(/Sự kiện đã bị hủy/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Check-in$/i })).toBeDisabled();
+    // Attendance history summary remains viewable on closed events
+    expect(screen.getByText('3')).toBeInTheDocument();
+    cancelledView.unmount();
+
+    render(
+      <MemoryRouter initialEntries={['/admin/check-in?event_id=ev-early']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Early Future Conf' })).toBeInTheDocument();
+    const input = screen.getByLabelText(/Mã vé/i);
+    fireEvent.change(input, { target: { value: '7A2F-9C10-BD63-E084-52AC' } });
+    fireEvent.submit(input.closest('form')!);
+
+    expect(
+      await screen.findByText(/Chưa đến thời gian mở cổng check-in/i),
+    ).toBeInTheDocument();
+  });
+
+  it('enforces synchronous in-flight guard and supports lost-response timeout retry without hidden POST retries', async () => {
+    saveSession('admin-token', 3600);
+    const ev1 = makeEvent();
+    let postCalls = 0;
+    let resolveFirstPost: ((res: Response) => void) | null = null;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/events?')) {
+        return new Response(
+          JSON.stringify({
+            data: [ev1],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/events/ev-1') {
+        return new Response(
+          JSON.stringify({ ...ev1, description: 'Desc', viewer: null }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/events/ev-1/check-ins' && init?.method === 'POST') {
+        postCalls += 1;
+        if (postCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirstPost = resolve;
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            result: 'already_checked_in',
+            ticket_id: '7A2F9C10BD63E08452AC',
+            participant: { name: 'Phạm Thu Hà', type: 'attendee' },
+            check_in: {
+              id: 'ci-retry',
+              checked_in_at: '2026-12-20T01:20:00Z',
+              method: 'manual',
+              checked_in_by: { id: 'u-admin', name: 'Quản Trị Viên' },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/admin/events/ev-1/check-ins')) {
+        return new Response(JSON.stringify(emptyHistory()), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/check-in?event_id=ev-1']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Vietnam Rust Meetup' })).toBeInTheDocument();
+    const input = screen.getByLabelText(/Mã vé/i) as HTMLInputElement;
+    const form = input.closest('form')!;
+
+    fireEvent.change(input, { target: { value: '7A2F-9C10-BD63-E084-52AC' } });
+    // Two synchronous submits in the same tick -> synchronous ref guard allows only 1 POST!
+    fireEvent.submit(form);
+    fireEvent.submit(form);
+    expect(postCalls).toBe(1);
+
+    // Resolve first POST as 408 timeout -> must NOT auto-retry, must show exact retry message and preserve input
+    await act(async () => {
+      resolveFirstPost?.(
+        new Response(JSON.stringify({ error: 'http_408', description: 'Request Timeout' }), {
+          status: 408,
+        }),
+      );
+    });
+
+    expect(postCalls).toBe(1);
+    expect(
+      await screen.findByText('Chưa xác nhận kết quả. Thử lại cùng mã vé.'),
+    ).toBeInTheDocument();
+    expect(input.value).toBe('7A2F-9C10-BD63-E084-52AC');
+
+    // Explicit retry resolves via idempotent endpoint
+    fireEvent.click(screen.getByRole('button', { name: /Thử lại cùng mã vé/i }));
+    await waitFor(() => {
+      expect(postCalls).toBe(2);
+    });
+    expect(await screen.findByText('Đã check-in')).toBeInTheDocument();
+    expect(screen.getByText('Phạm Thu Hà')).toBeInTheDocument();
+  });
+
+  it('aborts/ignores stale history reads on event switch while keeping in-flight write bound to original event', async () => {
+    saveSession('admin-token', 3600);
+    const ev1 = makeEvent({ id: 'ev-1', title: 'Event Alpha' });
+    const ev2 = makeEvent({ id: 'ev-2', title: 'Event Beta' });
+
+    let resolveEv1Post: ((res: Response) => void) | null = null;
+    let resolveSlowEv1History: ((res: Response) => void) | null = null;
+    let ev1HistoryCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(makeAdminUser()), { status: 200 });
+      }
+      if (url.startsWith('/api/v1/admin/events?')) {
+        return new Response(
+          JSON.stringify({
+            data: [ev1, ev2],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 2 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/events/ev-1') {
+        return new Response(
+          JSON.stringify({ ...ev1, description: 'Alpha', viewer: null }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/events/ev-2') {
+        return new Response(
+          JSON.stringify({ ...ev2, description: 'Beta', viewer: null }),
+          { status: 200 },
+        );
+      }
+      if (url === '/api/v1/admin/events/ev-1/check-ins' && init?.method === 'POST') {
+        return new Promise<Response>((resolve) => {
+          resolveEv1Post = resolve;
+        });
+      }
+      if (url.startsWith('/api/v1/admin/events/ev-1/check-ins')) {
+        ev1HistoryCalls += 1;
+        if (ev1HistoryCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveSlowEv1History = resolve;
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'ci-alpha',
+                ticket_id: '7A2F9C10BD63E08452AC',
+                participant: { name: 'Người Của Alpha', type: 'attendee' },
+                checked_in_at: '2026-12-20T01:25:00Z',
+                method: 'manual',
+                checked_in_by: { id: 'u-admin', name: 'Quản Trị Viên' },
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+            summary: { checked_in_total: 1, checked_in_attendees: 1, checked_in_speakers: 0 },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/admin/events/ev-2/check-ins')) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'ci-beta',
+                ticket_id: 'BBBBBBBBBBBBBBBBBBBB',
+                participant: { name: 'Người Của Beta', type: 'speaker' },
+                checked_in_at: '2026-12-20T01:10:00Z',
+                method: 'qr',
+                checked_in_by: { id: 'u-admin', name: 'Quản Trị Viên' },
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+            summary: { checked_in_total: 1, checked_in_attendees: 0, checked_in_speakers: 1 },
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/check-in?event_id=ev-1']}>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Event Alpha' })).toBeInTheDocument();
+
+    // Start write on Event Alpha
+    const input = screen.getByLabelText(/Mã vé/i);
+    fireEvent.change(input, { target: { value: '7A2F-9C10-BD63-E084-52AC' } });
+    fireEvent.submit(input.closest('form')!);
+
+    // Switch to Event Beta while Event Alpha history GET and POST are still in flight
+    fireEvent.click(screen.getByRole('button', { name: /Đổi sự kiện/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Chọn Event Beta/i }));
+    expect(await screen.findByRole('heading', { name: 'Event Beta' })).toBeInTheDocument();
+    expect(await screen.findByText('Người Của Beta')).toBeInTheDocument();
+
+    // Late history response from Event Alpha arrives -> must NOT overwrite Event Beta
+    await act(async () => {
+      resolveSlowEv1History?.(
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: 'ci-stale',
+                ticket_id: '11111111111111111111',
+                participant: { name: 'Stale Alpha Row', type: 'attendee' },
+                checked_in_at: '2026-12-20T01:00:00Z',
+                method: 'manual',
+                checked_in_by: { id: 'u-admin', name: 'Quản Trị Viên' },
+              },
+            ],
+            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
+            summary: { checked_in_total: 1, checked_in_attendees: 1, checked_in_speakers: 0 },
+          }),
+          { status: 200 },
+        ),
+      );
+    });
+    expect(screen.queryByText('Stale Alpha Row')).toBeNull();
+    expect(screen.getByText('Người Của Beta')).toBeInTheDocument();
+
+    // Event Alpha POST finishes while viewing Event Beta -> must NOT display on Event Beta
+    await act(async () => {
+      resolveEv1Post?.(
+        new Response(
+          JSON.stringify({
+            result: 'checked_in',
+            ticket_id: '7A2F9C10BD63E08452AC',
+            participant: { name: 'Người Của Alpha', type: 'attendee' },
+            check_in: {
+              id: 'ci-alpha',
+              checked_in_at: '2026-12-20T01:25:00Z',
+              method: 'manual',
+              checked_in_by: { id: 'u-admin', name: 'Quản Trị Viên' },
+            },
+          }),
+          { status: 201 },
+        ),
+      );
+    });
+    expect(screen.queryByText('Người Của Alpha')).toBeNull();
+
+    // Switching back to Event Alpha shows its preserved check-in result AND refreshes Event Alpha history
+    fireEvent.click(screen.getByRole('button', { name: /Đổi sự kiện/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Chọn Event Alpha/i }));
+    expect(await screen.findByRole('heading', { name: 'Event Alpha' })).toBeInTheDocument();
+    expect(await screen.findByText('Check-in thành công')).toBeInTheDocument();
+    expect((await screen.findAllByText('Người Của Alpha')).length).toBeGreaterThanOrEqual(1);
+    expect(ev1HistoryCalls).toBeGreaterThanOrEqual(2);
+  });
+});

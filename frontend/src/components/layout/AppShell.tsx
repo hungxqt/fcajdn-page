@@ -6,6 +6,7 @@ import {
   ListOrdered,
   LogOut,
   Mail,
+  QrCode,
   Settings,
   Shield,
   Ticket,
@@ -124,6 +125,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Calendar size={15} />
                 <span>Sự kiện</span>
+              </NavLink>
+              <NavLink
+                to="/admin/check-in"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <QrCode size={15} />
+                <span>Check-in</span>
               </NavLink>
               <NavLink
                 to="/admin/registrations"

@@ -359,6 +359,9 @@ export function MyParticipationsPage({
                   const canReapply =
                     (reg.status === 'rejected' || reg.status === 'cancelled') &&
                     reg.event.status === 'published';
+                  const canViewTicket =
+                    reg.status === 'registered' ||
+                    (reg.status === 'cancelled' && Boolean(reg.registered_at));
                   const appliedAt = reg.applied_at ?? reg.registered_at;
 
                   return (
@@ -469,6 +472,19 @@ export function MyParticipationsPage({
                         </div>
 
                         <div className="flex items-center gap-2 flex-wrap">
+                          {canViewTicket ? (
+                            <Link
+                              to={`/me/participations/${encodeURIComponent(reg.id)}/ticket`}
+                              className={
+                                effective === 'registered'
+                                  ? 'btn btn-primary btn-sm'
+                                  : 'btn btn-outline btn-sm'
+                              }
+                            >
+                              <Ticket size={14} aria-hidden="true" />
+                              Xem vé
+                            </Link>
+                          ) : null}
                           <Link to={`/events/${reg.event.id}`} className="btn btn-secondary btn-sm">
                             Xem sự kiện
                           </Link>
@@ -622,6 +638,10 @@ export function MyParticipationsPage({
                     sub.event.status,
                     sub.effective_status,
                   );
+                  const canViewSpeakerTicket =
+                    Boolean(sub.participation_id) &&
+                    (sub.status === 'approved' ||
+                      (sub.status === 'withdrawn' && Boolean(sub.reviewed_at)));
                   return (
                     <Card key={sub.id} compact>
                       <div className="flex items-start justify-between gap-4 flex-wrap">
@@ -697,7 +717,16 @@ export function MyParticipationsPage({
                           ) : null}
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {canViewSpeakerTicket ? (
+                            <Link
+                              to={`/me/participations/${encodeURIComponent(sub.participation_id)}/ticket`}
+                              className="btn btn-outline btn-sm"
+                            >
+                              <Ticket size={14} aria-hidden="true" />
+                              Xem vé
+                            </Link>
+                          ) : null}
                           <Link
                             to={`/me/submissions/${sub.id}`}
                             className="btn btn-primary btn-sm"

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Edit3, Globe, Trash2, XCircle } from 'lucide-react';
+import { Edit3, Globe, QrCode, Trash2, XCircle } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -273,6 +273,13 @@ export function AdminEventDetailPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            <Link
+              to={`/admin/check-in?event_id=${encodeURIComponent(event.id)}`}
+              className="btn btn-secondary btn-sm"
+            >
+              <QrCode size={14} aria-hidden="true" />
+              Check-in
+            </Link>
             {event.status === 'draft' || event.status === 'published' ? (
               <Link to={`/admin/events/${event.id}/edit`} className="btn btn-outline btn-sm">
                 <Edit3 size={14} />

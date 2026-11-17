@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Clock, Edit3 } from 'lucide-react';
+import { Clock, Edit3, Ticket } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -144,6 +144,10 @@ export function MySubmissionDetailPage() {
     submission.can_manage_files &&
     (submission.status === 'pending' || submission.status === 'approved') &&
     isEventPublished;
+  const canViewTicket =
+    Boolean(submission.participation_id) &&
+    (submission.status === 'approved' ||
+      (submission.status === 'withdrawn' && Boolean(submission.reviewed_at)));
 
   return (
     <div style={{ maxWidth: 860, margin: '0 auto' }} className="flex flex-col gap-5">
@@ -206,6 +210,15 @@ export function MySubmissionDetailPage() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
+            {canViewTicket ? (
+              <Link
+                to={`/me/participations/${encodeURIComponent(submission.participation_id)}/ticket`}
+                className="btn btn-primary btn-sm"
+              >
+                <Ticket size={14} aria-hidden="true" />
+                Xem vé
+              </Link>
+            ) : null}
             {canEdit && !editing ? (
               <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
                 <Edit3 size={14} />
