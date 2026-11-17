@@ -23,7 +23,7 @@ pub use crate::models::events::{
     EventDateMode, EventFilter, EventSort, EventStatusSelection, ListScope, RawEventFilter,
 };
 use crate::{
-    authz::{policies, Actor},
+    authz::{policies, AccountStatus, Actor},
     errors::AppError,
     extractors::listing::PageParams,
     models::{
@@ -664,13 +664,21 @@ pub struct EventWithContext {
     pub viewer_participation: Option<ViewerParticipationView>,
     pub is_guest: bool,
     pub pending_application_count: Option<i64>,
+    /// `registration_window.waitlist_available` (v1.7, D9).
+    pub waitlist_available: bool,
+    /// `viewer.can_join_waitlist` (v1.7, D9): `waitlist_available`, no active participation and an
+    /// `active` viewer.
+    pub can_join_waitlist: bool,
 }
 
-/// Admin event list item including derived pending attendee application count (API-30, FR-EVT-11).
+/// Admin event list item including derived pending attendee application count (API-30, FR-EVT-11)
+/// and the v1.7 waiting-list figures.
 #[derive(Debug, Clone)]
 pub struct AdminEventRow {
     pub event: Model,
     pub pending_application_count: i64,
+    pub waitlisted_count: i64,
+    pub waitlist_available: bool,
 }
 
 /// `GET /events` (#24). Drafts never appear.
@@ -722,14 +730,19 @@ pub async fn list_admin_with_pending_counts(
             &ctx.db, &event_ids,
         )
         .await?;
+    let waitlisted = waitlist::waitlisted_counts_for_events(&ctx.db, &event_ids).await?;
+    let event_refs: Vec<&Model> = fetched.page.iter().collect();
+    let available = waitlist::waitlist_available_for_events(&ctx.db, &event_refs).await?;
     let rows = fetched
         .page
         .into_iter()
         .map(|event| {
             let pending_application_count = counts.get(&event.id).copied().unwrap_or(0);
             AdminEventRow {
-                event,
                 pending_application_count,
+                waitlisted_count: waitlisted.get(&event.id).copied().unwrap_or(0),
+                waitlist_available: available.get(&event.id).copied().unwrap_or(false),
+                event,
             }
         })
         .collect();
@@ -757,6 +770,28 @@ pub async fn pending_application_count_for_admin(
         )
         .await?,
     )
+}
+
+/// Admin-only waiting-list figures of one event for `AdminEventView`: `(waitlisted_count,
+/// waitlist_available)`.
+///
+/// # Errors
+/// `forbidden` for a non-admin, database errors.
+pub async fn waitlist_figures_for_admin(
+    ctx: &AppContext,
+    actor: &Actor,
+    event: &Model,
+) -> Result<(i64, bool), AppError> {
+    if !policies::can_manage_events(actor.role, actor.status) {
+        return Err(AppError::Forbidden);
+    }
+    let waitlisted = waitlist::waitlisted_counts_for_events(&ctx.db, &[event.id])
+        .await?
+        .get(&event.id)
+        .copied()
+        .unwrap_or(0);
+    let available = waitlist::waitlist_available(&ctx.db, event).await?;
+    Ok((waitlisted, available))
 }
 
 /// `GET /events/{id}` (#25). A draft the viewer cannot manage is `404`.
@@ -795,12 +830,28 @@ pub async fn get_for_viewer(
             .await?;
 
         if let Some(p) = p_opt {
+            let effective_status =
+                crate::models::event_participations::effective_status_for_participation_at(
+                    &p.participation_type,
+                    &p.status,
+                    event.status_enum()?,
+                    event.starts_at,
+                    chrono::Utc::now(),
+                )
+                .to_string();
             if p.participation_type == "attendee" {
+                let waitlist_position = if actor.status == AccountStatus::Active {
+                    waitlist::waitlist_position_for_event(&ctx.db, &p, &event).await?
+                } else {
+                    None
+                };
                 Some(ViewerParticipationView {
                     kind: "attendee".to_string(),
                     status: p.status,
+                    effective_status,
                     registration_id: Some(p.pid),
                     submission_id: None,
+                    waitlist_position,
                 })
             } else if p.participation_type == "speaker" {
                 let sub = speaker_submissions::Entity::find()
@@ -810,8 +861,10 @@ pub async fn get_for_viewer(
                 Some(ViewerParticipationView {
                     kind: "speaker".to_string(),
                     status: p.status,
+                    effective_status,
                     registration_id: None,
                     submission_id: sub.map(|s| s.pid),
+                    waitlist_position: None,
                 })
             } else {
                 None
@@ -834,12 +887,19 @@ pub async fn get_for_viewer(
         None
     };
 
+    let waitlist_available = waitlist::waitlist_available(&ctx.db, &event).await?;
+    let can_join_waitlist = waitlist_available
+        && viewer_participation.is_none()
+        && viewer.is_some_and(|a| policies::can_join_waitlist(a.status));
+
     Ok(EventWithContext {
         event,
         viewer_is_admin,
         viewer_participation,
         is_guest,
         pending_application_count,
+        waitlist_available,
+        can_join_waitlist,
     })
 }
 

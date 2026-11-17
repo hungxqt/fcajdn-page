@@ -20,7 +20,8 @@ use crate::{
     views::{
         common::{rfc3339, ListResponse},
         speaker_submissions::{
-            AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, DownloadUrlView,
+            AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, AttendeeFallbackView,
+            DownloadUrlView,
         },
     },
 };
@@ -74,12 +75,19 @@ async fn index(
 
     let sub_ids: Vec<i64> = page.page.iter().map(|(s, _, _, _, _)| s.id).collect();
     let files_map = speaker_submissions::load_active_files_map(&ctx, &sub_ids).await?;
+    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &sub_ids).await?;
 
     format::json(ListResponse::from_page(
         page,
         |(sub, part, event, user, profile)| {
+            let fallback = fallbacks
+                .get(&sub.id)
+                .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
+                    AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
+                });
             AdminSpeakerSubmissionSummaryView::new(&sub, &part, &event, &user, profile.as_ref())
                 .with_has_file(files_map.contains_key(&sub.id))
+                .with_fallback(&fallback)
         },
     ))
 }
@@ -94,6 +102,12 @@ async fn show(
     let (sub, part, event, applicant, profile, reviewer) =
         speaker_submissions::admin_get(&ctx, &admin.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &[sub.id]).await?;
+    let fallback = fallbacks
+        .get(&sub.id)
+        .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
+            AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
+        });
 
     format::json(
         AdminSpeakerSubmissionView::new(
@@ -104,7 +118,8 @@ async fn show(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref()),
+        .with_file(active_file.as_ref())
+        .with_fallback(fallback),
     )
 }
 
@@ -116,8 +131,7 @@ async fn approve(
     Path(id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<AdminApproveParams>,
 ) -> Result<Response> {
-    // WS3b renders `attendee_fallback` from the returned snapshot.
-    let (sub, part, event, applicant, reviewer, _fallback) =
+    let (sub, part, event, applicant, reviewer, fallback) =
         speaker_submissions::admin_approve(&ctx, &admin.actor, &id, params.review_note).await?;
 
     let profile =
@@ -133,7 +147,8 @@ async fn approve(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref()),
+        .with_file(active_file.as_ref())
+        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
     )
 }
 
@@ -145,8 +160,7 @@ async fn reject(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRejectParams>,
 ) -> Result<Response> {
-    // WS3b renders `attendee_fallback` from the returned snapshot.
-    let (sub, part, event, applicant, reviewer, _fallback) =
+    let (sub, part, event, applicant, reviewer, fallback) =
         speaker_submissions::admin_reject(&ctx, &admin.actor, &id, params.review_note).await?;
 
     let profile =
@@ -162,7 +176,8 @@ async fn reject(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref()),
+        .with_file(active_file.as_ref())
+        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
     )
 }
 

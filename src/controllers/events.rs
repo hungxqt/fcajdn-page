@@ -17,7 +17,10 @@ use crate::{
         valid_json::{single_line_opt, ValidQuery},
     },
     models::events::Model,
-    services::events::{self, EventFilter, ListScope, RawEventFilter},
+    services::{
+        events::{self, EventFilter, ListScope, RawEventFilter},
+        waitlist,
+    },
     views::{
         common::ListResponse,
         events::{EventSummaryView, EventView},
@@ -66,12 +69,21 @@ impl EventListQuery {
     }
 }
 
-/// A page of event rows formatted as `{data: [EventSummaryView], meta}`.
-#[must_use]
-pub fn summary_list(
+/// A page of event rows formatted as `{data: [EventSummaryView], meta}`; `waitlist_available` is
+/// resolved for the whole page with one query (v1.7).
+///
+/// # Errors
+/// A database error.
+pub async fn summary_list(
+    ctx: &AppContext,
     page: loco_rs::model::query::PageResponse<Model>,
-) -> ListResponse<EventSummaryView> {
-    ListResponse::from_page(page, |event| EventSummaryView::new(&event))
+) -> std::result::Result<ListResponse<EventSummaryView>, AppError> {
+    let refs: Vec<&Model> = page.page.iter().collect();
+    let available = waitlist::waitlist_available_for_events(&ctx.db, &refs).await?;
+    Ok(ListResponse::from_page(page, |event| {
+        let flag = available.get(&event.id).copied().unwrap_or(false);
+        EventSummaryView::new(&event, flag)
+    }))
 }
 
 /// Query parameters for the public program endpoint.
@@ -90,7 +102,7 @@ async fn index(
 ) -> Result<Response> {
     let (filter, page) = query.into_filter(ListScope::Public)?;
     let rows = events::list_public(&ctx, filter, &page).await?;
-    format::json(summary_list(rows))
+    format::json(summary_list(&ctx, rows).await?)
 }
 
 /// `GET /api/v1/events/{event_id}` (API-15): event details.
@@ -106,6 +118,8 @@ async fn show(
         found.viewer_is_admin,
         found.viewer_participation,
         found.is_guest,
+        found.waitlist_available,
+        found.can_join_waitlist,
     ))
 }
 

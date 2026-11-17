@@ -85,7 +85,13 @@ async fn approve(
 ) -> Result<Response> {
     let outcome =
         registrations::approve(&ctx, &admin.actor, &registration_id, params.review_note).await?;
-    format::json(AdminRegistrationView::from_outcome(&outcome, &admin.actor)?)
+    let (source_pid, promoted_by) =
+        registrations::audit_extras(&ctx.db, outcome.application.as_ref()).await?;
+    format::json(AdminRegistrationView::from_outcome(
+        &outcome,
+        &admin.actor,
+        (source_pid, promoted_by.as_ref()),
+    )?)
 }
 
 /// `POST /api/v1/admin/registrations/{registration_id}/reject` (API-51).
@@ -98,7 +104,13 @@ async fn reject(
 ) -> Result<Response> {
     let outcome =
         registrations::reject(&ctx, &admin.actor, &registration_id, &params.review_note).await?;
-    format::json(AdminRegistrationView::from_outcome(&outcome, &admin.actor)?)
+    let (source_pid, promoted_by) =
+        registrations::audit_extras(&ctx.db, outcome.application.as_ref()).await?;
+    format::json(AdminRegistrationView::from_outcome(
+        &outcome,
+        &admin.actor,
+        (source_pid, promoted_by.as_ref()),
+    )?)
 }
 
 pub fn routes() -> Routes {

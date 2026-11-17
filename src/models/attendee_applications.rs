@@ -211,6 +211,8 @@ impl Model {
     }
 
     /// Operational metrics for §19.3.6 (5): pending attendee application count and oldest age in seconds.
+    /// A row promoted off the waiting list ages from `promoted_at` (v1.7), others from `registered_at`.
+    /// The review queue (API-52) stays ordered by `registered_at, id`.
     pub async fn pending_queue_metrics<C: ConnectionTrait>(
         db: &C,
     ) -> ModelResult<PendingQueueMetrics> {
@@ -225,11 +227,12 @@ impl Model {
             "SELECT
                COUNT(*) AS pending_application_count,
                COALESCE(
-                 EXTRACT(EPOCH FROM (now() - MIN(registered_at)))::bigint,
+                 EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, ep.registered_at))))::bigint,
                  0
                ) AS pending_oldest_age_secs
-             FROM event_participations
-             WHERE participation_type = 'attendee' AND status = 'pending'",
+             FROM event_participations ep
+             LEFT JOIN attendee_applications a ON a.participation_id = ep.id
+             WHERE ep.participation_type = 'attendee' AND ep.status = 'pending'",
         ))
         .one(db)
         .await?

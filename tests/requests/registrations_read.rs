@@ -205,7 +205,8 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "event",
                 "id",
                 "registered_at",
-                "status"
+                "status",
+                "waitlist_position"
             ]
         );
         assert_eq!(
@@ -634,7 +635,8 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "pending",
                 "registered",
                 "rejected",
-                "seats_remaining"
+                "seats_remaining",
+                "waitlisted"
             ]
         );
         assert_eq!(ids(&body), [ra.clone(), rb.clone()]);
@@ -833,10 +835,13 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": {
                     "type": "attendee",
                     "status": "registered",
+                    "effective_status": "registered",
                     "registration_id": reg,
-                    "submission_id": null
+                    "submission_id": null,
+                    "waitlist_position": null
                 },
-                "can_manage": false
+                "can_manage": false,
+                "can_join_waitlist": false
             })
         );
         let (_, body) = get(&request, Some(&t_cancelled), &path, &[]).await;
@@ -844,7 +849,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             body["viewer"],
             serde_json::json!({
                 "participation": null,
-                "can_manage": false
+                "can_manage": false,
+                "can_join_waitlist": false
             })
         );
         let (_, body) = get(&request, Some(&t_none), &path, &[]).await;
@@ -852,7 +858,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             body["viewer"],
             serde_json::json!({
                 "participation": null,
-                "can_manage": false
+                "can_manage": false,
+                "can_join_waitlist": false
             })
         );
         let (_, body) = get(&request, None, &path, &[]).await;
@@ -1175,7 +1182,8 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
                 "rejected": 1,
                 "cancelled": 0,
                 "capacity": 10,
-                "seats_remaining": 9
+                "seats_remaining": 9,
+                "waitlisted": 0
             })
         );
         assert_eq!(

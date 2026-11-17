@@ -235,7 +235,8 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                 body["viewer"],
                 serde_json::json!({
                     "participation": null,
-                    "can_manage": false
+                    "can_manage": false,
+                    "can_join_waitlist": false
                 })
             );
             assert!(!body.to_string().contains("meet.example.com"));
@@ -253,7 +254,8 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                 body["viewer"],
                 serde_json::json!({
                     "participation": null,
-                    "can_manage": true
+                    "can_manage": true,
+                    "can_join_waitlist": false
                 })
             );
         }
@@ -288,7 +290,10 @@ async fn event_view_has_the_documented_shape() {
             keys(&body["location"]),
             ["online_url", "type", "venue_address", "venue_name"]
         );
-        assert_eq!(keys(&body["registration_window"]), ["closes_at", "is_open"]);
+        assert_eq!(
+            keys(&body["registration_window"]),
+            ["closes_at", "is_open", "waitlist_available"]
+        );
         assert_eq!(body["registration_window"]["is_open"], true);
         assert!(body["registration_window"]["closes_at"].is_null());
         assert_eq!(

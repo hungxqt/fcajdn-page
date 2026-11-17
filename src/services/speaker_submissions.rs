@@ -235,7 +235,9 @@ fn parse_edit_fallback(
             }
         }
         Some(true) => {
-            let normalized = reason
+            // A blank reason means "keep" on a row that is already `requested` (D5); the apply
+            // step rejects it with 400 when the row is absent or cancelled.
+            let normalized = non_empty(reason)
                 .map(|r| normalize_reason_for_field(r, settings, FALLBACK_REASON_FIELD))
                 .transpose()?;
             Ok(FallbackPatch::Request(normalized))

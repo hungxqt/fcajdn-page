@@ -6,3 +6,4 @@ pub mod notifications;
 pub mod registrations;
 pub mod speaker_submissions;
 pub mod users;
+pub mod waitlist;

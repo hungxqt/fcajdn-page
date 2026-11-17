@@ -27,8 +27,8 @@ use crate::{
     views::{
         common::{rfc3339, ListResponse},
         speaker_submissions::{
-            DownloadUrlView, InitUploadView, SpeakerSubmissionView, SubmissionFileView,
-            UploadTargetView,
+            AttendeeFallbackView, DownloadUrlView, InitUploadView, SpeakerSubmissionView,
+            SubmissionFileView, UploadTargetView,
         },
     },
 };
@@ -56,6 +56,12 @@ pub struct CreateSubmissionParams {
     #[serde(default, deserialize_with = "multi_line_opt")]
     #[validate(length(max = 2000, message = "Ghi chú cho ban tổ chức tối đa 2000 ký tự."))]
     pub notes_to_admin: Option<String>,
+    /// v1.7: opt in to an attendee fallback application if this proposal is rejected (D5).
+    #[serde(default)]
+    pub attendee_fallback_requested: Option<bool>,
+    /// v1.7: required when `attendee_fallback_requested` is `true`, validated by the service.
+    #[serde(default, deserialize_with = "multi_line_opt")]
+    pub attendee_fallback_reason: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -77,6 +83,11 @@ pub struct UpdateSubmissionParams {
     pub estimated_duration_minutes: Option<Option<i32>>,
     #[serde(default, deserialize_with = "double_option")]
     pub notes_to_admin: Option<Option<String>>,
+    /// v1.7: `false` cancels the fallback, `true` requests or keeps it, absent leaves it (D5).
+    #[serde(default)]
+    pub attendee_fallback_requested: Option<bool>,
+    #[serde(default, deserialize_with = "multi_line_opt")]
+    pub attendee_fallback_reason: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -122,8 +133,7 @@ async fn create(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<CreateSubmissionParams>,
 ) -> Result<Response> {
-    // WS3b wires `attendee_fallback_*` request fields and the `attendee_fallback` response block.
-    let (submission, participation, event, _fallback) = speaker_submissions::submit_proposal(
+    let (submission, participation, event, fallback) = speaker_submissions::submit_proposal(
         &ctx,
         &current.actor,
         &event_id,
@@ -134,13 +144,14 @@ async fn create(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
+            attendee_fallback_requested: params.attendee_fallback_requested,
+            attendee_fallback_reason: params.attendee_fallback_reason,
         },
     )
     .await?;
 
-    let view = SpeakerSubmissionView::new(&submission, &participation, &event);
+    let view = SpeakerSubmissionView::new(&submission, &participation, &event)
+        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event));
     format::render()
         .status(201)
         .header(
@@ -167,10 +178,18 @@ async fn index(
 
     let sub_ids: Vec<i64> = page.page.iter().map(|(s, _, _)| s.id).collect();
     let files_map = speaker_submissions::load_active_files_map(&ctx, &sub_ids).await?;
+    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &sub_ids).await?;
 
     format::json(ListResponse::from_page(page, |(sub, part, event)| {
         let active_file = files_map.get(&sub.id);
-        SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file)
+        let fallback = fallbacks
+            .get(&sub.id)
+            .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
+                AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
+            });
+        SpeakerSubmissionView::new(&sub, &part, &event)
+            .with_file(active_file)
+            .with_fallback(fallback)
     }))
 }
 
@@ -183,7 +202,17 @@ async fn show(
 ) -> Result<Response> {
     let (sub, part, event) = speaker_submissions::get_mine(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
+    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &[sub.id]).await?;
+    let fallback = fallbacks
+        .get(&sub.id)
+        .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
+            AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
+        });
+    format::json(
+        SpeakerSubmissionView::new(&sub, &part, &event)
+            .with_file(active_file.as_ref())
+            .with_fallback(fallback),
+    )
 }
 
 /// `PATCH /api/v1/me/speaker-submissions/{id}` (API-24).
@@ -235,7 +264,7 @@ async fn update(
         }
     }
 
-    let (sub, part, event, _fallback) = speaker_submissions::edit_pending_proposal(
+    let (sub, part, event, fallback) = speaker_submissions::edit_pending_proposal(
         &ctx,
         &current.actor,
         &id,
@@ -246,14 +275,18 @@ async fn update(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
+            attendee_fallback_requested: params.attendee_fallback_requested,
+            attendee_fallback_reason: params.attendee_fallback_reason,
         },
     )
     .await?;
 
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
+    format::json(
+        SpeakerSubmissionView::new(&sub, &part, &event)
+            .with_file(active_file.as_ref())
+            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+    )
 }
 
 /// `POST /api/v1/me/speaker-submissions/{id}/withdraw` (API-25).
@@ -263,10 +296,14 @@ async fn withdraw(
     current: CurrentUser,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let (sub, part, event, _fallback) =
+    let (sub, part, event, fallback) =
         speaker_submissions::withdraw_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    format::json(SpeakerSubmissionView::new(&sub, &part, &event).with_file(active_file.as_ref()))
+    format::json(
+        SpeakerSubmissionView::new(&sub, &part, &event)
+            .with_file(active_file.as_ref())
+            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+    )
 }
 
 /// `POST /api/v1/me/speaker-submissions/{id}/files` (API-26).

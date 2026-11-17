@@ -81,6 +81,7 @@ impl Hooks for App {
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
             .add_route(controllers::admin_registrations::routes())
+            .add_route(controllers::admin_waitlist::routes())
             .add_route(controllers::events::routes())
             .add_route(controllers::registrations::event_routes())
             .add_route(controllers::registrations::me_routes())

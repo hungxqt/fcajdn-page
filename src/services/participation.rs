@@ -1909,6 +1909,29 @@ pub async fn admin_list_applications(
     })
 }
 
+/// v1.7 audit extras of one application for admin views: `pid` of the source speaker submission
+/// and the Admin who promoted it off the waiting list (`None` for auto-promotion).
+///
+/// # Errors
+/// A database error.
+pub async fn audit_extras(
+    db: &impl sea_orm::ConnectionTrait,
+    application: Option<&AttendeeAppModel>,
+) -> Result<(Option<Uuid>, Option<users::Model>), AppError> {
+    let promoted_by_user = match application.and_then(|a| a.promoted_by) {
+        Some(promoter_id) => users::Entity::find_by_id(promoter_id).one(db).await?,
+        None => None,
+    };
+    let source_submission_pid = match application.and_then(|a| a.source_speaker_submission_id) {
+        Some(id) => speaker_submissions::Entity::find_by_id(id)
+            .one(db)
+            .await?
+            .map(|s| s.pid),
+        None => None,
+    };
+    Ok((source_submission_pid, promoted_by_user))
+}
+
 /// Get one attendee application detail for admin review (`GET /api/v1/admin/registrations/{id}`, API-53).
 pub async fn admin_get_application(
     ctx: &AppContext,
@@ -1941,20 +1964,8 @@ pub async fn admin_get_application(
         Some(reviewer_id) => users::Entity::find_by_id(reviewer_id).one(&ctx.db).await?,
         None => None,
     };
-    let promoted_by_user = match application.as_ref().and_then(|a| a.promoted_by) {
-        Some(promoter_id) => users::Entity::find_by_id(promoter_id).one(&ctx.db).await?,
-        None => None,
-    };
-    let source_submission_pid = match application
-        .as_ref()
-        .and_then(|a| a.source_speaker_submission_id)
-    {
-        Some(id) => speaker_submissions::Entity::find_by_id(id)
-            .one(&ctx.db)
-            .await?
-            .map(|s| s.pid),
-        None => None,
-    };
+    let (source_submission_pid, promoted_by_user) =
+        audit_extras(&ctx.db, application.as_ref()).await?;
 
     let now = Utc::now();
     let approve_blocked_reason =

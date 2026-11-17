@@ -16,7 +16,10 @@ use crate::{
         listing::PageParams,
         valid_json::{multi_line, ValidJson, ValidQuery},
     },
-    services::registrations::{self, MyRegistrationFilter},
+    services::{
+        registrations::{self, MyRegistrationFilter},
+        waitlist,
+    },
     views::{common::ListResponse, registrations::RegistrationView},
 };
 
@@ -34,6 +37,13 @@ pub struct MyRegistrationsQuery {
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct ApplyRegistrationParams {
+    #[serde(deserialize_with = "multi_line")]
+    pub reason: String,
+}
+
+/// Body of `POST /events/{event_id}/waitlist` (API-65): the same `reason` as API-17.
+#[derive(Debug, Deserialize, Validate)]
+pub struct JoinWaitlistParams {
     #[serde(deserialize_with = "multi_line")]
     pub reason: String,
 }
@@ -85,7 +95,8 @@ async fn register(
 ) -> Result<Response> {
     let (registration, application, event) =
         registrations::apply(&ctx, &current.actor, &event_id, &params.reason).await?;
-    let view = RegistrationView::new(&registration, Some(&application), &event)?;
+    // A direct application is `pending`: no waiting-list position, no source submission.
+    let view = RegistrationView::new(&registration, Some(&application), &event, None, None)?;
     format::render()
         .status(201)
         .header(
@@ -93,6 +104,33 @@ async fn register(
             format!("/api/v1/me/registrations/{}", registration.pid),
         )
         .json(view)
+}
+
+/// `POST /api/v1/events/{event_id}/waitlist` (API-65). 201 + `Location` like API-17.
+#[debug_handler]
+async fn join_waitlist(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<JoinWaitlistParams>,
+) -> Result<Response> {
+    let (registration, _application, _event) =
+        waitlist::join(&ctx, &current.actor, &event_id, &params.reason).await?;
+    // Re-read for `waitlist_position` (FIFO among eligible rows) and the source fields.
+    let registration_pid = registration.pid;
+    let row = registrations::get_mine_with_application(
+        &ctx,
+        &current.actor,
+        &registration_pid.to_string(),
+    )
+    .await?;
+    format::render()
+        .status(201)
+        .header(
+            "Location",
+            format!("/api/v1/me/registrations/{registration_pid}"),
+        )
+        .json(RegistrationView::from_row(&row)?)
 }
 
 /// `POST /api/v1/me/registrations/{registration_id}/cancel` (API-20).
@@ -104,10 +142,15 @@ async fn cancel(
 ) -> Result<Response> {
     let (registration, application, event) =
         registrations::cancel_with_application(&ctx, &current.actor, &registration_id).await?;
+    // A cancelled row has no waiting-list position; the source submission pid still applies.
+    let (source_submission_pid, _promoted_by) =
+        registrations::audit_extras(&ctx.db, application.as_ref()).await?;
     format::json(RegistrationView::new(
         &registration,
         application.as_ref(),
         &event,
+        source_submission_pid,
+        None,
     )?)
 }
 
@@ -115,6 +158,7 @@ pub fn event_routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/events")
         .add("/{event_id}/registrations", post(register))
+        .add("/{event_id}/waitlist", post(join_waitlist))
 }
 
 pub fn me_routes() -> Routes {

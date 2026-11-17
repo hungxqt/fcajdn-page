@@ -161,7 +161,8 @@ async fn admin_creates_a_draft() {
                 "timezone",
                 "title",
                 "updated_at",
-                "viewer"
+                "viewer",
+                "waitlisted_count"
             ]
         );
         assert_eq!(body["pending_application_count"], 0);
@@ -187,7 +188,7 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["location"]["online_url"], Value::Null);
         assert_eq!(
             body["viewer"],
-            json!({"participation": null, "can_manage": true})
+            json!({"participation": null, "can_manage": true, "can_join_waitlist": false})
         );
         assert!(body["starts_at"].as_str().unwrap().ends_with('Z'));
         assert!(body["created_at"].as_str().unwrap().ends_with('Z'));

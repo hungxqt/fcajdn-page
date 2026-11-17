@@ -17,5 +17,8 @@ mod ops_report;
 mod registrations_read;
 mod registrations_write;
 mod security_fixes;
+mod speaker_fallback;
 mod speaker_submissions;
 mod submission_files;
+mod v17_kit;
+mod waitlist;

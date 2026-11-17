@@ -48,6 +48,12 @@ impl RegistrationEventBrief {
 #[derive(Debug, Serialize)]
 pub struct MyRegistrationApplicationView {
     pub reason: String,
+    /// `direct` or `speaker_fallback` (v1.7).
+    pub source_type: String,
+    /// `pid` of the speaker submission a fallback application originates from (v1.7).
+    pub source_speaker_submission_id: Option<Uuid>,
+    pub waitlisted_at: Option<String>,
+    pub promoted_at: Option<String>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
 }
@@ -85,6 +91,8 @@ pub struct RegistrationView {
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
+    /// 1-based FIFO position of an own `waitlisted` row (v1.7, D7), otherwise `null`.
+    pub waitlist_position: Option<i64>,
     pub application: Option<MyRegistrationApplicationView>,
     pub event: RegistrationEventBrief,
 }
@@ -96,6 +104,8 @@ impl RegistrationView {
         registration: &event_participations::Model,
         application: Option<&attendee_applications::Model>,
         event: &events::Model,
+        source_submission_pid: Option<Uuid>,
+        waitlist_position: Option<i64>,
     ) -> Result<Self, AppError> {
         let reg_status: RegistrationStatus = registration.status.parse()?;
         let event_status: EventStatus = event.status.parse()?;
@@ -111,6 +121,10 @@ impl RegistrationView {
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
             reason: app.reason.clone(),
+            source_type: app.source_type.clone(),
+            source_speaker_submission_id: source_submission_pid,
+            waitlisted_at: app.waitlisted_at.map(rfc3339),
+            promoted_at: app.promoted_at.map(rfc3339),
             reviewed_at: app.reviewed_at.map(rfc3339),
             review_note: app.review_note.clone(),
         });
@@ -128,6 +142,7 @@ impl RegistrationView {
             registered_at: confirmation_timestamp(reg_status, registration, application),
             cancelled_at: registration.cancelled_at.map(rfc3339),
             can_cancel_until,
+            waitlist_position,
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })
@@ -138,7 +153,13 @@ impl RegistrationView {
     /// # Errors
     /// `Internal` when a stored status is unknown.
     pub fn from_row(row: &MyApplicationRow) -> Result<Self, AppError> {
-        Self::new(&row.participation, row.application.as_ref(), &row.event)
+        Self::new(
+            &row.participation,
+            row.application.as_ref(),
+            &row.event,
+            row.source_submission_pid,
+            row.waitlist_position,
+        )
     }
 }
 
@@ -146,6 +167,14 @@ impl RegistrationView {
 #[derive(Debug, Serialize)]
 pub struct AdminApplicationDetailView {
     pub reason: String,
+    /// `direct` or `speaker_fallback` (v1.7).
+    pub source_type: String,
+    pub source_speaker_submission_id: Option<Uuid>,
+    pub waitlisted_at: Option<String>,
+    pub promoted_at: Option<String>,
+    /// Admin who promoted the entry; `null` for auto-promotion or when never promoted (v1.7).
+    pub promoted_by: Option<ReviewerView>,
+    pub promotion_override_reason: Option<String>,
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
@@ -155,9 +184,20 @@ impl AdminApplicationDetailView {
     fn from_opt(
         application: Option<&attendee_applications::Model>,
         reviewer: Option<&users::Model>,
+        source_submission_pid: Option<Uuid>,
+        promoted_by: Option<&users::Model>,
     ) -> Option<Self> {
         application.map(|app| Self {
             reason: app.reason.clone(),
+            source_type: app.source_type.clone(),
+            source_speaker_submission_id: source_submission_pid,
+            waitlisted_at: app.waitlisted_at.map(rfc3339),
+            promoted_at: app.promoted_at.map(rfc3339),
+            promoted_by: promoted_by.map(|u| ReviewerView {
+                id: u.pid,
+                name: u.name.clone(),
+            }),
+            promotion_override_reason: app.promotion_override_reason.clone(),
             reviewed_by: reviewer.map(|u| ReviewerView {
                 id: u.pid,
                 name: u.name.clone(),
@@ -196,8 +236,12 @@ impl AttendeeView {
         let event_status: EventStatus = event.status_enum()?;
         let registered_at =
             confirmation_timestamp(reg_status, &row.participation, row.application.as_ref());
-        let application =
-            AdminApplicationDetailView::from_opt(row.application.as_ref(), row.reviewer.as_ref());
+        let application = AdminApplicationDetailView::from_opt(
+            row.application.as_ref(),
+            row.reviewer.as_ref(),
+            row.source_submission_pid,
+            row.promoted_by_user.as_ref(),
+        );
         Ok(Self {
             id: row.participation.pid,
             status: row.participation.status,
@@ -223,6 +267,7 @@ impl AttendeeView {
 /// Status & capacity summary of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6).
 #[derive(Debug, Serialize)]
 pub struct AttendeeSummaryView {
+    pub waitlisted: i64,
     pub pending: i64,
     pub registered: i64,
     pub rejected: i64,
@@ -234,6 +279,7 @@ pub struct AttendeeSummaryView {
 impl From<AttendeeSummary> for AttendeeSummaryView {
     fn from(s: AttendeeSummary) -> Self {
         Self {
+            waitlisted: s.waitlisted,
             pending: s.pending,
             registered: s.registered,
             rejected: s.rejected,
@@ -301,6 +347,7 @@ impl AdminRegistrationView {
         event: &events::Model,
         applicant: &users::Model,
         reviewer: Option<&users::Model>,
+        audit: (Option<Uuid>, Option<&users::Model>),
         can_approve: bool,
         can_reject: bool,
         approve_blocked_reason: Option<String>,
@@ -336,7 +383,12 @@ impl AdminRegistrationView {
                 registered_count: event.registered_count,
                 seats_remaining: std::cmp::max(0, event.capacity - event.registered_count),
             },
-            application: AdminApplicationDetailView::from_opt(application, reviewer),
+            application: AdminApplicationDetailView::from_opt(
+                application,
+                reviewer,
+                audit.0,
+                audit.1,
+            ),
             review: AdminReviewHintsView {
                 can_approve,
                 can_reject,
@@ -354,17 +406,23 @@ impl AdminRegistrationView {
             &row.event,
             &row.applicant,
             row.reviewer.as_ref(),
+            (row.source_submission_pid, row.promoted_by_user.as_ref()),
             row.can_approve,
             row.can_reject,
             row.approve_blocked_reason.map(|r| r.as_str().to_string()),
         )
     }
 
-    /// Build from an `AttendeeReviewOutcome` (`API-50`, `API-51`).
+    /// Build from an `AttendeeReviewOutcome` (`API-50`, `API-51`); `audit` is
+    /// `registrations::audit_extras` of the outcome application.
     ///
     /// # Errors
     /// `Internal` when a stored status is unknown.
-    pub fn from_outcome(outcome: &AttendeeReviewOutcome, admin: &Actor) -> Result<Self, AppError> {
+    pub fn from_outcome(
+        outcome: &AttendeeReviewOutcome,
+        admin: &Actor,
+        audit: (Option<Uuid>, Option<&users::Model>),
+    ) -> Result<Self, AppError> {
         let block_reason = compute_approve_block_reason(
             admin,
             &outcome.applicant,
@@ -385,6 +443,7 @@ impl AdminRegistrationView {
             &outcome.event,
             &outcome.applicant,
             outcome.reviewer.as_ref(),
+            audit,
             can_approve,
             can_reject,
             block_reason.map(|r| r.as_str().to_string()),

@@ -211,10 +211,12 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "event",
                 "id",
                 "registered_at",
-                "status"
+                "status",
+                "waitlist_position"
             ]
         );
         assert_eq!(body["status"], "pending");
+        assert_eq!(body["waitlist_position"], Value::Null);
         assert_eq!(body["effective_status"], "pending");
         assert!(body["applied_at"].as_str().unwrap().ends_with('Z'));
         assert_eq!(body["registered_at"], Value::Null);
@@ -226,6 +228,10 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             body["application"],
             json!({
                 "reason": VALID_REASON,
+                "source_type": "direct",
+                "source_speaker_submission_id": null,
+                "waitlisted_at": null,
+                "promoted_at": null,
                 "reviewed_at": null,
                 "review_note": null
             })

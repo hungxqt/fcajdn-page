@@ -196,7 +196,18 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         );
         assert_eq!(
             sorted_keys(&r1.body["application"]),
-            ["reason", "review_note", "reviewed_at", "reviewed_by"]
+            [
+                "promoted_at",
+                "promoted_by",
+                "promotion_override_reason",
+                "reason",
+                "review_note",
+                "reviewed_at",
+                "reviewed_by",
+                "source_speaker_submission_id",
+                "source_type",
+                "waitlisted_at"
+            ]
         );
         assert_eq!(
             sorted_keys(&r1.body["review"]),

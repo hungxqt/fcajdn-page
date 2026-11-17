@@ -22,18 +22,21 @@ use crate::{
         listing::PageParams,
         valid_json::{
             double_option, https_required, multi_line, multi_line_present, present, single_line,
-            single_line_nonempty_opt, single_line_present, ValidJson, ValidQuery,
+            single_line_nonempty_opt, single_line_present, OptionalValidJson, ValidJson,
+            ValidQuery,
         },
     },
     models::events::LocationType,
     services::{
         events::{self, EventPatch, ListScope, LocationInput, NewEvent},
         registrations::{self, AttendeeFilter},
+        waitlist,
     },
     views::{
         common::ListResponse,
         events::{AdminEventSummaryView, AdminEventView},
         registrations::{AttendeeView, AttendeesListResponse},
+        waitlist::PromoteNextView,
     },
 };
 
@@ -218,7 +221,8 @@ async fn admin_event_view(
     event: &crate::models::events::Model,
 ) -> Result<AdminEventView> {
     let pending = events::pending_application_count_for_admin(ctx, actor, event.id).await?;
-    Ok(AdminEventView::new(event, pending))
+    let (waitlisted, available) = events::waitlist_figures_for_admin(ctx, actor, event).await?;
+    Ok(AdminEventView::new(event, pending, waitlisted, available))
 }
 
 /// `GET /api/v1/admin/events` (API-30): every event, drafts included.
@@ -231,7 +235,12 @@ async fn index(
     let (filter, page) = query.into_filter(ListScope::Own)?;
     let rows = events::list_admin_with_pending_counts(&ctx, &admin.actor, filter, &page).await?;
     format::json(ListResponse::from_page(rows, |row| {
-        AdminEventSummaryView::new(&row.event, row.pending_application_count)
+        AdminEventSummaryView::new(
+            &row.event,
+            row.pending_application_count,
+            row.waitlisted_count,
+            row.waitlist_available,
+        )
     }))
 }
 
@@ -310,7 +319,7 @@ async fn create(
         event
     };
 
-    let view = AdminEventView::new(&event, 0);
+    let view = AdminEventView::new(&event, 0, 0, false);
     format::render()
         .status(201)
         .header("Location", format!("/api/v1/admin/events/{}", event.pid))
@@ -398,6 +407,26 @@ async fn cancel(
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
+/// Body of `POST /admin/events/{event_id}/waitlist/promote-next` (API-68); `{}` is allowed.
+#[derive(Debug, Default, Deserialize, Validate)]
+pub struct PromoteNextParams {
+    #[serde(default)]
+    pub count: Option<i64>,
+}
+
+/// `POST /api/v1/admin/events/{event_id}/waitlist/promote-next` (API-68). Promotes waiting-list
+/// entries to `pending` (awaiting review, not a seat).
+#[debug_handler]
+async fn promote_next(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    OptionalValidJson(params): OptionalValidJson<PromoteNextParams>,
+) -> Result<Response> {
+    let outcome = waitlist::promote_next(&ctx, &admin.actor, &event_id, params.count).await?;
+    format::json(PromoteNextView::from_outcome(&outcome))
+}
+
 /// `GET /api/v1/admin/events/{event_id}/registrations` (API-36).
 #[debug_handler]
 async fn attendees(
@@ -435,4 +464,5 @@ pub fn routes() -> Routes {
         .add("/{event_id}/publish", post(publish))
         .add("/{event_id}/cancel", post(cancel))
         .add("/{event_id}/registrations", get(attendees))
+        .add("/{event_id}/waitlist/promote-next", post(promote_next))
 }

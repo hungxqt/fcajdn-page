@@ -248,6 +248,12 @@ pub async fn waitlist_position<C: ConnectionTrait>(
     waitlist_position_for_event(db, part, &event).await
 }
 
+/// `published` and `now < coalesce(registration_closes_at, starts_at)`.
+fn registration_window_open(event: &events::Model) -> bool {
+    event.status == EventStatus::Published.as_str()
+        && Utc::now() < event.registration_closes_at.unwrap_or(event.starts_at)
+}
+
 /// `registration_window.waitlist_available` (D9): `published` and the registration window is open
 /// and (`registered_count >= capacity` or an eligible waitlisted row exists).
 ///
@@ -257,17 +263,86 @@ pub async fn waitlist_available<C: ConnectionTrait>(
     db: &C,
     event: &events::Model,
 ) -> Result<bool, AppError> {
-    if event.status != EventStatus::Published.as_str() {
-        return Ok(false);
-    }
-    let closes_at = event.registration_closes_at.unwrap_or(event.starts_at);
-    if Utc::now() >= closes_at {
+    if !registration_window_open(event) {
         return Ok(false);
     }
     if event.registered_count >= event.capacity {
         return Ok(true);
     }
     Ok(eligible_waitlist_count(db, event.id).await? > 0)
+}
+
+/// [`waitlist_available`] for several events with one query, keyed by event id (list views).
+///
+/// # Errors
+/// A database error.
+pub async fn waitlist_available_for_events<C: ConnectionTrait>(
+    db: &C,
+    events: &[&events::Model],
+) -> Result<HashMap<i64, bool>, AppError> {
+    let mut available: HashMap<i64, bool> = HashMap::with_capacity(events.len());
+    let mut to_check = Vec::new();
+    for event in events {
+        if !registration_window_open(event) {
+            available.insert(event.id, false);
+        } else if event.registered_count >= event.capacity {
+            available.insert(event.id, true);
+        } else {
+            to_check.push(event.id);
+        }
+    }
+    if !to_check.is_empty() {
+        let rows: Vec<i64> = event_participations::Entity::find()
+            .select_only()
+            .column(event_participations::Column::EventId)
+            .distinct()
+            .join(JoinType::InnerJoin, ParticipationRelation::Users.def())
+            .filter(event_participations::Column::EventId.is_in(to_check.iter().copied()))
+            .filter(
+                event_participations::Column::ParticipationType
+                    .eq(ParticipationType::Attendee.as_str()),
+            )
+            .filter(
+                event_participations::Column::Status.eq(RegistrationStatus::Waitlisted.as_str()),
+            )
+            .filter(users::Column::Status.eq(AccountStatus::Active.as_str()))
+            .into_tuple::<i64>()
+            .all(db)
+            .await?;
+        for id in to_check {
+            available.insert(id, rows.contains(&id));
+        }
+    }
+    Ok(available)
+}
+
+/// Number of attendee `waitlisted` rows per event (Admin-only `waitlisted_count`, design 8.5.1);
+/// events without any are absent from the map.
+///
+/// # Errors
+/// A database error.
+pub async fn waitlisted_counts_for_events<C: ConnectionTrait>(
+    db: &C,
+    event_ids: &[i64],
+) -> Result<HashMap<i64, i64>, AppError> {
+    if event_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows: Vec<(i64, i64)> = event_participations::Entity::find()
+        .select_only()
+        .column(event_participations::Column::EventId)
+        .column_as(event_participations::Column::Id.count(), "cnt")
+        .filter(event_participations::Column::EventId.is_in(event_ids.iter().copied()))
+        .filter(
+            event_participations::Column::ParticipationType
+                .eq(ParticipationType::Attendee.as_str()),
+        )
+        .filter(event_participations::Column::Status.eq(RegistrationStatus::Waitlisted.as_str()))
+        .group_by(event_participations::Column::EventId)
+        .into_tuple::<(i64, i64)>()
+        .all(db)
+        .await?;
+    Ok(rows.into_iter().collect())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -403,8 +478,13 @@ pub async fn promote_eligible_in_tx(
     }
     let part_ids: Vec<i64> = candidates.iter().map(|c| c.id).collect();
     let mut apps = lock_applications(tx, &part_ids).await?;
-    let user_ids: Vec<i64> = candidates.iter().map(|c| c.user_id).collect();
-    crate::models::users::Model::find_by_ids_for_share(tx, &user_ids).await?;
+    // No `users FOR SHARE` here: auto mode writes `promoted_by = NULL` (nothing to protect with an
+    // FK), the active filter is the plain join above, and a second user-lock batch would invert the
+    // lock order against `admin_users` role/suspend transactions (the caller may already hold user
+    // locks).
+    //
+    // The acting admin's own waitlisted row may be promoted here on purpose: auto-promotion is
+    // FIFO-fair, and approving that row still needs another admin (self-action guard on API-50).
 
     let mut outbox_ids = Vec::new();
     for part in &candidates {

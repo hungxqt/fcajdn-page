@@ -17,7 +17,9 @@ use crate::{
         event_participations as participation_model,
         events::EventStatus,
         speaker_profiles,
+        speaker_submission_fallbacks::{IntentStatus, Model as FallbackModel},
     },
+    services::speaker_submissions::FallbackSnapshot,
     views::common::rfc3339,
 };
 
@@ -134,6 +136,114 @@ fn speaker_effective_status_or_warn(
     }
 }
 
+/// Attendee fallback block of a speaker submission (design 8.8.1, D6). Always present; a
+/// submission without a fallback row is `requested: false` with everything else `null`.
+/// `reason` is private: only the owner and Admin views carry this struct.
+#[derive(Debug, Clone, Serialize)]
+pub struct AttendeeFallbackView {
+    pub requested: bool,
+    pub reason: Option<String>,
+    pub intent_status: Option<String>,
+    pub effective_status: Option<String>,
+    pub outcome_reason: Option<String>,
+    pub requested_at: Option<String>,
+    pub resolved_at: Option<String>,
+    pub activated_registration_id: Option<Uuid>,
+    pub activated_participation_status: Option<String>,
+}
+
+impl AttendeeFallbackView {
+    /// The block of a submission that never opted in.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            requested: false,
+            reason: None,
+            intent_status: None,
+            effective_status: None,
+            outcome_reason: None,
+            requested_at: None,
+            resolved_at: None,
+            activated_registration_id: None,
+            activated_participation_status: None,
+        }
+    }
+
+    /// Derive the block: a still `requested` intent on a `cancelled`/`completed`/started event is
+    /// shown as `unavailable` with the matching `outcome_reason`, otherwise the stored values.
+    #[must_use]
+    pub fn build(
+        fallback: Option<&FallbackModel>,
+        activated: Option<&event_participations::Model>,
+        event: &events::Model,
+    ) -> Self {
+        let Some(fb) = fallback else {
+            return Self::none();
+        };
+        let still_requested = fb.intent_status == IntentStatus::Requested.as_str();
+        let derived_reason = if still_requested {
+            match event.status.as_str() {
+                "cancelled" => Some("event_cancelled"),
+                "completed" => Some("event_completed"),
+                _ if Utc::now() >= event.starts_at => Some("event_started"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let (effective_status, outcome_reason) = match derived_reason {
+            Some(reason) => (
+                IntentStatus::Unavailable.as_str().to_string(),
+                Some(reason.to_string()),
+            ),
+            None => (fb.intent_status.clone(), fb.outcome_reason.clone()),
+        };
+        Self {
+            requested: still_requested,
+            reason: Some(fb.attendee_reason.clone()),
+            intent_status: Some(fb.intent_status.clone()),
+            effective_status: Some(effective_status),
+            outcome_reason,
+            requested_at: Some(rfc3339(fb.requested_at)),
+            resolved_at: fb.resolved_at.map(rfc3339),
+            activated_registration_id: activated.map(|p| p.pid),
+            activated_participation_status: activated.map(|p| p.status.clone()),
+        }
+    }
+
+    /// Build from the snapshot a service call returned.
+    #[must_use]
+    pub fn from_snapshot(snapshot: &FallbackSnapshot, event: &events::Model) -> Self {
+        Self::build(
+            snapshot.fallback.as_ref(),
+            snapshot.activated_participation.as_ref(),
+            event,
+        )
+    }
+}
+
+/// Admin queue summary of the fallback block (API-38, design 8.9): no `reason`.
+#[derive(Debug, Clone, Serialize)]
+pub struct AttendeeFallbackSummaryView {
+    pub requested: bool,
+    pub intent_status: Option<String>,
+    pub effective_status: Option<String>,
+    pub outcome_reason: Option<String>,
+    pub activated_registration_id: Option<Uuid>,
+}
+
+impl From<&AttendeeFallbackView> for AttendeeFallbackSummaryView {
+    fn from(full: &AttendeeFallbackView) -> Self {
+        Self {
+            requested: full.requested,
+            intent_status: full.intent_status.clone(),
+            effective_status: full.effective_status.clone(),
+            outcome_reason: full.outcome_reason.clone(),
+            activated_registration_id: full.activated_registration_id,
+        }
+    }
+}
+
 /// View of a speaker proposal for its author (API-21 to API-25).
 #[derive(Debug, Serialize)]
 pub struct SpeakerSubmissionView {
@@ -148,6 +258,7 @@ pub struct SpeakerSubmissionView {
     pub status: String,
     pub effective_status: String,
     pub review_note: Option<String>,
+    pub attendee_fallback: AttendeeFallbackView,
     pub can_edit: bool,
     pub can_manage_files: bool,
     pub file: Option<SubmissionFileView>,
@@ -194,6 +305,7 @@ impl SpeakerSubmissionView {
             status: part.status.clone(),
             effective_status,
             review_note: sub.review_note.clone(),
+            attendee_fallback: AttendeeFallbackView::none(),
             can_edit,
             can_manage_files,
             file: None,
@@ -206,6 +318,12 @@ impl SpeakerSubmissionView {
     #[must_use]
     pub fn with_file(mut self, file: Option<&speaker_submission_files::Model>) -> Self {
         self.file = file.map(SubmissionFileView::new);
+        self
+    }
+
+    #[must_use]
+    pub fn with_fallback(mut self, fallback: AttendeeFallbackView) -> Self {
+        self.attendee_fallback = fallback;
         self
     }
 }
@@ -255,6 +373,7 @@ pub struct AdminSpeakerSubmissionView {
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
+    pub attendee_fallback: AttendeeFallbackView,
     pub file: Option<SubmissionFileView>,
     pub submitted_at: String,
     pub updated_at: String,
@@ -290,6 +409,7 @@ impl AdminSpeakerSubmissionView {
             }),
             reviewed_at: sub.reviewed_at.map(rfc3339),
             review_note: sub.review_note.clone(),
+            attendee_fallback: AttendeeFallbackView::none(),
             file: None,
             submitted_at: rfc3339(sub.submitted_at),
             updated_at: rfc3339(sub.updated_at),
@@ -299,6 +419,12 @@ impl AdminSpeakerSubmissionView {
     #[must_use]
     pub fn with_file(mut self, file: Option<&speaker_submission_files::Model>) -> Self {
         self.file = file.map(SubmissionFileView::new);
+        self
+    }
+
+    #[must_use]
+    pub fn with_fallback(mut self, fallback: AttendeeFallbackView) -> Self {
+        self.attendee_fallback = fallback;
         self
     }
 }
@@ -314,6 +440,7 @@ pub struct AdminSpeakerSubmissionSummaryView {
     pub status: String,
     pub effective_status: String,
     pub has_file: bool,
+    pub attendee_fallback: AttendeeFallbackSummaryView,
     pub submitted_at: String,
     pub reviewed_at: Option<String>,
 }
@@ -338,6 +465,7 @@ impl AdminSpeakerSubmissionSummaryView {
             status: part.status.clone(),
             effective_status,
             has_file: false,
+            attendee_fallback: AttendeeFallbackSummaryView::from(&AttendeeFallbackView::none()),
             submitted_at: rfc3339(sub.submitted_at),
             reviewed_at: sub.reviewed_at.map(rfc3339),
         }
@@ -346,6 +474,12 @@ impl AdminSpeakerSubmissionSummaryView {
     #[must_use]
     pub fn with_has_file(mut self, has_file: bool) -> Self {
         self.has_file = has_file;
+        self
+    }
+
+    #[must_use]
+    pub fn with_fallback(mut self, fallback: &AttendeeFallbackView) -> Self {
+        self.attendee_fallback = AttendeeFallbackSummaryView::from(fallback);
         self
     }
 }

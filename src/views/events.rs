@@ -27,11 +27,15 @@ pub struct SpeakerApplicationWindowView {
 pub struct RegistrationWindowView {
     pub closes_at: Option<String>,
     pub is_open: bool,
+    /// v1.7: the window is open and the event is full or has an eligible waiting list (never a
+    /// waiting-list size).
+    pub waitlist_available: bool,
 }
 
 fn build_registration_window(
     event: &events::Model,
     now: chrono::DateTime<Utc>,
+    waitlist_available: bool,
 ) -> RegistrationWindowView {
     let deadline = event
         .registration_closes_at
@@ -40,6 +44,7 @@ fn build_registration_window(
     RegistrationWindowView {
         closes_at: event.registration_closes_at.map(rfc3339),
         is_open: event.status == "published" && now < deadline,
+        waitlist_available,
     }
 }
 
@@ -65,14 +70,19 @@ pub struct ViewerParticipationView {
     #[serde(rename = "type")]
     pub kind: String,
     pub status: String,
+    pub effective_status: String,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
+    /// 1-based FIFO position for the viewer's own `waitlisted` row, otherwise `null` (v1.7).
+    pub waitlist_position: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct ViewerView {
     pub participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
+    /// v1.7: `waitlist_available`, no active participation and an active actor.
+    pub can_join_waitlist: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -110,6 +120,8 @@ impl EventView {
         viewer_is_admin: bool,
         viewer_participation: Option<ViewerParticipationView>,
         is_guest: bool,
+        waitlist_available: bool,
+        can_join_waitlist: bool,
     ) -> Self {
         let show_online_url = policies::can_view_online_url(
             viewer_is_admin,
@@ -119,7 +131,7 @@ impl EventView {
         );
 
         let now = Utc::now();
-        let registration_window = build_registration_window(event, now);
+        let registration_window = build_registration_window(event, now, waitlist_available);
         let speaker_application_window = build_speaker_application_window(event, now);
 
         let viewer = if is_guest {
@@ -128,6 +140,7 @@ impl EventView {
             Some(ViewerView {
                 participation: viewer_participation,
                 can_manage: viewer_is_admin,
+                can_join_waitlist,
             })
         };
 
@@ -195,9 +208,9 @@ pub struct EventSummaryView {
 
 impl EventSummaryView {
     #[must_use]
-    pub fn new(event: &events::Model) -> Self {
+    pub fn new(event: &events::Model, waitlist_available: bool) -> Self {
         let now = Utc::now();
-        let registration_window = build_registration_window(event, now);
+        let registration_window = build_registration_window(event, now, waitlist_available);
         let speaker_application_window = build_speaker_application_window(event, now);
 
         Self {
@@ -233,38 +246,55 @@ impl EventSummaryView {
 }
 
 /// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`): `EventView` plus
-/// `pending_application_count` (never exposed on public `EventView` per design 8.5.1).
+/// `pending_application_count` and `waitlisted_count` (never exposed on public `EventView` per
+/// design 8.5.1). The embedded `viewer.can_join_waitlist` is always `false`: the admin views are
+/// not a join decision surface.
 #[derive(Debug, Serialize)]
 pub struct AdminEventView {
     #[serde(flatten)]
     pub event: EventView,
     pub pending_application_count: i64,
+    pub waitlisted_count: i64,
 }
 
 impl AdminEventView {
     #[must_use]
-    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
+    pub fn new(
+        event: &events::Model,
+        pending_application_count: i64,
+        waitlisted_count: i64,
+        waitlist_available: bool,
+    ) -> Self {
         Self {
-            event: EventView::new(event, true, None, false),
+            event: EventView::new(event, true, None, false, waitlist_available, false),
             pending_application_count,
+            waitlisted_count,
         }
     }
 }
 
-/// Admin list item (`API-30`): `EventSummaryView` plus `pending_application_count`.
+/// Admin list item (`API-30`): `EventSummaryView` plus `pending_application_count` and
+/// `waitlisted_count`.
 #[derive(Debug, Serialize)]
 pub struct AdminEventSummaryView {
     #[serde(flatten)]
     pub event: EventSummaryView,
     pub pending_application_count: i64,
+    pub waitlisted_count: i64,
 }
 
 impl AdminEventSummaryView {
     #[must_use]
-    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
+    pub fn new(
+        event: &events::Model,
+        pending_application_count: i64,
+        waitlisted_count: i64,
+        waitlist_available: bool,
+    ) -> Self {
         Self {
-            event: EventSummaryView::new(event),
+            event: EventSummaryView::new(event, waitlist_available),
             pending_application_count,
+            waitlisted_count,
         }
     }
 }
