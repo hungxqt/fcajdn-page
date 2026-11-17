@@ -436,6 +436,7 @@ mod tests {
         for directive in [
             "default-src 'self'",
             "script-src 'self'",
+            "worker-src 'self' blob:",
             "connect-src 'self' https://storage.example.com",
             "img-src 'self' blob:",
             "style-src 'self'",
@@ -459,6 +460,7 @@ mod tests {
             !csp.contains("unsafe-inline") && !csp.contains("unsafe-eval"),
             "{csp}"
         );
+        assert_eq!(get("permissions-policy"), "camera=(self), microphone=()");
         assert_eq!(get("referrer-policy"), "no-referrer");
         assert_eq!(get("x-frame-options"), "DENY");
         assert_eq!(get("cross-origin-opener-policy"), "same-origin");

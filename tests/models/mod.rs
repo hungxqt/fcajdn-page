@@ -6,3 +6,7 @@ mod notifications;
 
 mod speaker_submission_fallbacks;
 mod users;
+
+mod event_tickets;
+
+mod event_check_ins;

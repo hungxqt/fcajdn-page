@@ -238,7 +238,7 @@ async fn tc_mig_13_v17_upgrade_from_v16_preserves_data_and_validates_constraints
 
         let before = row_checksums(&db).await;
 
-        Migrator::up(&db, None)
+        Migrator::up(&db, Some(2))
             .await
             .expect("m20261701 and m20261702 succeed");
         assert_eq!(
@@ -944,9 +944,9 @@ async fn tc_mig_14_v17_constraints_unique_indexes_and_notification_types() {
 #[allow(clippy::too_many_lines)]
 async fn tc_mig_15_v17_reconciliation_clean_and_dev_only_down_round_trip() {
     with_isolated_migration_db(|db, db_url, admin_url| async move {
-        Migrator::up(&db, None)
+        Migrator::up(&db, Some(19))
             .await
-            .expect("all migrations succeed");
+            .expect("v1.7 migrations succeed");
 
         let admin = insert_user(&db, "adm15@v17.test", "admin").await;
         let ua = insert_user(&db, "a15@v17.test", "user").await;
@@ -1050,8 +1050,8 @@ async fn tc_mig_15_v17_reconciliation_clean_and_dev_only_down_round_trip() {
         );
 
         // The round trip is repeatable: up again equals a fresh v1.7 schema.
-        Migrator::up(&db, None).await.expect("re-apply v1.7");
-        Migrator::up(&parity_db, None)
+        Migrator::up(&db, Some(2)).await.expect("re-apply v1.7");
+        Migrator::up(&parity_db, Some(2))
             .await
             .expect("fresh v1.7 schema");
         assert_eq!(schema_sigs(&db).await, schema_sigs(&parity_db).await);

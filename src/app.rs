@@ -17,10 +17,10 @@ use crate::{
     controllers,
     models::_entities::{
         account_verification_audits, attendee_applications, email_notifications,
-        email_ownership_policies, email_ownership_policy_audits, event_participations, events,
-        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
-        speaker_submission_fallbacks, speaker_submission_files, speaker_submissions, user_avatars,
-        users,
+        email_ownership_policies, email_ownership_policy_audits, event_check_ins,
+        event_participations, event_tickets, events, notification_preferences, outbox_events,
+        speaker_applications, speaker_profiles, speaker_submission_fallbacks,
+        speaker_submission_files, speaker_submissions, user_avatars, users,
     },
     services::rate_limiter::RateLimiter,
     settings::AppSettings,
@@ -77,6 +77,8 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::admin_check_ins::routes())
+            .add_route(controllers::tickets::routes())
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
@@ -134,6 +136,7 @@ impl Hooks for App {
 
     #[allow(unused_variables)]
     fn register_tasks(tasks: &mut Tasks) {
+        tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
@@ -162,6 +165,8 @@ impl Hooks for App {
         // 11. user_avatars, account_verification_audits, email_ownership_policy_audits, and
         //     email_ownership_policies reference users (ON DELETE RESTRICT)
         // 12. users is the root parent
+        truncate_table(&ctx.db, event_check_ins::Entity).await?;
+        truncate_table(&ctx.db, event_tickets::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_fallbacks::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;

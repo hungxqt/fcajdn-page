@@ -248,6 +248,7 @@ impl From<&AttendeeFallbackView> for AttendeeFallbackSummaryView {
 #[derive(Debug, Serialize)]
 pub struct SpeakerSubmissionView {
     pub id: Uuid,
+    pub participation_id: Uuid,
     pub event: SubmissionEventView,
     pub topic_title: String,
     pub topic_description: Option<String>,
@@ -295,6 +296,7 @@ impl SpeakerSubmissionView {
 
         Self {
             id: sub.pid,
+            participation_id: part.pid,
             event: SubmissionEventView::new(event),
             topic_title: sub.topic_title.clone(),
             topic_description: sub.topic_description.clone(),
@@ -585,5 +587,68 @@ mod tests {
             compute_speaker_effective_status(&sample_part("corrupt"), &sample_event("published")),
             Err(AppError::Internal(_))
         ));
+    }
+
+    #[test]
+    fn owner_speaker_submission_view_exposes_participation_id_and_exact_keys() {
+        let now = Utc::now().with_timezone(&FixedOffset::east_opt(0).expect("utc"));
+        let event = sample_event("published");
+        let part = sample_part("approved");
+        let sub = speaker_submissions::Model {
+            id: 10,
+            pid: Uuid::new_v4(),
+            participation_id: part.id,
+            participation_type: "speaker".to_string(),
+            topic_title: "Talk".to_string(),
+            topic_description: None,
+            speaker_bio: None,
+            tags: Vec::new(),
+            estimated_duration_minutes: None,
+            notes_to_admin: None,
+            reviewed_by: None,
+            reviewed_at: None,
+            review_note: None,
+            submitted_at: now,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let view = SpeakerSubmissionView::new(&sub, &part, &event);
+        let val = serde_json::to_value(&view).expect("serialize SpeakerSubmissionView");
+        assert_eq!(val["id"], sub.pid.to_string());
+        assert_eq!(val["participation_id"], part.pid.to_string());
+        assert_ne!(val["id"], val["participation_id"]);
+
+        let mut keys: Vec<&str> = val
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            [
+                "attendee_fallback",
+                "can_edit",
+                "can_manage_files",
+                "effective_status",
+                "estimated_duration_minutes",
+                "event",
+                "file",
+                "id",
+                "notes_to_admin",
+                "participation_id",
+                "review_note",
+                "reviewed_at",
+                "speaker_bio",
+                "status",
+                "submitted_at",
+                "tags",
+                "topic_description",
+                "topic_title",
+                "updated_at",
+            ]
+        );
     }
 }

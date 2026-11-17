@@ -22,7 +22,7 @@ const fn default_page_size() -> u64 {
 
 /// `#[serde(flatten)]` buffers values as strings, so a plain `u64` field fails on
 /// `serde_urlencoded` input ("invalid type: string"). Accept both a number and a numeric string.
-fn lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+pub(crate) fn lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
     struct V;
     impl de::Visitor<'_> for V {
         type Value = u64;

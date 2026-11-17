@@ -33,6 +33,8 @@ pub enum AppError {
     NotFound,
     /// 404 `avatar_unavailable`. Active avatar row exists, but object is missing in storage.
     AvatarUnavailable,
+    /// 404 `ticket_not_found`. Ticket absent or belongs to another selected event.
+    TicketNotFound,
     /// 412 `avatar_version_conflict`.
     AvatarVersionConflict,
     /// 413 `payload_too_large`.
@@ -126,6 +128,15 @@ pub enum AppError {
     AvatarUploadRetired,
     /// 409 `avatar_already_committed`.
     AvatarAlreadyCommitted,
+    /// 409 `ticket_not_issued`. Own participation exists, without an issued ticket.
+    TicketNotIssued,
+    /// 409 `participation_ineligible`. Participation is not approved/confirmed for admission.
+    ParticipationIneligible,
+    /// 409 `participant_suspended`. Participant account is suspended.
+    ParticipantSuspended,
+    /// 409 `check_in_unavailable`. `reason` becomes `errors.reason`
+    /// (`not_published`, `cancelled`, `completed`, `not_open`, or `ended`).
+    CheckInUnavailable { reason: &'static str },
     /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
     StoragePermissionDenied(String),
     /// 503 `service_unavailable` after definite post-insert avatar upload retirement.
@@ -149,7 +160,9 @@ impl AppError {
             | Self::AccountSuspended
             | Self::Forbidden
             | Self::CannotReviewOwnSubmission => StatusCode::FORBIDDEN,
-            Self::NotFound | Self::AvatarUnavailable => StatusCode::NOT_FOUND,
+            Self::NotFound | Self::AvatarUnavailable | Self::TicketNotFound => {
+                StatusCode::NOT_FOUND
+            }
             Self::AvatarVersionConflict => StatusCode::PRECONDITION_FAILED,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
@@ -187,7 +200,11 @@ impl AppError {
             | Self::AvatarUploadInProgress { .. }
             | Self::AvatarUploadExpired { .. }
             | Self::AvatarUploadRetired
-            | Self::AvatarAlreadyCommitted => StatusCode::CONFLICT,
+            | Self::AvatarAlreadyCommitted
+            | Self::TicketNotIssued
+            | Self::ParticipationIneligible
+            | Self::ParticipantSuspended
+            | Self::CheckInUnavailable { .. } => StatusCode::CONFLICT,
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -209,6 +226,7 @@ impl AppError {
             Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
             Self::NotFound => "not_found",
             Self::AvatarUnavailable => "avatar_unavailable",
+            Self::TicketNotFound => "ticket_not_found",
             Self::AvatarVersionConflict => "avatar_version_conflict",
             Self::PayloadTooLarge => "payload_too_large",
             Self::UnsupportedMediaType => "unsupported_media_type",
@@ -249,6 +267,10 @@ impl AppError {
             Self::AvatarUploadExpired { .. } => "avatar_upload_expired",
             Self::AvatarUploadRetired => "avatar_upload_retired",
             Self::AvatarAlreadyCommitted => "avatar_already_committed",
+            Self::TicketNotIssued => "ticket_not_issued",
+            Self::ParticipationIneligible => "participation_ineligible",
+            Self::ParticipantSuspended => "participant_suspended",
+            Self::CheckInUnavailable { .. } => "check_in_unavailable",
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => "service_unavailable",
@@ -273,6 +295,7 @@ impl AppError {
             }
             Self::NotFound => "Resource was not found",
             Self::AvatarUnavailable => "Ảnh đại diện hiện không khả dụng.",
+            Self::TicketNotFound => "Không tìm thấy vé trong sự kiện đã chọn.",
             Self::AvatarVersionConflict => {
                 "Phiên bản ảnh đại diện đã thay đổi. Vui lòng tải lại trang và thử lại."
             }
@@ -343,6 +366,10 @@ impl AppError {
                 "Phiên tải ảnh đại diện này đã kết thúc và không thể tiếp tục."
             }
             Self::AvatarAlreadyCommitted => "Ảnh đại diện của lần tải này đã được lưu thành công.",
+            Self::TicketNotIssued => "Chưa có vé cho lượt tham gia này.",
+            Self::ParticipationIneligible => "Lượt tham gia không đủ điều kiện check-in.",
+            Self::ParticipantSuspended => "Tài khoản của người tham dự đã bị khóa.",
+            Self::CheckInUnavailable { .. } => "Sự kiện hiện không trong thời gian check-in.",
             Self::ServiceUnavailableUploadRetired { .. } => {
                 "Không lưu được ảnh. Ảnh cũ vẫn giữ nguyên, bạn có thể thử lại ngay."
             }
@@ -535,6 +562,7 @@ impl From<AppError> for loco_rs::Error {
                     AppError::EventNotOpenForSpeakerApplications { reason } => {
                         Some(json!({ "reason": reason }))
                     }
+                    AppError::CheckInUnavailable { reason } => Some(json!({ "reason": reason })),
                     AppError::SubmissionNotPending {
                         status: Some(status),
                     } => Some(json!({ "status": status })),
@@ -1124,6 +1152,31 @@ mod tests {
                 AppError::AvatarAlreadyCommitted,
                 StatusCode::CONFLICT,
                 "avatar_already_committed",
+            ),
+            (
+                AppError::TicketNotFound,
+                StatusCode::NOT_FOUND,
+                "ticket_not_found",
+            ),
+            (
+                AppError::TicketNotIssued,
+                StatusCode::CONFLICT,
+                "ticket_not_issued",
+            ),
+            (
+                AppError::ParticipationIneligible,
+                StatusCode::CONFLICT,
+                "participation_ineligible",
+            ),
+            (
+                AppError::ParticipantSuspended,
+                StatusCode::CONFLICT,
+                "participant_suspended",
+            ),
+            (
+                AppError::CheckInUnavailable { reason: "not_open" },
+                StatusCode::CONFLICT,
+                "check_in_unavailable",
             ),
             (
                 AppError::ServiceUnavailableUploadRetired {

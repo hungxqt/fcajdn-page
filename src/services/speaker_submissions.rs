@@ -917,14 +917,16 @@ pub async fn admin_approve(
         return Err(AppError::Forbidden);
     }
 
-    // Idempotent 200 if already approved
+    // Idempotent 200 if already approved (ensure durable ticket exists)
     if part.status == "approved" {
+        crate::models::event_tickets::Model::issue_in_tx(&tx, &part).await?;
         let reviewer = if let Some(r_id) = sub.reviewed_by {
             users::Entity::find_by_id(r_id).one(&tx).await?
         } else {
             None
         };
         let snapshot = snapshot_of(&tx, fallback).await?;
+        tx.commit().await?;
         return Ok((sub, part, event, applicant, reviewer, snapshot));
     }
 
@@ -982,6 +984,8 @@ pub async fn admin_approve(
     // A speaker slot supersedes the attendee fallback.
     let fallback = resolve_if_requested(&tx, fallback, OutcomeReason::SpeakerApproved).await?;
     let snapshot = snapshot_of(&tx, fallback).await?;
+
+    crate::models::event_tickets::Model::issue_in_tx(&tx, &updated_part).await?;
 
     tx.commit().await?;
 

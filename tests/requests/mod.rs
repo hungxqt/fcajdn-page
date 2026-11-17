@@ -22,3 +22,7 @@ mod speaker_submissions;
 mod submission_files;
 mod v17_kit;
 mod waitlist;
+
+pub mod tickets;
+
+pub mod admin_check_ins;

@@ -12,3 +12,7 @@ pub mod me;
 pub mod notification_preferences;
 pub mod registrations;
 pub mod speaker_submissions;
+
+pub mod tickets;
+
+pub mod admin_check_ins;

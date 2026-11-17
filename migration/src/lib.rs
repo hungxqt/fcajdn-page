@@ -3,6 +3,7 @@
 pub use sea_orm_migration::prelude::*;
 
 mod m20220101_000001_users;
+mod m20261117_150421_add_event_tickets_and_check_ins;
 mod m20261201_000001_extend_users;
 mod m20261215_000001_speakers;
 mod m20261220_000001_events;
@@ -47,6 +48,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261601_000001_email_ownership_policies::Migration),
             Box::new(m20261701_000001_waitlist_and_speaker_fallback::Migration),
             Box::new(m20261702_000001_waitlist_fallback_notification_types::Migration),
+            Box::new(m20261117_150421_add_event_tickets_and_check_ins::Migration),
             // inject-above (do not remove this comment)
         ]
     }

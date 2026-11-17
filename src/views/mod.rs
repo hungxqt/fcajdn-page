@@ -1,9 +1,11 @@
 pub mod admin;
 pub mod auth;
+pub mod check_ins;
 pub mod common;
 pub mod events;
 pub mod notifications;
 pub mod registrations;
 pub mod speaker_submissions;
+pub mod tickets;
 pub mod users;
 pub mod waitlist;

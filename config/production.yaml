@@ -50,7 +50,8 @@ server:
       # Strict policy the sessionStorage token decision relies on (design 11.2, 11.7, SEC-01).
       # Add the exact asset origins the SPA needs here; never a bare `https:`.
       overrides:
-        Content-Security-Policy: "default-src 'self'; script-src 'self'; connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>; img-src 'self' blob:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Content-Security-Policy: "default-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>; img-src 'self' blob:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Permissions-Policy: "camera=(self), microphone=()"
         Referrer-Policy: "no-referrer"
         X-Frame-Options: "DENY"
         Cross-Origin-Opener-Policy: "same-origin"

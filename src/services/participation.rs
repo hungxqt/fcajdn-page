@@ -612,8 +612,9 @@ pub async fn approve_in_tx_with_outbox(
 
     let mut ctx = lock_application_for_review(tx, admin, pid).await?;
 
-    // Idempotent 200 if already registered (never modify note/reviewer/counter)
+    // Idempotent 200 if already registered (never modify note/reviewer/counter; ensure ticket exists)
     if ctx.part.status == RegistrationStatus::Registered.as_str() {
+        crate::models::event_tickets::Model::issue_in_tx(tx, &ctx.part).await?;
         let reviewer = load_reviewer_opt(
             tx,
             ctx.application.as_ref().and_then(|a| a.reviewed_by),
@@ -697,6 +698,8 @@ pub async fn approve_in_tx_with_outbox(
 
     bump_counter(tx, ctx.event.id).await?;
     ctx.event.registered_count += 1;
+
+    crate::models::event_tickets::Model::issue_in_tx(tx, &updated_part).await?;
 
     let outbox_id = outbox::insert_attendee_application_reviewed(
         tx,
