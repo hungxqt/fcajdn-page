@@ -764,12 +764,20 @@ async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
         .await
         .unwrap();
 
+        // v1.7: a fallback row and a fallback-sourced application (FKs to speaker_submissions).
+        db.execute_unprepared(&format!(
+            "INSERT INTO speaker_submission_fallbacks (pid, submission_id, attendee_reason)              VALUES (gen_random_uuid(), {sub_id}, 'Fallback reason for truncate FK order');              UPDATE attendee_applications SET source_type = 'speaker_fallback',                     source_speaker_submission_id = {sub_id} WHERE participation_id = {att_part_id};"
+        ))
+        .await
+        .unwrap();
+
         let boot = boot_for_db(&db_url).await;
         App::truncate(&boot.app_context)
             .await
             .expect("App::truncate cleans all tables including attendee_applications and speaker_submission_files");
 
         for tbl in [
+            "speaker_submission_fallbacks",
             "speaker_submission_files",
             "speaker_submissions",
             "attendee_applications",
@@ -1355,7 +1363,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         drop(parity_db);
         parity_guard.cleanup_now().await;
 
-        // Forward-only invariant: all 17 versions recorded in `seaql_migrations`, none modified or duplicated.
+        // Forward-only invariant: all 19 versions recorded in `seaql_migrations`, none modified or duplicated.
         let expected_versions = [
             "m20220101_000001_users",
             "m20261201_000001_extend_users",
@@ -1374,6 +1382,8 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "m20261501_000001_account_verification_and_ownership",
             "m20261502_000001_user_avatars",
             "m20261601_000001_email_ownership_policies",
+            "m20261701_000001_waitlist_and_speaker_fallback",
+            "m20261702_000001_waitlist_fallback_notification_types",
         ];
         let applied_versions: Vec<String> = query_all(
             &db,
@@ -1555,7 +1565,36 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "app_runtime must retain INSERT privilege on email_ownership_policy_audits"
         );
 
+        assert!(
+            !query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'DELETE')"
+                ),
+            )
+            .await,
+            "app_runtime must NOT have DELETE privilege on speaker_submission_fallbacks"
+        );
+        assert!(
+            query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'INSERT')"
+                ),
+            )
+            .await
+                && query_scalar_bool(
+                    &db,
+                    &format!(
+                        "SELECT has_table_privilege('{runtime_role}', 'speaker_submission_fallbacks', 'UPDATE')"
+                    ),
+                )
+                .await,
+            "app_runtime must retain INSERT and UPDATE privileges on speaker_submission_fallbacks"
+        );
+
         for sql in [
+            "DELETE FROM speaker_submission_fallbacks WHERE id = -1",
             "DELETE FROM attendee_applications WHERE id = -1",
             "UPDATE account_verification_audits SET reason = 'tamper' WHERE id = -1",
             "DELETE FROM account_verification_audits WHERE id = -1",

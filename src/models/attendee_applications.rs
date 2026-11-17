@@ -14,6 +14,12 @@ pub const REASON_MIN_LENGTH: usize = 10;
 pub const REASON_MAX_LENGTH: usize = 1000;
 pub const REVIEW_NOTE_MIN_LENGTH: usize = 1;
 pub const REVIEW_NOTE_MAX_LENGTH: usize = 1000;
+pub const PROMOTION_OVERRIDE_REASON_MIN_LENGTH: usize = 1;
+pub const PROMOTION_OVERRIDE_REASON_MAX_LENGTH: usize = 500;
+
+/// `attendee_applications.source_type` (design 6.5.1, `ck_attendee_applications_source_type`).
+pub const SOURCE_TYPE_DIRECT: &str = "direct";
+pub const SOURCE_TYPE_SPEAKER_FALLBACK: &str = "speaker_fallback";
 
 /// Reconciliation counts for §19.3.6 attendee application invariants.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -153,7 +159,7 @@ impl Model {
                 "SELECT COUNT(*) AS active_participation_duplicates FROM (
                    SELECT event_id, user_id
                      FROM event_participations
-                    WHERE status IN ('registered', 'pending', 'approved')
+                    WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
                     GROUP BY event_id, user_id
                    HAVING count(*) > 1
                  ) AS dupes",
@@ -187,7 +193,7 @@ impl Model {
                (SELECT COUNT(*) FROM (
                   SELECT event_id, user_id
                     FROM event_participations
-                   WHERE status IN ('registered', 'pending', 'approved')
+                   WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
                    GROUP BY event_id, user_id
                   HAVING count(*) > 1
                 ) AS dupes) AS active_participation_duplicates",

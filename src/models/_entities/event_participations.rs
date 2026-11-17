@@ -33,6 +33,8 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     Events,
+    #[sea_orm(has_many = "super::speaker_submission_fallbacks::Entity")]
+    SpeakerSubmissionFallbacks,
     #[sea_orm(has_many = "super::speaker_submissions::Entity")]
     SpeakerSubmissions,
     #[sea_orm(
@@ -54,6 +56,12 @@ impl Related<super::attendee_applications::Entity> for Entity {
 impl Related<super::events::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::Events.def()
+    }
+}
+
+impl Related<super::speaker_submission_fallbacks::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSubmissionFallbacks.def()
     }
 }
 

@@ -33,6 +33,8 @@ pub struct Model {
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::attendee_applications::Entity")]
+    AttendeeApplications,
     #[sea_orm(
         belongs_to = "super::event_participations::Entity",
         from = "(Column::ParticipationId, Column::ParticipationType)",
@@ -41,6 +43,8 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     EventParticipations,
+    #[sea_orm(has_one = "super::speaker_submission_fallbacks::Entity")]
+    SpeakerSubmissionFallbacks,
     #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
     SpeakerSubmissionFiles,
     #[sea_orm(
@@ -53,9 +57,21 @@ pub enum Relation {
     Users,
 }
 
+impl Related<super::attendee_applications::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::AttendeeApplications.def()
+    }
+}
+
 impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventParticipations.def()
+    }
+}
+
+impl Related<super::speaker_submission_fallbacks::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSubmissionFallbacks.def()
     }
 }
 

@@ -22,6 +22,13 @@ pub struct Model {
     pub review_note: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub source_type: String,
+    pub source_speaker_submission_id: Option<i64>,
+    pub waitlisted_at: Option<DateTimeWithTimeZone>,
+    pub promoted_at: Option<DateTimeWithTimeZone>,
+    pub promoted_by: Option<i64>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub promotion_override_reason: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -35,13 +42,29 @@ pub enum Relation {
     )]
     EventParticipations,
     #[sea_orm(
+        belongs_to = "super::speaker_submissions::Entity",
+        from = "Column::SourceSpeakerSubmissionId",
+        to = "super::speaker_submissions::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Restrict"
+    )]
+    SpeakerSubmissions,
+    #[sea_orm(
+        belongs_to = "super::users::Entity",
+        from = "Column::PromotedBy",
+        to = "super::users::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Restrict"
+    )]
+    Users2,
+    #[sea_orm(
         belongs_to = "super::users::Entity",
         from = "Column::ReviewedBy",
         to = "super::users::Column::Id",
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
-    Users,
+    Users1,
 }
 
 impl Related<super::event_participations::Entity> for Entity {
@@ -50,8 +73,8 @@ impl Related<super::event_participations::Entity> for Entity {
     }
 }
 
-impl Related<super::users::Entity> for Entity {
+impl Related<super::speaker_submissions::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::Users.def()
+        Relation::SpeakerSubmissions.def()
     }
 }

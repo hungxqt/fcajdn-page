@@ -19,6 +19,8 @@ mod m20261402_000001_attendee_notification_types;
 mod m20261501_000001_account_verification_and_ownership;
 mod m20261502_000001_user_avatars;
 mod m20261601_000001_email_ownership_policies;
+mod m20261701_000001_waitlist_and_speaker_fallback;
+mod m20261702_000001_waitlist_fallback_notification_types;
 
 pub struct Migrator;
 
@@ -43,6 +45,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261501_000001_account_verification_and_ownership::Migration),
             Box::new(m20261502_000001_user_avatars::Migration),
             Box::new(m20261601_000001_email_ownership_policies::Migration),
+            Box::new(m20261701_000001_waitlist_and_speaker_fallback::Migration),
+            Box::new(m20261702_000001_waitlist_fallback_notification_types::Migration),
             // inject-above (do not remove this comment)
         ]
     }

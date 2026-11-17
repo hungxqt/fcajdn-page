@@ -4,4 +4,5 @@ mod event_registrations;
 mod events;
 mod notifications;
 
+mod speaker_submission_fallbacks;
 mod users;

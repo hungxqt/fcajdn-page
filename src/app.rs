@@ -19,7 +19,8 @@ use crate::{
         account_verification_audits, attendee_applications, email_notifications,
         email_ownership_policies, email_ownership_policy_audits, event_participations, events,
         notification_preferences, outbox_events, speaker_applications, speaker_profiles,
-        speaker_submission_files, speaker_submissions, user_avatars, users,
+        speaker_submission_fallbacks, speaker_submission_files, speaker_submissions, user_avatars,
+        users,
     },
     services::rate_limiter::RateLimiter,
     settings::AppSettings,
@@ -146,9 +147,10 @@ impl Hooks for App {
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
         // FK order (child before parent, design 6.13, 15.5):
+        // 0. speaker_submission_fallbacks references speaker_submissions and event_participations
         // 1. speaker_submission_files references speaker_submissions and users
-        // 2. speaker_submissions references event_participations and users
-        // 3. attendee_applications references event_participations and users
+        // 2. attendee_applications references event_participations, speaker_submissions, and users
+        // 3. speaker_submissions references event_participations and users
         // 4. email_notifications references events, users, outbox_events
         // 5. outbox_events referenced by email_notifications
         // 6. notification_preferences references users (ON DELETE CASCADE)
@@ -159,9 +161,10 @@ impl Hooks for App {
         // 11. user_avatars, account_verification_audits, email_ownership_policy_audits, and
         //     email_ownership_policies reference users (ON DELETE RESTRICT)
         // 12. users is the root parent
+        truncate_table(&ctx.db, speaker_submission_fallbacks::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
-        truncate_table(&ctx.db, speaker_submissions::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
+        truncate_table(&ctx.db, speaker_submissions::Entity).await?;
         truncate_table(&ctx.db, email_notifications::Entity).await?;
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;

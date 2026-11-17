@@ -11,6 +11,7 @@ pub use super::notification_preferences::Entity as NotificationPreferences;
 pub use super::outbox_events::Entity as OutboxEvents;
 pub use super::speaker_applications::Entity as SpeakerApplications;
 pub use super::speaker_profiles::Entity as SpeakerProfiles;
+pub use super::speaker_submission_fallbacks::Entity as SpeakerSubmissionFallbacks;
 pub use super::speaker_submission_files::Entity as SpeakerSubmissionFiles;
 pub use super::speaker_submissions::Entity as SpeakerSubmissions;
 pub use super::user_avatars::Entity as UserAvatars;

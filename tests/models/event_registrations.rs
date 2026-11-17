@@ -70,7 +70,7 @@ async fn check_constraints_reject_bad_rows() {
     .await
     .unwrap();
     let err = tx
-        .execute_unprepared(&c(&[("status", "'waitlisted'")]))
+        .execute_unprepared(&c(&[("status", "'bogus'")]))
         .await
         .expect_err("bad status must be rejected");
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
@@ -80,7 +80,7 @@ async fn check_constraints_reject_bad_rows() {
     );
     tx.rollback().await.unwrap();
     // And on the real table a bad status is rejected as a check violation.
-    let err = db_error(db, &c(&[("status", "'waitlisted'")])).await;
+    let err = db_error(db, &c(&[("status", "'bogus'")])).await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
     // ck_event_participations_cancel, both branches.
     expect_violation(

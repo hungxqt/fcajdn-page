@@ -12,6 +12,8 @@ REVOKE DELETE ON user_avatars FROM app_runtime;
 -- its audit trail is append-only.
 REVOKE DELETE ON email_ownership_policies FROM app_runtime;
 REVOKE UPDATE, DELETE ON email_ownership_policy_audits FROM app_runtime;
+-- v1.7: speaker fallback intents are closed in place (cancelled/activated/unavailable), never deleted (design 6.6.1).
+REVOKE DELETE ON speaker_submission_fallbacks FROM app_runtime;
 -- v1.3 M3+: legacy v1.2 speaker tables are frozen read-only for the runtime role (design 19.2.2, 19.3.4).
 REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime;
 -- Migration bookkeeping is read-only for the runtime role.
