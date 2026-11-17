@@ -21,7 +21,13 @@ import type {
   RegistrationStatus,
 } from '../../types/api';
 
-const VALID_STATUSES: RegistrationStatus[] = ['pending', 'registered', 'rejected', 'cancelled'];
+const VALID_STATUSES: RegistrationStatus[] = [
+  'waitlisted',
+  'pending',
+  'registered',
+  'rejected',
+  'cancelled',
+];
 
 function normalizeStatusParam(raw: string | null): RegistrationStatus {
   if (raw && VALID_STATUSES.includes(raw as RegistrationStatus)) {
@@ -156,6 +162,7 @@ export function AdminRegistrationsQueuePage() {
               value={status}
               onChange={(e) => updateParam({ status: e.target.value })}
             >
+              <option value="waitlisted">Danh sách chờ</option>
               <option value="pending">Chờ duyệt</option>
               <option value="registered">Đã được duyệt</option>
               <option value="rejected">Bị từ chối</option>

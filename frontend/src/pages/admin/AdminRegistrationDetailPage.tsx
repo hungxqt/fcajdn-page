@@ -316,6 +316,50 @@ export function AdminRegistrationDetailPage() {
             Đăng ký trực tiếp (phiên bản trước) — không có hồ sơ lý do tham gia.
           </p>
         )}
+        {registration.application?.source_type === 'speaker_fallback' ? (
+          <p className="text-sm mt-3" style={{ marginBottom: 0 }}>
+            <strong>Nguồn:</strong> dự phòng từ đơn trình bày bị từ chối
+            {registration.application.source_speaker_submission_id ? (
+              <>
+                {' '}
+                (
+                <Link to={`/admin/submissions/${registration.application.source_speaker_submission_id}`}>
+                  xem đơn trình bày
+                </Link>
+                )
+              </>
+            ) : null}
+            .
+          </p>
+        ) : null}
+        {registration.application?.waitlisted_at ? (
+          <div className="text-sm mt-3 flex flex-col gap-1">
+            <div>
+              <strong>Vào danh sách chờ:</strong>{' '}
+              {formatEventDateTime(registration.application.waitlisted_at)}
+            </div>
+            {registration.application.promoted_at ? (
+              <div>
+                <strong>Chuyển sang chờ duyệt:</strong>{' '}
+                {formatEventDateTime(registration.application.promoted_at)} ·{' '}
+                {registration.application.promoted_by
+                  ? `bởi ${registration.application.promoted_by.name}`
+                  : 'tự động theo thứ tự FIFO'}
+              </div>
+            ) : null}
+            {registration.application.promotion_override_reason ? (
+              <div>
+                <strong>Lý do ưu tiên ngoại lệ:</strong>{' '}
+                {registration.application.promotion_override_reason}
+              </div>
+            ) : null}
+            {registration.status === 'pending' ? (
+              <Alert tone="info">
+                Đơn được chuyển từ danh sách chờ không giữ chỗ. Phê duyệt vẫn kiểm tra lại sức chứa.
+              </Alert>
+            ) : null}
+          </div>
+        ) : null}
       </Card>
 
       {registration.status !== 'pending' ? (

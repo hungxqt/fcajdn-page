@@ -9,11 +9,14 @@ import {
   REGISTRATION_REASON_MIN,
   validateRegistrationReason,
 } from '../../lib/validation';
+import { WAITLIST_NOTICE } from '../../lib/format';
 
 export function RegistrationApplicationModal({
   open,
   eventTitle,
   isReapply = false,
+  mode = 'apply',
+  notice = null,
   submitting,
   formError,
   fieldErrors,
@@ -23,6 +26,9 @@ export function RegistrationApplicationModal({
   open: boolean;
   eventTitle: string;
   isReapply?: boolean;
+  /** v1.7: `waitlist` submits to API-65 instead of API-17; the typed reason is kept. */
+  mode?: 'apply' | 'waitlist';
+  notice?: string | null;
   submitting: boolean;
   formError: string | null;
   fieldErrors: Record<string, string>;
@@ -51,7 +57,13 @@ export function RegistrationApplicationModal({
   return (
     <Modal
       open={open}
-      title={isReapply ? 'Nộp lại đơn đăng ký tham dự' : 'Nộp đơn đăng ký tham dự'}
+      title={
+        mode === 'waitlist'
+          ? 'Tham gia danh sách chờ'
+          : isReapply
+            ? 'Nộp lại đơn đăng ký tham dự'
+            : 'Nộp đơn đăng ký tham dự'
+      }
       onClose={() => !submitting && onClose()}
       footer={
         <>
@@ -59,7 +71,7 @@ export function RegistrationApplicationModal({
             Hủy
           </Button>
           <Button type="submit" form="registration-apply-form" loading={submitting}>
-            {isReapply ? 'Gửi đơn mới' : 'Gửi đơn đăng ký'}
+            {mode === 'waitlist' ? 'Vào danh sách chờ' : isReapply ? 'Gửi đơn mới' : 'Gửi đơn đăng ký'}
           </Button>
         </>
       }
@@ -69,13 +81,25 @@ export function RegistrationApplicationModal({
           Sự kiện: <strong>{eventTitle}</strong>
         </p>
 
-        <Alert tone="info">
-          Đơn đăng ký sẽ được Ban tổ chức xét duyệt. Việc nộp đơn không tự động giữ chỗ cho đến khi
-          đơn được phê duyệt.
-          {isReapply
-            ? ' Lịch sử các đơn trước đây vẫn được giữ lại và đơn mới cũng cần xét duyệt lại.'
-            : ''}
-        </Alert>
+        {notice ? (
+          <div role="status" aria-live="polite">
+            <Alert tone="warning">{notice}</Alert>
+          </div>
+        ) : null}
+
+        {mode === 'waitlist' ? (
+          <Alert tone="info">
+            Sự kiện đã đủ chỗ hoặc đang có người chờ. {WAITLIST_NOTICE}
+          </Alert>
+        ) : (
+          <Alert tone="info">
+            Đơn đăng ký sẽ được Ban tổ chức xét duyệt. Việc nộp đơn không tự động giữ chỗ cho đến khi
+            đơn được phê duyệt.
+            {isReapply
+              ? ' Lịch sử các đơn trước đây vẫn được giữ lại và đơn mới cũng cần xét duyệt lại.'
+              : ''}
+          </Alert>
+        )}
 
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
 

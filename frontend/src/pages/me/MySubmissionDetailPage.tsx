@@ -8,6 +8,7 @@ import { Modal } from '../../components/ui/Modal';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { SlideUploader } from '../../components/submissions/SlideUploader';
+import { FallbackStatus } from '../../components/submissions/FallbackStatus';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -242,6 +243,10 @@ export function MySubmissionDetailPage() {
           </Alert>
         ) : null}
 
+        {!editing ? (
+          <FallbackStatus fallback={submission.attendee_fallback} audience="owner" />
+        ) : null}
+
         {canEdit && editing ? (
           <div className="mt-6">
             <SubmissionForm
@@ -257,6 +262,10 @@ export function MySubmissionDetailPage() {
                 notes_to_admin: submission.notes_to_admin ?? '',
               }}
               submitLabel="Lưu chỉnh sửa"
+              fallback={{
+                alreadyRequested: submission.attendee_fallback?.intent_status === 'requested',
+                initialReason: submission.attendee_fallback?.reason ?? '',
+              }}
               submitting={savingEdit}
               formError={editError}
               fieldErrors={editFieldErrors}

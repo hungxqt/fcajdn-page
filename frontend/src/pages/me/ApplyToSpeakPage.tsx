@@ -156,6 +156,11 @@ export function ApplyToSpeakPage() {
         <Card>
           <SubmissionForm
             submitLabel="Gửi đề xuất diễn giả"
+            fallback={{
+              alreadyRequested: false,
+              initialReason: '',
+              registrationOpen: event.registration_window?.is_open ?? true,
+            }}
             submitting={submitting}
             formError={formError}
             fieldErrors={fieldErrors}

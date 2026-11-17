@@ -2,7 +2,12 @@ import { useState, type FormEvent } from 'react';
 import { TextInput, TextareaField } from '../ui/FormFields';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { parseTagsInput } from '../../lib/validation';
+import {
+  countChars,
+  parseTagsInput,
+  REGISTRATION_REASON_MAX,
+  validateRegistrationReason,
+} from '../../lib/validation';
 import type { SubmissionPayload } from '../../types/api';
 
 export interface SubmissionFormInitialValues {
@@ -14,6 +19,21 @@ export interface SubmissionFormInitialValues {
   notes_to_admin: string;
 }
 
+/** v1.7 attendee fallback options of the form (D5, D16). */
+export interface SubmissionFallbackOptions {
+  /** Current stored intent is `requested` (editing keeps it even after registration closes). */
+  alreadyRequested: boolean;
+  initialReason: string;
+  /** `false` when the attendee registration window is known to be closed. */
+  registrationOpen?: boolean;
+}
+
+function withoutFallbackError(errors: Record<string, string>): Record<string, string> {
+  const next = { ...errors };
+  delete next.attendee_fallback_reason;
+  return next;
+}
+
 export function SubmissionForm({
   initialValues,
   submitLabel,
@@ -22,6 +42,7 @@ export function SubmissionForm({
   fieldErrors,
   onSubmit,
   onCancel,
+  fallback,
 }: {
   initialValues?: Partial<SubmissionFormInitialValues>;
   submitLabel: string;
@@ -30,6 +51,7 @@ export function SubmissionForm({
   fieldErrors: Record<string, string>;
   onSubmit: (payload: SubmissionPayload) => Promise<void> | void;
   onCancel?: () => void;
+  fallback?: SubmissionFallbackOptions;
 }) {
   const [topicTitle, setTopicTitle] = useState(initialValues?.topic_title ?? '');
   const [topicDescription, setTopicDescription] = useState(initialValues?.topic_description ?? '');
@@ -38,6 +60,11 @@ export function SubmissionForm({
   const [durationStr, setDurationStr] = useState(initialValues?.estimated_duration_minutes ?? '');
   const [notesToAdmin, setNotesToAdmin] = useState(initialValues?.notes_to_admin ?? '');
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
+  // Unchecked by default; checked only when the stored intent is already `requested`.
+  const [fallbackRequested, setFallbackRequested] = useState(fallback?.alreadyRequested ?? false);
+  const [fallbackReason, setFallbackReason] = useState(fallback?.initialReason ?? '');
+  const fallbackLocked =
+    Boolean(fallback) && fallback?.registrationOpen === false && !fallback.alreadyRequested;
 
   const mergedErrors = { ...fieldErrors, ...localErrors };
 
@@ -74,6 +101,11 @@ export function SubmissionForm({
       }
     }
 
+    if (fallback && fallbackRequested) {
+      const reasonErr = validateRegistrationReason(fallbackReason);
+      if (reasonErr) errs.attendee_fallback_reason = reasonErr;
+    }
+
     setLocalErrors(errs);
     if (Object.keys(errs).length > 0) {
       return;
@@ -86,6 +118,12 @@ export function SubmissionForm({
       tags: parsedTags.tags,
       estimated_duration_minutes: durationNum,
       notes_to_admin: notesToAdmin.trim() || null,
+      ...(fallback
+        ? {
+            attendee_fallback_requested: fallbackRequested,
+            attendee_fallback_reason: fallbackRequested ? fallbackReason.trim() : null,
+          }
+        : {}),
     });
   };
 
@@ -158,6 +196,52 @@ export function SubmissionForm({
         error={mergedErrors.notes_to_admin}
         hint="Thông tin nội bộ, chỉ Admin xét duyệt xem được và không công khai."
       />
+
+      {fallback ? (
+        <fieldset className="form-stack card card-compact" aria-describedby="fallback-help">
+          <legend className="font-semibold">Dự phòng tham dự (tùy chọn)</legend>
+          <label className="checkbox-row">
+            <input
+              type="checkbox"
+              id="attendee_fallback_requested"
+              checked={fallbackRequested}
+              disabled={fallbackLocked || submitting}
+              onChange={(e) => {
+                setFallbackRequested(e.target.checked);
+                if (!e.target.checked) {
+                  setLocalErrors(withoutFallbackError);
+                }
+              }}
+            />
+            <span>
+              Nếu đơn trình bày của tôi bị từ chối, tôi muốn tham dự sự kiện này với tư cách Người
+              tham dự.
+            </span>
+          </label>
+          <p id="fallback-help" className="text-xs text-subtle" style={{ margin: 0 }}>
+            {fallbackLocked
+              ? 'Đã quá hạn đăng ký tham dự nên không thể bật đăng ký dự phòng.'
+              : 'Đây chỉ là nguyện vọng dự phòng: không tạo đơn tham dự và không giữ chỗ khi đơn trình bày đang chờ duyệt. Nếu đơn trình bày bị từ chối, hệ thống tạo đơn tham dự chờ Admin xét duyệt (hoặc đưa bạn vào danh sách chờ nếu sự kiện đã đủ chỗ). Nếu đơn trình bày được duyệt, dự phòng không được dùng.'}
+          </p>
+          {fallbackRequested ? (
+            <TextareaField
+              id="attendee_fallback_reason"
+              label="Lý do tham gia sự kiện (cho đơn tham dự dự phòng)"
+              required
+              rows={3}
+              value={fallbackReason}
+              onChange={(e) => {
+                setFallbackReason(e.target.value);
+                if (localErrors.attendee_fallback_reason) {
+                  setLocalErrors(withoutFallbackError);
+                }
+              }}
+              error={mergedErrors.attendee_fallback_reason}
+              hint={`${countChars(fallbackReason.trim())}/${REGISTRATION_REASON_MAX} ký tự (tối thiểu 10). Chỉ bạn và Quản trị viên xét duyệt xem được.`}
+            />
+          ) : null}
+        </fieldset>
+      ) : null}
 
       <div className="flex items-center justify-end gap-2 mt-2">
         {onCancel ? (

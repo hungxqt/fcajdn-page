@@ -21,6 +21,7 @@ import { AdminEventFormPage } from './pages/admin/AdminEventFormPage';
 import { AdminEventDetailPage } from './pages/admin/AdminEventDetailPage';
 import { AdminRegistrationDetailPage } from './pages/admin/AdminRegistrationDetailPage';
 import { AdminRegistrationsQueuePage } from './pages/admin/AdminRegistrationsQueuePage';
+import { AdminWaitlistPage } from './pages/admin/AdminWaitlistPage';
 import { AdminReviewQueuePage } from './pages/admin/AdminReviewQueuePage';
 import { AdminSubmissionDetailPage } from './pages/admin/AdminSubmissionDetailPage';
 import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage';
@@ -153,6 +154,14 @@ export function AppRoutes() {
           element={
             <RequireAdmin>
               <AdminRegistrationsQueuePage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/waitlist"
+          element={
+            <RequireAdmin>
+              <AdminWaitlistPage />
             </RequireAdmin>
           }
         />

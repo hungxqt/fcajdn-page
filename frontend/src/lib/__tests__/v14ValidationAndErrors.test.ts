@@ -83,8 +83,8 @@ describe('v1.4 formatters and effective registration statuses', () => {
       ),
     ).toBe('rejected');
 
-    expect(registrationStatusLabel('pending')).toBe('Chờ duyệt');
-    expect(registrationStatusLabel('registered')).toBe('Đã được duyệt');
+    expect(registrationStatusLabel('pending')).toBe('Đang chờ duyệt');
+    expect(registrationStatusLabel('registered')).toBe('Đã được duyệt tham dự');
     expect(registrationStatusLabel('application_expired')).toBe('Đơn hết hạn xử lý');
     expect(registrationStatusBadgeTone('registered')).toBe('ink');
     expect(registrationStatusBadgeTone('rejected')).toBe('destructive');

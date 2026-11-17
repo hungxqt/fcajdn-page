@@ -16,8 +16,11 @@ import {
   formatEventDateTime,
   registrationStatusBadgeTone,
   registrationStatusLabel,
+  fallbackStatusLabel,
+  PROMOTION_NOTICE,
+  speakerApplicationStatusLabel,
+  WAITLIST_NOTICE,
   submissionStatusBadgeTone,
-  submissionStatusLabel,
 } from '../../lib/format';
 import type { ListResponse, RegistrationView, SpeakerSubmissionView } from '../../types/api';
 
@@ -32,7 +35,7 @@ export function MyParticipationsPage({
 
   // Attendee registrations filters & state
   const [regStatus, setRegStatus] = useState<
-    'all' | 'pending' | 'registered' | 'rejected' | 'cancelled'
+    'all' | 'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'
   >('all');
   const [regTime, setRegTime] = useState<'upcoming' | 'past' | 'all'>('all');
   const [regSort, setRegSort] = useState<
@@ -158,11 +161,14 @@ export function MyParticipationsPage({
           method: 'POST',
         },
       );
+      const wasWaitlisted = cancelTarget.status === 'waitlisted';
       setCancelTarget(null);
       setRegSuccess(
-        res.registered_at
-          ? 'Đã hủy đăng ký tham dự sự kiện.'
-          : 'Đã rút đơn đăng ký tham dự.',
+        wasWaitlisted
+          ? 'Đã rời danh sách chờ.'
+          : res.registered_at
+            ? 'Đã hủy đăng ký tham dự sự kiện.'
+            : 'Đã rút đơn đăng ký tham dự.',
       );
       await loadRegistrations();
     } catch (err) {
@@ -232,12 +238,13 @@ export function MyParticipationsPage({
                 value={regStatus}
                 onChange={(e) => {
                   setRegStatus(
-                    e.target.value as 'all' | 'pending' | 'registered' | 'rejected' | 'cancelled',
+                    e.target.value as 'all' | 'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled',
                   );
                   setRegPage(1);
                 }}
               >
                 <option value="all">Tất cả trạng thái</option>
+                <option value="waitlisted">Danh sách chờ</option>
                 <option value="pending">Chờ duyệt</option>
                 <option value="registered">Đã được duyệt</option>
                 <option value="rejected">Bị từ chối</option>
@@ -335,6 +342,14 @@ export function MyParticipationsPage({
                     reg.event.status === 'published' &&
                     (!reg.can_cancel_until ||
                       new Date(reg.can_cancel_until).getTime() > nowMs);
+                  const canLeaveWaitlist =
+                    reg.status === 'waitlisted' &&
+                    effective === 'waitlisted' &&
+                    reg.event.status === 'published' &&
+                    (!reg.can_cancel_until ||
+                      new Date(reg.can_cancel_until).getTime() > nowMs);
+                  const fromFallback = reg.application?.source_type === 'speaker_fallback';
+                  const promoted = Boolean(reg.application?.promoted_at);
                   const canCancelConfirmed =
                     reg.status === 'registered' &&
                     effective === 'registered' &&
@@ -353,7 +368,11 @@ export function MyParticipationsPage({
                           <div className="flex items-center gap-2 flex-wrap">
                             <Badge tone={registrationStatusBadgeTone(effective)}>
                               {registrationStatusLabel(effective, reg.status)}
+                              {effective === 'waitlisted' && reg.waitlist_position
+                                ? ` · vị trí #${reg.waitlist_position}`
+                                : ''}
                             </Badge>
+                            {fromFallback ? <Badge tone="outline">Dự phòng từ đơn trình bày</Badge> : null}
                             {appliedAt ? (
                               <span className="text-xs text-subtle tabular-nums">
                                 Nộp đơn lúc {formatEventDateTime(appliedAt)}
@@ -381,7 +400,19 @@ export function MyParticipationsPage({
                             {formatDateRange(reg.event.starts_at, reg.event.ends_at)}
                           </div>
 
-                          {effective === 'pending' ? (
+                          {effective === 'waitlisted' ? (
+                            <div className="mt-2 text-xs text-subtle" role="note">
+                              {WAITLIST_NOTICE}
+                            </div>
+                          ) : effective === 'waitlist_expired' ? (
+                            <div className="mt-2 text-xs text-subtle">
+                              Sự kiện đã bắt đầu khi bạn vẫn đang trong danh sách chờ.
+                            </div>
+                          ) : effective === 'pending' && promoted ? (
+                            <div className="mt-2 text-xs text-subtle" role="note">
+                              Bạn đã được chuyển từ danh sách chờ sang chờ duyệt. {PROMOTION_NOTICE}
+                            </div>
+                          ) : effective === 'pending' ? (
                             <div className="mt-2 text-xs text-subtle">
                               Đơn đã nộp và đang chờ Admin xét duyệt — suất tham dự chưa được giữ.
                             </div>
@@ -448,6 +479,15 @@ export function MyParticipationsPage({
                               onClick={() => setCancelTarget(reg)}
                             >
                               Rút đơn
+                            </Button>
+                          ) : null}
+                          {canLeaveWaitlist ? (
+                            <Button
+                              variant="destructive-outline"
+                              size="sm"
+                              onClick={() => setCancelTarget(reg)}
+                            >
+                              Rời danh sách chờ
                             </Button>
                           ) : null}
                           {canCancelConfirmed ? (
@@ -588,8 +628,17 @@ export function MyParticipationsPage({
                         <div style={{ flex: 1, minWidth: 240 }}>
                           <div className="flex items-center gap-2 flex-wrap">
                             <Badge tone={submissionStatusBadgeTone(effective)}>
-                              {submissionStatusLabel(effective)}
+                              {speakerApplicationStatusLabel(effective)}
                             </Badge>
+                            {sub.attendee_fallback?.intent_status ? (
+                              <Badge tone="outline">
+                                {fallbackStatusLabel(
+                                  sub.attendee_fallback.effective_status ??
+                                    sub.attendee_fallback.intent_status,
+                                  sub.attendee_fallback.activated_participation_status,
+                                )}
+                              </Badge>
+                            ) : null}
                             {sub.file ? (
                               <Badge tone="outline">
                                 <FileText size={12} aria-hidden="true" />
@@ -670,30 +719,42 @@ export function MyParticipationsPage({
       <Modal
         open={Boolean(cancelTarget)}
         title={
-          cancelTarget?.status === 'pending'
-            ? 'Xác nhận rút đơn đăng ký'
-            : 'Xác nhận hủy đăng ký'
+          cancelTarget?.status === 'waitlisted'
+            ? 'Xác nhận rời danh sách chờ'
+            : cancelTarget?.status === 'pending'
+              ? 'Xác nhận rút đơn đăng ký'
+              : 'Xác nhận hủy đăng ký'
         }
         onClose={() => !cancelling && setCancelTarget(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCancelTarget(null)} disabled={cancelling}>
-              {cancelTarget?.status === 'pending' ? 'Giữ đơn' : 'Giữ đăng ký'}
+              {cancelTarget?.status === 'waitlisted'
+                ? 'Ở lại danh sách chờ'
+                : cancelTarget?.status === 'pending'
+                  ? 'Giữ đơn'
+                  : 'Giữ đăng ký'}
             </Button>
             <Button
               variant="destructive"
               loading={cancelling}
               onClick={handleConfirmCancelRegistration}
             >
-              {cancelTarget?.status === 'pending' ? 'Rút đơn' : 'Hủy đăng ký'}
+              {cancelTarget?.status === 'waitlisted'
+                ? 'Rời danh sách chờ'
+                : cancelTarget?.status === 'pending'
+                  ? 'Rút đơn'
+                  : 'Hủy đăng ký'}
             </Button>
           </>
         }
       >
         <p className="text-muted" style={{ margin: 0 }}>
-          {cancelTarget?.status === 'pending'
-            ? 'Bạn có chắc muốn rút đơn đăng ký tham dự sự kiện '
-            : 'Bạn có chắc muốn hủy đăng ký tham dự sự kiện '}
+          {cancelTarget?.status === 'waitlisted'
+            ? 'Bạn có chắc muốn rời danh sách chờ của sự kiện '
+            : cancelTarget?.status === 'pending'
+              ? 'Bạn có chắc muốn rút đơn đăng ký tham dự sự kiện '
+              : 'Bạn có chắc muốn hủy đăng ký tham dự sự kiện '}
           <strong>{cancelTarget?.event.title}</strong>?
         </p>
       </Modal>

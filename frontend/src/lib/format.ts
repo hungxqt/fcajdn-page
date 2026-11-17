@@ -199,15 +199,15 @@ export function computeEffectiveRegistrationStatus(
 ): string {
   if (provided) return provided;
   if (
-    (status === 'pending' || status === 'registered') &&
+    (status === 'pending' || status === 'registered' || status === 'waitlisted') &&
     (eventStatus === 'cancelled' || eventStatus === 'completed')
   ) {
     return `event_${eventStatus}`;
   }
-  if (status === 'pending' && eventStatus === 'published' && startsAt) {
+  if ((status === 'pending' || status === 'waitlisted') && eventStatus === 'published' && startsAt) {
     const startMs = new Date(startsAt).getTime();
     if (!Number.isNaN(startMs) && startMs <= nowMs) {
-      return 'application_expired';
+      return status === 'waitlisted' ? 'waitlist_expired' : 'application_expired';
     }
   }
   return status;
@@ -218,12 +218,16 @@ export function registrationStatusLabel(
   rawStatus?: RegistrationStatus,
 ): string {
   switch (effectiveStatus) {
+    case 'waitlisted':
+      return 'Danh sách chờ';
+    case 'waitlist_expired':
+      return 'Danh sách chờ đã hết hạn';
     case 'pending':
-      return 'Chờ duyệt';
+      return 'Đang chờ duyệt';
     case 'registered':
-      return 'Đã được duyệt';
+      return 'Đã được duyệt tham dự';
     case 'rejected':
-      return 'Bị từ chối';
+      return 'Đơn tham dự bị từ chối';
     case 'cancelled':
       return 'Đã hủy';
     case 'application_expired':
@@ -249,11 +253,97 @@ export function registrationStatusBadgeTone(effectiveStatus: string): StatusBadg
     case 'cancelled':
     case 'event_completed':
     case 'application_expired':
+    case 'waitlist_expired':
       return 'outline';
     default:
       return 'neutral';
   }
 }
+
+/** Label of the speaker submission status as shown next to a fallback (D16). */
+export function speakerApplicationStatusLabel(status: string): string {
+  switch (status) {
+    case 'pending':
+      return 'Đơn trình bày đang chờ duyệt';
+    case 'approved':
+      return 'Đã được duyệt trình bày';
+    case 'rejected':
+      return 'Đơn trình bày bị từ chối';
+    default:
+      return submissionStatusLabel(status);
+  }
+}
+
+/**
+ * Label of an attendee fallback (D16). `participationStatus` is the status of the attendee row the
+ * fallback created, when activated.
+ */
+export function fallbackStatusLabel(
+  effectiveStatus: string | null,
+  participationStatus?: string | null,
+): string {
+  switch (effectiveStatus) {
+    case 'requested':
+      return 'Đã đăng ký dự phòng tham dự';
+    case 'activated':
+      switch (participationStatus) {
+        case 'waitlisted':
+          return 'Đang trong danh sách chờ';
+        case 'pending':
+          return 'Đơn tham dự dự phòng đang chờ duyệt';
+        case 'registered':
+          return 'Đã được duyệt tham dự';
+        case 'rejected':
+          return 'Đơn tham dự bị từ chối';
+        case 'cancelled':
+          return 'Đã hủy';
+        default:
+          return 'Đã tạo đơn tham dự dự phòng';
+      }
+    case 'unavailable':
+      return 'Không thể đăng ký tham dự';
+    case 'cancelled':
+      return 'Đã hủy dự phòng';
+    case 'superseded_approved':
+      return 'Không cần dự phòng (đã được duyệt trình bày)';
+    default:
+      return 'Chưa đăng ký dự phòng';
+  }
+}
+
+/** Human reason of an unavailable / cancelled fallback outcome. */
+export function fallbackOutcomeLabel(outcome: string | null): string | null {
+  switch (outcome) {
+    case 'event_started':
+      return 'Sự kiện đã bắt đầu trước khi đơn trình bày được xử lý.';
+    case 'event_cancelled':
+      return 'Sự kiện đã bị hủy.';
+    case 'event_completed':
+      return 'Sự kiện đã kết thúc.';
+    case 'applicant_not_active':
+      return 'Tài khoản của bạn đang bị tạm khóa tại thời điểm xử lý.';
+    case 'application_limit_reached':
+      return 'Bạn đã đạt giới hạn số lần nộp đơn tham dự cho sự kiện này.';
+    case 'active_conflict':
+      return 'Bạn đang có một hình thức tham gia khác cho sự kiện này.';
+    case 'user_unchecked':
+      return 'Bạn đã bỏ chọn đăng ký dự phòng.';
+    case 'speaker_withdrawn':
+      return 'Bạn đã rút đơn trình bày nên dự phòng không được kích hoạt.';
+    case 'created_waitlisted':
+      return 'Sự kiện đã đủ chỗ nên bạn được đưa vào danh sách chờ.';
+    case 'created_pending':
+      return 'Đơn tham dự dự phòng đã được tạo và đang chờ Admin xét duyệt.';
+    default:
+      return null;
+  }
+}
+
+/** Shared notices (D16, D17). */
+export const WAITLIST_NOTICE =
+  'Danh sách chờ không đảm bảo bạn được tham dự. Khi có chỗ trống, đơn của bạn được chuyển sang chờ Admin xét duyệt — đó chưa phải là phê duyệt. Chỉ khi Admin duyệt, suất tham dự mới được xác nhận.';
+export const PROMOTION_NOTICE =
+  'Đơn được chuyển từ danh sách chờ sang chờ duyệt không có nghĩa là đã được duyệt và không giữ chỗ. Suất tham dự chỉ được xác nhận khi Admin phê duyệt.';
 
 export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string | null {
   switch (reason) {

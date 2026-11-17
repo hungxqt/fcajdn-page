@@ -225,7 +225,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(
       await screen.findByText(/Đơn đăng ký của bạn đang chờ Admin xét duyệt\. Suất tham dự chưa được giữ/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/^Chờ duyệt$/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Đang chờ duyệt$/i)).toBeInTheDocument();
     expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Rút đơn đăng ký/i }));

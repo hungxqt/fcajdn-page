@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { TextareaField } from '../../components/ui/FormFields';
 import { LoadingState } from '../../components/ui/Feedback';
+import { FallbackStatus } from '../../components/submissions/FallbackStatus';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
@@ -267,6 +268,7 @@ export function AdminSubmissionDetailPage() {
               </p>
             </div>
           ) : null}
+          <FallbackStatus fallback={submission.attendee_fallback} audience="admin" />
         </div>
       </Card>
 
@@ -379,6 +381,13 @@ export function AdminSubmissionDetailPage() {
             <p className="text-sm text-muted">
               Cần nhập lý do rõ ràng để ứng viên nắm được phản hồi xét duyệt.
             </p>
+            {submission.attendee_fallback?.intent_status === 'requested' ? (
+              <Alert tone="info" className="mb-3">
+                Ứng viên đã đăng ký dự phòng tham dự. Khi từ chối, hệ thống tự tạo đơn tham dự chờ
+                xét duyệt (hoặc đưa vào danh sách chờ nếu sự kiện đã đủ chỗ). Đơn đó vẫn cần được
+                phê duyệt riêng.
+              </Alert>
+            ) : null}
             <TextareaField
               id="reject-note"
               label="Lý do từ chối"

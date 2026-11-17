@@ -3,6 +3,7 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Calendar,
   ClipboardCheck,
+  ListOrdered,
   LogOut,
   Mail,
   Settings,
@@ -130,6 +131,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <UserCheck size={15} />
                 <span>Duyệt tham dự</span>
+              </NavLink>
+              <NavLink
+                to="/admin/waitlist"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <ListOrdered size={15} />
+                <span>Danh sách chờ</span>
               </NavLink>
               <NavLink
                 to="/admin/review"

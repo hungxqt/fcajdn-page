@@ -163,6 +163,8 @@ export interface SpeakerApplicationWindowView {
 export interface RegistrationWindowView {
   closes_at: string | null;
   is_open: boolean;
+  /** v1.7: full event or someone is waiting — offer the waiting list instead of API-17. */
+  waitlist_available?: boolean;
 }
 
 export type ViewerParticipationType = 'attendee' | 'speaker';
@@ -172,11 +174,15 @@ export interface ViewerParticipationView {
   status: string;
   registration_id: string | null;
   submission_id: string | null;
+  effective_status?: string;
+  /** v1.7: 1-based FIFO position while waitlisted, otherwise null. */
+  waitlist_position?: number | null;
 }
 
 export interface EventViewerView {
   participation: ViewerParticipationView | null;
   can_manage: boolean;
+  can_join_waitlist?: boolean;
 }
 
 export interface EventSummaryView {
@@ -225,7 +231,9 @@ export interface PublicProgramItemView {
   speaker: PublicSpeakerView;
 }
 
-export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled';
+export type RegistrationStatus = 'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled';
+
+export type ApplicationSourceType = 'direct' | 'speaker_fallback';
 
 export interface RegistrationEventSummary {
   id: string;
@@ -237,6 +245,10 @@ export interface RegistrationEventSummary {
 
 export interface RegistrationApplicationView {
   reason: string;
+  source_type?: ApplicationSourceType;
+  source_speaker_submission_id?: string | null;
+  waitlisted_at?: string | null;
+  promoted_at?: string | null;
   reviewed_at: string | null;
   review_note: string | null;
 }
@@ -249,6 +261,8 @@ export interface RegistrationView {
   registered_at: string | null;
   cancelled_at: string | null;
   can_cancel_until: string | null;
+  /** v1.7: 1-based FIFO position while waitlisted, otherwise null. */
+  waitlist_position?: number | null;
   application?: RegistrationApplicationView | null;
   event: RegistrationEventSummary;
 }
@@ -265,6 +279,12 @@ export interface AttendeeProfile {
 
 export interface AdminRegistrationApplicationDetail {
   reason: string;
+  source_type?: ApplicationSourceType;
+  source_speaker_submission_id?: string | null;
+  waitlisted_at?: string | null;
+  promoted_at?: string | null;
+  promoted_by?: AdminReviewerSummary | null;
+  promotion_override_reason?: string | null;
   reviewed_by: AdminReviewerSummary | null;
   reviewed_at: string | null;
   review_note: string | null;
@@ -281,6 +301,7 @@ export interface AttendeeView {
 }
 
 export interface AttendeeSummaryView {
+  waitlisted?: number;
   pending: number;
   registered: number;
   rejected: number;
@@ -383,6 +404,27 @@ export interface SpeakerSubmissionView {
   submitted_at: string;
   reviewed_at: string | null;
   updated_at: string;
+  attendee_fallback?: AttendeeFallbackView;
+}
+
+export type FallbackIntentStatus =
+  | 'requested'
+  | 'cancelled'
+  | 'superseded_approved'
+  | 'activated'
+  | 'unavailable';
+
+/** v1.7 attendee fallback block of a speaker submission (owner and admin detail views). */
+export interface AttendeeFallbackView {
+  requested: boolean;
+  reason?: string | null;
+  intent_status: FallbackIntentStatus | null;
+  effective_status: string | null;
+  outcome_reason: string | null;
+  requested_at?: string | null;
+  resolved_at?: string | null;
+  activated_registration_id: string | null;
+  activated_participation_status?: RegistrationStatus | null;
 }
 
 export interface UploadPresignInstruction {
@@ -447,6 +489,7 @@ export interface AdminSpeakerSubmissionView {
   file: SubmissionFileView | null;
   submitted_at: string;
   updated_at: string;
+  attendee_fallback?: AttendeeFallbackView;
 }
 
 export interface NotificationPreferenceView {
@@ -547,4 +590,39 @@ export interface SubmissionPayload {
   tags?: string[];
   estimated_duration_minutes?: number | null;
   notes_to_admin?: string | null;
+  attendee_fallback_requested?: boolean;
+  attendee_fallback_reason?: string | null;
+}
+
+/** v1.7 API-66 item. */
+export interface WaitlistItemView {
+  id: string;
+  event_id: string;
+  event_title: string;
+  event_starts_at: string;
+  event_status: EventStatus;
+  event_capacity: number;
+  event_registered_count: number;
+  seats_remaining: number;
+  active_pending_count: number;
+  user: { id: string; name: string; email: string; status: UserStatus };
+  status: RegistrationStatus;
+  effective_status: string;
+  reason: string;
+  source_type: ApplicationSourceType;
+  source_speaker_submission_id: string | null;
+  waitlisted_at: string;
+  fifo_position: number | null;
+  is_eligible_for_auto_promote: boolean;
+  can_promote_fifo: boolean;
+  can_promote_with_override: boolean;
+}
+
+/** v1.7 API-68 response. */
+export interface PromoteNextResult {
+  event_id: string;
+  requested_count: number;
+  promoted_count: number;
+  remaining_eligible_waitlist_count: number;
+  promoted: { registration_id: string; user_id: string; promoted_at: string }[];
 }
