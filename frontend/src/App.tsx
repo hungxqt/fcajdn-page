@@ -26,6 +26,7 @@ import { AdminSubmissionDetailPage } from './pages/admin/AdminSubmissionDetailPa
 import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
 import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
+import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 export function AppRoutes() {
@@ -200,6 +201,14 @@ export function AppRoutes() {
           element={
             <RequireAdmin>
               <AdminNotificationsPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/settings"
+          element={
+            <RequireAdmin>
+              <AdminSettingsPage />
             </RequireAdmin>
           }
         />

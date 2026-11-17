@@ -17,9 +17,9 @@ use crate::{
     controllers,
     models::_entities::{
         account_verification_audits, attendee_applications, email_notifications,
-        event_participations, events, notification_preferences, outbox_events,
-        speaker_applications, speaker_profiles, speaker_submission_files, speaker_submissions,
-        user_avatars, users,
+        email_ownership_policies, email_ownership_policy_audits, event_participations, events,
+        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
+        speaker_submission_files, speaker_submissions, user_avatars, users,
     },
     services::rate_limiter::RateLimiter,
     settings::AppSettings,
@@ -87,6 +87,7 @@ impl Hooks for App {
             .add_route(controllers::speaker_submissions::me_routes())
             .add_route(controllers::speaker_submissions::alias_routes())
             .add_route(controllers::admin_speaker_submissions::routes())
+            .add_route(controllers::admin_settings::routes())
             .add_route(controllers::admin_users::routes())
             .add_route(controllers::auth::routes())
             .add_route(controllers::me::routes())
@@ -155,7 +156,8 @@ impl Hooks for App {
         // 8. events references users (speaker_id, created_by)
         // 9. speaker_profiles references speaker_applications and users
         // 10. speaker_applications references users
-        // 11. user_avatars and account_verification_audits reference users (ON DELETE RESTRICT)
+        // 11. user_avatars, account_verification_audits, email_ownership_policy_audits, and
+        //     email_ownership_policies reference users (ON DELETE RESTRICT)
         // 12. users is the root parent
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
@@ -169,6 +171,8 @@ impl Hooks for App {
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
+        truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
+        truncate_table(&ctx.db, email_ownership_policies::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;
         Ok(())
     }

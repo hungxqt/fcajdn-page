@@ -2,6 +2,8 @@ pub mod _entities;
 pub mod account_verification_audits;
 pub mod attendee_applications;
 pub mod email_notifications;
+pub mod email_ownership_policies;
+pub mod email_ownership_policy_audits;
 pub mod event_participations;
 pub mod event_registrations;
 pub mod events;

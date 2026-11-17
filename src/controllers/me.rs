@@ -6,6 +6,7 @@ use serde::Deserialize;
 use validator::Validate;
 
 use crate::{
+    errors::AppError,
     extractors::{
         current_user::CurrentUser,
         valid_json::{single_line_opt, ValidJson},
@@ -14,10 +15,10 @@ use crate::{
         user_avatars,
         users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     },
-    services::identity,
+    services::{email_ownership_policies, identity},
     views::{
         auth::{LoginResponse, MessageResponse},
-        users::{EmailOwnershipConfirmResponse, UserView},
+        users::{EmailOwnershipConfirmResponse, EmailOwnershipPolicyView, UserView},
     },
 };
 
@@ -135,6 +136,20 @@ async fn confirm_email_ownership(
     format::json(EmailOwnershipConfirmResponse::from_user(&user))
 }
 
+/// `GET /api/v1/me/email-ownership-policy` (API-64).
+#[debug_handler]
+async fn email_ownership_policy(
+    State(ctx): State<AppContext>,
+    _current: CurrentUser,
+) -> Result<Response> {
+    let policy = email_ownership_policies::load_effective_policy(&ctx.db)
+        .await
+        .map_err(AppError::from)?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(EmailOwnershipPolicyView::from_policy(policy))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1")
@@ -146,4 +161,5 @@ pub fn routes() -> Routes {
             post(request_email_ownership),
         )
         .add("/me/email-ownership/confirm", post(confirm_email_ownership))
+        .add("/me/email-ownership-policy", get(email_ownership_policy))
 }

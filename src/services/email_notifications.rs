@@ -33,6 +33,7 @@ use crate::{
         },
         notification_preferences::NotificationType,
     },
+    services::email_ownership_policies,
     settings::{AppSettings, NotificationSettings},
     workers::{
         auth_email::{classify_send, SendOutcome},
@@ -319,6 +320,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
     settings: &AppSettings,
     claimed: &Claimed,
 ) -> Result<Prepared, DbErr> {
+    let policy = email_ownership_policies::load_effective_policy(db).await?;
     let row = db
         .query_one_raw(stmt(
             r"SELECT n.notification_type, n.dedupe_key, n.user_id, n.event_id,
@@ -371,7 +373,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
     }
     let ownership_verified: bool = r.try_get("", "user_ownership_verified")?;
-    if !ownership_verified {
+    if policy.require_email_ownership_for_event_emails && !ownership_verified {
         return Ok(Prepared::Skip(SKIP_EMAIL_OWNERSHIP_UNPROVEN));
     }
 

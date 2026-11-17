@@ -83,11 +83,12 @@ SELECT
      HAVING e.approved_speaker_count <> COUNT(r.id) FILTER (WHERE r.status = 'approved')
    ) AS speaker_drift) AS approved_speaker_count_drift;
 
--- 7. Fan-out completeness (design 19.3 + v1.5 Q63, fifth query) [INFORMATIONAL ONLY: not an alert]
+-- 7. Fan-out completeness (design 19.3 + v1.6 7.15 / 19.3.3, fifth query) [INFORMATIONAL ONLY: not an alert]
 -- Processed outbox rows whose id range still has an eligible user without an email_notifications
--- row. Users/preferences can commit or change after the batch that covered them ran (10.5.1), so
--- a non-empty result needs a look but is not necessarily a defect. Requires email_ownership_verified_at
--- per v1.5 Q63 so legacy/admin_manual accounts without mailbox proof do not cause false positives.
+-- row. Users/preferences can commit or change (or an admin can toggle require_email_ownership_for_event_emails)
+-- after the batch that covered them ran (10.5.1, 7.15), so a non-empty result needs a look but is not
+-- necessarily a defect. Conditions on email_ownership_policies.require_email_ownership_for_event_emails
+-- (default true if singleton row id = 1 is absent).
 SELECT o.id AS outbox_id, p.user_id
   FROM outbox_events o
   JOIN notification_preferences p
@@ -97,7 +98,15 @@ SELECT o.id AS outbox_id, p.user_id
     ON u.id = p.user_id
    AND u.status = 'active'
    AND u.email_verified_at IS NOT NULL
-   AND u.email_ownership_verified_at IS NOT NULL
+   AND (
+     NOT COALESCE(
+       (SELECT ep.require_email_ownership_for_event_emails
+          FROM email_ownership_policies ep
+         WHERE ep.id = 1),
+       true
+     )
+     OR u.email_ownership_verified_at IS NOT NULL
+   )
  WHERE o.event_type = 'event.published' AND o.status = 'processed'
    AND NOT EXISTS (SELECT 1 FROM email_notifications n
                     WHERE n.dedupe_key = 'event_published:' || o.aggregate_id::text || ':' || p.user_id::text);
@@ -271,12 +280,33 @@ SELECT
       AND email_verification_purpose = 'email_ownership'
     )) AS completed_verification_leftover_tokens;
 
--- 14. Account verification & email ownership breakdown (v1.5, design 7.14 / Q63 / Q65) [INFORMATIONAL ONLY: not an alert]
+-- 14. Account verification, email ownership & effective policy breakdown (v1.5 + v1.6, design 7.14 / 7.15) [INFORMATIONAL ONLY: not an alert]
 SELECT
   COUNT(*) AS total_users,
   COUNT(*) FILTER (WHERE email_verified_at IS NULL) AS unverified_accounts,
   COUNT(*) FILTER (WHERE email_verified_at IS NOT NULL AND account_verification_method IS NULL) AS verified_legacy_unknown_method,
   COUNT(*) FILTER (WHERE account_verification_method = 'admin_manual') AS verified_admin_manual,
   COUNT(*) FILTER (WHERE account_verification_method = 'email_link') AS verified_email_link,
-  COUNT(*) FILTER (WHERE email_verified_at IS NOT NULL AND email_ownership_verified_at IS NULL) AS verified_without_ownership_proof
-FROM users;
+  COUNT(*) FILTER (WHERE email_verified_at IS NOT NULL AND email_ownership_verified_at IS NULL) AS verified_without_ownership_proof,
+  policy.require_email_ownership_for_password_reset,
+  policy.require_email_ownership_for_event_emails
+FROM users
+CROSS JOIN (
+  SELECT
+    COALESCE(
+      (SELECT require_email_ownership_for_password_reset FROM email_ownership_policies WHERE id = 1),
+      true
+    ) AS require_email_ownership_for_password_reset,
+    COALESCE(
+      (SELECT require_email_ownership_for_event_emails FROM email_ownership_policies WHERE id = 1),
+      true
+    ) AS require_email_ownership_for_event_emails
+) AS policy
+GROUP BY
+  policy.require_email_ownership_for_password_reset,
+  policy.require_email_ownership_for_event_emails;
+
+-- 15. v1.6 email ownership policy & audit integrity invariants (design 6.16, 19.7) [Target: 0 across all counts]
+SELECT
+  (SELECT COUNT(*) FROM email_ownership_policies WHERE id <> 1) AS policy_non_singleton_rows,
+  (SELECT COUNT(*) FROM email_ownership_policy_audits WHERE old_value = new_value) AS policy_noop_audit_rows;

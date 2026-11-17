@@ -2507,3 +2507,157 @@ async fn q63_recheck_skips_manual_and_legacy_users_with_email_ownership_unproven
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn v16_recheck_sends_when_policy_off_enforces_on_toggle_no_replay_and_fails_closed() {
+    use event_platform::services::email_ownership_policies::{self, PolicyPatch};
+
+    within(async {
+        let env = env(vec![Reply::Accept250, Reply::Accept250, Reply::Accept250]).await;
+        let admin_user = create_admin(&env.ctx, "v16-email-adm@test.local").await;
+        let admin = Actor {
+            id: admin_user.id,
+            pid: admin_user.pid,
+            role: Role::Admin,
+            status: AccountStatus::Active,
+        };
+
+        // 1. Disable ONLY require_email_ownership_for_event_emails.
+        email_ownership_policies::update_admin_settings(
+            &env.ctx,
+            &admin,
+            admin_user.token_version,
+            PolicyPatch {
+                require_email_ownership_for_password_reset: None,
+                require_email_ownership_for_event_emails: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+        let manual_ok = rcpt(&env, "v16-man-ok", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET account_verification_method = 'admin_manual', email_ownership_verified_at = NULL WHERE id = {}",
+                manual_ok.user_id
+            ),
+        )
+        .await;
+
+        let legacy_ok = rcpt(&env, "v16-leg-ok", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET account_verification_method = NULL, email_ownership_verified_at = NULL WHERE id = {}",
+                legacy_ok.user_id
+            ),
+        )
+        .await;
+
+        // Account-unverified users STILL skipped as user_inactive even when policy OFF!
+        let unverified = rcpt(&env, "v16-unv", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET email_verified_at = NULL, account_verification_method = NULL, email_ownership_verified_at = NULL WHERE id = {}",
+                unverified.user_id
+            ),
+        )
+        .await;
+
+        let opted_out = rcpt(&env, "v16-opt", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET account_verification_method = 'admin_manual', email_ownership_verified_at = NULL WHERE id = {}; \
+                 UPDATE notification_preferences SET email_enabled = false WHERE user_id = {}",
+                opted_out.user_id, opted_out.user_id
+            ),
+        )
+        .await;
+
+        run_worker(&env.ctx, manual_ok.id).await;
+        run_worker(&env.ctx, legacy_ok.id).await;
+        run_worker(&env.ctx, unverified.id).await;
+        run_worker(&env.ctx, opted_out.id).await;
+
+        assert_eq!(email(&env.ctx, manual_ok.id).await.status, "sent");
+        assert_eq!(email(&env.ctx, legacy_ok.id).await.status, "sent");
+        let unv_after = email(&env.ctx, unverified.id).await;
+        assert_eq!(unv_after.status, "skipped");
+        assert_eq!(unv_after.skipped_reason.as_deref(), Some("user_inactive"));
+        let opt_after = email(&env.ctx, opted_out.id).await;
+        assert_eq!(opt_after.status, "skipped");
+        assert_eq!(opt_after.skipped_reason.as_deref(), Some("opted_out"));
+        assert_eq!(env.smtp.messages().len(), 2);
+
+        // 2. Queued notification under OFF, then Admin flips policy ON before send -> skipped as email_ownership_unproven!
+        let queued_before_toggle = rcpt(&env, "v16-flip-on", &[]).await;
+        sql(
+            &env.ctx,
+            &format!(
+                "UPDATE users SET account_verification_method = 'admin_manual', email_ownership_verified_at = NULL WHERE id = {}",
+                queued_before_toggle.user_id
+            ),
+        )
+        .await;
+
+        email_ownership_policies::update_admin_settings(
+            &env.ctx,
+            &admin,
+            admin_user.token_version,
+            PolicyPatch {
+                require_email_ownership_for_password_reset: None,
+                require_email_ownership_for_event_emails: Some(true),
+            },
+        )
+        .await
+        .unwrap();
+
+        run_worker(&env.ctx, queued_before_toggle.id).await;
+        let flipped_after = email(&env.ctx, queued_before_toggle.id).await;
+        assert_eq!(flipped_after.status, "skipped");
+        assert_eq!(
+            flipped_after.skipped_reason.as_deref(),
+            Some("email_ownership_unproven")
+        );
+        assert_eq!(env.smtp.messages().len(), 2);
+
+        // 3. Flipping back OFF never auto-replays rows already marked skipped.
+        email_ownership_policies::update_admin_settings(
+            &env.ctx,
+            &admin,
+            admin_user.token_version,
+            PolicyPatch {
+                require_email_ownership_for_password_reset: None,
+                require_email_ownership_for_event_emails: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+        run_worker(&env.ctx, queued_before_toggle.id).await;
+        assert_eq!(email(&env.ctx, queued_before_toggle.id).await.status, "skipped");
+        assert_eq!(env.smtp.messages().len(), 2);
+
+        // 4. Fail-closed DB error in recheck_and_render propagates Err(DbErr).
+        let pending_row = rcpt(&env, "v16-fail-recheck", &[]).await;
+        let settings = AppSettings::get(&env.ctx).unwrap();
+        let claimed = svc::claim(&env.ctx.db, &settings.notifications, pending_row.id, Uuid::new_v4())
+            .await
+            .unwrap()
+            .expect("claimed row");
+        let tx = env.ctx.db.begin().await.unwrap();
+        tx.execute_unprepared("DROP TABLE email_ownership_policies")
+            .await
+            .unwrap();
+        let err = svc::recheck_and_render(&tx, &settings, &claimed).await;
+        assert!(
+            err.is_err(),
+            "recheck_and_render must fail closed when policy table errors"
+        );
+        tx.rollback().await.unwrap();
+    })
+    .await;
+}

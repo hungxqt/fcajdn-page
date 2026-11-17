@@ -1,9 +1,12 @@
 import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
 import { clearSession, getAccessToken } from './storage';
 import type {
+  AdminEmailOwnershipSettingsPatchPayload,
+  AdminEmailOwnershipSettingsView,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
   EmailOwnershipConfirmResponse,
+  EmailOwnershipPolicyView,
   ErrorDetailBody,
   MessageResponse,
   UserView,
@@ -543,5 +546,30 @@ export function confirmEmailOwnership(token: string): Promise<EmailOwnershipConf
   return apiFetch<EmailOwnershipConfirmResponse>('/api/v1/me/email-ownership/confirm', {
     method: 'POST',
     body: { token },
+  });
+}
+
+export function getAdminEmailOwnershipSettings(
+  signal?: AbortSignal,
+): Promise<AdminEmailOwnershipSettingsView> {
+  return apiFetch<AdminEmailOwnershipSettingsView>('/api/v1/admin/settings/email-ownership', {
+    signal,
+  });
+}
+
+export function updateAdminEmailOwnershipSettings(
+  payload: AdminEmailOwnershipSettingsPatchPayload,
+): Promise<AdminEmailOwnershipSettingsView> {
+  return apiFetch<AdminEmailOwnershipSettingsView>('/api/v1/admin/settings/email-ownership', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function getMyEmailOwnershipPolicy(
+  signal?: AbortSignal,
+): Promise<EmailOwnershipPolicyView> {
+  return apiFetch<EmailOwnershipPolicyView>('/api/v1/me/email-ownership-policy', {
+    signal,
   });
 }

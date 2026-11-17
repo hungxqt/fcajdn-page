@@ -15,7 +15,7 @@ use crate::{
     authz::AccountStatus,
     errors::AppError,
     models::users::{Model, VerificationPurpose},
-    services::{begin_locking_tx, tokens, tokens::RawToken},
+    services::{begin_locking_tx, email_ownership_policies, tokens, tokens::RawToken},
     settings::AppSettings,
     workers::auth_email::{AuthEmailArgs, AuthEmailKind},
 };
@@ -124,7 +124,12 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
             }
         }
         AuthEmailKind::PasswordReset => {
-            if user.email_ownership_verified_at.is_none() {
+            let policy = email_ownership_policies::load_effective_policy(&tx).await?;
+            if user.email_verified_at.is_none() {
+                Some(StaleReason::NotVerified)
+            } else if policy.require_email_ownership_for_password_reset
+                && user.email_ownership_verified_at.is_none()
+            {
                 Some(StaleReason::OwnershipUnproven)
             } else {
                 None
@@ -224,6 +229,7 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
     };
 
     let settings = AppSettings::get(ctx)?;
+    let policy = email_ownership_policies::load_effective_policy(&ctx.db).await?;
     let now = Utc::now();
     let oldest =
         (now - Duration::minutes(settings.auth.auth_request_max_age_minutes)).fixed_offset();
@@ -258,11 +264,15 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         .limit(SWEEP_BATCH)
         .all(&ctx.db)
         .await?;
-    let reset = users::Entity::find()
+    let mut reset_query = users::Entity::find()
         .filter(users::Column::Status.eq("active"))
-        .filter(users::Column::EmailOwnershipVerifiedAt.is_not_null())
+        .filter(users::Column::EmailVerifiedAt.is_not_null())
         .filter(users::Column::ResetSentAt.is_null())
-        .filter(users::Column::ResetRequestedAt.between(oldest, newest))
+        .filter(users::Column::ResetRequestedAt.between(oldest, newest));
+    if policy.require_email_ownership_for_password_reset {
+        reset_query = reset_query.filter(users::Column::EmailOwnershipVerifiedAt.is_not_null());
+    }
+    let reset = reset_query
         .order_by_asc(users::Column::ResetRequestedAt)
         .limit(SWEEP_BATCH)
         .all(&ctx.db)

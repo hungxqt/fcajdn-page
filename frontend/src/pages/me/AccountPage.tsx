@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
@@ -10,12 +10,13 @@ import { Modal } from '../../components/ui/Modal';
 import { LoadingState } from '../../components/ui/Feedback';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
 import { saveSession } from '../../lib/storage';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { validateName, validatePassword } from '../../lib/validation';
 import type {
+  EmailOwnershipPolicyView,
   LoginResponse,
   NotificationPreferenceListResponse,
   NotificationPreferenceView,
@@ -44,8 +45,46 @@ export function AccountPage() {
   const [prefsMsg, setPrefsMsg] = useState<string | null>(null);
   const [prefsError, setPrefsError] = useState<string | null>(null);
 
+  const [policy, setPolicy] = useState<EmailOwnershipPolicyView | null>(null);
+  const [policyLoading, setPolicyLoading] = useState(true);
+  const [policyError, setPolicyError] = useState<string | null>(null);
+  const policyReqSeqRef = useRef(0);
+  const policyControllerRef = useRef<AbortController | null>(null);
+
   const [logoutAllOpen, setLogoutAllOpen] = useState(false);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+
+  const loadPolicy = useCallback(async (externalSignal?: AbortSignal) => {
+    policyControllerRef.current?.abort();
+    const controller = new AbortController();
+    policyControllerRef.current = controller;
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
+    const reqId = ++policyReqSeqRef.current;
+    try {
+      await Promise.resolve();
+      if (controller.signal.aborted || reqId !== policyReqSeqRef.current) return;
+
+      setPolicyLoading(true);
+      setPolicyError(null);
+      const res = await getMyEmailOwnershipPolicy(controller.signal);
+      if (controller.signal.aborted || reqId !== policyReqSeqRef.current) return;
+      setPolicy(res);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (controller.signal.aborted || reqId !== policyReqSeqRef.current) return;
+      setPolicyError(getFriendlyErrorMessage(err));
+    } finally {
+      externalSignal?.removeEventListener('abort', onExternalAbort);
+      if (!controller.signal.aborted && reqId === policyReqSeqRef.current) {
+        setPolicyLoading(false);
+      }
+      if (policyControllerRef.current === controller) {
+        policyControllerRef.current = null;
+      }
+    }
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -63,6 +102,18 @@ export function AccountPage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadPolicy(controller.signal);
+      }
+    });
+    return () => {
+      controller.abort();
+    };
+  }, [loadPolicy]);
 
   const handleSaveName = async (e: FormEvent) => {
     e.preventDefault();
@@ -206,7 +257,12 @@ export function AccountPage() {
 
       <AvatarEditor />
 
-      <EmailOwnershipSection />
+      <EmailOwnershipSection
+        policy={policy}
+        policyLoading={policyLoading}
+        policyError={policyError}
+        onRetryPolicy={() => void loadPolicy()}
+      />
 
       <Card>
         <h2 className="section-title">Cập nhật tên hiển thị</h2>
@@ -230,6 +286,38 @@ export function AccountPage() {
 
       <Card id="notifications">
         <h2 className="section-title">Tùy chọn thông báo email</h2>
+        {!isOwnershipProven ? (
+          policyError && !policy ? (
+            <Alert
+              tone="warning"
+              className="mb-4"
+              action={
+                <Button size="sm" variant="secondary" onClick={() => void loadPolicy()}>
+                  Thử lại
+                </Button>
+              }
+            >
+              Không tải được trạng thái chính sách sở hữu hộp thư ({policyError}). Nếu hệ thống đang
+              bật yêu cầu chứng minh hộp thư cho email sự kiện, email thông báo sự kiện sẽ chưa được
+              gửi cho đến khi bạn xác minh hộp thư.
+            </Alert>
+          ) : policy ? (
+            policy.require_email_ownership_for_event_emails ? (
+              <Alert tone="info" className="mb-4">
+                Hộp thư của bạn chưa được chứng minh quyền sở hữu. Do chính sách hiện tại đang yêu
+                cầu chứng minh sở hữu hộp thư cho email thông báo sự kiện, hệ thống sẽ lưu lựa chọn
+                của bạn nhưng sẽ bỏ qua gửi email sự kiện cho đến khi bạn xác minh hộp thư (tài
+                khoản vẫn phải đang hoạt động và đã xác minh tài khoản).
+              </Alert>
+            ) : (
+              <Alert tone="info" className="mb-4">
+                Quản trị viên hiện cho phép gửi email thông báo sự kiện ngay cả khi chưa chứng minh
+                quyền sở hữu hộp thư, miễn là tài khoản của bạn đang hoạt động, đã xác minh tài
+                khoản và đang bật nhận thông báo bên dưới.
+              </Alert>
+            )
+          ) : null
+        ) : null}
         {prefsError ? (
           <Alert tone="destructive" className="mb-4">
             {prefsError}

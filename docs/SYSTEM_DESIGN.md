@@ -8,7 +8,7 @@
 | Trạng thái | **Baseline Implementation = Implemented; Post-`ce151f1` Remediation (`BL-01..BL-17`) = Implemented & Locally Verified (PG-17 / MinIO / Vitest / stub-compose rehearsal); External & Decision Gates = Pending (AWS S3 thật `V27/V28/V35`, release `V11`, live Compose `V51`, `Q47–Q51`/`Q39`/`Q44`/`V26`); Phase 6 Acceptance = Pending (điều kiện ở 16.2 và 18.4).** v1.3 thay mô hình Speaker toàn cục của v1.2 bằng mô hình event do Admin quản lý, trong đó Attendee và Speaker là loại tham gia theo từng event; thêm đơn trình bày, duyệt đơn, chương trình công khai và tệp trình bày trên object storage riêng tư; giữ nguyên xác thực, outbox, retry, lease và fencing của v1.2; đã hiện thực lộ trình chuyển đổi M1–M6, Vite SPA cùng origin, P6-R và toàn bộ khắc phục `F01–F12` + `V37` + `V52` trên `main` (working tree atop `ce151f1`). Chi tiết ở "Lịch sử phiên bản" và 18.3–18.4. **Đề xuất v1.4 (2026-11-16): Đăng ký tham dự dựa trên duyệt (Approval-Based Attendee Registration) = Proposed — chỉ là thiết kế, chưa Implemented, chưa Verified; không làm thay đổi trạng thái Implemented/Verified của v1.3 hay nghiệm thu Phase 6 (xem 0.11, 16.7, 18.2.3).** |
 | Ngày | 2026-11-15 (bản thiết kế v1.3 ngày 2026-11-14; đường cơ sở `ce151f1` và đợt khắc phục Phase 6 trên `main` ngày 2026-11-15) |
 | Phạm vi | MVP |
-| Revision đề xuất bổ sung | **v1.5 (2026-11-16): Proposed / Pending implementation**, avatar và account verification; không thay trạng thái baseline/v1.4 (0.12) |
+| Revision đề xuất bổ sung | **v1.5 (2026-11-16):** avatar và account verification (mục 0.12; mã v1.4 `0203948` và v1.5 `e33797f` đã hiện thực trên `main`); **v1.6 (2026-11-16): Configurable Email Ownership Requirements = Implemented & Verified locally (2026-11-17)**, cấu hình toàn cục yêu cầu sở hữu email khi reset mật khẩu và gửi email event (mục 0.13, 7.15) |
 | Đường cơ sở hiện thực | `main` (2026-11-15, working tree atop `ce151f1`): **Đã hiện thực (Implemented)** mô hình v1.3 (Milestones M1–M6) + toàn bộ khắc phục Phase 6 (`BL-01..BL-17` / `F01–F12` / `V27–V52`); **Xác minh cục bộ: Verified on PG-17 / MinIO / Vitest / stub-compose rehearsal** (`153` lib / `1` ignored, `442` mod, `312` e2e, `24` frontend Vitest, `0` thất bại sau lần sửa mã cuối); **Phụ thuộc ngoài & quyết định mở: Pending** (AWS S3 thật `V27/V28/V35`, release Argon2 `V11`, diễn tập Compose đa container `V51`, `Q47–Q51`/`Q39`/`Q44`); **Nghiệm thu Phase 6: Pending** |
 | Phiên bản Loco tham chiếu | `loco-rs` 1.3.1 (phát hành 2026-11-05). Hành vi queue/mailer/storage đối chiếu với mã nguồn tại tag `v1.3.1` (commit `3ddc279`) của https://github.com/loco-rs/loco. Bản v1.0 tham chiếu `master` tại commit `0fce092`; các file liên quan không khác về hành vi đã dùng. |
 | Thành phần đi kèm Loco 1.3.1 | SeaORM 2.0, Axum 0.8, sqlx 0.9, lettre 0.11, OpenDAL (`storage_aws_s3`), Rust MSRV 1.94 (dự án dùng 1.95.0) |
@@ -24,11 +24,12 @@
 | v1.3 (rà soát tài liệu) | 2026-11-15 | Rà soát thiết kế v1.3 tại `ce151f1` | Bản rà soát tài liệu lịch sử theo `SYSTEM_DESIGN_v1.3_REVIEW` F01–F12, tách MinIO và AWS S3, bổ sung API-49, V27–V53, Q47–Q51, ADR-022 `Risk Acceptance Proposed`, cổng Phase 6 ở 18.4 |
 | v1.3 (hiện thực & kiểm chứng Phase 6) | 2026-11-15 | **Implemented & Locally Verified; External/Decision Gates Pending; Phase 6 Acceptance = Pending** | Hiện thực & kiểm chứng cục bộ toàn bộ backlog `BL-01..BL-17` atop `ce151f1`: `V52` (`API-49` `409 last_admin_protected` + khóa tăng dần + deadlock-free `events.rs`), `V43`/`V44` (`can_view_own_participation` + test `/me/*`), `V31`–`V33` (quota `(user, event)` + advisory lock + M6 `ix_event_participations_user_event`), `V34`–`V38` (`SubmissionStorage::RawS3` bỏ `RetryLayer`, remaining TTL, grace purge, retention `completed`+`pending`, `Barrier` race tests), `V39`/`V40`/`V46`/`V47` (lọc SQL `time`/`event_id`/`sort` + UI), `V41`/`V42`/`V45`/`V49`/`V51` (`auth_timing`, `db_roles` PG-17, `deploy/m5_gate.sh`, `deploy/release.sh --maintenance`, `tc_mig_01..08`); đồng bộ ánh xạ 15.7 (V30) và các trạng thái ở 18.3–18.4 |
 | v1.4 (đề xuất) | 2026-11-16 | **Proposed (chỉ thiết kế); không Implemented; không Verified; mọi hạng mục là Pending implementation** | Đăng ký tham dự dựa trên duyệt: đơn đăng ký `pending` kèm lý do bắt buộc không chiếm sức chứa; Admin duyệt (`registered`) hoặc từ chối (`rejected`); chỉ `registered` tiêu thụ `registered_count`; bảng mới `attendee_applications` (1:1 với bản ghi tham gia `attendee`); đăng ký lại sau `cancelled`/`rejected` tạo bản ghi mới và phải được duyệt lại; API-17..20 và API-36 đổi hợp đồng, API-50..53 mới; thông báo giao dịch qua outbox; ADR-025..027; Q52..Q60; V54..V60; test TC-APP; pha R1..R5 (16.7). Giữ nguyên v1.2, v1.3, các phát hiện khắc phục và trạng thái Phase 6 |
-| v1.5 (đề xuất) | 2026-11-16 | **Proposed; Pending implementation; chưa Implemented, chưa Verified** | Avatar, manual account verification và danh sách mọi tài khoản; API-54..61; ADR-028..030; Q61..67; V61..68. Độc lập với đề xuất attendee v1.4; xem 0.12, 16.8. **Tinh chỉnh r2 (2026-11-16, vẫn Proposed):** tách account verification và email ownership (7.14), recovery/If-Match avatar (8.18), body limit theo route khớp Loco/nginx thực tế (13.6.1), trình bày thời gian frontend không nhãn múi giờ (8.17 — phần duy nhất có mã, chỉ frontend) |
+| v1.5 (đề xuất) | 2026-11-16 | **Proposed; Pending implementation; chưa Implemented, chưa Verified** *(lịch sử đặc tả tại thời điểm thiết kế; mã v1.4 `0203948` và v1.5 `e33797f` đã merge trên `main`)* | Avatar, manual account verification và danh sách mọi tài khoản; API-54..61; ADR-028..030; Q61..67; V61..68. Độc lập với đề xuất attendee v1.4; xem 0.12, 16.8. **Tinh chỉnh r2 (2026-11-16, vẫn Proposed):** tách account verification và email ownership (7.14), recovery/If-Match avatar (8.18), body limit theo route khớp Loco/nginx thực tế (13.6.1), trình bày thời gian frontend không nhãn múi giờ (8.17 — phần duy nhất có mã, chỉ frontend) |
+| v1.6 | 2026-11-16 | **Implemented & Verified locally (2026-11-17)** | Hai cài đặt Admin toàn cục độc lập (`require_email_ownership_for_password_reset`, `require_email_ownership_for_event_emails`, đều mặc định `true`) lưu ở `email_ownership_policies` + bảng audit append-only `email_ownership_policy_audits`; API-62..64; ADR-031; Q68; V69; TC-OWN-06..12; cập nhật query giám sát & runbook. Xem 0.13, 7.15, 8.20, 10.17, 11.20 |
 
 **Quy ước trong tài liệu**
 
-- **Đề xuất v1.5:** chỉ các khối mang nhãn v1.5 mô tả hợp đồng mới; mọi phần baseline, bằng chứng và trạng thái v1.2/v1.3/v1.4 giữ nguyên. Chưa cho phép triển khai. Khi có khác biệt, khối v1.5 là đặc tả đề xuất thay thế đúng phần được chỉ rõ, không phải mô tả mã đang chạy.
+- **Đề xuất v1.5 & Mở rộng v1.6:** các khối mang nhãn v1.5 mô tả hợp đồng v1.5 (giữ nguyên nhãn lịch sử); các khối mang nhãn **v1.6** mô tả hợp đồng hai cài đặt toàn cục có thể bật/tắt về yêu cầu sở hữu email (`7.15`), mặc định `true` (bảo toàn hành vi v1.5), trạng thái kiểm chứng hiện là **Implemented & Verified locally** (các cổng hạ tầng ngoài của Phase 6 như AWS S3 thật `V27`/`V28`/`V35`, Compose đa container sống `V51`, release Argon2 `V11` và quyết định mở `Q39`/`Q44`/`Q47–Q51`/`V26` giữ tách bạch là Pending). Mọi phần baseline, bằng chứng và trạng thái v1.2/v1.3/v1.4/v1.5 trước đó được giữ nguyên. Khi v1.6 thay đổi quy tắc cứng của v1.5 (như cho phép tắt yêu cầu sở hữu email khi reset mật khẩu hoặc gửi email event), mục `7.15` là nguồn thẩm quyền mới nhất.
 
 - **[Loco]**: tính năng framework cung cấp sẵn, đã được kiểm tra trong tài liệu hoặc mã nguồn Loco 1.3.1.
 - **[App]**: thành phần ứng dụng phải tự phát triển.
@@ -320,7 +321,16 @@ Danh mục kết hợp có **61 endpoint nghiệp vụ: 49 baseline v1.3 + 4 Pro
 
 **Nguồn thẩm quyền khi đọc v1.5 (tinh chỉnh r2).** Account verification, email ownership, reset/recovery và email eligibility: **7.14** (API ở 8.14, 8.19; worker 10.16). If-Match, attempt, retry và recovery avatar: **8.18**. Body limit/proxy: **13.6.1**. Trình bày thời gian: **8.17**. Các khối v1.5 khác tóm tắt và tham chiếu về đây; khi chênh lệch, nguồn thẩm quyền thắng. Đoạn baseline nào bị v1.5 thay đều có ghi chú tại chỗ nêu đúng nhánh bị thay; phần còn lại của baseline v1.3 vẫn áp dụng.
 
-**Trạng thái mã trong revision này.** Chỉ thay đổi trình bày thời gian ở frontend (8.17) được hiện thực và kiểm thử (Vitest, build, lint; 2026-11-16). Không có mã backend, migration, avatar hay account verification; API-54..61, N1/N2 và V61..V68 vẫn **Pending**.
+**Trạng thái mã trong revision này.** Chỉ thay đổi trình bày thời gian ở frontend (8.17) được hiện thực và kiểm thử (Vitest, build, lint; 2026-11-16). Không có mã backend, migration, avatar hay account verification; API-54..61, N1/N2 và V61..V68 vẫn **Pending** *(trạng thái ghi tại thời điểm phát hành đặc tả v1.5; sau đó mã v1.4 `0203948` và v1.5 `e33797f` đã được triển khai trên `main`)*.
+
+### 0.13. Mở rộng v1.6: Chính sách cấu hình yêu cầu sở hữu email (Configurable Email Ownership Requirements)
+
+Revision ngày 2026-11-16, **Implemented & Verified locally (2026-11-17)**, bổ sung hai cài đặt quản trị toàn cục độc lập (`require_email_ownership_for_password_reset` và `require_email_ownership_for_event_emails`, đều mặc định `true`) lưu trong PostgreSQL thay cho quy tắc bắt buộc cứng của v1.5 (kiểm chứng cục bộ đạt 0 thất bại ở cả backend Rust/PostgreSQL/MinIO lẫn frontend Vitest/lint/tsc/build; xem 15.9, 18.6, 19.7); không thay đổi trạng thái nghiệm thu Phase 6 (cổng ngoài AWS S3/Compose sống/quyết định mở giữ Pending) hoặc hợp đồng v1.4.
+
+- **Bản đồ tác động v1.6:** Tổng quan 1.8; FR 2.1 (`FR-AUTH-05/06`), 2.7, 2.9 (`FR-OWN-01..06`); Backend/khóa 5.10; Schema/audit 6.16; Auth & chính sách 7.7, 7.8, 7.13.1, 7.14, **7.15 (nguồn thẩm quyền)**; API/UI 8.2, 8.11.5, 8.14, 8.16, 8.19, **8.20 (`API-62..64`)**; Workflow 9.12; Worker & thông báo 10.4.6, 10.5, 10.13.1, 10.15, 10.16, **10.17**; Security 11.19, **11.20** (`docs/security-review.md`); Error 12.6; Rollout 14.10 (`docs/runbooks/*`); Test 15.8, 15.8.1, **15.9 (`TC-OWN-06..12`)**; Roadmap **16.9**; **ADR-031**; Câu hỏi & Gate 18.5, **18.6 (`Q68`, `V69`)**; DDL & Đối soát **19.2.5**, **19.3.3**, 19.6, **19.7** (`deploy/monitoring/queries.sql`).
+- **Danh mục endpoint kết hợp:** **64 endpoint nghiệp vụ** = 49 baseline v1.3 (`API-01..49`) + 4 v1.4 (`API-50..53`) + 8 v1.5 (`API-54..61`) + **3 v1.6 (`API-62..64`)**, chưa tính health/fallback/alias.
+- **Nguồn thẩm quyền v1.6:** **7.15** (chính sách, bất biến, fail-closed, chuyển tiếp ON/OFF), **6.16** (schema/audit singleton), **8.20** (`API-62..64` & SPA/UX), **10.17** (worker/outbox/recheck), **11.20** (đánh đổi bảo mật khi tắt chính sách). Khi có khác biệt với các tuyên bố "luôn bắt buộc sở hữu email" của v1.5 ở 1.7, 2.9, 7.7, 7.8, 7.13.1, 7.14, 10.4.6, 10.5, 10.16, 11.19, ADR-029, 18.5 hoặc 19.6, quy tắc điều kiện hóa theo hai cài đặt ở **7.15** thắng.
+- **Bất biến giữ nguyên từ v1.5:** tách biệt `email_verified_at` (account gate) và `email_ownership_verified_at` (mailbox proof); xác minh thủ công `admin_manual` vẫn **không** phải bằng chứng sở hữu hộp thư; tắt chính sách chỉ bỏ điều kiện tiên quyết về sở hữu, không tạo giả `email_ownership_verified_at`/`account_verification_method`/`account_verification_audits`; reset mật khẩu khi tắt vẫn bắt buộc `status = 'active'` + `email_verified_at IS NOT NULL` và không bao giờ đặt `email_verified_at` hay `email_ownership_verified_at`; xác minh sở hữu tự nguyện (`API-58/59`) luôn khả dụng trong mọi tổ hợp; cơ chế hỗ trợ hiện có (`admin_manual`) không bị mở rộng.
 
 ## 1. System Overview
 
@@ -417,7 +427,16 @@ Avatar trong bảng ngoài phạm vi 1.2 chỉ còn là quyết định baseline
 
 **Mặc định đề xuất Q61:** chưa đưa avatar vào chương trình công khai API-16; không khôi phục hồ sơ Speaker toàn cục đã bỏ ở v1.3. Công khai ảnh Speaker cần quyết định consent/quyền đọc riêng; duyệt đơn không tự công khai ảnh. Đây chưa là quyết định Product được chấp thuận.
 
-Admin thấy mọi tài khoản commit thành công, kể cả không có email/job/token. Admin có thể xác minh tài khoản không cần email/token, nhưng người chưa được xác minh vẫn không được đăng nhập. Manual verification không cấp JWT thay user, không chứng minh mailbox ownership. **Account verification** (cổng đăng nhập, `email_verified_at`) và **email ownership** (bằng chứng người giữ tài khoản kiểm soát hộp thư, `email_ownership_verified_at`, điều kiện cho reset mật khẩu) là hai khái niệm riêng (7.14). Bảng 1.2 vẫn mô tả baseline v1.3 (không có avatar); 1.7 là phạm vi đề xuất v1.5, chỉ có hiệu lực khi G2 (16.8) được thông qua.
+Admin thấy mọi tài khoản commit thành công, kể cả không có email/job/token. Admin có thể xác minh tài khoản không cần email/token, nhưng người chưa được xác minh vẫn không được đăng nhập. Manual verification không cấp JWT thay user, không chứng minh mailbox ownership. **Account verification** (cổng đăng nhập, `email_verified_at`) và **email ownership** (bằng chứng người giữ tài khoản kiểm soát hộp thư, `email_ownership_verified_at`, điều kiện cho reset mật khẩu và email event khi hai cài đặt tương ứng được bật ở **v1.6**, mặc định `true`) là hai khái niệm riêng (7.14, 7.15). Bảng 1.2 vẫn mô tả baseline v1.3 (không có avatar); 1.7 là phạm vi đề xuất v1.5, chỉ có hiệu lực khi G2 (16.8) được thông qua.
+
+### 1.8. Mở rộng v1.6 — Chính sách sở hữu email cấu hình được
+
+v1.6 bổ sung hai cài đặt quản trị toàn cục độc lập, lưu bền vững trong PostgreSQL (6.16) và cấu hình qua trang `/admin/settings` (`API-62`, `API-63`), đều mặc định `true` (`ON`):
+
+1. `require_email_ownership_for_password_reset` (mặc định `true`): khi `true`, quên/đặt lại mật khẩu (`API-05/06` và `AuthEmailWorker`) chỉ có hiệu lực khi tài khoản đã có `email_ownership_verified_at IS NOT NULL`; khi `false`, bỏ yêu cầu `email_ownership_verified_at` (nhưng **vẫn** bắt buộc `status = 'active'` và `email_verified_at IS NOT NULL`, và reset **không bao giờ** đặt `email_verified_at` hay `email_ownership_verified_at`).
+2. `require_email_ownership_for_event_emails` (mặc định `true`): khi `true`, fan-out `event.published`, thông báo giao dịch `attendee_application.*` và `SendEmailNotificationWorker` bắt buộc `email_ownership_verified_at IS NOT NULL` (nếu thiếu → `skipped email_ownership_unproven`); khi `false`, bỏ điều kiện `email_ownership_verified_at` cho các email sự kiện mới/đang chờ (vẫn giữ `status = 'active'`, `email_verified_at IS NOT NULL`, `notification_preferences` cho `event_published` và điều kiện trạng thái; không gửi lại các dòng đã `skipped`).
+
+Tắt một hoặc cả hai cài đặt **chỉ** gỡ bỏ điều kiện tiên quyết về quyền sở hữu email ở nhánh kiểm tra tương ứng: không tạo giả bằng chứng hay audit, không biến `admin_manual` thành bằng chứng hộp thư, không mở rộng cơ chế hỗ trợ `admin_manual`, và luôn giữ nguyên luồng tự nguyện xác minh quyền sở hữu hộp thư (`/api/v1/me/email-ownership/*`, `API-58/59`) cho người dùng đã đăng nhập (7.15).
 
 ## 2. Functional Requirements
 
@@ -435,8 +454,8 @@ Mọi yêu cầu bên dưới (trừ khi ghi rõ là Hiện trạng v1.2) là y�
 | FR-AUTH-02 | Xác minh email | Guest | `token` | Token khớp hash đã lưu, chưa quá 24 giờ kể từ `email_verification_sent_at` (thời điểm worker phát hành token). Dùng một lần. Chỉ token của thế hệ yêu cầu hiện hành có hiệu lực. | `email_verified_at = now`, xóa token. `200`. | `invalid_token` |
 | FR-AUTH-03 | Gửi lại email xác minh | Guest | `email` | Luôn trả cùng phản hồi. Chỉ chấp nhận nếu user tồn tại, `active`, chưa xác minh, và `email_verification_requested_at` cách ít nhất 60 giây. Khi chấp nhận: tăng `email_verification_generation`, xóa token cũ (link cũ mất hiệu lực ngay), đặt `email_verification_requested_at`, rồi enqueue job cho thế hệ mới. | `202` | `validation_failed` |
 | FR-AUTH-04 | Đăng nhập | Guest | `email`, `password` | Tài khoản bị khóa tạm (`locked_until > now`) trả lỗi giống sai mật khẩu. Sai mật khẩu tăng `failed_login_attempts`; đạt 5 lần thì khóa 15 phút. Chỉ sau khi mật khẩu đúng mới kiểm tra: đã xác minh email, `status=active`. Thành công thì reset bộ đếm, cập nhật `last_login_at`. | `200` + JWT + thông tin user | `invalid_credentials`, `email_not_verified`, `account_suspended` |
-| FR-AUTH-05 | Quên mật khẩu | Guest | `email` | Luôn trả cùng phản hồi. Chỉ chấp nhận nếu user tồn tại, `status=active`, và `reset_requested_at` cách ít nhất 60 giây. Khi chấp nhận: tăng `password_reset_generation`, xóa reset token cũ, đặt `reset_requested_at`, rồi enqueue job cho thế hệ mới. Token phát hành khi worker gửi, hết hạn sau 30 phút kể từ lúc phát hành. | `202` | `validation_failed` |
-| FR-AUTH-06 | Đặt lại mật khẩu | Guest | `token`, `password` | Token hợp lệ, chưa hết hạn, dùng một lần. Sau khi đặt lại: tăng `token_version` (mọi JWT cũ mất hiệu lực), tăng `password_reset_generation` (mọi job reset còn chờ trở thành lỗi thời), reset bộ đếm khóa. Nếu chưa xác minh email thì đánh dấu đã xác minh (người dùng đã chứng minh sở hữu hộp thư). | `200` | `invalid_token`, `validation_failed` |
+| FR-AUTH-05 | Quên mật khẩu | Guest | `email` | Luôn trả cùng phản hồi. Chỉ chấp nhận nếu user tồn tại, `status=active`, và `reset_requested_at` cách ít nhất 60 giây. **v1.5/v1.6 (7.7, 7.15):** ngoài ra phải thỏa `email_verified_at IS NOT NULL`, và khi `require_email_ownership_for_password_reset = true` (mặc định) phải thỏa `email_ownership_verified_at IS NOT NULL`. Khi chấp nhận: tăng `password_reset_generation`, xóa reset token cũ, đặt `reset_requested_at`, rồi enqueue job cho thế hệ mới. Token phát hành khi worker gửi (sau khi kiểm lại điều kiện dưới khóa), hết hạn sau 30 phút kể từ lúc phát hành. | `202` | `validation_failed` |
+| FR-AUTH-06 | Đặt lại mật khẩu | Guest | `token`, `password` | Token hợp lệ, chưa hết hạn, dùng một lần. **v1.5/v1.6 (7.7, 7.15):** ngoài token/hạn, kiểm tra lại `status=active`, `email_verified_at IS NOT NULL`, và khi `require_email_ownership_for_password_reset = true` (mặc định) phải có `email_ownership_verified_at IS NOT NULL`; nếu không → `400 invalid_token`. Sau khi đặt lại: tăng `token_version` (mọi JWT cũ mất hiệu lực), tăng `password_reset_generation` (mọi job reset còn chờ trở thành lỗi thời), reset bộ đếm khóa. *(Lịch sử baseline v1.2/v1.3 từng đặt `email_verified_at` nếu NULL; từ v1.5/v1.6, reset **không bao giờ** đặt `email_verified_at` hay `email_ownership_verified_at`.)* | `200` | `invalid_token`, `validation_failed` |
 | FR-AUTH-07 | Đăng xuất mọi thiết bị | User | JWT | Tăng `token_version`. | `204` | `unauthorized` |
 
 Ghi chú: đăng xuất trên một thiết bị là việc của client (xóa token). Không có server-side session.
@@ -909,9 +928,9 @@ Tệp riêng tư với chủ đơn và Admin; chưa bao giờ công khai (Q37). 
 | Mã | Chức năng | Actor | Quy tắc nghiệp vụ |
 |---|---|---|---|
 | FR-NOTI-01 | Thông báo khi event được publish | System | Kích hoạt bởi `outbox_events` loại `event.published`, chỉ được ghi khi transaction publish commit. Không bao giờ gửi cho event `draft`. Event có thể được publish khi chưa có Speaker, nên mẫu email không giả định có Speaker và không chứa thông tin Speaker. |
-| FR-NOTI-02 | Chọn người nhận | System | Phạm vi theo ID: user có `id <= fanout_upper_bound` (`max(users.id)` mà transaction publish nhìn thấy; là giới hạn ID, không phải snapshot theo thứ tự commit). Trong phạm vi đó, nhận nếu tại thời điểm fan-out xét tới user: `status=active`, đã xác minh email, preference `event_published` có `email_enabled=true` (A4, A16, 10.5.1). Loại tham gia không ảnh hưởng người nhận. |
+| FR-NOTI-02 | Chọn người nhận | System | Phạm vi theo ID: user có `id <= fanout_upper_bound` (`max(users.id)` mà transaction publish nhìn thấy; là giới hạn ID, không phải snapshot theo thứ tự commit). Trong phạm vi đó, nhận nếu tại thời điểm fan-out xét tới user: `status=active`, đã xác minh tài khoản (`email_verified_at IS NOT NULL`), preference `event_published` có `email_enabled=true` (A4, A16, 10.5.1), **và (v1.6, 7.15/10.17)** `email_ownership_verified_at IS NOT NULL` khi `require_email_ownership_for_event_emails = true` (mặc định). Loại tham gia không ảnh hưởng người nhận. |
 | FR-NOTI-03 | Chống gửi trùng | System | Mỗi cặp (loại thông báo, event, user) có đúng một bản ghi `email_notifications` (unique `dedupe_key`). Worker chỉ gửi khi giành được lease hợp lệ của bản ghi. |
-| FR-NOTI-04 | Kiểm tra lại trước khi gửi | System | Ngay trước khi gửi: event vẫn `published`, user vẫn `active` và vẫn bật preference. Nếu không: `skipped` kèm lý do. |
+| FR-NOTI-04 | Kiểm tra lại trước khi gửi | System | Ngay trước khi gửi: event vẫn `published`, user vẫn `active` + `email_verified_at IS NOT NULL`, preference vẫn bật, **và (v1.6, 7.15/10.17)** nếu `require_email_ownership_for_event_emails = true` (mặc định) thì user vẫn có `email_ownership_verified_at IS NOT NULL`. Nếu không: `skipped` kèm lý do (`email_ownership_unproven` khi thiếu quyền sở hữu; dòng đã `skipped` không tự gửi lại). |
 | FR-NOTI-05 | Retry | System | Lỗi tạm thời được thử lại theo exponential backoff có giới hạn, tối đa 5 lần thử tính cả lần đầu (cấu hình được). Lịch retry và số lần thử lưu trong DB (10.4). Lỗi vĩnh viễn không retry. |
 | FR-NOTI-06 | Theo dõi và xử lý lỗi | Admin | Xem email `failed`, xem lý do, retry thủ công. Xem tổng hợp trạng thái theo event. |
 | FR-NOTI-07 | Hủy nhận | User/Guest | Mỗi email có link hủy nhận loại thông báo đó. |
@@ -954,10 +973,12 @@ Tệp riêng tư với chủ đơn và Admin; chưa bao giờ công khai (Q37). 
 | FR-AUL-02 | Verification filter độc lập role/status, SQL search/sort/page/count kết hợp đúng | API-43; TC-AUL-02/03; V66 |
 | FR-AUL-03 | Badge, detail, contextual Verify Account + confirmation, UI update tại chỗ | API-43/44/57; TC-AUL-04/05; V66 |
 | FR-AV-05 | Thất bại xác định trả attempt đã retire để thử lại ngay bằng UUID mới; kết quả không rõ được đối soát/hủy qua API-61/60; không chờ hết TTL; request trễ không ghi đè hay khôi phục ảnh | API-54/55/60/61; TC-AV-09..15; V62/V63 |
-| FR-OWN-01 | Account verification và email ownership là hai bằng chứng riêng; manual/legacy/CLI không đặt ownership | API-02/57; TC-OWN-01/02; V68 |
-| FR-OWN-02 | Reset mật khẩu (mint và redeem) chỉ khi ownership đã chứng minh; reset không đặt account gate hay ownership | API-05/06; TC-OWN-01; V68 |
-| FR-OWN-03 | User active đã account verified chứng minh ownership bằng mật khẩu hiện tại + token, trong phiên của đúng tài khoản | API-58/59; TC-OWN-03; V68 |
-| FR-OWN-04 | Email event theo predicate ownership nếu Q63 chấp thuận; recovery khi chưa có ownership theo quy trình Q66 (không có endpoint) | 10.16; TC-OWN-04/05; V68 |
+| FR-OWN-01 | Account verification và email ownership là hai bằng chứng riêng; manual/legacy/CLI không đặt ownership, tắt chính sách cũng không tạo giả | API-02/57; TC-OWN-01/02; V68/V69 |
+| FR-OWN-02 | Reset mật khẩu (mint, sweep và redeem) kiểm tra `active` + `email_verified_at IS NOT NULL`, và bắt buộc `email_ownership_verified_at IS NOT NULL` **khi `require_email_ownership_for_password_reset = true` (mặc định)**; reset không đặt account gate hay ownership | API-05/06; TC-OWN-01/06/07; V68/V69 |
+| FR-OWN-03 | User active đã account verified chứng minh ownership tự nguyện bằng mật khẩu hiện tại + token, trong phiên của đúng tài khoản (khả dụng bất kể trạng thái hai cài đặt) | API-58/59; TC-OWN-03/09; V68/V69 |
+| FR-OWN-04 | Email event kiểm tra `email_ownership_verified_at IS NOT NULL` **khi `require_email_ownership_for_event_emails = true` (mặc định)** (`skipped email_ownership_unproven`, không tự replay); không mở rộng assisted recovery `admin_manual` ngoài Q66 | 7.15, 10.17; TC-OWN-04/08; V68/V69 |
+| FR-OWN-05 | **[v1.6]** Admin `active` xem và cập nhật độc lập hai cài đặt toàn cục (`require_email_ownership_for_password_reset`, `require_email_ownership_for_event_emails`), validation boolean chặt, lưu singleton DB kèm audit append-only khi giá trị thực sự đổi | API-62/63; TC-OWN-06..09; V69 |
+| FR-OWN-06 | **[v1.6]** User đã đăng nhập xem hiệu lực hai cài đặt (`API-64`) mà không lộ metadata quản trị; UI tài khoản & Admin hiển thị đúng mọi tổ hợp 4 trạng thái, giữ nút chứng minh hộp thư tự nguyện và không ẩn lỗi tải chính sách | API-64; TC-OWN-10..12; V69 |
 
 Mở rộng FR-ADM-01 bằng FR-AUL. `users.status` vẫn chỉ `active | suspended`; **không thêm pending_verification**. Verification suy ra từ timestamp, không suy luận queued/sent/delivered từ trạng thái này.
 
@@ -1794,6 +1815,16 @@ Validation errors ───────────────┘              
 Controller mỏng parse multipart/If-Match/JSON, gọi use case, render DTO. Model giữ validation/chuyển trạng thái; service avatars điều phối storage; identity/users helper hoàn tất verification và audit. Dự kiến model/entity user_avatars, account_verification_audits; service avatars; task avatar_cleanup; policies can_manage_own_avatar, can_view_avatar, can_verify_account. Chưa tạo file. `services → ctx.storage` ở 5.5 mở rộng từ submission_files sang avatars, không dùng chung key resolver/policy delivery.
 
 Thêm bậc **users (id tăng dần) → user_avatars (id tăng dần) → INSERT audit (lá)** vào 5.6. Không transaction mới nào khóa events/participations sau users. Manual verify khóa hợp actor+target **một lần FOR UPDATE theo id tăng dần**, deduplicate, không khóa actor riêng trước; cùng thứ tự với role/suspend. Recheck role/status/email_verified_at và JWT tv trên dòng đã khóa. Avatar init/finalize/delete khóa owner users trước avatars, recheck auth/tv/version. Cleanup cũng users trước avatars, SKIP LOCKED ở users; không khóa avatar rồi quay lại user. lock_timeout 3s; codec/network luôn ngoài tx. Thứ tự event/attendee v1.4 giữ nguyên.
+
+### 5.10. Backend và thứ tự khóa — v1.6
+
+- **Chính sách dùng chung qua PostgreSQL (không cache mutable cục bộ):** mọi API instance và worker đọc trực tiếp từ bảng singleton `email_ownership_policies` (`id = 1`) thông qua `load_effective_policy<C: ConnectionTrait>(db: &C)` (`src/services/email_ownership_policies.rs`). Không giữ cache có thể thay đổi trong bộ nhớ process để bảo đảm đổi cài đặt có hiệu lực đồng bộ ngay trên mọi instance/worker.
+- **Fallback thiếu dòng & fail-closed lỗi DB:** nếu dòng `id = 1` chưa tồn tại, `load_effective_policy` trả về `(require_email_ownership_for_password_reset = true, require_email_ownership_for_event_emails = true)`. Mọi lỗi DB (`DbErr`) khi truy vấn cài đặt **phải** lan truyền lỗi lên caller/worker (trả `503`/`500` hoặc retry/aborts) và **tuyệt đối không** fallback im lặng về `false` hoặc bỏ qua bước kiểm tra sở hữu.
+- **Thứ tự khóa toàn cục mở rộng (`API-63`):** khi Admin cập nhật chính sách qua `PATCH /api/v1/admin/settings/email-ownership`, service mở transaction `begin_locking_tx` (`SET LOCAL lock_timeout = '3s'`) và lấy khóa theo đúng thứ tự:
+  1. `users` (dòng `actor` `FOR UPDATE`) — kiểm tra lại `token_version == JWT.tv`, `status = 'active'`, `role = 'admin'`, `email_verified_at IS NOT NULL` qua `policies::can_manage_email_ownership_policies`.
+  2. `email_ownership_policies` — `INSERT ... ON CONFLICT (id) DO NOTHING` (bảo đảm dòng singleton `id = 1` tồn tại), rồi `SELECT ... WHERE id = 1 FOR UPDATE`.
+  3. `email_ownership_policy_audits` — `INSERT` (lá) chỉ cho từng khóa có `old_value != new_value`. Nếu không có khóa nào đổi giá trị (no-op), **không** ghi dòng audit nào và **không** ghi đè `updated_at` / `updated_by_user_id`.
+- Không transaction nào khóa `email_ownership_policies` trước `users`, nên không tạo chu trình deadlock với `admin_users`, `verify_account_manual`, `AuthEmailWorker` hay `reset_password` (5.6, 5.9).
 
 ## 6. Database Design
 
@@ -3047,6 +3078,30 @@ erDiagram
 
 ERD delta bổ sung 6.2.2 và delta attendee 6.5.1, không thay lịch sử. Migration dự kiến N1 (users + audit), N2 (avatars + indices); tên file sinh trong lần implementation sau migration cuối thực tế (kể cả R1/R4 nếu đã áp dụng), forward-only/additive, không sửa migration cũ. User cũ version=0/avatar=null; verified_at giữ nguyên, method NULL, không audit giả. create_admin/CLI giữ bootstrap hiện có với method NULL khi không chứng minh mailbox, không tạo manual audit giả. Thêm bảng con vào thứ tự truncate trước users, grants/constraints/indices trong migration mới. Expand schema trước, cập nhật mọi writer verify/reset/CLI và workers trước bật tính năng (14.9); rollback bằng tắt mutation, giữ dữ liệu, không destructive down. Q51 audit đổi role vẫn độc lập, chưa được giải quyết bởi audit này.
 
+### 6.16. Schema & Audit — v1.6 (`m20261601_000001_email_ownership_policies`)
+
+Migration forward-only tiếp theo (`m20261601_000001_email_ownership_policies`) bổ sung hai bảng (DDL tham chiếu ở 19.2.5):
+
+1. **Bảng singleton `email_ownership_policies`:**
+   - `id` (`smallint PRIMARY KEY`, không có `DEFAULT 1`, `CONSTRAINT ck_email_ownership_policies_singleton CHECK (id = 1)`): bảo đảm toàn hệ thống chỉ có tối đa một bản ghi cấu hình hiệu lực (`id = 1`).
+   - `require_email_ownership_for_password_reset` (`boolean NOT NULL DEFAULT true`).
+   - `require_email_ownership_for_event_emails` (`boolean NOT NULL DEFAULT true`).
+   - `updated_by_user_id` (`bigint NULL REFERENCES users(id) ON DELETE RESTRICT`): chỉ đặt bởi thao tác `API-63` có thay đổi thật; cùng `NULL` với `updated_at` khi chưa có lần cập nhật Admin nào.
+   - `created_at` (`timestamptz NOT NULL DEFAULT now()`).
+   - `updated_at` (`timestamptz NULL`), kèm `CONSTRAINT ck_email_ownership_policies_updated_pair CHECK ((updated_at IS NULL) = (updated_by_user_id IS NULL))`.
+   - Migration `m20261601` **không** chèn dòng seed; khi dòng `id = 1` chưa tồn tại (hoặc vắng mặt ở bất kỳ môi trường nào), `load_effective_policy` fallback an toàn về `(true, true)`. Lần Admin `PATCH` (`API-63`) đầu tiên tạo lười dòng `id = 1` bằng `INSERT INTO email_ownership_policies (id) VALUES (1) ON CONFLICT (id) DO NOTHING`, sau đó khóa `FOR UPDATE` (nếu no-op thì giữ cả `updated_at` và `updated_by_user_id` là `NULL`).
+2. **Bảng audit append-only `email_ownership_policy_audits`:**
+   - `id` (`bigint` identity `PK`), `pid` (`uuid NOT NULL UNIQUE`).
+   - `actor_user_id` (`bigint NOT NULL REFERENCES users(id) ON DELETE RESTRICT`): Admin đã thay đổi chính sách.
+   - `setting_key` (`varchar(64) NOT NULL`, `CONSTRAINT ck_email_ownership_policy_audits_setting_key CHECK (setting_key IN ('require_email_ownership_for_password_reset', 'require_email_ownership_for_event_emails'))`).
+   - `old_value` (`boolean NOT NULL`), `new_value` (`boolean NOT NULL`).
+   - `CONSTRAINT ck_email_ownership_policy_audits_changed CHECK (old_value IS DISTINCT FROM new_value)`: bảo đảm ở tầng DB rằng thao tác no-op không bao giờ ghi audit.
+   - `created_at` (`timestamptz NOT NULL DEFAULT now()`), index `(created_at DESC, id DESC)` phục vụ truy vấn `recent_audits` của `API-62`/`API-63`.
+   - Không lưu mật khẩu, token hay dữ liệu nhạy cảm.
+3. **Bảo vệ đặc quyền & Truncate:**
+   - `deploy/postgres/harden.sql`: `REVOKE DELETE ON email_ownership_policies FROM app_runtime;` và `REVOKE UPDATE, DELETE ON email_ownership_policy_audits FROM app_runtime;`.
+   - `Hooks::truncate` (`src/app.rs`): xóa `email_ownership_policy_audits` và `email_ownership_policies` trước `users` theo đúng thứ tự FK.
+
 ## 7. Authentication & Authorization
 
 > **Phạm vi v1.3.** Mục này giữ nguyên mô hình xác thực đã được kiểm chứng ở v1.2 (JWT HS512, `token_version`, request generation cho email xác minh và reset mật khẩu, ADR-012, ADR-014) và thay mô hình phân quyền. **Hiện trạng v1.2** (đã hiện thực trên `main`): ba vai trò nền tảng `user`, `speaker`, `admin`; Speaker là vai trò toàn cục, sở hữu event qua `events.speaker_id`. **Đích v1.3** (đã hiện thực ở M3, `m20261303_000001_transition_user_roles`): hai vai trò nền tảng `user`, `admin`; Speaker và Attendee là loại tham gia theo từng event (`event_participations.participation_type`); chỉ Admin quản lý event. **Chuyển đổi**: Phase M3 (đã hoàn thành 2026-11-15; vai trò, policy, endpoint), chi tiết ở 16.3. Sau M3, Admin có thể đổi vai trò `user`/`admin` của tài khoản khác qua API (commit `ce151f1`, xem ghi chú ở 7.9.1).
@@ -3147,7 +3202,7 @@ Chi phí: một truy vấn `users` theo `pid` mỗi request đã xác thực. Ch
 
 ### 7.7. Password reset
 
-> **Đề xuất v1.5 (Proposed, 7.14) thay đúng các nhánh sau; phần còn lại giữ nguyên.** Bước 1 chỉ tăng G/enqueue khi user `active` **và** `email_ownership_verified_at IS NOT NULL` (vẫn luôn `202`). Bước 2: worker kiểm lại ownership dưới khóa trước khi mint. Bước 3: kiểm lại ownership trên dòng đã khóa (NULL → `400 invalid_token`) và **không còn đặt `email_verified_at`** (ở v1.5 reset không phải đường xác minh tài khoản hay hộp thư). Bước 5: thêm manual verification (API-57) vào các thao tác thu hồi reset (G+1, xóa reset token). Mã hiện tại (`src/services/identity.rs`: reset đặt `email_verified_at` nếu NULL) là baseline v1.3 đã hiện thực.
+> **Mở rộng v1.5 / v1.6 (7.14, 7.15) thay đúng các nhánh sau; phần còn lại giữ nguyên.** Bước 1 (`request_password_reset_in_tx`): nạp chính sách `email_ownership_policies` trong cùng transaction; chỉ tăng `password_reset_generation`/enqueue khi user `active`, `email_verified_at IS NOT NULL`, **và** (`!policy.require_email_ownership_for_password_reset || email_ownership_verified_at IS NOT NULL`) (vẫn luôn `202`). Bước 2 (`AuthEmailWorker::issue_token` & `sweep_unsent`): kiểm `email_verified_at IS NOT NULL`, và nếu `policy.require_email_ownership_for_password_reset = true` (mặc định) thì bắt buộc `email_ownership_verified_at IS NOT NULL` dưới khóa `users FOR UPDATE`. Bước 3 (`reset_password`): kiểm tra chính sách trước Argon2 và kiểm tra lại chính sách trên dòng `users` đã khóa `FOR UPDATE` (`status = 'active'`, `email_verified_at IS NOT NULL`, và `!policy.require_email_ownership_for_password_reset || email_ownership_verified_at IS NOT NULL`; không đạt → `400 invalid_token`) và **không bao giờ đặt `email_verified_at` hay `email_ownership_verified_at`** (ngay cả khi tắt chính sách, reset không phải đường xác minh tài khoản hay hộp thư). Bước 5: manual verification (`API-57`) cũng thu hồi reset (`password_reset_generation + 1`, xóa reset token). *(Mã baseline v1.3 trước v1.5 từng đặt `email_verified_at` nếu NULL.)*
 
 1. `POST /auth/forgot-password`: luôn `202`. Trong transaction khóa user `FOR UPDATE`: nếu user tồn tại, `active`, và `reset_requested_at` NULL hoặc cách hơn 60 giây thì tăng `password_reset_generation` (gọi giá trị mới là `G`), xóa `reset_token`/`reset_sent_at`, đặt `reset_requested_at = now()`, commit; sau commit enqueue `AuthEmailArgs { user_id, kind: password_reset, generation: G }`. API không phát hành token.
 2. Worker khóa user, kiểm tra `G = password_reset_generation` và `status = active`, phát hành token, lưu hash vào `reset_token`, đặt `reset_sent_at = now()`, commit, rồi gửi email có link `${FRONTEND_URL}/reset-password?token=<raw>` (10.4.6). `FRONTEND_URL` ở đích v1.3 chính là origin công khai của ứng dụng (SPA và API cùng origin, 8.11). Nếu thế hệ không khớp: job lỗi thời, kết thúc không gửi.
@@ -3159,7 +3214,7 @@ Các thao tác thay đổi thế hệ và worker phát hành token đều khóa 
 
 ### 7.8. Trạng thái tài khoản
 
-> **Đề xuất v1.5 (Proposed, 7.14).** Bảng đầu là baseline v1.3. Ở v1.5, "đã/chưa xác minh" là **account verification** (`email_verified_at`, do link email hoặc Admin API-57) và không chứng minh hộp thư; bảng v1.5 ngay sau bảng baseline thay nó khi v1.5 bật.
+> **Mở rộng v1.5 / v1.6 (7.14, 7.15).** Bảng đầu là baseline v1.3. Từ v1.5/v1.6, "đã/chưa xác minh" là **account verification** (`email_verified_at`, do link email hoặc Admin `API-57`) và không chứng minh hộp thư; bảng v1.5/v1.6 ngay sau bảng baseline thay nó (tính đến hai cài đặt toàn cục `require_email_ownership_for_password_reset` và `require_email_ownership_for_event_emails`, mặc định `true`).
 
 | Trạng thái | Đăng nhập | Request với JWT cũ | Nhận email thông báo | Ai đổi |
 |---|---|---|---|---|
@@ -3167,14 +3222,14 @@ Các thao tác thay đổi thế hệ và worker phát hành token đều khóa 
 | `active` + chưa xác minh | `403 email_not_verified` | Không có token | Không | User tự xác minh |
 | `suspended` | `403 account_suspended` | `403 account_suspended` (và token đã bị thu hồi) | Không | Admin |
 
-**Đề xuất v1.5 (Proposed):**
+**Bảng trạng thái v1.5 + v1.6 (7.14, 7.15):**
 
 | Account verification | Email ownership | `status` | Đăng nhập | Reset mật khẩu (API-05/06) | Email event | Email xác minh/ownership |
 |---|---|---|---|---|---|---|
-| Chưa | NULL (luôn) | `active` | `403 email_not_verified` | Không (`202`, không gửi) | Không | Link xác minh ban đầu (API-03) |
-| Đã, `email_link` | Đã chứng minh (cùng lúc) | `active` | Được | Được | Theo preference | — |
-| Đã, `admin_manual` hoặc legacy/không rõ | Chưa | `active` | Được | Không (`202`, không gửi); quên mật khẩu → Q66 | Không nếu Q63 theo mặc định (`skipped email_ownership_unproven`) | Challenge ownership (API-58, cần mật khẩu) |
-| Đã, `admin_manual` hoặc legacy | Đã chứng minh qua API-58/59 | `active` | Được | Được | Theo preference | — |
+| Chưa | NULL (luôn) | `active` | `403 email_not_verified` | Không (`202`, không gửi — kể cả khi tắt chính sách reset vì thiếu `email_verified_at`) | Không | Link xác minh ban đầu (API-03) |
+| Đã, `email_link` | Đã chứng minh (cùng lúc) | `active` | Được | Được | Theo preference / quy tắc giao dịch | — |
+| Đã, `admin_manual` hoặc legacy/không rõ | Chưa | `active` | Được | Khi `require_email_ownership_for_password_reset = true` (mặc định): Không (`202`, không gửi; quên mật khẩu → Q66). Khi `false`: Được nếu `active` + `email_verified_at` (reset **không** đặt ownership/audit) | Khi `require_email_ownership_for_event_emails = true` (mặc định): Không (`skipped email_ownership_unproven`). Khi `false`: Theo preference / quy tắc giao dịch | Challenge ownership tự nguyện (API-58/59, cần mật khẩu) luôn khả dụng |
+| Đã, `admin_manual` hoặc legacy | Đã chứng minh qua API-58/59 | `active` | Được | Được | Theo preference / quy tắc giao dịch | — |
 | Bất kỳ | Bất kỳ | `suspended` | `403 account_suspended` | Không | Không | Không |
 
 Mã lỗi `email_not_verified` giữ tên lịch sử, nghĩa là tài khoản chưa được xác minh. Manual verification không đổi `status`: tài khoản bị khóa vẫn bị khóa.
@@ -3388,17 +3443,19 @@ Ký hiệu: ✅ được phép, ❌ không, **Own** chỉ dữ liệu của chí
 | Đổi vai trò user ↔ admin (API-49) | ❌ | ❌ | ✅ (Admin `active`, trừ chính mình; hạ Admin `active` cuối cùng trả `409 last_admin_protected` — V52 đã hiện thực & kiểm chứng `tc_role_07..09`) |
 | Cấp Admin bằng CLI | ❌ | ❌ | ❌ (chỉ Operator trên server) |
 
-**Bổ sung Đề xuất v1.5 (Proposed, chưa hiện thực):**
+**Bổ sung v1.5 & v1.6:**
 
 | Thao tác | Guest | User | Admin |
 |---|---|---|---|
 | Tải lên, thay, xóa, hủy/đối soát upload avatar (API-54/55/60/61) | ❌ | Own (active, account verified) | Own (không sửa avatar người khác) |
 | Xem bytes avatar (API-56) | ❌ | Own | ✅ (Admin active) |
-| Chứng minh email ownership (API-58/59) | ❌ | Own (active, account verified, cần mật khẩu hiện tại) | Own |
-| Reset mật khẩu qua email (API-05/06) có hiệu lực | Chỉ khi tài khoản đích đã chứng minh ownership; API-05 luôn `202` | — | — |
-| Xác minh tài khoản thủ công (API-57) | ❌ | ❌ | ✅ (Admin active, trừ chính mình; kể cả đích bị khóa; không đổi role/status/tham gia/counter) |
+| Chứng minh email ownership tự nguyện (API-58/59) | ❌ | Own (active, account verified, cần mật khẩu hiện tại; khả dụng trong mọi tổ hợp chính sách v1.6) | Own |
+| Reset mật khẩu qua email (API-05/06) có hiệu lực | Cần tài khoản đích `active` + `email_verified_at IS NOT NULL`, **và** `email_ownership_verified_at IS NOT NULL` khi `require_email_ownership_for_password_reset = true` (mặc định; 7.15); API-05 luôn `202` | — | — |
+| Xác minh tài khoản thủ công (API-57) | ❌ | ❌ | ✅ (Admin active, trừ chính mình; kể cả đích bị khóa; không đổi role/status/tham gia/counter; không đặt ownership) |
 | Xem danh sách/chi tiết user kèm verification, ownership, audit (API-43/44) | ❌ | ❌ | ✅ (mặc định mọi tài khoản, kể cả chưa xác minh) |
-| Recovery hỗ trợ khi chưa có ownership | ❌ | ❌ | ❌ (không có API; quy trình Operator Q66 chưa được duyệt) |
+| Recovery hỗ trợ khi chưa có ownership | ❌ | ❌ | ❌ (không có API; quy trình Operator Q66 chưa được duyệt; v1.6 không mở rộng `admin_manual`) |
+| **[v1.6]** Xem / cập nhật chính sách sở hữu email toàn cục (API-62/63) | ❌ | ❌ | ✅ (Admin `active` + account verified, kiểm tra lại dưới khóa `FOR UPDATE`) |
+| **[v1.6]** Xem hiệu lực chính sách sở hữu email của hệ thống (API-64) | ❌ | ✅ (`CurrentUser`, chỉ 2 boolean hiệu lực) | ✅ (cùng endpoint `/me/email-ownership-policy`) |
 
 #### 7.13.2. Theo quan hệ với một event (loại tham gia)
 
@@ -3435,14 +3492,14 @@ Mọi ô "sửa, publish, hủy, duyệt, xem danh sách" chỉ thuộc về Adm
 
 ### 7.14. Manual account verification — Đề xuất v1.5
 
-**Nguồn thẩm quyền v1.5 cho account verification và email ownership (Proposed/Pending; thay bản v1.5 đầu tiên).** Nhãn **[Bắt buộc]** là bất biến bảo mật mọi phương án phải giữ; **[Mặc định Qxx]** là đề xuất chờ Product/Security chấp thuận (18.5), chưa phải yêu cầu đã duyệt.
+**Nguồn thẩm quyền v1.5 cho account verification và email ownership (thay bản v1.5 đầu tiên; phần điều kiện bắt buộc ownership cho reset mật khẩu và email event được điều kiện hóa bởi hai cài đặt toàn cục ở 7.15 trong v1.6).** Nhãn **[Bắt buộc]** là bất biến bảo mật của v1.5; **[Mặc định Qxx]** là mặc định v1.5 khi triển khai ban đầu (nay do cài đặt toàn cục ở **7.15** điều khiển khi vận hành, đều mặc định `true`).
 
 - **[Bắt buộc] Hai bằng chứng độc lập.** `email_verified_at` giữ tên lịch sử nhưng là cổng **account verification** (được đăng nhập). `users.email_ownership_verified_at` (mới) là bằng chứng người giữ tài khoản kiểm soát hộp thư. `account_verification_method` chỉ ghi nguồn của account gate (`email_link`/`admin_manual`/NULL không rõ) và **không đủ** làm căn cứ recovery: một giá trị method không biểu diễn được trường hợp tài khoản manual về sau chứng minh hộp thư, và NULL legacy không phân biệt được nguồn. Thiết kế nhỏ nhất nhất quán là đúng một timestamp riêng; không thêm cột cờ nào khác.
 - **[Bắt buộc] Manual không là mailbox proof.** API-57 đặt account gate (method `admin_manual`), không đặt ownership. User active đã manual verified đăng nhập bằng mật khẩu hiện có bình thường; Admin không cấp JWT thay user; không đổi role/status/token_version/counter/đơn tham dự. Boolean `email_verified` trong DTO là account gate, không phải mailbox proof.
 
 API-57 RequireAdmin trước lookup, khóa hợp actor/target FOR UPDATE theo id tăng dần, recheck active/admin/account gate/JWT tv, self→403. Đã account verified→200 no-op giữ metadata/audit/G. Nếu chưa: timestamp DB sau khóa, method admin_manual, clear verification token/sent_at/purpose/request_tv, verification generation+1, updated_at, audit account_verified cùng tx. **Đồng thời clear reset_token/reset_sent_at, password_reset_generation+1** để vô hiệu hóa reset request đã phát hành trước khi manual; đây là thay đổi cần thiết so với v1.5 trước, không đổi token_version/password/failed_login_attempts/locked_until. Giữ requested_at làm lịch sử, không giả sent/delivered. Audit lỗi rollback toàn bộ.
 
-**[Bắt buộc] Password reset/recovery:** API-05 luôn 202 generic nhưng chỉ enqueue/mint khi active và email_ownership_verified_at NOT NULL. API-06 khóa user và kiểm lại ownership, status, reset hash/TTL, không chỉ kiểm token; ownership NULL thì 400 invalid_token kể cả token cũ đúng. Worker password_reset kiểm ownership dưới cùng lock trước mint; retry/reaper không bỏ qua. Reset thành công giữ token_version+1, reset_generation+1 và clear reset token như baseline; **không thiết lập account gate hoặc ownership mới**. API-05 không là đường bootstrap unverified user ở v1.5. Old queued/in-flight reset link không bypass được API-06. Account gate manual không thay đổi sau reset.
+**[Cập nhật v1.6, xem 7.15] Password reset/recovery:** API-05 luôn `202` generic nhưng chỉ enqueue/mint khi `status = 'active'`, `email_verified_at IS NOT NULL`, **và** (khi `require_email_ownership_for_password_reset = true`, mặc định) `email_ownership_verified_at IS NOT NULL`. API-06 khóa `users` `FOR UPDATE` và kiểm lại trạng thái `active`, `email_verified_at IS NOT NULL`, điều kiện ownership theo chính sách hiện hành, và reset hash/TTL (`400 invalid_token` nếu không đạt). Worker `password_reset` kiểm `email_verified_at IS NOT NULL` và điều kiện ownership theo chính sách dưới cùng khóa trước mint; retry/reaper không bỏ qua. Reset thành công giữ `token_version + 1`, `password_reset_generation + 1` và clear reset token như baseline; **không bao giờ thiết lập `email_verified_at` hoặc `email_ownership_verified_at`** (ngay cả khi tắt chính sách reset). API-05 không phải đường bootstrap tài khoản chưa `email_verified_at`. Old queued/in-flight reset link không vượt qua được kiểm tra chính sách ở API-06. Account gate `admin_manual` không đổi sau reset.
 
 **[Bắt buộc] Thiết lập ownership về sau:** user mới chưa account verified dùng API-02 purpose account_verification theo flow đăng ký hiện có; lần đầu token hợp lệ ghi cả account gate/method email_link và ownership timestamp, hai audit events cùng tx. Khi account đã verified nhưng ownership NULL (manual/legacy/CLI), API-02 public không được nâng trust; phải dùng API-58/59: authenticated active account, current_password reauthentication tại request, challenge purpose email_ownership gắn actor + JWT tv + generation, rồi confirm trong phiên cùng account/tv bằng token. Claim từ email một mình không đủ. Request không thay email và không thu hồi phiên; confirm không đổi account timestamp/method/audit, role/status hay token_version, chỉ ownership và audit ownership_established. Password change/reset/logout-all/suspend làm tv thay đổi, request_tv mismatch khiến challenge invalid. Resend rotation cùng verification generation, không reuse reset token cho ownership.
 
@@ -3450,7 +3507,7 @@ API-57 RequireAdmin trước lookup, khóa hợp actor/target FOR UPDATE theo id
 
 **[Mặc định Q66] Assisted recovery:** MVP không endpoint Admin reset/recovery tự phục vụ. Khuyến nghị Operator runbook được phê duyệt: xác minh danh tính độc lập với mailbox bị khai báo (không chỉ tên/email/yêu cầu của Admin), người thứ hai phê duyệt, audit case/actor/target/outcome không secrets; khóa user theo thứ tự chuẩn, rotation password qua kênh đã xác minh, token_version+1, cả hai generation+1, clear mọi challenge/reset token; không đổi role/status/account gate/ownership. Không đặt ownership bằng xác nhận hỗ trợ; sau recovery user phải làm API-58/59. Nếu thiếu chứng cứ độc lập thì không recovery; tài khoản vẫn login được nếu nhớ mật khẩu. Quy trình/kênh cụ thể chưa được phê duyệt, là gate triển khai, không phải functionality có sẵn.
 
-**Email notifications.** **[Bắt buộc]** Không gửi vật liệu kiểm soát tài khoản (link reset, recovery) tới hộp thư chưa chứng minh ownership; ngoại lệ duy nhất là email xác minh ban đầu (API-01/03, tài khoản chưa verified) và challenge ownership (API-58, đã xác thực bằng mật khẩu), đều có cooldown/rate limit. **[Mặc định Q63]** Mọi email event (quảng bá lẫn attendee/speaker transaction) cũng yêu cầu active + account gate + ownership và preference nếu có, vì chúng lộ thông tin tham gia cho chủ hộp thư; kết hợp với mặc định Q65, user legacy ngừng nhận email event tới khi chứng minh ownership — Product phải chấp thuận tác động này trước cutover. Fan-out/dispatch kiểm predicate; worker recheck ngay trước gửi; thiếu proof→skipped email_ownership_unproven, không tự replay khi proof có sau. In-app registration/approval hoạt động độc lập, không bị chặn bởi ownership; API-50..53/counter giữ nguyên. Pending legacy event emails được recheck khi cutover; drain mail senders trước bật policy, không hứa thu hồi SMTP đã gửi.
+**Email notifications.** **[Bắt buộc]** Không gửi vật liệu kiểm soát tài khoản (link reset khi `require_email_ownership_for_password_reset = true`, recovery) tới hộp thư chưa chứng minh ownership; ngoại lệ duy nhất là email xác minh ban đầu (API-01/03, tài khoản chưa verified) và challenge ownership (API-58, đã xác thực bằng mật khẩu), đều có cooldown/rate limit. **[Điều khiển bởi `require_email_ownership_for_event_emails` ở 7.15, mặc định `true` (Q63)]** Khi bật (`true`, mặc định), mọi email event (quảng bá lẫn attendee/speaker transaction) yêu cầu `active` + `email_verified_at IS NOT NULL` + `email_ownership_verified_at IS NOT NULL` (+ preference nếu là `event_published`); thiếu proof → `skipped email_ownership_unproven`, không tự replay khi có proof hoặc khi Admin tắt chính sách về sau. Khi Admin tắt (`false`), bỏ điều kiện `email_ownership_verified_at` cho các email mới/chờ xử lý (vẫn giữ `active`, `email_verified_at`, preference và trạng thái đơn). In-app registration/approval hoạt động độc lập ở cả hai chế độ; API-50..53/counter giữ nguyên. Pending legacy event emails được recheck khi cutover; drain mail senders trước bật policy, không hứa thu hồi SMTP đã gửi.
 
 | Race | Kết quả dưới khóa users |
 |---|---|
@@ -3459,12 +3516,42 @@ API-57 RequireAdmin trước lookup, khóa hợp actor/target FOR UPDATE theo id
 | Manual trước API-02 | Clear challenge; public link 400 invalid_token, ownership vẫn NULL |
 | Resend trước/sau manual | Trước: job G stale; sau: API-03 202 generic không enqueue khi account verified |
 | Worker mint trước manual/SMTP muộn | Clear token/G+1; thư có thể tới, link invalid; retry/reaper recheck |
-| Reset API-06/worker vs manual | Ownership NULL chặn cả mint và redeem; manual clear reset/G+1; không takeover bằng mailbox |
+| Reset API-06/worker vs manual | Khi policy reset = `true` (mặc định): ownership NULL chặn cả mint và redeem. Khi `false`: vẫn cần `active` + `email_verified_at`, không cấp ownership; manual luôn clear reset/G+1 |
 | Ownership confirm vs password/tv change | Nếu tv change trước thì 400 invalid_token; confirm trước hợp lệ, password change sau vẫn thu hồi JWT như cũ |
 | Actor demote/suspend/logout-all khi verify chờ | Recheck role/status/tv từ chối; commit trước thay đổi quyền hợp lệ tại commit |
 | Target suspend | Verification không reactivate; sau cả hai commit vẫn suspended, login bị chặn |
 
-Generation không wrap; overflow rollback 503 + alert. Mutation avatar không đổi token_version. Ma trận 7.8/7.13 được mở rộng: active account verified có thể login/Own avatar/ownership challenge dù chưa ownership; email recovery/notifications cần ownership; Admin verify chỉ người khác, kể cả suspended target, không đổi role hoặc event approval. Frontend không authority.
+Generation không wrap; overflow rollback 503 + alert. Mutation avatar không đổi token_version. Ma trận 7.8/7.13 được mở rộng: active account verified có thể login/Own avatar/ownership challenge dù chưa ownership; email recovery/notifications tuân theo hai cài đặt ở 7.15 (mặc định đều `true`); Admin verify chỉ người khác, kể cả suspended target, không đổi role hoặc event approval. Frontend không authority.
+
+### 7.15. Chính sách cấu hình yêu cầu sở hữu email — v1.6 (Nguồn thẩm quyền)
+
+Mục này là **nguồn thẩm quyền duy nhất của v1.6** về hai cài đặt toàn cục điều khiển yêu cầu chứng minh sở hữu hộp thư (`email_ownership_verified_at`), tinh chỉnh quy tắc cứng của 7.14.
+
+1. **Hai cài đặt độc lập & giá trị mặc định:**
+   - `require_email_ownership_for_password_reset` (`bool`, mặc định `true` / ON).
+   - `require_email_ownership_for_event_emails` (`bool`, mặc định `true` / ON).
+   - Mỗi cài đặt điều khiển đúng một phạm vi và hoàn toàn độc lập với cài đặt còn lại (hỗ trợ cả 4 tổ hợp: `ON/ON`, `OFF/ON`, `ON/OFF`, `OFF/OFF`).
+2. **Bất biến bất kể giá trị cài đặt:**
+   - **Tách biệt account verification và email ownership:** `admin_manual` (API-57) vẫn **không phải** bằng chứng sở hữu hộp thư.
+   - **Không tạo giả bằng chứng hay audit:** tắt một hoặc cả hai cài đặt chỉ bỏ kiểm tra `email_ownership_verified_at IS NOT NULL` ở luồng tương ứng; hệ thống **không bao giờ** tự ghi `email_ownership_verified_at`, không đổi `account_verification_method`, và không ghi `account_verification_audits`.
+   - **Điều kiện tối thiểu khi reset mật khẩu ở trạng thái OFF (`false`):** quên/đặt lại mật khẩu (`API-05`, `AuthEmailWorker`, `API-06`) **vẫn** bắt buộc tài khoản ở `status = 'active'` và `email_verified_at IS NOT NULL`, và **không bao giờ** tự động đặt `email_verified_at` hoặc `email_ownership_verified_at`. Tài khoản `suspended` hoặc chưa `email_verified_at` vẫn bị chặn.
+   - **Luồng tự nguyện luôn khả dụng:** `/api/v1/me/email-ownership/requests` (API-58) và `/api/v1/me/email-ownership/confirm` (API-59) luôn khả dụng cho mọi user `active` đã `email_verified_at` bất kể trạng thái hai cài đặt (kể cả `OFF/OFF`), để người dùng chủ động chứng minh hộp thư trước hoặc không phụ thuộc cấu hình hệ thống.
+   - **Không mở rộng cơ chế hỗ trợ (`admin_manual` / Q66):** tính năng này không bổ sung API Admin đặt lại mật khẩu, không cho phép Admin đặt `email_ownership_verified_at`, và không mở rộng phạm vi của `API-57`.
+3. **Lưu trữ, fallback khi thiếu dòng và fail-closed khi lỗi DB:**
+   - Hai cờ được lưu bền vững trong bảng singleton `email_ownership_policies` (`id = 1`, 6.16), dùng chung cho mọi API instance và worker (không dùng cache mutable cục bộ theo process).
+   - Hàm `load_effective_policy<C: ConnectionTrait>(db: &C)` trả về `(true, true)` nếu dòng `id = 1` vắng mặt.
+   - Nếu truy vấn `email_ownership_policies` gặp lỗi DB (`DbErr`), caller/worker **phải fail closed** (lan truyền lỗi DB ra `503`/`500` hoặc hoãn/lỗi job), **tuyệt đối không** nuốt lỗi để fallback về `false`.
+4. **Phân quyền & tính nguyên tử khi Admin cập nhật (`API-63`):**
+   - Route `/api/v1/admin/settings/email-ownership` dùng `RequireAdmin`; trong transaction (`begin_locking_tx`), `can_manage_email_ownership_policies` khóa dòng actor trên `users FOR UPDATE` và kiểm tra lại `role = 'admin'`, `status = 'active'`, `email_verified_at IS NOT NULL`, `token_version == JWT.tv` **trước** khi chèn/khóa `email_ownership_policies` (`id = 1` `FOR UPDATE`).
+   - Cập nhật từng phần độc lập hoặc đồng thời cả hai cờ trong một transaction; chỉ những khóa có `old_value != new_value` mới ghi vào `email_ownership_policy_audits` (`CHECK (old_value IS DISTINCT FROM new_value)`). No-op PATCH trả `200`, ghi `0` dòng audit và giữ nguyên `updated_at` / `updated_by_user_id`.
+5. **Chuyển tiếp ON ↔ OFF & hành vi đồng thời (Concurrency Boundaries):**
+   - **Yêu cầu reset đang chờ (`request_password_reset_in_tx` → `AuthEmailWorker::issue_token` → `sweep_unsent`):** mỗi bước đọc chính sách hiện hành từ DB trong transaction. Nếu bật `OFF → ON` trước khi worker phát hành token, worker từ chối mint (`StaleReason::OwnershipUnproven`); `sweep_unsent` lọc theo chính sách hiện hành.
+   - **Token reset đã phát hành (`reset_password`, API-06):** kiểm tra `policy.require_email_ownership_for_password_reset` **trước** khi chạy Argon2 và **kiểm tra lại trong `begin_locking_tx`** sau `find_by_id_for_update`. Bật `OFF → ON` làm token reset chưa dùng của tài khoản chưa có ownership bị từ chối ngay với `400 invalid_token`; tắt `ON → OFF` cho phép tài khoản `active` + `email_verified_at IS NOT NULL` yêu cầu/đặt lại mật khẩu ngay.
+   - **Fan-out & Email sự kiện (`OutboxDispatchWorker`, `SendEmailNotificationWorker`):**
+     - `fan_out_batch_in_tx` (`event_published`) và `create_single_recipient_in_tx` (`attendee_application_*`) nạp chính sách bên trong từng transaction lô/bản ghi.
+     - `email_notifications::recheck_and_render` nạp chính sách từ DB (lan truyền `DbErr`) ngay trước `revalidate` và SMTP; chỉ trả `Skipped(email_ownership_unproven)` khi `require_email_ownership_for_event_emails = true` và user thiếu `email_ownership_verified_at`.
+     - **Không tự gửi lại dòng đã `skipped`:** chuyển từ `ON → OFF` **không** tự động mở lại hay gửi lại các dòng `email_notifications` đã đánh dấu `skipped` (`email_ownership_unproven`) trước đó (chỉ áp dụng cho lô fan-out mới hoặc dòng `pending` chưa qua `recheck_and_render`).
+     - **Ranh giới SMTP đang gửi:** sau khi `recheck_and_render` và `revalidate` hoàn tất và `deliver_now` đã bắt đầu gửi qua SMTP, việc Admin đồng thời bật chính sách sang `ON` không thể thu hồi thư đã giao cho máy chủ SMTP (tương tự giới hạn SMTP ở 10.4.5/10.8).
 
 ## 8. REST API Design
 
@@ -3592,7 +3679,7 @@ Header `Idempotency-Key` tổng quát không có trong MVP (Q9): các thao tác 
 
 ### 8.2. Danh mục endpoint
 
-**Đề xuất v1.5:** danh mục kết hợp 61 endpoint (49 baseline + 4 v1.4 + 8 v1.5), health riêng; endpoint mới chưa Implemented/Verified. API-43/44 mở rộng theo 8.15, UserView API-08/09/login/password theo 8.13. API-58..61 là các bổ sung Proposed tinh chỉnh ở 8.18/8.19; API-54 là ngoại lệ multipart/body limit cho 8.1; API-56 trả WebP, các JSON endpoint khác giữ hợp đồng baseline.
+**Danh mục kết hợp (v1.5 + v1.6):** 64 endpoint (49 baseline + 4 v1.4 + 8 v1.5 + 3 v1.6), health riêng; endpoint v1.6 (`API-62..64`) ở trạng thái **Implemented & Verified locally (2026-11-17)**. API-43/44 mở rộng theo 8.15, UserView API-08/09/login/password theo 8.13 (giữ nguyên danh sách khóa `UserView` không chèn policy vào `UserView`, dùng `API-64` riêng). API-58..61 là bổ sung ở 8.18/8.19; API-62..64 ở 8.20; API-54 là ngoại lệ multipart/body limit cho 8.1; API-56 trả WebP, các JSON endpoint khác giữ hợp đồng baseline.
 
 Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.2 (— là mới hoàn toàn); xem 16.3 cho số phận từng endpoint.
 
@@ -3659,6 +3746,9 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | API-59 | POST | `/api/v1/me/email-ownership/confirm` | **Proposed v1.5:** confirm bound challenge | CurrentUser + token/tv binding | 200 | — |
 | API-60 | POST | `/api/v1/me/avatar/uploads/{attempt_id}/abandon` | **Proposed v1.5:** retire pending attempt, giữ active | CurrentUser Own + If-Match | 200 | — |
 | API-61 | GET | `/api/v1/me/avatar/uploads/{attempt_id}` | **Proposed v1.5:** reconcile upload result | CurrentUser Own | 200 | — |
+| API-62 | GET | `/api/v1/admin/settings/email-ownership` | **v1.6:** Xem chính sách yêu cầu sở hữu email toàn cục + audit gần đây | `RequireAdmin` (`Cache-Control: no-store`) | 200 | — |
+| API-63 | PATCH | `/api/v1/admin/settings/email-ownership` | **v1.6:** Cập nhật độc lập một hoặc cả hai chính sách sở hữu email toàn cục | `RequireAdmin` + `can_manage_email_ownership_policies` (`FOR UPDATE`, `Cache-Control: no-store`) | 200 | — |
+| API-64 | GET | `/api/v1/me/email-ownership-policy` | **v1.6:** Xem hai cờ chính sách sở hữu email đang có hiệu lực | `CurrentUser` (`Cache-Control: no-store`) | 200 | — |
 
 | — | GET | `/_ping`, `/_health`, `/_readiness` | Health check [Loco] | Public (chỉ mở trong mạng nội bộ/LB) | 200 / 503 | — |
 
@@ -4556,7 +4646,7 @@ flowchart TD
 | Tham gia của tôi (**v1.4:** phần "Đăng ký tham dự" hiển thị lịch sử mọi lần nộp với huy hiệu `pending`, `registered`, `rejected`, `cancelled`, `application_expired`, kèm `reason` và `review_note` của chính mình; bộ lọc `status` có bốn giá trị; phân biệt rõ "đơn đã nộp" và "đăng ký đã xác nhận") | `/me/participations` | API-18, API-22 | Hai phần "Đăng ký tham dự" (API-18) và "Đơn trình bày" (API-22), mỗi phần có bộ lọc trạng thái và thời gian (`upcoming`/`past`/`all`) gửi lên server qua `status` và `time`, kèm phân trang theo `meta` của chính phần đó. UI không lọc thời gian phía client trên một trang dữ liệu (`MyParticipationsPage.tsx` đã đồng bộ server-side `time`/`sort`, V46/V47 Verified; chờ chốt Q49). Event đang diễn ra thuộc "đã qua"; event đã hủy xếp theo `starts_at` (8.7.3); rỗng, lỗi | Đăng nhập |
 | Đơn của tôi / chi tiết đơn và phản hồi | `/me/submissions/<id>` | API-23, 24, 25 | Huy hiệu trạng thái, `review_note` khi đã duyệt hoặc từ chối, nút Sửa (`can_edit`), Rút, tệp hiện tại. Đơn `pending` của event đã kết thúc hiển thị huy hiệu "Sự kiện đã kết thúc" (`effective_status = event_completed`), không có nút Sửa, Rút hay bộ tải tệp (`can_edit = false`, `can_manage_files = false`); tệp hiện có vẫn có nút "Tải xuống" tới khi retention chuyển tệp sang `deleted`, sau đó `file: null` | Chủ đơn |
 | Chương trình và Speaker đã duyệt | Tab trong chi tiết event | API-16 | Rỗng ("Chương trình sẽ được cập nhật"), danh sách chủ đề và Speaker, phân trang | Công khai |
-| Tài khoản | `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/me` | API-01..13 | Như hợp đồng 7.2–7.7 | Theo từng trang |
+| Tài khoản | `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/me`, `/me/email-ownership` | API-01..13, API-58..59, API-64 | Như hợp đồng 7.2–7.7, 7.14, 7.15, 8.19, 8.20 (kèm thẻ trạng thái sở hữu email + thông báo chính sách hiệu lực cho 4 tổ hợp và giữ nút tự nguyện) | Theo từng trang |
 
 Nút trên chi tiết event theo `viewer.participation`:
 
@@ -4584,7 +4674,8 @@ Nút trên chi tiết event theo `viewer.participation`:
 | Hàng đợi duyệt | `/admin/review?event_id=<id>` | API-38 | Lọc `status`, sắp xếp, rỗng ("Không có đơn chờ duyệt"), phân trang. API-38 lọc theo `event_participations.status`, không lọc theo trạng thái event, nên đơn `pending` của event `completed` vẫn hiện khi lọc `status=pending` (`src/services/speaker_submissions.rs:852-905`); hiển thị nhãn "Sự kiện đã kết thúc", vô hiệu nút Duyệt và Từ chối kèm lý do (xem Chi tiết đơn). Phương án thay thế để Q48 quyết: thêm `effective_status` vào phần tử tóm tắt API-38 hoặc ẩn khỏi danh sách mặc định |
 | Chi tiết đơn, xem trước và tải tệp | `/admin/submissions/<id>` | API-39, API-42, API-40, API-41 | Nội dung đơn, người nộp, tệp (nút "Mở/Tải" gọi API-42), nút Duyệt (ghi chú tùy chọn) và Từ chối (ghi chú bắt buộc, kiểm tra trước khi gửi); vô hiệu và nêu lý do khi `speaker_limit_reached`, `applicant_not_active`, đơn của chính mình; `409` tự làm mới. Đơn `pending` của event `completed`: hiển thị nhãn "Sự kiện đã kết thúc", vô hiệu nút Duyệt và Từ chối kèm lý do (bấm vẫn nhận `409 event_not_open_for_speaker_applications`), tệp vẫn mở được qua API-42 tới hết retention |
 | Speaker và chủ đề đã duyệt | Tab trong `/admin/events/<id>` | API-38 (`status=approved`) | Danh sách; không có thao tác gỡ trong MVP (Q42) |
-| User (danh sách, chi tiết, khóa, mở khóa, đổi vai trò bằng ô chọn trên từng dòng; ô bị vô hiệu hóa cho chính Admin đang đăng nhập), email lỗi | `/admin/users`, `/admin/notifications` | API-43..API-49 | Như v1.2; đổi vai trò là mới (`ce151f1`, `AdminUsersPage.tsx`) |
+| User (danh sách, chi tiết, khóa, mở khóa, đổi vai trò bằng ô chọn trên từng dòng; ô bị vô hiệu hóa cho chính Admin đang đăng nhập; xác minh tài khoản thủ công), email lỗi | `/admin/users`, `/admin/users/:userId`, `/admin/notifications` | API-43..API-49, API-57, API-62/64 | Như v1.2 + v1.5/v1.6 (`AdminUsersPage.tsx`, `AdminUserDetailPage.tsx` hiển thị chính xác ảnh hưởng theo cấu hình ở `/admin/settings`) |
+| **[v1.6]** Cài đặt hệ thống (chính sách sở hữu email) | `/admin/settings` | API-62, API-63 | Hai switch `role="switch"` độc lập, cảnh báo bảo mật khi tắt yêu cầu reset mật khẩu, chống gửi trùng, cập nhật chỉ từ `200`, lịch sử audit |
 
 **Máy trạng thái của bộ tải tệp.**
 
@@ -4964,7 +5055,63 @@ Quy trình đối soát của SPA (có giới hạn, không lặp vô hạn):
 
 **API-59 POST /api/v1/me/email-ownership/confirm**, CurrentUser + body `{"token":"<43-character base64url>"}`; user từ JWT, không tìm target từ token. Khóa user, kiểm active/account gate/tv, purpose=email_ownership/request_tv=JWT.tv=current tv, hash/TTL/G current. Success→ownership timestamp + audit ownership_established/source establish_email_ownership/actor=target, clear challenge/purpose/request_tv, G+1 cùng commit. 200 `{"email_ownership":{"status":"proven","verified_at":"2026-11-16T04:00:00Z"}}`; account method/timestamp vẫn manual nếu manual. Reuse/mismatch/expired/old tv→400 invalid_token hoặc 401 stale JWT, không idempotent replay consumed token (client GET /me reconcile). Missing/malformed JSON 400, auth 401/403, DB 503. Confirmation page phải login đúng account, không public auto-submit; dùng route SPA `/me/email-ownership`, token query được xóa khỏi history sau đọc, không analytics/log, gửi API qua POST body.
 
-API-03 public resend sau manual/legacy account gate vẫn 202 no-op; không phát hành purpose ownership. Worker/consumer check purpose chống dùng chéo API-02/59/reset; response API-01 luôn generic. Admin detail có ownership badge riêng, không đổi verification filter và không diễn giải ownership là delivery status.
+API-03 public resend sau manual/legacy account gate vẫn 202 no-op; không phát hành purpose ownership. Worker/consumer check purpose chống dùng chéo API-02/59/reset; response API-01 luôn generic. Admin detail có ownership badge riêng, không đổi verification filter và không diễn giải ownership là delivery status; lưu ý hành vi reset/email theo cấu hình hiện hành ở `/admin/settings` (8.20).
+
+### 8.20. API & UI chính sách sở hữu email — v1.6 (`API-62..API-64`)
+
+Tất cả endpoint dưới đây đặt `Cache-Control: no-store` và không làm thay đổi tập khóa của `UserView` (`API-04`/`08`/`09`/`10`/`43`/`44`).
+
+- **`API-62` — `GET /api/v1/admin/settings/email-ownership` (`RequireAdmin`):**
+  - Trả về cấu hình hiệu lực từ `email_ownership_policies` (`id = 1`, fallback `(true, true)` nếu vắng dòng; lỗi DB fail closed `503`/`500`) kèm danh sách audit gần đây từ `email_ownership_policy_audits` (join actor `users` để lấy `actor_user_id = actor.pid`, `actor_name`, `actor_email` — chỉ Admin xem).
+  - Shape `200 OK`:
+    ```json
+    {
+      "require_email_ownership_for_password_reset": true,
+      "require_email_ownership_for_event_emails": true,
+      "updated_at": "2026-11-16T16:00:00Z",
+      "updated_by_user_id": "3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70",
+      "recent_audits": [
+        {
+          "id": "b1d2e3f4-a5b6-4c7d-8e9f-0a1b2c3d4e5f",
+          "setting_key": "require_email_ownership_for_password_reset",
+          "old_value": true,
+          "new_value": false,
+          "actor_user_id": "3f9a1c2e-6a7b-4c1d-9e1f-2b3c4d5e6f70",
+          "actor_name": "Quản trị viên",
+          "actor_email": "admin@example.com",
+          "created_at": "2026-11-16T16:00:00Z"
+        }
+      ]
+    }
+    ```
+    (`updated_at` và `updated_by_user_id` là `null` khi chưa có lần cập nhật Admin nào hoặc chưa có dòng `id = 1`.)
+
+- **`API-63` — `PATCH /api/v1/admin/settings/email-ownership` (`RequireAdmin`):**
+  - Body JSON (`#[serde(deny_unknown_fields)]`): `{ "require_email_ownership_for_password_reset"?: bool, "require_email_ownership_for_event_emails"?: bool }`.
+  - Validation chặt:
+    - Giá trị không phải boolean JSON (`"true"`, `1`, `null`), JSON hỏng hoặc có trường lạ → `400 invalid_request`.
+    - Body rỗng `{}` (không cung cấp ít nhất một trong hai khóa) → `400 validation_failed` với `errors.body[0].code = "at_least_one_setting_required"`.
+  - Transaction (`begin_locking_tx`, 5.10): khóa `users` (actor `FOR UPDATE`, kiểm tra lại `role = admin`, `status = active`, `email_verified_at IS NOT NULL`, `token_version == JWT.tv` qua `can_manage_email_ownership_policies`, vi phạm → `401`/`403`) → đảm bảo dòng `id = 1` tồn tại và khóa `FOR UPDATE` → chỉ cập nhật các trường được gửi → với mỗi trường có `old_value != new_value`, ghi một dòng `email_ownership_policy_audits` trong cùng transaction. Nếu giá trị không đổi (no-op): **không** ghi audit và **không** cập nhật `updated_at`/`updated_by_user_id`.
+  - Trả `200 OK` với cùng shape `API-62`.
+
+- **`API-64` — `GET /api/v1/me/email-ownership-policy` (`CurrentUser`):**
+  - Trả về đúng hai cờ đang có hiệu lực, không lộ `updated_at`, `updated_by_user_id` hay `recent_audits`:
+    ```json
+    {
+      "require_email_ownership_for_password_reset": true,
+      "require_email_ownership_for_event_emails": true
+    }
+    ```
+  - Nếu vắng dòng `id = 1` → `(true, true)`; nếu lỗi DB → fail closed (`503`/`500`).
+
+- **Hợp đồng SPA/UX v1.6:**
+  - **Trang `/admin/settings` (`AdminSettingsPage.tsx`, link `Cài đặt hệ thống` trong sidebar `Quản trị hệ thống`):**
+    - Tải `API-62` lúc mount (`AbortController` + guard thứ tự request). Hiển thị `LoadingState` khi tải và `Alert` lỗi + nút Thử lại nếu tải thất bại (**không bao giờ** hiển thị mặc định giả như trạng thái đã lưu).
+    - Hai control `<button type="button" role="switch" aria-checked={...}>` độc lập tương tác đầy đủ bằng bàn phím (`Tab`, `Space`/`Enter`), gắn nhãn rõ ràng (`Yêu cầu xác minh email khi khôi phục mật khẩu`, `Yêu cầu xác minh email để nhận thông báo sự kiện`), badge `Đang bật` / `Đang tắt`, và mô tả hành vi khi bật/tắt.
+    - Với cài đặt khôi phục mật khẩu, hiển thị cảnh báo rõ ràng về hệ quả khi tắt: tài khoản `active` đã xác minh tài khoản có thể khôi phục mật khẩu qua email đã đăng ký mà không cần chứng minh quyền sở hữu hộp thư trước — **bất kỳ ai kiểm soát địa chỉ email đã đăng ký đều có thể đặt lại mật khẩu tài khoản đó, kể cả khi quyền sở hữu hộp thư chưa từng được xác minh**.
+    - Mỗi lần bật/tắt gửi `PATCH` chỉ chứa trường vừa đổi (`{ [key]: !current }`), khóa control đang lưu (`disabled` + `aria-busy` + `Đang lưu...`) chống gửi trùng, và **chỉ cập nhật trạng thái đã lưu từ phản hồi `200 OK`**. Nếu lỗi, giữ nguyên trạng thái trước đó và hiện `Alert` lỗi. Hiển thị `updated_at` và bảng `recent_audits` khi có dữ liệu.
+  - **Trang `/admin/users/:userId` (`AdminUserDetailPage.tsx`):** đối chiếu ghi chú về `admin_manual` theo giá trị chính sách thực tế (tải từ `API-62` hoặc `API-64`) và liên kết tới `/admin/settings`, giữ rõ ràng rằng `admin_manual` không chứng minh quyền sở hữu hộp thư.
+  - **Trang `/me` (`AccountPage.tsx`, `EmailOwnershipSection.tsx`):** tải `API-64` (nếu lỗi tải chính sách thì hiện cảnh báo/lỗi, **không** hiển thị sai rằng yêu cầu đã tắt); giải thích chính xác cả 4 tổ hợp (`ON/ON`, `OFF/ON`, `ON/OFF`, `OFF/OFF`) ở cả phần xác minh hộp thư và phần `#notifications`, giữ huy hiệu sự thật (`Chưa chứng minh hộp thư` / `Đã chứng minh hộp thư`) và **luôn giữ nút gửi/xác minh hộp thư tự nguyện khả dụng ngay cả khi cả hai chính sách đang tắt**.
 
 ## 9. Business Workflows
 
@@ -6156,6 +6303,33 @@ sequenceDiagram
 
 Không attendee approval/counter/outbox trong workflow này. SMTP đã bắt đầu có thể hoàn tất với link invalid, không hứa hủy thư đã gửi.
 
+### 9.12. Workflow cấu hình & thực thi chính sách sở hữu email — v1.6
+
+```mermaid
+sequenceDiagram
+    actor A as Admin
+    participant FE as Admin SPA (/admin/settings)
+    participant API as API-63 PATCH /admin/settings/email-ownership
+    participant DB as PostgreSQL
+    participant PW as AuthEmailWorker / API-05 / API-06
+    participant EW as OutboxDispatchWorker / SendEmailNotificationWorker
+
+    A->>FE: Bật/tắt switch (1 trường mỗi lần)
+    FE->>API: PATCH {setting_key: new_bool} (Bearer)
+    API->>DB: BEGIN (lock_timeout 3s), users actor FOR UPDATE
+    API->>API: Recheck active, admin, email_verified_at, JWT tv
+    API->>DB: INSERT singleton id=1 ON CONFLICT DO NOTHING; SELECT id=1 FOR UPDATE
+    alt Giá trị thực sự thay đổi (old_value != new_value)
+        API->>DB: UPDATE email_ownership_policies + INSERT email_ownership_policy_audits
+    else No-op (old_value == new_value)
+        Note over API,DB: Không ghi audit, giữ nguyên updated_at/updated_by_user_id
+    end
+    API->>DB: COMMIT
+    API-->>FE: 200 PolicyView + recent_audits (Cache-Control: no-store)
+    Note over PW,DB: Đọc lại chính sách trong tx/worker khi forgot, sweep, issue_token, reset_password
+    Note over EW,DB: Đọc lại chính sách theo lô fan-out & recheck_and_render; skipped không tự replay
+```
+
 ## 10. Background Jobs & Email Architecture
 
 Phạm vi thay đổi của v1.3 đối với mục này rất hẹp. Các cơ chế tin cậy dưới đây là **Hiện trạng v1.2** đã hiện thực ở Phase 5 (`src/services/{outbox,email_notifications,rate_limiter}.rs`, `src/workers/*`, `src/tasks/*`) và được giữ nguyên ở **Đích v1.3**: transactional outbox (10.3), retry do database điều khiển với lease và fencing token (10.4, ADR-013), fan-out keyset với `fanout_cursor` / `fanout_upper_bound` (10.5, ADR-015), quy tắc worker email thông báo (10.4.5, ADR-016), request generation của `AuthEmailWorker` (10.4.6, ADR-014), timeout SMTP và xử lý chuyển phát trùng (10.8), tùy chọn đồng ý nhận email (opt-in, 10.5, 10.6). Mục 10.4 (10.4.1 đến 10.4.8) không có thay đổi nào.
@@ -6548,7 +6722,7 @@ Không có bước hủy SMTP giữa chừng: một khi lệnh `DATA` đã gửi
 
 #### 10.4.6. `AuthEmailWorker` (email xác minh và reset mật khẩu)
 
-> **Đề xuất v1.5 (Proposed, 10.16):** worker thêm kind `email_ownership`; job `password_reset` chỉ mint khi ownership NOT NULL dưới khóa; job `verification` chỉ khi purpose `account_verification` và account gate còn NULL. Phần còn lại của mục này là baseline v1.3.
+> **Mở rộng v1.5 / v1.6 (10.16, 10.17):** worker thêm kind `email_ownership`; job `password_reset` kiểm `email_verified_at IS NOT NULL` dưới khóa, và chỉ bắt buộc `email_ownership_verified_at IS NOT NULL` khi `require_email_ownership_for_password_reset = true` (mặc định; 7.15); job `verification` chỉ khi purpose `account_verification` và account gate còn NULL. Phần còn lại của mục này là baseline v1.3.
 
 So sánh hai phương án cho email xác thực (giữ nguyên từ v1.1):
 
@@ -6661,7 +6835,7 @@ Với outbox và email thông báo, reaper chỉ là vệ sinh queue: khi reaper
 
 ### 10.5. Fan-out và chọn người nhận
 
-> **Đề xuất v1.5 (Proposed, Q63 chưa chốt):** nếu Q63 được chấp thuận theo mặc định khuyến nghị, predicate người nhận ở 10.5.1/10.5.2 thêm `email_ownership_verified_at IS NOT NULL` và worker kiểm lại trước SMTP (10.16). Tới khi đó predicate baseline (`email_verified_at IS NOT NULL`) là quy tắc hiện hành.
+> **Mở rộng v1.5 / v1.6 (7.15, 10.17):** fan-out (`10.5.1`/`10.5.2`) và worker (`10.4.5`) đọc `email_ownership_policies.require_email_ownership_for_event_emails` (mặc định `true`). Khi `true`, predicate người nhận yêu cầu thêm `u.email_ownership_verified_at IS NOT NULL` (nếu thiếu trước SMTP → `skipped email_ownership_unproven`); khi `false`, giữ điều kiện `status = 'active' AND email_verified_at IS NOT NULL` và preference. Phần còn lại là baseline v1.3.
 
 #### 10.5.1. Phạm vi người nhận
 
@@ -6999,7 +7173,7 @@ ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING id;
 ```
 
-**Recheck khác với `event_published`.** Hàm `recheck` của 10.4.5 chọn nhánh theo `notification_type`. Với `speaker_submission_reviewed`: (1) event không còn `published` → `skipped`, `event_not_published`; (2) người nhận không còn `active` hoặc chưa xác minh → `skipped`, `user_inactive`; (3) **bỏ kiểm tra preference** (không có bản ghi preference cho loại này); thay bằng kiểm tra `event_participations.status` hiện tại còn bằng trạng thái đã thông báo, nếu không → `skipped`, `submission_status_changed` (tên mới, chỉ dùng cho phương án tùy chọn này; cột `skipped_reason` là `varchar(64)` không có CHECK). Thứ tự: event, tài khoản, trạng thái đơn.
+**Recheck khác với `event_published`.** Hàm `recheck` của 10.4.5 chọn nhánh theo `notification_type`. Với `speaker_submission_reviewed`: (1) event không còn `published` → `skipped`, `event_not_published`; (2) người nhận không còn `active` hoặc chưa `email_verified_at` → `skipped`, `user_inactive` (và nếu `require_email_ownership_for_event_emails = true` theo 10.17 nhưng thiếu `email_ownership_verified_at` → `skipped`, `email_ownership_unproven`); (3) **bỏ kiểm tra preference** (không có bản ghi preference cho loại này); thay bằng kiểm tra `event_participations.status` hiện tại còn bằng trạng thái đã thông báo, nếu không → `skipped`, `submission_status_changed` (tên mới, chỉ dùng cho phương án tùy chọn này; cột `skipped_reason` là `varchar(64)` không có CHECK). Thứ tự: event, tài khoản/ownership, trạng thái đơn.
 
 **Nội dung.** Thư mục `src/mailers/event_notifications/speaker_submission_reviewed/{subject,html,text}.t`. Locals: `recipient_name`, `event.title`, `submission.topic_title` (qua `escape_html` trong `html.t`), `submission.status_label` ("đã được duyệt" hoặc "bị từ chối"), `submission_url = ${FRONTEND_URL}/me/speaker-submissions/<submission_pid>` (route SPA, 8.11), `preferences_url` không dùng. Email **không** chứa `review_note` (phản hồi chỉ đọc trong ứng dụng sau khi đăng nhập), `notes_to_admin`, `online_url`, hay thông tin Speaker khác; không có link hủy nhận và không có header `List-Unsubscribe` (không phải thư quảng bá, 10.13).
 
@@ -7086,7 +7260,7 @@ ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING id;
 ```
 
-**Recheck trước khi gửi** (hàm `recheck` của 10.4.5 chọn nhánh theo `notification_type`; `skipped_reason` là `varchar(64)` không có CHECK): (1) event không còn `published` → `skipped`, `event_not_published`; (2) người nhận không còn `active` hoặc chưa xác minh → `skipped`, `user_inactive`; (3) **bỏ kiểm tra preference** (giao dịch); (4) trạng thái hiện tại phải khớp thông báo: `received` cần bản ghi còn `pending`; `reviewed/approved` cần `registered`; `reviewed/rejected` cần `rejected`; nếu không → `skipped`, `application_status_changed` (ví dụ người dùng đã rút đơn trước khi thư "đã nhận" được gửi, hoặc đã hủy ngay sau khi được duyệt). Thứ tự: event, tài khoản, trạng thái đơn.
+**Recheck trước khi gửi** (hàm `recheck` của 10.4.5 chọn nhánh theo `notification_type`; `skipped_reason` là `varchar(64)` không có CHECK): (1) event không còn `published` → `skipped`, `event_not_published`; (2) người nhận không còn `active` hoặc chưa `email_verified_at` → `skipped`, `user_inactive` (và theo v1.5/v1.6 10.17: nếu `require_email_ownership_for_event_emails = true` và thiếu `email_ownership_verified_at` → `skipped`, `email_ownership_unproven`); (3) **bỏ kiểm tra preference** (giao dịch); (4) trạng thái hiện tại phải khớp thông báo: `received` cần bản ghi còn `pending`; `reviewed/approved` cần `registered`; `reviewed/rejected` cần `rejected`; nếu không → `skipped`, `application_status_changed` (ví dụ người dùng đã rút đơn trước khi thư "đã nhận" được gửi, hoặc đã hủy ngay sau khi được duyệt). Thứ tự: event, tài khoản/ownership, trạng thái đơn.
 
 **Nội dung.** Thư mục `src/mailers/event_notifications/attendee_application_received/` và `.../attendee_application_reviewed/` (`subject`, `html`, `text`). Locals: `recipient_name`, `event.title` (qua `escape_html` trong `html.t`), `status_label` ("đã được duyệt" hoặc "bị từ chối"), `registration_url = ${FRONTEND_URL}/me/participations` (route SPA, 8.11). Email **không** chứa `reason`, `review_note` (đọc trong ứng dụng sau khi đăng nhập), `online_url`, hay thông tin người khác; **không** có link hủy nhận và không có `List-Unsubscribe` (không phải thư quảng bá). Email "được duyệt" nói rõ đã được xác nhận chỗ nhưng không đính kèm `online_url`.
 
@@ -7106,11 +7280,29 @@ RETURNING id;
 
 ### 10.16. Worker/task delta — Đề xuất v1.5
 
-7.14 thay quy tắc v1.5 cũ về reset/notification: account và mailbox là hai gates. AuthEmailWorker thêm kind email_ownership (payload chỉ user_id/kind/generation), so purpose/request_tv/current tv dưới user lock. Existing verification jobs chỉ chấp nhận purpose account_verification và account gate NULL. Reset jobs cần ownership NOT NULL khi mint và API-06 recheck khi redeem. Không ghi token sau SMTP. Manual clear verification + reset tokens và tăng cả hai generation cùng audit; late SMTP link invalid. Enqueue sau commit, retry/reaper luôn recheck, không dựa cancel queue.
+7.14 (cập nhật điều kiện hóa ở **7.15 / 10.17**) thay quy tắc baseline trước v1.5 về reset/notification: account và mailbox là hai gates. AuthEmailWorker thêm kind email_ownership (payload chỉ user_id/kind/generation), so purpose/request_tv/current tv dưới user lock. Existing verification jobs chỉ chấp nhận purpose account_verification và account gate NULL. Reset jobs kiểm tra account gate (`email_verified_at IS NOT NULL`) và điều kiện `email_ownership_verified_at IS NOT NULL` theo chính sách hiện hành khi mint (7.15), và API-06 recheck khi redeem. Không ghi token sau SMTP. Manual clear verification + reset tokens và tăng cả hai generation cùng audit; late SMTP link invalid. Enqueue sau commit, retry/reaper luôn recheck, không dựa cancel queue.
 
-Cutover dừng API/workers/scheduler cũ, clear legacy verification/reset tokens, purpose/request_tv, tăng cả hai generations để mọi queued challenge cũ stale; deploy mọi writer/consumer mới trước mở traffic. User unverified yêu cầu lại link qua API-03; legacy verified vẫn login nhưng reset cần proof. Không deserialize payload mới ở worker cũ. Thêm predicate ownership vào fan-out/dispatch và SendEmailNotificationWorker recheck; skipped_reason email_ownership_unproven, không replay tự động. Không thay retry/lease/fencing, không gửi confirmation mail sau manual (Q63), không giả mail delivered.
+Cutover dừng API/workers/scheduler cũ, clear legacy verification/reset tokens, purpose/request_tv, tăng cả hai generations để mọi queued challenge cũ stale; deploy mọi writer/consumer mới trước mở traffic. User unverified yêu cầu lại link qua API-03; legacy verified vẫn login nhưng reset cần proof khi chính sách reset bật (mặc định `true`). Không deserialize payload mới ở worker cũ. Predicate ownership ở fan-out/dispatch và SendEmailNotificationWorker recheck tuân theo chính sách ở 10.17 (`require_email_ownership_for_event_emails`, mặc định `true`); khi bật, thiếu proof → `skipped_reason email_ownership_unproven`, không replay tự động. Không thay retry/lease/fencing, không gửi confirmation mail sau manual (Q63), không giả mail delivered.
 
 Task avatar_cleanup theo 4.6/8.18.3: chỉ retire pending đã quá `upload_expires_at` (failed/abandoned do handler/API-60 retire), purge object của mọi row retired sau grace; inventory vẫn bắt late PUT. Không queue/outbox mới, không chung prefix presentation. Metrics pending age, retired unpurged, audit failure, recovery/ownership attempts, không log tokens/reason/credentials.
+
+### 10.17. Tích hợp chính sách sở hữu email ở worker & outbox — v1.6
+
+Mọi worker và helper truy vấn chính sách trực tiếp từ PostgreSQL (`load_effective_policy`, 5.10, fail closed khi lỗi DB; fallback `(true, true)` chỉ khi thiếu dòng `id = 1`):
+
+1. **`AuthEmailWorker` & `auth_email` (`src/services/auth_email.rs`):**
+   - `issue_token` (`AuthEmailKind::PasswordReset`): trong transaction khóa `users FOR UPDATE`, nạp `policy = load_effective_policy(tx)`. Nếu `email_verified_at.is_none()` → `StaleReason::NotVerified` (kể cả khi policy reset đang `false`). Nếu `policy.require_email_ownership_for_password_reset && user.email_ownership_verified_at.is_none()` → `StaleReason::OwnershipUnproven`.
+   - `sweep_unsent`: truy vấn các tài khoản cần reset lọc `status = 'active'` + `email_verified_at IS NOT NULL`, và chỉ thêm điều kiện `email_ownership_verified_at IS NOT NULL` khi `policy.require_email_ownership_for_password_reset = true`.
+   - `AuthEmailKind::EmailOwnership` (`API-58/59`) không phụ thuộc hai cờ chính sách: luôn khả dụng khi `active` và `email_verified_at IS NOT NULL`.
+2. **`OutboxDispatchWorker` & `outbox` (`src/services/outbox.rs`):**
+   - `fan_out_batch_in_tx` (`event_published`): nạp `policy` bên trong transaction của mỗi lô; SQL dùng điều kiện `AND (NOT $N::boolean OR u.email_ownership_verified_at IS NOT NULL)` cùng `u.status = 'active' AND u.email_verified_at IS NOT NULL` và preference `event_published`.
+   - `create_single_recipient_in_tx` (`attendee_application_received`, `attendee_application_reviewed`): nạp `policy` bên trong transaction; cùng điều kiện `u.status = 'active' AND u.email_verified_at IS NOT NULL AND (NOT $N::boolean OR u.email_ownership_verified_at IS NOT NULL)`.
+3. **`SendEmailNotificationWorker` & `email_notifications::recheck_and_render` (`src/services/email_notifications.rs`):**
+   - Nạp `policy = load_effective_policy(db)` (bắt buộc lan truyền `DbErr` để retry/fail an toàn — **không** nuốt lỗi thành `false`).
+   - Sau khi kiểm event `published`, `active`, `email_verified_at IS NOT NULL` (`user_inactive`), chỉ trả `Prepared::Skip("email_ownership_unproven")` khi `policy.require_email_ownership_for_event_emails && !ownership_verified`.
+   - Mọi kiểm tra khác (`opted_out`, `application_status_changed`, `event_not_published`, `dedupe_key`) giữ nguyên.
+   - **Không auto-replay:** các dòng đã ở trạng thái terminal `skipped` (`email_ownership_unproven`) không được mở lại hay gửi lại nếu Admin chuyển `require_email_ownership_for_event_emails` sang `false` về sau.
+   - **Ranh giới SMTP:** sau khi `recheck_and_render` và `revalidate` thành công và bắt đầu `deliver_now`, hệ thống không thể thu hồi thư đã giao cho SMTP nếu chính sách đồng thời đổi sang `true`.
 
 ## 11. Security Architecture
 
@@ -7464,7 +7656,19 @@ Task `submission_file_cleanup` (scheduler, mỗi 10 phút [Target]): (1) `pendin
 
 Avatar validation/normalization/private delivery và IAM isolation 4.6 giữ nguyên. API-54 là ngoại lệ multipart giới hạn 13.6, các API JSON khác vẫn 1 MB. Browser không storage credential; CSP img-src self blob:, không public ACL/CDN/presentation exposure. Quota 10 init/user/giờ dưới users lock, gồm failed/retired, 429 Retry-After tới slot tiếp theo; edge/codec limiter chặn malformed CPU abuse, không Redis.
 
-Policy can_verify_account riêng với attendee approval; tx reauthorization/tv và audit append-only. **Email account method không phải recovery factor:** chỉ ownership evidence mới cho phép reset/notifications (7.14), legacy unknown fail closed. API-58 cần current password + JWT, API-59 cần bound JWT/tv + email token; API-02/reset không dùng được để bypass binding. Password verification Argon2 ngoài lock trên snapshot, rồi trong tx recheck password hash và tv chưa đổi; thay đổi thì 401, không mint (không giữ DB lock trong Argon2). Constant-time/timing protections baseline giữ nguyên. Operator recovery không chỉ tin mailbox, cần phê duyệt Q66 trước triển khai. Audit append-only không tuyên bố tamper-proof với DB owner; Q51 role-change audit vẫn riêng.
+Policy can_verify_account riêng với attendee approval; tx reauthorization/tv và audit append-only. **Email account method không phải recovery factor:** chỉ ownership evidence mới là bằng chứng hộp thư; mặc định ở v1.6 hai cài đặt yêu cầu ownership cho reset/notifications vẫn là `true` (`7.15`), và chỉ khi Admin chủ động tắt thì nhánh kiểm tra ownership tương ứng mới được nới (xem **11.20** về đánh đổi bảo mật). API-58 cần current password + JWT, API-59 cần bound JWT/tv + email token; API-02/reset không dùng được để bypass binding hoặc tạo giả bằng chứng. Password verification Argon2 ngoài lock trên snapshot, rồi trong tx recheck password hash và tv chưa đổi; thay đổi thì 401, không mint (không giữ DB lock trong Argon2). Constant-time/timing protections baseline giữ nguyên. Operator recovery không chỉ tin mailbox, cần phê duyệt Q66 trước triển khai. Audit append-only không tuyên bố tamper-proof với DB owner; Q51 role-change audit vẫn riêng.
+
+### 11.20. Đánh đổi bảo mật & kiểm soát cho chính sách cấu hình — v1.6
+
+1. **Rủi ro khi tắt `require_email_ownership_for_password_reset = false` (tái mở `SEC-18` & chiếm quyền qua hộp thư chưa xác minh):**
+   - Khi tắt, bất kỳ ai kiểm soát được địa chỉ email đã đăng ký của một tài khoản `active` có `email_verified_at IS NOT NULL` đều có thể yêu cầu (`API-05`) và đặt lại mật khẩu (`API-06`) **kể cả khi quyền sở hữu hộp thư chưa từng được chứng minh** (`admin_manual` hoặc tài khoản legacy `account_verification_method IS NULL` với `email_ownership_verified_at IS NULL`).
+   - Nếu Admin xác minh thủ công (`API-57`) một tài khoản có địa chỉ email gõ nhầm hoặc bị chiếm dụng trước khi xác minh (`SEC-18` trong `docs/security-review.md`), chủ hộp thư thực tế có thể chiếm đoạt tài khoản qua luồng đặt lại mật khẩu.
+   - **Kiểm soát giảm nhẹ:** mặc định cài đặt luôn là `true`; trang `/admin/settings` hiển thị cảnh báo rõ ràng ngay trên công tắc khôi phục mật khẩu; mọi thay đổi được khóa `users FOR UPDATE`, kiểm tra lại quyền Admin `active` + `email_verified_at`, ghi vào bảng audit append-only `email_ownership_policy_audits` (`REVOKE UPDATE, DELETE`); bật lại `true` vô hiệu hóa ngay mọi reset token chưa dùng của người chưa chứng minh hộp thư; khi `false`, reset vẫn đòi hỏi `status = 'active'` + `email_verified_at IS NOT NULL` và không bao giờ ghi giả `email_ownership_verified_at`.
+2. **Rủi ro khi tắt `require_email_ownership_for_event_emails = false`:**
+   - Cho phép gửi email quảng bá (khi user đã opt-in `event_published`) và email giao dịch đơn đăng ký tham dự tới hộp thư chưa có `email_ownership_verified_at` (chỉ cần `active` + `email_verified_at IS NOT NULL`). Email vẫn tuyệt đối không chứa `online_url`, `reason`, `review_note` hay token xác thực.
+3. **Fail-closed & tách biệt trách nhiệm:**
+   - Truy vấn DB lỗi **không bao giờ** fallback về `false`; thiếu dòng `id = 1` fallback an toàn về `(true, true)`.
+   - `API-64` (`/api/v1/me/email-ownership-policy`) chỉ trả hai cờ boolean hiệu lực, không lộ danh tính Admin sửa đổi hay bảng audit.
 
 ## 12. Error Handling & Reliability
 
@@ -7588,7 +7792,7 @@ Phía SPA: chỉ tự động retry `408`, `429`, `503` và lỗi mạng, tối 
 
 ### 12.6. Failure/recovery — Đề xuất v1.5
 
-Bổ sung catalog 12.2: payload_too_large 413; unsupported_media_type 415; precondition_required 428; avatar_version_conflict 412; avatar_upload_retired/avatar_already_committed 409; avatar_upload_in_progress/avatar_upload_expired 409; avatar_unavailable 404. Dùng lại invalid_request/validation_failed/unauthorized/forbidden/account_suspended/not_found/invalid_token/too_many_requests/service_unavailable/internal_server_error. Codes errors.file/confirm ở 8.13/14 là validation codes, không top-level errors. SQLSTATE lock theo 5.7; unique pending conflict→409 avatar_upload_in_progress; active unique conflict bất ngờ→500 rollback/invariant alert.
+Bổ sung catalog 12.2: payload_too_large 413; unsupported_media_type 415; precondition_required 428; avatar_version_conflict 412; avatar_upload_retired/avatar_already_committed 409; avatar_upload_in_progress/avatar_upload_expired 409; avatar_unavailable 404. Dùng lại invalid_request/validation_failed/unauthorized/forbidden/account_suspended/not_found/invalid_token/too_many_requests/service_unavailable/internal_server_error. Codes errors.file/confirm ở 8.13/14 là validation codes, không top-level errors. **v1.6 (`API-63`):** JSON sai/kiểu không phải bool/`null`/trường lạ (`deny_unknown_fields`) → `400 invalid_request`; object rỗng `{}` → `400 validation_failed` với `errors.body[0].code = "at_least_one_setting_required"`. SQLSTATE lock theo 5.7; unique pending conflict→409 avatar_upload_in_progress; active unique conflict bất ngờ→500 rollback/invariant alert; lỗi DB đọc `email_ownership_policies` fail closed (`503`/`500`), không nuốt lỗi.
 
 | Failure point | Kết quả và recovery |
 |---|---|
@@ -8164,6 +8368,12 @@ Proxy khi bật v1.5: thêm exact location ở 13.6.1 (giữ request buffering),
 
 Backup gồm audit/avatar metadata/objects theo retention DB/bucket hiện có. Restore tắt cleanup, khôi phục DB+object tương ứng, đối soát active missing/retired, kiểm generations/queue theo auth runbook trước mở traffic, rồi chạy cleanup. Không purge unknown key vừa restore. Audit không purge_history. Scripts/runbooks/config chỉ được sửa ở implementation sau này; chưa diễn tập.
 
+### 14.10. Triển khai & Rollback — v1.6
+
+- **Migration forward-only:** `m20261601_000001_email_ownership_policies` tạo bảng `email_ownership_policies` (không chèn dòng seed sẵn; thiếu dòng `id = 1` được hiểu là mặc định `(true, true)`, và dòng `id = 1` chỉ được tạo lười qua `INSERT INTO email_ownership_policies (id) VALUES (1) ON CONFLICT (id) DO NOTHING` ở lần Admin `PATCH` đầu tiên) và `email_ownership_policy_audits`, cộng bổ sung `REVOKE DELETE ON email_ownership_policies` và `REVOKE UPDATE, DELETE ON email_ownership_policy_audits` trong `deploy/postgres/harden.sql`.
+- **An toàn nâng cấp:** vì mặc định là `(true, true)` (trùng hành vi v1.5), bảng mới tương thích ngược với binary v1.5 **chừng nào chưa có Admin tắt cài đặt về `false`**. Để tránh phân kỳ giữa instance cũ và mới, không bật công tắc `false` (hoặc chạy với `--maintenance`) cho tới khi toàn bộ container `api`, `worker`, `scheduler` đã chuyển sang binary v1.6.
+- **Rollback an toàn:** giữ nguyên schema forward-only (không chạy `db down`, không xóa audit). Nếu cần khôi phục bảo vệ nghiêm ngặt tức thì, Admin gọi `API-63` (hoặc `/admin/settings`) để đặt lại `(true, true)`; không hạ cấp binary về v1.5 khi bất kỳ chính sách nào đang ở `false`.
+
 ## 15. Testing Strategy
 
 **Hiện trạng v1.2.** Bộ test trên `main` (sau các bản sửa Phase 6 WS-D) gồm 133 unit test (1 test bị `ignore`) và 465 integration test, tất cả đều qua (`.agents/tasks/phase6/verification-notes.md`, "ws-D app fixes"). Bộ test mã hóa mô hình Speaker toàn cục của v1.2: helper `create_speaker`, `make_speaker`, `insert_event(.., speaker_id, ..)`, `valid_application_body` trong `tests/support/mod.rs`, và hơn một nửa số file test tham chiếu `speaker_id`, `speaker_applications`, `speaker_profiles` hoặc `event_registrations` (15.7 liệt kê từng file).
@@ -8680,7 +8890,7 @@ Các test dưới đây **chưa được viết/chạy**. PG thật cho locks/co
 | TC-ACV-05 | Concurrent Admin, email verify/resend/reset hai thứ tự: một audit/transition, invalid token hoặc no-op đúng 7.14, không deadlock | ACV-03; V65 |
 | TC-ACV-06 | Queued/in-flight sau mint-trước SMTP/retry/reaper sau manual: không token hợp lệ mới, late link invalid, payload/log sạch | ACV-03; V65 |
 | TC-ACV-07 | Audit insert fail rollback; grants chống sửa/xóa; actor/target/method/reason privacy; G overflow fail closed | ACV-04; V64/V67 |
-| TC-ACV-08 | Initial API-02 ghi hai proof/audit; reset không bootstrap proof; legacy/CLI ownership NULL, method cũ giữ nguyên | ACV-04; V64 |
+| TC-ACV-08 | Initial API-02 ghi hai proof/audit; reset không bootstrap proof (kể cả khi tắt chính sách reset ở v1.6); legacy/CLI ownership NULL, method cũ giữ nguyên | ACV-04; V64 |
 | TC-AUL-01 | Fixture no-job/no-token/expired/unverified/manual/email/legacy/suspended: all chứa mỗi user một lần, detail đọc được | AUL-01; V66 |
 | TC-AUL-02 | All/verified/unverified × role × status × q × sort; invalid filter 400, escaped LIKE/tie-break, không email-delivery claim | AUL-02; V66 |
 | TC-AUL-03 | Count/page cùng snapshot khi verify race; zero/out-of-range pages; không join duplicate/N+1; EXPLAIN/load 100k | AUL-02; V66 |
@@ -8700,16 +8910,30 @@ Các test dưới đây **chưa được viết/chạy**. PG thật cho locks/co
 | TC-AV-13 | Body limit 13.6.1 qua nginx và trực tiếp: đúng 2.097.152 byte đạt; 2.162.689 → `413`; chunked/client chậm; DELETE/method khác/trailing slash/JSON route vẫn 1.000.000 byte; layer route ghi đè extension toàn cục; nginx giữ request buffering | V67 |
 | TC-AV-14 | Retry đồng thời (barrier): hai attempt mới cùng version → đúng một pending, request kia `409 avatar_upload_in_progress` kèm attempt_id; hủy attempt đó qua API-60 rồi retry thành công; abandon song song finalize/DELETE/cleanup không deadlock, tối đa một active và một pending, không mất ảnh active | V62 |
 | TC-AV-15 | Frontend: lưu/khôi phục attempt qua reload, đối soát có giới hạn vòng, wrapper chung không tự retry `503`/`408` của API-54/55/60, `412` không ghi đè âm thầm, nút hủy sau khi gửi gọi API-60 | V63 |
-| TC-OWN-01 | Manual active login nhưng ownership NULL; mailbox attacker không reset qua API-05/06 hoặc old job/link; role/status/events nguyên | V68 |
+| TC-OWN-01 | Manual active login nhưng ownership NULL; khi `require_email_ownership_for_password_reset = true` (mặc định), mailbox attacker không reset qua API-05/06 hoặc old job/link; role/status/events nguyên *(khi `false`, xem TC-OWN-07)* | V68 |
 | TC-OWN-02 | Legacy/CLI unknown không backfill; API-02 chỉ initial account purpose; valid public token không nâng ownership manual | V68 |
 | TC-OWN-03 | API-58 correct password + authenticated binding, API-59 same user/tv/token; wrong password/user/purpose, replay/expired/resend/password change/suspend races bị chặn | V68 |
-| TC-OWN-04 | Initial email hai audit events; later ownership không đổi manual account audit; notification fan-out/worker skip thiếu proof, no auto replay, preference giữ | V68 |
+| TC-OWN-04 | Initial email hai audit events; later ownership không đổi manual account audit; khi `require_email_ownership_for_event_emails = true` (mặc định), notification fan-out/worker skip thiếu proof, no auto replay, preference giữ *(khi `false`, xem TC-OWN-08)* | V68 |
 | TC-OWN-05 | Rehearsal recovery Q66 với độc lập evidence/second approval, audit không secrets, tv và cả G rotate, không ownership/role/status tự tăng | V68 |
 | TC-TZ-01 | **Implemented & passing (frontend, 2026-11-16)** `frontend/src/lib/__tests__/dateTime.test.ts`: UTC → giờ Việt Nam, cùng instant với offset khác nhau, nửa đêm/chuyển ngày/tháng/năm, khoảng cùng/khác ngày, giá trị thiếu/sai → `—`, không hậu tố múi giờ | Frontend Vitest |
 | TC-TZ-02 | **Implemented & passing** `DateTimePresentation.test.tsx` + `dateTime.test.ts`: editor đổi múi giờ giữ instant cho cả sáu trường kể cả giây/ms; không sửa gửi nguyên timestamp và timezone; sửa một trường gửi UTC đúng; DST gap/overlap | Frontend Vitest |
 | TC-TZ-03 | **Implemented & passing** `DateTimePresentation.test.tsx`: event lưu `UTC`/`Asia/Tokyo`/`America/Los_Angeles` hiện cùng wall time Việt Nam trên thẻ event, trang chi tiết (kể cả hạn đăng ký/hủy) và danh sách Admin, không nhãn múi giờ; badge trạng thái còn; các bộ test hồi quy registration/submission/Admin hiện có vẫn đạt | Frontend Vitest |
 
 TC-TZ chỉ kiểm chứng trình bày ở frontend, không là bằng chứng avatar/account/backend cho V61..68. A2 phải gồm API-58..61, purpose/ownership/reset/notification helpers và body limit route; A4 gồm maintenance reenrollment/grants/recovery rehearsal. G2 cần Q61..Q66 có quyết định (Q63/Q65/Q66 bắt buộc trước khi bật v1.5); Q67 không chặn G2.
+
+### 15.9. Đặc tả kiểm thử — v1.6 (`TC-OWN-06..TC-OWN-12`, Implemented & Verified locally)
+
+> **Trạng thái:** **Implemented & Verified locally (2026-11-17)** cho toàn bộ phạm vi v1.6 (`V69`, `TC-OWN-06..12`). Kết quả chạy sạch cục bộ sau lần sửa cuối (môi trường MSVC, PostgreSQL 18.3, Mailpit, MinIO cục bộ): backend `cargo fmt --all -- --check` pass, `cargo clippy --all-targets -- -D warnings` pass, `cargo test -- --test-threads=1` pass (`src\lib.rs` 172 passed / 0 failed / 1 `#[ignore]` có sẵn `services::identity::tests::argon2id_release_timing`, `src\bin\main.rs` 2/2 passed, `tests_e2e\main.rs` 313/313 passed, `tests\mod.rs` 528/528 passed gồm toàn bộ 12 `migration::tc_mig` + `tc_v16_mig_01`, `models::email_ownership_policies`, `requests::email_ownership_policies`, `workers::auth_email`, `workers::outbox`, `workers::email_notification`, và toàn bộ 15 query trong `deploy/monitoring/queries.sql`); frontend (`frontend/`) `npm test` (`vitest run`) 11 file 83/83 passed (gồm `AdminSettingsV16.test.tsx` 11/11), `npm run lint` (`eslint .`) pass với 0 errors/warnings, `npx tsc --noEmit` pass, `npm run build` (`tsc -b && vite build`) pass. Các cổng hạ tầng ngoài của baseline Phase 6 (AWS S3 thật `V27`/`V28`/`V35`, release Argon2 `V11`, Compose đa container sống `V51`, và quyết định mở `Q39`/`Q44`/`Q47–Q51`/`V26`) vẫn giữ tách bạch là **Pending**.
+
+| ID | Tình huống & assertions bắt buộc | FR / Gate | Trạng thái |
+|---|---|---|---|
+| TC-OWN-06 | `API-62..64`, persistence & authz: mặc định `(true, true)`; cả 4 tổ hợp `(ON/ON, OFF/ON, ON/OFF, OFF/OFF)` lưu bền vững qua hai `AppContext` riêng biệt; guest (`401`), non-admin (`403`), unverified/suspended admin (`401`/`403`) bị chặn ở `API-62/63`; `API-64` chỉ trả 2 booleans cho `CurrentUser` (không đổi tập khóa `UserView`); payload `"true"`/`1`/`null`/trường lạ → `400 invalid_request`; `{}` → `400 validation_failed` (`errors.body[0].code = "at_least_one_setting_required"`); no-op PATCH trả `200` với `0` audit rows và không đổi `updated_at`; PATCH đồng thời từ hai Admin qua `Barrier` không lỗi deadlock/lạc audit; migration `m20261601` + `harden.sql` (`REVOKE DELETE`/`UPDATE`) đúng | FR-OWN-05/06; V69 | **Verified locally** |
+| TC-OWN-07 | Reset mật khẩu theo `require_email_ownership_for_password_reset` & chuyển tiếp ON ↔ OFF: khi `false`, tài khoản `admin_manual` hoặc legacy (`email_verified_at NOT NULL`, `email_ownership_verified_at NULL`) yêu cầu & hoàn tất `API-05/06` + `AuthEmailWorker` (`issue_token` & `sweep_unsent`) mà **không** đặt `email_verified_at`/`email_ownership_verified_at`/`account_verification_method`/audit; tài khoản `suspended` hoặc chưa `email_verified_at` vẫn bị chặn; tài khoản đã có ownership giữ nguyên; chuyển `OFF → ON` khi đang có queued `AuthEmailWorker` job hoặc reset token đã phát hành → worker từ chối mint (`OwnershipUnproven`) và `API-06` trả `400 invalid_token` (pre-Argon2 & dưới `FOR UPDATE`) | FR-OWN-02; V69 | **Verified locally** |
+| TC-OWN-08 | Email event theo `require_email_ownership_for_event_emails` & chuyển tiếp ON ↔ OFF: khi `false`, `OutboxDispatchWorker` (`event_published` & `attendee_application.*`) và `SendEmailNotificationWorker::recheck_and_render` gửi tới user `active` + `email_verified_at IS NOT NULL` + preference bật mà không cần `email_ownership_verified_at` (vẫn giữ preference, active/verified, dedupe); khi `ON`, sinh `skipped email_ownership_unproven`; tắt về `false` **không** tự replay các dòng đã `skipped`; bật `OFF → ON` trước `recheck_and_render` làm dòng `pending` chuyển `skipped email_ownership_unproven` | FR-OWN-04; V69 | **Verified locally** |
+| TC-OWN-09 | Bất biến & fail-closed DB: luồng xác minh tự nguyện `/api/v1/me/email-ownership/*` (`API-58/59`) hoạt động trong cả 4 tổ hợp; tắt chính sách không làm `admin_manual` thành mailbox proof và không mở rộng assisted recovery; xóa dòng `id = 1` trong `email_ownership_policies` → `load_effective_policy` trả `(true, true)`; lỗi kết nối/SQL ở `load_effective_policy` / worker / `reset_password` **fail closed** (lan truyền lỗi DB, không rơi về `false`) | FR-OWN-01/03/05; V69 | **Verified locally** |
+| TC-OWN-10 | Frontend Admin Settings (`/admin/settings`, Vitest): tải `API-62`, loading/error + Retry (không hiện mặc định giả khi lỗi); hai `role="switch"` độc lập điều khiển bằng bàn phím (`Tab`/`Space`/`Enter`); cảnh báo rủi ro chiếm quyền/khôi phục khi tắt reset mật khẩu; mỗi toggle gửi `PATCH` chỉ 1 trường, chặn bấm trùng (`disabled`/`aria-busy`), chỉ cập nhật UI sau `200 OK`; lỗi `PATCH` giữ nguyên trạng thái trước đó + hiện `Alert`; hiển thị `updated_at` & `recent_audits` | FR-OWN-05; V69 | **Verified locally** (`AdminSettingsV16.test.tsx` 11/11) |
+| TC-OWN-11 | Frontend Account & Admin User Detail (`/me`, `/admin/users/:userId`, Vitest): `AccountPage` tải `API-64` (lỗi tải hiện `Alert`, không báo sai rằng yêu cầu đã tắt); `EmailOwnershipSection` & `#notifications` giải thích đúng cả 4 tổ hợp chính sách và **giữ nút xác minh hộp thư tự nguyện khả dụng khi cả hai đang tắt**; `AdminUserDetailPage` cập nhật ghi chú `admin_manual` theo chính sách thực tế kèm link `/admin/settings` | FR-OWN-06; V69 | **Verified locally** (`npm test` 11 files, 83/83) |
+| TC-OWN-12 | Kiểm tra `deploy/monitoring/queries.sql` Query 7 & Query 14/15: Query 7 chỉ tính thiếu user chưa chứng minh ownership khi `require_email_ownership_for_event_emails = false` (và loại trừ khi `true`, fallback `true` nếu thiếu dòng `id = 1`); Query 15 trả `0` cho vi phạm singleton/audit | V69 | **Verified locally** (all 15 queries via `tests\mod.rs` 528/528) |
 
 ---
 
@@ -9167,6 +9391,14 @@ G2: yêu cầu implementation riêng và Q61..66 có quyết định/chấp thu�
 
 Acceptance: mọi FR 2.9 có test đạt; một active avatar/user và không cross-user mutation/public presentation; verification+audit atomic, stale jobs không mint token hợp lệ; role/status/event độc lập, không mailbox claim sai; Admin all/filter/count/UI đúng; forward-only/recovery diễn tập; V61..68 có bằng chứng theo môi trường và Q61..66 được quyết định. Implementation mới chạy cargo fmt --all, cargo clippy --all-targets -- -D warnings, cargo test và frontend checks; docs revision không tạo bằng chứng code test.
 
+### 16.9. Roadmap v1.6 — Implemented & Verified locally
+
+| Pha | Nội dung | Tiêu chí chấp nhận & Trạng thái |
+|---|---|---|
+| C1 (Schema & Backend) | Migration `m20261601_000001_email_ownership_policies`, `harden.sql`, entity regeneration, `email_ownership_policies` service/policy, `API-62..64`, tích hợp `identity`/`auth_email`/`outbox`/`email_notifications` + test `TC-OWN-06..09` | **Implemented & Verified locally**: `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -- --test-threads=1` (`src\lib.rs` 172 passed / 0 failed / 1 pre-existing ignored, `src\bin\main.rs` 2/2, `tests_e2e\main.rs` 313/313, `tests\mod.rs` 528/528) |
+| C2 (Frontend) | Types/API client, route `/admin/settings` + `AdminSettingsPage.tsx`, cập nhật `AppShell.tsx`, `AdminUserDetailPage.tsx`, `AccountPage.tsx`, `EmailOwnershipSection.tsx` + Vitest `TC-OWN-10..11` | **Implemented & Verified locally**: `npm test` (`vitest run` 11 files, 83/83 incl. `AdminSettingsV16.test.tsx` 11/11), `npm run lint`, `npx tsc --noEmit`, `npm run build` |
+| C3 (Docs & Monitoring) | Cập nhật `docs/SYSTEM_DESIGN.md` (v1.6), `docs/security-review.md`, `docs/runbooks/*`, `deploy/monitoring/queries.sql` (`TC-OWN-12`) | **Implemented & Verified locally**: toàn bộ 15 query trong `deploy/monitoring/queries.sql` xanh cùng `tests\mod.rs` 528/528 và tài liệu đối soát khớp mã & DDL thực tế |
+
 ## 17. Architecture Decision Records
 
 Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận định về hiệu năng/độ tin cậy chỉ dựa trên đặc tính đã biết của công nghệ, không dựa trên benchmark chưa thực hiện.
@@ -9192,7 +9424,7 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | ADR-026 | `attendee_applications` 1:1 với bản ghi `attendee`; mỗi đơn là một bản ghi tham gia mới (không kích hoạt lại) | **Proposed (v1.4)** | Chưa có (Pending) | Mở rộng ADR-018; thay quy tắc "kích hoạt lại bản ghi `cancelled`" của v1.3 (6.5), không thay văn bản ADR-018 |
 | ADR-027 | Thông báo giao dịch của đơn đăng ký qua outbox, tách khỏi email quảng bá | **Proposed (v1.4)** | Chưa có (Pending) | Mở rộng ADR-008, ADR-013..016; cùng khuôn mẫu 10.13.1 |
 
-**Index bổ sung v1.5:** ADR-028 (avatar), ADR-029 (account verification/audit), ADR-030 (Admin verification filters) đều **Proposed**, xác minh **Pending**; xem các ADR cuối mục 17.
+**Index bổ sung v1.5 & v1.6:** ADR-028 (avatar), ADR-029 (account verification/audit, được mở rộng điều kiện hóa bởi ADR-031), ADR-030 (Admin verification filters), và **ADR-031** (chính sách sở hữu email toàn cục cấu hình được trong PostgreSQL, v1.6 — **Implemented & Verified locally**; chi tiết cuối mục 17).
 
 ### ADR-001: Dùng Loco thay vì Axum thuần
 
@@ -9467,11 +9699,20 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 
 ### ADR-029: Account verification với audit nguyên tử
 
-**Proposed (v1.5); Implementation/Verification Pending.** Giữ email_verified_at cho login, nullable account method và email_ownership_verified_at riêng + audit event_kind; legacy ownership NULL. Reset không thiết lập proof; policy tinh chỉnh 7.14 thay v1.5 ban đầu. Manual không mailbox proof. Ordered actor/target locks, transaction auth, clear token/G+1/audit cùng commit; reuse AuthEmailWorker, không dựa cancel SMTP. Manual không đổi token_version/role/status/event; thu hồi reset token bằng password_reset_generation+1; recovery thật vẫn token_version+1. Mở rộng ADR-014, không giải quyết Q51 audit role-change.
+**v1.5 (mã triển khai `e33797f`; điều kiện hóa bởi ADR-031 ở v1.6).** Giữ email_verified_at cho login, nullable account method và email_ownership_verified_at riêng + audit event_kind; legacy ownership NULL. Reset không thiết lập proof; policy tinh chỉnh 7.14 thay v1.5 ban đầu, và **ADR-031 / 7.15** cho phép Admin bật/tắt yêu cầu `email_ownership_verified_at` cho reset mật khẩu và email event (mặc định đều `true`). Manual không mailbox proof. Ordered actor/target locks, transaction auth, clear token/G+1/audit cùng commit; reuse AuthEmailWorker, không dựa cancel SMTP. Manual không đổi token_version/role/status/event; thu hồi reset token bằng password_reset_generation+1; recovery thật vẫn token_version+1. Mở rộng ADR-014, không giải quyết Q51 audit role-change.
 
 ### ADR-030: Verification là chiều lọc độc lập
 
 **Proposed (v1.5); Implementation/Verification Pending.** Users là nguồn list all mặc định; verification derived từ timestamp, method nullable, không pending_verification status. SQL combined filters/count snapshot, UI invalidation sau mutation, không suy luận mail delivery. Giữ API-01 generic và attendee API-50..53 riêng.
+
+### ADR-031: Chính sách sở hữu email toàn cục cấu hình được lưu trong PostgreSQL (v1.6)
+
+- **Trạng thái:** **Implemented & Verified locally (2026-11-17)**; mở rộng ADR-029 và 7.14 (xem 7.15; các cổng ngoài của baseline Phase 6 giữ tách bạch là Pending).
+- **Context:** Mô hình v1.5 mặc định khóa cứng việc bắt buộc `email_ownership_verified_at IS NOT NULL` cho cả đặt lại mật khẩu lẫn email thông báo sự kiện (`7.14`, `Q63`). Các môi trường vận hành khác nhau (ví dụ sự kiện nội bộ dùng `admin_manual` hàng loạt hoặc đã đối chiếu danh sách bên ngoài) cần quyền Admin bật/tắt độc lập hai rào chắn này tại runtime mà vẫn giữ mặc định an toàn (`true`/`true`) và không phá vỡ tách biệt `email_verified_at` vs `email_ownership_verified_at`.
+- **Decision:** Lưu hai cờ boolean độc lập (`require_email_ownership_for_password_reset`, `require_email_ownership_for_event_emails`, mặc định `true`) trong bảng singleton `email_ownership_policies` (`id = 1`, `CHECK (id = 1)`) kèm bảng audit append-only `email_ownership_policy_audits` (`CHECK (old_value IS DISTINCT FROM new_value)`). Mọi API instance và worker đọc trực tiếp từ PostgreSQL (không cache mutable cục bộ), fallback `(true, true)` chỉ khi thiếu dòng `id = 1`, và **fail closed** khi gặp lỗi DB.
+- **Alternatives:** (a) Đọc từ YAML/env tĩnh `AppSettings` (cần sửa config và restart toàn bộ container API/worker, dễ lệch giữa API và worker, không có audit Admin); (b) tự động backfill hoặc biến `admin_manual` thành ownership proof (phá vỡ tính trung thực của `email_ownership_verified_at` và `account_verification_audits`); (c) nhúng cờ vào `UserView` (làm đổi contract `LoginResponse` và `AdminUserView` đang khóa chặt ở test, thay vào đó dùng `API-64` riêng).
+- **Rationale:** Chia sẻ tức thì giữa nhiều API instance và worker qua cùng DB nguồn sự thật (`ADR-003`), giữ nguyên `UserView`, giữ nguyên tính toàn vẹn dữ liệu lịch sử/audit, và bật lại `true` thu hồi tức thì cả token reset chưa dùng lẫn job đang chờ.
+- **Consequences:** Tắt `require_email_ownership_for_password_reset` tạo đánh đổi bảo mật rõ ràng (bất kỳ ai kiểm soát hộp thư đã đăng ký đều có thể reset tài khoản `active` + `email_verified_at`, tái mở `SEC-18` — xem 11.20 và `docs/security-review.md`). Các mục `7.15`, `6.16`, `8.20`, `10.17`, `15.9`, `deploy/monitoring/queries.sql` và `docs/runbooks/*` được cập nhật đồng bộ.
 
 ## 18. Assumptions & Open Questions
 
@@ -9778,10 +10019,10 @@ Mặc định dưới đây phục vụ review, **chưa được Product/Securit
 |---|---|---|---|
 | Q61 | Công khai avatar Speaker/program? | Không ở MVP v1.5, chỉ profile/header/Admin; Product chốt consent trước public API | Không chặn G2 |
 | Q62 | Retention audit/reason/tombstone? | Audit theo vòng đời account; tombstone giữ để chống PUT trễ và tái sử dụng attempt, không bytes gốc; chưa auto purge audit; Product/Ops | G2 |
-| Q63 | Email event cho hộp thư chưa chứng minh ownership; có gửi mail sau manual verification? | Reset/recovery luôn cần ownership ([Bắt buộc], không thuộc câu hỏi). Khuyến nghị: email event cũng cần ownership (`skipped email_ownership_unproven`, không replay); không gửi mail sau manual. Product/Security | G2 |
+| Q63 | Email event cho hộp thư chưa chứng minh ownership; có gửi mail sau manual verification? | **Cập nhật v1.6 (`7.15`, `ADR-031`):** cả hai rào chắn đều giữ mặc định `true` và cho phép Admin bật/tắt độc lập qua `/admin/settings` (`API-63`): khi `require_email_ownership_for_event_emails = true` (mặc định), email event bỏ qua (`skipped email_ownership_unproven`, không auto-replay); khi `false`, gửi bình thường cho `active` + `email_verified_at`. Không gửi mail sau manual verification. Product/Security | G2 / v1.6 |
 | Q64 | Codec/tài nguyên/giới hạn ảnh? | Defaults 3.10/13.6, WebP 512, không crop; codec bounded memory, review advisory/license ở V61; Engineering/Ops đo V67 | G2 |
-| Q65 | Tài khoản legacy (method không rõ): fail-closed hay backfill ownership? | Khuyến nghị fail-closed: ownership NULL cho mọi row hiện có; đăng nhập giữ nguyên; reset (và email event nếu Q63) bị chặn tới khi chứng minh qua API-58/59; SPA nhắc. Phương án thay thế có bằng chứng mã (7.14): backfill trừ danh sách ngoại lệ của Operator, cần Security ký duyệt và audit source riêng. Product/Security, kèm kế hoạch hỗ trợ trước cutover | G2 |
-| Q66 | Hỗ trợ người quên mật khẩu khi chưa có ownership? | Operator recovery hai người phê duyệt, chứng cứ độc lập với hộp thư, audit không secret, xoay credential/tv/cả hai generation, không đặt ownership; không có Admin self-service API. Product/Security/Ops chốt runbook/kênh. Tới khi chốt: không có recovery, chỉ đăng nhập nếu nhớ mật khẩu | G2 |
+| Q65 | Tài khoản legacy (method không rõ): fail-closed hay backfill ownership? | Khuyến nghị fail-closed: ownership NULL cho mọi row hiện có; đăng nhập giữ nguyên; reset và email event tuân theo hai cài đặt ở `7.15` (mặc định đều chặn tới khi chứng minh qua API-58/59; SPA nhắc). Không auto-backfill. Product/Security, kèm kế hoạch hỗ trợ trước cutover | G2 |
+| Q66 | Hỗ trợ người quên mật khẩu khi chưa có ownership? | Operator recovery hai người phê duyệt, chứng cứ độc lập với hộp thư, audit không secret, xoay credential/tv/cả hai generation, không đặt ownership; không có Admin self-service API (v1.6 **không** mở rộng `admin_manual`). Nếu Admin chủ động tắt `require_email_ownership_for_password_reset` (`7.15`), người dùng `active` + `email_verified_at` có thể tự reset qua email với rủi ro nêu ở `11.20`. Product/Security/Ops | G2 |
 | Q67 | Frontend hiển thị mọi thời gian theo giờ Việt Nam, không nhãn (8.17): khi nào xem lại? | Giữ một múi giờ hiển thị `Asia/Ho_Chi_Minh` cho UI tiếng Việt. Xem lại nếu có event ngoài Việt Nam dành cho người dự ở múi giờ khác (khi đó dùng nhãn thân thiện như "giờ Tokyo", không dùng IANA), hoặc nếu email backend (định dạng theo `event.timezone`) lệch với UI cho event không dùng giờ Việt Nam. Product | Không chặn G2 (đã hiện thực ở frontend) |
 
 | Gate | Bằng chứng cần có (chưa có) | Trạng thái |
@@ -9793,9 +10034,16 @@ Mặc định dưới đây phục vụ review, **chưa được Product/Securit
 | V65 | TC-ACV-02/05/06, ordered locks + BackgroundQueue/retry/reaper/in-flight SMTP, không deadlock/token revival | Pending |
 | V66 | TC-AUL-01..05, SQL/filter/snapshot/count/load và UI/regression | Pending |
 | V67 | TC-V15-MIG-01/REL-01, TC-AV-13; migration/grants/cutover/writers/proxy body limit/CSP/restore; AWS S3 và MinIO riêng | Pending |
-| V68 | TC-OWN-01..05, tách account/ownership, chính sách legacy/recovery Q65/Q66, race job cũ/purpose/tv/reset | Pending |
+| V68 | TC-OWN-01..05, tách account/ownership, chính sách legacy/recovery Q65/Q66, race job cũ/purpose/tv/reset (mặc định `true` của v1.6 giữ nguyên các ca cốt lõi; hành vi khi tắt kiểm ở V69) | Pending |
 
 Không suy nghiệm thu v1.5 từ test xanh lịch sử hay từ test frontend TC-TZ; baseline Phase 6, AWS gates và Q51 giữ nguyên.
+
+### 18.6. Quyết định & Gate v1.6 (`Q68`, `V69`) — Implemented & Verified locally
+
+| ID | Nội dung | Quyết định / Bằng chứng thực tế | Trạng thái |
+|---|---|---|---|
+| **Q68** | Hai cài đặt toàn cục (`require_email_ownership_for_password_reset`, `require_email_ownership_for_event_emails`) mặc định `true` hay cho phép tắt linh hoạt, và có mở rộng `admin_manual` để hỗ trợ khôi phục mật khẩu không? | Lưu bền vững trong `email_ownership_policies` (`id = 1`, không chèn dòng seed sẵn — thiếu dòng mặc định `(true, true)`, tạo lười khi Admin `PATCH`), cập nhật độc lập qua `/admin/settings` (`API-63`) kèm cảnh báo rủi ro chiếm quyền/SEC-18 (11.20) và audit append-only; giữ nguyên `admin_manual` không là mailbox proof và không mở rộng cơ chế hỗ trợ | **Adopted in v1.6 & Verified locally** |
+| **V69** | Toàn bộ kiểm chứng v1.6 (`TC-OWN-06..12`): migration `m20261601` + `harden.sql`, persistence qua hai `AppContext`, authz/validation `API-62..64`, `Barrier` concurrent PATCH + audit, reset/worker/outbox/notification trên 4 tổ hợp & chuyển tiếp ON↔OFF, không auto-replay/không tạo giả proof, thiếu dòng fallback `(true, true)`, lỗi DB fail-closed, frontend Vitest + `lint` + `tsc` + `build`, `queries.sql` Query 7 & 14/15 | Backend (MSVC, PG 18.3, Mailpit, MinIO): `cargo fmt --all -- --check` pass; `cargo clippy --all-targets -- -D warnings` pass; `cargo test -- --test-threads=1` pass (`src\lib.rs` 172/0/1 ignored `argon2id_release_timing`, `src\bin\main.rs` 2/2, `tests_e2e\main.rs` 313/313, `tests\mod.rs` 528/528 incl. `tc_v16_mig_01` & toàn bộ 15 query `queries.sql`). Frontend (`frontend/`): `npm test` (`vitest run`) 11 file 83/83 (gồm `AdminSettingsV16.test.tsx` 11/11), `npm run lint`, `npx tsc --noEmit`, `npm run build` pass. Cổng ngoài Phase 6 giữ tách bạch là Pending | **Verified locally (2026-11-17)** |
 
 ## 19. Phụ lục
 
@@ -10361,6 +10609,51 @@ COMMIT;
 
 Không có `UPDATE`/`INSERT` dữ liệu trong cả hai migration: bản ghi `attendee` hiện có giữ nguyên và không có đơn (6.5.1, 6.14). `registered_count` không bị đụng.
 
+#### 19.2.5. DDL tham chiếu v1.6: `email_ownership_policies` & `email_ownership_policy_audits`
+
+```sql
+-- m20261601_000001_email_ownership_policies (tham chiếu thiết kế 6.16)
+-- Migration KHÔNG chèn dòng seed: thiếu dòng id = 1 được hiểu là mặc định (true, true);
+-- lần Admin PATCH (API-63) đầu tiên chèn lười id = 1 bằng
+-- INSERT INTO email_ownership_policies (id) VALUES (1) ON CONFLICT (id) DO NOTHING rồi khóa FOR UPDATE.
+CREATE TABLE email_ownership_policies (
+  id                                         smallint PRIMARY KEY,
+  require_email_ownership_for_password_reset boolean NOT NULL DEFAULT true,
+  require_email_ownership_for_event_emails   boolean NOT NULL DEFAULT true,
+  updated_by_user_id                         bigint REFERENCES users(id) ON DELETE RESTRICT,
+  created_at                                 timestamptz NOT NULL DEFAULT now(),
+  updated_at                                 timestamptz,
+  CONSTRAINT ck_email_ownership_policies_singleton CHECK (id = 1),
+  CONSTRAINT ck_email_ownership_policies_updated_pair
+    CHECK ((updated_at IS NULL) = (updated_by_user_id IS NULL))
+);
+
+CREATE TABLE email_ownership_policy_audits (
+  id            bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  pid           uuid NOT NULL,
+  actor_user_id bigint NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  setting_key   varchar(64) NOT NULL,
+  old_value     boolean NOT NULL,
+  new_value     boolean NOT NULL,
+  created_at    timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT uq_email_ownership_policy_audits_pid UNIQUE (pid),
+  CONSTRAINT ck_email_ownership_policy_audits_setting_key CHECK (
+    setting_key IN (
+      'require_email_ownership_for_password_reset',
+      'require_email_ownership_for_event_emails'
+    )
+  ),
+  CONSTRAINT ck_email_ownership_policy_audits_changed CHECK (old_value IS DISTINCT FROM new_value)
+);
+
+CREATE INDEX ix_email_ownership_policy_audits_created
+  ON email_ownership_policy_audits (created_at DESC, id DESC);
+
+-- deploy/postgres/harden.sql (v1.6):
+-- REVOKE DELETE ON email_ownership_policies FROM app_runtime;
+-- REVOKE UPDATE, DELETE ON email_ownership_policy_audits FROM app_runtime;
+```
+
 ### 19.3. Truy vấn đối soát
 
 Các truy vấn dưới đây là bản tham chiếu, chạy định kỳ (task `check_registration_counters`, task giám sát hoặc `ops_report`) và cảnh báo khi có kết quả. Nhóm 19.3.1 đến 19.3.3 thuộc **Đích v1.3**; nhóm 19.3.4 là kiểm chứng cho từng **Chuyển đổi** (M1 đến M5); nhóm 19.3.5 là **Hiện trạng v1.2**, chỉ chạy được trước khi pha M3 gỡ bảng hoặc vai trò liên quan. Truy vấn không thay đổi dữ liệu và không khóa dòng.
@@ -10475,14 +10768,27 @@ SELECT 'email', id FROM email_notifications
  WHERE status = 'sending' AND lease_expires_at < now() - interval '10 minutes';
 
 -- Fan-out xong nhưng còn người đủ điều kiện trong phạm vi ID chưa có bản ghi. Chỉ tham khảo:
--- user/preference có thể đã commit hoặc đổi sau khi lô chứa họ chạy qua (10.5.1), và consented_at
--- không phản ánh thứ tự commit, nên kết quả khác rỗng cần xem xét chứ chưa chắc là lỗi.
+-- user/preference có thể đã commit hoặc đổi (hoặc Admin đổi require_email_ownership_for_event_emails)
+-- sau khi lô chứa họ chạy qua (10.5.1, 7.15), nên kết quả khác rỗng cần xem xét chứ chưa chắc là lỗi.
+-- Đồng bộ với Query 7 trong deploy/monitoring/queries.sql (mặc định true nếu thiếu dòng id = 1).
 SELECT o.id AS outbox_id, p.user_id
   FROM outbox_events o
   JOIN notification_preferences p
     ON p.notification_type = 'event_published' AND p.email_enabled
    AND p.user_id <= o.fanout_upper_bound AND p.consented_at < o.created_at
-  JOIN users u ON u.id = p.user_id AND u.status = 'active' AND u.email_verified_at IS NOT NULL
+  JOIN users u
+    ON u.id = p.user_id
+   AND u.status = 'active'
+   AND u.email_verified_at IS NOT NULL
+   AND (
+     NOT COALESCE(
+       (SELECT ep.require_email_ownership_for_event_emails
+          FROM email_ownership_policies ep
+         WHERE ep.id = 1),
+       true
+     )
+     OR u.email_ownership_verified_at IS NOT NULL
+   )
  WHERE o.event_type = 'event.published' AND o.status = 'processed'
    AND NOT EXISTS (SELECT 1 FROM email_notifications n
                     WHERE n.dedupe_key = 'event_published:' || o.aggregate_id::text || ':' || p.user_id::text);
@@ -10671,12 +10977,12 @@ Schema/constraint 6.15 cùng attempt/tombstone delta 8.18 và ownership delta 7.
 |---|---|
 | API IDs/count | 01..49 baseline, 50..53 v1.4, 54..61 v1.5; tổng 61 endpoint nghiệp vụ (khớp 0.12, 8.2), health riêng |
 | Auth | Avatar mutation Own kể cả Admin; read Own/Admin; verify active Admin + tx recheck; backend authority |
-| Verification state | Account và ownership timestamp riêng; status active/suspended; manual/legacy không mailbox proof; reset/notification fail closed, API-58/59 authenticated proof, recovery Q66 chưa Accepted |
+| Verification state | Account và ownership timestamp riêng; status active/suspended; manual/legacy không mailbox proof; reset/notification tuân theo hai chính sách cấu hình ở 7.15 (mặc định đều fail closed `true`), API-58/59 authenticated proof luôn khả dụng, recovery Q66 chưa Accepted |
 | Migration safety | Additive forward-only, không backfill giả; schema→mọi writer→flags, không downgrade writer sau manual |
 | Worker races | Clear verification và reset token/cả G+1/account audit atomic khi manual; verify/resend/worker khóa user; late SMTP link invalid |
 | Storage/cache | Immutable key, pending trước PUT, active swap atomic, version fence; retire/grace/inventory; private no-store Bearer/blob; không presentation leak |
 | UI | Profile/header/Admin list/detail, all default, filters/counts, confirmation/loading/error/a11y/mobile, update tại chỗ |
-| Ownership/recovery | Account gate ≠ mailbox proof; reset mint/redeem cần ownership, reset không đặt gate; manual xóa reset token + G+1; [Bắt buộc] tách khỏi [Mặc định Q63/Q65/Q66] (7.14) |
+| Ownership/recovery | Account gate ≠ mailbox proof; reset mint/redeem và email event kiểm tra `email_ownership_verified_at` theo 7.15 (mặc định `true`), reset không bao giờ đặt gate hay ownership; manual xóa reset token + G+1; [Bắt buộc] tách khỏi [Mặc định Q63/Q65/Q66] (7.14, 7.15) |
 | Avatar recovery | 8.18 là nguồn duy nhất: If-Match chặt, `412` trước no-op, attempt UUID một lần, danh sách retire đầy đủ, `503` có `state=retired` là xác định, đối soát API-61/60, budget 8 s |
 | Body limit | Loco `DefaultBodyLimit` là extension nên layer route ghi đè; nginx exact location 2.162.688 giữ buffering; 1 MB chung giữ nguyên (13.6.1) |
 | Time presentation | 8.11.1/8.17 khớp frontend đã hiện thực: một múi giờ Việt Nam, không nhãn, editor giữ IANA; TC-TZ đạt, không là bằng chứng v1.5 backend |
@@ -10685,3 +10991,13 @@ Schema/constraint 6.15 cùng attempt/tombstone delta 8.18 và ownership delta 7.
 | Compatibility | Không sửa attendee state/counters/outbox/API-50..53; historical status và Phase 6 nguyên; Q51 không đóng |
 
 Rà soát này không chạy migrations/tests hoặc cung cấp bằng chứng implementation. Các bảng lịch sử 19.4 giữ nguyên.
+
+### 19.7. Đối soát & Kiểm tra nhất quán v1.6 (Implemented & Verified locally)
+
+| Khía cạnh | Kiểm tra nhất quán | Trạng thái |
+|---|---|---|
+| Nguồn thẩm quyền & đánh số | `API-62..64` (tổng 64 endpoint nghiệp vụ, khớp 0.13 & 8.2), `ADR-031`, `Q68`, `V69`, `FR-OWN-05/06`, `TC-OWN-06..12`; không trùng lặp ID v1.3/v1.4/v1.5 | Đồng bộ tài liệu |
+| Khớp lược đồ & đặc quyền | `email_ownership_policies` (`id smallint PRIMARY KEY`, `CHECK (id = 1)`, `ck_email_ownership_policies_updated_pair`, `ON DELETE RESTRICT`, không chèn dòng seed sẵn — tạo lười khi Admin `PATCH`) và `email_ownership_policy_audits` (`ck_email_ownership_policy_audits_setting_key`, `CHECK (old_value IS DISTINCT FROM new_value)`, `ON DELETE RESTRICT`) khớp `m20261601`, 6.16, 19.2.5, `deploy/postgres/harden.sql`, `deploy/monitoring/queries.sql` Query 15 | **Verified locally** (`tc_v16_mig_01`, `tests\mod.rs`) |
+| Khớp hợp đồng API & mã lỗi | `API-63` dùng `400 invalid_request` cho sai kiểu/`null`/trường lạ (`deny_unknown_fields`) và `400 validation_failed` (`errors.body[0].code = "at_least_one_setting_required"`) cho `{}`; `API-64` giữ nguyên tập khóa `UserView`; UI `/admin/settings`, `/me`, `/admin/users/:userId` khớp 8.20 | **Verified locally** (`requests::email_ownership_policies`, Vitest) |
+| Đồng bộ vận hành & giám sát | `deploy/monitoring/queries.sql` Query 7 & 14–15, `19.3.3`, `docs/security-review.md`, và `docs/runbooks/{go-live-checklist,release,failed-emails,db-restore}.md` nhất quán với 7.15 & 11.20 | **Verified locally** (all 15 monitoring queries pass via `tests\mod.rs`) |
+| Thực thi test cuối cùng | Backend (MSVC, PG 18.3, Mailpit, MinIO): `cargo fmt --all -- --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test -- --test-threads=1` (`src\lib.rs` 172/0/1 pre-existing ignored `argon2id_release_timing`, `src\bin\main.rs` 2/2, `tests_e2e\main.rs` 313/313, `tests\mod.rs` 528/528); Frontend: `npm test` (11 files, 83/83 incl. `AdminSettingsV16.test.tsx` 11/11), `npm run lint`, `npx tsc --noEmit`, `npm run build` | **Verified locally (2026-11-17)** *(cổng ngoài Phase 6 giữ Pending riêng)* |

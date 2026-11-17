@@ -26,6 +26,7 @@ use crate::{
             ATTENDEE_APPLICATION_REVIEWED, EVENT_PUBLISHED,
         },
     },
+    services::email_ownership_policies,
     settings::NotificationSettings,
     workers::{
         outbox_dispatch::{OutboxDispatchArgs, OutboxDispatchWorker},
@@ -223,6 +224,8 @@ pub async fn fan_out_batch_in_tx(
         return Ok(BatchStep::Done);
     }
 
+    let policy = email_ownership_policies::load_effective_policy(tx).await?;
+
     // 3. select the batch and insert its rows in one statement (V15: data-modifying CTE)
     let row = tx
         .query_one_raw(stmt(
@@ -234,7 +237,7 @@ pub async fn fan_out_batch_in_tx(
        AND p.email_enabled
        AND u.status = 'active'
        AND u.email_verified_at IS NOT NULL
-       AND u.email_ownership_verified_at IS NOT NULL
+       AND (NOT $6::boolean OR u.email_ownership_verified_at IS NOT NULL)
        AND p.user_id >  $1::bigint
        AND p.user_id <= $2::bigint
      ORDER BY p.user_id ASC
@@ -260,6 +263,7 @@ SELECT (SELECT count(*)     FROM batch) AS selected_count,
                 s.fanout_batch_size.into(),
                 st.aggregate_id.into(),
                 outbox_id.into(),
+                policy.require_email_ownership_for_event_emails.into(),
             ],
         ))
         .await?
@@ -751,6 +755,7 @@ pub async fn create_single_recipient_in_tx(
         return Ok(SingleRecipientStep::LeaseLost);
     };
     let (notification_type, email_dedupe_key) = single_recipient_spec(&st)?;
+    let policy = email_ownership_policies::load_effective_policy(tx).await?;
 
     let row = tx
         .query_one_raw(stmt(
@@ -758,7 +763,7 @@ pub async fn create_single_recipient_in_tx(
     SELECT p.user_id, p.event_id, u.email,
            (u.status = 'active'
             AND u.email_verified_at IS NOT NULL
-            AND u.email_ownership_verified_at IS NOT NULL) AS eligible
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
       FROM attendee_applications a
       JOIN event_participations p ON p.id = a.participation_id
       JOIN users u ON u.id = p.user_id
@@ -782,6 +787,7 @@ SELECT (SELECT count(*) FROM target) AS target_count,
                 notification_type.into(),
                 outbox_id.into(),
                 email_dedupe_key.into(),
+                policy.require_email_ownership_for_event_emails.into(),
             ],
         ))
         .await?

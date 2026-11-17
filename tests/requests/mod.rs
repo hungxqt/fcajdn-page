@@ -6,6 +6,7 @@ mod auth;
 mod avatars;
 mod client_ip;
 mod email_ownership;
+mod email_ownership_policies;
 mod errors;
 mod events_read;
 mod events_write;

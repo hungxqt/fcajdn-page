@@ -191,6 +191,13 @@ pub fn can_verify_account(actor: &Actor, target_id: i64) -> bool {
     actor.role == Role::Admin && actor.status == AccountStatus::Active && actor.id != target_id
 }
 
+/// Managing global email ownership policies (API-62, API-63): active, account-verified Admin
+/// only (design v1.6, 7.15).
+#[must_use]
+pub fn can_manage_email_ownership_policies(actor: &Actor, actor_email_verified: bool) -> bool {
+    actor.role == Role::Admin && actor.status == AccountStatus::Active && actor_email_verified
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -567,6 +574,24 @@ mod tests {
                         can_verify_account(&a, target_id),
                         expected,
                         "role={role:?} status={acc_status:?} same_id={same_id}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn manage_email_ownership_policies_truth_table() {
+        for role in ROLES {
+            for acc_status in STATUSES {
+                for verified in [false, true] {
+                    let a = actor(7, role, acc_status);
+                    let expected =
+                        role == Role::Admin && acc_status == AccountStatus::Active && verified;
+                    assert_eq!(
+                        can_manage_email_ownership_policies(&a, verified),
+                        expected,
+                        "role={role:?} status={acc_status:?} verified={verified}"
                     );
                 }
             }

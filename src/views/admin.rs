@@ -7,7 +7,9 @@ use crate::{
     models::{
         _entities::{account_verification_audits, user_avatars, users},
         account_verification_audits::AuditWithActor,
+        email_ownership_policy_audits::PolicyAuditWithActor,
     },
+    services::email_ownership_policies::AdminPolicySnapshot,
     views::{common::rfc3339, users::UserView},
 };
 
@@ -147,6 +149,64 @@ impl AdminVerifyAccountView {
         Self {
             base: AdminUserView::with_avatar(user, avatar),
             verification_audit,
+        }
+    }
+}
+
+/// Admin-only view of one `email_ownership_policy_audits` record (API-62, API-63, design 8.20).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailOwnershipPolicyAuditView {
+    pub id: Uuid,
+    pub setting_key: String,
+    pub old_value: bool,
+    pub new_value: bool,
+    pub actor_user_id: Uuid,
+    pub actor_name: Option<String>,
+    pub actor_email: Option<String>,
+    pub created_at: String,
+}
+
+impl EmailOwnershipPolicyAuditView {
+    #[must_use]
+    pub fn from_with_actor(entry: &PolicyAuditWithActor) -> Self {
+        Self {
+            id: entry.audit.pid,
+            setting_key: entry.audit.setting_key.clone(),
+            old_value: entry.audit.old_value,
+            new_value: entry.audit.new_value,
+            actor_user_id: entry.actor_pid,
+            actor_name: entry.actor_name.clone(),
+            actor_email: entry.actor_email.clone(),
+            created_at: rfc3339(entry.audit.created_at),
+        }
+    }
+}
+
+/// Admin response for `GET`/`PATCH /api/v1/admin/settings/email-ownership` (API-62, API-63).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AdminEmailOwnershipSettingsView {
+    pub require_email_ownership_for_password_reset: bool,
+    pub require_email_ownership_for_event_emails: bool,
+    pub updated_at: Option<String>,
+    pub updated_by_user_id: Option<Uuid>,
+    pub recent_audits: Vec<EmailOwnershipPolicyAuditView>,
+}
+
+impl AdminEmailOwnershipSettingsView {
+    #[must_use]
+    pub fn from_snapshot(snapshot: &AdminPolicySnapshot) -> Self {
+        Self {
+            require_email_ownership_for_password_reset: snapshot
+                .require_email_ownership_for_password_reset,
+            require_email_ownership_for_event_emails: snapshot
+                .require_email_ownership_for_event_emails,
+            updated_at: snapshot.updated_at.map(rfc3339),
+            updated_by_user_id: snapshot.updated_by_user_id,
+            recent_audits: snapshot
+                .recent_audits
+                .iter()
+                .map(EmailOwnershipPolicyAuditView::from_with_actor)
+                .collect(),
         }
     }
 }

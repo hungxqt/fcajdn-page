@@ -17,12 +17,13 @@ import { TextareaField } from '../../components/ui/FormFields';
 import { Modal } from '../../components/ui/Modal';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
-import { ApiError, apiFetch } from '../../lib/api';
+import { ApiError, apiFetch, getAdminEmailOwnershipSettings } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { countChars } from '../../lib/validation';
 import type {
   AccountVerificationMethod,
+  AdminEmailOwnershipSettingsView,
   AdminUserDetailView,
   AdminUserView,
   AdminVerifyAccountResult,
@@ -324,6 +325,11 @@ export function AdminUserDetailPage() {
   const [suspendReasonError, setSuspendReasonError] = useState<string | null>(null);
   const [statusBusy, setStatusBusy] = useState(false);
 
+  const [policySettings, setPolicySettings] = useState<AdminEmailOwnershipSettingsView | null>(
+    null,
+  );
+  const [policyError, setPolicyError] = useState<string | null>(null);
+
   const reqSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
@@ -377,6 +383,26 @@ export function AdminUserDetailPage() {
     });
     return () => controller.abort();
   }, [loadDetail]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.resolve().then(async () => {
+      if (controller.signal.aborted) return;
+      try {
+        const res = await getAdminEmailOwnershipSettings(controller.signal);
+        if (!controller.signal.aborted) {
+          setPolicySettings(res);
+          setPolicyError(null);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setPolicyError(getFriendlyErrorMessage(err));
+        }
+      }
+    });
+    return () => controller.abort();
+  }, []);
 
   const handleRoleChange = async (nextRole: UserRole) => {
     if (!detail || detail.role === nextRole) return;
@@ -774,8 +800,54 @@ export function AdminUserDetailPage() {
             </div>
 
             <Alert tone="info">
-              Xác minh tài khoản thủ công chỉ cho phép đăng nhập; không chứng minh quyền sở hữu hộp thư
-              và không mở khóa đặt lại mật khẩu qua email.
+              <div>
+                Xác minh tài khoản thủ công chỉ cho phép đăng nhập và{' '}
+                <strong>không chứng minh quyền sở hữu hộp thư</strong>.{' '}
+                {policySettings ? (
+                  <>
+                    Theo cấu hình hiện tại:{' '}
+                    {policySettings.require_email_ownership_for_password_reset
+                      ? 'đặt lại mật khẩu qua email đang yêu cầu chứng minh hộp thư nên xác minh thủ công không mở khóa tính năng này; '
+                      : 'đặt lại mật khẩu qua email đang tắt yêu cầu chứng minh hộp thư nên tài khoản đã xác minh thủ công vẫn có thể đặt lại mật khẩu qua email; '}
+                    {policySettings.require_email_ownership_for_event_emails
+                      ? 'email thông báo sự kiện đang yêu cầu chứng minh hộp thư.'
+                      : 'email thông báo sự kiện đang tắt yêu cầu chứng minh hộp thư.'}{' '}
+                    Điều chỉnh tại{' '}
+                    <Link
+                      to="/admin/settings"
+                      style={{ textDecoration: 'underline', fontWeight: 500 }}
+                    >
+                      Cài đặt hệ thống
+                    </Link>
+                    .
+                  </>
+                ) : policyError ? (
+                  <>
+                    Không tải được chính sách toàn cục hiện tại ({policyError}); việc mở khóa đặt
+                    lại mật khẩu qua email và nhận email thông báo sự kiện phụ thuộc vào cấu hình
+                    tại{' '}
+                    <Link
+                      to="/admin/settings"
+                      style={{ textDecoration: 'underline', fontWeight: 500 }}
+                    >
+                      Cài đặt hệ thống
+                    </Link>
+                    .
+                  </>
+                ) : (
+                  <>
+                    Việc mở khóa đặt lại mật khẩu qua email và nhận email thông báo sự kiện phụ
+                    thuộc vào cấu hình toàn cục tại{' '}
+                    <Link
+                      to="/admin/settings"
+                      style={{ textDecoration: 'underline', fontWeight: 500 }}
+                    >
+                      Cài đặt hệ thống
+                    </Link>
+                    .
+                  </>
+                )}
+              </div>
             </Alert>
 
             <hr className="divider" style={{ margin: '8px 0' }} />

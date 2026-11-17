@@ -22,6 +22,37 @@ export interface EmailOwnershipConfirmResponse {
   email_ownership: EmailOwnershipView;
 }
 
+export type EmailOwnershipPolicyKey =
+  | 'require_email_ownership_for_password_reset'
+  | 'require_email_ownership_for_event_emails';
+
+export interface EmailOwnershipPolicyView {
+  require_email_ownership_for_password_reset: boolean;
+  require_email_ownership_for_event_emails: boolean;
+}
+
+export interface EmailOwnershipPolicyAuditView {
+  id: string;
+  setting_key: EmailOwnershipPolicyKey;
+  old_value: boolean;
+  new_value: boolean;
+  actor_user_id: string;
+  actor_name: string | null;
+  actor_email: string | null;
+  created_at: string;
+}
+
+export interface AdminEmailOwnershipSettingsView extends EmailOwnershipPolicyView {
+  updated_at: string | null;
+  updated_by_user_id: string | null;
+  recent_audits: EmailOwnershipPolicyAuditView[];
+}
+
+export interface AdminEmailOwnershipSettingsPatchPayload {
+  require_email_ownership_for_password_reset?: boolean;
+  require_email_ownership_for_event_emails?: boolean;
+}
+
 export type AccountVerificationStatus = 'verified' | 'unverified';
 export type AccountVerificationMethod = 'email_link' | 'admin_manual' | null;
 

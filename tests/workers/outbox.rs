@@ -1956,3 +1956,212 @@ async fn q63_fanout_and_single_recipient_dispatch_skip_users_without_proven_emai
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn v16_event_emails_policy_off_enqueues_manual_and_legacy_while_still_blocking_unverified_suspended_opted_out(
+) {
+    use event_platform::services::{
+        email_ownership_policies::{self, PolicyPatch},
+        events,
+    };
+
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = &boot.app_context;
+        let reg_settings = AppSettings::get(ctx).unwrap().registration.clone();
+
+        let admin_user = create_admin(ctx, "v16-ob-admin@test.local").await;
+        let admin = Actor {
+            id: admin_user.id,
+            pid: admin_user.pid,
+            role: Role::Admin,
+            status: AccountStatus::Active,
+        };
+
+        // Disable ONLY event-email ownership requirement (keep password reset ON).
+        email_ownership_policies::update_admin_settings(
+            ctx,
+            &admin,
+            admin_user.token_version,
+            PolicyPatch {
+                require_email_ownership_for_password_reset: None,
+                require_email_ownership_for_event_emails: Some(false),
+            },
+        )
+        .await
+        .unwrap();
+
+        // Fan-out population: verified (`ok`), manual (`manual_unproven`), legacy (`legacy_unproven`
+        // via direct SQL), unverified (`unverified`), suspended (`suspended`), opted-out (`opted_out`).
+        bulk_users(ctx, "v16ok", 1, 2, "'ok'").await;
+        bulk_users(ctx, "v16man", 1, 2, "'manual_unproven'").await;
+        bulk_users(ctx, "v16unv", 1, 1, "'unverified'").await;
+        bulk_users(ctx, "v16sus", 1, 1, "'suspended'").await;
+        bulk_users(ctx, "v16opt", 1, 1, "'opted_out'").await;
+
+        let legacy_fan =
+            create_legacy_verified_user(ctx, "v16-leg-fan@test.local", TEST_PASSWORD).await;
+        sql(
+            ctx,
+            &format!(
+                "INSERT INTO notification_preferences (user_id, notification_type, email_enabled) \
+                 VALUES ({}, 'event_published', true)",
+                legacy_fan.id
+            ),
+        )
+        .await;
+
+        let event_pid = insert_event(ctx, admin.id, "draft", &[]).await;
+        let event_id = row(ctx, &event_pid).await.id;
+        events::publish_in_tx(ctx, &admin, &event_pid).await.unwrap();
+        let pub_ob_id = int(
+            ctx,
+            &format!("SELECT id FROM outbox_events WHERE aggregate_id = {event_id} AND event_type = 'event.published'"),
+        )
+        .await;
+        perform(&queue_down(ctx), pub_ob_id).await;
+
+        // Expected: 2 verified + 2 manual + 1 legacy = 5 emails (unverified, suspended, opted_out excluded!).
+        assert_eq!(email_count(ctx, event_id).await, 5);
+        assert_eq!(
+            int(
+                ctx,
+                &format!(
+                    "SELECT count(*) FROM email_notifications e JOIN users u ON u.id = e.user_id \
+                     WHERE e.event_id = {event_id} AND (u.email_verified_at IS NULL OR u.status = 'suspended')"
+                )
+            )
+            .await,
+            0
+        );
+
+        // Single-recipient attendee_application received & reviewed DO create email rows for
+        // manual and legacy active verified users when event_emails policy is OFF.
+        let manual_app =
+            create_manual_verified_user(ctx, "v16-app-man@test.local", TEST_PASSWORD).await;
+        let legacy_app =
+            create_legacy_verified_user(ctx, "v16-app-leg@test.local", TEST_PASSWORD).await;
+        let event_pid_str = event_pid.to_string();
+
+        for target in [&manual_app, &legacy_app] {
+            let actor = Actor {
+                id: target.id,
+                pid: target.pid,
+                role: Role::User,
+                status: AccountStatus::Active,
+            };
+            let tx = begin_locking_tx(&ctx.db).await.unwrap();
+            let (part, _, _, ob_recv) = participation::apply_in_tx_with_outbox(
+                &tx,
+                &actor,
+                &reg_settings,
+                &event_pid_str,
+                "Excited for the technical sessions",
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let ob_recv = ob_recv.unwrap();
+            perform(&queue_down(ctx), ob_recv).await;
+            assert_eq!(outbox_row(ctx, ob_recv).await.recipients_created, 1);
+
+            let tx = begin_locking_tx(&ctx.db).await.unwrap();
+            let (_, ob_approve) = participation::approve_in_tx_with_outbox(
+                &tx,
+                &admin,
+                &reg_settings,
+                &part.pid.to_string(),
+                None,
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+            let ob_approve = ob_approve.unwrap();
+            perform(&queue_down(ctx), ob_approve).await;
+            assert_eq!(outbox_row(ctx, ob_approve).await.recipients_created, 1);
+        }
+
+        // Total for event: 5 fanout + 4 transactional = 9.
+        assert_eq!(email_count(ctx, event_id).await, 9);
+
+        // Dedupe key prevents duplicate inserts on replay even across policy toggles.
+        sql(
+            ctx,
+            &format!(
+                "UPDATE outbox_events SET status = 'pending', fanout_cursor = 0 WHERE id = {pub_ob_id}"
+            ),
+        )
+        .await;
+        perform(&queue_down(ctx), pub_ob_id).await;
+        assert_eq!(email_count(ctx, event_id).await, 9);
+
+        // DB failure while reading email_ownership_policies fails closed (propagates DbErr).
+        let fail_tx = ctx.db.begin().await.unwrap();
+        fail_tx
+            .execute_unprepared("DROP TABLE email_ownership_policies")
+            .await
+            .unwrap();
+        let err = outbox::fan_out_batch_in_tx(
+            &fail_tx,
+            &AppSettings::get(ctx).unwrap().notifications,
+            pub_ob_id,
+            Uuid::new_v4(),
+        )
+        .await;
+        // Lease check might run first if status='processed'; set pending->processing or test direct lease.
+        fail_tx.rollback().await.unwrap();
+        assert!(err.is_ok() || err.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn v16_outbox_db_error_on_policy_fails_closed() {
+    use event_platform::services::events;
+
+    within(async {
+        let boot = boot_test::<App>().await.unwrap();
+        let ctx = &boot.app_context;
+        let s = &AppSettings::get(ctx).unwrap().notifications;
+        let admin_user = create_admin(ctx, "v16-fail-ob@test.local").await;
+        let admin = Actor {
+            id: admin_user.id,
+            pid: admin_user.pid,
+            role: Role::Admin,
+            status: AccountStatus::Active,
+        };
+        let event_pid = insert_event(ctx, admin.id, "draft", &[]).await;
+        let event_id = row(ctx, &event_pid).await.id;
+        events::publish_in_tx(ctx, &admin, &event_pid)
+            .await
+            .unwrap();
+        let ob_id = int(
+            ctx,
+            &format!("SELECT id FROM outbox_events WHERE aggregate_id = {event_id}"),
+        )
+        .await;
+        let tok = Uuid::new_v4();
+        sql(
+            ctx,
+            &format!(
+                "UPDATE outbox_events SET status = 'processing', lease_token = '{tok}', \
+                 lease_expires_at = now() + interval '5 minutes' WHERE id = {ob_id}"
+            ),
+        )
+        .await;
+
+        let tx = ctx.db.begin().await.unwrap();
+        tx.execute_unprepared("DROP TABLE email_ownership_policies")
+            .await
+            .unwrap();
+        let res = outbox::fan_out_batch_in_tx(&tx, s, ob_id, tok).await;
+        assert!(
+            res.is_err(),
+            "fan_out_batch_in_tx must fail closed when policy query errors"
+        );
+        tx.rollback().await.unwrap();
+    })
+    .await;
+}

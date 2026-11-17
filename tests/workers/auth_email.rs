@@ -632,3 +632,108 @@ async fn sweep_recovers_lost_email_ownership_and_skips_stale_tv_or_unproven_rese
         .is_none());
     assert!(reload(ctx, unproven_reset.id).await.reset_sent_at.is_none());
 }
+
+#[tokio::test]
+#[serial]
+async fn v16_password_reset_worker_and_sweep_follow_policy_and_keep_unverified_blocked() {
+    use event_platform::{
+        authz::{AccountStatus, Actor, Role},
+        services::{
+            auth_email::{issue_token, sweep_unsent, IssueOutcome, StaleReason},
+            email_ownership_policies::{self, PolicyPatch},
+        },
+    };
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+
+    let admin_user = crate::support::create_admin(ctx, "wrk-pol-admin@example.test").await;
+    let admin = Actor {
+        id: admin_user.id,
+        pid: admin_user.pid,
+        role: Role::Admin,
+        status: AccountStatus::Active,
+    };
+
+    // Disable ONLY require_email_ownership_for_password_reset.
+    email_ownership_policies::update_admin_settings(
+        ctx,
+        &admin,
+        admin_user.token_version,
+        PolicyPatch {
+            require_email_ownership_for_password_reset: Some(false),
+            require_email_ownership_for_event_emails: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // 1. Account-unverified user MUST STILL fail with StaleReason::NotVerified even when policy is OFF!
+    let unverified = create_user(ctx, "wrk-pol-unv@example.test", TEST_PASSWORD, false).await;
+    let opened_unv = open_request(ctx, &unverified, AuthEmailKind::PasswordReset, 1, 0).await;
+    match issue_token(ctx, &args(&opened_unv, AuthEmailKind::PasswordReset, 1))
+        .await
+        .unwrap()
+    {
+        IssueOutcome::Stale { reason, .. } => assert_eq!(reason, StaleReason::NotVerified),
+        IssueOutcome::Issued(_) => {
+            panic!("unverified user must stay stale even when ownership policy OFF")
+        }
+    }
+
+    // 2. Manual & legacy users succeed in AuthEmailWorker::perform when policy is OFF.
+    let manual = create_manual_verified_user(ctx, "wrk-pol-man@example.test", TEST_PASSWORD).await;
+    let opened_man = open_request(ctx, &manual, AuthEmailKind::PasswordReset, 1, 0).await;
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Accept250]).await;
+    let smtp_ctx = with_smtp(ctx, "127.0.0.1", smtp.port());
+    AuthEmailWorker::build(&smtp_ctx)
+        .perform(args(&opened_man, AuthEmailKind::PasswordReset, 1))
+        .await
+        .expect("manual reset performs when ownership OFF");
+    assert_eq!(smtp.messages().len(), 1);
+    assert!(reload(ctx, manual.id).await.reset_token.is_some());
+
+    // 3. auth_email_sweep recovers lost reset request for legacy user ONLY while OFF (and never unverified).
+    let legacy =
+        crate::support::create_legacy_verified_user(ctx, "wrk-pol-leg@example.test", TEST_PASSWORD)
+            .await;
+    let requested = (Utc::now() - chrono::Duration::seconds(180)).fixed_offset();
+    for u in [&unverified, &legacy] {
+        let mut am = reload(ctx, u.id).await.into_active_model();
+        am.password_reset_generation = Set(2);
+        am.reset_requested_at = Set(Some(requested));
+        am.reset_sent_at = Set(None);
+        am.update(&ctx.db).await.unwrap();
+    }
+
+    let report_off = sweep_unsent(ctx).await.unwrap();
+    assert_eq!(report_off.found, 1);
+    assert!(reload(ctx, legacy.id).await.reset_sent_at.is_some());
+    assert!(reload(ctx, unverified.id).await.reset_sent_at.is_none());
+
+    // 4. Queued job accepted under OFF, then Admin flips policy ON before worker runs -> OwnershipUnproven stale!
+    let manual2 =
+        create_manual_verified_user(ctx, "wrk-pol-flip@example.test", TEST_PASSWORD).await;
+    let opened_flip = open_request(ctx, &manual2, AuthEmailKind::PasswordReset, 1, 0).await;
+    email_ownership_policies::update_admin_settings(
+        ctx,
+        &admin,
+        admin_user.token_version,
+        PolicyPatch {
+            require_email_ownership_for_password_reset: Some(true),
+            require_email_ownership_for_event_emails: None,
+        },
+    )
+    .await
+    .unwrap();
+    match issue_token(ctx, &args(&opened_flip, AuthEmailKind::PasswordReset, 1))
+        .await
+        .unwrap()
+    {
+        IssueOutcome::Stale { reason, .. } => assert_eq!(reason, StaleReason::OwnershipUnproven),
+        IssueOutcome::Issued(_) => {
+            panic!("toggled ON before worker must treat unproven reset as stale")
+        }
+    }
+    assert!(reload(ctx, manual2.id).await.reset_token.is_none());
+}

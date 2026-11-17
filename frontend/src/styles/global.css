@@ -890,3 +890,59 @@ textarea {
 .user-avatar-initials {
   line-height: 1;
 }
+
+/* Accessible Switch Control (Monochromatic Minimalism) */
+.switch-control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  min-width: 52px;
+  min-height: 28px;
+  width: 52px;
+  height: 28px;
+  padding: 2px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-hover);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.switch-control[aria-checked='true'] {
+  background: var(--btn-primary-bg);
+  border-color: var(--btn-primary-bg);
+}
+
+.switch-control:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 3px;
+}
+
+.switch-control:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.switch-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  box-shadow: var(--shadow-card);
+  transform: translateX(0);
+  transition: transform 0.15s ease;
+}
+
+.switch-control[aria-checked='true'] .switch-thumb {
+  transform: translateX(24px);
+  border-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-control,
+  .switch-thumb {
+    transition: none;
+  }
+}

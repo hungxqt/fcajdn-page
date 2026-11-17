@@ -3,9 +3,9 @@
 pub use super::account_verification_audits::Entity as AccountVerificationAudits;
 pub use super::attendee_applications::Entity as AttendeeApplications;
 pub use super::email_notifications::Entity as EmailNotifications;
+pub use super::email_ownership_policies::Entity as EmailOwnershipPolicies;
+pub use super::email_ownership_policy_audits::Entity as EmailOwnershipPolicyAudits;
 pub use super::event_participations::Entity as EventParticipations;
-#[allow(deprecated)]
-pub use super::event_participations::Entity as EventRegistrations;
 pub use super::events::Entity as Events;
 pub use super::notification_preferences::Entity as NotificationPreferences;
 pub use super::outbox_events::Entity as OutboxEvents;

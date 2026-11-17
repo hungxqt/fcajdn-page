@@ -92,6 +92,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   avatar_already_committed: 'Ảnh đại diện từ lần tải này đã được lưu thành công trước đó.',
   avatar_unavailable: 'Ảnh đại diện hiện không khả dụng trên hệ thống lưu trữ.',
   confirmation_required: 'Vui lòng xác nhận rõ ràng trước khi thực hiện thao tác.',
+  at_least_one_setting_required: 'Vui lòng chọn ít nhất một cài đặt để cập nhật.',
+  invalid_request: 'Dữ liệu yêu cầu không hợp lệ.',
   mime_mismatch: 'Nội dung tệp không khớp với định dạng ảnh JPEG, PNG hoặc WebP.',
   invalid_image: 'Tệp ảnh bị hỏng hoặc không phải ảnh hợp lệ. Vui lòng chọn tệp khác.',
   dimensions_out_of_range: 'Kích thước mỗi chiều của ảnh phải nằm trong khoảng từ 32 đến 4096 pixel.',

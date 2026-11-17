@@ -2,7 +2,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    models::_entities::{user_avatars, users},
+    models::{
+        _entities::{user_avatars, users},
+        email_ownership_policies::EmailOwnershipPolicy,
+    },
     views::common::rfc3339,
 };
 
@@ -126,6 +129,26 @@ impl AvatarUploadStatusView {
             retired_reason: attempt_row.retired_reason.clone(),
             avatar_version: owner.avatar_version.to_string(),
             avatar: active_avatar.and_then(|a| AvatarView::from_model(owner.pid, a)),
+        }
+    }
+}
+
+/// Effective global email ownership requirement policy returned to authenticated callers
+/// (API-64, design 8.20).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailOwnershipPolicyView {
+    pub require_email_ownership_for_password_reset: bool,
+    pub require_email_ownership_for_event_emails: bool,
+}
+
+impl EmailOwnershipPolicyView {
+    #[must_use]
+    pub const fn from_policy(policy: EmailOwnershipPolicy) -> Self {
+        Self {
+            require_email_ownership_for_password_reset: policy
+                .require_email_ownership_for_password_reset,
+            require_email_ownership_for_event_emails: policy
+                .require_email_ownership_for_event_emails,
         }
     }
 }

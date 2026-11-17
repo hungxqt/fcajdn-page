@@ -1,6 +1,10 @@
 use std::{fs, net::SocketAddr, time::Instant};
 
-use event_platform::{app::App, models::attendee_applications, services::ops};
+use event_platform::{
+    app::App,
+    models::{attendee_applications, email_ownership_policies},
+    services::ops,
+};
 use loco_rs::{app::Hooks, auth::jwt::JWT, boot::run_task, task, TestServer};
 use migration::{Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
@@ -835,8 +839,8 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         let stmts = split_sql_statements(&queries_sql);
         assert_eq!(
             stmts.len(),
-            14,
-            "expected 14 monitoring queries, found {}",
+            15,
+            "expected 15 monitoring queries, found {}",
             stmts.len()
         );
         let tx = db.begin().await.unwrap();
@@ -988,6 +992,22 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         assert_eq!(verified_email_link, 0);
         assert_eq!(total_users, unverified_accounts + verified_legacy);
         assert_eq!(without_ownership, verified_legacy);
+        assert!(q14
+            .try_get::<bool>("", "require_email_ownership_for_password_reset")
+            .unwrap());
+        assert!(q14
+            .try_get::<bool>("", "require_email_ownership_for_event_emails")
+            .unwrap());
+
+        let q15 = &results[14][0];
+        assert_eq!(
+            q15.try_get::<i64>("", "policy_non_singleton_rows").unwrap(),
+            0
+        );
+        assert_eq!(
+            q15.try_get::<i64>("", "policy_noop_audit_rows").unwrap(),
+            0
+        );
 
         db.execute_unprepared(
             "UPDATE events SET completed_at = now() - interval '32 days' WHERE id = 2; \
@@ -1335,7 +1355,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         drop(parity_db);
         parity_guard.cleanup_now().await;
 
-        // Forward-only invariant: all 16 versions recorded in `seaql_migrations`, none modified or duplicated.
+        // Forward-only invariant: all 17 versions recorded in `seaql_migrations`, none modified or duplicated.
         let expected_versions = [
             "m20220101_000001_users",
             "m20261201_000001_extend_users",
@@ -1353,6 +1373,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "m20261402_000001_attendee_notification_types",
             "m20261501_000001_account_verification_and_ownership",
             "m20261502_000001_user_avatars",
+            "m20261601_000001_email_ownership_policies",
         ];
         let applied_versions: Vec<String> = query_all(
             &db,
@@ -1477,12 +1498,71 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             .await,
             "app_runtime must retain INSERT and UPDATE privileges on user_avatars"
         );
+        assert!(
+            !query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'email_ownership_policies', 'DELETE')"
+                ),
+            )
+            .await,
+            "app_runtime must NOT have DELETE privilege on email_ownership_policies"
+        );
+        assert!(
+            query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'email_ownership_policies', 'INSERT')"
+                ),
+            )
+            .await && query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'email_ownership_policies', 'UPDATE')"
+                ),
+            )
+            .await,
+            "app_runtime must retain INSERT and UPDATE privileges on email_ownership_policies"
+        );
+        assert!(
+            !query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'email_ownership_policy_audits', 'UPDATE')"
+                ),
+            )
+            .await,
+            "app_runtime must NOT have UPDATE privilege on email_ownership_policy_audits"
+        );
+        assert!(
+            !query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'email_ownership_policy_audits', 'DELETE')"
+                ),
+            )
+            .await,
+            "app_runtime must NOT have DELETE privilege on email_ownership_policy_audits"
+        );
+        assert!(
+            query_scalar_bool(
+                &db,
+                &format!(
+                    "SELECT has_table_privilege('{runtime_role}', 'email_ownership_policy_audits', 'INSERT')"
+                ),
+            )
+            .await,
+            "app_runtime must retain INSERT privilege on email_ownership_policy_audits"
+        );
 
         for sql in [
             "DELETE FROM attendee_applications WHERE id = -1",
             "UPDATE account_verification_audits SET reason = 'tamper' WHERE id = -1",
             "DELETE FROM account_verification_audits WHERE id = -1",
             "DELETE FROM user_avatars WHERE id = -1",
+            "DELETE FROM email_ownership_policies WHERE id = -1",
+            "UPDATE email_ownership_policy_audits SET new_value = false WHERE id = -1",
+            "DELETE FROM email_ownership_policy_audits WHERE id = -1",
         ] {
             let tx = db.begin().await.unwrap();
             tx.execute_unprepared(&format!("SET LOCAL ROLE {runtime_role};"))
@@ -1707,6 +1787,102 @@ async fn tc_v15_mig_01_cutover_constraints_audits_and_avatars() {
             ))
             .await
             .is_ok());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn tc_v16_mig_01_email_ownership_policies_schema_and_constraints() {
+    with_isolated_migration_db(|db, _db_url, _admin_url| async move {
+        Migrator::up(&db, None)
+            .await
+            .expect("all v1.6 migrations succeed");
+
+        // 1. Singleton table starts empty and effective policy resolves cleanly to (true, true).
+        let row_count = query_scalar_i64(&db, "SELECT count(*) FROM email_ownership_policies").await;
+        assert_eq!(row_count, 0);
+        let eff = email_ownership_policies::Model::load_effective(&db)
+            .await
+            .expect("load_effective with absent singleton row");
+        assert!(eff.require_email_ownership_for_password_reset);
+        assert!(eff.require_email_ownership_for_event_emails);
+
+        // Seed an admin actor row for FK checks.
+        db.execute_unprepared(
+            "INSERT INTO users (pid, email, password, api_key, name, role, status, email_verified_at) \
+             VALUES (gen_random_uuid(), 'v16-adm@mig.test', 'x', gen_random_uuid()::text, 'Adm', 'admin', 'active', now())",
+        )
+        .await
+        .unwrap();
+        let adm_id = query_scalar_i64(&db, "SELECT id FROM users WHERE email = 'v16-adm@mig.test'").await;
+
+        // 2. Singleton and updated_pair CHECK constraints fail closed.
+        for bad_sql in [
+            "INSERT INTO email_ownership_policies (id) VALUES (0)".to_string(),
+            "INSERT INTO email_ownership_policies (id) VALUES (2)".to_string(),
+            format!("INSERT INTO email_ownership_policies (id, updated_by_user_id) VALUES (1, {adm_id})"),
+            "INSERT INTO email_ownership_policies (id, updated_at) VALUES (1, now())".to_string(),
+        ] {
+            assert!(
+                db.execute_unprepared(&bad_sql).await.is_err(),
+                "constraint must reject: {bad_sql}"
+            );
+        }
+
+        // Valid singleton row succeeds.
+        db.execute_unprepared(&format!(
+            "INSERT INTO email_ownership_policies \
+             (id, require_email_ownership_for_password_reset, require_email_ownership_for_event_emails, updated_by_user_id, updated_at) \
+             VALUES (1, false, true, {adm_id}, now())"
+        ))
+        .await
+        .unwrap();
+        let eff2 = email_ownership_policies::Model::load_effective(&db)
+            .await
+            .unwrap();
+        assert!(!eff2.require_email_ownership_for_password_reset);
+        assert!(eff2.require_email_ownership_for_event_emails);
+
+        // 3. Audit CHECK constraints fail closed on invalid key or no-op values.
+        for bad_sql in [
+            format!(
+                "INSERT INTO email_ownership_policy_audits \
+                 (pid, actor_user_id, setting_key, old_value, new_value) \
+                 VALUES (gen_random_uuid(), {adm_id}, 'unknown_setting', true, false)"
+            ),
+            format!(
+                "INSERT INTO email_ownership_policy_audits \
+                 (pid, actor_user_id, setting_key, old_value, new_value) \
+                 VALUES (gen_random_uuid(), {adm_id}, 'require_email_ownership_for_password_reset', true, true)"
+            ),
+            format!(
+                "INSERT INTO email_ownership_policy_audits \
+                 (pid, actor_user_id, setting_key, old_value, new_value) \
+                 VALUES (gen_random_uuid(), {adm_id}, 'require_email_ownership_for_event_emails', false, false)"
+            ),
+        ] {
+            assert!(
+                db.execute_unprepared(&bad_sql).await.is_err(),
+                "audit constraint must reject: {bad_sql}"
+            );
+        }
+
+        db.execute_unprepared(&format!(
+            "INSERT INTO email_ownership_policy_audits \
+             (pid, actor_user_id, setting_key, old_value, new_value) \
+             VALUES (gen_random_uuid(), {adm_id}, 'require_email_ownership_for_password_reset', true, false)"
+        ))
+        .await
+        .unwrap();
+
+        // 4. ON DELETE RESTRICT prevents deleting a user referenced by policies/audits.
+        assert!(
+            db.execute_unprepared(&format!("DELETE FROM users WHERE id = {adm_id}"))
+                .await
+                .is_err(),
+            "ON DELETE RESTRICT must block user deletion when referenced by policy/audit"
+        );
     })
     .await;
 }

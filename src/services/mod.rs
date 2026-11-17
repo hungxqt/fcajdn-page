@@ -6,6 +6,7 @@ pub mod auth_email;
 pub mod avatar_codec;
 pub mod avatars;
 pub mod email_notifications;
+pub mod email_ownership_policies;
 pub mod events;
 pub mod identity;
 pub mod notification_preferences;

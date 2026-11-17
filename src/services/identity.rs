@@ -33,7 +33,7 @@ use crate::{
         user_avatars,
         users::{Model, RegisterParams, VerificationPurpose},
     },
-    services::{begin_locking_tx, tokens},
+    services::{begin_locking_tx, email_ownership_policies, tokens},
     settings::AppSettings,
     workers::auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
 };
@@ -392,12 +392,17 @@ pub async fn request_password_reset_in_tx(
 ) -> Result<Option<AuthEmailArgs>, AppError> {
     let settings = AppSettings::get(ctx)?;
     let tx = begin_locking_tx(&ctx.db).await?;
-    let Some(user) = Model::find_by_email_for_update(&tx, email).await? else {
+    let user = Model::find_by_email_for_update(&tx, email).await?;
+    let policy = email_ownership_policies::load_effective_policy(&tx).await?;
+    let Some(user) = user else {
         return Ok(None);
     };
-    // v1.5 (design 7.14): reset emails require both an active account and proven mailbox ownership.
+    // v1.6 (design 7.15): reset emails require an active, account-verified user, and proven mailbox
+    // ownership when `require_email_ownership_for_password_reset` is enabled.
     if user.account_status()? != AccountStatus::Active
-        || user.email_ownership_verified_at.is_none()
+        || user.email_verified_at.is_none()
+        || (policy.require_email_ownership_for_password_reset
+            && user.email_ownership_verified_at.is_none())
         || !cooldown_elapsed(
             user.reset_requested_at,
             settings.auth.email_resend_cooldown_seconds,
@@ -598,14 +603,16 @@ pub async fn login(ctx: &AppContext, email: &str, password: &str) -> Result<Logi
 // reset / change password, logout-all
 // ---------------------------------------------------------------------------------------------
 
-/// Set a new password with a reset token (API-06, design 7.7.3, 7.14).
+/// Set a new password with a reset token (API-06, design 7.7.3, 7.14, 7.15).
 ///
-/// Requires an active account and proven `email_ownership_verified_at`; never sets
-/// `email_verified_at` or `email_ownership_verified_at`.
+/// Always requires an active, account-verified user, and requires proven
+/// `email_ownership_verified_at` when `require_email_ownership_for_password_reset` is enabled.
+/// Never sets `email_verified_at`, `email_ownership_verified_at`, `account_verification_method`, or
+/// verification audits.
 ///
 /// # Errors
 /// `InvalidToken` when the token is unknown, expired, replaced, revoked, or the account is
-/// inactive or lacks proven email ownership.
+/// ineligible under the current policy.
 pub async fn reset_password(
     ctx: &AppContext,
     raw_token: &str,
@@ -615,11 +622,14 @@ pub async fn reset_password(
     let token_hash = tokens::hash(raw_token);
     let ttl = Duration::minutes(settings.auth.password_reset_ttl_minutes);
 
+    let policy = email_ownership_policies::load_effective_policy(&ctx.db).await?;
     let Some(candidate) = Model::find_by_reset_token_hash(&ctx.db, &token_hash).await? else {
         return Err(AppError::InvalidToken);
     };
     if candidate.account_status()? != AccountStatus::Active
-        || candidate.email_ownership_verified_at.is_none()
+        || candidate.email_verified_at.is_none()
+        || (policy.require_email_ownership_for_password_reset
+            && candidate.email_ownership_verified_at.is_none())
         || candidate
             .reset_sent_at
             .is_none_or(|sent| sent + ttl < now())
@@ -634,11 +644,14 @@ pub async fn reset_password(
     let Some(user) = Model::find_by_id_for_update(&tx, candidate.id).await? else {
         return Err(AppError::InvalidToken);
     };
+    let policy = email_ownership_policies::load_effective_policy(&tx).await?;
     let active = user.account_status()? == AccountStatus::Active;
-    let ownership = user.email_ownership_verified_at.is_some();
+    let verified = user.email_verified_at.is_some();
+    let ownership = !policy.require_email_ownership_for_password_reset
+        || user.email_ownership_verified_at.is_some();
     let current = user.reset_token.as_deref() == Some(token_hash.as_str());
     let fresh = user.reset_sent_at.is_some_and(|sent| sent + ttl >= now());
-    if !active || !ownership || !current || !fresh {
+    if !active || !verified || !ownership || !current || !fresh {
         return Err(AppError::InvalidToken);
     }
 

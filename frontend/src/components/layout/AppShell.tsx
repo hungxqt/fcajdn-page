@@ -5,6 +5,7 @@ import {
   ClipboardCheck,
   LogOut,
   Mail,
+  Settings,
   Shield,
   Ticket,
   UserCheck,
@@ -150,6 +151,13 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Mail size={15} />
                 <span>Thông báo email</span>
+              </NavLink>
+              <NavLink
+                to="/admin/settings"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <Settings size={15} />
+                <span>Cài đặt hệ thống</span>
               </NavLink>
             </aside>
             <div style={{ minWidth: 0 }}>{children}</div>

@@ -1,6 +1,7 @@
 pub mod admin_events;
 pub mod admin_notifications;
 pub mod admin_registrations;
+pub mod admin_settings;
 pub mod admin_speaker_submissions;
 pub mod admin_users;
 pub mod auth;

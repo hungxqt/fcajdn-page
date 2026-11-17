@@ -13,7 +13,7 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
    - `GET /api/v1/admin/events/<event_id>/notification-summary`
    - `GET /api/v1/admin/email-notifications?status=failed&page=1&per_page=50`
      (Returns masked emails `l***@example.com`, `attempts`, `last_error_code`, and `last_error`.)
-   Note: rows marked `status = 'skipped'` with `skipped_reason = 'event_not_published'` or `'application_status_changed'` (applicant withdrew/cancelled or decision changed before dispatch) are normal terminal states and must not be retried.
+   Note: rows marked `status = 'skipped'` with `skipped_reason` in `'event_not_published'`, `'application_status_changed'` (applicant withdrew/cancelled or decision changed before dispatch), `'opted_out'`, `'user_inactive'`, or `'email_ownership_unproven'` (when `require_email_ownership_for_event_emails = true` and the user has not proven mailbox ownership) are normal terminal states and must **not** be retried or auto-replayed (even if the user later proves ownership or an admin disables the policy).
 2. Check worker logs for structured SMTP errors (`outcome`, `error_code`, `email_notification_id`):
    ```sh
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --no-log-prefix --tail=200 worker \
