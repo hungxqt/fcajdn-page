@@ -382,3 +382,66 @@ shadcn/ui is built on three principles visible in every token: (1) achromatic by
   --shadow-subtle-2: lab(2.75381 0 0) 0px 0px 0px 0px;
 }
 ```
+
+## Feature Patterns — Event Tickets & Admin Check-in
+
+All Ticket & Check-in screens inherit the monochromatic surface hierarchy (`--color-canvas` `#f5f5f5`, `--color-paper` `#ffffff`, `--color-surface-alt` `#fafafa`), `24px` card radii, `18px` pill control radii, and `--color-ember` (`#e7000b`) reserved strictly for invalid/error states. Layout and visual rules MUST be authored in dedicated stylesheet classes (`tickets.css`, `check-in.css`) with **zero inline layout styles**, preserving `style-src 'self'` under the production Content Security Policy.
+
+### 1. Participant Ticket Entry Actions (`MyParticipationsPage` & `MySubmissionDetailPage`)
+
+- **Trigger placement**:
+  - `/me/participations` (`MyParticipationsPage`): render an outline/secondary pill action **`"Xem vé"`** (`18px` radius) on eligible `attendee` (`status === 'registered'`) and `speaker` (`status === 'approved'`) rows, as well as historical rows where a ticket was previously issued (so the owner can inspect disabled status or past check-in time).
+  - `/me/submissions/:submissionId` (`MySubmissionDetailPage`): render **`"Xem vé"`** linking to `/me/participations/${submission.participation_id}/ticket` when approved/issued. Never pass `submission.id` into the ticket URL.
+- **Unissued states**: `pending` and `waitlisted` applications without ticket issuance never display an admission QR trigger. Navigating directly to `/me/participations/:participationId/ticket` when `409 ticket_not_issued` is returned renders a calm informational card explaining that tickets are issued only after approval — never an empty QR box or infinite loading spinner.
+- **On-demand loading**: Fetch `GET /api/v1/me/participations/:participationId/ticket` only when opening the ticket route; never fire per-row ticket requests in participation lists.
+
+### 2. Participant Ticket View (`/me/participations/:participationId/ticket` — `MyTicketPage`, `EventTicket`)
+
+- **Guard & session hygiene**: Protected by `RequireAuth`. Revalidate on window `focus` and `document.visibilityState === 'visible'`; abort in-flight fetches on unmount; clear loaded ticket state immediately when authentication changes or logs out; never store ticket payloads in `localStorage`, `sessionStorage`, or a service-worker cache.
+- **Ticket Card (`EventTicket`)**:
+  - White `--color-paper` (`#ffffff`) card (`24px` radius, `1px solid #e5e5e5`, `--shadow-subtle`, `20px` padding) centered within a mobile-friendly single column (`max-width: 480px`).
+  - **Metadata block**: Event title (`--text-heading-sm` `24px`/600), event start/end formatted via shared `formatEventDateTime` (`vi-VN` / `Asia/Ho_Chi_Minh`, no raw IANA timezone label), check-in window (`check_in_opens_at` – `check_in_closes_at`), participant display name, and capsule Role Badge (`Người tham dự` or `Diễn giả`, `18px` pill).
+  - **SVG QR Code (`<QRCodeSVG>`)**:
+    - Rendered **only when `ticket.admission_status === 'eligible'`** (including upcoming events before the 2-hour check-in window opens).
+    - High-contrast `#000000` / `#0a0a0a` modules on pure `#ffffff` paper, `size={240}` minimum (`240×240` CSS px on roomy viewports, scaling cleanly without clipping on narrow screens), error-correction `level="M"`, `marginSize={4}` (mandatory 4-module quiet zone), `title="Mã QR check-in"`, and **no decorative logo or overlay**.
+  - **Readable Grouped Ticket ID & Copy Action**:
+    - Rendered for **every issued ticket** (`eligible` or `ineligible`) as 5 groups of 4 uppercase hex characters (`7A2F-9C10-BD63-E084-52AC`), preserving leading zeroes and encoding the exact same canonical 20-char ID as `EH1:<ticket_id>`.
+    - Paired with a **`"Sao chép mã vé"`** outline/secondary pill button (`min-height: 48px` on touch viewports) announcing copy confirmation via `role="status"`.
+  - **Admission & Historical Check-in States**:
+    - `admission_status === 'eligible'` & `checked_in_at === null`: solid/soft neutral status badge + check-in window note.
+    - `checked_in_at !== null`: displays formatted check-in timestamp (`Đã check-in lúc ...`).
+    - `admission_status === 'ineligible'`: **hides `<QRCodeSVG>`**, labels the ticket invalid with icon + localized `blocked_reason` (`participation_ineligible`, `participant_suspended`, `event_cancelled`, `event_completed`, `event_not_published`, `event_ended`) accented sparingly with `#e7000b`, while retaining the readable grouped ID and any historical `checked_in_at`.
+
+### 3. Admin Check-in Screen (`/admin/check-in` — `AdminCheckInPage`, `QrScannerPanel`, `CheckInResult`)
+
+- **Navigation & contextual entry**:
+  - Top/sidebar admin navigation item **`"Check-in"`** → `/admin/check-in` (`RequireAdmin`).
+  - `AdminEventDetailPage` (`/admin/events/:eventId`) exposes a **`"Check-in"`** action linking to `/admin/check-in?event_id=<uuid>` to preselect the event. Never place `ticket_id` or `qr_payload` in URL parameters.
+- **Phone-first single-column flow**:
+  - Vertical order on mobile (`375px`+ portrait, no forced landscape, no camera prerequisite):
+    1. **Event Selector & Active Event Header** (searchable/paginated admin event chooser; prominently displays selected event title, formatted date/time, and `[starts_at - 2h, ends_at)` check-in window banner).
+    2. **Camera Controls & Preview (`QrScannerPanel`)**.
+    3. **Manual Ticket ID Form**.
+    4. **Check-in Result Card (`CheckInResult`)**.
+    5. **Attendance Summary & Recent Check-ins List**.
+  - **Touch & input sizing**: All interactive controls (`"Bật camera"`, `"Tắt camera"`, `"Quét vé tiếp theo"`, `"Check-in"`, `"Làm mới"`, event selector, manual ID `<input>`, pagination buttons) MUST provide **`min-height: 48px`** touch targets, **`16px` (`--text-body-lg`)** control text (preventing mobile browser auto-zoom on input focus), `18px` pill geometry, and clear `:focus-visible` outlines.
+- **Camera Scanner Panel (`QrScannerPanel`)**:
+  - **Explicit consent & context**: Starts in `idle` state with nearby Vietnamese copy explaining that camera video is decoded locally on the device for QR check-in before the admin taps **`"Bật camera"`**. Never auto-request `getUserMedia` on mount.
+  - **Video surface**: `<video playsInline muted>` inside a `24px`-radius card frame, preferring rear camera (`preferredCamera: 'environment'`), requesting **zero audio/microphone tracks**.
+  - **Scanner state machine**: `idle → requesting → scanning → submitting → result`.
+  - **Single-submission guard**: Upon decoding one bounded `EH1:` payload, synchronously engage an in-flight ref lock (shared with manual submit) and pause scanning immediately so consecutive video frames cannot trigger duplicate requests. Resume scanning **only** when the admin explicitly activates **`"Quét vé tiếp theo"`**.
+  - **Deterministic cleanup**: Stop media tracks and call `scanner.destroy()` on `"Tắt camera"`, switching to manual mode, changing selected event, route departure, logout, unmount (guarded across async `import('qr-scanner')` and `scanner.start()` boundaries), and `document.visibilityState === 'hidden'` (backgrounding returns to an explicit resume control).
+  - **Error resilience**: Permission denial, missing camera hardware, non-HTTPS origin, or worker load failure displays a concise inline recovery notice (no repeated permission prompts) while keeping the Manual Ticket ID form fully active. Empty-frame scan misses produce no UI noise; non-`EH1:` QR codes show **`"Mã QR không hợp lệ"`** without navigating or calling the network.
+- **Manual Ticket ID Form**:
+  - Standard SPA `<form>` (`Enter` submits) containing a visible `<label>`, a single text `<input>` (`maxLength={64}`, paste enabled, `autoCorrect="off"`, `autoCapitalize="characters"`, `spellCheck={false}`, `autoComplete="off"`, `16px` text, `>= 48px` height), and a primary filled **`"Check-in"`** button (`#0a0a0a` fill, `#fafafa` text, `>= 48px` height).
+  - Field-level validation (`400 validation_failed` or malformed local input) binds error text via `aria-invalid="true"` and `aria-describedby`.
+  - When the selected event is outside `[starts_at - 2h, ends_at)` or not `published`, mutation controls explain why check-in is unavailable while keeping attendance history viewable.
+- **Result & Error Feedback (`CheckInResult`, `role="status"`)**:
+  - Every state combines an icon + explicit Vietnamese heading + structured details (never relying on color alone):
+    - **Success (`201`, `checked_in`)**: Heading **`"Check-in thành công"`**, solid badge, participant **name** (`--text-subheading` / 600) and **role badge** (`Người tham dự` / `Diễn giả`) for staff visual verification, grouped `ticket_id`, `checked_in_at`, and admin name.
+    - **Duplicate (`200`, `already_checked_in`)**: Heading **`"Đã check-in"`**, neutral/outline warning badge (distinct from both new success and hard error), participant name & role, and the **original** `checked_in_at`, original `method` (`QR` / `Thủ công`), and original `checked_in_by` admin name.
+    - **Rejected (`404` / `409`)**: Destructive `#e7000b` hairline/icon accent + clear explanation (`ticket_not_found`, `participation_ineligible`, `participant_suspended`, `check_in_unavailable` reason) with **zero** cross-event or other-user data disclosure.
+    - **Timeout / Uncertain Network**: Message **`"Chưa xác nhận kết quả. Thử lại cùng mã vé."`** with a `>= 48px` retry action preserving the captured event and credential; never render optimistic attendance or queue writes offline.
+- **Attendance Summary & History**:
+  - Three compact Stat Blocks (`Tổng đã check-in`, `Người tham dự`, `Diễn giả`) from `summary` (`checked_in_total`, `checked_in_attendees`, `checked_in_speakers` across the whole event), role filter pills, visible **`"Làm mới"`** button (`>= 48px`), and paginated history cards/rows ordered `(checked_in_at DESC, id DESC)` without exposing participant email addresses.
+

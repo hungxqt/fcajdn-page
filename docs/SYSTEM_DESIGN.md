@@ -27,6 +27,7 @@
 | v1.5 | 2026-11-16 | **Implemented & Verified locally trên `main` (commit `e33797f`, migration `m20261501`–`m20261502`)** *(lịch sử đặc tả tại 2026-11-16 ghi Proposed)* | Avatar, manual account verification và danh sách mọi tài khoản; API-54..61; ADR-028..030; Q61..67; V61..68. Độc lập với v1.4; xem 0.12, 16.8. **Tinh chỉnh r2:** tách account verification và email ownership (7.14), recovery/If-Match avatar (8.18), body limit theo route khớp Loco/nginx thực tế (13.6.1), trình bày thời gian frontend không nhãn múi giờ (8.17) |
 | v1.6 | 2026-11-16 | **Implemented & Verified locally (2026-11-17)** | Hai cài đặt Admin toàn cục độc lập (`require_email_ownership_for_password_reset`, `require_email_ownership_for_event_emails`, đều mặc định `true`) lưu ở `email_ownership_policies` + bảng audit append-only `email_ownership_policy_audits`; API-62..64; ADR-031; Q68; V69; TC-OWN-06..12; cập nhật query giám sát & runbook. Xem 0.13, 7.15, 8.20, 10.17, 11.20 |
 | v1.7 | 2026-11-17 | **Implemented & Verified locally trên nhánh `feat/v1.7-waitlist-fallback` (`af4cbe8`..`3d4d246`); chưa merge, chưa triển khai; `V76`/`V77` Partially Verified (xem 0.15)** *(đặc tả ban đầu ghi Proposed)* | **Feature A — Attendee Fallback Registration** & **Feature B — Waiting List**: bảng ý định `speaker_submission_fallbacks` (tùy chọn fallback trên đơn Speaker khi `pending`, không tạo tham gia Attendee hay giữ suất trước khi bị từ chối; kích hoạt idempotent khi Speaker bị `rejected`: Case A vào `pending`, Case B vào `waitlisted`, Case C (event không còn nhận / đã bắt đầu, người nộp không `active`, xung đột, hết quota) ghi `unavailable`; grandfathered deadline đăng ký tới `starts_at`; rút đơn Speaker không tự kích hoạt); trạng thái `waitlisted` trong `event_participations` + `attendee_applications` (`source_type`, `source_speaker_submission_id`, `waitlisted_at`, `promoted_at`, `promoted_by`, `promotion_override_reason`); FIFO chuẩn `(waitlisted_at ASC, id ASC)`; chặn đăng ký trực tiếp vượt mặt Waiting List; tự động promote đồng bộ `waitlisted → pending` trong transaction giải phóng chỗ/tăng sức chứa (luôn cần Admin duyệt `API-50`, 0 sức chứa trước duyệt); `API-65..69` + cập nhật hợp đồng `API-17..24, 32, 36, 38..41, 50..53`; thông báo `waitlist.joined`, `waitlist.promoted`, `speaker_fallback.unavailable` tích hợp v1.6; migration `m20261701`–`m20261702`; `ADR-032..035`; `Q69..Q78`; `V70..V77`; `TC-FBK-*`, `TC-WL-*`; pha `W1..W5` (0.14, 16.10) |
+| v1.8 (Ticket & Check-in) | 2026-11-17 | **Implemented & Verified locally trong working tree (PG / Cargo `802/802` / Vitest `20` file `149/149`); chưa commit/triển khai; cổng điện thoại HTTPS thật `V83` = Pending / Not Executed** *(không thay đổi trạng thái v1.7 hay cổng Phase 6; xem 0.16, 16.11, 18.9)* | **Vé tham dự (QR + mã vé) & Admin Check-in**: migration `m20261117_150421_add_event_tickets_and_check_ins` (migration thứ 20 trong `migration/src/lib.rs`); cấp vé bền vững `event_tickets` (`ticket_code` 20 ký tự hex từ `OsRng`, payload QR `EH1:<code_20_hex>`) trong cùng transaction duyệt Attendee (`API-50`) / Speaker (`API-40`) + task `backfill_event_tickets` (`dry_run` / live / `mode:reconcile`); ghi nhận điểm danh bất biến `event_check_ins` tách biệt hoàn toàn khỏi `event_participations.status`, `registered_count`, `approved_speaker_count`; cửa sổ check-in đề xuất `[starts_at - 2h, ends_at)` theo giờ UTC trên event `published`; `API-70..72` (nâng tổng lên **72 endpoint nghiệp vụ** sau `API-01..69`) + trường `participation_id` trên `SpeakerSubmissionView` của chủ đơn; màn hình `/me/participations/:participationId/ticket` (`qrcode.react@4.2.0` SVG cục bộ) và `/admin/check-in` (`qr-scanner@1.4.2` camera cục bộ có worker dự phòng + nhập mã thủ công); `ADR-036..037`, `Q79..Q84`, `V78..V83`, `docs/runbooks/ticket-check-in.md` |
 
 **Quy ước trong tài liệu**
 
@@ -392,6 +393,33 @@ Revision ngày 2026-11-16, **Implemented & Verified locally (2026-11-17)**, bổ
 
 **Còn Pending.** Duyệt thủ công trên trình duyệt (`V76`); `EXPLAIN ANALYZE` hàng chờ lớn (`V77`); SES thật; rehearsal `deploy/release.sh --maintenance` cho `m20261701/1702`; merge và phát hành.
 
+### 0.16. Đề xuất v1.8: Vé tham dự & Check-in sự kiện (Ticket & Check-in — Proposed)
+
+**Mục tiêu.** Cấp vé tham dự bền vững chứa mã QR và mã định danh đọc được (`ticket_id`) cho mọi người tham dự đã xác nhận (`attendee/registered`) và diễn giả đã duyệt (`speaker/approved`), đồng thời cung cấp cho Admin khu vực check-in thân thiện trên điện thoại hỗ trợ cả quét QR bằng camera và nhập mã vé thủ công, tách biệt hoàn toàn dữ liệu điểm danh khỏi trạng thái đăng ký và bộ đếm sức chứa (`docs/superpowers/plans/2026-11-17-ticket-check-in.md`, `docs/runbooks/ticket-check-in.md`).
+
+**Phân tách Yêu cầu tường minh của người dùng và Mặc định đề xuất (`Proposed defaults`).**
+
+| Khía cạnh | Quy định thiết kế | Phân loại nguồn |
+|---|---|---|
+| Vé tham dự có QR & mã định danh | Mọi Speaker và Attendee đủ điều kiện đều có vé chứa mã QR và mã định danh (`ticket_id`) thống nhất trên cùng một vé | **Yêu cầu tường minh của người dùng** |
+| Khu vực Admin Check-in hai phương thức | Admin có mục riêng dùng được trên điện thoại để quét mã QR bằng camera hoặc nhập `ticket_id` thủ công để check-in | **Yêu cầu tường minh của người dùng** |
+| Điều kiện cấp vé & vào cửa | Attendee chỉ nhận vé sau khi được duyệt (`registered`); Speaker chỉ nhận vé sau khi được duyệt (`approved`). Các trạng thái `pending`, `waitlisted`, `rejected`, `cancelled`, `withdrawn` không được cấp vé vào cửa | **Mặc định đề xuất (`Q79`)** |
+| Kênh hiển thị vé | Vé hiển thị trực tiếp trong SPA ("Tham gia của tôi" `/me/participations` và chi tiết đơn Speaker `/me/submissions/:id` → `/me/participations/:participationId/ticket`). Ảnh chụp màn hình / trang in giấy vẫn quét được; bản đầu chưa sinh tệp PDF hay đính kèm QR trong email | **Mặc định đề xuất (`Q80`)** |
+| Loại hình địa điểm sự kiện | Cấp vé và hỗ trợ Admin check-in cho cả `offline`, `online` và `hybrid`; tích hợp điểm danh tự động từ nền tảng họp trực tuyến nằm ngoài phạm vi | **Mặc định đề xuất (`Q81`)** |
+| Cửa sổ thời gian check-in | Mở trước `starts_at` 2 giờ và đóng đúng `ends_at`: nửa khoảng `[starts_at - 2 hours, ends_at)` theo giờ UTC của server và thời gian sự kiện hiện hành, hiển thị rõ trên UI; bản đầu chưa có cấu hình giờ mở cửa tùy chỉnh hoặc ghi đè muộn | **Mặc định đề xuất (`Q82`)** |
+| Một lần điểm danh / không hoàn tác / không offline queue | Mỗi người (`(event_id, user_id)`) chỉ được ghi nhận điểm danh tối đa **1 lần** mỗi sự kiện xuyên suốt vai trò và lịch sử nộp đơn lại. Bản đầu không có checkout, undo, check-in hàng loạt, chuyển nhượng vé, khách đi kèm, hàng đợi ghi ngoại tuyến (offline write queue), hay tự check-in | **Mặc định đề xuất (`Q83`)** |
+| Ghi nhận tức thì & giới hạn chống chia sẻ vé | Quét QR hợp lệ hoặc gửi mã vé thủ công thực hiện check-in ngay (`201` mới / `200` đã check-in) và hiển thị tên + vai trò để nhân sự đối chiếu trực tiếp với người có mặt; vé bị sao chép không tự chứng minh danh tính (deduplication phía server ngăn ghi trùng bản ghi điểm danh, không ngăn chia sẻ ảnh vé) | **Mặc định đề xuất (`Q84`)** |
+
+**Danh mục endpoint mục tiêu sau v1.8:** kiểm tra danh mục 8.2 xác nhận `API-70..72` chưa được sử dụng (`API-01..64` trên `main` + `API-65..69` của `v1.7`); bổ sung 3 endpoint `API-70..72` đưa mục tiêu tổng cộng lên **72 endpoint nghiệp vụ** (chưa tính health/fallback/alias) nếu không có bổ sung xen giữa.
+
+**Bản ghi hiện thực & kiểm chứng cục bộ v1.8 (2026-11-17, working tree chưa commit/triển khai):**
+- **Phụ thuộc frontend đã ghim:** `qrcode.react` = **`4.2.0`**, `qr-scanner` = **`1.4.2`** (`frontend/package.json` & `package-lock.json`); Vite `8.3.8` xuất chunk lười cùng origin `dist/assets/qr-scanner.min-DF5i7DS-.js` (`15.75 kB`, gzip `5.58 kB`) và `dist/assets/qr-scanner-worker.min-CJaXo3yu.js` (`43.95 kB`, gzip `10.37 kB`).
+- **Backend & Diễn tập DB:** migration `m20261117_150421_add_event_tickets_and_check_ins` kiểm chứng round-trip `up -> down -> up` (`tc_mig_16`); `cargo loco task backfill_event_tickets` diễn tập `dry_run:true` (`scanned=1 issued=0 would_issue=1 missing_after=1`) → live (`scanned=1 issued=1 missing_after=0`) → rerun (`scanned=0 issued=0 missing_after=0`) → `mode:reconcile` (`missing_eligible_tickets=0`); `cargo loco routes` khớp `API-70..72`; `cargo fmt --all -- --check` sạch, `cargo clippy --all-targets -- -D warnings` sạch, `cargo test` **`802/802` đạt** (`src/lib.rs`: `183`, `tests/mod.rs`: `619`).
+- **Frontend:** `npm.cmd --prefix frontend test` **`20/20` file (`149/149` test) đạt** (gồm giải mã `<QRCodeSVG>` thực tế qua `QrScanner.scanImage` + `qr-scanner-worker.min.js` khi thiếu `BarcodeDetector`), `npm.cmd --prefix frontend run lint` sạch (`0` lỗi/cảnh báo), `npm.cmd --prefix frontend run build` sạch (`2.214` module).
+- **Còn Pending / Chưa thực thi:** kiểm thử thiết bị vật lý qua HTTPS trên **iOS Safari** và **Android Chrome** (`V83`, `docs/runbooks/ticket-check-in.md` §12) và rollout đa tiến trình trên staging/production.
+
+**Bản đồ tác động v1.8:** Tổng quan `1.2`, `1.5` (`A30..A33`), `1.6` (`ADR-036..037`), `1.10`; FR `2.10` (`FR-TKT-01..04`, `FR-CHK-01..06`); Kiến trúc model & thứ tự khóa `5.11`; Schema `6.18` (`event_tickets`, `event_check_ins`); Phân quyền & đồng thời `7.10.1` (`R28..R32`), `7.13`; API & màn hình `8.2`, `8.8.1` (`participation_id`), `8.11.5`, `8.22` (`API-70..72`); Bảo mật/CSP/camera/riêng tư `11.22`; Mã lỗi `12.2`; Triển khai/backfill/rollback `14.12`; Ma trận kiểm thử `15.12`; Kế hoạch & trạng thái bàn giao `16.11`; ADR `17` (`ADR-036..037`); Câu hỏi & cổng xác minh `18.9` (`Q79..Q84`, `V78..V83`); DDL & truy vấn đối soát `19.2.7`, `19.3.8`; Runbook `docs/runbooks/ticket-check-in.md` và UI `docs/UI_DESIGN/DESIGN.md`.
+
 ## 1. System Overview
 
 **Hiện trạng v1.2.** Hệ thống tại `3a495eb` cho phép Speaker toàn cục tự tạo, sửa và publish event (`events.speaker_id`). **Đích v1.3.** Chỉ Admin quản lý event; Attendee và Speaker là loại tham gia theo từng event. **v1.4–v1.6 (Implemented trên `main`).** Đăng ký tham dự qua đơn kèm lý do (`attendee_applications`, `0203948`), avatar + account verification (`e33797f`), và chính sách sở hữu email cấu hình được (`v1.6`). **Đề xuất v1.7 (Proposed).** Bổ sung tùy chọn đăng ký Attendee dự phòng trên đơn Speaker (Feature A) và hàng chờ công bằng Waiting List (Feature B) (0.14, 1.9).
@@ -410,7 +438,7 @@ Xây dựng nền tảng cho phép Admin tổ chức event (offline, online, hyb
 |---|---|
 | Đăng ký, đăng nhập email + mật khẩu, xác minh email, quên mật khẩu | OAuth/SSO, magic link, 2FA/MFA |
 | Hồ sơ cá nhân (xem, sửa tên, đổi mật khẩu); avatar cá nhân & xác minh tài khoản thủ công (v1.5, Implemented); chính sách sở hữu email cấu hình được (v1.6, Implemented) | Đổi email, xóa tài khoản theo yêu cầu (GDPR) |
-| Admin tạo, sửa, xóa draft, publish, hủy event; cấu hình sức chứa, các hạn đăng ký và nộp đơn, giới hạn Speaker; tự động `completed` | Vé có phí, thanh toán, mã giảm giá, check-in, recurring event, đồng tổ chức *(Ghi chú: Waiting List từng nằm ngoài phạm vi ở v1.3–v1.4 nay được đưa vào phạm vi ở **Đề xuất v1.7**)* |
+| Admin tạo, sửa, xóa draft, publish, hủy event; cấu hình sức chứa, các hạn đăng ký và nộp đơn, giới hạn Speaker; tự động `completed` | Vé có phí, thanh toán, mã giảm giá, check-in, recurring event, đồng tổ chức *(Ghi chú: Waiting List từng nằm ngoài phạm vi ở v1.3–v1.4 nay được đưa vào phạm vi ở **Đề xuất v1.7**; vé tham dự không phí kèm QR/mã vé và Admin check-in được đề xuất bổ sung riêng ở **Đề xuất v1.8**, xem 0.16 & 1.10, trong khi vé có phí, hoàn tác check-in và offline check-in vẫn ngoài phạm vi)* |
 | Đăng ký/hủy đăng ký tham dự (Attendee), kiểm soát sức chứa: nộp đơn kèm một lý do bắt buộc, Admin duyệt (`registered`) hoặc từ chối (`rejected`), chỉ đơn đã duyệt chiếm suất (v1.4, Implemented). **Đề xuất v1.7:** tham gia Waiting List khi đầy (`API-65`), tự động promote FIFO từ `waitlisted` lên `pending` chờ Admin duyệt khi có chỗ trống, Admin xem/promote/từ chối hàng chờ (`API-66..69`), và tùy chọn Attendee Fallback từ đơn Speaker (`API-21/24/41`) | Đăng ký hộ, đăng ký nhóm, bộ câu hỏi tùy biến (chỉ có đúng một trường lý do cố định), duyệt hàng loạt (tự động hoặc 1-click lên `registered` không cần xem xét từng đơn — Admin vẫn duyệt từng đơn `pending` qua `API-50`; `API-68` chỉ đưa tối đa `N` dòng `waitlisted` lên `pending` để chờ duyệt), giữ chỗ tạm có đồng hồ đếm ngược / hết hạn tự động cho đơn `pending` |
 | Đơn trình bày theo event (chủ đề, mô tả, tiểu sử, tag, thời lượng, ghi chú gửi Admin), sửa khi chờ duyệt, rút đơn; Admin duyệt/từ chối có ghi chú; nhiều Speaker đã duyệt mỗi event; chương trình công khai. **Đề xuất v1.7:** tùy chọn Attendee Fallback kèm lý do trên đơn trình bày | Nhiều chủ đề cho một Speaker trong một event (Q33), trạng thái yêu cầu chỉnh sửa riêng, Admin gỡ Speaker đã duyệt (Q42), xếp lịch phiên trình bày |
 | Tệp trình bày PDF/PPTX tùy chọn, riêng tư (chủ đơn và Admin), tải lên và tải xuống bằng URL ký trước, thay tệp, dọn dẹp và thời hạn giữ | Tệp công khai (Q37), quét mã độc bắt buộc (hoãn, ADR-022), xem trước nhúng trong trang, nền tảng media chung |
@@ -455,6 +483,7 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 - A16. Phạm vi người nhận của một lần publish được giới hạn theo **ID**: user có `id <= fanout_upper_bound`, với `fanout_upper_bound` là `max(users.id)` mà transaction publish nhìn thấy (10.5.1, Q28, Q29).
 - **v1.4 (Implemented).** A23. Nộp đơn đăng ký tham dự không bao giờ giữ suất; chỉ Admin duyệt mới tiêu thụ suất (ADR-025). A24. Người nộp đơn phải nêu lý do (bắt buộc, 10–1000 ký tự, Q52); lý do và ghi chú duyệt là dữ liệu riêng tư của chủ đơn và Admin. A25. Rút đơn `pending` được phép tới `starts_at` (Q56); đăng ký lại sau `cancelled`/`rejected` tạo đơn mới và phải được duyệt lại (ADR-026, Q55).
 - **Đề xuất v1.7 (Proposed).** A26. Tùy chọn Attendee Fallback trên đơn Speaker mặc định tắt và chỉ là **ý định dự phòng**, không tạo bản ghi Attendee hoạt động và không chiếm sức chứa khi Speaker đang `pending`; chỉ kích hoạt khi Admin từ chối Speaker (`API-41`), rút đơn Speaker không tự kích hoạt fallback (`Q69`). A27. Thời điểm xếp hạng FIFO của ứng viên fallback vào Waiting List là thời điểm kích hoạt fallback sau khi Speaker bị từ chối (`now()`), không hồi tố ngày nộp đơn Speaker (`Q72`, `ADR-035`). A28. Bản ghi `waitlisted` tiêu thụ **0 sức chứa**; mọi promote (tự động hoặc thủ công) chỉ đưa lên `pending` để Admin duyệt tường minh, không giữ ghế và không có đường tắt lên `registered` (`ADR-032`, `Q73`); đồng thời `API-17` không được qua mặt ứng viên hợp lệ đang nằm trong Waiting List: khi còn `waitlisted` hợp lệ, đăng ký trực tiếp bị từ chối với `409 event_full` (kèm cờ `waitlist_available: true`) để hướng dẫn vào cuối hàng chờ (`API-65`, `Q74`). A29. Fallback đã đăng ký khi cửa sổ đăng ký còn mở được bảo lưu hạn (grandfathering, kích hoạt không kiểm tra lại `registration_closes_at`) cho tới `starts_at`, còn đăng ký Waiting List trực tiếp (`API-65`) vẫn bị chặn theo `registration_closes_at` (`ADR-034`).
+- **Đề xuất v1.8 — Ticket & Check-in (Proposed, mặc định đề xuất tách biệt yêu cầu người dùng ở 0.16).** A30. Chỉ bản ghi đã được duyệt (`attendee/registered` hoặc `speaker/approved`) mới được cấp vé `event_tickets` trong transaction duyệt (hoặc `backfill_event_tickets`); `GET` vé không bao giờ sinh hay xoay mã vé (`Q79`). A31. Điểm danh `event_check_ins` là bảng sự kiện bất biến (append-only) với tối đa 1 dòng mỗi `(event_id, user_id)`, không thêm trạng thái `checked_in` vào `event_participations` và không tác động `registered_count` / `approved_speaker_count`; lịch sử điểm danh giữ nguyên nếu sau đó người dùng hủy/rút/bị khóa (`Q83`, `ADR-036`). A32. Cửa sổ check-in cố định ở bản đầu là `[starts_at - 2 hours, ends_at)` theo đồng hồ UTC của backend trên event `published` (`Q82`). A33. Mã vé là định danh tham chiếu vào cửa (80-bit `OsRng`), không phải chứng chỉ xác thực hay bằng chứng căn cước; nhân sự đối chiếu tên và vai trò trên kết quả check-in với người có mặt tại cửa, và không có hàng đợi ghi check-in ngoại tuyến (`Q83`, `Q84`, `ADR-037`).
 
 ### 1.6. Quyết định kiến trúc quan trọng
 
@@ -484,6 +513,8 @@ Danh sách đầy đủ ở [mục 18](#18-assumptions--open-questions). Các qu
 | Chính sách sở hữu email (v1.6, Implemented) | Singleton DB `email_ownership_policies` + bảng audit append-only | ADR-031 |
 | **Waiting List & FIFO Promotion (Đề xuất v1.7)** | Trạng thái `'waitlisted'` trong `event_participations` + metadata FIFO ở `attendee_applications`; chặn bypass hàng chờ; tự động promote đồng bộ `waitlisted → pending` dưới khóa `events FOR UPDATE`; luôn bắt buộc Admin duyệt lên `registered` | **ADR-032, ADR-034 (Proposed)** |
 | **Attendee Fallback từ Speaker (Đề xuất v1.7)** | Bảng ý định tách biệt `speaker_submission_fallbacks` (không chạm `event_participations` khi Speaker `pending`); kích hoạt nguyên tử at-most-once khi Speaker bị `rejected`; lỗi fallback không làm kẹt từ chối Speaker; thông báo giao dịch qua outbox + v1.6 ownership policy | **ADR-033, ADR-035 (Proposed)** |
+| **Vé tham dự bền vững & Điểm danh tách biệt (Đề xuất v1.8)** | Cấp 1 vé `event_tickets` (`^[0-9A-F]{20}$`) cho mỗi `event_participations` được duyệt; ghi điểm danh append-only `event_check_ins` (`UNIQUE (event_id, user_id)`) tách khỏi trạng thái đăng ký và bộ đếm sức chứa | **ADR-036 (Proposed)** |
+| **QR SVG & Camera giải mã cục bộ trong SPA (Đề xuất v1.8)** | Tạo QR SVG tại trình duyệt (`qrcode.react`) và giải mã camera cục bộ (`qr-scanner` tải lười kèm worker dự phòng cùng origin) song hành với nhập mã vé thủ công dưới CSP chặt, không gửi khung hình/mã vé ra dịch vụ ngoài | **ADR-037 (Proposed)** |
 | Không dùng | Redis, Kafka, RabbitMQ, Kubernetes, microservices trong MVP | ADR-009, ADR-010 |
 
 ---
@@ -511,6 +542,13 @@ v1.7 hoàn thiện hành trình tham gia event theo hai chiều bổ trợ nhau 
 
 1. **Attendee Fallback Registration (Feature A):** Cho phép người dùng nộp/sửa đơn Speaker (`API-21`/`API-24`) đánh dấu hộp kiểm tùy chọn *(mặc định `false`)* xin tự động chuyển sang đăng ký Attendee nếu đơn Speaker bị Admin từ chối, kèm lý do Attendee hợp lệ (10–1000 ký tự). Ý định lưu tại bảng riêng `speaker_submission_fallbacks`; khi Speaker bị từ chối (`API-41`), transaction từ chối sẽ kích hoạt fallback **at-most-once** vào `pending` (nếu còn chỗ & không có hàng chờ), vào `waitlisted` (nếu đầy hoặc có hàng chờ), hoặc đánh dấu `unavailable` (nếu rơi vào Case C (`event_started` | `event_cancelled` | `event_completed` | `applicant_not_active` | `active_conflict` | `application_limit_reached`)), đồng thời áp dụng bảo lưu hạn đăng ký (`grandfathered` từ lúc chọn fallback trước `registration_closes_at`, miễn `now < starts_at`). Duyệt Speaker (`API-40`) và rút đơn Speaker (`API-25`) không bao giờ tạo đơn Attendee.
 2. **Waiting List công bằng (Feature B):** Mở rộng `event_participations.status` cho loại `attendee` thêm `'waitlisted'` (giữ nguyên tính duy nhất `uq_event_participations_active` trên `'registered','pending','approved','waitlisted'` và 0 sức chứa). Khi event đầy hoặc còn người đang chờ đủ điều kiện, `API-17` trả `409 event_full` (`waitlist_available: true`) và `API-65` nhận vào hàng chờ theo FIFO `(waitlisted_at ASC, id ASC)`. Khi chỗ trống phát sinh từ hủy/từ chối hoặc `API-32` cập nhật event (chỉ tăng `capacity` mới mở thêm slot), hệ thống đồng bộ promote các dòng đủ điều kiện từ `waitlisted → pending` ngay trong cùng transaction dưới khóa `events FOR UPDATE`, gửi thông báo `waitlist.promoted`, và yêu cầu Admin duyệt tường minh (`API-50`) trước khi trở thành `registered`. Admin có toàn quyền xem, promote (chuẩn FIFO hoặc override có lý do) và từ chối hàng chờ (`API-66..69`), trừ đơn/bản ghi của chính mình (`403`).
+
+### 1.10. Mở rộng đề xuất v1.8 — Vé tham dự & Check-in (Ticket & Check-in, Proposed)
+
+Đề xuất v1.8 bổ sung quy trình phát hành vé tham dự và điểm danh tại sự kiện theo nguyên tắc *"Generate, then edit — Use the batteries — Fat model, slim controller"*, không thêm hàng đợi mới, dịch vụ QR bên ngoài hay ứng dụng di động riêng:
+
+1. **Vé tham dự bền vững (`event_tickets`, `API-70`):** Mỗi bản ghi `event_participations` đủ điều kiện (`attendee/registered` hoặc `speaker/approved`) nhận đúng một mã vé ngẫu nhiên 20 ký tự hex viết hoa (`10` byte `OsRng`, hiển thị nhóm `XXXX-XXXX-XXXX-XXXX-XXXX`, payload QR `EH1:<ticket_id>`) ngay trong transaction duyệt (`API-50`, `API-40`) hoặc qua task `backfill_event_tickets` cho dữ liệu hiện có. Chủ vé mở vé tại `/me/participations/:participationId/ticket` (dựng `<QRCodeSVG>` cục bộ trong trình duyệt, ẩn QR nếu tư cách/sự kiện về sau không còn hợp lệ).
+2. **Điểm danh giao dịch theo sự kiện (`event_check_ins`, `API-71`, `API-72`):** Admin truy cập `/admin/check-in` trên điện thoại (HTTPS) hoặc máy tính, chọn sự kiện và thực hiện check-in bằng quét camera cục bộ (`qr-scanner` có worker dự phòng khi trình duyệt thiếu `BarcodeDetector`) hoặc nhập/dán mã vé thủ công. `event_check_ins::Model::admit` kiểm tra tư cách sống (`eligible`), trạng thái `published`, và cửa sổ đề xuất `[starts_at - 2 hours, ends_at)` dưới khóa giao dịch chuẩn, bảo đảm mỗi `(event_id, user_id)` chỉ có tối đa một biên nhận bất biến (`201 checked_in` lần đầu, `200 already_checked_in` cho mọi lần lặp lại) và giữ nguyên vẹn mọi bộ đếm sức chứa hiện hữu.
 
 ## 2. Functional Requirements
 
@@ -1104,6 +1142,23 @@ Tệp riêng tư với chủ đơn và Admin; chưa bao giờ công khai (Q37). 
 | FR-OWN-06 | **[v1.6]** User đã đăng nhập xem hiệu lực hai cài đặt (`API-64`) mà không lộ metadata quản trị; UI tài khoản & Admin hiển thị đúng mọi tổ hợp 4 trạng thái, giữ nút chứng minh hộp thư tự nguyện và không ẩn lỗi tải chính sách | API-64; TC-OWN-10..12; V69 |
 
 Mở rộng FR-ADM-01 bằng FR-AUL. `users.status` vẫn chỉ `active | suspended`; **không thêm pending_verification**. Verification suy ra từ timestamp, không suy luận queued/sent/delivered từ trạng thái này.
+
+### 2.10. Functional requirements — Đề xuất v1.8 (Vé tham dự & Check-in)
+
+> **Phân loại nguồn:** Các yêu cầu `FR-TKT-01`, `FR-TKT-02`, `FR-CHK-01`, `FR-CHK-02` phản ánh trực tiếp yêu cầu của người dùng (*QR + mã định danh trên vé của mọi Speaker/Attendee*, *mục Admin quét QR trên điện thoại hoặc nhập mã vé*); các điều kiện tư cách cụ thể, cửa sổ 2 giờ, giới hạn một lần/người/sự kiện và không hàng đợi ngoại tuyến (`FR-TKT-03`, `FR-TKT-04`, `FR-CHK-03..06`) là **mặc định đề xuất** (`0.16`, `18.9`).
+
+| ID | Yêu cầu | API / task / test / gate |
+|---|---|---|
+| `FR-TKT-01` | **[Yêu cầu người dùng + Mặc định Q79]** Phát hành tự động đúng 1 vé bền vững (`event_tickets`, `ticket_code` 20 ký tự hex viết hoa từ 10 byte `OsRng`, payload QR `EH1:<ticket_code>`) trong cùng transaction duyệt Attendee (`API-50` → `registered`) và duyệt Speaker (`API-40` → `approved`); retry duyệt trả lại đúng vé cũ; lỗi cấp vé làm rollback cả quyết định duyệt và bộ đếm | `API-40`, `API-50`; `TC-TKT-01..06`; `V78` |
+| `FR-TKT-02` | **[Yêu cầu người dùng]** Chủ vé đang `active` xem vé của chính mình qua `GET /api/v1/me/participations/{participation_id}/ticket` (`API-70`, pure read, không sinh vé mới khi `GET`), hiển thị cả mã QR (`<QRCodeSVG>`) và mã đọc được chia nhóm `XXXX-XXXX-XXXX-XXXX-XXXX` (giữ nguyên số `0` đầu); `SpeakerSubmissionView` của chủ đơn có thêm `participation_id` để liên kết đúng UUID bản ghi tham gia | `API-70`, `API-21..25`; `TC-TKT-07..10`, `TC-UI-CHK-01..04`; `V79`, `V81` |
+| `FR-TKT-03` | **[Mặc định đề xuất Q79/Q80]** Task `backfill_event_tickets` cấp vé theo lô 200 dòng (`participation.id ASC`) cho Attendee `registered` và Speaker `approved` của user `active` trên các event `published` có `ends_at > now()` (gồm sự kiện sắp và đang diễn ra), hỗ trợ `dry_run` và chạy lặp an toàn không gửi email | Task `backfill_event_tickets`; `TC-TKT-11..14`; `V78`, `V82` |
+| `FR-TKT-04` | **[Mặc định đề xuất Q79/Q80]** Đánh giá tư cách sống (`admission_status`: `eligible` \| `ineligible`, `blocked_reason`: `participation_ineligible` \| `participant_suspended` \| `event_cancelled` \| `event_completed` \| `event_not_published` \| `event_ended`). Đơn `pending`/`waitlisted` chưa cấp vé trả `409 ticket_not_issued`; vé từng được cấp nhưng nay mất tư cách vẫn trả lịch sử/mã vé cho chủ đơn nhưng UI ẩn QR và gắn nhãn không hợp lệ | `API-70`; `TC-TKT-08..10`, `TC-UI-CHK-02`; `V79`, `V81` |
+| `FR-CHK-01` | **[Yêu cầu người dùng]** Khu vực `/admin/check-in` cho Admin `active` dùng trên điện thoại và máy tính: chọn sự kiện (hoặc nhận sẵn `?event_id=`), quét mã QR cục bộ bằng camera sau (`qr-scanner` tải lười sau nút `"Bật camera"` + worker dự phòng cùng origin) hoặc nhập/dán `ticket_id` thủ công độc lập hoàn toàn với camera | `API-71`; `TC-UI-CHK-05..12`; `V81`, `V83` |
+| `FR-CHK-02` | **[Yêu cầu người dùng + Mặc định Q84]** Cả hai phương thức `qr` và `manual` đi qua cùng một endpoint giao dịch `POST /api/v1/admin/events/{event_id}/check-ins` (`API-71`), chuẩn hóa tới cùng `ticket_code` trong phạm vi sự kiện đang chọn (`404 ticket_not_found` như nhau cho mã lạ hoặc vé của sự kiện khác) và trả tên + loại tham gia để nhân sự đối chiếu trực tiếp với người có mặt | `API-71`; `TC-CHK-01..05`, `TC-SEC-CHK-01..04`; `V79`, `V80` |
+| `FR-CHK-03` | **[Mặc định đề xuất Q82]** Cửa sổ check-in cố định ở bản đầu là nửa khoảng UTC `[starts_at - 2 hours, ends_at)` trên sự kiện `published` (kiểm tra theo thời gian server thực dưới khóa `events FOR UPDATE`; quá `ends_at` bị chặn ngay cả khi `complete_past_events` chưa chạy; ngoài cửa sổ/trạng thái trả `409 check_in_unavailable` kèm `errors.reason` ∈ `not_published \| cancelled \| completed \| not_open \| ended`) | `API-71`; `TC-CHK-02`, `TC-CHK-03`; `V79` |
+| `FR-CHK-04` | **[Mặc định đề xuất Q83]** Độc nhất một bản ghi điểm danh bất biến mỗi người mỗi sự kiện (`uq_event_check_ins_person (event_id, user_id)` và `UNIQUE (ticket_id)`): lần đầu trả `201` (`result = "checked_in"`), mọi lần quét/nhập lặp lại hoặc vé mới sau nộp đơn lại của cùng người ở sự kiện đó trả `200` (`result = "already_checked_in"`) giữ nguyên timestamp, Admin và phương thức gốc | `API-71`; `TC-CHK-04..06`, `TC-CON-17..21`; `V79` |
+| `FR-CHK-05` | **[Mặc định đề xuất Q83]** Lịch sử điểm danh và thống kê toàn sự kiện qua `GET /api/v1/admin/events/{event_id}/check-ins` (`API-72`, phân trang + lọc `type=attendee\|speaker` + `summary {checked_in_total, checked_in_attendees, checked_in_speakers}`, không trả email). Điểm danh hoàn toàn độc lập với `event_participations.status`, `registered_count`, `approved_speaker_count`; hủy/rút/khóa sau khi đã check-in không xóa lịch sử điểm danh | `API-72`; `TC-CHK-07..09`; `V80` |
+| `FR-CHK-06` | **[Mặc định đề xuất Q83]** Không ghi nhận lạc quan (no optimistic attendance) và không có hàng đợi ghi ngoại tuyến (no offline write queue): khi timeout/mất mạng hiển thị `"Chưa xác nhận kết quả. Thử lại cùng mã vé."` để Admin thử lại an toàn nhờ tính idempotent phía server | `API-71`; `TC-UI-CHK-08`; `V81`, `V83` |
 
 ## 3. Non-Functional Requirements
 
@@ -1943,6 +1998,20 @@ Thêm bậc **users (id tăng dần) → user_avatars (id tăng dần) → INSER
   2. `email_ownership_policies` — `INSERT ... ON CONFLICT (id) DO NOTHING` (bảo đảm dòng singleton `id = 1` tồn tại), rồi `SELECT ... WHERE id = 1 FOR UPDATE`.
   3. `email_ownership_policy_audits` — `INSERT` (lá) chỉ cho từng khóa có `old_value != new_value`. Nếu không có khóa nào đổi giá trị (no-op), **không** ghi dòng audit nào và **không** ghi đè `updated_at` / `updated_by_user_id`.
 - Không transaction nào khóa `email_ownership_policies` trước `users`, nên không tạo chu trình deadlock với `admin_users`, `verify_account_manual`, `AuthEmailWorker` hay `reset_password` (5.6, 5.9).
+
+### 5.11. Backend, mô hình giao dịch và thứ tự khóa — Đề xuất v1.8 (Ticket & Check-in)
+
+- **Tổ chức theo quy ước "Fat model, slim controller" (`AGENTS.md`):**
+  - Toàn bộ nghiệp vụ chuẩn hóa mã vé (`normalize_ticket_id`, `parse_ticket_qr`), đánh giá tư cách sống, phát hành vé (`event_tickets::Model::issue_in_tx`), và ghi nhận điểm danh (`event_check_ins::Model::admit`) nằm trực tiếp trên `src/models/event_tickets.rs` và `src/models/event_check_ins.rs` — **không** tạo thêm tầng service trung gian mới.
+  - Hai luồng duyệt hiện có (`src/services/participation.rs::approve_in_tx_with_outbox` và `src/services/speaker_submissions.rs::approve`) cùng task `src/tasks/backfill_event_tickets.rs` gọi chung `event_tickets::Model::issue_in_tx`. Controller `tickets.rs` và `admin_check_ins.rs` chỉ giải mã input/extractor, gọi model và dựng view.
+  - `event_check_ins::Model::admit` tái sử dụng hẹp hạ tầng `services::begin_locking_tx` (`SET LOCAL lock_timeout = '3s'`) để giữ đồng nhất timeout chờ khóa và ánh xạ `503 service_unavailable`.
+- **Thứ tự khóa toàn cục cho Ticket & Check-in (bảo toàn bất biến 5.6, không chu trình deadlock):**
+  1. **Check-in (`API-71`, `event_check_ins::Model::admit`):**
+     `events FOR UPDATE` → *(tra cứu `event_tickets` theo `(ticket_code, event_id)` chỉ để tìm ID, chưa cấp quyền)* → `event_participations FOR UPDATE` → *(dòng chi tiết `attendee_applications` / `speaker_submissions` nếu đọc xác thực vai trò)* → `users` của `(participant ∪ admin)` **`FOR SHARE` theo `users.id` tăng dần, khử trùng lặp khi `participant.id == admin.id`** → kiểm tra lại `admin.role == 'admin'`, `admin.status == 'active'`, `admin.token_version == actor_token_version`, `participant.status == 'active'`, tư cách `attendee/registered` hoặc `speaker/approved`, `event.status == 'published'` và cửa sổ UTC `[starts_at - 2h, ends_at)` → ghi lá `INSERT INTO event_check_ins` (dùng `ON CONFLICT DO NOTHING` hoặc `SAVEPOINT` rồi đọc lại dòng thắng cuộc khi gặp xung đột `(event_id, user_id)` / `ticket_id`, tuyệt đối không truy vấn tiếp trên transaction PostgreSQL đã bị abort bởi lỗi unique).
+  2. **Phát hành vé khi duyệt (`API-50`, `API-40`) & Backfill (`backfill_event_tickets`):**
+     - Trong `API-50`/`API-40`: chạy sau khi đã giữ `events FOR UPDATE` → `event_participations FOR UPDATE` → bảng con → `users FOR SHARE`, ghi `event_tickets` ở bước lá trước commit (cùng nguyên tử với bộ đếm và `outbox_events`; các nhánh duyệt idempotent vẫn đảm bảo/trả về đúng vé gốc). Khi thử sinh `ticket_code` 10 byte từ `OsRng`, bọc mỗi lần chèn trong `SAVEPOINT` (hoặc chèn an toàn phân biệt rõ tái sử dụng `participation_id` với va chạm `ticket_code`), thử lại tối đa 5 lần khi trùng `ticket_code`, không retry lỗi DB bất kỳ và không nuốt va chạm mã thành tái sử dụng nhầm.
+     - Trong `backfill_event_tickets`: duyệt theo lô `200` dòng `participation.id ASC`; với từng ứng viên mở khóa `events` → `event_participations` → `users` theo đúng thứ tự toàn cục, đọc lại tư cách sống rồi gọi `issue_in_tx`.
+  3. **Vì sao không deadlock & lưu ý độ trễ:** Mọi đường ghi `event_tickets` và `event_check_ins` chỉ xuất hiện ở vị trí **lá** sau `events → event_participations → detail → users (id ASC)` và không transaction nào giữ khóa trên hai bảng mới rồi quay ngược lên khóa `users` hay `events`. Việc khóa `events FOR UPDATE` chủ đích tuần tự hóa check-in với hủy sự kiện, duyệt/rút đơn và hoàn tất sự kiện; cần đo độ trễ trước khi mở rộng cho địa điểm quy mô rất lớn và không nới lỏng khóa nếu chưa có bộ test đồng thời thay thế.
 
 ## 6. Database Design
 
@@ -3351,6 +3420,36 @@ Migration forward-only tiếp theo (`m20261601_000001_email_ownership_policies`)
 
 **Quản lý rủi ro phát hành & hoàn tác:** Chi tiết cutover không downtime logic / `--maintenance` và quy trình rollback an toàn bằng feature/binary (không chạy `down` xóa dữ liệu đang `waitlisted` hay `speaker_submission_fallbacks`) nằm ở **14.11**. Test chuyển đổi: `TC-MIG-13..15` (15.11).
 
+### 6.18. Schema & Migration — Đề xuất v1.8: `event_tickets` & `event_check_ins` (forward-only, Proposed)
+
+**Nguyên tắc:** chỉ bổ sung tiến (additive, forward-only) sau migration cuối hiện có trong `migration/src/lib.rs` (lưu ý các migration hiện hữu dùng nhãn tháng tổng hợp như `m20261702`, nên migration mới do `cargo loco generate migration` tạo phải được nối vào **cuối danh sách `migrations()`** thay vì sắp theo thứ tự chuỗi tên tệp); tái sinh entity bằng `cargo loco db entities` (không sửa tay `src/models/_entities/`). DDL đầy đủ tại **19.2.7**.
+
+1. **Bảng `event_tickets` (1:0..1 với `event_participations`):**
+   - `id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY`, `pid UUID NOT NULL UNIQUE`.
+   - `participation_id BIGINT NOT NULL UNIQUE REFERENCES event_participations(id) ON DELETE RESTRICT`: mỗi bản ghi tham gia đủ điều kiện có tối đa một vé bền vững duy nhất xuyên suốt vòng đời.
+   - `ticket_code VARCHAR(20) NOT NULL UNIQUE CHECK (ticket_code ~ '^[0-9A-F]{20}$')`: định danh vé chuẩn hóa đúng 20 ký tự hex viết hoa (80 bit ngẫu nhiên từ `OsRng`), không dùng `user_id`, email, `submission_id`, `participation.pid` hay ID tuần tự.
+   - `issued_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
+   - **Quy tắc định danh & chuẩn hóa:**
+     - Hiển thị cho người dùng dạng 5 cụm 4 ký tự (`7A2F-9C10-BD63-E084-52AC`), giữ nguyên các chữ số `0` ở đầu.
+     - Nhập thủ công (`normalize_ticket_id`): giới hạn đầu vào thô `<= 64` byte, cắt khoảng trắng ASCII hai đầu, bỏ dấu cách ASCII và dấu gạch ngang `-`, đổi chữ cái ASCII sang hoa, kiểm tra khớp đúng `^[0-9A-F]{20}$` (từ chối ký tự Unicode khác, dấu câu, chuỗi thừa hoặc khớp một phần).
+     - Payload QR (`parse_ticket_qr`): đúng định dạng có phiên bản `EH1:<20-ký-tự-hex-hoa>` (ví dụ `EH1:7A2F9C10BD63E08452AC`), không chứa URL, thông tin cá nhân hay JWT; từ chối phiên bản lạ (`EH2:...`) và chuỗi vượt ngưỡng; tuyệt đối không mở hay `fetch` nội dung quét được.
+
+2. **Bảng `event_check_ins` (bản ghi kiểm toán điểm danh bất biến, append-only):**
+   - `id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY`, `pid UUID NOT NULL UNIQUE`.
+   - `ticket_id BIGINT NOT NULL UNIQUE REFERENCES event_tickets(id) ON DELETE RESTRICT`.
+   - `event_id BIGINT NOT NULL REFERENCES events(id) ON DELETE RESTRICT` và `user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE RESTRICT`: **luôn được suy ra từ dòng `event_participations` đã khóa của vé**, không bao giờ nhận từ tham số danh tính của client.
+   - `checked_in_by BIGINT NOT NULL REFERENCES users(id) ON DELETE RESTRICT`: Admin `active` thực hiện check-in.
+   - `checked_in_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
+   - `method VARCHAR(16) NOT NULL CHECK (method IN ('qr', 'manual'))`: ghi nhận nguồn quét QR hay nhập mã thủ công để kiểm toán.
+   - `created_at TIMESTAMPTZ NOT NULL DEFAULT now()`, `updated_at TIMESTAMPTZ NOT NULL DEFAULT now()`.
+   - `CONSTRAINT uq_event_check_ins_person UNIQUE (event_id, user_id)`: bảo đảm ở tầng DB rằng mỗi người chỉ được điểm danh tối đa **một lần mỗi sự kiện**, kể cả khi từng hủy/rút rồi nộp đơn mới và được cấp vé thứ hai.
+   - `CREATE INDEX ix_event_check_ins_event_time ON event_check_ins(event_id, checked_in_at DESC, id DESC)`: phục vụ phân trang lịch sử `API-72`.
+
+3. **Tách biệt trạng thái & bảo vệ dữ liệu:**
+   - **Không** thêm giá trị `'checked_in'` vào `event_participations.status` và **không** tăng/giảm `events.registered_count` hay `events.approved_speaker_count`.
+   - Khi người tham dự hủy đăng ký, rút đơn Speaker, sự kiện bị hủy, hoặc tài khoản bị khóa sau thời điểm đã check-in: việc vào cửa mới bị chặn bởi kiểm tra tư cách sống, nhưng bản ghi `event_check_ins` và vé lịch sử **không bị xóa**.
+   - Bổ sung `event_check_ins` rồi `event_tickets` vào thứ tự `Hooks::truncate` (trước `event_participations`, `events`, `users`) cho môi trường kiểm thử, và thu hồi `DELETE` (cùng `UPDATE` trên `event_check_ins` nếu áp dụng chính sách append-only) khỏi `app_runtime` trong `harden.sql` nếu cập nhật phân quyền DB.
+
 ## 7. Authentication & Authorization
 
 > **Phạm vi v1.3.** Mục này giữ nguyên mô hình xác thực đã được kiểm chứng ở v1.2 (JWT HS512, `token_version`, request generation cho email xác minh và reset mật khẩu, ADR-012, ADR-014) và thay mô hình phân quyền. **Hiện trạng v1.2** (đã hiện thực trên `main`): ba vai trò nền tảng `user`, `speaker`, `admin`; Speaker là vai trò toàn cục, sở hữu event qua `events.speaker_id`. **Đích v1.3** (đã hiện thực ở M3, `m20261303_000001_transition_user_roles`): hai vai trò nền tảng `user`, `admin`; Speaker và Attendee là loại tham gia theo từng event (`event_participations.participation_type`); chỉ Admin quản lý event. **Chuyển đổi**: Phase M3 (đã hoàn thành 2026-11-15; vai trò, policy, endpoint), chi tiết ở 16.3. Sau M3, Admin có thể đổi vai trò `user`/`admin` của tài khoản khác qua API (commit `ce151f1`, xem ghi chú ở 7.9.1).
@@ -3629,6 +3728,11 @@ Thứ tự kiểm tra trong service: validation body (`400`, ở extractor, khô
 | **R25** | **[v1.7]** `API-41` (Fallback kích hoạt khi event vừa đúng lúc qua `starts_at` hoặc vừa đầy) | Đọc lại `events` dưới `events FOR UPDATE`: vừa qua `starts_at` → Case C `unavailable / event_started` (Speaker `rejected` vẫn thành công); vừa đầy → Case B `waitlisted` (vị trí FIFO tính theo `now()`) |
 | **R26** | **[v1.7]** Hai Admin cùng promote hàng chờ (`API-67` vs `API-67`, `API-67` vs `API-68`, hoặc `API-67` cùng lúc `API-69` từ chối) | Khóa `events FOR UPDATE`: `API-67` lặp lại trên dòng vừa promote vẫn ở `pending` trả `200` idempotent (nếu từng `promoted_at IS NOT NULL`); `API-67` vs `API-69` trả `409 registration_not_waitlisted` cho bên chậm; hai `API-68` chạy nối tiếp từng lô FIFO không promote trùng |
 | **R27** | **[v1.7]** Auto-promote (`API-20/32/51`) đồng thời với `API-45` (suspend ứng viên #1 trong hàng chờ) | Khóa `event_participations` + `attendee_applications` trước khi khóa tập `users ORDER BY id ASC FOR SHARE`: nếu `suspend` commit trước, auto-promote giữ nguyên #1 ở `waitlisted` (không mất FIFO khi mở khóa) và tự động promote ứng viên `active` #2 tiếp theo |
+| **R28** | **[v1.8]** Hai Admin quét QR và/hoặc nhập mã thủ công cho cùng một vé đồng thời (`API-71`) | Khóa `events FOR UPDATE` + `uq_event_check_ins_person` / `UNIQUE (ticket_id)` (an toàn qua savepoint / `ON CONFLICT DO NOTHING`): chỉ chèn đúng 1 dòng `event_check_ins`; một request trả `201 checked_in`, request còn lại trả `200 already_checked_in` với nguyên vẹn Admin, phương thức và timestamp ban đầu |
+| **R29** | **[v1.8]** Check-in (`API-71`) đồng thời với hủy sự kiện (`API-35`) | Tuần tự hóa dưới `events FOR UPDATE`: nếu hủy sự kiện commit trước, `admit` đọc `event.status = 'cancelled'` và từ chối `409 check_in_unavailable` (`reason = "cancelled"`) mà không ghi điểm danh |
+| **R30** | **[v1.8]** Check-in (`API-71`) đồng thời với người dùng hủy đăng ký (`API-20`) hoặc rút đơn Speaker (`API-25`) | Tuần tự hóa dưới `events FOR UPDATE` → `event_participations FOR UPDATE`: nếu hủy/rút commit trước, `admit` thấy `cancelled`/`withdrawn` và trả `409 participation_ineligible`; nếu check-in commit trước rồi người dùng mới hủy trước hạn, dòng `event_check_ins` lịch sử vẫn được giữ nguyên |
+| **R31** | **[v1.8]** Check-in (`API-71`) đồng thời với khóa tài khoản người tham dự/Admin (`API-45`) hoặc hạ quyền Admin (`API-49`) | Sau khi khóa `users (participant ∪ admin)` `FOR SHARE` theo `id ASC` (khử trùng lặp nếu cùng 1 user), `admit` kiểm tra lại `admin.role/status/token_version` và `participant.status`: nếu khóa/hạ quyền commit trước, từ chối bằng `401`/`403` (cho caller) hoặc `409 participant_suspended` (cho người tham dự) |
+| **R32** | **[v1.8]** Duyệt đơn (`API-40/50`) đồng thời với `backfill_event_tickets` trên cùng bản ghi tham gia | Cùng khóa `events → event_participations` và dùng `event_tickets::Model::issue_in_tx` chèn theo conflict `participation_id`: trả về cùng một `ticket_code` duy nhất, không lỗi `500` và không sinh mã vé thứ hai |
 
 Sơ đồ trình tự của R2 nằm ở 9.7; R19–R27 ở 9.13. Với R1 trở đi, "trước/sau" nghĩa là thứ tự giành khóa dòng `events` (hoặc `users` khi khóa tài khoản).
 
@@ -3708,6 +3812,8 @@ Ký hiệu: ✅ được phép, ❌ không, **Own** chỉ dữ liệu của chí
 | Recovery hỗ trợ khi chưa có ownership | ❌ | ❌ | ❌ (không có API; quy trình Operator Q66 chưa được duyệt; v1.6 không mở rộng `admin_manual`) |
 | **[v1.6]** Xem / cập nhật chính sách sở hữu email toàn cục (API-62/63) | ❌ | ❌ | ✅ (Admin `active` + account verified, kiểm tra lại dưới khóa `FOR UPDATE`) |
 | **[v1.6]** Xem hiệu lực chính sách sở hữu email của hệ thống (API-64) | ❌ | ✅ (`CurrentUser`, chỉ 2 boolean hiệu lực) | ✅ (cùng endpoint `/me/email-ownership-policy`) |
+| **[v1.8]** Xem vé tham dự của chính mình (`API-70`) | ❌ | Own (`CurrentUser` active; `404` nếu của người khác, `409 ticket_not_issued` nếu chưa cấp vé) | Own (qua `/me/*`; Admin không đọc vé người khác bằng `API-70`) |
+| **[v1.8]** Thực hiện check-in bằng QR / mã vé thủ công & xem lịch sử điểm danh sự kiện (`API-71`, `API-72`) | ❌ | ❌ | ✅ (Admin `active` kiểm tra lại dưới khóa; cho phép check-in cả vé hợp lệ của chính Admin nếu khóa `users` khử trùng lặp `id`) |
 
 #### 7.13.2. Theo quan hệ với một event (loại tham gia)
 
@@ -3723,6 +3829,7 @@ Cột là quan hệ của **chính actor** với event đó, độc lập với 
 | Rời hàng chờ / Rút đơn / Hủy đăng ký (`API-20` hoặc `API-25`) | ✅ (`API-20`, < `starts_at`) | ✅ (`API-20`, < `starts_at`) | ✅ (`API-20`, trong hạn hủy) | ✅ (`API-25`, < `starts_at`) | ✅ (`API-25`, < `starts_at`) | — | — |
 | Nộp đơn Attendee (`API-17`), vào Waiting List (`API-65`) hoặc nộp Speaker (`API-21`) | ❌ (`already_waitlisted` / `participation_conflict`) | ❌ (`already_applied` / `participation_conflict`) | ❌ (`already_registered` / `participation_conflict`) | ❌ (`participation_conflict`) | ❌ (`participation_conflict`) | ✅ (nếu mở cửa sổ & < 5 đơn Attendee) | ✅ |
 | Xuất hiện trong chương trình công khai (`API-16`) | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ | — |
+| **[v1.8]** Có vé hợp lệ (`admission_status = eligible`) & đủ điều kiện check-in trong cửa sổ `[starts_at - 2h, ends_at)` (`API-70`, `API-71`) | ❌ (`409 ticket_not_issued` / `participation_ineligible`) | ❌ (`409 ticket_not_issued` / `participation_ineligible`) | ✅ (cấp vé lúc duyệt) | ❌ (`409 ticket_not_issued` / `participation_ineligible`) | ✅ (cấp vé lúc duyệt) | ❌ (`ineligible`, ẩn QR; giữ lịch sử nếu từng cấp vé) | ❌ (`404`) |
 | Xem đơn, `reason`, ghi chú của người khác; quản lý event/hàng đợi | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ (chỉ Admin, 7.13.1) |
 
 > **Hiện trạng v1.2** (đã hiện thực, thay thế bởi 7.13.1 và 7.13.2). Ma trận có cột Speaker: Speaker xem được event `draft` của mình ("Owner"), xem `online_url` nếu là Owner, tạo event với `speaker = mình`, sửa/xóa draft/publish/hủy event mình phụ trách, xem danh sách người tham dự không có email; User gửi đơn Speaker, Admin duyệt/từ chối đơn và thu hồi quyền Speaker, Speaker sửa hồ sơ Speaker của mình; Admin chọn và đổi `speaker_id`. Mọi dòng này thuộc mô hình vai trò Speaker toàn cục và bị loại ở M3 (và M2 cho phần quản lý event).
@@ -3917,7 +4024,7 @@ Header `Idempotency-Key` tổng quát không có trong MVP (Q9): các thao tác 
 
 ### 8.2. Danh mục endpoint
 
-**Danh mục tổng hợp:** **64 endpoint đã hiện thực trên `main`** (`API-01..64`: 49 baseline v1.3 + 4 v1.4 + 8 v1.5 + 3 v1.6) + **5 endpoint Đề xuất v1.7 (`API-65..69`, Proposed — chưa hiện thực)** = **69 endpoint nghiệp vụ**, chưa tính health/fallback/alias.
+**Danh mục tổng hợp:** **64 endpoint đã hiện thực trên `main`** (`API-01..64`: 49 baseline v1.3 + 4 v1.4 + 8 v1.5 + 3 v1.6) + **5 endpoint Đề xuất v1.7 (`API-65..69`, Proposed — chưa hiện thực)** = **69 endpoint nghiệp vụ**, chưa tính health/fallback/alias. **Đề xuất v1.8 (Ticket & Check-in, 8.22)** bổ sung thêm **3 endpoint `API-70..72` (`Proposed`)** — kiểm tra ngày 2026-11-17 xác nhận `API-70..72` đang trống, nâng mục tiêu cuối cùng lên **72 endpoint nghiệp vụ** nếu không có bổ sung xen giữa.
 
 Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.2 (— là mới từ v1.3 trở đi); xem 16.3 cho số phận từng endpoint.
 
@@ -3992,6 +4099,9 @@ Cột "v1.2" là số thứ tự của endpoint tương ứng ở danh mục v1.
 | **API-67** | **POST** | `/api/v1/admin/waitlist/{registration_id}/promote` | **Proposed v1.7:** Admin promote `waitlisted → pending` (chuẩn FIFO hoặc override có lý do) | `can_promote_waitlist_entry` | **200** | — |
 | **API-68** | **POST** | `/api/v1/admin/events/{event_id}/waitlist/promote-next` | **Proposed v1.7:** Admin promote tối đa `N` bản ghi FIFO đầu tiên của event sang `pending` | `can_manage_waitlist` + `can_promote_waitlist_entry` | **200** | — |
 | **API-69** | **POST** | `/api/v1/admin/waitlist/{registration_id}/reject` | **Proposed v1.7:** Admin từ chối trực tiếp từ Waiting List kèm `review_note` | `can_reject_waitlist_entry` | **200** | — |
+| **API-70** | **GET** | `/api/v1/me/participations/{participation_id}/ticket` | **Proposed v1.8:** Chủ sở hữu `active` đọc vé tham dự bền vững, tư cách sống và thời điểm check-in (`Cache-Control: no-store`, pure read) | `CurrentUser` + Own (`user_id = actor`) | **200** | — |
+| **API-71** | **POST** | `/api/v1/admin/events/{event_id}/check-ins` | **Proposed v1.8:** Admin `active` thực hiện check-in bằng mã QR (`EH1:...`) hoặc `ticket_id` thủ công trong cửa sổ `[starts_at - 2h, ends_at)` (`Cache-Control: no-store`) | `RequireAdmin` + kiểm tra khóa trong `Model::admit` | **201 / 200** | — |
+| **API-72** | **GET** | `/api/v1/admin/events/{event_id}/check-ins` | **Proposed v1.8:** Admin `active` xem lịch sử điểm danh phân trang, lọc `type` và `summary` theo vai trò của sự kiện (`Cache-Control: no-store`, không trả email) | `RequireAdmin` | **200** | — |
 
 | — | GET | `/_ping`, `/_health`, `/_readiness` | Health check [Loco] | Public (chỉ mở trong mạng nội bộ/LB) | 200 / 503 | — |
 
@@ -4522,6 +4632,7 @@ Nhờ dùng chung `API-20`, nếu auto-promotion vừa thăng hạng `waitlisted
   - `activated_registration_id` (`uuid | null`) và `activated_participation_status` (`"waitlisted" | "pending" | "registered" | "rejected" | "cancelled" | null`): đọc trực tiếp qua `JOIN event_participations` từ `activated_participation_id` (nguồn sự thật duy nhất).
 - `review_note` hiện cho chủ đơn là phản hồi của Admin; `notes_to_admin` và `attendee_fallback.reason` chỉ chủ đơn và Admin thấy.
 - `file`: `SubmissionFileView` của tệp `active` hoặc `null`. `can_edit` = `can_edit_own_submission`. `can_manage_files` = `can_manage_own_submission_files`.
+- **[Đề xuất v1.8 — Ticket & Check-in]:** Phiên bản chủ đơn (`SpeakerSubmissionView`, `API-21..25`) bổ sung trường `participation_id` (`uuid` là `event_participations.pid` của dòng `speaker`) để giao diện liên kết chính xác tới `/me/participations/{participation_id}/ticket` (`API-70`); `id` của đơn vẫn giữ nguyên là `speaker_submissions.pid` (tuyệt đối không hoán đổi hai UUID này) và các DTO chương trình công khai (`API-16`) không thay đổi.
 - Phiên bản Admin (`API-39`, `API-40`, `API-41`) thêm `applicant {id, name, email}` và `reviewed_by {id, name}` và bỏ `can_edit`, `can_manage_files`.
 
 `SubmissionFileView`:
@@ -4922,8 +5033,9 @@ flowchart TD
 | Form đơn đăng ký / Tham gia Waiting List | Hộp thoại hoặc `/events/<id>/register` | API-17 (hoặc **API-65** khi `waitlist_available = true`) | Ô "Lý do tham gia" bắt buộc (10–1000 ký tự, đếm ký tự). Khi gọi `API-17`: thành công báo "Đơn đang chờ Admin duyệt, suất chưa được giữ"; nếu `409 event_full` kèm `errors.waitlist_available = true`, chuyển thẳng sang luồng **"Tham gia danh sách chờ (`API-65`)"** ngay trong hộp thoại mà không mất nội dung lý do vừa nhập; thành công `API-65` hiển thị huy hiệu "Đang ở vị trí #`waitlist_position` trong danh sách chờ (không giữ suất)" | Đăng nhập |
 | Form chủ đề Speaker (Tạo & Sửa) | `/events/<id>/apply` & form sửa trên `/me/submissions/<id>` | API-21, API-24 | Các trường đơn trình bày (8.8.2) + **[v1.7]** khối tùy chọn **"Đăng ký Attendee dự phòng"**: hộp kiểm *"Nếu đơn trình bày của tôi bị từ chối, tôi muốn đăng ký tham dự sự kiện này với tư cách Attendee."* (**mặc định bỏ chọn**). Khi bật: mở rộng ô bắt buộc **"Lý do tham dự dự phòng"** (10–1000 ký tự, bộ đếm ký tự). Nếu `registration_window.is_open = false`, vô hiệu hóa việc bật mới kèm ghi chú hết hạn đăng ký; nếu đã chọn fallback trước hạn và đang sửa khi `pending`, giữ hộp kiểm và cho sửa lý do | Đăng nhập |
 | Bộ tải tệp (sau khi đơn đã tạo) | Trong chi tiết đơn | API-26, 27, 28, 29 | Máy trạng thái bên dưới | Chủ đơn, `can_manage_files` |
-| Tham gia của tôi | `/me/participations` | API-18, API-20, API-22 | Hai phần "Đăng ký tham dự & Danh sách chờ" (`waitlisted`, `pending`, `registered`, `rejected`, `cancelled`, `waitlist_expired`, `application_expired`, hiển thị `waitlist_position`, huy hiệu nguồn "Từ đơn Speaker dự phòng" nếu `source_type = 'speaker_fallback'`, nút **"Rời danh sách chờ"** / **"Rút đơn"** / **"Hủy đăng ký"** qua `API-20`) và "Đơn trình bày" (hiển thị tóm tắt `attendee_fallback`: Đã đăng ký dự phòng / Đã kích hoạt / Không khả dụng + lý do); bộ lọc server-side SQL (`status`, `time`, `sort`) | Đăng nhập |
-| Đơn của tôi / chi tiết đơn Speaker | `/me/submissions/<id>` | API-23, 24, 25 | Huy hiệu trạng thái, `review_note`, nút Sửa (`can_edit`), Rút (`API-25`, hộp thoại xác nhận nêu rõ *"Rút đơn Speaker sẽ hủy luôn ý định đăng ký Attendee dự phòng nếu có"*), tệp hiện hành, và **[v1.7]** thẻ **"Đăng ký Attendee dự phòng"** hiện trạng thái ý định, lý do đã nhập, lý do không khả dụng (`outcome_reason`), hoặc liên kết thẳng tới bản ghi Attendee/Waiting List (`activated_registration_id`, `activated_participation_status`) | Chủ đơn |
+| Tham gia của tôi | `/me/participations` | API-18, API-20, API-22 | Hai phần "Đăng ký tham dự & Danh sách chờ" (`waitlisted`, `pending`, `registered`, `rejected`, `cancelled`, `waitlist_expired`, `application_expired`, hiển thị `waitlist_position`, huy hiệu nguồn "Từ đơn Speaker dự phòng" nếu `source_type = 'speaker_fallback'`, nút **"Rời danh sách chờ"** / **"Rút đơn"** / **"Hủy đăng ký"** qua `API-20`) và "Đơn trình bày" (hiển thị tóm tắt `attendee_fallback`: Đã đăng ký dự phòng / Đã kích hoạt / Không khả dụng + lý do); **[Đề xuất v1.8]** nút **"Xem vé"** dẫn tới `/me/participations/:participationId/ticket` cho dòng `registered`/`approved` hoặc dòng lịch sử từng được cấp vé (đơn `pending`/`waitlisted` không hiện QR vé); bộ lọc server-side SQL (`status`, `time`, `sort`) | Đăng nhập |
+| Đơn của tôi / chi tiết đơn Speaker | `/me/submissions/<id>` | API-23, 24, 25 | Huy hiệu trạng thái, `review_note`, nút Sửa (`can_edit`), Rút (`API-25`, hộp thoại xác nhận nêu rõ *"Rút đơn Speaker sẽ hủy luôn ý định đăng ký Attendee dự phòng nếu có"*), tệp hiện hành, **[Đề xuất v1.8]** nút **"Xem vé"** (`/me/participations/<participation_id>/ticket`) khi đơn đã `approved` / từng cấp vé, và **[v1.7]** thẻ **"Đăng ký Attendee dự phòng"** hiện trạng thái ý định, lý do đã nhập, lý do không khả dụng (`outcome_reason`), hoặc liên kết thẳng tới bản ghi Attendee/Waiting List (`activated_registration_id`, `activated_participation_status`) | Chủ đơn |
+| **[Đề xuất v1.8]** Vé tham dự của tôi | `/me/participations/:participationId/ticket` | API-70 | Bảo vệ bởi `RequireAuth`; chỉ tải khi mở trang (không gọi theo từng dòng danh sách), xác thực lại khi `focus`/`visibilitychange`, xóa dữ liệu vé khi đăng xuất/đổi phiên, không lưu `localStorage`/`sessionStorage`/SW. Hiển thị tên người tham dự, sự kiện/thời gian (`formatEventDateTime`), cửa sổ check-in, huy hiệu vai trò, `<QRCodeSVG>` đen-trên-trắng `>= 240px` kèm quiet zone 4 module (chỉ hiện khi `admission_status = 'eligible'`, không gắn logo giữa), mã vé 5 cụm 4 ký tự (`XXXX-XXXX-XXXX-XXXX-XXXX`) + nút sao chép, trạng thái tư cách / `blocked_reason` và `checked_in_at`; `409 ticket_not_issued` hiển thị trạng thái chưa cấp vé | Chủ đơn |
 | Chương trình và Speaker đã duyệt | Tab trong chi tiết event | API-16 | Rỗng ("Chương trình sẽ được cập nhật"), danh sách chủ đề và Speaker đã duyệt | Công khai |
 | Tài khoản | `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`, `/me`, `/me/email-ownership` | API-01..13, API-58..59, API-64 | Như hợp đồng 7.2–7.7, 7.14, 7.15, 8.19, 8.20 | Theo từng trang |
 
@@ -4956,6 +5068,7 @@ Nút trên chi tiết event theo `viewer.participation`:
 | Speaker và chủ đề đã duyệt | Tab trong `/admin/events/<id>` | API-38 (`status=approved`) | Danh sách; không có thao tác gỡ trong MVP (Q42) |
 | User & email lỗi | `/admin/users`, `/admin/users/:userId`, `/admin/notifications` | API-43..49, API-57, API-62/64 | Như v1.2 + v1.5/v1.6 (`AdminUsersPage.tsx`, `AdminUserDetailPage.tsx`) |
 | Cài đặt hệ thống (chính sách sở hữu email) | `/admin/settings` | API-62, API-63 | Hai switch `role="switch"` độc lập, cảnh báo bảo mật, lịch sử audit (v1.6 Implemented) |
+| **[Đề xuất v1.8]** Check-in sự kiện | `/admin/check-in` & hành động **"Check-in"** từ `/admin/events/<id>` (`?event_id=<id>`) | API-30, API-71, API-72 | Bảo vệ bởi `RequireAdmin`; bố cục 1 cột ưu tiên điện thoại (`sự kiện & cửa sổ [starts_at - 2h, ends_at)` → `QrScannerPanel` camera sau tải lười sau nút `"Bật camera"` + tạm dừng đồng bộ chờ `"Quét vé tiếp theo"` → form nhập/dán `ticket_id` thủ công độc lập camera → `CheckInResult` `role="status"` hiện `"Check-in thành công"` / `"Đã check-in"` kèm tên & vai trò đối chiếu / lỗi / `"Chưa xác nhận kết quả. Thử lại cùng mã vé."` → thống kê `summary` & danh sách điểm danh phân trang + nút `"Làm mới"`). Vùng chạm `>= 48px`, chữ điều khiển `>= 16px`, tắt camera ngay khi ẩn tab/đổi sự kiện/rời trang/đăng xuất |
 
 **Máy trạng thái của bộ tải tệp.**
 
@@ -5607,6 +5720,109 @@ Tất cả endpoint dưới đây đặt `Cache-Control: no-store` và không l�
   - Chuyển `event_participations.status = 'rejected'`, cập nhật `reviewed_by = actor.id`, `reviewed_at = now()`, `review_note`.
   - Giải phóng slot trong `uq_event_participations_active`, giữ `events.registered_count` không đổi.
   - Ghi outbox `attendee_application.reviewed` (`decision = "rejected"`, `dedupe_key = "attendee_application_reviewed:<a.id>:rejected"`, nhất quán §10.15/§10.18).
+
+### 8.22. Vé tham dự & Check-in APIs (Đề xuất v1.8, API-70..API-72)
+
+> **Trạng thái tài liệu:** Nhóm `API-70..72` và trường cộng thêm `participation_id` trên `SpeakerSubmissionView` của chủ đơn (`8.8.1`) thuộc thiết kế **Proposed (`v1.8`)**, nâng mục tiêu danh mục lên **72 endpoint nghiệp vụ** sau `API-01..69`. Cả ba endpoint bắt buộc trả `Cache-Control: no-store`, dùng JWT Bearer (`CurrentUser` / `RequireAdmin`), và tuyệt đối không ghi `ticket_id`, `qr_payload` hay họ tên người tham dự vào log request/tracing/analytics.
+
+#### 8.22.1. `API-70` — `GET /api/v1/me/participations/{participation_id}/ticket` (Xem vé của chủ sở hữu)
+
+- **Actor & Quyền:** `CurrentUser` (`active`); truy vấn SQL kết hợp `event_participations.pid = participation_id AND event_participations.user_id = actor.id`.
+  - Bản ghi không tồn tại hoặc thuộc người khác (kể cả khi người gọi là Admin): `404 not_found`.
+  - Bản ghi của chính mình nhưng chưa từng được cấp vé (`pending`, `waitlisted`, `rejected` chưa duyệt): `409 ticket_not_issued`.
+  - **Pure read:** không bao giờ cấp vé mới hoặc đổi `ticket_code` trong `GET`.
+- **Response (`200 OK`, `Cache-Control: no-store`):**
+  ```json
+  {
+    "ticket_id": "7A2F9C10BD63E08452AC",
+    "qr_payload": "EH1:7A2F9C10BD63E08452AC",
+    "participation_id": "ed546770-27db-4a0d-b841-39a342c85291",
+    "participant": { "name": "Nguyen An", "type": "speaker" },
+    "event": {
+      "id": "5b166c36-f283-41c4-8fc2-7a034348c98d",
+      "title": "Community sharing",
+      "starts_at": "2026-12-20T02:00:00Z",
+      "ends_at": "2026-12-20T05:00:00Z",
+      "timezone": "Asia/Ho_Chi_Minh"
+    },
+    "issued_at": "2026-12-01T00:00:00Z",
+    "admission_status": "eligible",
+    "blocked_reason": null,
+    "check_in_opens_at": "2026-12-20T00:00:00Z",
+    "check_in_closes_at": "2026-12-20T05:00:00Z",
+    "checked_in_at": null
+  }
+  ```
+- **Ngữ nghĩa các trường trạng thái:**
+  - `admission_status`: `"eligible"` hoặc `"ineligible"` tính từ trạng thái sống của bản ghi tham gia (`attendee/registered` hoặc `speaker/approved`), tài khoản (`active`) và sự kiện (`published` và `now < ends_at`) — **không** bị đánh dấu `"ineligible"` chỉ vì chưa mở cửa sổ 2 giờ (vé sự kiện sắp tới vẫn hiển thị QR trước giờ mở cửa).
+  - `blocked_reason`: `null` khi `"eligible"`, hoặc một trong `"participation_ineligible" | "participant_suspended" | "event_cancelled" | "event_completed" | "event_not_published" | "event_ended"`. Khi `"ineligible"`, SPA ẩn `<QRCodeSVG>` và gắn nhãn vé không hợp lệ nhưng vẫn hiển thị mã vé 5×4 và lịch sử `checked_in_at`.
+  - `checked_in_at`: thời điểm người này đã điểm danh tại sự kiện (kể cả qua một vé hợp lệ trước đó của cùng `(event_id, user_id)`).
+
+#### 8.22.2. `API-71` — `POST /api/v1/admin/events/{event_id}/check-ins` (Thực hiện check-in bằng QR hoặc mã vé)
+
+- **Actor & Quyền:** `RequireAdmin` tại HTTP boundary; `event_check_ins::Model::admit` kiểm tra lại `admin.role == 'admin'`, `admin.status == 'active'`, `admin.token_version == JWT.tv` sau khi khóa `users FOR SHARE`.
+- **Request Body (`application/json`, enum gắn thẻ `#[serde(tag = "method", rename_all = "snake_case", deny_unknown_fields)]`):**
+  - Phương thức QR (`<=` giới hạn độ dài an toàn, đúng tiền tố `EH1:` + 20 ký tự hex hoa):
+    ```json
+    { "method": "qr", "qr_payload": "EH1:7A2F9C10BD63E08452AC" }
+    ```
+  - Phương thức thủ công (`<= 64` byte thô, chuẩn hóa bỏ khoảng trắng/gạch ngang ASCII + viết hoa → khớp `^[0-9A-F]{20}$`):
+    ```json
+    { "method": "manual", "ticket_id": "7A2F-9C10-BD63-E084-52AC" }
+    ```
+  - Từ chối khóa lạ, trộn lẫn hai nhánh (`qr_payload` đi kèm `method: "manual"`), giá trị rỗng hoặc vượt ngưỡng bằng `400 invalid_request` / `400 validation_failed`.
+- **Response (`201 Created` cho lần check-in mới; `200 OK` khi đã check-in trước đó; `Cache-Control: no-store`):**
+  ```json
+  {
+    "result": "checked_in",
+    "ticket_id": "7A2F9C10BD63E08452AC",
+    "participant": { "name": "Nguyen An", "type": "speaker" },
+    "check_in": {
+      "id": "7f1c050b-51ee-4307-8d20-2b03100314c2",
+      "checked_in_at": "2026-12-20T01:15:00Z",
+      "method": "qr",
+      "checked_in_by": { "id": "9ec82871-d806-43dd-9871-40e7a8060729", "name": "Admin" }
+    }
+  }
+  ```
+  - Khi trùng lặp `(event_id, user_id)` (hoặc cùng `ticket_id`): trả `200 OK` với `"result": "already_checked_in"`; `ticket_id`/`participant` phản ánh vé vừa trình (sau khi vé đó vượt qua kiểm tra tư cách và cửa sổ), còn `check_in` **luôn giữ nguyên biên nhận gốc** (`checked_in_at`, `method`, `checked_in_by` ban đầu, không bao giờ ghi đè).
+- **Bảng lỗi ổn định của `API-71`:**
+  - `400 validation_failed` (hoặc `invalid_request`): UUID sự kiện, `ticket_id`, phiên bản QR hoặc JSON body sai quy cách.
+  - `401` / `403`: thiếu/hết hạn/thu hồi JWT, caller không phải Admin hoặc bị khóa.
+  - `404 ticket_not_found` (hoặc `not_found` khi `event_id` không tồn tại): mã vé không tồn tại hoặc thuộc sự kiện khác sự kiện đang chọn (không tiết lộ thông tin chéo sự kiện).
+  - `409 participation_ineligible`: bản ghi tham gia của vé không ở trạng thái `attendee/registered` hoặc `speaker/approved` (bao gồm `pending`, `waitlisted`, `rejected`, `cancelled`, `withdrawn`).
+  - `409 participant_suspended`: tài khoản người tham dự đang bị khóa (`suspended`).
+  - `409 check_in_unavailable`: sự kiện không đủ điều kiện mở cửa, kèm `errors.reason` ∈ `"not_published" | "cancelled" | "completed" | "not_open" | "ended"`.
+  - `503 service_unavailable` (`Retry-After: 1`): quá thời gian chờ khóa hoặc DB tạm thời không sẵn sàng.
+
+#### 8.22.3. `API-72` — `GET /api/v1/admin/events/{event_id}/check-ins` (Lịch sử điểm danh & thống kê vai trò)
+
+- **Actor & Quyền:** `RequireAdmin` (`Cache-Control: no-store`). `event_id` không phải UUID hợp lệ trả `400 validation_failed`; `event_id` không tồn tại trả `404 not_found`.
+- **Query Parameters:** `page` (mặc định `1`), `page_size` (mặc định `20`, tối đa `100`), `type` tùy chọn (`attendee` | `speaker`, giá trị khác → `400 validation_failed`). Sắp xếp cố định `(checked_in_at DESC, id DESC)` trên `ix_event_check_ins_event_time`.
+- **Response (`200 OK`, phần tử biên nhận làm phẳng đồng bộ với các endpoint danh sách `src/views/`):**
+  ```json
+  {
+    "data": [
+      {
+        "id": "7f1c050b-51ee-4307-8d20-2b03100314c2",
+        "ticket_id": "7A2F9C10BD63E08452AC",
+        "participant": { "name": "Nguyen An", "type": "speaker" },
+        "checked_in_at": "2026-12-20T01:15:00Z",
+        "method": "qr",
+        "checked_in_by": { "id": "9ec82871-d806-43dd-9871-40e7a8060729", "name": "Admin" }
+      }
+    ],
+    "meta": { "page": 1, "page_size": 20, "total_pages": 1, "total_items": 1 },
+    "summary": {
+      "checked_in_total": 1,
+      "checked_in_attendees": 0,
+      "checked_in_speakers": 1
+    }
+  }
+  ```
+  - `summary`: `{ "checked_in_total", "checked_in_attendees", "checked_in_speakers" }` tính bằng truy vấn tổng hợp trên **toàn bộ sự kiện** (độc lập với `page` và bộ lọc `type`), phân loại vai trò dựa trên bản ghi tham gia gốc của `ticket_id` đã check-in.
+  - Mỗi phần tử trong `data[]` chứa biên nhận điểm danh làm phẳng (`id`, `ticket_id`, `participant { name, type }`, `checked_in_at`, `method`, `checked_in_by { id, name }`) — **tuyệt đối không trả `email`**.
+  - Tổng điểm danh là lịch sử tham dự thực tế, không phải `registered_count` hay `approved_speaker_count`; giao diện làm mới sau check-in thành công/trùng, khi đổi trang/lọc và qua nút `"Làm mới"` tường minh (không cần polling nền).
 
 ## 9. Business Workflows
 
@@ -8428,6 +8644,23 @@ Policy can_verify_account riêng với attendee approval; tx reauthorization/tv 
    - Số lần vào Waiting List trực tiếp (`API-65`) và fallback được tính vào hạn mức `settings.registration.max_applications_per_event`, kết hợp edge rate limit (`10 req/min/IP`, burst `5`) cho `POST /api/v1/events/*/waitlist`, ngăn chặn hành vi hủy-rồi-nộp-lại làm ngập hàng đợi Admin.
    - Thông báo `waitlist_joined`, `waitlist_promoted`, `speaker_fallback_unavailable` dùng chung kiểm tra `require_email_ownership_for_event_emails` (fail closed) của `v1.6` (10.17, 10.18).
 
+### 11.22. Bảo mật, CSP, Camera & Quyền riêng tư cho Vé tham dự và Check-in — Đề xuất v1.8
+
+1. **Định danh vé ngẫu nhiên & chống BOLA / lộ chéo sự kiện:**
+   - `ticket_code` sinh từ `10` byte `OsRng` (80 bit entropy, `^[0-9A-F]{20}$`); nếu nguồn ngẫu nhiên hệ điều hành lỗi thì trả lỗi ứng dụng, tuyệt đối không fallback sang chuỗi đoán được. Mã vé chỉ là tham chiếu vào cửa, không bao giờ là credential đăng nhập hay khóa tra cứu dữ liệu công khai.
+   - `API-70` ràng buộc `event_participations.user_id = actor.id` ngay trong truy vấn SQL (`404 not_found` cho mọi người khác kể cả Admin). `API-71` tra cứu trong phạm vi `event_id` đã chọn và trả cùng một mã `404 ticket_not_found` cho mã không tồn tại lẫn vé thuộc sự kiện khác, không tiết lộ tên sự kiện hay người tham dự khác.
+   - Các endpoint công khai (`API-14..16`) không bao giờ trả `ticket_id`, `qr_payload` hay trạng thái điểm danh; `API-72` không trả `email` của người tham dự.
+2. **Kiểm soát bộ nhớ đệm, lưu trữ trình duyệt & nhật ký nhạy cảm:**
+   - Cả ba endpoint `API-70..72` trả `Cache-Control: no-store`. SPA không lưu vé trong `localStorage`, `sessionStorage` hay Service Worker cache, và xóa ngay state vé trong bộ nhớ khi người dùng đăng xuất hoặc đổi phiên xác thực.
+   - Không ghi `ticket_id`, `qr_payload`, khung hình/văn bản giải mã từ camera, định danh thiết bị camera, hay tên người tham dự vào request-body logging, `tracing` hoặc analytics; log vận hành chỉ giữ `request_id`, `event_id` (UUID), mã kết quả và thời gian xử lý.
+3. **Tạo & giải mã QR hoàn toàn cục bộ, HTTPS & header bảo mật (`config/production.yaml`):**
+   - QR của vé được render thành `<QRCodeSVG>` ngay trong SPA (`qrcode.react`), và camera của Admin giải mã cục bộ trên thiết bị (`qr-scanner` tải lười chỉ khi mở camera, kèm worker dự phòng cục bộ khi trình duyệt không có `BarcodeDetector`) — **không** gửi mã vé hay hình ảnh camera tới bất kỳ dịch vụ bên ngoài nào.
+   - Truy cập camera trên điện thoại bắt buộc ngữ cảnh an toàn HTTPS (`https://...`; `http://<LAN-IP>` không hợp lệ cho `getUserMedia`). Giao diện giải thích rõ mục đích giải mã QR cục bộ trước nút `"Bật camera"`, dùng `<video playsInline muted>` và không bao giờ xin quyền microphone.
+   - **Tương thích CSP & `Permissions-Policy`:** giữ nguyên `script-src 'self'` và `style-src 'self'` (dùng CSS class trong `tickets.css`/`check-in.css`, không dùng inline style bố cục, không mở `unsafe-eval` hay wildcard). Do `qr-scanner` khởi tạo Web Worker giải mã dự phòng qua `Blob` (`URL.createObjectURL(new Blob(...))`) khi trình duyệt thiếu `BarcodeDetector`, `config/production.yaml` bổ sung `worker-src 'self' blob:` vào `Content-Security-Policy` và đặt `Permissions-Policy: "camera=(self), microphone=()"`.
+   - Bộ giải mã phía client chỉ chấp nhận chuỗi bắt đầu bằng `EH1:` trong giới hạn độ dài và tuyệt đối không điều hướng hay `fetch` URL nếu quét trúng mã QR lạ (`"Mã QR không hợp lệ"`).
+4. **Ranh giới đe dọa chia sẻ ảnh vé:**
+   - Ràng buộc `uq_event_check_ins_person (event_id, user_id)` ngăn một vé hoặc một người tạo nhiều bản ghi điểm danh, nhưng ảnh chụp QR bị chia sẻ không tự chứng minh căn cước người cầm điện thoại. Quy trình vận hành tại cửa sử dụng tên + vai trò trả về trong `API-71` để nhân sự đối chiếu trực tiếp với người có mặt (`docs/runbooks/ticket-check-in.md` §6).
+
 ## 12. Error Handling & Reliability
 
 ### 12.1. Nguyên tắc
@@ -8452,6 +8685,7 @@ Danh mục tổng hợp từ `v1.3` + `v1.4/v1.5/v1.6` (đã hiện thực) và 
 | 403 | `account_suspended` | Không | Tài khoản bị khóa | API-04, extractor |
 | 403 | `forbidden` | Không | Không phải Admin ở route `/api/v1/admin/*`; Admin tự duyệt/từ chối/promote đơn của chính mình (`API-40/41/50/51/67/69`, hoặc bản thân nằm trong top `count` FIFO của `API-68`); khóa Admin hoặc chính mình; Admin tự đổi vai trò của chính mình (`API-49`) | API-30..53, API-66..69 |
 | 404 | `not_found` | Không | Không tồn tại hoặc không được xem (event `draft` với người không phải Admin, bản ghi tham gia, đơn hoặc tệp của người khác) | Mọi endpoint theo id |
+| 404 | `ticket_not_found` | Không | **[Đề xuất v1.8]** Mã vé không tồn tại hoặc thuộc về sự kiện khác sự kiện đang chọn (không tiết lộ thông tin chéo sự kiện) | API-71 |
 | 408 | `request_timeout` | Có | Quá `timeout_request` [Loco]. Body do middleware sinh, có thể không theo shape `ErrorDetail`; SPA dựa vào status code | Mọi endpoint |
 | 409 | `already_registered` | Không | Đã có đăng ký tham dự `registered` ở event; `errors.registration_id` | API-17, API-65 |
 | 409 | `already_applied` | Không | **[Đã hiện thực v1.4]** Đã có đơn đăng ký `pending` ở event; `errors.registration_id` | API-17, API-65 |
@@ -8480,6 +8714,10 @@ Danh mục tổng hợp từ `v1.3` + `v1.4/v1.5/v1.6` (đã hiện thực) và 
 | 409 | `registration_not_active` | Không | **[Đã hiện thực v1.4]** Hủy/rút bản ghi đã `rejected`; `errors.status` | API-20 |
 | 409 | `application_limit_reached` | Không | **[Đã hiện thực v1.4 & mở rộng v1.7]** Đã đủ `max_applications_per_event` đơn (tính cả `pending` và `waitlisted`) của `(event, user)`; `errors.limit` | API-17, API-65, API-21/24 (bật fallback) |
 | 409 | `registration_window_closed_for_fallback` | Không | **[Đề xuất v1.7]** Bật mới tùy chọn Attendee Fallback khi `now >= coalesce(registration_closes_at, starts_at)`; `errors.reason = "registration_closed"` | API-21, API-24 |
+| 409 | `ticket_not_issued` | Không | **[Đề xuất v1.8]** Bản ghi tham gia của chính chủ chưa được cấp vé (`pending`, `waitlisted`, hoặc bị từ chối trước khi duyệt) | API-70 |
+| 409 | `participation_ineligible` | Không | **[Đề xuất v1.8]** Vé được trình thuộc bản ghi tham gia không còn ở trạng thái được vào cửa (`attendee/registered` hoặc `speaker/approved`) | API-71 |
+| 409 | `participant_suspended` | Không | **[Đề xuất v1.8]** Tài khoản của người sở hữu vé đang bị khóa (`users.status != 'active'`) tại thời điểm check-in | API-71 |
+| 409 | `check_in_unavailable` | Không | **[Đề xuất v1.8]** Sự kiện chưa mở hoặc đã đóng check-in; `errors.reason` ∈ `"not_published" \| "cancelled" \| "completed" \| "not_open" \| "ended"` | API-71 |
 | 429 | `too_many_requests` | Có, sau `Retry-After` | Vượt rate limit (thường do proxy trả) | Mọi endpoint |
 | 500 | `internal_server_error` | Có thể | Lỗi không mong đợi (body do Loco sinh); kể cả bộ đếm lệch khi giảm (guarded decrement khớp 0 dòng); lỗi ký URL cục bộ, credential ký không hợp lệ hoặc thiếu cấu hình storage (API-26, API-29, API-42; ký không gọi mạng); ở API-27 khi `stat` thành công nhưng thiếu `content_length` hoặc lỗi storage không phân loại được (dòng giữ `pending`, 4.5.9) | Mọi endpoint |
 | 503 | `service_unavailable` | Có, sau `Retry-After` | Lock timeout, DB tạm không sẵn sàng; ở API-27 khi xác minh object gặp lỗi storage tạm thời (timeout, mạng, `5xx`) hoặc storage trả `403` (không xác định, giới hạn thử lại ở 4.5.9). Lỗi ký URL hay cấu hình storage không bao giờ là `503` | Mọi endpoint (lock, DB); riêng nhánh storage chỉ ở API-27 |
@@ -8502,6 +8740,8 @@ Mã validation thường gặp trong `errors.<field>[i].code`: `length`, `range`
 | `23505` | `uq_attendee_applications_source_submission`, `uq_speaker_submission_fallbacks_submission`, `uq_speaker_submission_fallbacks_participation` | `409 participation_conflict` (lưới an toàn cho bất biến `I-v1.7-07` 1 fallback / 1 lần kích hoạt; service đã chặn trước nên đường này không bao giờ trả `500`) | `m20261701` (Đề xuất `v1.7`) |
 | `23514` | `ck_attendee_applications_override_reason`, `ck_speaker_submission_fallbacks_reason` | `validation_failed` (lưới an toàn của độ dài chuỗi sau `.trim()`) | `m20261701` (Đề xuất `v1.7`) |
 | `23514` | `ck_attendee_applications_source_pair`, `ck_attendee_applications_promotion_pair`, `ck_attendee_applications_promoted_by`, `ck_speaker_submission_fallbacks_status`, `ck_speaker_submission_fallbacks_resolution_pair`, `ck_speaker_submission_fallbacks_activation_pair`, `ck_speaker_submission_fallbacks_outcome` | `internal_server_error` (lỗi nhất quán trạng thái nội bộ service) | `m20261701` (Đề xuất `v1.7`) |
+| `23505` | `event_tickets_participation_id_key`, `event_tickets_ticket_code_key` | Được xử lý trực tiếp trong `event_tickets::Model::issue_in_tx` (tái sử dụng vé cũ cho cùng `participation_id`; savepoint retry tối đa 5 lần cho va chạm `ticket_code`, quá 5 lần trả `500 internal_server_error`) | Đề xuất `v1.8` (`6.18`, `5.11`) |
+| `23505` | `uq_event_check_ins_person`, `event_check_ins_ticket_id_key` | Được xử lý an toàn trong `event_check_ins::Model::admit` (`ON CONFLICT DO NOTHING` / savepoint rồi đọc lại biên nhận gốc trả `200 already_checked_in`, không bao giờ trả `500`) | Đề xuất `v1.8` (`6.18`, `5.11`) |
 
 **Hiện trạng v1.2.** Bảng có `23505 uq_speaker_applications_one_pending → application_already_pending` và `23505 uq_event_registrations_event_user → already_registered`; hai hàng này bị gỡ ở M3 và M1.
 
@@ -9180,6 +9420,22 @@ Backup gồm audit/avatar metadata/objects theo retention DB/bucket hiện có. 
   5. Smoke test: `API-65` tham gia Waiting List trên event đầy → `API-17` bị Bypass Guard chặn với `409 event_full { waitlist_available: true }` → `API-21` kèm fallback checkbox → `API-41` kích hoạt đúng Case A/B → `API-20` hủy `registered` kích hoạt auto-FIFO promote → `API-50` duyệt chính thức; chạy `check_registration_counters` và truy vấn đối soát `19.3.7`.
 - **Chính sách Rollback (Forward-only, không `down` migration):** Không chạy migration lùi hay xóa dữ liệu `waitlisted` / `speaker_submission_fallbacks` khi sự cố xảy ra. Nếu cần dừng nhận đơn mới khẩn cấp trong khi giữ nguyên vẹn dữ liệu, triển khai bản **fix-forward** (khóa tiếp nhận `API-65` và tùy chọn `attendee_fallback`, đồng thời vẫn giữ nguyên mã đọc/xử lý hàng đợi cho các mục `waitlisted`/`requested` hiện có để Admin giải quyết dứt điểm qua `API-67/68/69` và `API-40/41`); **không** hạ cấp về binary `v1.6` khi trong DB đã tồn tại bản ghi `status = 'waitlisted'` hoặc dòng `outbox_events` loại `v1.7`.
 
+### 14.12. Triển khai theo pha, Backfill, Đối soát & Rollback — Đề xuất v1.8 (Ticket & Check-in)
+
+Quy trình vận hành chi tiết nằm tại [`docs/runbooks/ticket-check-in.md`](runbooks/ticket-check-in.md):
+
+1. **Trình tự phát hành cộng thêm (Additive Expand → Backfill → Reconcile → Activate UI):**
+   - **Bước 1 — Kiểm tra migration trên DB dùng một lần (staging/dev):** diễn tập `up` → `down` → `up` để xác minh tính toàn vẹn DDL (không bao giờ chạy `down` ở production).
+   - **Bước 2 — Triển khai schema cộng thêm:** chạy migration tạo `event_tickets` và `event_check_ins` bằng role `app_owner` và áp dụng quyền `harden.sql`.
+   - **Bước 3 — Triển khai backend phát hành vé & API (`API-70..72`):** mọi lượt duyệt mới (`API-50`, `API-40`) tự động cấp vé trong transaction; chưa công bố/bật luồng giao diện vé & check-in cho tới khi bước đối soát bằng `0`.
+   - **Bước 4 — Chạy `backfill_event_tickets` ở chế độ `dry_run`:** kiểm tra số lượng ứng viên và xác nhận không có lỗi DB.
+   - **Bước 5 — Chạy `backfill_event_tickets` thật, rút cạn tiến trình cũ & chạy lại lần hai:** sau khi không còn bất kỳ process `api`/`worker` cũ nào có thể duyệt đơn mà không cấp vé trong lúc rolling upgrade, chạy lại `backfill_event_tickets` lần nữa để phủ kín mọi đơn vừa duyệt trong cửa sổ chuyển giao (không gửi email).
+   - **Bước 6 — Cổng đối soát không thiếu vé (`19.3.8`):** thực thi truy vấn đối soát xác nhận **`0`** bản ghi `attendee/registered` hoặc `speaker/approved` của user `active` trên các event `published` có `ends_at > now()` bị thiếu `event_tickets`.
+   - **Bước 7 — Kích hoạt giao diện SPA (`frontend/dist`):** mở nút `"Xem vé"` và mục Admin `"Check-in"`, kiểm tra header `Content-Security-Policy` (`worker-src 'self' blob:`), `Permissions-Policy: "camera=(self), microphone=()"` và `Cache-Control: no-store`.
+2. **Chính sách Rollback (Giữ nguyên bảng & lịch sử điểm danh):**
+   - Các bảng `event_tickets`, `event_check_ins`, trường `participation_id` trên DTO chủ đơn Speaker và `API-70..72` đều hoàn toàn cộng thêm (client cũ vẫn hoạt động bình thường).
+   - Rollback production là **rollback ứng dụng** (quay về image SPA/backend trước đó) trong khi **giữ nguyên bảng `event_tickets` và toàn bộ lịch sử `event_check_ins`** — tuyệt đối không `DROP` hay xóa dữ liệu điểm danh như một bước rollback thường quy. Khi phát hành lại về sau, chạy lại `backfill_event_tickets` và truy vấn đối soát `19.3.8`.
+
 ## 15. Testing Strategy
 
 **Hiện trạng v1.2.** Bộ test trên `main` (sau các bản sửa Phase 6 WS-D) gồm 133 unit test (1 test bị `ignore`) và 465 integration test, tất cả đều qua (`.agents/tasks/phase6/verification-notes.md`, "ws-D app fixes"). Bộ test mã hóa mô hình Speaker toàn cục của v1.2: helper `create_speaker`, `make_speaker`, `insert_event(.., speaker_id, ..)`, `valid_application_body` trong `tests/support/mod.rs`, và hơn một nửa số file test tham chiếu `speaker_id`, `speaker_applications`, `speaker_profiles` hoặc `event_registrations` (15.7 liệt kê từng file).
@@ -9840,6 +10096,19 @@ TC-TZ chỉ kiểm chứng trình bày ở frontend, không là bằng chứng a
 | `TC-NOTI-16` | Thông báo | User rời waitlist / hủy trước khi `SendEmailNotificationWorker` gửi → `skipped` (`application_status_changed`); chính sách `v1.6` `require_email_ownership_for_event_emails = true` chặn user chưa chứng minh hộp thư (`email_ownership_unproven`, fail closed nếu lỗi DB). |
 | `TC-NOTI-17` | Bảo mật email | Chèn `reason`, `attendee_reason`, `review_note`, `override_reason` chứa `"SECRET-TEXT"` và `<script>alert(1)</script>` vào `event.title`: kiểm tra `outbox_events.payload`, `email_notifications`, log, HTML/text email không chứa `"SECRET-TEXT"` hay `online_url`, và HTML escape đúng qua Tera. |
 
+### 15.12. Ma trận kiểm thử — Vé tham dự & Check-in (`TC-TKT-*`, `TC-CHK-*`, `TC-CON-17..21`, `TC-SEC-CHK-*`, `TC-UI-CHK-*` — Đề xuất v1.8)
+
+| Mã TC | Lớp & File dự kiến | Kịch bản và assertion bắt buộc | Trạng thái |
+|---|---|---|---|
+| `TC-TKT-01..06` | Model / DB (`tests/models/event_tickets.rs`) | Chuẩn hóa `normalize_ticket_id` (khoảng trắng, gạch ngang, chữ thường, số `0` đầu, từ chối ký tự ngoài hex & `> 64` byte) và `parse_ticket_qr` (`EH1:` hợp lệ, từ chối URL/`EH2:`/quá dài); `issue_in_tx` cho cả `attendee/registered` và `speaker/approved`; gọi lặp trả cùng `ticket_code`; từ chối `pending`/`waitlisted`/`rejected`/`withdrawn`/`cancelled`; retry savepoint khi giả lập va chạm `ticket_code` (không nhầm với tái sử dụng `participation_id`); lỗi DB độc lập làm rollback cả duyệt, bộ đếm và outbox | **Verified locally** (`tests/models/event_tickets.rs`) |
+| `TC-TKT-07..10` | Request (`tests/requests/tickets.rs`) | `API-70` trả đúng vé, `Cache-Control: no-store`, `SpeakerSubmissionView` chủ đơn có `participation_id`; chủ khác hoặc Admin gọi `/me/participations/{id}/ticket` của người khác nhận `404`; guest nhận `401`; bản ghi `pending`/`waitlisted` chưa cấp vé nhận `409 ticket_not_issued`; `GET` không có tác dụng phụ tạo/đổi vé; vé sau hủy/kết thúc trả `admission_status = "ineligible"` kèm `blocked_reason` | **Verified locally** (`tests/requests/tickets.rs`, `src/views/speaker_submissions.rs`) |
+| `TC-TKT-11..14` | Task (`tests/tasks/backfill_event_tickets.rs`, `tests/migration/tc_mig_v18.rs`) | `backfill_event_tickets` xử lý lô 200 theo `participation.id ASC` cho sự kiện `published` có `ends_at > now()`; bỏ qua user `suspended` và bản ghi không đủ điều kiện; `dry_run` không ghi DB; chạy lặp / gián đoạn / đua với duyệt hoặc hủy giữ nguyên bộ đếm, không gửi email; `mode:reconcile` & truy vấn đối soát thiếu vé trả `0` sau backfill; `tc_mig_16` xác minh `up -> down -> up` | **Verified locally** (`tests/tasks/backfill_event_tickets.rs`, `tc_mig_16`) |
+| `TC-CHK-01..06` | Model (`tests/models/event_check_ins.rs`) | `Model::admit` thành công cho cả Attendee `registered` và Speaker `approved`; biên cửa sổ `[starts_at - 2h, ends_at)` bằng đồng hồ tiêm vào (`starts_at - 2h - 1ns` thất bại, đúng `starts_at - 2h` thành công, `ends_at - 1ns` thành công, đúng `ends_at` thất bại ngay cả khi chưa chạy `complete_past_events`); từ chối `pending`/`waitlisted`/`rejected`/`cancelled`/`withdrawn`, user `suspended`, event `draft`/`cancelled`/`completed`; người nộp lại đơn mới có vé thứ 2 vẫn trả biên nhận điểm danh gốc (`AlreadyCheckedIn`), giữ nguyên `registered_count` & `approved_speaker_count` | **Verified locally** (`tests/models/event_check_ins.rs`) |
+| `TC-CON-17..21` | Concurrency (`tests/services/check_in_concurrency.rs`) | Đua kết nối PostgreSQL thật: (1) hai Admin quét QR + nhập thủ công đồng thời cùng 1 vé → đúng 1 dòng DB, 1 `CheckedIn` + 1 `AlreadyCheckedIn` giữ nguyên actor/method/timestamp đầu; (2) check-in đua hủy sự kiện (`API-35`); (3) check-in đua hủy/rút tham gia (`API-20`/`API-25`); (4) check-in đua khóa tài khoản participant/admin (`API-45`); (5) lỗi chèn rollback sạch | **Verified locally** (`tests/services/check_in_concurrency.rs`) |
+| `TC-CHK-07..09` & `TC-SEC-CHK-01..04` | Request & Security (`tests/requests/admin_check_ins.rs`, `tests/security/check_ins.rs`) | `API-71` trả `201 checked_in` rồi `200 already_checked_in` idempotent; từ chối khóa lạ/body trộn (`deny_unknown_fields`), vé sự kiện khác (`404 ticket_not_found` không lộ chéo sự kiện), Admin bị khóa/hạ quyền/token cũ (`401`/`403`); `API-72` phân trang, lọc `type`, `summary` toàn sự kiện, không lộ `email`; không lộ `ticket_id`/`qr_payload` ở `API-14..16` hay log; `src/transport.rs` kiểm tra CSP `worker-src 'self' blob:` & `Permissions-Policy: "camera=(self), microphone=()"` | **Verified locally** (`tests/requests/admin_check_ins.rs`, `tests/security/check_ins.rs`, `src/transport.rs`) |
+| `TC-UI-CHK-01..12` | Frontend Vitest (`EventTicket.test.tsx`, `AdminCheckIn.test.tsx`, `QrScannerPanel.test.tsx`, `ticketsAndCheckInErrors.test.ts`) | Render `<QRCodeSVG>` (`qrcode.react@4.2.0`) giải mã thực tế qua `qr-scanner@1.4.2` khớp đúng `qr_payload`, giữ số `0` đầu, ẩn QR khi `ineligible`, `ticket_not_issued`, copy mã, xóa dữ liệu vé khi logout; điều hướng Admin, chọn/chọn sẵn sự kiện, gửi `Enter`, khóa đồng bộ chống gửi kép, thử lại khi mất phản hồi (`"Chưa xác nhận kết quả. Thử lại cùng mã vé."`), bỏ qua kết quả sự kiện cũ; vòng đời camera (từ chối quyền, không có camera, chỉ 1 POST mỗi QR cho tới `"Quét vé tiếp theo"`, hủy khi đổi sự kiện/ẩn tab/unmount lúc đang `start()`/logout, worker dự phòng khi vắng `BarcodeDetector`) | **Verified locally** (Vitest `20/20` file, `149/149` test) |
+| `TC-REAL-HTTPS-01..15` | Thiết bị vật lý qua HTTPS (`docs/runbooks/ticket-check-in.md` §12) | Kiểm thử thực tế trên điện thoại iOS Safari và Android Chrome qua staging HTTPS tin cậy (quét màn hình & giấy in cho cả 2 vai trò, nhập/dán mã, 2 Admin quét cùng vé, sai sự kiện, vé đã hủy, đúng giờ đóng cửa, từ chối/khôi phục quyền camera, ẩn/mở lại trình duyệt, rời trang/logout tắt đèn camera, worker dự phòng không có `BarcodeDetector`, đứt mạng rồi thử lại) | **Pending / Not Executed** *(bắt buộc thực hiện trên thiết bị thật trước go-live)* |
+
 ---
 
 ## 16. Development Roadmap
@@ -10311,6 +10580,20 @@ Vì `v1.7` thay đổi hành vi `API-17` (Bypass Guard), `API-20`/`API-32`/`API-
 | `W4` | Frontend SPA & Verification | `W3` | Form Speaker thêm checkbox fallback + validator lý do (`10..1000`); trang chi tiết sự kiện hiện nút `Tham gia Waiting List` + vị trí FIFO; `/me/participations` hiển thị trạng thái Waiting List / fallback outcome + nút rời danh sách; Admin `/admin/waitlist` + tab Waiting List theo sự kiện + modal override/reject; cập nhật Vitest & E2E | `V76`; Vitest, `npm run lint`, `tsc --noEmit`, `vite build`, Playwright e2e xanh | **Proposed** |
 | `W5` | Cutover `--maintenance`, Monitoring & Runbook | `W1..W4` | Diễn tập & phát hành theo `deploy/release.sh --maintenance` (`14.11`), kiểm chứng `EXPLAIN ANALYZE` trên `ix_event_participations_waitlist_fifo`, smoke test toàn luồng và cập nhật runbooks | `V56` + `V70..V77` đạt toàn bộ; không còn instance `v1.6` chạy chung sau cutover | **Proposed** |
 
+### 16.11. Kế hoạch & Trạng thái bàn giao — Vé tham dự & Check-in (`Đề xuất v1.8`, Tasks 1–7)
+
+> **Trạng thái bàn giao hiện tại (2026-11-17):** **Tasks 1–6 và phần tài liệu / diễn tập tự động của Task 7 = Implemented & Verified locally** trong working tree (`802/802` Rust test, `20/20` file / `149/149` Vitest test, `tc_mig_16`, diễn tập `backfill_event_tickets` + `mode:reconcile`; chưa commit/triển khai); **kiểm thử thiết bị vật lý qua HTTPS (`V83`, iOS Safari & Android Chrome) và rollout đa container sống giữ tách bạch là `Pending / Not Executed`** (theo kế hoạch `docs/superpowers/plans/2026-11-17-ticket-check-in.md`; không làm thay đổi trạng thái lịch sử của `v1.7` hay cổng nghiệm thu Phase 6).
+
+| Task | Hạng mục bàn giao | Thành phần chính | Tiêu chí chấp nhận / Gate | Trạng thái |
+|---|---|---|---|---|
+| `Task 1` | Phát hành vé bền vững & Backfill dữ liệu hiện có | Migration `m20261117_150421_add_event_tickets_and_check_ins`, `src/models/event_tickets.rs`, tích hợp duyệt ở `participation.rs` & `speaker_submissions.rs`, `src/tasks/backfill_event_tickets.rs` | `TC-TKT-01..06`, `TC-TKT-11..14`, `V78` (`0` thiếu vé sau backfill) | **Implemented & Verified locally** |
+| `Task 2` | Mô hình điểm danh giao dịch & đồng thời | `src/models/event_check_ins.rs` (`CheckInMethod`, `CheckInOutcome`, `Model::admit`), cửa sổ `[starts_at - 2h, ends_at)`, thứ tự khóa `5.11` | `TC-CHK-01..06`, `TC-CON-17..21`, `V79` (`0` ghi trùng, `0` đổi counter) | **Implemented & Verified locally** |
+| `Task 3` | API bảo vệ cho vé, check-in & lịch sử (`API-70..72`) | `src/controllers/{tickets,admin_check_ins}.rs`, `src/views/{tickets,check_ins,speaker_submissions}.rs`, `Cache-Control: no-store` | `TC-TKT-07..10`, `TC-CHK-07..09`, `TC-SEC-CHK-01..04`, `V80` (`cargo loco routes` khớp) | **Implemented & Verified locally** |
+| `Task 4` | Giao diện vé người tham dự & diễn giả | `MyTicketPage.tsx`, `EventTicket.tsx`, `tickets.css`, nút `"Xem vé"` ở `MyParticipationsPage` & `MySubmissionDetailPage`, ghim `qrcode.react@4.2.0` | `TC-UI-CHK-01..04`, giải mã SVG thực tế khớp `qr_payload`, `V81` | **Implemented & Verified locally** |
+| `Task 5` | Giao diện Admin check-in thủ công & lịch sử | `AdminCheckInPage.tsx`, `CheckInResult.tsx`, `check-in.css`, mục nav `"Check-in"` & nút trên `AdminEventDetailPage` | `TC-UI-CHK-05..08`, hoạt động đầy đủ không cần camera, `V81` | **Implemented & Verified locally** |
+| `Task 6` | Bộ quét camera điện thoại & header CSP | `QrScannerPanel.tsx`, ghim `qr-scanner@1.4.2` tải lười + worker dự phòng, `config/production.yaml` (`worker-src 'self' blob:`, `Permissions-Policy: "camera=(self), microphone=()"`) | `TC-UI-CHK-09..12`, tương thích CSP không có `BarcodeDetector`, `V81` | **Implemented & Verified locally** |
+| `Task 7` | Tài liệu thiết kế, Runbook, Diễn tập & Nghiệm thu thiết bị thật | `docs/SYSTEM_DESIGN.md`, `docs/UI_DESIGN/DESIGN.md`, `docs/runbooks/ticket-check-in.md`, diễn tập migration/backfill/đối soát & checklist HTTPS trên iOS Safari + Android Chrome | Tài liệu & diễn tập cục bộ: `V82` (**Verified locally**); nghiệm thu điện thoại HTTPS thật: **`V83` = Pending / Not Executed** | **Partially Verified (`V82` Verified locally; `V83` Pending)** |
+
 ## 17. Architecture Decision Records
 
 Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận định về hiệu năng/độ tin cậy chỉ dựa trên đặc tính đã biết của công nghệ, không dựa trên benchmark chưa thực hiện.
@@ -10341,6 +10624,8 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 | ADR-033 | Tách bảng ý định `speaker_submission_fallbacks` (0..1 với `speaker_submissions`) | **Proposed (`v1.7`)** | Pending (`V70`, `V71`, `V73`) | Mở rộng `ADR-018`, `ADR-026` |
 | ADR-034 | Chính sách Grandfathering thời hạn đăng ký cho Attendee Fallback | **Proposed (`v1.7`)** | Pending (`V71`) | Mở rộng `Q54`, `ADR-033` |
 | ADR-035 | Chính sách FIFO công bằng, Bypass Guard, Chống tự Promote & Thông báo không lộ dữ liệu riêng | **Proposed (`v1.7`)** | Pending (`V72`, `V74`, `V75`) | Mở rộng `ADR-027`, `7.10` |
+| ADR-036 | Vé bền vững `event_tickets` theo bản ghi tham gia & bảng điểm danh bất biến `event_check_ins` tách khỏi sức chứa | **Implemented (`v1.8` working tree, chờ xác nhận Accepted)** | **Verified locally** (`V78..V80`, `V82`: Cargo `802/802`, `tc_mig_16`, backfill/reconcile) | Mở rộng `ADR-011`, `ADR-018`, `ADR-020`, `ADR-025` |
+| ADR-037 | Tạo QR SVG & giải mã camera cục bộ trong SPA kèm nhập mã vé thủ công tương đương dưới CSP chặt | **Implemented (`v1.8` working tree, chờ xác nhận Accepted)** | **Partially Verified** (`V81` Verified locally trên Vitest `149/149` + Vite `dist`; điện thoại HTTPS thật `V83` Pending) | Mở rộng `ADR-024`, `11.7`, `13.4` |
 
 ### ADR-001: Dùng Loco thay vì Axum thuần
 
@@ -10667,6 +10952,24 @@ Mỗi ADR có trạng thái **Accepted** cho MVP trừ khi ghi khác. Nhận đ�
 - **Alternatives:** Backdate fallback về lúc nộp Speaker; bỏ qua caller trong `API-68` batch promote (gián tiếp nhảy cóc FIFO); để tự do cả `API-17` và `API-65` song song.
 - **Rationale:** Minh bạch, dễ kiểm chứng bằng test `Barrier` và truy vấn đối soát, bảo toàn toàn vẹn phân quyền hai người (`dual control`) và quyền riêng tư.
 - **Consequences:** `7.10`, `8.7`, `8.21`, `9.5`, `9.13`, `10.18`, `11.21`, `15.11`, `18.8`.
+
+### ADR-036: Vé bền vững `event_tickets` theo bản ghi tham gia & bảng điểm danh bất biến `event_check_ins` tách khỏi sức chứa
+
+- **Trạng thái:** **Proposed (`v1.8`)**; mở rộng `ADR-011`, `ADR-018`, `ADR-020`, `ADR-025`.
+- **Context:** Cần cấp định danh vé (QR + mã đọc được) cho cả Attendee đã xác nhận và Speaker đã duyệt, đồng thời cho phép Admin ghi nhận điểm danh tại cửa mà không làm xáo trộn vòng đời trạng thái đăng ký, bộ đếm sức chứa (`registered_count`, `approved_speaker_count`) hay các ràng buộc khóa toàn cục hiện hữu.
+- **Decision:** (1) Gắn tối đa 1 dòng `event_tickets` (`ticket_code` 20 ký tự hex hoa từ 10 byte `OsRng`, `UNIQUE (participation_id)`) ngay trong transaction duyệt (`API-50`, `API-40`) và qua `backfill_event_tickets`; không bao giờ sinh vé trong `GET`. (2) Ghi điểm danh vào bảng append-only riêng `event_check_ins` với `UNIQUE (ticket_id)` và `uq_event_check_ins_person UNIQUE (event_id, user_id)` dưới khóa `events → event_participations → detail → users (id ASC)`, suy ra `event_id`/`user_id` từ bản ghi tham gia đã khóa. (3) Không thêm `'checked_in'` vào `event_participations.status`, không đổi `registered_count`/`approved_speaker_count`, và bảo toàn lịch sử điểm danh nếu người dùng hủy/rút/bị khóa về sau.
+- **Alternatives:** Lưu `checked_in` trực tiếp làm một trạng thái của `event_participations` (phá vỡ máy trạng thái v1.3–v1.7 và làm phức tạp bộ đếm sức chứa); dùng `participation.pid` hoặc JWT ký làm mã vé (khó nhập tay hoặc khó thu hồi/đối chiếu).
+- **Rationale:** Giữ nguyên 100% bất biến sức chứa và trạng thái đăng ký đã kiểm chứng, cung cấp hồ sơ kiểm toán bất biến ngay trên `event_check_ins`, và cho phép triển khai cộng thêm an toàn.
+- **Consequences:** `2.10`, `5.11`, `6.18`, `8.22`, `14.12`, `15.12`, `19.2.7`, `19.3.8`.
+
+### ADR-037: Tạo QR SVG & giải mã camera cục bộ trong SPA kèm nhập mã vé thủ công tương đương dưới CSP chặt
+
+- **Trạng thái:** **Proposed (`v1.8`)**; mở rộng `ADR-024`, `11.7`, `13.4`.
+- **Context:** Người dùng cần hiển thị QR vé và Admin cần quét QR bằng điện thoại trên nhiều trình duyệt di động (bao gồm iOS Safari không có sẵn `BarcodeDetector` chuẩn) trong khi hệ thống duy trì kiến trúc SPA cùng origin, CSP chặt và không gửi dữ liệu cá nhân/mã vé ra bên thứ ba.
+- **Decision:** (1) Tạo QR trực tiếp trên client bằng `<QRCodeSVG>` (`qrcode.react`) với payload phiên bản `EH1:<20_hex>` không chứa URL hay PII. (2) Trên `/admin/check-in`, tải lười `qr-scanner` chỉ sau thao tác `"Bật camera"` kèm worker giải mã dự phòng cục bộ (`worker-src 'self' blob:` và `Permissions-Policy: "camera=(self), microphone=()"`, giữ nguyên `script-src 'self'` và `style-src 'self'`). (3) Giữ form nhập mã vé thủ công hoạt động độc lập và đi qua cùng giao dịch `API-71` với quét QR; không dùng hàng đợi ghi ngoại tuyến.
+- **Alternatives:** Endpoint ảnh QR phía server hoặc dịch vụ tạo/giải mã QR bên ngoài (tăng bề mặt rò rỉ mã vé); phụ thuộc hoàn toàn vào `window.BarcodeDetector` (không chạy được trên nhiều thiết bị thực tế); hàng đợi offline trên trình duyệt (tạo xung đột đồng bộ và báo thành công giả tại cửa).
+- **Rationale:** Bảo vệ quyền riêng tư, hoạt động đồng nhất trên trình duyệt di động có HTTPS, và luôn có đường dự phòng nhập tay tức thì khi thiết bị không cấp quyền camera.
+- **Consequences:** `8.11.5`, `8.22`, `11.22`, `14.12`, `15.12`, `18.9`, `docs/UI_DESIGN/DESIGN.md`, `docs/runbooks/ticket-check-in.md`.
 
 ## 18. Assumptions & Open Questions
 
@@ -11043,6 +11346,32 @@ Không suy nghiệm thu v1.5 từ test xanh lịch sử hay từ test frontend T
 | `V75` | Outbox & Worker `v1.7` (`waitlist_joined`, `waitlist_promoted`, `speaker_fallback_unavailable`, Case A `received`, `API-69` `rejected`): retry idempotent, Case C ngoại lệ `starts_at`/`cancelled`/`completed`, `v1.6` ownership gate, zero PII & Tera `escape_html` | `10.18`, `TC-NOTI-14..17` | **Verified locally** (`tests/workers/waitlist_notifications.rs`, fake SMTP; SES thật Pending) |
 | `V76` | Giao diện SPA & khả năng dùng thực tế: checkbox fallback (`SpeakerSubmission`), trạng thái fallback, CTA Waiting List & vị trí, trang Admin `/admin/waitlist` + tab sự kiện, cảnh báo không bảo đảm ghế | `8.11.5`, `Vitest`, `Playwright` (`W4`) | **Partially Verified** (Vitest `WaitlistAndFallback.test.tsx`, lint, `tsc -b`, `vite build`; chưa duyệt thủ công trên trình duyệt) |
 | `V77` | Giám sát, đối soát & hiệu năng FIFO: toàn bộ query `19.3.6`–`19.3.7` trả `0` sai lệch, `check_registration_counters` cập nhật, `EXPLAIN (ANALYZE)` dùng `ix_event_participations_waitlist_fifo` trên dữ liệu lớn | `19.3.7`, `TC-MIG-15` | **Partially Verified** (query 19.3.7 + `check_registration_counters` có test; `EXPLAIN ANALYZE` trên dữ liệu lớn Pending) |
+
+### 18.9. Yêu cầu người dùng, Mặc định đề xuất & Cổng xác minh — Vé tham dự & Check-in (`Đề xuất v1.8`)
+
+#### 18.9.1. Đối chiếu yêu cầu người dùng & mặc định sản phẩm đề xuất (`Q79..Q84`)
+
+Yêu cầu gốc của người dùng ấn định hai hành vi cốt lõi: **(a)** mọi Speaker và Attendee có mã QR và mã định danh trên vé của mình; **(b)** Admin có mục riêng để quét QR bằng điện thoại hoặc nhập mã vé để check-in. Bảng dưới tách rõ các **mặc định đề xuất (`Q79..Q84`)** bổ sung cho yêu cầu gốc để Product có thể điều chỉnh ở các bản sau nếu cần:
+
+| ID | Khía cạnh sản phẩm | Người quyết định | Mặc định đề xuất (`v1.8`) | Phương án thay thế | Hệ quả nếu thay đổi |
+|---|---|---|---|---|---|
+| `Q79` | Ai được cấp vé và cho phép vào cửa? | Product | **Chỉ `attendee/registered` và `speaker/approved`**; `pending`, `waitlisted`, `rejected`, `cancelled`, `withdrawn` không được vào cửa | Cấp mã giữ chỗ sớm khi còn `pending` | Dễ gây nhầm lẫn tại cửa giữa đơn chờ duyệt và vé vào cửa chính thức |
+| `Q80` | Kênh phân phối vé trong bản phát hành đầu? | Product | **Vé hiển thị trong ứng dụng** (`/me/participations`, `/me/submissions/:id` → `/me/participations/:participationId/ticket`); ảnh chụp màn hình/in giấy vẫn quét được, chưa sinh PDF hoặc đính kèm ảnh QR vào email | Sinh tệp PDF phía server hoặc nhúng ảnh QR inline vào email duyệt | Cần thêm pipeline render ảnh/PDF và kiểm soát lưu trữ token/mã vé trong hàng đợi email |
+| `Q81` | Áp dụng cho sự kiện `online` và `hybrid`? | Product | **Có** — mọi loại hình sự kiện đều có vé và cho phép Admin check-in; không tự động đồng bộ điểm danh từ phần mềm họp trực tuyến | Chỉ cấp vé cho `offline`/`hybrid` hoặc tích hợp webhook Zoom/Meet | Thêm phân nhánh loại sự kiện hoặc phụ thuộc tích hợp ngoài |
+| `Q82` | Cửa sổ mở/đóng check-in? | Product, Ops | **Cố định `[starts_at - 2 hours, ends_at)`** theo giờ UTC trên sự kiện `published`, hiển thị rõ trên UI; chưa có cấu hình giờ mở cửa riêng hay nút ghi đè muộn | Cấu hình `check_in_opens_at` theo từng event hoặc cho phép Admin override sau `ends_at` | Thêm cột cấu hình trên `events` và audit lý do override |
+| `Q83` | Số lần check-in, hoàn tác (undo) và chế độ ngoại tuyến? | Product, Ops | **Tối đa 1 lần mỗi `(event_id, user_id)`**, biên nhận bất biến (không checkout/undo/bulk/transfer), **không có hàng đợi ghi ngoại tuyến** (mất mạng → thử lại idempotent cùng mã vé) | Hỗ trợ undo check-in có ghi lýdo audit, hoặc đồng bộ hàng đợi offline | Cần bảng lịch sử hủy điểm danh và giải quyết xung đột đa thiết bị sau khi có mạng lại |
+| `Q84` | Xác thực danh tính & chia sẻ ảnh vé? | Product, Security | Quét QR / nhập ID ghi nhận ngay và hiện **tên + vai trò** để nhân sự đối chiếu trực tiếp với người có mặt; hệ thống chặn ghi nhận trùng nhưng không thay thế kiểm tra giấy tờ tùy thân nếu vé bị chia sẻ | Mã QR xoay vòng ngắn hạn (TOTP) hoặc đối chiếu ảnh đại diện bắt buộc | Vé in giấy / ảnh chụp màn hình sẽ không còn hoạt động nếu dùng QR xoay vòng |
+
+#### 18.9.2. Cổng xác minh kỹ thuật `v1.8` (`V78..V83`)
+
+| Gate | Nội dung cần xác minh & tiêu chí chấp nhận | Tham chiếu | Trạng thái |
+|---|---|---|---|
+| `V78` | Schema `event_tickets` & `event_check_ins`, sinh mã 10 byte `OsRng` + savepoint retry va chạm, phát hành nguyên tử khi duyệt & task `backfill_event_tickets` (lô 200, dry-run, chạy lặp) | `5.11`, `6.18`, `15.12` (`TC-TKT-*`), `19.2.7` | **Verified locally** (`m20261117_150421_add_event_tickets_and_check_ins`, `tests/models/event_tickets.rs`, `tests/tasks/backfill_event_tickets.rs`) |
+| `V79` | Giao dịch `event_check_ins::Model::admit`, thứ tự khóa `events → participations → detail → users (id ASC deduplicated)`, cửa sổ `[starts_at - 2h, ends_at)`, từ chối `waitlisted`/`suspended`/hủy, đua đồng thời nhiều kết nối PG | `5.11`, `7.10.1` (`R28..R32`), `15.12` (`TC-CHK-01..06`, `TC-CON-17..21`) | **Verified locally** (`tests/models/event_check_ins.rs`, `tests/services/check_in_concurrency.rs`) |
+| `V80` | Hợp đồng `API-70..72` & `SpeakerSubmissionView.participation_id`: `Cache-Control: no-store`, BOLA `404`, `404 ticket_not_found` đồng nhất chéo sự kiện, không lộ PII/mã vé trong DTO công khai hay log, `cargo loco routes` | `8.8.1`, `8.22`, `11.22`, `15.12` (`TC-SEC-CHK-*`) | **Verified locally** (`tests/requests/{tickets,admin_check_ins}.rs`, `tests/security/check_ins.rs`, `cargo loco routes`) |
+| `V81` | Giao diện `EventTicket` (`qrcode.react@4.2.0` SVG giải mã thực tế khớp payload), `AdminCheckInPage` (không cần camera vẫn hoàn tất), `QrScannerPanel` (`qr-scanner@1.4.2` tải lười, khóa đồng bộ 1 lần gửi, dọn stream/worker, dự phòng khi thiếu `BarcodeDetector`, CSP `worker-src 'self' blob:`) | `8.11.5`, `11.22`, `docs/UI_DESIGN/DESIGN.md`, `15.12` (`TC-UI-CHK-*`) | **Verified locally** (Vitest `20/20` file, `149/149` test; `src/transport.rs`; `vite build`) |
+| `V82` | Diễn tập migration `up`/`down`/`up` trên DB dùng một lần, diễn tập `backfill_event_tickets` dry-run + live + `mode:reconcile` (`0` thiếu vé, `19.3.8`), xanh toàn bộ `cargo fmt`/`clippy`/`test` và `npm test`/`lint`/`build` | `14.12`, `19.3.8`, `docs/runbooks/ticket-check-in.md` §9–§11 | **Verified locally** (`tc_mig_16`, `backfill_event_tickets`, Cargo `802/802`, Vitest `149/149`, ESLint, `vite build`) |
+| `V83` | Nghiệm thu thiết bị vật lý qua staging HTTPS tin cậy trên **iOS Safari** và **Android Chrome** (15 kịch bản camera/màn hình/giấy in/mạng thực tế ở `docs/runbooks/ticket-check-in.md` §12) | `14.12`, `15.12` (`TC-REAL-HTTPS-01..15`), `docs/runbooks/ticket-check-in.md` §12 | **Pending / Not Executed** |
 
 ## 19. Phụ lục
 
@@ -11798,6 +12127,39 @@ ALTER TABLE email_notifications
 ALTER TABLE email_notifications VALIDATE CONSTRAINT ck_email_notifications_type;
 ```
 
+#### 19.2.7. DDL đề xuất v1.8: `event_tickets` & `event_check_ins` (Proposed)
+
+```sql
+CREATE TABLE event_tickets (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  pid UUID NOT NULL UNIQUE,
+  participation_id BIGINT NOT NULL UNIQUE
+    REFERENCES event_participations(id) ON DELETE RESTRICT,
+  ticket_code VARCHAR(20) NOT NULL UNIQUE
+    CHECK (ticket_code ~ '^[0-9A-F]{20}$'),
+  issued_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE event_check_ins (
+  id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+  pid UUID NOT NULL UNIQUE,
+  ticket_id BIGINT NOT NULL UNIQUE REFERENCES event_tickets(id) ON DELETE RESTRICT,
+  event_id BIGINT NOT NULL REFERENCES events(id) ON DELETE RESTRICT,
+  user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  checked_in_by BIGINT NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+  checked_in_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  method VARCHAR(16) NOT NULL CHECK (method IN ('qr', 'manual')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  CONSTRAINT uq_event_check_ins_person UNIQUE (event_id, user_id)
+);
+
+CREATE INDEX ix_event_check_ins_event_time
+  ON event_check_ins(event_id, checked_in_at DESC, id DESC);
+```
+
 ### 19.3. Truy vấn đối soát
 
 Các truy vấn dưới đây là bản tham chiếu, chạy định kỳ (task `check_registration_counters`, task giám sát hoặc `ops_report`) và cảnh báo khi có kết quả. Nhóm 19.3.1 đến 19.3.3 thuộc **Đích v1.3**; nhóm 19.3.4 là kiểm chứng cho từng **Chuyển đổi** (M1 đến M5); nhóm 19.3.5 là **Hiện trạng v1.2**, chỉ chạy được trước khi pha M3 gỡ bảng hoặc vai trò liên quan. Truy vấn không thay đổi dữ liệu và không khóa dòng.
@@ -12146,6 +12508,35 @@ SELECT
   (SELECT COUNT(*) FROM speaker_submission_fallbacks WHERE intent_status = 'requested') AS fallback_requested_pending,
   (SELECT COUNT(*) FROM speaker_submission_fallbacks WHERE intent_status = 'activated') AS fallback_activated_total,
   (SELECT COUNT(*) FROM speaker_submission_fallbacks WHERE intent_status = 'unavailable') AS fallback_unavailable_total;
+```
+
+#### 19.3.8. Truy vấn đối soát Vé tham dự & Điểm danh (Đề xuất v1.8 — Ticket & Check-in)
+
+```sql
+-- Cổng đối soát bắt buộc bằng 0 trước khi bật UI vé & check-in (xem 14.12 & docs/runbooks/ticket-check-in.md §9)
+SELECT
+  -- (a) Bản ghi đủ điều kiện trên event published đang/sắp diễn ra bị thiếu vé -> PHẢI = 0
+  (SELECT COUNT(*)
+     FROM event_participations ep
+     JOIN events e ON e.id = ep.event_id
+     JOIN users u ON u.id = ep.user_id
+     LEFT JOIN event_tickets et ON et.participation_id = ep.id
+    WHERE e.status = 'published'
+      AND e.ends_at > now()
+      AND u.status = 'active'
+      AND (
+        (ep.participation_type = 'attendee' AND ep.status = 'registered')
+        OR (ep.participation_type = 'speaker' AND ep.status = 'approved')
+      )
+      AND et.id IS NULL) AS missing_eligible_tickets,
+
+  -- (b) Bản ghi điểm danh lệch event_id hoặc user_id so với bản ghi tham gia của vé -> PHẢI = 0
+  (SELECT COUNT(*)
+     FROM event_check_ins ci
+     JOIN event_tickets et ON et.id = ci.ticket_id
+     JOIN event_participations ep ON ep.id = et.participation_id
+    WHERE ci.event_id <> ep.event_id
+       OR ci.user_id <> ep.user_id) AS mismatched_check_in_identity;
 ```
 
 ### 19.4. Kiểm tra nhất quán giữa các phần
