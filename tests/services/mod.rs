@@ -7,4 +7,5 @@ mod notification_concurrency;
 mod registration_concurrency;
 mod role_concurrency;
 mod speaker_fallback_service;
+mod waitlist_concurrency;
 pub(crate) mod waitlist_service;

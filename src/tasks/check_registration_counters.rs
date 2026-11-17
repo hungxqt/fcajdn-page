@@ -1,6 +1,6 @@
 use loco_rs::prelude::*;
 
-use crate::models::{attendee_applications, events};
+use crate::models::{attendee_applications, events, speaker_submission_fallbacks};
 
 /// Counter reconciliation (design 19.3.1 & 19.3.6). Checks that each event's
 /// `registered_count` matches its `attendee`+`registered` rows (excluding `pending`/`rejected`)
@@ -62,6 +62,32 @@ cargo loco task check_registration_counters"
                 report.attendee_decision_mismatch,
                 report.attendee_self_review,
                 report.active_participation_duplicates
+            )));
+        }
+
+        // v1.7 (19.3.7): waiting list & attendee fallback integrity; a promotion stall only warns.
+        let waitlist =
+            speaker_submission_fallbacks::Model::reconcile_waitlist(&app_context.db).await?;
+        if waitlist.promotion_stall > 0 {
+            tracing::warn!(
+                task = "check_registration_counters",
+                promotion_stall = waitlist.promotion_stall,
+                "open review slot while active users still wait; run promote-next (API-68)"
+            );
+        }
+        if !waitlist.is_clean() {
+            tracing::error!(
+                task = "check_registration_counters",
+                fallback_stuck = waitlist.fallback_stuck,
+                fallback_link_mismatch = waitlist.fallback_link_mismatch,
+                waitlisted_without_application = waitlist.waitlisted_without_application,
+                "19.3.7 waiting list / fallback invariant violation"
+            );
+            return Err(Error::string(&format!(
+                "19.3.7 waiting list / fallback invariant violation: fallback_stuck={},                  fallback_link_mismatch={}, waitlisted_without_application={}",
+                waitlist.fallback_stuck,
+                waitlist.fallback_link_mismatch,
+                waitlist.waitlisted_without_application
             )));
         }
 

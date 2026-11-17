@@ -5,7 +5,7 @@
 use std::{collections::HashMap, str::FromStr};
 
 use loco_rs::prelude::*;
-use sea_orm::{DatabaseTransaction, QuerySelect};
+use sea_orm::{DatabaseTransaction, DbBackend, FromQueryResult, QuerySelect, Statement};
 use uuid::Uuid;
 
 pub use super::_entities::speaker_submission_fallbacks::{ActiveModel, Column, Entity, Model};
@@ -186,5 +186,98 @@ impl Model {
             .into_iter()
             .map(|row| (row.submission_id, row))
             .collect())
+    }
+}
+
+/// v1.7 waiting list & fallback reconciliation (design 19.3.7, PLAN D15). Reads only, no locks.
+/// `promotion_stall` is advisory (a missed trigger, fixed by API-68); the other counts are
+/// integrity violations.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WaitlistReconciliationReport {
+    /// Published future events with an open review slot while an active user still waits.
+    pub promotion_stall: i64,
+    /// Intents still `requested` whose speaker row is already `rejected` (activation lost).
+    pub fallback_stuck: i64,
+    /// `activated` intents whose application does not point back to the same submission.
+    pub fallback_link_mismatch: i64,
+    /// `waitlisted` attendee rows without an application carrying `waitlisted_at`.
+    pub waitlisted_without_application: i64,
+}
+
+impl WaitlistReconciliationReport {
+    /// No integrity violation (`promotion_stall` is advisory and ignored here).
+    #[must_use]
+    pub const fn is_clean(&self) -> bool {
+        self.fallback_stuck == 0
+            && self.fallback_link_mismatch == 0
+            && self.waitlisted_without_application == 0
+    }
+}
+
+impl Model {
+    /// Run the 19.3.7 checks; a schema before `m20261701` reports all zeros.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn reconcile_waitlist<C: ConnectionTrait>(
+        db: &C,
+    ) -> ModelResult<WaitlistReconciliationReport> {
+        #[derive(Debug, FromQueryResult)]
+        struct ExistsRow {
+            exists: bool,
+        }
+        #[derive(Debug, FromQueryResult)]
+        struct Row {
+            promotion_stall: i64,
+            fallback_stuck: i64,
+            fallback_link_mismatch: i64,
+            waitlisted_without_application: i64,
+        }
+        let exists = ExistsRow::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('speaker_submission_fallbacks') IS NOT NULL AS exists",
+        ))
+        .one(db)
+        .await?
+        .is_some_and(|r| r.exists);
+        if !exists {
+            return Ok(WaitlistReconciliationReport::default());
+        }
+        let row = Row::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT
+               (SELECT COUNT(*) FROM events e
+                 WHERE e.status = 'published' AND e.starts_at > now()
+                   AND e.capacity - e.registered_count - (
+                         SELECT COUNT(*) FROM event_participations p JOIN users u ON u.id = p.user_id
+                          WHERE p.event_id = e.id AND p.participation_type = 'attendee'
+                            AND p.status = 'pending' AND u.status = 'active') > 0
+                   AND EXISTS (
+                         SELECT 1 FROM event_participations p JOIN users u ON u.id = p.user_id
+                          WHERE p.event_id = e.id AND p.participation_type = 'attendee'
+                            AND p.status = 'waitlisted' AND u.status = 'active')) AS promotion_stall,
+               (SELECT COUNT(*) FROM speaker_submission_fallbacks f
+                  JOIN speaker_submissions s ON s.id = f.submission_id
+                  JOIN event_participations p ON p.id = s.participation_id
+                 WHERE f.intent_status = 'requested' AND p.status = 'rejected') AS fallback_stuck,
+               (SELECT COUNT(*) FROM speaker_submission_fallbacks f
+                  LEFT JOIN attendee_applications a ON a.participation_id = f.activated_participation_id
+                 WHERE f.intent_status = 'activated'
+                   AND (a.id IS NULL OR a.source_speaker_submission_id IS DISTINCT FROM f.submission_id)) AS fallback_link_mismatch,
+               (SELECT COUNT(*) FROM event_participations p
+                  LEFT JOIN attendee_applications a ON a.participation_id = p.id
+                 WHERE p.participation_type = 'attendee' AND p.status = 'waitlisted'
+                   AND (a.id IS NULL OR a.waitlisted_at IS NULL)) AS waitlisted_without_application",
+        ))
+        .one(db)
+        .await?;
+        Ok(row.map_or_else(WaitlistReconciliationReport::default, |r| {
+            WaitlistReconciliationReport {
+                promotion_stall: r.promotion_stall,
+                fallback_stuck: r.fallback_stuck,
+                fallback_link_mismatch: r.fallback_link_mismatch,
+                waitlisted_without_application: r.waitlisted_without_application,
+            }
+        }))
     }
 }

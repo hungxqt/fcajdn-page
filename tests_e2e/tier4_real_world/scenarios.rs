@@ -16,16 +16,19 @@
 //! - Scenario 13: Forward-Only Migration & Data Backfill Invariants
 //! - Scenario 14: High-Concurrency Registration Race Simulation
 //! - Scenario 15: Attendee Application Privacy, Self-Review Block, Queue & Expiration
+//! - Scenario 16: Rejected Speaker Fallback, Waiting List, Promotion, Approval (v1.7)
+//! - Scenario 17: Approved Speaker Never Receives an Attendee Application (v1.7)
 //!
-//! Total: 15 tests
+//! Total: 17 tests
 
 use crate::common::{
     apply_and_approve, apply_body, apply_pending, apply_registration, approve_registration,
     assert_error_code, assert_status_code, cancel_registration, create_draft_event,
     create_published_event, create_test_user, parse_json, registered_count, run_test, send_get,
-    CreateTestEventParams, TestClient,
+    send_post, CreateTestEventParams, TestClient,
 };
 use axum::http::StatusCode;
+use axum_test::TestResponse;
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -1470,6 +1473,183 @@ async fn test_s15_attendee_application_review_privacy_and_expiration() {
         )
         .await;
         assert_status_code(&expired_rej, 200);
+    })
+    .await;
+}
+
+// =================================================================================================
+// Scenario 16: Rejected Speaker Fallback → Waiting List → Promotion → Approval (v1.7)
+// =================================================================================================
+
+fn json_of(response: &TestResponse) -> Value {
+    serde_json::from_str(&response.text()).unwrap_or(Value::Null)
+}
+
+async fn count_sql(ctx: &loco_rs::app::AppContext, sql: String) -> i64 {
+    ctx.db
+        .query_one_raw(Statement::from_string(DatabaseBackend::Postgres, sql))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get::<i64>("", "n")
+        .unwrap()
+}
+
+#[tokio::test]
+#[serial]
+async fn test_s16_rejected_speaker_fallback_waitlist_promotion_and_approval() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let speaker = create_test_user(&ctx, "user").await;
+        let seat_holder = create_test_user(&ctx, "user").await;
+        let newcomer = create_test_user(&ctx, "user").await;
+
+        // 1. Event with one seat; the speaker opts into the attendee fallback (no attendee row).
+        let params = CreateTestEventParams::default().with_capacity(1);
+        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let sub = send_post(
+            &server,
+            &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+            &json!({
+                "topic_title": "Postgres outbox in practice",
+                "attendee_fallback_requested": true,
+                "attendee_fallback_reason": "Nếu không được trình bày tôi vẫn muốn tham dự sự kiện."
+            }),
+            Some(&speaker.token),
+        )
+        .await;
+        assert_status_code(&sub, 201);
+        let sub_id = json_of(&sub)["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            json_of(&sub)["attendee_fallback"]["intent_status"],
+            "requested"
+        );
+
+        // 2. The only seat is confirmed for someone else.
+        let holder_reg =
+            apply_and_approve(&server, &event_pid, &seat_holder.token, &admin.token).await;
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
+
+        // 3. Admin rejects the proposal → fallback lands on the waiting list (Case B), no seat used.
+        let rej = send_post(
+            &server,
+            &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
+            &json!({ "review_note": "Chương trình đã đủ" }),
+            Some(&admin.token),
+        )
+        .await;
+        assert_status_code(&rej, 200);
+        let fb = json_of(&rej)["attendee_fallback"].clone();
+        assert_eq!(fb["outcome_reason"], "created_waitlisted");
+        let reg = fb["activated_registration_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
+
+        // 4. A newcomer cannot bypass: event_full with the waitlist hint.
+        let bypass = apply_registration(&server, &event_pid, &newcomer.token).await;
+        assert_status_code(&bypass, 409);
+        assert_error_code(&bypass, "event_full");
+
+        // 5. The holder cancels → the fallback entry is promoted to pending (not a seat).
+        assert_status_code(
+            &cancel_registration(&server, &holder_reg, &seat_holder.token).await,
+            200,
+        );
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        let mine = send_get(
+            &server,
+            &format!("/api/v1/me/registrations/{reg}"),
+            Some(&speaker.token),
+        )
+        .await;
+        assert_eq!(json_of(&mine)["status"], "pending");
+        assert_eq!(
+            json_of(&mine)["application"]["source_type"],
+            "speaker_fallback"
+        );
+
+        // 6. Only the admin approval consumes the seat.
+        assert_status_code(
+            &approve_registration(&server, &reg, &admin.token).await,
+            200,
+        );
+        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        let detail = send_get(
+            &server,
+            &format!("/api/v1/me/speaker-submissions/{sub_id}"),
+            Some(&speaker.token),
+        )
+        .await;
+        assert_eq!(
+            json_of(&detail)["attendee_fallback"]["activated_participation_status"],
+            "registered"
+        );
+
+        // 7. Counter invariant.
+        let drift = count_sql(
+            &ctx,
+            "SELECT count(*)::bigint AS n FROM events e WHERE e.registered_count <> \
+             (SELECT count(*) FROM event_participations p WHERE p.event_id = e.id \
+              AND p.participation_type = 'attendee' AND p.status = 'registered') \
+             OR e.registered_count > e.capacity"
+                .to_string(),
+        )
+        .await;
+        assert_eq!(drift, 0);
+    })
+    .await;
+}
+
+// =================================================================================================
+// Scenario 17: Approved Speaker Never Receives an Attendee Application (v1.7)
+// =================================================================================================
+
+#[tokio::test]
+#[serial]
+async fn test_s17_approved_speaker_never_gets_attendee_application() {
+    run_test(|server, ctx| async move {
+        let admin = create_test_user(&ctx, "admin").await;
+        let speaker = create_test_user(&ctx, "user").await;
+        let params = CreateTestEventParams::default().with_capacity(5);
+        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
+        let sub = send_post(
+            &server,
+            &format!("/api/v1/events/{event_pid}/speaker-submissions"),
+            &json!({
+                "topic_title": "Async Rust",
+                "attendee_fallback_requested": true,
+                "attendee_fallback_reason": "Tôi vẫn muốn tham dự nếu không được chọn trình bày."
+            }),
+            Some(&speaker.token),
+        )
+        .await;
+        assert_status_code(&sub, 201);
+        let sub_id = json_of(&sub)["id"].as_str().unwrap().to_string();
+        let ok = send_post(
+            &server,
+            &format!("/api/v1/admin/speaker-submissions/{sub_id}/approve"),
+            &json!({}),
+            Some(&admin.token),
+        )
+        .await;
+        assert_status_code(&ok, 200);
+        assert_eq!(
+            json_of(&ok)["attendee_fallback"]["intent_status"],
+            "superseded_approved"
+        );
+        let attendee_rows = count_sql(
+            &ctx,
+            format!(
+                "SELECT count(*)::bigint AS n FROM event_participations \
+                 WHERE user_id = {} AND participation_type = 'attendee'",
+                speaker.id
+            ),
+        )
+        .await;
+        assert_eq!(attendee_rows, 0);
+        assert_eq!(registered_count(&server, &event_pid).await, 0);
     })
     .await;
 }

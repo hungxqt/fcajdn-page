@@ -847,8 +847,8 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         let stmts = split_sql_statements(&queries_sql);
         assert_eq!(
             stmts.len(),
-            15,
-            "expected 15 monitoring queries, found {}",
+            16,
+            "expected 16 monitoring queries, found {}",
             stmts.len()
         );
         let tx = db.begin().await.unwrap();
@@ -864,6 +864,17 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
             results.push(rows);
         }
         tx.commit().await.unwrap();
+
+        // Query 16 (v1.7 waiting list & fallback reconciliation) is clean on the migrated DB.
+        let q16 = &results[15][0];
+        for col in [
+            "promotion_stall",
+            "fallback_stuck",
+            "fallback_link_mismatch",
+            "waitlisted_without_application",
+        ] {
+            assert_eq!(q16.try_get::<i64>("", col).unwrap(), 0, "query 16 {col}");
+        }
 
         // Assert baseline values across all monitoring Queries 1–8 on migrated FX-V12 DB:
         let q1 = &results[0][0];

@@ -158,21 +158,23 @@ SELECT
   (SELECT COUNT(*) FROM (
      SELECT event_id, user_id
        FROM event_participations
-      WHERE status IN ('registered', 'pending', 'approved')
+      WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
       GROUP BY event_id, user_id
      HAVING count(*) > 1
    ) AS dupes) AS active_participation_duplicates;
 
 -- 10. Pending attendee application queue metrics (v1.4, design 10.14 & 19.3.6 (5))
+-- v1.7: a row promoted off the waiting list ages from promoted_at.
 SELECT
   COUNT(*) AS pending_application_count,
-  MIN(registered_at) AS oldest_pending_at,
+  MIN(COALESCE(a.promoted_at, p.registered_at)) AS oldest_pending_at,
   COALESCE(
-    EXTRACT(EPOCH FROM (now() - MIN(registered_at)))::bigint,
+    EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, p.registered_at))))::bigint,
     0
   ) AS pending_oldest_age_secs
-FROM event_participations
-WHERE participation_type = 'attendee' AND status = 'pending';
+FROM event_participations p
+LEFT JOIN attendee_applications a ON a.participation_id = p.id
+WHERE p.participation_type = 'attendee' AND p.status = 'pending';
 
 -- 11. Attendee reapplication limit check (v1.4, design 19.3.6 (6)) [INFORMATIONAL ONLY: default limit = 5]
 SELECT event_id, user_id, count(*) AS attempts
@@ -310,3 +312,36 @@ GROUP BY
 SELECT
   (SELECT COUNT(*) FROM email_ownership_policies WHERE id <> 1) AS policy_non_singleton_rows,
   (SELECT COUNT(*) FROM email_ownership_policy_audits WHERE old_value = new_value) AS policy_noop_audit_rows;
+
+-- 16. v1.7 Waiting List & Attendee Fallback reconciliation (design 19.3.7, PLAN D15) [Target: 0 across all counts]
+--  a) promotion_stall: published future event with an open review slot
+--     (capacity - registered_count - active pending) > 0 while an active user is still waitlisted
+--     (no trigger fired, e.g. a pending applicant was suspended): run API-68 promote-next.
+--  b) fallback_stuck: intent still 'requested' although the speaker row is already 'rejected'.
+--  c) fallback_link_mismatch: activated intent whose participation's application does not point
+--     back to the same speaker submission.
+--  d) waitlisted_without_application: every waitlisted row must have an attendee_applications row
+--     with waitlisted_at set.
+SELECT
+  (SELECT COUNT(*) FROM events e
+    WHERE e.status = 'published' AND e.starts_at > now()
+      AND e.capacity - e.registered_count - (
+            SELECT COUNT(*) FROM event_participations p JOIN users u ON u.id = p.user_id
+             WHERE p.event_id = e.id AND p.participation_type = 'attendee'
+               AND p.status = 'pending' AND u.status = 'active') > 0
+      AND EXISTS (
+            SELECT 1 FROM event_participations p JOIN users u ON u.id = p.user_id
+             WHERE p.event_id = e.id AND p.participation_type = 'attendee'
+               AND p.status = 'waitlisted' AND u.status = 'active')) AS promotion_stall,
+  (SELECT COUNT(*) FROM speaker_submission_fallbacks f
+     JOIN speaker_submissions s ON s.id = f.submission_id
+     JOIN event_participations p ON p.id = s.participation_id
+    WHERE f.intent_status = 'requested' AND p.status = 'rejected') AS fallback_stuck,
+  (SELECT COUNT(*) FROM speaker_submission_fallbacks f
+     LEFT JOIN attendee_applications a ON a.participation_id = f.activated_participation_id
+    WHERE f.intent_status = 'activated'
+      AND (a.id IS NULL OR a.source_speaker_submission_id IS DISTINCT FROM f.submission_id)) AS fallback_link_mismatch,
+  (SELECT COUNT(*) FROM event_participations p
+     LEFT JOIN attendee_applications a ON a.participation_id = p.id
+    WHERE p.participation_type = 'attendee' AND p.status = 'waitlisted'
+      AND (a.id IS NULL OR a.waitlisted_at IS NULL)) AS waitlisted_without_application;
