@@ -1487,10 +1487,10 @@ impl Drop for Undo {
 }
 
 /// Restores `ck_outbox_events_type` (and removes any row that would violate it).
-const RESTORE_TYPE_CHECK: &str = "DELETE FROM outbox_events WHERE event_type NOT IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed'); \
+const RESTORE_TYPE_CHECK: &str = "DELETE FROM outbox_events WHERE event_type NOT IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed', 'waitlist.joined', 'waitlist.promoted', 'speaker_fallback.unavailable'); \
      ALTER TABLE outbox_events DROP CONSTRAINT IF EXISTS ck_outbox_events_type; \
      ALTER TABLE outbox_events ADD CONSTRAINT ck_outbox_events_type \
-     CHECK (event_type IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed'))";
+     CHECK (event_type IN ('event.published', 'attendee_application.received', 'attendee_application.reviewed', 'waitlist.joined', 'waitlist.promoted', 'speaker_fallback.unavailable'))";
 
 /// Removes the trigger that makes the `processed` write fail.
 const REMOVE_WRITE_FAULT: &str = "DROP TRIGGER IF EXISTS ws_e_fail_processed ON outbox_events; \

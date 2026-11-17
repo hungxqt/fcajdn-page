@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::{
     models::outbox_events::{
         ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED, EVENT_PUBLISHED,
+        SPEAKER_FALLBACK_UNAVAILABLE, WAITLIST_JOINED, WAITLIST_PROMOTED,
     },
     services::outbox::{self, Claimed, FanOutResult},
     settings::AppSettings,
@@ -163,7 +164,11 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
 
         let result = match claimed.event_type.as_str() {
             EVENT_PUBLISHED => Some(outbox::fan_out_event_published(&self.ctx, s, id, token).await),
-            ATTENDEE_APPLICATION_RECEIVED | ATTENDEE_APPLICATION_REVIEWED => {
+            ATTENDEE_APPLICATION_RECEIVED
+            | ATTENDEE_APPLICATION_REVIEWED
+            | WAITLIST_JOINED
+            | WAITLIST_PROMOTED
+            | SPEAKER_FALLBACK_UNAVAILABLE => {
                 Some(outbox::dispatch_attendee_application(&self.ctx, s, id, token).await)
             }
             _ => None,

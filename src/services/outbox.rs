@@ -19,11 +19,14 @@ use crate::{
     models::{
         email_notifications::{
             self as email_model, ApplicationDecision, TYPE_ATTENDEE_APPLICATION_RECEIVED,
-            TYPE_ATTENDEE_APPLICATION_REVIEWED,
+            TYPE_ATTENDEE_APPLICATION_REVIEWED, TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
+            TYPE_WAITLIST_JOINED, TYPE_WAITLIST_PROMOTED,
         },
         outbox_events::{
-            self as outbox_model, AGGREGATE_ATTENDEE_APPLICATION, ATTENDEE_APPLICATION_RECEIVED,
-            ATTENDEE_APPLICATION_REVIEWED, EVENT_PUBLISHED,
+            self as outbox_model, AGGREGATE_ATTENDEE_APPLICATION,
+            AGGREGATE_SPEAKER_SUBMISSION_FALLBACK, ATTENDEE_APPLICATION_RECEIVED,
+            ATTENDEE_APPLICATION_REVIEWED, EVENT_PUBLISHED, SPEAKER_FALLBACK_UNAVAILABLE,
+            WAITLIST_JOINED, WAITLIST_PROMOTED,
         },
     },
     services::email_ownership_policies,
@@ -667,8 +670,105 @@ RETURNING id",
     .transpose()
 }
 
+/// Insert a `waitlist.joined` outbox row inside the caller's transaction (design 10.18).
+///
+/// The payload carries only `{ "application_id": <i64>, "source_type": "direct" |
+/// "speaker_fallback" }` (no `reason`, `online_url` or other private text).
+///
+/// # Errors
+/// A database error.
+pub async fn insert_waitlist_joined<C: ConnectionTrait>(
+    db: &C,
+    application_id: i64,
+    source_type: &str,
+) -> Result<Option<i64>, DbErr> {
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('application_id', $3::bigint, 'source_type', $5::text))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            WAITLIST_JOINED.into(),
+            AGGREGATE_ATTENDEE_APPLICATION.into(),
+            application_id.into(),
+            outbox_model::waitlist_joined_dedupe_key(application_id).into(),
+            source_type.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Insert a `waitlist.promoted` outbox row inside the caller's transaction (design 10.18).
+///
+/// The payload carries only `{ "application_id": <i64>, "promoted_mode": "auto_fifo" |
+/// "admin_fifo" | "admin_override" }`; an override reason never reaches it.
+///
+/// # Errors
+/// A database error.
+pub async fn insert_waitlist_promoted<C: ConnectionTrait>(
+    db: &C,
+    application_id: i64,
+    promoted_mode: &str,
+) -> Result<Option<i64>, DbErr> {
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('application_id', $3::bigint, 'promoted_mode', $5::text))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            WAITLIST_PROMOTED.into(),
+            AGGREGATE_ATTENDEE_APPLICATION.into(),
+            application_id.into(),
+            outbox_model::waitlist_promoted_dedupe_key(application_id).into(),
+            promoted_mode.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+/// Insert a `speaker_fallback.unavailable` outbox row inside the caller's transaction (design
+/// 10.18). The aggregate is the fallback row.
+///
+/// The payload carries only `{ "fallback_id": <i64>, "outcome_reason": "<enum code>" }`.
+///
+/// # Errors
+/// A database error.
+pub async fn insert_speaker_fallback_unavailable<C: ConnectionTrait>(
+    db: &C,
+    fallback_id: i64,
+    outcome_reason: &str,
+) -> Result<Option<i64>, DbErr> {
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('fallback_id', $3::bigint, 'outcome_reason', $5::text))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+        vec![
+            SPEAKER_FALLBACK_UNAVAILABLE.into(),
+            AGGREGATE_SPEAKER_SUBMISSION_FALLBACK.into(),
+            fallback_id.into(),
+            outbox_model::speaker_fallback_unavailable_dedupe_key(fallback_id).into(),
+            outcome_reason.into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
 // ---------------------------------------------------------------------------------------------
-// single-recipient dispatch (10.15: attendee_application.*)
+// single-recipient dispatch (10.15, 10.18: attendee_application.*, waitlist.*,
+// speaker_fallback.unavailable)
 // ---------------------------------------------------------------------------------------------
 
 /// Result of one single-recipient dispatch transaction.
@@ -731,9 +831,44 @@ fn single_recipient_spec(st: &SingleRecipientRenewed) -> Result<(&'static str, S
                 email_model::attendee_application_reviewed_dedupe_key(st.aggregate_id, decision),
             ))
         }
+        WAITLIST_JOINED => Ok((
+            TYPE_WAITLIST_JOINED,
+            email_model::waitlist_joined_dedupe_key(st.aggregate_id),
+        )),
+        WAITLIST_PROMOTED => Ok((
+            TYPE_WAITLIST_PROMOTED,
+            email_model::waitlist_promoted_dedupe_key(st.aggregate_id),
+        )),
+        SPEAKER_FALLBACK_UNAVAILABLE => Ok((
+            TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
+            email_model::speaker_fallback_unavailable_dedupe_key(st.aggregate_id),
+        )),
         _ => Err(DbErr::Custom("outbox:unknown_event_type".to_string())),
     }
 }
+
+/// The recipient lookup of an attendee-application-based outbox row: the aggregate is an
+/// `attendee_applications.id`.
+const TARGET_FROM_APPLICATION: &str = r"SELECT p.user_id, p.event_id, u.email,
+           (u.status = 'active'
+            AND u.email_verified_at IS NOT NULL
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
+      FROM attendee_applications a
+      JOIN event_participations p ON p.id = a.participation_id
+      JOIN users u ON u.id = p.user_id
+     WHERE a.id = $1::bigint";
+
+/// The recipient lookup of a `speaker_fallback.unavailable` row: the aggregate is a
+/// `speaker_submission_fallbacks.id`; the event comes from the speaker participation.
+const TARGET_FROM_FALLBACK: &str = r"SELECT p.user_id, p.event_id, u.email,
+           (u.status = 'active'
+            AND u.email_verified_at IS NOT NULL
+            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
+      FROM speaker_submission_fallbacks f
+      JOIN speaker_submissions s ON s.id = f.submission_id
+      JOIN event_participations p ON p.id = s.participation_id
+      JOIN users u ON u.id = p.user_id
+     WHERE f.id = $1::bigint";
 
 /// Single-recipient dispatch inside an open transaction: renew lease, look up the application's
 /// `(user_id, event_id, email)`, insert into `email_notifications` (`ON CONFLICT DO NOTHING`),
@@ -756,18 +891,17 @@ pub async fn create_single_recipient_in_tx(
     };
     let (notification_type, email_dedupe_key) = single_recipient_spec(&st)?;
     let policy = email_ownership_policies::load_effective_policy(tx).await?;
+    let target_sql = if st.event_type == SPEAKER_FALLBACK_UNAVAILABLE {
+        TARGET_FROM_FALLBACK
+    } else {
+        TARGET_FROM_APPLICATION
+    };
 
     let row = tx
         .query_one_raw(stmt(
-            r"WITH target AS (
-    SELECT p.user_id, p.event_id, u.email,
-           (u.status = 'active'
-            AND u.email_verified_at IS NOT NULL
-            AND (NOT $5::boolean OR u.email_ownership_verified_at IS NOT NULL)) AS eligible
-      FROM attendee_applications a
-      JOIN event_participations p ON p.id = a.participation_id
-      JOIN users u ON u.id = p.user_id
-     WHERE a.id = $1::bigint
+            &format!(
+                r"WITH target AS (
+    {target_sql}
 ),
 ins AS (
     INSERT INTO email_notifications
@@ -781,7 +915,8 @@ ins AS (
     RETURNING id
 )
 SELECT (SELECT count(*) FROM target) AS target_count,
-       (SELECT id FROM ins LIMIT 1) AS inserted_id",
+       (SELECT id FROM ins LIMIT 1) AS inserted_id"
+            ),
             vec![
                 st.aggregate_id.into(),
                 notification_type.into(),
@@ -843,8 +978,9 @@ pub async fn create_single_recipient(
     Ok(step)
 }
 
-/// Dispatch a transactional `attendee_application.*` outbox row and enqueue the created email row
-/// (best-effort after commit).
+/// Dispatch a transactional single-recipient outbox row (`attendee_application.*`,
+/// `waitlist.*`, `speaker_fallback.unavailable`) and enqueue the created email row (best-effort
+/// after commit).
 pub async fn dispatch_attendee_application(
     ctx: &AppContext,
     s: &NotificationSettings,
@@ -868,7 +1004,12 @@ pub async fn dispatch_attendee_application(
 pub fn is_known_event_type(event_type: &str) -> bool {
     matches!(
         event_type,
-        EVENT_PUBLISHED | ATTENDEE_APPLICATION_RECEIVED | ATTENDEE_APPLICATION_REVIEWED
+        EVENT_PUBLISHED
+            | ATTENDEE_APPLICATION_RECEIVED
+            | ATTENDEE_APPLICATION_REVIEWED
+            | WAITLIST_JOINED
+            | WAITLIST_PROMOTED
+            | SPEAKER_FALLBACK_UNAVAILABLE
     )
 }
 

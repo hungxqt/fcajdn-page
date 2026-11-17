@@ -1,0 +1,1 @@
+Không thể tạo đăng ký tham dự dự phòng: {{ event.title }}

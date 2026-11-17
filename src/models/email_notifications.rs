@@ -14,6 +14,9 @@ use crate::errors::AppError;
 pub const TYPE_EVENT_PUBLISHED: &str = "event_published";
 pub const TYPE_ATTENDEE_APPLICATION_RECEIVED: &str = "attendee_application_received";
 pub const TYPE_ATTENDEE_APPLICATION_REVIEWED: &str = "attendee_application_reviewed";
+pub const TYPE_WAITLIST_JOINED: &str = "waitlist_joined";
+pub const TYPE_WAITLIST_PROMOTED: &str = "waitlist_promoted";
+pub const TYPE_SPEAKER_FALLBACK_UNAVAILABLE: &str = "speaker_fallback_unavailable";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,6 +24,9 @@ pub enum EmailNotificationType {
     EventPublished,
     AttendeeApplicationReceived,
     AttendeeApplicationReviewed,
+    WaitlistJoined,
+    WaitlistPromoted,
+    SpeakerFallbackUnavailable,
 }
 
 impl EmailNotificationType {
@@ -30,6 +36,9 @@ impl EmailNotificationType {
             Self::EventPublished => TYPE_EVENT_PUBLISHED,
             Self::AttendeeApplicationReceived => TYPE_ATTENDEE_APPLICATION_RECEIVED,
             Self::AttendeeApplicationReviewed => TYPE_ATTENDEE_APPLICATION_REVIEWED,
+            Self::WaitlistJoined => TYPE_WAITLIST_JOINED,
+            Self::WaitlistPromoted => TYPE_WAITLIST_PROMOTED,
+            Self::SpeakerFallbackUnavailable => TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
         }
     }
 }
@@ -42,6 +51,9 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_PUBLISHED => Ok(Self::EventPublished),
             TYPE_ATTENDEE_APPLICATION_RECEIVED => Ok(Self::AttendeeApplicationReceived),
             TYPE_ATTENDEE_APPLICATION_REVIEWED => Ok(Self::AttendeeApplicationReviewed),
+            TYPE_WAITLIST_JOINED => Ok(Self::WaitlistJoined),
+            TYPE_WAITLIST_PROMOTED => Ok(Self::WaitlistPromoted),
+            TYPE_SPEAKER_FALLBACK_UNAVAILABLE => Ok(Self::SpeakerFallbackUnavailable),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -162,6 +174,40 @@ pub fn attendee_application_reviewed_dedupe_key(
     )
 }
 
+/// `dedupe_key` for a waiting-list join notification: `waitlist_joined:<application id>`
+/// (design 10.18).
+#[must_use]
+pub fn waitlist_joined_dedupe_key(application_id: i64) -> String {
+    format!("{TYPE_WAITLIST_JOINED}:{application_id}")
+}
+
+/// `dedupe_key` for a waiting-list promotion notification: `waitlist_promoted:<application id>`
+/// (design 10.18).
+#[must_use]
+pub fn waitlist_promoted_dedupe_key(application_id: i64) -> String {
+    format!("{TYPE_WAITLIST_PROMOTED}:{application_id}")
+}
+
+/// `dedupe_key` for an unavailable speaker fallback notification:
+/// `speaker_fallback_unavailable:<fallback id>` (design 10.18).
+#[must_use]
+pub fn speaker_fallback_unavailable_dedupe_key(fallback_id: i64) -> String {
+    format!("{TYPE_SPEAKER_FALLBACK_UNAVAILABLE}:{fallback_id}")
+}
+
+/// Parse the single id (application id; fallback id for `speaker_fallback_unavailable`) from a
+/// v1.7 `dedupe_key`.
+#[must_use]
+pub fn parse_waitlist_dedupe_key(notification_type: &str, dedupe_key: &str) -> Option<i64> {
+    let prefix = match notification_type {
+        TYPE_WAITLIST_JOINED => "waitlist_joined:",
+        TYPE_WAITLIST_PROMOTED => "waitlist_promoted:",
+        TYPE_SPEAKER_FALLBACK_UNAVAILABLE => "speaker_fallback_unavailable:",
+        _ => return None,
+    };
+    dedupe_key.strip_prefix(prefix)?.parse::<i64>().ok()
+}
+
 /// Parse `(application_id, optional decision)` from a transactional attendee `dedupe_key`.
 #[must_use]
 pub fn parse_attendee_application_dedupe_key(
@@ -275,6 +321,9 @@ mod tests {
             EmailNotificationType::EventPublished,
             EmailNotificationType::AttendeeApplicationReceived,
             EmailNotificationType::AttendeeApplicationReviewed,
+            EmailNotificationType::WaitlistJoined,
+            EmailNotificationType::WaitlistPromoted,
+            EmailNotificationType::SpeakerFallbackUnavailable,
         ] {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
@@ -313,6 +362,43 @@ mod tests {
                 TYPE_ATTENDEE_APPLICATION_RECEIVED,
                 "attendee_application_received:abc"
             ),
+            None
+        );
+    }
+
+    #[test]
+    fn v17_dedupe_keys_format_and_parse() {
+        assert_eq!(waitlist_joined_dedupe_key(5), "waitlist_joined:5");
+        assert_eq!(waitlist_promoted_dedupe_key(5), "waitlist_promoted:5");
+        assert_eq!(
+            speaker_fallback_unavailable_dedupe_key(9),
+            "speaker_fallback_unavailable:9"
+        );
+        assert_eq!(
+            parse_waitlist_dedupe_key(TYPE_WAITLIST_JOINED, "waitlist_joined:5"),
+            Some(5)
+        );
+        assert_eq!(
+            parse_waitlist_dedupe_key(TYPE_WAITLIST_PROMOTED, "waitlist_promoted:5"),
+            Some(5)
+        );
+        assert_eq!(
+            parse_waitlist_dedupe_key(
+                TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
+                "speaker_fallback_unavailable:9"
+            ),
+            Some(9)
+        );
+        assert_eq!(
+            parse_waitlist_dedupe_key(TYPE_WAITLIST_JOINED, "waitlist_promoted:5"),
+            None
+        );
+        assert_eq!(
+            parse_waitlist_dedupe_key(TYPE_WAITLIST_JOINED, "waitlist_joined:x"),
+            None
+        );
+        assert_eq!(
+            parse_waitlist_dedupe_key(TYPE_EVENT_PUBLISHED, "waitlist_joined:5"),
             None
         );
     }
