@@ -289,9 +289,12 @@ async fn tc_con_24_25_r41_r42_concurrent_batch_promotions_capacity_expansion_and
             "R41 batch promote",
         );
         assert_eq!(code(&outs[2]), "ok", "R42 capacity adjust: {outs:?}");
+        // If `promote_next(confirm=true)` wins the event lock before `adjust_capacity(1 -> 3)`,
+        // `regs[0]` enters `pending` while general capacity is still 1/1, so an interleaved
+        // `approve` before expansion validly hits `GeneralCapacityFull` (`"event_full"`).
         assert_allowed(
             &outs[3..],
-            &["ok", "registration_not_pending"],
+            &["ok", "registration_not_pending", "event_full"],
             "R42 approve",
         );
         assert_v110_clean(&w).await;
