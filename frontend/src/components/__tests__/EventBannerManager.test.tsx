@@ -228,7 +228,10 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
 
   it('EventBannerImage fetches draft banners with Authorization header and sets fetchPriority on hero', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      new Response(new Blob(['img'], { type: 'image/webp' }), { status: 200 }),
+      new Response(new Uint8Array([105, 109, 103]), {
+        status: 200,
+        headers: { 'Content-Type': 'image/webp' },
+      }),
     );
 
     const banner = makeBanner({ url: '/api/v1/events/ev-draft/banner/b-1', width: 1200, height: 675 });
