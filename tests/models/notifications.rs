@@ -3,12 +3,12 @@
 
 use event_platform::{
     app::App,
-    errors::{db_constraint, db_sqlstate},
+    errors::{db_constraint, db_sqlstate, AppError},
     models::{
         _entities::{email_notifications, events, notification_preferences, outbox_events, users},
-        email_notifications::EmailStatus,
+        email_notifications::{ApplicationDecision, EmailStatus, Model as EmailNotification},
         notification_preferences::{Model as Preference, NotificationType},
-        outbox_events::OutboxStatus,
+        outbox_events::{Model as OutboxEvent, OutboxStatus},
     },
 };
 use loco_rs::{
@@ -809,4 +809,166 @@ async fn m20261402_constraints_are_validated_and_enforce_transactional_types() {
         )
         .await;
     }
+}
+
+#[tokio::test]
+#[serial]
+async fn outbox_model_inserts_are_idempotent_on_conflict_dedupe_key() {
+    let boot = boot_test::<App>().await.unwrap();
+    let db = &boot.app_context.db;
+    let event_pid = Uuid::new_v4();
+
+    let ep1 = OutboxEvent::insert_event_published(db, 10, event_pid)
+        .await
+        .unwrap();
+    assert!(ep1.is_some());
+    assert!(OutboxEvent::insert_event_published(db, 10, event_pid)
+        .await
+        .unwrap()
+        .is_none());
+
+    let rec1 = OutboxEvent::insert_attendee_application_received(db, 20)
+        .await
+        .unwrap();
+    assert!(rec1.is_some());
+    assert!(OutboxEvent::insert_attendee_application_received(db, 20)
+        .await
+        .unwrap()
+        .is_none());
+
+    let rev1 =
+        OutboxEvent::insert_attendee_application_reviewed(db, 21, ApplicationDecision::Approved)
+            .await
+            .unwrap();
+    assert!(rev1.is_some());
+    assert!(OutboxEvent::insert_attendee_application_reviewed(
+        db,
+        21,
+        ApplicationDecision::Approved
+    )
+    .await
+    .unwrap()
+    .is_none());
+
+    let wj1 = OutboxEvent::insert_waitlist_joined(db, 22, "direct")
+        .await
+        .unwrap();
+    assert!(wj1.is_some());
+    assert!(OutboxEvent::insert_waitlist_joined(db, 22, "direct")
+        .await
+        .unwrap()
+        .is_none());
+
+    let wp1 = OutboxEvent::insert_waitlist_promoted(db, 23, "auto")
+        .await
+        .unwrap();
+    assert!(wp1.is_some());
+    assert!(OutboxEvent::insert_waitlist_promoted(db, 23, "auto")
+        .await
+        .unwrap()
+        .is_none());
+
+    let fb1 = OutboxEvent::insert_speaker_fallback_unavailable(db, 24, "event_full")
+        .await
+        .unwrap();
+    assert!(fb1.is_some());
+    assert!(
+        OutboxEvent::insert_speaker_fallback_unavailable(db, 24, "event_full")
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+#[serial]
+async fn email_notification_reset_failed_for_admin_retry_enforces_state() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let db = &ctx.db;
+    let u = user(ctx, "retry-model@example.test").await;
+    let ev = event(ctx, u.id).await;
+    let ev_id = ev.id.to_string();
+
+    // Unknown PID -> NotFound.
+    assert!(matches!(
+        EmailNotification::reset_failed_for_admin_retry(db, Uuid::new_v4()).await,
+        Err(AppError::NotFound)
+    ));
+
+    // Sent row -> InvalidStateTransition { from: "sent", to: "pending" }.
+    db.execute_unprepared(&email_notification_insert_sql(
+        u.id,
+        &[
+            ("event_id", ev_id.as_str()),
+            ("dedupe_key", "'retry-test:sent'"),
+            ("status", "'sent'"),
+            ("sent_at", "now()"),
+        ],
+    ))
+    .await
+    .unwrap();
+    let sent_row = email_notifications::Entity::find()
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        EmailNotification::reset_failed_for_admin_retry(db, sent_row.pid).await,
+        Err(AppError::InvalidStateTransition { ref from, ref to })
+            if from == "sent" && to == "pending"
+    ));
+
+    // Pending row -> InvalidStateTransition { from: "pending", to: "pending" }.
+    db.execute_unprepared(&email_notification_insert_sql(
+        u.id,
+        &[
+            ("event_id", ev_id.as_str()),
+            ("dedupe_key", "'retry-test:pending'"),
+            ("status", "'pending'"),
+        ],
+    ))
+    .await
+    .unwrap();
+    let rows = email_notifications::Entity::find().all(db).await.unwrap();
+    let pending_row = rows
+        .iter()
+        .find(|r| r.dedupe_key == "retry-test:pending")
+        .unwrap();
+    assert!(matches!(
+        EmailNotification::reset_failed_for_admin_retry(db, pending_row.pid).await,
+        Err(AppError::InvalidStateTransition { ref from, ref to })
+            if from == "pending" && to == "pending"
+    ));
+
+    // Failed row -> resets cleanly to pending with cleared error and attempts=0.
+    db.execute_unprepared(&email_notification_insert_sql(
+        u.id,
+        &[
+            ("event_id", ev_id.as_str()),
+            ("dedupe_key", "'retry-test:failed'"),
+            ("status", "'failed'"),
+            ("attempts", "5"),
+            ("failed_at", "now()"),
+            ("last_error_code", "'smtp_550'"),
+            ("last_error", "'mailbox unavailable'"),
+        ],
+    ))
+    .await
+    .unwrap();
+    let rows = email_notifications::Entity::find().all(db).await.unwrap();
+    let failed_row = rows
+        .iter()
+        .find(|r| r.dedupe_key == "retry-test:failed")
+        .unwrap();
+    let reset = EmailNotification::reset_failed_for_admin_retry(db, failed_row.pid)
+        .await
+        .expect("failed row resets");
+    assert_eq!(reset.status, "pending");
+    assert_eq!(reset.attempts, 0);
+    assert!(reset.failed_at.is_none());
+    assert!(reset.last_error_code.is_none());
+    assert!(reset.last_error.is_none());
+    assert!(reset.lease_token.is_none());
+    assert!(reset.lease_expires_at.is_none());
 }

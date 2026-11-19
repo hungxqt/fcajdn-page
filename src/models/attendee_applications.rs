@@ -537,6 +537,98 @@ impl Model {
             })
             .collect())
     }
+
+    /// Insert a new `attendee_applications` row for an existing `attendee` participation.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn insert_application<C: ConnectionTrait>(
+        db: &C,
+        row: NewAttendeeApplicationRow,
+    ) -> ModelResult<Self> {
+        let model = ActiveModel {
+            pid: sea_orm::ActiveValue::Set(Uuid::new_v4()),
+            participation_id: sea_orm::ActiveValue::Set(row.participation_id),
+            participation_type: sea_orm::ActiveValue::Set("attendee".to_string()),
+            reason: sea_orm::ActiveValue::Set(row.reason),
+            submitted_at: sea_orm::ActiveValue::Set(row.submitted_at),
+            source_type: sea_orm::ActiveValue::Set(
+                row.source_type
+                    .unwrap_or_else(|| SOURCE_TYPE_DIRECT.to_string()),
+            ),
+            source_speaker_submission_id: sea_orm::ActiveValue::Set(
+                row.source_speaker_submission_id,
+            ),
+            waitlisted_at: sea_orm::ActiveValue::Set(row.waitlisted_at),
+            reviewed_by: sea_orm::ActiveValue::Set(None),
+            reviewed_at: sea_orm::ActiveValue::Set(None),
+            review_note: sea_orm::ActiveValue::Set(None),
+            ..Default::default()
+        };
+        Ok(sea_orm::ActiveModelTrait::insert(model, db).await?)
+    }
+}
+
+/// Parameters for inserting a new 1:1 `attendee_applications` row (`API-17` / speaker fallback).
+#[derive(Debug, Clone)]
+pub struct NewAttendeeApplicationRow {
+    pub participation_id: i64,
+    pub reason: String,
+    pub submitted_at: DateTimeWithTimeZone,
+    pub source_type: Option<String>,
+    pub source_speaker_submission_id: Option<i64>,
+    pub waitlisted_at: Option<DateTimeWithTimeZone>,
+}
+
+/// Priority audit metadata written when an admin approves an attendee application (`API-50`, v1.10).
+#[derive(Debug, Clone)]
+pub struct ApprovalPriorityFields {
+    pub overridden: bool,
+    pub override_reason: Option<String>,
+    pub skipped_head_participation_id: Option<i64>,
+    pub priority_rank_at_decision: Option<i64>,
+}
+
+impl ActiveModel {
+    /// Persist admin reviewer metadata (`reviewed_by`, `reviewed_at`, `review_note`, `updated_at`)
+    /// on an `attendee_applications` row (`API-50`, `API-51`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn record_review<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reviewer_id: i64,
+        review_note: Option<String>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.reviewed_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
+        self.reviewed_at = sea_orm::ActiveValue::Set(Some(now));
+        self.review_note = sea_orm::ActiveValue::Set(review_note);
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Persist admin approval reviewer + v1.10 priority-override audit columns together (`API-50`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn record_approval_review<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reviewer_id: i64,
+        review_note: Option<String>,
+        priority: ApprovalPriorityFields,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.approval_priority_overridden = sea_orm::ActiveValue::Set(priority.overridden);
+        self.approval_override_reason = sea_orm::ActiveValue::Set(priority.override_reason);
+        self.approval_skipped_head_participation_id =
+            sea_orm::ActiveValue::Set(priority.skipped_head_participation_id);
+        self.approval_priority_rank_at_decision =
+            sea_orm::ActiveValue::Set(priority.priority_rank_at_decision);
+        self.record_review(db, reviewer_id, review_note, now).await
+    }
 }
 
 #[cfg(test)]

@@ -504,6 +504,125 @@ impl Model {
             .all(db)
             .await?)
     }
+
+    /// Insert a new `pending` presentation file row inside an active transaction (`API-26`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn insert_pending<C: ConnectionTrait>(
+        db: &C,
+        params: NewPendingFileParams,
+    ) -> ModelResult<Self> {
+        let object_key = Self::object_key_for_pid(params.pid);
+        let new_file = ActiveModel {
+            pid: sea_orm::ActiveValue::Set(params.pid),
+            submission_id: sea_orm::ActiveValue::Set(params.submission_id),
+            uploaded_by: sea_orm::ActiveValue::Set(params.uploaded_by),
+            object_key: sea_orm::ActiveValue::Set(object_key),
+            original_filename: sea_orm::ActiveValue::Set(params.original_filename),
+            file_kind: sea_orm::ActiveValue::Set(params.file_kind.as_str().to_string()),
+            content_type: sea_orm::ActiveValue::Set(params.content_type),
+            declared_size_bytes: sea_orm::ActiveValue::Set(params.declared_size_bytes),
+            size_bytes: sea_orm::ActiveValue::Set(None),
+            status: sea_orm::ActiveValue::Set(FileStatus::Pending.as_str().to_string()),
+            upload_expires_at: sea_orm::ActiveValue::Set(params.upload_expires_at),
+            completed_at: sea_orm::ActiveValue::Set(None),
+            ended_at: sea_orm::ActiveValue::Set(None),
+            rejection_reason: sea_orm::ActiveValue::Set(None),
+            object_deleted_at: sea_orm::ActiveValue::Set(None),
+            ..Default::default()
+        };
+        Ok(sea_orm::ActiveModelTrait::insert(new_file, db).await?)
+    }
+}
+
+/// Parameters required to create a `pending` presentation file upload record (`API-26`).
+#[derive(Debug, Clone)]
+pub struct NewPendingFileParams {
+    pub pid: Uuid,
+    pub submission_id: i64,
+    pub uploaded_by: i64,
+    pub original_filename: String,
+    pub file_kind: FileKind,
+    pub content_type: String,
+    pub declared_size_bytes: i64,
+    pub upload_expires_at: DateTimeWithTimeZone,
+}
+
+impl ActiveModel {
+    async fn finish_with_status<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        status: FileStatus,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.status = sea_orm::ActiveValue::Set(status.as_str().to_string());
+        self.ended_at = sea_orm::ActiveValue::Set(Some(now));
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Transition a `pending` file to `rejected` with an optional observed storage size (`API-27`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_rejected<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reason: RejectionReason,
+        actual_size: Option<i64>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.rejection_reason = sea_orm::ActiveValue::Set(Some(reason.as_str().to_string()));
+        if let Some(sz) = actual_size {
+            self.size_bytes = sea_orm::ActiveValue::Set(Some(sz));
+        }
+        self.finish_with_status(db, FileStatus::Rejected, now).await
+    }
+
+    /// Transition an `active` file to `superseded` when replaced by a newer completed upload (`API-27`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_superseded<C: ConnectionTrait>(
+        self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.finish_with_status(db, FileStatus::Superseded, now)
+            .await
+    }
+
+    /// Promote a verified `pending` file to `active` with verified byte size and strong ETag (`API-27`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_active<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        size_bytes: i64,
+        etag: String,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.status = sea_orm::ActiveValue::Set(FileStatus::Active.as_str().to_string());
+        self.size_bytes = sea_orm::ActiveValue::Set(Some(size_bytes));
+        self.etag = sea_orm::ActiveValue::Set(Some(etag));
+        self.completed_at = sea_orm::ActiveValue::Set(Some(now));
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Soft-delete a `pending` or `active` file (`API-28`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_deleted<C: ConnectionTrait>(
+        self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.finish_with_status(db, FileStatus::Deleted, now).await
+    }
 }
 
 #[cfg(test)]

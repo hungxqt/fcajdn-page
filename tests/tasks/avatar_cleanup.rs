@@ -374,3 +374,137 @@ async fn tc_av_06_delete_failure_backoff_overdue_alert_and_idempotent_recovery()
 
     srv.abort();
 }
+
+#[tokio::test]
+#[serial]
+async fn user_avatar_model_queries_and_state_transitions() {
+    use event_platform::models::user_avatars::{
+        Entity as AvatarEntity, Model as AvatarModel, NewPendingAvatarParams,
+    };
+    use sea_orm::{IntoActiveModel, TransactionTrait};
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let user = create_user(
+        ctx,
+        "avatar-model-helpers@example.test",
+        TEST_PASSWORD,
+        true,
+    )
+    .await;
+
+    let now = Utc::now();
+    let tx = ctx.db.begin().await.unwrap();
+    let attempt_id = Uuid::new_v4();
+    let avatar_pid = Uuid::new_v4();
+    let object_key = AvatarModel::object_key_for_pids(user.pid, avatar_pid);
+
+    let pending = AvatarModel::insert_pending_attempt(
+        &tx,
+        NewPendingAvatarParams {
+            pid: avatar_pid,
+            user_id: user.id,
+            attempt_id,
+            object_key: object_key.clone(),
+            base_version: 0,
+            content_type: "image/webp".to_string(),
+            size_bytes: 128,
+            width: 64,
+            height: 64,
+            sha256: "a".repeat(64),
+            upload_expires_at: now + Duration::minutes(5),
+        },
+    )
+    .await
+    .expect("insert_pending_attempt succeeds");
+    assert_eq!(pending.status_enum().unwrap(), AvatarStatus::Pending);
+
+    let locked = AvatarModel::lock_non_retired_and_attempt_ordered(&tx, user.id, Some(attempt_id))
+        .await
+        .unwrap();
+    assert_eq!(locked.len(), 1);
+    assert_eq!(locked[0].id, pending.id);
+
+    let active = pending
+        .into_active_model()
+        .mark_active(&tx, now)
+        .await
+        .expect("mark_active succeeds");
+    assert_eq!(active.status_enum().unwrap(), AvatarStatus::Active);
+    assert!(active.activated_at.is_some());
+
+    let found_by_key = AvatarModel::find_by_object_key(&tx, &object_key)
+        .await
+        .unwrap()
+        .expect("find_by_object_key finds active row");
+    assert_eq!(found_by_key.id, active.id);
+
+    let retired = active
+        .into_active_model()
+        .mark_retired(
+            &tx,
+            AvatarRetiredReason::Removed,
+            now - Duration::minutes(10),
+            now - Duration::minutes(1),
+        )
+        .await
+        .unwrap();
+    assert_eq!(retired.status_enum().unwrap(), AvatarStatus::Retired);
+    assert_eq!(
+        retired.retired_reason_enum().unwrap(),
+        Some(AvatarRetiredReason::Removed)
+    );
+
+    let locked_retired = AvatarModel::find_retired_unpurged_by_id_for_update(&tx, retired.id)
+        .await
+        .unwrap()
+        .expect("find_retired_unpurged_by_id_for_update finds retired row");
+    let failed = locked_retired
+        .into_active_model()
+        .record_cleanup_failure(&tx, 1, now + Duration::minutes(2))
+        .await
+        .unwrap();
+    assert_eq!(failed.cleanup_attempts, 1);
+    assert!(failed.next_cleanup_at.is_some());
+
+    // While next_cleanup_at is in the future, row is skipped from purge candidates.
+    assert!(AvatarModel::find_purge_candidates(&tx, now, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .all(|r| r.id != failed.id));
+
+    let metrics_before = AvatarModel::cleanup_metrics(&tx, now).await.unwrap();
+    assert!(metrics_before.retired_unpurged_count >= 1);
+
+    let purged = failed
+        .into_active_model()
+        .mark_object_deleted(&tx, now)
+        .await
+        .unwrap();
+    assert!(purged.object_deleted_at.is_some());
+    assert!(purged.next_cleanup_at.is_none());
+
+    let tomb_attempt = Uuid::new_v4();
+    let tomb = AvatarModel::insert_abandoned_tombstone(
+        &tx,
+        user.id,
+        tomb_attempt,
+        1,
+        now,
+        now + Duration::hours(1),
+    )
+    .await
+    .unwrap();
+    assert!(tomb.object_key.is_none());
+    assert_eq!(
+        tomb.retired_reason_enum().unwrap(),
+        Some(AvatarRetiredReason::Abandoned)
+    );
+    assert!(AvatarEntity::find_by_id(tomb.id)
+        .one(&tx)
+        .await
+        .unwrap()
+        .is_some());
+    tx.commit().await.unwrap();
+}

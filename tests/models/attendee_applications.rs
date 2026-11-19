@@ -523,3 +523,144 @@ async fn section_19_3_6_reconciliation_and_ops_snapshot_detect_violations() {
         RegistrationStatus::Rejected
     );
 }
+
+#[tokio::test]
+#[serial]
+async fn participation_guarded_transitions_and_application_record_review_helpers() {
+    use event_platform::models::attendee_applications::NewAttendeeApplicationRow;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let db = &ctx.db;
+
+    let admin = create_admin(ctx, "admin-gtrans@example.test").await;
+    let u1 = create_user(ctx, "u1-gtrans@example.test", TEST_PASSWORD, true).await;
+    let u2 = create_user(ctx, "u2-gtrans@example.test", TEST_PASSWORD, true).await;
+    db.execute_unprepared(&event_insert_sql(
+        admin.id,
+        &[("status", "'published'"), ("published_at", "now()")],
+    ))
+    .await
+    .unwrap();
+    let event = events::Entity::find().one(db).await.unwrap().unwrap();
+
+    let now_utc = chrono::Utc::now();
+    let now = now_utc.fixed_offset();
+    let tx = db.begin().await.unwrap();
+
+    let p1 =
+        ParticipationModel::insert_attendee(&tx, event.id, u1.id, RegistrationStatus::Pending, now)
+            .await
+            .unwrap();
+    assert!(ParticipationModel::find_by_id(&tx, p1.id)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(ParticipationModel::find_by_id_for_share(&tx, p1.id)
+        .await
+        .unwrap()
+        .is_some());
+    assert!(ParticipationModel::find_by_id_for_update(&tx, p1.id)
+        .await
+        .unwrap()
+        .is_some());
+
+    let app1 = AttendeeApplicationModel::insert_application(
+        &tx,
+        NewAttendeeApplicationRow {
+            participation_id: p1.id,
+            reason: "Interested in Rust backend workshops".to_string(),
+            submitted_at: now,
+            source_type: None,
+            source_speaker_submission_id: None,
+            waitlisted_at: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(app1.participation_id, p1.id);
+    assert_eq!(app1.source_type, "direct");
+    assert!(app1.reviewed_by.is_none());
+
+    // Guarded transition succeeds once (pending -> rejected), then fails stale guard
+    let p1_rej = ParticipationModel::guarded_transition_attendee(
+        &tx,
+        p1.id,
+        RegistrationStatus::Pending,
+        RegistrationStatus::Rejected,
+        None,
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(p1_rej.status, RegistrationStatus::Rejected.as_str());
+    assert!(p1_rej.cancelled_at.is_none());
+
+    let stale = ParticipationModel::guarded_transition_attendee(
+        &tx,
+        p1.id,
+        RegistrationStatus::Pending,
+        RegistrationStatus::Rejected,
+        None,
+        now,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(stale, AppError::Internal(_)));
+
+    let app1_reviewed = app1
+        .into_active_model()
+        .record_review(
+            &tx,
+            admin.id,
+            Some("Capacity full for track".to_string()),
+            now,
+        )
+        .await
+        .unwrap();
+    assert_eq!(app1_reviewed.reviewed_by, Some(admin.id));
+    assert!(app1_reviewed.reviewed_at.is_some());
+    assert_eq!(
+        app1_reviewed.review_note.as_deref(),
+        Some("Capacity full for track")
+    );
+
+    // Waitlisted row can transition with explicit cancelled_at timestamp; status counts match
+    let p2 = ParticipationModel::insert_attendee(
+        &tx,
+        event.id,
+        u2.id,
+        RegistrationStatus::Waitlisted,
+        now,
+    )
+    .await
+    .unwrap();
+    let counts_before = ParticipationModel::attendee_status_counts_for_event(&tx, event.id)
+        .await
+        .unwrap();
+    assert_eq!(counts_before.rejected, 1);
+    assert_eq!(counts_before.waitlisted, 1);
+
+    let p2_cancelled = ParticipationModel::guarded_transition_attendee(
+        &tx,
+        p2.id,
+        RegistrationStatus::Waitlisted,
+        RegistrationStatus::Cancelled,
+        Some(now_utc),
+        now,
+    )
+    .await
+    .unwrap();
+    assert_eq!(p2_cancelled.status, RegistrationStatus::Cancelled.as_str());
+    assert!(p2_cancelled.cancelled_at.is_some());
+
+    let counts_after = ParticipationModel::attendee_status_counts_for_event(&tx, event.id)
+        .await
+        .unwrap();
+    assert_eq!(counts_after.rejected, 1);
+    assert_eq!(counts_after.cancelled, 1);
+    assert_eq!(counts_after.waitlisted, 0);
+
+    tx.commit().await.unwrap();
+    App::truncate(ctx).await.unwrap();
+}

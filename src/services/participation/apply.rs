@@ -1,0 +1,228 @@
+//! Attendee application submission (`API-17`) and per-event conflict detection.
+
+use chrono::Utc;
+use loco_rs::app::AppContext;
+use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter};
+
+use crate::{
+    authz::{policies, AccountStatus, Actor},
+    errors::AppError,
+    models::{
+        _entities::speaker_submissions,
+        attendee_applications::{Model as AttendeeAppModel, NewAttendeeApplicationRow},
+        event_participations::{self, ParticipationType, RegistrationStatus},
+        events::{self, EventStatus},
+    },
+    services::{begin_locking_tx, outbox, waitlist},
+    settings::{AppSettings, RegistrationSettings},
+};
+
+use super::validation::{normalize_reason, not_open_reason, parse_pid};
+
+/// Per-user conflict checks of API-17 / API-65 over all locked `(event, user)` rows, in
+/// ascending id order: `already_registered`, `already_applied`, `already_waitlisted` (v1.7) and
+/// `participation_conflict` (speaker `pending`/`approved`). Returns the number of attendee rows
+/// (all statuses) for the `max_applications_per_event` quota.
+pub(crate) async fn check_attendee_conflicts(
+    tx: &DatabaseTransaction,
+    participations: &[event_participations::Model],
+) -> Result<u64, AppError> {
+    let mut attendee_attempts: u64 = 0;
+    for p in participations {
+        if p.participation_type == ParticipationType::Attendee.as_str() {
+            attendee_attempts += 1;
+        }
+        match (p.participation_type.as_str(), p.status.as_str()) {
+            ("attendee", "registered") => {
+                return Err(AppError::AlreadyRegistered {
+                    registration_id: Some(p.pid),
+                });
+            }
+            ("attendee", "pending") => {
+                return Err(AppError::AlreadyApplied {
+                    registration_id: Some(p.pid),
+                });
+            }
+            ("attendee", "waitlisted") => {
+                return Err(AppError::AlreadyWaitlisted {
+                    registration_id: Some(p.pid),
+                });
+            }
+            ("speaker", "pending" | "approved") => {
+                let sub = speaker_submissions::Entity::find()
+                    .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
+                    .one(tx)
+                    .await?;
+                return Err(AppError::ParticipationConflict {
+                    participation_type: Some("speaker"),
+                    registration_id: None,
+                    submission_id: sub.map(|s| s.pid),
+                });
+            }
+            _ => {}
+        }
+    }
+    Ok(attendee_attempts)
+}
+
+/// Submit a new attendee registration application inside an existing transaction (design 6.11.8, T1).
+///
+/// Lock order: `events FOR UPDATE` -> `event_participations FOR UPDATE` -> outbox insert (leaf).
+/// Does NOT modify `events` or hold a seat (`registered_count` is untouched).
+pub async fn apply_in_tx(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: &str,
+    reason: &str,
+) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
+    apply_in_tx_with_outbox(tx, actor, settings, event_pid, reason)
+        .await
+        .map(|(participation, application, event, _)| (participation, application, event))
+}
+
+/// [`apply_in_tx`] plus the id of the `attendee_application.received` outbox row it inserted.
+pub async fn apply_in_tx_with_outbox(
+    tx: &DatabaseTransaction,
+    actor: &Actor,
+    settings: &RegistrationSettings,
+    event_pid: &str,
+    reason: &str,
+) -> Result<
+    (
+        event_participations::Model,
+        AttendeeAppModel,
+        events::Model,
+        Option<i64>,
+    ),
+    AppError,
+> {
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        status if !policies::can_register_as_attendee(status) => {
+            return Err(AppError::AccountSuspended)
+        }
+        _ => {}
+    }
+    let cleaned_reason = normalize_reason(reason, settings)?;
+    let pid = parse_pid(event_pid)?;
+
+    // 1. Lock event FOR UPDATE
+    let event = events::Model::find_by_pid_for_update(tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let event_status = event.status_enum()?;
+
+    match event_status {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled | EventStatus::Completed => {
+            return Err(AppError::EventNotOpenForRegistration {
+                reason: not_open_reason(event_status),
+            });
+        }
+        EventStatus::Published => {}
+    }
+
+    let closes_at = event.registration_closes_at.unwrap_or(event.starts_at);
+    if Utc::now() >= closes_at {
+        return Err(AppError::EventNotOpenForRegistration {
+            reason: not_open_reason(event_status),
+        });
+    }
+
+    // 2. Lock all (event_id, user_id) rows across history & types in ascending id order
+    let participations =
+        event_participations::Model::find_all_for_update(tx, event.id, actor.id).await?;
+
+    // 3. Exclusivity, active-status, and per-event application limit checks
+    let attendee_attempts = check_attendee_conflicts(tx, &participations).await?;
+
+    if attendee_attempts >= settings.max_applications_per_event {
+        return Err(AppError::ApplicationLimitReached {
+            limit: settings.max_applications_per_event,
+        });
+    }
+
+    // Capacity check (no seat held, Q53) plus the v1.7 Bypass Guard: a direct application never
+    // overtakes a non-empty (eligible) waiting list (D2, v1.10 `FR-FAIR-03`).
+    if event.general_registered_count >= event.capacity
+        || waitlist::eligible_waitlist_count(tx, event.id).await? > 0
+    {
+        return Err(AppError::EventFull {
+            capacity: Some(event.capacity),
+            waitlist_available: Some(true),
+        });
+    }
+
+    // 4. Insert NEW pending participation and 1:1 attendee_application (never reactivate)
+    let now = Utc::now().fixed_offset();
+    let participation = event_participations::Model::insert_attendee(
+        tx,
+        event.id,
+        actor.id,
+        RegistrationStatus::Pending,
+        now,
+    )
+    .await?;
+
+    let application = AttendeeAppModel::insert_application(
+        tx,
+        NewAttendeeApplicationRow {
+            participation_id: participation.id,
+            reason: cleaned_reason,
+            submitted_at: now,
+            source_type: None,
+            source_speaker_submission_id: None,
+            waitlisted_at: None,
+        },
+    )
+    .await?;
+
+    let outbox_id = outbox::insert_attendee_application_received(tx, application.id).await?;
+
+    Ok((participation, application, event, outbox_id))
+}
+
+/// Submit a new attendee registration application (`POST /api/v1/events/{event_id}/registrations`, API-17).
+pub async fn apply(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    reason: &str,
+) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        status if !policies::can_register_as_attendee(status) => {
+            return Err(AppError::AccountSuspended)
+        }
+        _ => {}
+    }
+    let settings = AppSettings::get(ctx)?;
+    let cleaned_reason = normalize_reason(reason, &settings.registration)?;
+    let _ = parse_pid(event_pid)?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let (participation, application, event, outbox_id) = apply_in_tx_with_outbox(
+        &tx,
+        actor,
+        &settings.registration,
+        event_pid,
+        &cleaned_reason,
+    )
+    .await?;
+    tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+
+    tracing::info!(
+        event_pid = %event.pid,
+        registration_pid = %participation.pid,
+        application_pid = %application.pid,
+        actor_pid = %actor.pid,
+        reason_len = application.reason.chars().count(),
+        "submitted attendee application"
+    );
+
+    Ok((participation, application, event))
+}

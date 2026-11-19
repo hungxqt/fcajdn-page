@@ -638,6 +638,183 @@ impl Model {
             .map_err(Into::into)
     }
 
+    /// Increment `events.approved_speaker_count = approved_speaker_count + 1` inside a locking tx.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn bump_approved_speaker_count<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> Result<(), AppError> {
+        Entity::update_many()
+            .col_expr(
+                Column::ApprovedSpeakerCount,
+                sea_orm::ExprTrait::add(Expr::col(Column::ApprovedSpeakerCount), 1),
+            )
+            .col_expr(Column::UpdatedAt, Expr::cust("now()"))
+            .filter(Column::Id.eq(event_id))
+            .exec(db)
+            .await?;
+        Ok(())
+    }
+
+    /// Decrement `events.approved_speaker_count = approved_speaker_count - 1` guarded `> 0`.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` on counter underflow or a database error.
+    pub async fn drop_approved_speaker_count<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> Result<(), AppError> {
+        let result = Entity::update_many()
+            .col_expr(
+                Column::ApprovedSpeakerCount,
+                sea_orm::ExprTrait::sub(Expr::col(Column::ApprovedSpeakerCount), 1),
+            )
+            .col_expr(Column::UpdatedAt, Expr::cust("now()"))
+            .filter(Column::Id.eq(event_id))
+            .filter(Column::ApprovedSpeakerCount.gt(0))
+            .exec(db)
+            .await?;
+        if result.rows_affected == 0 {
+            return Err(AppError::Internal(format!(
+                "approved_speaker_count underflow on event id {event_id}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Find an event by public UUID without acquiring row locks.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_by_pid<C: ConnectionTrait>(db: &C, pid: Uuid) -> ModelResult<Option<Self>> {
+        Ok(Entity::find().filter(Column::Pid.eq(pid)).one(db).await?)
+    }
+
+    /// Increment `registered_count` along with the matching v1.10 ledger (`general_registered_count`
+    /// or `extra_registered_count` while consuming one `'allocated'` slot).
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if `allocated_extra_count` underflows on `TargetedExtra`, or a DB error.
+    pub async fn bump_registered_count<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        source: super::event_participations::CapacitySource,
+    ) -> Result<(), AppError> {
+        match source {
+            super::event_participations::CapacitySource::General => {
+                Entity::update_many()
+                    .col_expr(
+                        Column::RegisteredCount,
+                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
+                    )
+                    .col_expr(
+                        Column::GeneralRegisteredCount,
+                        sea_orm::ExprTrait::add(Expr::col(Column::GeneralRegisteredCount), 1),
+                    )
+                    .col_expr(Column::UpdatedAt, Expr::cust("now()"))
+                    .filter(Column::Id.eq(event_id))
+                    .exec(db)
+                    .await?;
+            }
+            super::event_participations::CapacitySource::TargetedExtra => {
+                let result = Entity::update_many()
+                    .col_expr(
+                        Column::RegisteredCount,
+                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
+                    )
+                    .col_expr(
+                        Column::ExtraRegisteredCount,
+                        sea_orm::ExprTrait::add(Expr::col(Column::ExtraRegisteredCount), 1),
+                    )
+                    .col_expr(
+                        Column::AllocatedExtraCount,
+                        sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), 1),
+                    )
+                    .col_expr(Column::UpdatedAt, Expr::cust("now()"))
+                    .filter(Column::Id.eq(event_id))
+                    .filter(Column::AllocatedExtraCount.gt(0))
+                    .exec(db)
+                    .await?;
+                if result.rows_affected == 0 {
+                    return Err(AppError::Internal(format!(
+                        "allocated_extra_count underflow when consuming extra slot on event id {event_id}"
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Decrement `registered_count` and the matching v1.10 ledger (`general_registered_count` or
+    /// `extra_registered_count`), guarded `> 0`.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` on counter underflow or a DB error.
+    pub async fn drop_registered_count<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        source: super::event_participations::CapacitySource,
+    ) -> Result<(), AppError> {
+        let (ledger_col, label) = match source {
+            super::event_participations::CapacitySource::General => {
+                (Column::GeneralRegisteredCount, "general_registered_count")
+            }
+            super::event_participations::CapacitySource::TargetedExtra => {
+                (Column::ExtraRegisteredCount, "extra_registered_count")
+            }
+        };
+        let result = Entity::update_many()
+            .col_expr(
+                Column::RegisteredCount,
+                sea_orm::ExprTrait::sub(Expr::col(Column::RegisteredCount), 1),
+            )
+            .col_expr(
+                ledger_col,
+                sea_orm::ExprTrait::sub(Expr::col(ledger_col), 1),
+            )
+            .col_expr(Column::UpdatedAt, Expr::cust("now()"))
+            .filter(Column::Id.eq(event_id))
+            .filter(Column::RegisteredCount.gt(0))
+            .filter(ledger_col.gt(0))
+            .exec(db)
+            .await?;
+        if result.rows_affected == 0 {
+            return Err(AppError::Internal(format!(
+                "{label} underflow on event id {event_id}"
+            )));
+        }
+        Ok(())
+    }
+
+    /// Decrement `allocated_extra_count` guarded `> 0` when an `'allocated'` extra slot is
+    /// withdrawn or rejected prior to approval (`FR-XSLOT-07`).
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` on underflow or a DB error.
+    pub async fn drop_allocated_extra_count<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> Result<(), AppError> {
+        let result = Entity::update_many()
+            .col_expr(
+                Column::AllocatedExtraCount,
+                sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), 1),
+            )
+            .col_expr(Column::UpdatedAt, Expr::cust("now()"))
+            .filter(Column::Id.eq(event_id))
+            .filter(Column::AllocatedExtraCount.gt(0))
+            .exec(db)
+            .await?;
+        if result.rows_affected == 0 {
+            return Err(AppError::Internal(format!(
+                "allocated_extra_count underflow on event id {event_id}"
+            )));
+        }
+        Ok(())
+    }
+
     /// Whether the event is still in its pre-start live window (`status IN ('draft', 'published')`
     /// and `now < starts_at`, design `FR-FAIR-03`).
     #[must_use]
@@ -973,5 +1150,38 @@ impl Model {
                 .order_by_desc(Column::Id),
         };
         fetch_page(db, select, page).await
+    }
+}
+
+impl ActiveModel {
+    /// Transition a `draft` event to `published` (`API-35`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_published<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.status = ActiveValue::Set(EventStatus::Published.as_str().to_string());
+        self.published_at = ActiveValue::Set(Some(now));
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Transition a `published` event to `cancelled`, zeroing `allocated_extra_count` (`API-34`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_cancelled<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reason: String,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.status = ActiveValue::Set(EventStatus::Cancelled.as_str().to_string());
+        self.allocated_extra_count = ActiveValue::Set(0);
+        self.cancelled_at = ActiveValue::Set(Some(now));
+        self.cancellation_reason = ActiveValue::Set(Some(reason));
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
     }
 }

@@ -1,11 +1,11 @@
 use crate::{
     errors::AppError,
-    models::email_notifications::{Entity, Model},
+    models::email_notifications::Model,
     services::email_notifications::{enqueue, stmt, WRITE_PAUSES},
     settings::NotificationSettings,
 };
 use loco_rs::app::AppContext;
-use sea_orm::{ConnectionTrait, DbErr, EntityTrait};
+use sea_orm::{ConnectionTrait, DbErr};
 use std::{future::Future, time::Duration};
 use uuid::Uuid;
 
@@ -269,27 +269,7 @@ pub async fn fail_permanent<C: ConnectionTrait>(
 /// # Errors
 /// `NotFound`, `InvalidStateTransition`, or a database error.
 pub async fn admin_retry(ctx: &AppContext, pid: Uuid) -> Result<Model, AppError> {
-    let updated = Entity::find()
-        .from_raw_sql(stmt(
-            r"UPDATE email_notifications
-   SET status = 'pending', attempts = 0, available_at = now(), queued_at = now(),
-       failed_at = NULL, last_error_code = NULL, last_error = NULL,
-       lease_token = NULL, lease_expires_at = NULL, updated_at = now()
- WHERE pid = $1::uuid AND status = 'failed'
-RETURNING *",
-            vec![pid.into()],
-        ))
-        .one(&ctx.db)
-        .await?;
-    let Some(row) = updated else {
-        return match Model::find_by_pid(&ctx.db, pid).await? {
-            None => Err(AppError::NotFound),
-            Some(current) => Err(AppError::InvalidStateTransition {
-                from: current.status,
-                to: "pending".to_string(),
-            }),
-        };
-    };
+    let row = Model::reset_failed_for_admin_retry(&ctx.db, pid).await?;
     if let Err(err) = enqueue(ctx, row.id).await {
         tracing::warn!(
             email_notification_id = row.id,

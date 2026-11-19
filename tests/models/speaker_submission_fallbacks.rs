@@ -276,3 +276,164 @@ async fn enums_agree_with_db_checks_hooks_finders_and_truncate() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+#[serial]
+async fn fallback_lifecycle_helpers_insert_update_cancel_reactivate_and_resolve() {
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let db = &ctx.db;
+
+    let admin = create_admin(ctx, "admin-fbk-helpers@example.test").await;
+    let spk1 = create_user(ctx, "s1-fbk-helpers@example.test", TEST_PASSWORD, true).await;
+    let spk2 = create_user(ctx, "s2-fbk-helpers@example.test", TEST_PASSWORD, true).await;
+    db.execute_unprepared(&event_insert_sql(
+        admin.id,
+        &[("status", "'published'"), ("published_at", "now()")],
+    ))
+    .await
+    .unwrap();
+    let event = events::Entity::find().one(db).await.unwrap().unwrap();
+    let sub1 = speaker_submission(ctx, event.id, spk1.id, "Fallback Helper Topic 1").await;
+    let sub2 = speaker_submission(ctx, event.id, spk2.id, "Fallback Helper Topic 2").await;
+
+    let tx = db.begin().await.unwrap();
+
+    // 1. insert_requested -> update_reason -> resolve_if_requested (UserUnchecked) -> no-op when non-requested -> reactivate_cancelled
+    let fb1 = FallbackModel::insert_requested(
+        &tx,
+        sub1.id,
+        "Initial reason to attend as attendee if talk is not selected".to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fb1.submission_id, sub1.id);
+    assert_eq!(fb1.intent_status, IntentStatus::Requested.as_str());
+    assert!(fb1.outcome_reason.is_none());
+    assert!(fb1.resolved_at.is_none());
+
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    let fb1_edited = fb1
+        .clone()
+        .into_active_model()
+        .update_reason(
+            &tx,
+            "Updated reason preserving original requested_at timestamp".to_string(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fb1_edited.requested_at, fb1.requested_at);
+    assert!(fb1_edited.updated_at > fb1.updated_at);
+    assert_eq!(
+        fb1_edited.attendee_reason,
+        "Updated reason preserving original requested_at timestamp"
+    );
+
+    let fb1_cancelled =
+        FallbackModel::resolve_if_requested(&tx, Some(fb1_edited), OutcomeReason::UserUnchecked)
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        fb1_cancelled.intent_status,
+        IntentStatus::Cancelled.as_str()
+    );
+    assert_eq!(
+        fb1_cancelled.outcome_reason.as_deref(),
+        Some(OutcomeReason::UserUnchecked.as_str())
+    );
+    assert!(fb1_cancelled.resolved_at.is_some());
+
+    // resolve_if_requested leaves non-requested and None untouched
+    let untouched = FallbackModel::resolve_if_requested(
+        &tx,
+        Some(fb1_cancelled.clone()),
+        OutcomeReason::SpeakerApproved,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(untouched.intent_status, IntentStatus::Cancelled.as_str());
+    assert_eq!(
+        untouched.outcome_reason.as_deref(),
+        Some(OutcomeReason::UserUnchecked.as_str())
+    );
+    assert!(
+        FallbackModel::resolve_if_requested(&tx, None, OutcomeReason::SpeakerWithdrawn)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    let fb1_reactivated = untouched
+        .into_active_model()
+        .reactivate_cancelled(&tx, "Re-opted back in before deadline".to_string())
+        .await
+        .unwrap();
+    assert_eq!(
+        fb1_reactivated.intent_status,
+        IntentStatus::Requested.as_str()
+    );
+    assert!(fb1_reactivated.outcome_reason.is_none());
+    assert!(fb1_reactivated.resolved_at.is_none());
+    assert!(fb1_reactivated.activated_participation_id.is_none());
+    assert!(fb1_reactivated.requested_at > fb1.requested_at);
+    assert_eq!(
+        fb1_reactivated.attendee_reason,
+        "Re-opted back in before deadline"
+    );
+
+    // 2. resolve_with_outcome handles Activated with activated_participation_id
+    let fb2 = FallbackModel::insert_requested(
+        &tx,
+        sub2.id,
+        "Backup attendee request for activation test".to_string(),
+    )
+    .await
+    .unwrap();
+    // Terminate the speaker participation first so `uq_event_participations_active` permits the
+    // activated attendee row for the same `(event_id, user_id)`.
+    event_participations::Entity::find_by_id(sub2.participation_id)
+        .one(&tx)
+        .await
+        .unwrap()
+        .unwrap()
+        .into_active_model()
+        .mark_speaker_rejected(&tx, chrono::Utc::now().fixed_offset())
+        .await
+        .unwrap();
+    let attendee_part = event_participations::ActiveModel {
+        pid: Set(Uuid::new_v4()),
+        event_id: Set(event.id),
+        user_id: Set(spk2.id),
+        participation_type: Set("attendee".to_string()),
+        status: Set("pending".to_string()),
+        registered_at: Set(chrono::Utc::now().fixed_offset()),
+        ..Default::default()
+    }
+    .insert(&tx)
+    .await
+    .unwrap();
+    let fb2_activated = fb2
+        .into_active_model()
+        .resolve_with_outcome(&tx, OutcomeReason::CreatedPending, Some(attendee_part.id))
+        .await
+        .unwrap();
+    assert_eq!(
+        fb2_activated.intent_status,
+        IntentStatus::Activated.as_str()
+    );
+    assert_eq!(
+        fb2_activated.outcome_reason.as_deref(),
+        Some(OutcomeReason::CreatedPending.as_str())
+    );
+    assert_eq!(
+        fb2_activated.activated_participation_id,
+        Some(attendee_part.id)
+    );
+    assert!(fb2_activated.resolved_at.is_some());
+
+    tx.commit().await.unwrap();
+    App::truncate(ctx).await.unwrap();
+}

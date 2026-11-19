@@ -187,6 +187,106 @@ impl Model {
             .map(|row| (row.submission_id, row))
             .collect())
     }
+
+    /// Insert a new `requested` attendee fallback row inside a transaction (`API-21` / `API-24`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn insert_requested<C: ConnectionTrait>(
+        db: &C,
+        submission_id: i64,
+        attendee_reason: String,
+    ) -> ModelResult<Self> {
+        let model = ActiveModel {
+            pid: sea_orm::ActiveValue::Set(Uuid::new_v4()),
+            submission_id: sea_orm::ActiveValue::Set(submission_id),
+            attendee_reason: sea_orm::ActiveValue::Set(attendee_reason),
+            intent_status: sea_orm::ActiveValue::Set(IntentStatus::Requested.as_str().to_string()),
+            outcome_reason: sea_orm::ActiveValue::Set(None),
+            activated_participation_id: sea_orm::ActiveValue::Set(None),
+            requested_at: sea_orm::ActiveValue::Set(chrono::Utc::now().fixed_offset()),
+            resolved_at: sea_orm::ActiveValue::Set(None),
+            ..Default::default()
+        };
+        Ok(sea_orm::ActiveModelTrait::insert(model, db).await?)
+    }
+
+    /// Resolve a locked fallback row if it is still `requested`; any other state or `None` is left untouched.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn resolve_if_requested<C: ConnectionTrait>(
+        db: &C,
+        fallback: Option<Self>,
+        outcome: OutcomeReason,
+    ) -> ModelResult<Option<Self>> {
+        match fallback {
+            Some(f) if f.intent_status == IntentStatus::Requested.as_str() => Ok(Some(
+                sea_orm::IntoActiveModel::into_active_model(f)
+                    .resolve_with_outcome(db, outcome, None)
+                    .await?,
+            )),
+            other => Ok(other),
+        }
+    }
+}
+
+impl ActiveModel {
+    /// Leave `requested` by setting `intent_status`, `outcome_reason`, `resolved_at`, and
+    /// `activated_participation_id` together (`D4`, `API-24`, `API-25`, `API-40`, `API-41`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn resolve_with_outcome<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        outcome: OutcomeReason,
+        activated_participation_id: Option<i64>,
+    ) -> ModelResult<Model> {
+        let now = chrono::Utc::now().fixed_offset();
+        self.intent_status =
+            sea_orm::ActiveValue::Set(outcome.intent_status().as_str().to_string());
+        self.outcome_reason = sea_orm::ActiveValue::Set(Some(outcome.as_str().to_string()));
+        self.activated_participation_id = sea_orm::ActiveValue::Set(activated_participation_id);
+        self.resolved_at = sea_orm::ActiveValue::Set(Some(now));
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Update `attendee_reason` on a `requested` fallback while preserving `requested_at` (`API-24`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn update_reason<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        attendee_reason: String,
+    ) -> ModelResult<Model> {
+        self.attendee_reason = sea_orm::ActiveValue::Set(attendee_reason);
+        self.updated_at = sea_orm::ActiveValue::Set(chrono::Utc::now().fixed_offset());
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Re-activate a previously `cancelled` fallback row back into `requested` (`API-24`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn reactivate_cancelled<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        attendee_reason: String,
+    ) -> ModelResult<Model> {
+        let now = chrono::Utc::now().fixed_offset();
+        self.intent_status =
+            sea_orm::ActiveValue::Set(IntentStatus::Requested.as_str().to_string());
+        self.attendee_reason = sea_orm::ActiveValue::Set(attendee_reason);
+        self.requested_at = sea_orm::ActiveValue::Set(now);
+        self.resolved_at = sea_orm::ActiveValue::Set(None);
+        self.outcome_reason = sea_orm::ActiveValue::Set(None);
+        self.activated_participation_id = sea_orm::ActiveValue::Set(None);
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
 }
 
 /// v1.7 waiting list & fallback reconciliation (design 19.3.7, PLAN D15). Reads only, no locks.

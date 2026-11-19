@@ -283,6 +283,78 @@ impl Model {
             )))
         }
     }
+
+    /// Insert an `event.published` outbox row inside the caller's transaction (`ON CONFLICT DO NOTHING`).
+    pub async fn insert_event_published<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        event_pid: Uuid,
+    ) -> Result<Option<i64>, DbErr> {
+        let dedupe_key = event_published_dedupe_key(event_id);
+        db.query_one_raw(stmt(
+            r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, payload, fanout_upper_bound)
+VALUES ($1::text, $2::text, $3::bigint, $4::text,
+        jsonb_build_object('event_pid', $5::text),
+        (SELECT COALESCE(max(id), 0) FROM users))
+ON CONFLICT (dedupe_key) DO NOTHING
+RETURNING id",
+            vec![
+                EVENT_PUBLISHED.into(),
+                AGGREGATE_EVENT.into(),
+                event_id.into(),
+                dedupe_key.into(),
+                event_pid.to_string().into(),
+            ],
+        ))
+        .await?
+        .map(|row| row.try_get::<i64>("", "id"))
+        .transpose()
+    }
+
+    /// Insert an `attendee_application.received` outbox row (`ON CONFLICT DO NOTHING`).
+    pub async fn insert_attendee_application_received<C: ConnectionTrait>(
+        db: &C,
+        application_id: i64,
+    ) -> Result<Option<i64>, DbErr> {
+        insert_attendee_application_received(db, application_id).await
+    }
+
+    /// Insert an `attendee_application.reviewed` outbox row (`ON CONFLICT DO NOTHING`).
+    pub async fn insert_attendee_application_reviewed<C: ConnectionTrait>(
+        db: &C,
+        application_id: i64,
+        decision: ApplicationDecision,
+    ) -> Result<Option<i64>, DbErr> {
+        insert_attendee_application_reviewed(db, application_id, decision).await
+    }
+
+    /// Insert a `waitlist.joined` outbox row (`ON CONFLICT DO NOTHING`).
+    pub async fn insert_waitlist_joined<C: ConnectionTrait>(
+        db: &C,
+        application_id: i64,
+        source_type: &str,
+    ) -> Result<Option<i64>, DbErr> {
+        insert_waitlist_joined(db, application_id, source_type).await
+    }
+
+    /// Insert a `waitlist.promoted` outbox row (`ON CONFLICT DO NOTHING`).
+    pub async fn insert_waitlist_promoted<C: ConnectionTrait>(
+        db: &C,
+        application_id: i64,
+        promoted_mode: &str,
+    ) -> Result<Option<i64>, DbErr> {
+        insert_waitlist_promoted(db, application_id, promoted_mode).await
+    }
+
+    /// Insert a `speaker_fallback.unavailable` outbox row (`ON CONFLICT DO NOTHING`).
+    pub async fn insert_speaker_fallback_unavailable<C: ConnectionTrait>(
+        db: &C,
+        fallback_id: i64,
+        outcome_reason: &str,
+    ) -> Result<Option<i64>, DbErr> {
+        insert_speaker_fallback_unavailable(db, fallback_id, outcome_reason).await
+    }
 }
 
 pub async fn insert_attendee_application_received<C: ConnectionTrait>(

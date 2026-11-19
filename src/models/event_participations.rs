@@ -8,8 +8,8 @@ use std::{collections::HashMap, str::FromStr};
 
 use loco_rs::prelude::*;
 use sea_orm::{
-    prelude::DateTimeWithTimeZone, DatabaseTransaction, DbBackend, FromQueryResult, QuerySelect,
-    RelationTrait, Statement, Value,
+    prelude::DateTimeWithTimeZone, sea_query::Expr, DatabaseTransaction, DbBackend,
+    FromQueryResult, QuerySelect, RelationTrait, Statement, Value,
 };
 use uuid::Uuid;
 
@@ -867,6 +867,307 @@ impl Model {
                 priority_rank: i64::try_from(idx + 1).unwrap_or(i64::MAX),
             })
             .collect())
+    }
+
+    async fn insert_participation<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+        participation_type: ParticipationType,
+        status: &str,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Self> {
+        let model = ActiveModel {
+            pid: sea_orm::ActiveValue::Set(Uuid::new_v4()),
+            event_id: sea_orm::ActiveValue::Set(event_id),
+            user_id: sea_orm::ActiveValue::Set(user_id),
+            participation_type: sea_orm::ActiveValue::Set(participation_type.as_str().to_string()),
+            status: sea_orm::ActiveValue::Set(status.to_string()),
+            registered_at: sea_orm::ActiveValue::Set(now),
+            cancelled_at: sea_orm::ActiveValue::Set(None),
+            ..Default::default()
+        };
+        Ok(sea_orm::ActiveModelTrait::insert(model, db).await?)
+    }
+
+    /// Insert a new `pending` `speaker` participation row inside an active transaction (`API-21`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn insert_pending_speaker<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Self> {
+        Self::insert_participation(
+            db,
+            event_id,
+            user_id,
+            ParticipationType::Speaker,
+            SpeakerParticipationStatus::Pending.as_str(),
+            now,
+        )
+        .await
+    }
+
+    /// Find any participation row by primary key `id`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_by_id<C: ConnectionTrait>(db: &C, id: i64) -> ModelResult<Option<Self>> {
+        Ok(Entity::find_by_id(id).one(db).await?)
+    }
+
+    /// `SELECT ... FOR SHARE` by primary key `id`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_by_id_for_share(
+        tx: &DatabaseTransaction,
+        id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(Entity::find_by_id(id).lock_shared().one(tx).await?)
+    }
+
+    /// `SELECT ... FOR UPDATE` by primary key `id`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_by_id_for_update(
+        tx: &DatabaseTransaction,
+        id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(Entity::find_by_id(id).lock_exclusive().one(tx).await?)
+    }
+
+    /// Insert a new `attendee` participation row inside an active transaction (`API-17`, waitlist).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn insert_attendee<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+        status: RegistrationStatus,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Self> {
+        Self::insert_participation(
+            db,
+            event_id,
+            user_id,
+            ParticipationType::Attendee,
+            status.as_str(),
+            now,
+        )
+        .await
+    }
+
+    /// Guarded `pending -> registered` attendee approval setting `capacity_source` and `registered_at`.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if the expected `pending` row did not transition, or a DB error.
+    pub async fn guarded_approve_attendee(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        capacity_source: CapacitySource,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Self, AppError> {
+        let result = Entity::update_many()
+            .col_expr(
+                Column::Status,
+                Expr::value(RegistrationStatus::Registered.as_str()),
+            )
+            .col_expr(
+                Column::CapacitySource,
+                Expr::value(Some(capacity_source.as_str().to_string())),
+            )
+            .col_expr(Column::RegisteredAt, Expr::value(now))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::Status.eq(RegistrationStatus::Pending.as_str()))
+            .exec(tx)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 participation approval transition for id {participation_id}, affected {}",
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("updated participation missing".into()))
+    }
+
+    /// Guarded attendee status transition (`from_status -> to_status`) enforcing `WHERE status = from_status`.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if zero rows matched `from_status`, or a DB error.
+    pub async fn guarded_transition_attendee(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        from_status: RegistrationStatus,
+        to_status: RegistrationStatus,
+        cancelled_at: Option<chrono::DateTime<chrono::Utc>>,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Self, AppError> {
+        let mut query = Entity::update_many()
+            .col_expr(Column::Status, Expr::value(to_status.as_str()))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::Status.eq(from_status.as_str()));
+
+        if let Some(ts) = cancelled_at {
+            query = query.col_expr(Column::CancelledAt, Expr::value(Some(ts.fixed_offset())));
+        }
+
+        let result = query.exec(tx).await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 participation transition ({} -> {}) for id {participation_id}, affected {}",
+                from_status.as_str(),
+                to_status.as_str(),
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("updated participation missing".into()))
+    }
+
+    /// Aggregate `attendee` participation counts by status for one event (`API-36`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn attendee_status_counts_for_event<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> ModelResult<AttendeeStatusCounts> {
+        let status_counts: Vec<(String, i64)> = Entity::find()
+            .select_only()
+            .column(Column::Status)
+            .column_as(Column::Id.count(), "cnt")
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
+            .group_by(Column::Status)
+            .into_tuple::<(String, i64)>()
+            .all(db)
+            .await?;
+
+        let mut counts = AttendeeStatusCounts::default();
+        for (st, cnt) in status_counts {
+            match st.as_str() {
+                "waitlisted" => counts.waitlisted = cnt,
+                "pending" => counts.pending = cnt,
+                "rejected" => counts.rejected = cnt,
+                "cancelled" => counts.cancelled = cnt,
+                _ => {}
+            }
+        }
+        Ok(counts)
+    }
+}
+
+/// Non-registered attendee participation status totals for one event (`API-36`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AttendeeStatusCounts {
+    pub waitlisted: i64,
+    pub pending: i64,
+    pub rejected: i64,
+    pub cancelled: i64,
+}
+
+impl ActiveModel {
+    async fn set_speaker_status<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        status: SpeakerParticipationStatus,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.status = sea_orm::ActiveValue::Set(status.as_str().to_string());
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Transition a speaker participation to `approved` (`API-40`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_speaker_approved<C: ConnectionTrait>(
+        self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.set_speaker_status(db, SpeakerParticipationStatus::Approved, now)
+            .await
+    }
+
+    /// Transition a speaker participation to `rejected` (`API-41`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_speaker_rejected<C: ConnectionTrait>(
+        self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.set_speaker_status(db, SpeakerParticipationStatus::Rejected, now)
+            .await
+    }
+
+    /// Transition a speaker participation to `withdrawn` with `cancelled_at = Some(now)` (`API-25`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_speaker_withdrawn<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.cancelled_at = sea_orm::ActiveValue::Set(Some(now));
+        self.set_speaker_status(db, SpeakerParticipationStatus::Withdrawn, now)
+            .await
+    }
+
+    /// Transition an `approved` speaker participation to `revoked` (`API-93`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_speaker_revoked<C: ConnectionTrait>(
+        self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.set_speaker_status(db, SpeakerParticipationStatus::Revoked, now)
+            .await
+    }
+
+    /// Transition a `pending` speaker participation to `revision_requested` (`API-94`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_speaker_revision_requested<C: ConnectionTrait>(
+        self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.set_speaker_status(db, SpeakerParticipationStatus::RevisionRequested, now)
+            .await
+    }
+
+    /// Transition a `revision_requested` speaker participation back to `pending` (`API-95`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_speaker_pending<C: ConnectionTrait>(
+        self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.set_speaker_status(db, SpeakerParticipationStatus::Pending, now)
+            .await
     }
 }
 

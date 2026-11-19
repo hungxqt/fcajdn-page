@@ -606,3 +606,126 @@ async fn model_find_list_page_enforces_public_allowlist_and_overlap_validation()
     assert_eq!(res.page.len(), 1);
     assert_eq!(res.page[0].title, "Visible published");
 }
+
+#[tokio::test]
+#[serial]
+async fn registered_count_ledgers_and_lifecycle_active_model_helpers() {
+    use event_platform::models::event_participations::CapacitySource;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let db = &ctx.db;
+    let owner = create_user(ctx, "counters@example.test", TEST_PASSWORD, true).await;
+
+    db.execute_unprepared(&event_insert_sql(
+        owner.id,
+        &[("capacity", "5"), ("allocated_extra_count", "1")],
+    ))
+    .await
+    .unwrap();
+    let event = events::Entity::find().one(db).await.unwrap().unwrap();
+
+    // find_by_pid
+    assert_eq!(
+        EventModel::find_by_pid(db, event.pid)
+            .await
+            .unwrap()
+            .map(|e| e.id),
+        Some(event.id)
+    );
+    assert!(EventModel::find_by_pid(db, uuid::Uuid::new_v4())
+        .await
+        .unwrap()
+        .is_none());
+
+    // drop_registered_count underflow guard at 0
+    let gen_underflow = EventModel::drop_registered_count(db, event.id, CapacitySource::General)
+        .await
+        .unwrap_err();
+    assert!(matches!(gen_underflow, AppError::Internal(_)));
+
+    let extra_underflow =
+        EventModel::drop_registered_count(db, event.id, CapacitySource::TargetedExtra)
+            .await
+            .unwrap_err();
+    assert!(matches!(extra_underflow, AppError::Internal(_)));
+
+    // bump & drop on General ledger
+    EventModel::bump_registered_count(db, event.id, CapacitySource::General)
+        .await
+        .unwrap();
+    let after_gen_bump = EventModel::find_by_pid(db, event.pid)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_gen_bump.registered_count, 1);
+    assert_eq!(after_gen_bump.general_registered_count, 1);
+    assert_eq!(after_gen_bump.extra_registered_count, 0);
+
+    // bump & drop on TargetedExtra ledger (consumes allocated_extra_count)
+    EventModel::bump_registered_count(db, event.id, CapacitySource::TargetedExtra)
+        .await
+        .unwrap();
+    let after_extra_bump = EventModel::find_by_pid(db, event.pid)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_extra_bump.registered_count, 2);
+    assert_eq!(after_extra_bump.general_registered_count, 1);
+    assert_eq!(after_extra_bump.extra_registered_count, 1);
+    assert_eq!(after_extra_bump.allocated_extra_count, 0);
+
+    // Consuming a second TargetedExtra when allocated_extra_count == 0 must fail underflow guard
+    let alloc_underflow =
+        EventModel::bump_registered_count(db, event.id, CapacitySource::TargetedExtra)
+            .await
+            .unwrap_err();
+    assert!(matches!(alloc_underflow, AppError::Internal(_)));
+
+    EventModel::drop_registered_count(db, event.id, CapacitySource::General)
+        .await
+        .unwrap();
+    EventModel::drop_registered_count(db, event.id, CapacitySource::TargetedExtra)
+        .await
+        .unwrap();
+    let after_drops = EventModel::find_by_pid(db, event.pid)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_drops.registered_count, 0);
+    assert_eq!(after_drops.general_registered_count, 0);
+    assert_eq!(after_drops.extra_registered_count, 0);
+
+    // ActiveModel::mark_published & ActiveModel::mark_cancelled (zeroes allocated_extra_count)
+    db.execute_unprepared(&format!(
+        "UPDATE events SET allocated_extra_count = 2 WHERE id = {}",
+        after_drops.id
+    ))
+    .await
+    .unwrap();
+    let draft = EventModel::find_by_pid(db, event.pid)
+        .await
+        .unwrap()
+        .unwrap();
+    let now = chrono::Utc::now().fixed_offset();
+    let published = draft
+        .into_active_model()
+        .mark_published(db, now)
+        .await
+        .unwrap();
+    assert_eq!(published.status, "published");
+    assert!(published.published_at.is_some());
+
+    let cancelled = published
+        .into_active_model()
+        .mark_cancelled(db, "Venue unavailable".to_string(), now)
+        .await
+        .unwrap();
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(cancelled.allocated_extra_count, 0);
+    assert!(cancelled.cancelled_at.is_some());
+    assert_eq!(
+        cancelled.cancellation_reason.as_deref(),
+        Some("Venue unavailable")
+    );
+}

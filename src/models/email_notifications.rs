@@ -599,6 +599,39 @@ impl Model {
             Ok(None)
         }
     }
+
+    /// Atomically reset a `failed` row to `pending` for admin retry (design 10.9).
+    ///
+    /// # Errors
+    /// `AppError::NotFound`, `AppError::InvalidStateTransition`, or a DB error.
+    pub async fn reset_failed_for_admin_retry<C: ConnectionTrait>(
+        db: &C,
+        pid: Uuid,
+    ) -> Result<Self, AppError> {
+        let updated = Entity::find()
+            .from_raw_sql(sea_orm::Statement::from_sql_and_values(
+                sea_orm::DatabaseBackend::Postgres,
+                r"UPDATE email_notifications
+   SET status = 'pending', attempts = 0, available_at = now(), queued_at = now(),
+       failed_at = NULL, last_error_code = NULL, last_error = NULL,
+       lease_token = NULL, lease_expires_at = NULL, updated_at = now()
+ WHERE pid = $1::uuid AND status = 'failed'
+RETURNING *",
+                vec![pid.into()],
+            ))
+            .one(db)
+            .await?;
+        if let Some(row) = updated {
+            return Ok(row);
+        }
+        match Self::find_by_pid(db, pid).await? {
+            None => Err(AppError::NotFound),
+            Some(current) => Err(AppError::InvalidStateTransition {
+                from: current.status,
+                to: "pending".to_string(),
+            }),
+        }
+    }
 }
 
 #[cfg(test)]

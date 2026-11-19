@@ -1,0 +1,299 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { AuthProvider } from '../../context/AuthContext';
+import { clearSession, saveSession } from '../../lib/storage';
+import type { AdminUserDetailView, UserView } from '../../types/api';
+import { AdminUserDetailPage } from './AdminUserDetailPage';
+
+function makeAdminActor(): UserView {
+  return {
+    id: 'admin-actor-1',
+    email: 'admin@example.com',
+    name: 'Admin Reviewer',
+    role: 'admin',
+    status: 'active',
+    email_verified: true,
+    created_at: '2026-01-01T00:00:00Z',
+  };
+}
+
+function makeTargetUser(overrides: Partial<AdminUserDetailView> = {}): AdminUserDetailView {
+  return {
+    id: 'user-target-1',
+    email: 'member@example.com',
+    name: 'Nguyễn Minh Quân',
+    role: 'user',
+    status: 'active',
+    status_reason: null,
+    status_changed_at: null,
+    last_login_at: '2026-11-10T03:00:00Z',
+    email_verified: false,
+    email_verified_at: null,
+    verification: {
+      status: 'unverified',
+      method: null,
+      verified_at: null,
+    },
+    email_ownership: {
+      status: 'unproven',
+      verified_at: null,
+    },
+    created_at: '2026-06-01T00:00:00Z',
+    registration_count: 4,
+    pending_application_count: 1,
+    speaker_submission_count: 2,
+    verification_audit: null,
+    ownership_audit: null,
+    ...overrides,
+  };
+}
+
+function jsonResponse(body: unknown, status = 200) {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+describe('AdminUserDetailPage characterization suite', () => {
+  beforeEach(() => {
+    clearSession();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearSession();
+  });
+
+  it('loads user + policy, opens VerifyAccountModal with focus trap & Escape restore, and submits verify-account', async () => {
+    saveSession('admin-token', 3600);
+    let currentDetail = makeTargetUser();
+    const verifyBodies: Record<string, unknown>[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/me')) {
+        return jsonResponse(makeAdminActor());
+      }
+      if (url.endsWith('/api/v1/admin/settings/email-ownership')) {
+        return jsonResponse({
+          require_email_ownership_for_password_reset: true,
+          require_email_ownership_for_event_emails: false,
+          updated_at: '2026-11-01T00:00:00Z',
+          updated_by_user_id: 'admin-actor-1',
+          recent_audits: [],
+        });
+      }
+      if (url.includes('/attendance')) {
+        return jsonResponse({
+          data: [],
+          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
+        });
+      }
+      if (url.endsWith('/verify-account') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        verifyBodies.push(body);
+        currentDetail = {
+          ...currentDetail,
+          email_verified: true,
+          email_verified_at: '2026-11-18T10:00:00Z',
+          verification: {
+            status: 'verified',
+            method: 'admin_manual',
+            verified_at: '2026-11-18T10:00:00Z',
+          },
+          verification_audit: {
+            id: 'aud-v-1',
+            actor_user_id: 'admin-actor-1',
+            method: 'admin_manual',
+            source: 'admin_manual',
+            verified_at: '2026-11-18T10:00:00Z',
+            reason: String(body.reason ?? ''),
+          },
+        };
+        return jsonResponse(currentDetail);
+      }
+      if (url.endsWith(`/api/v1/admin/users/${currentDetail.id}`)) {
+        return jsonResponse(currentDetail);
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    });
+
+    const { container } = render(
+      <MemoryRouter initialEntries={['/admin/users/user-target-1']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users/:userId" element={<AdminUserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('heading', { name: 'Nguyễn Minh Quân' })).toBeInTheDocument();
+    expect(
+      await screen.findByText(/đặt lại mật khẩu qua email đang yêu cầu chứng minh hộp thư/i),
+    ).toBeInTheDocument();
+    expect(container.querySelector('[style]')).toBeNull();
+
+    const triggerBtn = screen.getAllByRole('button', { name: /Xác minh tài khoản/i })[0];
+    triggerBtn.focus();
+    fireEvent.click(triggerBtn);
+
+    const dialog = await screen.findByRole('dialog');
+    const reasonField = within(dialog).getByLabelText(/Lý do xác minh/i) as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(reasonField);
+
+    // Tab trap keeps focus inside dialog
+    const confirmBtn = within(dialog).getByRole('button', { name: /Xác nhận xác minh/i });
+    const closeBtn = within(dialog).getByRole('button', {
+      name: /Đóng hộp thoại xác minh tài khoản/i,
+    });
+    confirmBtn.focus();
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    closeBtn.focus();
+    fireEvent.keyDown(window, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(confirmBtn);
+
+    // Escape closes and restores focus to trigger button
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(triggerBtn);
+    });
+
+    // Reopen, test NUL validation, then submit valid verification
+    fireEvent.click(triggerBtn);
+    const reopened = await screen.findByRole('dialog');
+    fireEvent.change(within(reopened).getByLabelText(/Lý do xác minh/i), {
+      target: { value: 'bad\0reason' },
+    });
+    fireEvent.click(within(reopened).getByRole('button', { name: /Xác nhận xác minh/i }));
+    expect(within(reopened).getByText('Lý do chứa ký tự không hợp lệ.')).toBeInTheDocument();
+
+    fireEvent.change(within(reopened).getByLabelText(/Lý do xác minh/i), {
+      target: { value: '  Đối chiếu CCCD hợp lệ  ' },
+    });
+    fireEvent.click(within(reopened).getByRole('button', { name: /Xác nhận xác minh/i }));
+
+    await waitFor(() => {
+      expect(verifyBodies).toEqual([{ confirm: true, reason: 'Đối chiếu CCCD hợp lệ' }]);
+    });
+    expect(await screen.findByText(/Đã xác minh tài khoản cho Nguyễn Minh Quân/i)).toBeInTheDocument();
+    expect(screen.getByText('Đã xác minh tài khoản')).toBeInTheDocument();
+  });
+
+  it('handles role updates, mandatory suspend reason modal, and reactivation', async () => {
+    saveSession('admin-token', 3600);
+    let currentDetail = makeTargetUser({ email_verified: true });
+    const calls: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/api/v1/me')) {
+        return jsonResponse(makeAdminActor());
+      }
+      if (url.endsWith('/api/v1/admin/settings/email-ownership')) {
+        return jsonResponse({
+          require_email_ownership_for_password_reset: false,
+          require_email_ownership_for_event_emails: false,
+          updated_at: null,
+          updated_by_user_id: null,
+          recent_audits: [],
+        });
+      }
+      if (url.includes('/attendance')) {
+        return jsonResponse({
+          data: [],
+          meta: { page: 1, page_size: 20, total_items: 0, total_pages: 0 },
+        });
+      }
+      if (url.endsWith('/role') && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as { role: 'user' | 'admin' };
+        calls.push(`role:${body.role}`);
+        currentDetail = { ...currentDetail, role: body.role };
+        return jsonResponse(currentDetail);
+      }
+      if (url.endsWith('/suspend') && init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { reason: string };
+        calls.push(`suspend:${body.reason}`);
+        currentDetail = {
+          ...currentDetail,
+          role: 'user',
+          status: 'suspended',
+          status_reason: body.reason,
+          status_changed_at: '2026-11-18T11:00:00Z',
+        };
+        return jsonResponse(currentDetail);
+      }
+      if (url.endsWith('/reactivate') && init?.method === 'POST') {
+        calls.push('reactivate');
+        currentDetail = {
+          ...currentDetail,
+          status: 'active',
+          status_reason: null,
+          status_changed_at: '2026-11-18T12:00:00Z',
+        };
+        return jsonResponse(currentDetail);
+      }
+      if (url.endsWith(`/api/v1/admin/users/${currentDetail.id}`)) {
+        return jsonResponse(currentDetail);
+      }
+      return jsonResponse({ error: 'not_found' }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/users/user-target-1']}>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/users/:userId" element={<AdminUserDetailPage />} />
+          </Routes>
+        </AuthProvider>
+      </MemoryRouter>,
+    );
+
+    const roleSelect = (await screen.findByLabelText(
+      'Vai trò của Nguyễn Minh Quân',
+    )) as HTMLSelectElement;
+    expect(roleSelect.value).toBe('user');
+
+    // Change role to admin and back to user
+    fireEvent.change(roleSelect, { target: { value: 'admin' } });
+    expect(
+      await screen.findByText(/Đã đổi vai trò của Nguyễn Minh Quân thành Admin/i),
+    ).toBeInTheDocument();
+    fireEvent.change(roleSelect, { target: { value: 'user' } });
+    expect(
+      await screen.findByText(/Đã đổi vai trò của Nguyễn Minh Quân thành User/i),
+    ).toBeInTheDocument();
+
+    // Suspend requires non-empty reason
+    fireEvent.click(screen.getByRole('button', { name: 'Khóa tài khoản' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận khóa' }));
+    expect(within(dialog).getByText('Vui lòng nhập lý do khóa tài khoản.')).toBeInTheDocument();
+
+    fireEvent.change(within(dialog).getByLabelText(/Lý do tạm khóa tài khoản/i), {
+      target: { value: 'Vi phạm nội quy' },
+    });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận khóa' }));
+
+    expect(await screen.findByText('Tạm khóa')).toBeInTheDocument();
+    expect(screen.getByText('Lý do: Vi phạm nội quy')).toBeInTheDocument();
+
+    // Reactivate
+    fireEvent.click(screen.getByRole('button', { name: 'Mở khóa tài khoản' }));
+    expect(await screen.findByText('Đang hoạt động')).toBeInTheDocument();
+    expect(calls).toEqual([
+      'role:admin',
+      'role:user',
+      'suspend:Vi phạm nội quy',
+      'reactivate',
+    ]);
+  });
+});

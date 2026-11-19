@@ -1,8 +1,12 @@
 //! Speaker submission model (design 6.6). Holds speaker proposal content, bio, tags,
 //! and admin review metadata in a 1:1 relationship with an event participation of type `speaker`.
 
+use std::collections::HashSet;
+
 use loco_rs::prelude::*;
-use sea_orm::{sea_query::Expr, Condition, DatabaseTransaction, QuerySelect};
+use sea_orm::{
+    prelude::DateTimeWithTimeZone, sea_query::Expr, Condition, DatabaseTransaction, QuerySelect,
+};
 use uuid::Uuid;
 
 pub use super::_entities::speaker_submissions::{self, ActiveModel, Column, Entity, Model};
@@ -137,5 +141,275 @@ impl Model {
                 r#"public.f_vn_fold("events"."title") LIKE $1 ESCAPE chr(92)"#,
                 [folded_pattern],
             )))
+    }
+
+    /// Insert a new speaker proposal submission row inside an active transaction (`API-21`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn insert_proposal<C: ConnectionTrait>(
+        db: &C,
+        row: NewSubmissionRow,
+    ) -> ModelResult<Self> {
+        let sub_model = ActiveModel {
+            pid: sea_orm::ActiveValue::Set(Uuid::new_v4()),
+            participation_id: sea_orm::ActiveValue::Set(row.participation_id),
+            participation_type: sea_orm::ActiveValue::Set("speaker".to_string()),
+            topic_title: sea_orm::ActiveValue::Set(row.topic_title),
+            topic_description: sea_orm::ActiveValue::Set(row.topic_description),
+            speaker_bio: sea_orm::ActiveValue::Set(row.speaker_bio),
+            tags: sea_orm::ActiveValue::Set(row.tags),
+            estimated_duration_minutes: sea_orm::ActiveValue::Set(row.estimated_duration_minutes),
+            notes_to_admin: sea_orm::ActiveValue::Set(row.notes_to_admin),
+            submitted_at: sea_orm::ActiveValue::Set(row.submitted_at),
+            reviewed_by: sea_orm::ActiveValue::Set(None),
+            reviewed_at: sea_orm::ActiveValue::Set(None),
+            review_note: sea_orm::ActiveValue::Set(None),
+            speaker_share_slides: sea_orm::ActiveValue::Set(row.speaker_share_slides),
+            ..Default::default()
+        };
+        Ok(sea_orm::ActiveModelTrait::insert(sub_model, db).await?)
+    }
+}
+
+/// Validate, trim, and deduplicate proposal topic tags case-insensitively.
+///
+/// # Errors
+/// Returns `AppError::ValidationFailed` if any tag falls outside `2..=50` characters or more
+/// than `MAX_TAGS_COUNT` distinct tags remain.
+pub fn sanitize_tags(input: Vec<String>) -> Result<Vec<String>, AppError> {
+    let mut seen = HashSet::new();
+    let mut unique = Vec::new();
+    for tag in input {
+        let trimmed = tag.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let len = trimmed.chars().count();
+        if !(2..=50).contains(&len) {
+            return Err(AppError::validation(
+                "tags",
+                "invalid_tag_length",
+                "Mỗi thẻ phải có độ dài từ 2 đến 50 ký tự.",
+            ));
+        }
+        if seen.insert(trimmed.to_lowercase()) {
+            unique.push(trimmed.to_string());
+        }
+    }
+    if unique.len() > MAX_TAGS_COUNT {
+        return Err(AppError::validation(
+            "tags",
+            "too_many_items",
+            "Tối đa 10 thẻ.",
+        ));
+    }
+    Ok(unique)
+}
+
+/// Inputs for inserting a new `speaker_submissions` row (`API-21`).
+#[derive(Debug, Clone)]
+pub struct NewSubmissionRow {
+    pub participation_id: i64,
+    pub topic_title: String,
+    pub topic_description: Option<String>,
+    pub speaker_bio: Option<String>,
+    pub tags: Vec<String>,
+    pub estimated_duration_minutes: Option<i32>,
+    pub notes_to_admin: Option<String>,
+    pub speaker_share_slides: bool,
+    pub submitted_at: DateTimeWithTimeZone,
+}
+
+/// Editable content fields for an existing pending / revision-requested proposal (`API-24`).
+#[derive(Debug, Default)]
+pub struct ProposalContentPatch {
+    pub topic_title: Option<String>,
+    pub topic_description: Option<Option<String>>,
+    pub speaker_bio: Option<Option<String>>,
+    pub tags: Option<Vec<String>>,
+    pub estimated_duration_minutes: Option<Option<i32>>,
+    pub notes_to_admin: Option<Option<String>>,
+    pub speaker_share_slides: Option<bool>,
+}
+
+/// Admin schedule slot and two-party slide-sharing persistence fields (`API-73`).
+#[derive(Debug, Clone)]
+pub struct ScheduleAndSharingUpdate {
+    pub session_starts_at: Option<DateTimeWithTimeZone>,
+    pub session_ends_at: Option<DateTimeWithTimeZone>,
+    pub session_room: Option<Option<String>>,
+    pub display_order: Option<i32>,
+    pub admin_share_slides_approved: Option<bool>,
+}
+
+impl ActiveModel {
+    /// Persist `updated_at = now` on a locked `speaker_submissions` row.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn touch_updated_at<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
+    /// Clear `admin_share_slides_approved` when an active slide deck is replaced or deleted (`ADR-022`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn reset_admin_slide_sharing<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.admin_share_slides_approved = sea_orm::ActiveValue::Set(false);
+        self.touch_updated_at(db, now).await
+    }
+
+    /// Update owner-editable proposal content fields and validate/sanitize `tags` (`API-24`).
+    ///
+    /// # Errors
+    /// Returns `AppError::ValidationFailed` for invalid `tags` or `AppError` on database failure.
+    pub async fn apply_content_patch<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        patch: ProposalContentPatch,
+        now: DateTimeWithTimeZone,
+    ) -> Result<Model, AppError> {
+        if let Some(title) = patch.topic_title {
+            self.topic_title = sea_orm::ActiveValue::Set(title);
+        }
+        if let Some(desc) = patch.topic_description {
+            self.topic_description = sea_orm::ActiveValue::Set(desc);
+        }
+        if let Some(bio) = patch.speaker_bio {
+            self.speaker_bio = sea_orm::ActiveValue::Set(bio);
+        }
+        if let Some(tags) = patch.tags {
+            let cleaned = sanitize_tags(tags)?;
+            self.tags = sea_orm::ActiveValue::Set(cleaned);
+        }
+        if let Some(dur) = patch.estimated_duration_minutes {
+            self.estimated_duration_minutes = sea_orm::ActiveValue::Set(dur);
+        }
+        if let Some(notes) = patch.notes_to_admin {
+            self.notes_to_admin = sea_orm::ActiveValue::Set(notes);
+        }
+        if let Some(share) = patch.speaker_share_slides {
+            self.speaker_share_slides = sea_orm::ActiveValue::Set(share);
+        }
+        self.touch_updated_at(db, now).await.map_err(Into::into)
+    }
+
+    /// Record an admin review outcome (`approve`, `reject`, `revoke`, `request_changes`).
+    ///
+    /// Preserves the prior `review_note` when `review_note` is `None`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn record_review<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        reviewer_id: i64,
+        review_note: Option<String>,
+        next_revision_count: Option<i32>,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.reviewed_by = sea_orm::ActiveValue::Set(Some(reviewer_id));
+        self.reviewed_at = sea_orm::ActiveValue::Set(Some(now));
+        if let Some(note) = review_note {
+            self.review_note = sea_orm::ActiveValue::Set(Some(note));
+        }
+        if let Some(rev) = next_revision_count {
+            self.revision_count = sea_orm::ActiveValue::Set(rev);
+        }
+        self.touch_updated_at(db, now).await
+    }
+
+    /// Update owner `speaker_share_slides` preference (`API-74`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn set_owner_slide_sharing<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        speaker_share_slides: bool,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.speaker_share_slides = sea_orm::ActiveValue::Set(speaker_share_slides);
+        self.touch_updated_at(db, now).await
+    }
+
+    /// Persist admin schedule slot and slide-sharing approval changes (`API-73`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn apply_schedule_and_sharing<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        update: ScheduleAndSharingUpdate,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.session_starts_at = sea_orm::ActiveValue::Set(update.session_starts_at);
+        self.session_ends_at = sea_orm::ActiveValue::Set(update.session_ends_at);
+        if let Some(room_opt) = update.session_room {
+            self.session_room = sea_orm::ActiveValue::Set(room_opt);
+        }
+        if let Some(order) = update.display_order {
+            self.display_order = sea_orm::ActiveValue::Set(order);
+        }
+        if let Some(approved) = update.admin_share_slides_approved {
+            self.admin_share_slides_approved = sea_orm::ActiveValue::Set(approved);
+        }
+        self.touch_updated_at(db, now).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_tags_trims_deduplicates_case_insensitively_and_skips_empty() {
+        let cleaned = sanitize_tags(vec![
+            "   ".into(),
+            " Rust ".into(),
+            "rust".into(),
+            "Async IO".into(),
+            "async io".into(),
+            "".into(),
+        ])
+        .unwrap();
+        assert_eq!(cleaned, vec!["Rust", "Async IO"]);
+    }
+
+    #[test]
+    fn sanitize_tags_rejects_short_long_and_excess_items() {
+        let short = sanitize_tags(vec!["x".into()]).unwrap_err();
+        assert!(
+            matches!(short, AppError::ValidationFailed(v) if v["tags"][0]["code"] == "invalid_tag_length")
+        );
+
+        let long = sanitize_tags(vec!["a".repeat(51)]).unwrap_err();
+        assert!(
+            matches!(long, AppError::ValidationFailed(v) if v["tags"][0]["code"] == "invalid_tag_length")
+        );
+
+        assert!(sanitize_tags(vec!["ab".into(), "a".repeat(50)]).is_ok());
+
+        let exact_max: Vec<String> = (0..MAX_TAGS_COUNT).map(|i| format!("tag-{i:02}")).collect();
+        assert_eq!(sanitize_tags(exact_max).unwrap().len(), MAX_TAGS_COUNT);
+
+        let too_many: Vec<String> = (0..=MAX_TAGS_COUNT)
+            .map(|i| format!("tag-{i:02}"))
+            .collect();
+        let err = sanitize_tags(too_many).unwrap_err();
+        assert!(
+            matches!(err, AppError::ValidationFailed(v) if v["tags"][0]["code"] == "too_many_items")
+        );
     }
 }
