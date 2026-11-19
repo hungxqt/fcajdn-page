@@ -16,13 +16,15 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        account_verification_audits, attendee_applications, email_notifications,
-        email_ownership_policies, email_ownership_policy_audits, event_check_ins,
-        event_participations, event_tickets, events, notification_preferences, outbox_events,
-        speaker_applications, speaker_profiles, speaker_submission_fallbacks,
-        speaker_submission_files, speaker_submissions, user_avatars, users,
+        account_verification_audits, admin_audit_logs, attendee_applications,
+        attendee_approval_priority_audits, email_notifications, email_ownership_policies,
+        email_ownership_policy_audits, event_banners, event_capacity_audits, event_check_ins,
+        event_extra_slot_allocations, event_feedbacks, event_participations, event_tickets, events,
+        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
+        speaker_session_feedbacks, speaker_submission_fallbacks, speaker_submission_files,
+        speaker_submissions, user_avatars, users,
     },
-    services::rate_limiter::RateLimiter,
+    services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
     tasks,
     workers::{
@@ -63,6 +65,9 @@ impl Hooks for App {
         let settings = AppSettings::from_config(&ctx.config)?;
         // Weak secrets or non-HTTPS URLs fail the production boot (design 11.2, 11.9; SEC-07).
         crate::settings::enforce_production(&ctx.environment, &ctx.config, &settings)?;
+        if let Some(queue_pool) = QueueMonitorPool::connect_from_config(&ctx.config).await? {
+            ctx.shared_store.insert(std::sync::Arc::new(queue_pool));
+        }
         ctx.shared_store
             .insert(std::sync::Arc::new(RateLimiter::new(
                 settings.notifications.max_sends_per_second,
@@ -77,11 +82,18 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::admin_audit_logs::routes())
+            .add_route(controllers::admin_ops::routes())
+            .add_route(controllers::event_banners::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
+            .add_route(controllers::admin_feedback::routes())
+            .add_route(controllers::feedback::event_routes())
+            .add_route(controllers::feedback::me_routes())
             .add_route(controllers::tickets::routes())
             .add_route(controllers::admin_notifications::routes())
             .add_route(controllers::notification_preferences::routes())
             .add_route(controllers::admin_events::routes())
+            .add_route(controllers::admin_extra_slots::routes())
             .add_route(controllers::admin_registrations::routes())
             .add_route(controllers::admin_waitlist::routes())
             .add_route(controllers::events::routes())
@@ -137,6 +149,8 @@ impl Hooks for App {
     #[allow(unused_variables)]
     fn register_tasks(tasks: &mut Tasks) {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
+        tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
+        tasks.register(tasks::reconcile_waitlist::ReconcileWaitlist);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);
@@ -147,6 +161,7 @@ impl Hooks for App {
         tasks.register(tasks::purge_history::PurgeHistory);
         tasks.register(tasks::submission_file_cleanup::SubmissionFileCleanup);
         tasks.register(tasks::avatar_cleanup::AvatarCleanup);
+        tasks.register(tasks::event_banner_cleanup::EventBannerCleanup);
         tasks.register(tasks::ops_report::OpsReport);
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
@@ -162,11 +177,16 @@ impl Hooks for App {
         // 8. events references users (speaker_id, created_by)
         // 9. speaker_profiles references speaker_applications and users
         // 10. speaker_applications references users
-        // 11. user_avatars, account_verification_audits, email_ownership_policy_audits, and
-        //     email_ownership_policies reference users (ON DELETE RESTRICT)
+        // 11. user_avatars, account_verification_audits, admin_audit_logs,
+        //     email_ownership_policy_audits, and email_ownership_policies reference users (ON DELETE RESTRICT)
         // 12. users is the root parent
+        truncate_table(&ctx.db, speaker_session_feedbacks::Entity).await?;
+        truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
+        truncate_table(&ctx.db, attendee_approval_priority_audits::Entity).await?;
+        truncate_table(&ctx.db, event_extra_slot_allocations::Entity).await?;
+        truncate_table(&ctx.db, event_capacity_audits::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_fallbacks::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
@@ -175,10 +195,12 @@ impl Hooks for App {
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;
         truncate_table(&ctx.db, event_participations::Entity).await?;
+        truncate_table(&ctx.db, event_banners::Entity).await?;
         truncate_table(&ctx.db, events::Entity).await?;
         truncate_table(&ctx.db, speaker_profiles::Entity).await?;
         truncate_table(&ctx.db, speaker_applications::Entity).await?;
         truncate_table(&ctx.db, user_avatars::Entity).await?;
+        truncate_table(&ctx.db, admin_audit_logs::Entity).await?;
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policies::Entity).await?;

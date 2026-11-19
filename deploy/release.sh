@@ -269,6 +269,11 @@ fi
 
 log "5/6 restart api and proxy (wait for /_readiness)"
 compose up -d --no-deps --force-recreate --wait api
+tickets_table_exists="$(psql_owner -tAc "SELECT EXISTS (SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'event_tickets')" | tr -d '[:space:]')"
+if [ "$tickets_table_exists" = "t" ]; then
+  log "5a/6 backfilling eligible event tickets (idempotent)"
+  compose exec -T api ./event_platform-cli task backfill_event_tickets
+fi
 proxies=(proxy)
 [ "$storage_provider" = minio ] && proxies+=(minio-proxy)
 compose up -d --no-deps --force-recreate --wait "${proxies[@]}"

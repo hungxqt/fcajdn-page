@@ -5,7 +5,7 @@ export function NotFoundPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title page-title-md">
           Không tìm thấy trang
         </h1>
         <p className="text-muted mt-2">

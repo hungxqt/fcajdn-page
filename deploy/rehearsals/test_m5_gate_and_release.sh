@@ -61,7 +61,7 @@ assert_succeeds() {
 }
 
 log "Checking bash syntax on deploy scripts"
-bash -n deploy/m5_gate.sh deploy/release.sh deploy/smoke.sh deploy/restore.sh deploy/loadtest/run.sh deploy/rehearsals/test_m5_gate_and_release.sh
+bash -n deploy/m5_gate.sh deploy/release.sh deploy/smoke.sh deploy/restore.sh deploy/loadtest/run.sh deploy/rehearsals/test_m5_gate_and_release.sh deploy/rehearsals/rehearse_v51_live_compose_maintenance.sh deploy/rehearsals/verify_storage_v27_v28_v35.sh
 
 tmp_root="$(mktemp -d "/tmp/m5_rehearsal.XXXXXX")"
 if command -v cygpath >/dev/null 2>&1; then

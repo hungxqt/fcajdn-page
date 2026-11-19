@@ -91,6 +91,37 @@ cargo loco task check_registration_counters"
             )));
         }
 
+        // v1.10 (19.3.10): two-ledger capacity, targeted extra-slot, priority-override audit,
+        // and premature-ticket invariants across all events (including past/completed/cancelled).
+        let v110 = events::Model::reconcile_v110_invariants(&app_context.db).await?;
+        if !v110.is_clean() {
+            tracing::error!(
+                task = "check_registration_counters",
+                unified_capacity_counter_drift_events = v110.unified_capacity_counter_drift_events,
+                extra_slot_counter_drift_events = v110.extra_slot_counter_drift_events,
+                inconsistent_extra_slot_binding_rows = v110.inconsistent_extra_slot_binding_rows,
+                dangling_allocated_extra_slots_on_closed_events =
+                    v110.dangling_allocated_extra_slots_on_closed_events,
+                priority_override_audit_mismatch_rows = v110.priority_override_audit_mismatch_rows,
+                premature_tickets_on_unconfirmed_rows = v110.premature_tickets_on_unconfirmed_rows,
+                "19.3.10 two-ledger / extra-slot / priority-audit invariant violation"
+            );
+            return Err(Error::string(&format!(
+                "19.3.10 two-ledger / extra-slot / priority-audit invariant violation: \
+                 unified_capacity_counter_drift_events={}, extra_slot_counter_drift_events={}, \
+                 inconsistent_extra_slot_binding_rows={}, \
+                 dangling_allocated_extra_slots_on_closed_events={}, \
+                 priority_override_audit_mismatch_rows={}, \
+                 premature_tickets_on_unconfirmed_rows={}",
+                v110.unified_capacity_counter_drift_events,
+                v110.extra_slot_counter_drift_events,
+                v110.inconsistent_extra_slot_binding_rows,
+                v110.dangling_allocated_extra_slots_on_closed_events,
+                v110.priority_override_audit_mismatch_rows,
+                v110.premature_tickets_on_unconfirmed_rows
+            )));
+        }
+
         tracing::info!(
             task = "check_registration_counters",
             mismatches = 0,

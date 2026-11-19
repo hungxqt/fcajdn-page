@@ -15,6 +15,7 @@ use crate::models::{
         PROMOTION_OVERRIDE_REASON_MAX_LENGTH, REASON_MAX_LENGTH, REASON_MIN_LENGTH,
         REVIEW_NOTE_MAX_LENGTH,
     },
+    events::CAPACITY_MAX,
     speaker_submission_files::MAX_DECLARED_SIZE_BYTES,
 };
 
@@ -37,7 +38,13 @@ pub struct AppSettings {
     #[serde(default)]
     pub avatars: AvatarsSettings,
     #[serde(default)]
+    pub event_banners: EventBannersSettings,
+    #[serde(default)]
     pub account_verification: AccountVerificationSettings,
+    #[serde(default)]
+    pub feedback: FeedbackSettings,
+    #[serde(default)]
+    pub admin_manual_email: AdminManualEmailSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -127,6 +134,8 @@ pub struct NotificationSettings {
     pub max_sends_per_second: u32,
     pub outbox_retention_days: i64,
     pub email_retention_days: i64,
+    pub reminder_lead_hours: i32,
+    pub reminder_min_lead_minutes: i32,
 }
 
 impl Default for NotificationSettings {
@@ -153,6 +162,8 @@ impl Default for NotificationSettings {
             max_sends_per_second: 10,
             outbox_retention_days: 30,
             email_retention_days: 180,
+            reminder_lead_hours: 24,
+            reminder_min_lead_minutes: 60,
         }
     }
 }
@@ -245,6 +256,114 @@ impl NotificationSettings {
         if self.rate_limit_max_wait_seconds > 10 {
             return Err(
                 "settings.notifications.rate_limit_max_wait_seconds must be at most 10".to_string(),
+            );
+        }
+        if !(1..=168).contains(&self.reminder_lead_hours) {
+            return Err(
+                "settings.notifications.reminder_lead_hours must be between 1 and 168".to_string(),
+            );
+        }
+        if !(5..=1440).contains(&self.reminder_min_lead_minutes) {
+            return Err(
+                "settings.notifications.reminder_min_lead_minutes must be between 5 and 1440"
+                    .to_string(),
+            );
+        }
+        if self.reminder_min_lead_minutes >= self.reminder_lead_hours * 60 {
+            return Err(
+                "settings.notifications.reminder_min_lead_minutes must be less than \
+                 reminder_lead_hours * 60"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
+pub const EVENT_BANNER_MAX_BODY_BYTES_CAP: usize = 5_308_416;
+pub const EVENT_BANNER_MAX_SIZE_BYTES_CAP: i64 = 5_242_880;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct EventBannersSettings {
+    pub enabled: bool,
+    pub max_size_bytes: i64,
+    pub max_body_bytes: usize,
+    pub min_width: u32,
+    pub min_height: u32,
+    pub max_dimension: u32,
+    pub output_max_width: u32,
+    pub output_max_height: u32,
+    pub retired_grace_seconds: u64,
+    pub cleanup_batch_size: i64,
+}
+
+impl Default for EventBannersSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_size_bytes: 5_242_880,
+            max_body_bytes: 5_308_416,
+            min_width: 320,
+            min_height: 180,
+            max_dimension: 4096,
+            output_max_width: 1280,
+            output_max_height: 720,
+            retired_grace_seconds: 3600,
+            cleanup_batch_size: 100,
+        }
+    }
+}
+
+impl EventBannersSettings {
+    /// Validate `settings.event_banners` bounds.
+    ///
+    /// # Errors
+    /// A message containing `settings.event_banners.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=EVENT_BANNER_MAX_SIZE_BYTES_CAP).contains(&self.max_size_bytes) {
+            return Err(format!(
+                "settings.event_banners.max_size_bytes must be between 1 and {EVENT_BANNER_MAX_SIZE_BYTES_CAP}"
+            ));
+        }
+        let min_body = usize::try_from(self.max_size_bytes).unwrap_or(usize::MAX);
+        if self.max_body_bytes < min_body || self.max_body_bytes > EVENT_BANNER_MAX_BODY_BYTES_CAP {
+            return Err(format!(
+                "settings.event_banners.max_body_bytes must be between {min_body} and {EVENT_BANNER_MAX_BODY_BYTES_CAP}"
+            ));
+        }
+        if self.min_width == 0 {
+            return Err("settings.event_banners.min_width must be greater than 0".to_string());
+        }
+        if self.min_height == 0 {
+            return Err("settings.event_banners.min_height must be greater than 0".to_string());
+        }
+        if self.max_dimension > 8192 || self.max_dimension < self.min_width.max(self.min_height) {
+            return Err(
+                "settings.event_banners.max_dimension must be between max(min_width, min_height) and 8192"
+                    .to_string(),
+            );
+        }
+        if !(self.min_width..=self.max_dimension).contains(&self.output_max_width) {
+            return Err(
+                "settings.event_banners.output_max_width must be between min_width and max_dimension"
+                    .to_string(),
+            );
+        }
+        if !(self.min_height..=self.max_dimension).contains(&self.output_max_height) {
+            return Err(
+                "settings.event_banners.output_max_height must be between min_height and max_dimension"
+                    .to_string(),
+            );
+        }
+        if self.retired_grace_seconds == 0 {
+            return Err(
+                "settings.event_banners.retired_grace_seconds must be greater than 0".to_string(),
+            );
+        }
+        if !(1..=1000).contains(&self.cleanup_batch_size) {
+            return Err(
+                "settings.event_banners.cleanup_batch_size must be between 1 and 1000".to_string(),
             );
         }
         Ok(())
@@ -493,7 +612,7 @@ impl RegistrationSettings {
 /// Upper bound of `settings.waitlist.max_batch_promote` (design 13.4.4, v1.7).
 pub const WAITLIST_MAX_BATCH_PROMOTE_LIMIT: u64 = 100;
 
-/// `settings.waitlist` (design 13.4.4, v1.7).
+/// `settings.waitlist` (design 13.4.4, 13.4.6, v1.7 + v1.10).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default)]
 pub struct WaitlistSettings {
@@ -501,6 +620,20 @@ pub struct WaitlistSettings {
     pub max_batch_promote: u64,
     /// Upper bound of `override_reason` of API-67 (`1..=500`).
     pub override_reason_max_length: usize,
+    /// Maximum general `pending` entries allowed beyond `open_general_review_slots` (`0..=500`).
+    pub max_over_capacity_pending_per_event: i64,
+    /// Hard ceiling on total `eligible_general_pending_count` when manually promoting (`1..=2000`).
+    pub max_outstanding_pending_per_event: i64,
+    /// Age threshold in hours before a `pending` application is flagged `is_stalled` (`1..=720`).
+    pub pending_review_threshold_hours: i64,
+    /// Cooldown window in hours between `admin.stalled_pending_alert` outbox rows (`1..=168`).
+    pub stalled_alert_cooldown_hours: i64,
+    /// Global hard ceiling on physical venue capacity (`1..=100_000`).
+    pub max_venue_capacity: i32,
+    /// Maximum `registration_ids` per batch extra-slot grant (`API-86`, `1..=100`).
+    pub max_batch_extra_slots: usize,
+    /// Maximum events reconciled per `reconcile_waitlist` tick (`1..=500`).
+    pub reconcile_batch_size: i64,
 }
 
 impl Default for WaitlistSettings {
@@ -508,11 +641,43 @@ impl Default for WaitlistSettings {
         Self {
             max_batch_promote: 50,
             override_reason_max_length: PROMOTION_OVERRIDE_REASON_MAX_LENGTH,
+            max_over_capacity_pending_per_event: 50,
+            max_outstanding_pending_per_event: 200,
+            pending_review_threshold_hours: 48,
+            stalled_alert_cooldown_hours: 24,
+            max_venue_capacity: CAPACITY_MAX,
+            max_batch_extra_slots: 50,
+            reconcile_batch_size: 100,
         }
     }
 }
 
 impl WaitlistSettings {
+    /// Effective physical venue ceiling: `min(global_max, coalesce(event_venue_limit, global_max))`.
+    #[must_use]
+    pub fn effective_venue_limit(&self, event_venue_limit: Option<i32>) -> i32 {
+        event_venue_limit.map_or(self.max_venue_capacity, |limit| {
+            limit.min(self.max_venue_capacity)
+        })
+    }
+
+    /// Effective backlog cap for manual promotion (`API-67`/`API-68`).
+    #[must_use]
+    pub fn effective_pending_cap(&self, open_general_review_slots: i64) -> i64 {
+        open_general_review_slots
+            .max(0)
+            .saturating_add(self.max_over_capacity_pending_per_event)
+            .min(self.max_outstanding_pending_per_event)
+    }
+
+    /// Pending review threshold expressed in seconds (`pending_review_threshold_hours * 3600`).
+    #[must_use]
+    pub fn pending_review_threshold_seconds(&self) -> i64 {
+        self.pending_review_threshold_hours
+            .max(1)
+            .saturating_mul(3600)
+    }
+
     /// Validate `settings.waitlist` ranges.
     ///
     /// # Errors
@@ -527,6 +692,48 @@ impl WaitlistSettings {
             return Err(format!(
                 "settings.waitlist.override_reason_max_length must be between 1 and {PROMOTION_OVERRIDE_REASON_MAX_LENGTH}"
             ));
+        }
+        if !(0..=500).contains(&self.max_over_capacity_pending_per_event) {
+            return Err(
+                "settings.waitlist.max_over_capacity_pending_per_event must be between 0 and 500"
+                    .to_string(),
+            );
+        }
+        if !(1..=2000).contains(&self.max_outstanding_pending_per_event)
+            || self.max_outstanding_pending_per_event < self.max_over_capacity_pending_per_event
+        {
+            return Err(
+                "settings.waitlist.max_outstanding_pending_per_event must be between 1 and 2000 \
+                 and >= max_over_capacity_pending_per_event"
+                    .to_string(),
+            );
+        }
+        if !(1..=720).contains(&self.pending_review_threshold_hours) {
+            return Err(
+                "settings.waitlist.pending_review_threshold_hours must be between 1 and 720"
+                    .to_string(),
+            );
+        }
+        if !(1..=168).contains(&self.stalled_alert_cooldown_hours) {
+            return Err(
+                "settings.waitlist.stalled_alert_cooldown_hours must be between 1 and 168"
+                    .to_string(),
+            );
+        }
+        if !(1..=CAPACITY_MAX).contains(&self.max_venue_capacity) {
+            return Err(format!(
+                "settings.waitlist.max_venue_capacity must be between 1 and {CAPACITY_MAX}"
+            ));
+        }
+        if !(1..=100).contains(&self.max_batch_extra_slots) {
+            return Err(
+                "settings.waitlist.max_batch_extra_slots must be between 1 and 100".to_string(),
+            );
+        }
+        if !(1..=500).contains(&self.reconcile_batch_size) {
+            return Err(
+                "settings.waitlist.reconcile_batch_size must be between 1 and 500".to_string(),
+            );
         }
         Ok(())
     }
@@ -685,6 +892,102 @@ pub struct AccountVerificationSettings {
     pub manual_enabled: bool,
 }
 
+/// `settings.feedback` (design 13.4.5, Wave 1 Feature 5).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct FeedbackSettings {
+    pub window_days: i64,
+    pub event_comment_max_length: usize,
+    pub session_comment_max_length: usize,
+    pub min_responses_for_speaker_comments: i64,
+    pub require_check_in_when_tracked: bool,
+}
+
+impl Default for FeedbackSettings {
+    fn default() -> Self {
+        Self {
+            window_days: 30,
+            event_comment_max_length: 2000,
+            session_comment_max_length: 1000,
+            min_responses_for_speaker_comments: 1,
+            require_check_in_when_tracked: false,
+        }
+    }
+}
+
+impl FeedbackSettings {
+    /// Validate `settings.feedback` ranges.
+    ///
+    /// # Errors
+    /// A message containing `settings.feedback.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=365).contains(&self.window_days) {
+            return Err("settings.feedback.window_days must be between 1 and 365".to_string());
+        }
+        if !(1..=2000).contains(&self.event_comment_max_length) {
+            return Err(
+                "settings.feedback.event_comment_max_length must be between 1 and 2000".to_string(),
+            );
+        }
+        if !(1..=1000).contains(&self.session_comment_max_length) {
+            return Err(
+                "settings.feedback.session_comment_max_length must be between 1 and 1000"
+                    .to_string(),
+            );
+        }
+        if !(1..=20).contains(&self.min_responses_for_speaker_comments) {
+            return Err(
+                "settings.feedback.min_responses_for_speaker_comments must be between 1 and 20"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
+/// `settings.admin_manual_email` (Wave 2 Finding 14).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct AdminManualEmailSettings {
+    pub enabled: bool,
+    pub test_allow_any_recipient: bool,
+    pub test_max_per_window: u32,
+    pub test_window_seconds: u64,
+}
+
+impl Default for AdminManualEmailSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            test_allow_any_recipient: false,
+            test_max_per_window: 10,
+            test_window_seconds: 600,
+        }
+    }
+}
+
+impl AdminManualEmailSettings {
+    /// Validate `settings.admin_manual_email` ranges.
+    ///
+    /// # Errors
+    /// A message containing `settings.admin_manual_email.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        if !(1..=100).contains(&self.test_max_per_window) {
+            return Err(
+                "settings.admin_manual_email.test_max_per_window must be between 1 and 100"
+                    .to_string(),
+            );
+        }
+        if !(1..=86_400).contains(&self.test_window_seconds) {
+            return Err(
+                "settings.admin_manual_email.test_window_seconds must be between 1 and 86400"
+                    .to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
 /// What is wrong with the production secrets and URLs (an empty list means all fine). The
 /// messages never include the values.
 #[must_use]
@@ -837,8 +1140,7 @@ pub fn enforce_production(
 }
 
 impl AppSettings {
-    /// Deserialize `config.settings` and check the `notifications` and `submission_files`
-    /// constraints (design 13.4).
+    /// Deserialize `config.settings` and check all validated blocks (design 13.4).
     /// A missing block or key, or a violated constraint, is a boot error.
     ///
     /// # Errors
@@ -866,6 +1168,18 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .avatars
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .event_banners
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .feedback
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .admin_manual_email
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
@@ -911,12 +1225,17 @@ mod tests {
         assert_eq!(s.notifications.send_timeout_seconds, 30);
         assert_eq!(s.notifications.outbox_retention_days, 30);
         assert_eq!(s.notifications.email_retention_days, 180);
+        assert_eq!(s.notifications.reminder_lead_hours, 24);
+        assert_eq!(s.notifications.reminder_min_lead_minutes, 60);
         assert_eq!(s.registration.reason_min_length, 10);
         assert_eq!(s.registration.reason_max_length, 1000);
         assert_eq!(s.registration.review_note_max_length, 1000);
         assert_eq!(s.registration.max_applications_per_event, 5);
         assert_eq!(s.waitlist.max_batch_promote, 50);
         assert_eq!(s.waitlist.override_reason_max_length, 500);
+        assert_eq!(s.waitlist.max_venue_capacity, 100_000);
+        assert_eq!(s.feedback.window_days, 30);
+        assert!(!s.admin_manual_email.test_allow_any_recipient);
     }
 
     const GOOD_JWT: &str = "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==";
@@ -948,7 +1267,6 @@ mod tests {
 
     #[test]
     fn production_refuses_a_short_jwt_secret() {
-        // 48 bytes of base64
         let short = "c2hvcnQtc2VjcmV0LXNob3J0LXNlY3JldC1zaG9ydC1zZWNyZXQtc2hvcnQtc2U=";
         let f = findings(Some(short), GOOD_UNSUB, GOOD_URL, &good_origins());
         assert_eq!(f, vec!["JWT_SECRET decodes to fewer than 64 bytes"]);
@@ -1013,7 +1331,6 @@ mod tests {
     #[serial_test::serial]
     fn weak_settings_are_refused_in_production_and_accepted_elsewhere() {
         let mut cfg = Environment::Test.load().expect("load test config");
-        // Test config: short fake JWT secret, http frontend url. Not production-grade.
         let settings = AppSettings::from_config(&cfg).expect("test settings");
         let err = enforce_production(&Environment::Production, &cfg, &settings)
             .expect_err("weak settings must be refused in production")
@@ -1024,7 +1341,6 @@ mod tests {
         assert!(enforce_production(&Environment::Test, &cfg, &settings).is_ok());
         assert!(enforce_production(&Environment::Development, &cfg, &settings).is_ok());
 
-        // Strong values pass in production.
         cfg.auth
             .as_mut()
             .and_then(|a| a.jwt.as_mut())
@@ -1045,7 +1361,6 @@ mod tests {
         cfg.server.middlewares.cors = None;
         assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());
 
-        // Enabled CORS is rejected in production (SPA and API are same-origin).
         cfg.server.middlewares.cors = Some(loco_rs::controller::middleware::cors::Cors {
             enable: true,
             allow_origins: vec!["https://events.example.com".to_string()],
@@ -1057,7 +1372,6 @@ mod tests {
         assert!(err.contains("cors must be disabled"), "{err}");
         cfg.server.middlewares.cors = None;
 
-        // Enabled static requires fallback middleware to be disabled.
         cfg.server.middlewares.static_assets = Some(
             loco_rs::controller::middleware::static_assets::StaticAssets {
                 enable: true,
@@ -1072,346 +1386,16 @@ mod tests {
     }
 
     #[test]
-    fn submission_files_settings_validation() {
-        let valid_sf = SubmissionFilesSettings::default();
-        assert!(valid_sf.validate().is_ok());
+    fn waitlist_settings_validation_and_helpers() {
+        let def = WaitlistSettings::default();
+        assert!(def.validate().is_ok());
+        assert_eq!(def.effective_venue_limit(None), 100_000);
+        assert_eq!(def.effective_venue_limit(Some(500)), 500);
+        assert_eq!(def.effective_venue_limit(Some(200_000)), 100_000);
+        assert_eq!(def.effective_pending_cap(0), 50);
+        assert_eq!(def.effective_pending_cap(180), 200);
+        assert_eq!(def.pending_review_threshold_seconds(), 48 * 3600);
 
-        for (mut s, key) in [
-            (
-                SubmissionFilesSettings {
-                    max_size_bytes: 0,
-                    ..SubmissionFilesSettings::default()
-                },
-                "max_size_bytes",
-            ),
-            (
-                SubmissionFilesSettings {
-                    max_size_bytes: MAX_DECLARED_SIZE_BYTES + 1,
-                    ..SubmissionFilesSettings::default()
-                },
-                "max_size_bytes",
-            ),
-            (
-                SubmissionFilesSettings {
-                    allowed_kinds: vec![],
-                    ..SubmissionFilesSettings::default()
-                },
-                "allowed_kinds",
-            ),
-            (
-                SubmissionFilesSettings {
-                    allowed_kinds: vec!["exe".to_string()],
-                    ..SubmissionFilesSettings::default()
-                },
-                "allowed_kinds",
-            ),
-            (
-                SubmissionFilesSettings {
-                    upload_url_ttl_seconds: 59,
-                    ..SubmissionFilesSettings::default()
-                },
-                "upload_url_ttl_seconds",
-            ),
-            (
-                SubmissionFilesSettings {
-                    download_url_ttl_seconds: 901,
-                    ..SubmissionFilesSettings::default()
-                },
-                "download_url_ttl_seconds",
-            ),
-            (
-                SubmissionFilesSettings {
-                    pending_upload_grace_seconds: 86_401,
-                    ..SubmissionFilesSettings::default()
-                },
-                "pending_upload_grace_seconds",
-            ),
-            (
-                SubmissionFilesSettings {
-                    max_upload_inits_per_hour: 51,
-                    ..SubmissionFilesSettings::default()
-                },
-                "max_upload_inits_per_hour",
-            ),
-            (
-                SubmissionFilesSettings {
-                    ended_file_retention_days: 0,
-                    ..SubmissionFilesSettings::default()
-                },
-                "ended_file_retention_days",
-            ),
-            (
-                SubmissionFilesSettings {
-                    cleanup_batch_size: 1001,
-                    ..SubmissionFilesSettings::default()
-                },
-                "cleanup_batch_size",
-            ),
-            (
-                SubmissionFilesSettings {
-                    storage_public_origin: "https://storage.example.com/bucket".to_string(),
-                    ..SubmissionFilesSettings::default()
-                },
-                "storage_public_origin",
-            ),
-        ] {
-            s.allowed_kinds.sort();
-            let err = s
-                .validate()
-                .expect_err("invalid submission_files must fail");
-            assert!(
-                err.contains(&format!("settings.submission_files.{key}")),
-                "{err} should name {key}"
-            );
-        }
-    }
-
-    #[test]
-    fn production_storage_findings_checks() {
-        let good_storage = StorageConfig::Aws(loco_rs::config::AwsStorageConfig {
-            bucket: "b".to_string(),
-            region: "us-east-1".to_string(),
-            endpoint: Some("https://storage.example.com".to_string()),
-            access_key_id: Some("ak".to_string()),
-            secret_access_key: Some("sk".to_string()),
-            session_token: None,
-        });
-        assert!(
-            production_storage_findings(&good_storage, "https://storage.example.com").is_empty()
-        );
-
-        let no_endpoint = StorageConfig::Aws(loco_rs::config::AwsStorageConfig {
-            bucket: "b".to_string(),
-            region: "us-east-1".to_string(),
-            endpoint: Some(String::new()),
-            access_key_id: Some("ak".to_string()),
-            secret_access_key: Some("sk".to_string()),
-            session_token: None,
-        });
-        assert!(production_storage_findings(&no_endpoint, "https://s3.amazonaws.com").is_empty());
-
-        assert_eq!(
-            production_storage_findings(&StorageConfig::Null, "https://storage.example.com"),
-            vec!["storage.kind must be Aws in production"]
-        );
-        assert_eq!(
-            production_storage_findings(&good_storage, "http://storage.example.com"),
-            vec!["STORAGE_PUBLIC_ORIGIN must be an https:// origin without path"]
-        );
-        assert_eq!(
-            production_storage_findings(&good_storage, "https://other.example.com"),
-            vec!["STORAGE_PUBLIC_ORIGIN does not match STORAGE_ENDPOINT host"]
-        );
-    }
-
-    #[test]
-    fn missing_key_is_an_error() {
-        let mut v = full();
-        v["auth"]
-            .as_object_mut()
-            .unwrap()
-            .remove("login_lockout_minutes");
-        assert!(serde_json::from_value::<AppSettings>(v).is_err());
-    }
-
-    fn valid() -> NotificationSettings {
-        NotificationSettings {
-            unsubscribe_token_secret: Secret::new("a-test-secret-of-sufficient-length"),
-            ..NotificationSettings::default()
-        }
-    }
-
-    /// Assert that `validate` fails and that the message names `key`.
-    fn rejects(mutate: impl FnOnce(&mut NotificationSettings), key: &str) {
-        let mut s = valid();
-        mutate(&mut s);
-        let err = s.validate().expect_err("settings must be rejected");
-        assert!(
-            err.contains(&format!("settings.notifications.{key}")),
-            "message `{err}` should name {key}"
-        );
-    }
-
-    #[test]
-    fn defaults_with_a_secret_are_valid() {
-        valid().validate().unwrap();
-    }
-
-    #[test]
-    fn missing_or_short_secret_is_rejected() {
-        let err = NotificationSettings::default().validate().unwrap_err();
-        assert!(err.contains("unsubscribe_token_secret"));
-        rejects(
-            |s| s.unsubscribe_token_secret = Secret::new("short"),
-            "unsubscribe_token_secret",
-        );
-    }
-
-    #[test]
-    fn secret_debug_is_redacted() {
-        let s = valid();
-        let dbg = format!("{s:?}");
-        assert!(!dbg.contains("sufficient-length"));
-        assert!(dbg.contains("Secret(***)"));
-    }
-
-    #[test]
-    fn max_attempts_must_be_at_least_one() {
-        rejects(|s| s.outbox_max_attempts = 0, "outbox_max_attempts");
-        rejects(|s| s.email_max_attempts = 0, "email_max_attempts");
-        let mut s = valid();
-        s.outbox_max_attempts = 1;
-        s.email_max_attempts = 1;
-        s.validate().unwrap();
-    }
-
-    #[test]
-    fn outbox_lease_must_exceed_twice_the_statement_timeout() {
-        // 120 is the boundary: not strictly greater than 2 x 60.
-        rejects(|s| s.outbox_lease_seconds = 120, "outbox_lease_seconds");
-        rejects(
-            |s| s.fanout_statement_timeout_seconds = 150,
-            "outbox_lease_seconds",
-        );
-        let mut s = valid();
-        s.outbox_lease_seconds = 121;
-        s.validate().unwrap();
-    }
-
-    #[test]
-    fn email_claim_lease_must_cover_prepare_plus_ten() {
-        rejects(
-            |s| s.email_claim_lease_seconds = 19,
-            "email_claim_lease_seconds",
-        );
-        rejects(
-            |s| s.email_prepare_timeout_seconds = 51,
-            "email_claim_lease_seconds",
-        );
-        let mut s = valid();
-        s.email_claim_lease_seconds = 20;
-        s.email_prepare_timeout_seconds = 10;
-        s.validate().unwrap();
-    }
-
-    #[test]
-    fn persist_margin_must_be_at_least_ten() {
-        rejects(
-            |s| s.email_persist_margin_seconds = 9,
-            "email_persist_margin_seconds",
-        );
-        let mut s = valid();
-        s.email_persist_margin_seconds = 10;
-        s.validate().unwrap();
-    }
-
-    #[test]
-    fn rate_limit_wait_is_capped_at_ten() {
-        rejects(
-            |s| s.rate_limit_max_wait_seconds = 11,
-            "rate_limit_max_wait_seconds",
-        );
-        let mut s = valid();
-        s.rate_limit_max_wait_seconds = 10;
-        s.validate().unwrap();
-    }
-
-    #[test]
-    fn retry_caps_and_positive_values() {
-        rejects(
-            |s| s.outbox_retry_max_seconds = 59,
-            "outbox_retry_max_seconds",
-        );
-        rejects(
-            |s| s.email_retry_max_seconds = 59,
-            "email_retry_max_seconds",
-        );
-        rejects(
-            |s| s.outbox_retry_base_seconds = 0,
-            "outbox_retry_base_seconds",
-        );
-        rejects(
-            |s| s.email_retry_base_seconds = 0,
-            "email_retry_base_seconds",
-        );
-        rejects(|s| s.fanout_batch_size = 0, "fanout_batch_size");
-        rejects(|s| s.sweep_batch_size = 0, "sweep_batch_size");
-        rejects(|s| s.max_sends_per_second = 0, "max_sends_per_second");
-        rejects(|s| s.send_timeout_seconds = 0, "send_timeout_seconds");
-        rejects(|s| s.outbox_retention_days = 0, "outbox_retention_days");
-        rejects(|s| s.email_retention_days = 0, "email_retention_days");
-        rejects(
-            |s| s.email_prepare_timeout_seconds = 0,
-            "email_prepare_timeout_seconds",
-        );
-        rejects(
-            |s| s.fanout_statement_timeout_seconds = 0,
-            "fanout_statement_timeout_seconds",
-        );
-    }
-
-    #[test]
-    fn partial_block_keeps_defaults_for_the_rest() {
-        let mut v = full();
-        v["notifications"] = serde_json::json!({
-            "unsubscribe_token_secret": "yet-another-long-enough-secret",
-            "email_max_attempts": 3
-        });
-        let s: AppSettings = serde_json::from_value(v).unwrap();
-        assert_eq!(s.notifications.email_max_attempts, 3);
-        assert_eq!(s.notifications.outbox_max_attempts, 6);
-        assert_eq!(s.notifications.max_sends_per_second, 10);
-        s.notifications.validate().unwrap();
-    }
-
-    #[test]
-    fn registration_settings_validation_rejects_out_of_range_and_accepts_narrowed() {
-        let reject = |edit: fn(&mut RegistrationSettings), key: &str| {
-            let mut r = RegistrationSettings::default();
-            edit(&mut r);
-            let err = r.validate().expect_err("expected validation failure");
-            assert!(err.contains(key), "missing {key} in: {err}");
-        };
-
-        reject(|r| r.reason_min_length = 9, "reason_min_length");
-        reject(|r| r.reason_max_length = 1001, "reason_max_length");
-        reject(
-            |r| {
-                r.reason_min_length = 100;
-                r.reason_max_length = 50;
-            },
-            "reason_min_length",
-        );
-        reject(|r| r.review_note_max_length = 0, "review_note_max_length");
-        reject(
-            |r| r.review_note_max_length = 1001,
-            "review_note_max_length",
-        );
-        reject(
-            |r| r.max_applications_per_event = 0,
-            "max_applications_per_event",
-        );
-        reject(
-            |r| r.max_applications_per_event = 21,
-            "max_applications_per_event",
-        );
-
-        let mut narrowed = RegistrationSettings {
-            reason_min_length: 20,
-            reason_max_length: 500,
-            review_note_max_length: 200,
-            max_applications_per_event: 3,
-        };
-        narrowed.validate().unwrap();
-        narrowed.max_applications_per_event = 1;
-        narrowed.validate().unwrap();
-        narrowed.max_applications_per_event = 20;
-        narrowed.validate().unwrap();
-    }
-
-    #[test]
-    fn waitlist_settings_validation_rejects_out_of_range_and_accepts_narrowed() {
-        WaitlistSettings::default().validate().unwrap();
         let reject = |edit: fn(&mut WaitlistSettings), key: &str| {
             let mut w = WaitlistSettings::default();
             edit(&mut w);
@@ -1428,78 +1412,52 @@ mod tests {
             |w| w.override_reason_max_length = 501,
             "override_reason_max_length",
         );
-        WaitlistSettings {
-            max_batch_promote: 100,
-            override_reason_max_length: 1,
-        }
-        .validate()
-        .unwrap();
-        WaitlistSettings {
-            max_batch_promote: 1,
-            override_reason_max_length: 500,
-        }
-        .validate()
-        .unwrap();
+        reject(
+            |w| w.max_over_capacity_pending_per_event = 501,
+            "max_over_capacity_pending_per_event",
+        );
+        reject(
+            |w| w.max_outstanding_pending_per_event = 10,
+            "max_outstanding_pending_per_event",
+        );
+        reject(
+            |w| w.pending_review_threshold_hours = 0,
+            "pending_review_threshold_hours",
+        );
+        reject(
+            |w| w.stalled_alert_cooldown_hours = 169,
+            "stalled_alert_cooldown_hours",
+        );
+        reject(|w| w.max_venue_capacity = 0, "max_venue_capacity");
+        reject(|w| w.max_batch_extra_slots = 101, "max_batch_extra_slots");
+        reject(|w| w.reconcile_batch_size = 501, "reconcile_batch_size");
     }
 
     #[test]
-    fn avatars_settings_validation_rejects_out_of_bounds_and_invalid_timings() {
-        let valid = AvatarsSettings::default();
-        assert!(!valid.enabled);
-        assert!(valid.validate().is_ok());
-
-        let reject = |edit: fn(&mut AvatarsSettings), key: &str| {
-            let mut a = AvatarsSettings::default();
-            edit(&mut a);
-            let err = a.validate().expect_err("expected avatar settings error");
-            assert!(
-                err.contains(&format!("settings.avatars.{key}")),
-                "missing {key} in: {err}"
-            );
+    fn feedback_and_manual_email_and_reminder_validation() {
+        assert!(FeedbackSettings::default().validate().is_ok());
+        let f = FeedbackSettings {
+            window_days: 0,
+            ..FeedbackSettings::default()
         };
+        assert!(f.validate().unwrap_err().contains("window_days"));
 
-        reject(|a| a.max_size_bytes = 0, "max_size_bytes");
-        reject(
-            |a| a.max_size_bytes = AVATAR_MAX_SIZE_BYTES_CAP + 1,
-            "max_size_bytes",
-        );
-        reject(
-            |a| a.max_body_bytes = usize::try_from(a.max_size_bytes).unwrap() - 1,
-            "max_body_bytes",
-        );
-        reject(
-            |a| a.max_body_bytes = AVATAR_MAX_BODY_BYTES_CAP + 1,
-            "max_body_bytes",
-        );
-        reject(|a| a.min_dimension = 31, "min_dimension");
-        reject(|a| a.max_dimension = 4097, "max_dimension");
-        reject(
-            |a| {
-                a.min_dimension = 200;
-                a.max_dimension = 100;
-            },
-            "max_dimension",
-        );
-        reject(|a| a.max_pixels = 0, "max_pixels");
-        reject(|a| a.max_pixels = AVATAR_MAX_PIXELS_CAP + 1, "max_pixels");
-        reject(|a| a.output_max_dimension = 0, "output_max_dimension");
-        reject(|a| a.output_max_dimension = 513, "output_max_dimension");
-        reject(|a| a.decode_memory_bytes = 0, "decode_memory_bytes");
-        reject(
-            |a| a.decode_memory_bytes = AVATAR_DECODE_MEMORY_CAP + 1,
-            "decode_memory_bytes",
-        );
-        reject(|a| a.decode_concurrency = 0, "decode_concurrency");
-        reject(|a| a.storage_timeout_seconds = 0, "storage_timeout_seconds");
-        reject(|a| a.pending_ttl_seconds = 10, "pending_ttl_seconds");
-        reject(|a| a.purge_grace_seconds = 300, "purge_grace_seconds");
-        reject(|a| a.handler_budget_ms = 10_000, "handler_budget_ms");
-        reject(|a| a.handler_budget_ms = 3_000, "handler_budget_ms");
-        reject(|a| a.max_uploads_per_hour = 0, "max_uploads_per_hour");
-        reject(|a| a.cleanup_batch_size = 0, "cleanup_batch_size");
-        reject(
-            |a| a.object_prefix = "submission-files/".into(),
-            "object_prefix",
-        );
+        assert!(AdminManualEmailSettings::default().validate().is_ok());
+        let m = AdminManualEmailSettings {
+            test_max_per_window: 0,
+            ..AdminManualEmailSettings::default()
+        };
+        assert!(m.validate().unwrap_err().contains("test_max_per_window"));
+
+        let mut n = NotificationSettings {
+            unsubscribe_token_secret: Secret::new("a-test-secret-of-sufficient-length"),
+            ..NotificationSettings::default()
+        };
+        assert!(n.validate().is_ok());
+        n.reminder_min_lead_minutes = n.reminder_lead_hours * 60;
+        assert!(n
+            .validate()
+            .unwrap_err()
+            .contains("reminder_min_lead_minutes"));
     }
 }

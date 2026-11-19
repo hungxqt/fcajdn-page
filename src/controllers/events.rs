@@ -3,6 +3,10 @@
 //! Event management (create, update, delete, publish, cancel) is restricted to Admins
 //! and lives under `/api/v1/admin/events` (`admin_events` controller).
 
+use axum::{
+    http::{header, StatusCode},
+    response::IntoResponse,
+};
 use loco_rs::prelude::{
     debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
 };
@@ -12,19 +16,22 @@ use validator::Validate;
 use crate::{
     errors::AppError,
     extractors::{
-        current_user::OptionalUser,
+        current_user::{CurrentUser, OptionalUser},
         listing::PageParams,
         valid_json::{single_line_opt, ValidQuery},
     },
-    models::events::Model,
+    models::{event_banners, events::Model},
     services::{
         events::{self, EventFilter, ListScope, RawEventFilter},
-        waitlist,
+        submission_files, waitlist,
     },
     views::{
-        common::ListResponse,
+        common::{rfc3339, ListResponse},
         events::{EventSummaryView, EventView},
-        speaker_submissions::{PublicProgramItemView, PublicProgramSpeakerView},
+        speaker_submissions::{
+            DownloadUrlView, PublicProgramItemView, PublicProgramSpeakerView,
+            SharedSlideProgramView,
+        },
     },
 };
 
@@ -79,10 +86,13 @@ pub async fn summary_list(
     page: loco_rs::model::query::PageResponse<Model>,
 ) -> std::result::Result<ListResponse<EventSummaryView>, AppError> {
     let refs: Vec<&Model> = page.page.iter().collect();
+    let event_ids: Vec<i64> = page.page.iter().map(|e| e.id).collect();
     let available = waitlist::waitlist_available_for_events(&ctx.db, &refs).await?;
+    let banners = event_banners::Model::find_active_for_events(&ctx.db, &event_ids).await?;
     Ok(ListResponse::from_page(page, |event| {
         let flag = available.get(&event.id).copied().unwrap_or(false);
-        EventSummaryView::new(&event, flag)
+        let banner = banners.get(&event.id);
+        EventSummaryView::new(&event, flag).with_banner(banner)
     }))
 }
 
@@ -113,24 +123,36 @@ async fn show(
     Path(event_id): Path<String>,
 ) -> Result<Response> {
     let found = events::get_for_viewer(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
-    format::json(EventView::new(
-        &found.event,
-        found.viewer_is_admin,
-        found.viewer_participation,
-        found.is_guest,
-        found.waitlist_available,
-        found.can_join_waitlist,
-    ))
+    let banner = event_banners::Model::find_active_for_event(&ctx.db, found.event.id).await?;
+    let etag = format!("\"banner-{}\"", found.event.banner_version);
+    format::render().header("ETag", etag).json(
+        EventView::new(
+            &found.event,
+            found.viewer_is_admin,
+            found.viewer_participation,
+            found.is_guest,
+            found.waitlist_available,
+            found.can_join_waitlist,
+        )
+        .with_banner(banner.as_ref()),
+    )
 }
 
-/// `GET /api/v1/events/{event_id}/program` (API-16): public event program.
+/// `GET /api/v1/events/{event_id}/program` (API-16): public event program in agenda order.
 #[debug_handler]
 async fn program(
     State(ctx): State<AppContext>,
+    OptionalUser(viewer): OptionalUser,
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<ProgramQuery>,
 ) -> Result<Response> {
-    let (_event, page) = events::public_program(&ctx, &event_id, &query.page).await?;
+    let (_event, page) = events::public_program(
+        &ctx,
+        viewer.as_ref().map(|c| &c.actor),
+        &event_id,
+        &query.page,
+    )
+    .await?;
     let data: Vec<PublicProgramItemView> = page
         .page
         .into_iter()
@@ -140,17 +162,86 @@ async fn program(
             topic_description: row.topic_description,
             tags: row.tags,
             estimated_duration_minutes: row.estimated_duration_minutes,
+            session_starts_at: row.session_starts_at.map(rfc3339),
+            session_ends_at: row.session_ends_at.map(rfc3339),
+            session_room: row.session_room,
+            display_order: row.display_order,
             speaker: PublicProgramSpeakerView {
                 id: row.speaker_pid,
                 name: row.speaker_name,
                 bio: row.speaker_bio,
             },
+            shared_slide: row.shared_slide.map(|s| SharedSlideProgramView {
+                original_filename: s.original_filename,
+                file_kind: s.file_kind,
+                size_bytes: s.size_bytes,
+                can_download: s.can_download,
+            }),
         })
         .collect();
-    format::json(ListResponse {
+    let mut builder = format::render().header("Vary", "Authorization");
+    if viewer.is_some() {
+        builder = builder.header("Cache-Control", "private, no-store");
+    }
+    builder.json(ListResponse {
         data,
         meta: page.meta,
     })
+}
+
+/// `GET /api/v1/events/{event_id}/program/{submission_id}/slides/download-url` (API-75).
+#[debug_handler]
+async fn program_slide_download_url(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path((event_id, submission_id)): Path<(String, String)>,
+) -> Result<Response> {
+    match submission_files::presign_shared_program_slide(
+        &ctx,
+        &current.actor,
+        &event_id,
+        &submission_id,
+    )
+    .await
+    {
+        Ok(res) => format::render()
+            .header("Cache-Control", "no-store")
+            .json(DownloadUrlView {
+                url: res.url.clone(),
+                download_url: res.url,
+                expires_at: rfc3339(res.expires_at.fixed_offset()),
+            }),
+        Err(err) => crate::controllers::speaker_submissions::map_submission_file_err(err),
+    }
+}
+
+/// `GET /api/v1/events/{event_id}/calendar.ics` (API-76): RFC 5545 iCalendar export.
+#[debug_handler]
+async fn calendar_ics(
+    State(ctx): State<AppContext>,
+    OptionalUser(viewer): OptionalUser,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let (pid, ics) =
+        events::export_calendar_ics(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
+    Ok((
+        StatusCode::OK,
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/calendar; charset=utf-8".to_string(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"event-{pid}.ics\""),
+            ),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+            (header::VARY, "Authorization".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        ics,
+    )
+        .into_response())
 }
 
 pub fn routes() -> Routes {
@@ -159,4 +250,9 @@ pub fn routes() -> Routes {
         .add("", get(index))
         .add("/{event_id}", get(show))
         .add("/{event_id}/program", get(program))
+        .add(
+            "/{event_id}/program/{submission_id}/slides/download-url",
+            get(program_slide_download_url),
+        )
+        .add("/{event_id}/calendar.ics", get(calendar_ics))
 }

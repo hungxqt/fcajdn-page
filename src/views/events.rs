@@ -2,10 +2,51 @@
 //! values are `null` (never omitted). No numeric ids, no emails.
 
 use chrono::Utc;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::{authz::policies, models::_entities::events, views::common::rfc3339};
+use crate::{
+    authz::policies,
+    models::{
+        _entities::{event_banners, events},
+        event_capacity_audits::CapacityAuditWithActor,
+    },
+    services::events::{AdminEventCounts, AdminEventRow, EventCapacityBreakdown},
+    views::{common::rfc3339, speaker_submissions::ReviewerView},
+};
+
+/// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-84..85`,
+/// Finding 7 §3.1). Never exposes `object_key`, `sha256`, or `uploaded_by`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventBannerView {
+    pub id: Uuid,
+    pub url: String,
+    pub content_type: String,
+    pub width: i32,
+    pub height: i32,
+    pub size_bytes: i64,
+    pub updated_at: String,
+}
+
+impl EventBannerView {
+    /// Build an `EventBannerView` from an active `event_banners::Model`. Returns `None` for
+    /// non-active rows so `pending`/`retired` rows never leak as an active banner.
+    #[must_use]
+    pub fn from_model(event_pid: Uuid, banner: &event_banners::Model) -> Option<Self> {
+        if banner.status != "active" {
+            return None;
+        }
+        Some(Self {
+            id: banner.pid,
+            url: format!("/api/v1/events/{event_pid}/banner/{}", banner.pid),
+            content_type: banner.content_type.clone(),
+            width: banner.width,
+            height: banner.height,
+            size_bytes: banner.size_bytes,
+            updated_at: rfc3339(banner.updated_at),
+        })
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct LocationView {
@@ -105,6 +146,8 @@ pub struct EventView {
     pub speaker_materials_closes_at: Option<String>,
     pub max_speakers: Option<i32>,
     pub approved_speaker_count: i32,
+    pub banner_version: String,
+    pub banner: Option<EventBannerView>,
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
@@ -159,8 +202,8 @@ impl EventView {
                 online_url: event.online_url.clone().filter(|_| show_online_url),
             },
             capacity: event.capacity,
-            registered_count: event.registered_count,
-            seats_remaining: event.capacity - event.registered_count,
+            registered_count: event.general_registered_count,
+            seats_remaining: event.general_seats_remaining(),
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             registration_window,
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),
@@ -168,6 +211,8 @@ impl EventView {
             speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
             max_speakers: event.max_speakers,
             approved_speaker_count: event.approved_speaker_count,
+            banner_version: event.banner_version.to_string(),
+            banner: None,
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),
@@ -175,6 +220,20 @@ impl EventView {
             updated_at: rfc3339(event.updated_at),
             viewer,
         }
+    }
+
+    /// Attach an active `event_banners::Model` (if any) to this `EventView`.
+    #[must_use]
+    pub fn with_banner(mut self, banner: Option<&event_banners::Model>) -> Self {
+        let event_pid = self.id;
+        self.banner = banner.and_then(|b| EventBannerView::from_model(event_pid, b));
+        self
+    }
+
+    /// Alias of [`Self::with_banner`].
+    #[must_use]
+    pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
+        self.with_banner(banner)
     }
 }
 
@@ -199,6 +258,8 @@ pub struct EventSummaryView {
     pub speaker_materials_closes_at: Option<String>,
     pub max_speakers: Option<i32>,
     pub approved_speaker_count: i32,
+    pub banner_version: String,
+    pub banner: Option<EventBannerView>,
     pub published_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub cancellation_reason: Option<String>,
@@ -227,8 +288,8 @@ impl EventSummaryView {
                 online_url: None,
             },
             capacity: event.capacity,
-            registered_count: event.registered_count,
-            seats_remaining: event.capacity - event.registered_count,
+            registered_count: event.general_registered_count,
+            seats_remaining: event.general_seats_remaining(),
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             registration_window,
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),
@@ -236,6 +297,8 @@ impl EventSummaryView {
             speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
             max_speakers: event.max_speakers,
             approved_speaker_count: event.approved_speaker_count,
+            banner_version: event.banner_version.to_string(),
+            banner: None,
             published_at: event.published_at.map(rfc3339),
             cancelled_at: event.cancelled_at.map(rfc3339),
             cancellation_reason: event.cancellation_reason.clone(),
@@ -243,47 +306,64 @@ impl EventSummaryView {
             updated_at: rfc3339(event.updated_at),
         }
     }
+
+    /// Attach an active `event_banners::Model` (if any) to this `EventSummaryView`.
+    #[must_use]
+    pub fn with_banner(mut self, banner: Option<&event_banners::Model>) -> Self {
+        let event_pid = self.id;
+        self.banner = banner.and_then(|b| EventBannerView::from_model(event_pid, b));
+        self
+    }
+
+    /// Alias of [`Self::with_banner`].
+    #[must_use]
+    pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
+        self.with_banner(banner)
+    }
 }
 
-/// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`): `EventView` plus
-/// `pending_application_count` and `waitlisted_count` (never exposed on public `EventView` per
-/// design 8.5.1). The embedded `viewer.can_join_waitlist` is always `false`: the admin views are
-/// not a join decision surface.
+/// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`, design 8.24.2): `EventView` plus
+/// two-ledger capacity figures, queue health counts, `pending_application_count` and
+/// `waitlisted_count` (never exposed on public `EventView` per design 8.5.1 & 8.24.1). The
+/// embedded `viewer.can_join_waitlist` is always `false`: the admin views are not a join decision
+/// surface.
 #[derive(Debug, Serialize)]
 pub struct AdminEventView {
     #[serde(flatten)]
     pub event: EventView,
+    pub venue_capacity_limit: Option<i32>,
+    pub general_registered_count: i32,
+    pub extra_registered_count: i32,
+    pub total_registered_count: i32,
+    pub allocated_extra_count: i32,
+    pub active_allocated_extra_count: i32,
+    pub effective_capacity: i32,
+    pub eligible_general_pending_count: i64,
+    pub stalled_pending_count: i64,
     pub pending_application_count: i64,
     pub waitlisted_count: i64,
 }
 
 impl AdminEventView {
     #[must_use]
-    pub fn new(
-        event: &events::Model,
-        pending_application_count: i64,
-        waitlisted_count: i64,
-        waitlist_available: bool,
-    ) -> Self {
+    pub fn from_counts(event: &events::Model, counts: AdminEventCounts) -> Self {
+        let now = Utc::now();
         Self {
-            event: EventView::new(event, true, None, false, waitlist_available, false),
-            pending_application_count,
-            waitlisted_count,
+            event: EventView::new(event, true, None, false, counts.waitlist_available, false),
+            venue_capacity_limit: event.venue_capacity_limit,
+            general_registered_count: event.general_registered_count,
+            extra_registered_count: event.extra_registered_count,
+            total_registered_count: event.registered_count,
+            allocated_extra_count: event.allocated_extra_count,
+            active_allocated_extra_count: event.active_allocated_extra_count_at(now),
+            effective_capacity: event.effective_capacity_at(now),
+            eligible_general_pending_count: counts.eligible_general_pending_count,
+            stalled_pending_count: counts.stalled_pending_count,
+            pending_application_count: counts.pending_application_count,
+            waitlisted_count: counts.waitlisted_count,
         }
     }
-}
 
-/// Admin list item (`API-30`): `EventSummaryView` plus `pending_application_count` and
-/// `waitlisted_count`.
-#[derive(Debug, Serialize)]
-pub struct AdminEventSummaryView {
-    #[serde(flatten)]
-    pub event: EventSummaryView,
-    pub pending_application_count: i64,
-    pub waitlisted_count: i64,
-}
-
-impl AdminEventSummaryView {
     #[must_use]
     pub fn new(
         event: &events::Model,
@@ -291,10 +371,210 @@ impl AdminEventSummaryView {
         waitlisted_count: i64,
         waitlist_available: bool,
     ) -> Self {
+        Self::from_counts(
+            event,
+            AdminEventCounts {
+                pending_application_count,
+                waitlisted_count,
+                waitlist_available,
+                eligible_general_pending_count: 0,
+                stalled_pending_count: 0,
+            },
+        )
+    }
+
+    /// Attach an active `event_banners::Model` (if any) to this `AdminEventView`.
+    #[must_use]
+    pub fn with_banner(mut self, banner: Option<&event_banners::Model>) -> Self {
+        self.event = self.event.with_banner(banner);
+        self
+    }
+
+    /// Alias of [`Self::with_banner`].
+    #[must_use]
+    pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
+        self.with_banner(banner)
+    }
+}
+
+/// Admin list item (`API-30`, design 8.24.2): `EventSummaryView` plus two-ledger capacity figures,
+/// queue health counts, `pending_application_count` and `waitlisted_count`.
+#[derive(Debug, Serialize)]
+pub struct AdminEventSummaryView {
+    #[serde(flatten)]
+    pub event: EventSummaryView,
+    pub venue_capacity_limit: Option<i32>,
+    pub general_registered_count: i32,
+    pub extra_registered_count: i32,
+    pub total_registered_count: i32,
+    pub allocated_extra_count: i32,
+    pub active_allocated_extra_count: i32,
+    pub effective_capacity: i32,
+    pub eligible_general_pending_count: i64,
+    pub stalled_pending_count: i64,
+    pub pending_application_count: i64,
+    pub waitlisted_count: i64,
+}
+
+impl AdminEventSummaryView {
+    #[must_use]
+    pub fn from_row(row: &AdminEventRow) -> Self {
+        let now = Utc::now();
+        Self {
+            event: EventSummaryView::new(&row.event, row.waitlist_available),
+            venue_capacity_limit: row.event.venue_capacity_limit,
+            general_registered_count: row.event.general_registered_count,
+            extra_registered_count: row.event.extra_registered_count,
+            total_registered_count: row.event.registered_count,
+            allocated_extra_count: row.event.allocated_extra_count,
+            active_allocated_extra_count: row.event.active_allocated_extra_count_at(now),
+            effective_capacity: row.event.effective_capacity_at(now),
+            eligible_general_pending_count: row.eligible_general_pending_count,
+            stalled_pending_count: row.stalled_pending_count,
+            pending_application_count: row.pending_application_count,
+            waitlisted_count: row.waitlisted_count,
+        }
+    }
+
+    #[must_use]
+    pub fn new(
+        event: &events::Model,
+        pending_application_count: i64,
+        waitlisted_count: i64,
+        waitlist_available: bool,
+    ) -> Self {
+        let now = Utc::now();
         Self {
             event: EventSummaryView::new(event, waitlist_available),
+            venue_capacity_limit: event.venue_capacity_limit,
+            general_registered_count: event.general_registered_count,
+            extra_registered_count: event.extra_registered_count,
+            total_registered_count: event.registered_count,
+            allocated_extra_count: event.allocated_extra_count,
+            active_allocated_extra_count: event.active_allocated_extra_count_at(now),
+            effective_capacity: event.effective_capacity_at(now),
+            eligible_general_pending_count: 0,
+            stalled_pending_count: 0,
             pending_application_count,
             waitlisted_count,
+        }
+    }
+
+    /// Attach an active `event_banners::Model` (if any) to this `AdminEventSummaryView`.
+    #[must_use]
+    pub fn with_banner(mut self, banner: Option<&event_banners::Model>) -> Self {
+        self.event = self.event.with_banner(banner);
+        self
+    }
+
+    /// Alias of [`Self::with_banner`].
+    #[must_use]
+    pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
+        self.with_banner(banner)
+    }
+}
+
+/// One append-only capacity adjustment audit entry (`API-84`, `API-85`, design 8.24.2).
+#[derive(Debug, Serialize)]
+pub struct EventCapacityAuditView {
+    pub id: Uuid,
+    pub actor: ReviewerView,
+    pub source_endpoint: String,
+    pub previous_capacity: i32,
+    pub new_capacity: i32,
+    pub previous_venue_limit: Option<i32>,
+    pub new_venue_limit: Option<i32>,
+    pub auto_promoted_count: i32,
+    pub reason: String,
+    pub created_at: String,
+}
+
+impl EventCapacityAuditView {
+    #[must_use]
+    pub fn from_record(item: &CapacityAuditWithActor) -> Self {
+        Self {
+            id: item.audit.pid,
+            actor: ReviewerView {
+                id: item.actor_pid,
+                name: item.actor_name.clone(),
+            },
+            source_endpoint: item.audit.source_endpoint.clone(),
+            previous_capacity: item.audit.previous_capacity,
+            new_capacity: item.audit.new_capacity,
+            previous_venue_limit: item.audit.previous_venue_limit,
+            new_venue_limit: item.audit.new_venue_limit,
+            auto_promoted_count: item.audit.auto_promoted_count,
+            reason: item.audit.reason.clone(),
+            created_at: rfc3339(item.audit.created_at),
+        }
+    }
+}
+
+/// Full two-ledger capacity & backlog breakdown (`API-84`, `API-85`, `API-86`, design 8.24.2).
+#[derive(Debug, Serialize)]
+pub struct AdminEventCapacityView {
+    pub event_id: Uuid,
+    pub event_status: String,
+    pub is_expired: bool,
+    pub base_capacity: i32,
+    pub venue_capacity_limit: Option<i32>,
+    pub effective_venue_limit: i32,
+    pub general_registered_count: i32,
+    pub general_seats_remaining: i32,
+    pub eligible_general_pending_count: i64,
+    pub open_general_review_slots: i64,
+    pub over_staged_general_pending_count: i64,
+    pub targeted_pending_count: i64,
+    pub allocated_extra_count: i32,
+    pub active_allocated_extra_count: i32,
+    pub consumed_extra_count: i64,
+    pub expired_extra_count: i64,
+    pub released_extra_count: i64,
+    pub active_extra_capacity: i32,
+    pub effective_capacity: i32,
+    pub total_registered_count: i32,
+    pub eligible_waitlist_count: i64,
+    pub stalled_pending_count: i64,
+    pub oldest_pending_age_seconds: Option<i64>,
+    pub pending_review_threshold_hours: i64,
+    pub auto_promoted_count: i32,
+    pub recent_audits: Vec<EventCapacityAuditView>,
+}
+
+impl AdminEventCapacityView {
+    #[must_use]
+    pub fn from_breakdown(b: &EventCapacityBreakdown) -> Self {
+        Self {
+            event_id: b.event.pid,
+            event_status: b.event.status.clone(),
+            is_expired: b.is_expired,
+            base_capacity: b.event.capacity,
+            venue_capacity_limit: b.event.venue_capacity_limit,
+            effective_venue_limit: b.effective_venue_limit,
+            general_registered_count: b.event.general_registered_count,
+            general_seats_remaining: b.event.general_seats_remaining(),
+            eligible_general_pending_count: b.eligible_general_pending_count,
+            open_general_review_slots: b.open_general_review_slots,
+            over_staged_general_pending_count: b.over_staged_general_pending_count,
+            targeted_pending_count: b.targeted_pending_count,
+            allocated_extra_count: b.event.allocated_extra_count,
+            active_allocated_extra_count: b.active_allocated_extra_count,
+            consumed_extra_count: b.consumed_extra_count,
+            expired_extra_count: b.expired_extra_count,
+            released_extra_count: b.released_extra_count,
+            active_extra_capacity: b.active_extra_capacity,
+            effective_capacity: b.effective_capacity,
+            total_registered_count: b.event.registered_count,
+            eligible_waitlist_count: b.eligible_waitlist_count,
+            stalled_pending_count: b.stalled_pending_count,
+            oldest_pending_age_seconds: b.oldest_pending_age_seconds,
+            pending_review_threshold_hours: b.pending_review_threshold_hours,
+            auto_promoted_count: b.auto_promoted_count,
+            recent_audits: b
+                .recent_audits
+                .iter()
+                .map(EventCapacityAuditView::from_record)
+                .collect(),
         }
     }
 }

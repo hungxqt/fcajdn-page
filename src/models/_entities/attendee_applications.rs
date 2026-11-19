@@ -29,10 +29,29 @@ pub struct Model {
     pub promoted_by: Option<i64>,
     #[sea_orm(column_type = "Text", nullable)]
     pub promotion_override_reason: Option<String>,
+    pub promotion_mode: Option<String>,
+    pub original_waitlist_position: Option<i64>,
+    pub approval_priority_overridden: bool,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub approval_override_reason: Option<String>,
+    pub approval_skipped_head_participation_id: Option<i64>,
+    pub approval_priority_rank_at_decision: Option<i64>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
 pub enum Relation {
+    #[sea_orm(has_many = "super::attendee_approval_priority_audits::Entity")]
+    AttendeeApprovalPriorityAudits,
+    #[sea_orm(has_many = "super::event_extra_slot_allocations::Entity")]
+    EventExtraSlotAllocations,
+    #[sea_orm(
+        belongs_to = "super::event_participations::Entity",
+        from = "Column::ApprovalSkippedHeadParticipationId",
+        to = "super::event_participations::Column::Id",
+        on_update = "NoAction",
+        on_delete = "SetNull"
+    )]
+    EventParticipations2,
     #[sea_orm(
         belongs_to = "super::event_participations::Entity",
         from = "(Column::ParticipationId, Column::ParticipationType)",
@@ -40,7 +59,7 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
-    EventParticipations,
+    EventParticipations1,
     #[sea_orm(
         belongs_to = "super::speaker_submissions::Entity",
         from = "Column::SourceSpeakerSubmissionId",
@@ -67,9 +86,15 @@ pub enum Relation {
     Users1,
 }
 
-impl Related<super::event_participations::Entity> for Entity {
+impl Related<super::attendee_approval_priority_audits::Entity> for Entity {
     fn to() -> RelationDef {
-        Relation::EventParticipations.def()
+        Relation::AttendeeApprovalPriorityAudits.def()
+    }
+}
+
+impl Related<super::event_extra_slot_allocations::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventExtraSlotAllocations.def()
     }
 }
 

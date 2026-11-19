@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use rand::{rngs::OsRng, TryRngCore};
-use sea_orm::{entity::prelude::*, DatabaseTransaction, DbBackend, Statement};
+use sea_orm::{entity::prelude::*, DatabaseTransaction, DbBackend, QuerySelect, Statement};
 
 pub use super::_entities::event_tickets::{self, ActiveModel, Column, Entity, Model};
 use super::{
@@ -11,7 +11,7 @@ use super::{
     events::{self, EventStatus},
     users,
 };
-use crate::{authz::AccountStatus, errors::AppError};
+use crate::{authz::AccountStatus, errors::AppError, services::begin_locking_tx};
 
 pub type EventTickets = Entity;
 
@@ -336,35 +336,79 @@ impl Model {
             .await?)
     }
 
-    /// Pure-read lookup for `GET /api/v1/me/participations/{participation_id}/ticket` (API-70).
+    /// Owner ticket bundle lookup for `GET /api/v1/me/participations/{participation_id}/ticket` (API-70).
     ///
     /// Enforces participation ownership (`user_id == owner_user_id`), returning `404 not_found`
     /// when nonexistent or owned by someone else, and `409 ticket_not_issued` when owned by the
-    /// caller without an issued ticket. Also loads the caller's event attendance (`checked_in_at`),
-    /// including attendance recorded on an earlier ticket for the same event.
+    /// caller without an issued ticket and not currently admissible (`attendee/registered` or
+    /// `speaker/approved`). If an admissible participation (`attendee/registered` or
+    /// `speaker/approved`) lacks a ticket row (e.g. approved before `v1.8` or skipped by batch
+    /// backfill), lazily backfills the durable ticket inside `begin_locking_tx` following strict
+    /// global lock order (`events FOR UPDATE` -> `event_participations FOR UPDATE` ->
+    /// `users FOR SHARE`). Also loads the caller's event attendance (`checked_in_at`), including
+    /// attendance recorded on an earlier ticket for the same event.
     ///
     /// # Errors
     /// `NotFound`, `TicketNotIssued`, or database errors.
-    pub async fn find_own_ticket_bundle<C: ConnectionTrait>(
-        db: &C,
+    pub async fn find_own_ticket_bundle(
+        db: &DatabaseConnection,
         participation_pid: Uuid,
         owner_user_id: i64,
     ) -> Result<OwnTicketBundle, AppError> {
-        let participation = event_participations::Entity::find()
+        let mut participation = event_participations::Entity::find()
             .filter(event_participations::Column::Pid.eq(participation_pid))
             .filter(event_participations::Column::UserId.eq(owner_user_id))
             .one(db)
             .await?
             .ok_or(AppError::NotFound)?;
 
-        let Some(ticket) = Self::find_by_participation_id(db, participation.id).await? else {
-            return Err(AppError::TicketNotIssued);
-        };
+        let (ticket, event) = if let Some(existing) =
+            Self::find_by_participation_id(db, participation.id).await?
+        {
+            let event = events::Entity::find_by_id(participation.event_id)
+                .one(db)
+                .await?
+                .ok_or(AppError::NotFound)?;
+            (existing, event)
+        } else {
+            if !Self::is_admissible_participation(&participation) {
+                return Err(AppError::TicketNotIssued);
+            }
 
-        let event = events::Entity::find_by_id(participation.event_id)
-            .one(db)
-            .await?
-            .ok_or(AppError::NotFound)?;
+            let tx = begin_locking_tx(db).await?;
+            // Global lock order: events FOR UPDATE -> event_participations FOR UPDATE -> users FOR SHARE
+            let locked_event = events::Entity::find_by_id(participation.event_id)
+                .lock_exclusive()
+                .one(&tx)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            let locked_part = event_participations::Entity::find_by_id(participation.id)
+                .filter(event_participations::Column::UserId.eq(owner_user_id))
+                .lock_exclusive()
+                .one(&tx)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            let _locked_user = users::Model::find_by_id_for_share(&tx, owner_user_id)
+                .await?
+                .ok_or(AppError::NotFound)?;
+
+            if !Self::is_admissible_participation(&locked_part) {
+                let maybe_existing = Self::find_by_participation_id(&tx, locked_part.id).await?;
+                tx.rollback().await?;
+                let Some(existing) = maybe_existing else {
+                    return Err(AppError::TicketNotIssued);
+                };
+                participation = locked_part;
+                (existing, locked_event)
+            } else {
+                let issued = Self::issue_in_tx(&tx, &locked_part).await?;
+                tx.commit().await?;
+                participation = locked_part;
+                (issued, locked_event)
+            }
+        };
 
         let checked_in_at = event_check_ins::Entity::find()
             .filter(event_check_ins::Column::EventId.eq(event.id))

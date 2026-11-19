@@ -400,8 +400,8 @@ async fn tc_mig_14_v17_constraints_unique_indexes_and_notification_types() {
         expect_violation(
             &db,
             &format!(
-                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
-                 VALUES (gen_random_uuid(), {ev}, {us}, 'speaker', 'waitlisted', now())"
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, capacity_source, registered_at) \
+                 VALUES (gen_random_uuid(), {ev}, {us}, 'speaker', 'waitlisted', NULL, now())"
             ),
             "23514",
             &["ck_event_participations_status"],
@@ -410,11 +410,14 @@ async fn tc_mig_14_v17_constraints_unique_indexes_and_notification_types() {
         expect_violation(
             &db,
             &format!(
-                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
-                 VALUES (gen_random_uuid(), {ev}, {ub}, 'attendee', 'approved', now())"
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, capacity_source, registered_at) \
+                 VALUES (gen_random_uuid(), {ev}, {ub}, 'attendee', 'approved', NULL, now())"
             ),
             "23514",
-            &["ck_event_participations_status"],
+            &[
+                "ck_event_participations_status",
+                "ck_event_participations_capacity_source",
+            ],
         )
         .await;
         // `ck_event_participations_cancel` is unchanged: a waitlisted row cannot carry cancelled_at.

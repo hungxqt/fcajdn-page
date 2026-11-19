@@ -16,12 +16,12 @@ function sanitizeRedirectTarget(raw: unknown): string {
 }
 
 export function LoginPage() {
-  const { login } = useAuth();
+  const { login, deactivatedReason, clearDeactivatedFlag } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const redirectTarget = sanitizeRedirectTarget(
-    (location.state as { from?: string } | null)?.from,
-  );
+  const navState = location.state as { from?: string; accountDeactivated?: boolean } | null;
+  const redirectTarget = sanitizeRedirectTarget(navState?.from);
+  const showDeactivatedBanner = Boolean(navState?.accountDeactivated || deactivatedReason);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,6 +37,7 @@ export function LoginPage() {
     setErrorMsg(null);
     setNeedsVerification(false);
     setResendDone(false);
+    clearDeactivatedFlag?.();
 
     const localErrs: Record<string, string> = {};
     const emailErr = validateEmail(email);
@@ -52,6 +53,11 @@ export function LoginPage() {
     } catch (err) {
       if (err instanceof ApiError && err.code === 'account_suspended') {
         navigate('/account-suspended', { replace: true });
+        return;
+      }
+      if (err instanceof ApiError && err.code === 'account_deactivated') {
+        setFieldErrors({});
+        setErrorMsg('Tài khoản đã được đóng và không thể đăng nhập lại.');
         return;
       }
       if (err instanceof ApiError && err.code === 'email_not_verified') {
@@ -94,6 +100,13 @@ export function LoginPage() {
         <p className="page-subtitle">Truy cập tài khoản EventHub của bạn.</p>
 
         <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
+          {showDeactivatedBanner && !errorMsg ? (
+            <Alert tone="info">
+              {deactivatedReason ||
+                'Tài khoản của bạn đã được đóng. Các phiên đăng nhập đã bị thu hồi.'}
+            </Alert>
+          ) : null}
+
           {errorMsg ? (
             <Alert
               tone="destructive"

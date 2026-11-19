@@ -226,6 +226,18 @@ pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
             cols.push(((*col).to_string(), (*value).to_string()));
         }
     }
+    let has_reg = cols.iter().any(|(c, _)| c == "registered_count");
+    let has_gen = cols.iter().any(|(c, _)| c == "general_registered_count");
+    let has_ext = cols.iter().any(|(c, _)| c == "extra_registered_count");
+    if has_reg && !has_gen && !has_ext {
+        let reg_val = cols
+            .iter()
+            .find(|(c, _)| c == "registered_count")
+            .unwrap()
+            .1
+            .clone();
+        cols.push(("general_registered_count".to_string(), reg_val));
+    }
     let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
     let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();
     format!(
@@ -334,6 +346,20 @@ pub fn registration_insert_sql(event_id: i64, user_id: i64, overrides: &[(&str, 
         } else {
             cols.push(((*col).to_string(), (*value).to_string()));
         }
+    }
+    let ptype = cols
+        .iter()
+        .find(|(c, _)| c == "participation_type")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("'attendee'");
+    let pstatus = cols
+        .iter()
+        .find(|(c, _)| c == "status")
+        .map(|(_, v)| v.as_str())
+        .unwrap_or("'registered'");
+    let has_cap_source = cols.iter().any(|(c, _)| c == "capacity_source");
+    if !has_cap_source && ptype == "'attendee'" && pstatus == "'registered'" {
+        cols.push(("capacity_source".to_string(), "'general'".to_string()));
     }
     let names: Vec<&str> = cols.iter().map(|(c, _)| c.as_str()).collect();
     let values: Vec<&str> = cols.iter().map(|(_, v)| v.as_str()).collect();

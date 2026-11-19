@@ -6,6 +6,7 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  UserX,
 } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -19,6 +20,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { hasMinSearchTermLength } from '../../lib/search';
 import type {
   AdminUserDetailView,
   AdminUserView,
@@ -28,14 +30,14 @@ import type {
   UserRole,
   UserStatus,
 } from '../../types/api';
+import { VerifyAccountModal } from '../../components/admin/VerifyAccountModal';
 import {
   formatVerificationMethodLabel,
   getVerificationMethod,
   getVerificationTimestamp,
   isAccountVerified,
   validateVerifyReason,
-  VerifyAccountModal,
-} from './AdminUserDetailPage';
+} from '../../lib/accountVerification';
 
 type UserSortValue = '-created_at' | 'created_at' | 'email';
 
@@ -98,7 +100,7 @@ export function AdminUsersPage() {
       try {
         const res = await apiFetch<ListResponse<AdminUserView>>('/api/v1/admin/users', {
           query: {
-            q: qParam.length >= 2 ? qParam : undefined,
+            q: hasMinSearchTermLength(qParam) ? qParam : undefined,
             role: role === 'all' ? undefined : role,
             status: status === 'all' ? undefined : status,
             verification: verification === 'all' ? undefined : verification,
@@ -379,7 +381,7 @@ export function AdminUsersPage() {
     }
   };
 
-  const isViewerActiveAdmin = currentUser?.role === 'admin' && currentUser.status !== 'suspended';
+  const isViewerActiveAdmin = currentUser?.role === 'admin' && currentUser.status === 'active';
 
   return (
     <div className="flex flex-col gap-5">
@@ -388,8 +390,7 @@ export function AdminUsersPage() {
           <h1
             ref={headingRef}
             tabIndex={-1}
-            className="page-title"
-            style={{ outline: 'none' }}
+            className="page-title outline-none"
           >
             Quản lý người dùng
           </h1>
@@ -407,23 +408,16 @@ export function AdminUsersPage() {
 
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
-          <div style={{ flex: '1 1 220px', position: 'relative' }}>
-            <Search
-              size={15}
-              style={{
-                position: 'absolute',
-                left: 14,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-subtle)',
-              }}
-              aria-hidden="true"
-            />
+          <div className="search-field-wrap">
+            <Search size={15} className="search-field-icon" aria-hidden="true" />
             <input
               type="search"
               aria-label="Tìm theo tên hoặc email"
-              className="input"
-              style={{ paddingLeft: 38 }}
+              className="input input-with-search-icon"
+              maxLength={100}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
               placeholder="Tìm tên hoặc email..."
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
@@ -432,8 +426,7 @@ export function AdminUsersPage() {
 
           <select
             aria-label="Lọc vai trò"
-            className="select"
-            style={{ width: 'auto', minWidth: 150 }}
+            className="select select-min-150"
             value={role}
             onChange={(e) => {
               setRole(e.target.value as UserRole | 'all');
@@ -447,8 +440,7 @@ export function AdminUsersPage() {
 
           <select
             aria-label="Lọc trạng thái"
-            className="select"
-            style={{ width: 'auto', minWidth: 150 }}
+            className="select select-min-150"
             value={status}
             onChange={(e) => {
               setStatus(e.target.value as UserStatus | 'all');
@@ -458,12 +450,12 @@ export function AdminUsersPage() {
             <option value="all">Mọi trạng thái</option>
             <option value="active">Đang hoạt động</option>
             <option value="suspended">Bị khóa</option>
+            <option value="deactivated">Đã đóng</option>
           </select>
 
           <select
             aria-label="Lọc xác minh"
-            className="select"
-            style={{ width: 'auto', minWidth: 165 }}
+            className="select select-min-170"
             value={verification}
             onChange={(e) => {
               setVerification(e.target.value as AdminVerificationFilter);
@@ -477,8 +469,7 @@ export function AdminUsersPage() {
 
           <select
             aria-label="Sắp xếp người dùng"
-            className="select"
-            style={{ width: 'auto', minWidth: 150 }}
+            className="select select-min-150"
             value={sort}
             onChange={(e) => {
               setSort(e.target.value as UserSortValue);
@@ -520,10 +511,11 @@ export function AdminUsersPage() {
               <tbody>
                 {result.data.map((u) => {
                   const isSelf = currentUser?.id === u.id;
+                  const isDeactivated = u.status === 'deactivated';
                   const verified = isAccountVerified(u);
                   const method = getVerificationMethod(u);
                   const verifiedAt = getVerificationTimestamp(u);
-                  const showVerifyAction = !verified && isViewerActiveAdmin && !isSelf;
+                  const showVerifyAction = !verified && isViewerActiveAdmin && !isSelf && !isDeactivated;
 
                   return (
                     <tr key={u.id}>
@@ -536,11 +528,11 @@ export function AdminUsersPage() {
                             userId={u.id}
                             decorative
                           />
-                          <div style={{ minWidth: 0 }}>
+                          <div className="min-w-0">
                             <div className="font-medium">
                               <Link
                                 to={`/admin/users/${encodeURIComponent(u.id)}`}
-                                style={{ textDecoration: 'underline' }}
+                                className="link-underline"
                               >
                                 {u.name}
                               </Link>
@@ -553,14 +545,15 @@ export function AdminUsersPage() {
                       <td data-label="Vai trò">
                         <select
                           aria-label={`Vai trò của ${u.name}`}
-                          className="select"
-                          style={{ width: 'auto', minWidth: 132, minHeight: 34, padding: '6px 10px' }}
+                          className="select select-compact-role"
                           value={u.role}
-                          disabled={isSelf || roleBusyUserId === u.id}
+                          disabled={isSelf || isDeactivated || roleBusyUserId === u.id}
                           title={
                             isSelf
                               ? 'Không thể tự đổi vai trò của chính mình'
-                              : 'Đổi vai trò người dùng'
+                              : isDeactivated
+                                ? 'Không thể đổi vai trò của tài khoản đã đóng'
+                                : 'Đổi vai trò người dùng'
                           }
                           onChange={(e) => {
                             void handleRoleChange(u, e.target.value as UserRole);
@@ -571,13 +564,29 @@ export function AdminUsersPage() {
                         </select>
                       </td>
                       <td data-label="Trạng thái">
-                        <Badge tone={u.status === 'active' ? 'outline' : 'destructive'}>
+                        <Badge
+                          tone={
+                            u.status === 'active'
+                              ? 'outline'
+                              : u.status === 'deactivated'
+                                ? 'neutral'
+                                : 'destructive'
+                          }
+                        >
                           {u.status === 'active' ? (
                             <CheckCircle2 size={13} aria-hidden="true" />
+                          ) : u.status === 'deactivated' ? (
+                            <UserX size={13} aria-hidden="true" />
                           ) : (
                             <Lock size={13} aria-hidden="true" />
                           )}
-                          <span>{u.status === 'active' ? 'Hoạt động' : 'Tạm khóa'}</span>
+                          <span>
+                            {u.status === 'active'
+                              ? 'Hoạt động'
+                              : u.status === 'deactivated'
+                                ? 'Đã đóng'
+                                : 'Tạm khóa'}
+                          </span>
                         </Badge>
                       </td>
                       <td data-label="Xác minh tài khoản">
@@ -663,11 +672,11 @@ export function AdminUsersPage() {
                 <Button variant="destructive" loading={actionBusy} onClick={handleSuspend}>
                   Khóa tài khoản
                 </Button>
-              ) : (
+              ) : selectedUser.status === 'suspended' ? (
                 <Button loading={actionBusy} onClick={handleReactivate}>
                   Mở khóa tài khoản
                 </Button>
-              )}
+              ) : null}
             </>
           ) : null
         }
@@ -705,7 +714,15 @@ export function AdminUsersPage() {
                 ? ` · Đề xuất diễn giả: ${selectedUser.speaker_submission_count}`
                 : ''}
             </div>
-            {selectedUser.status === 'suspended' ? (
+            {selectedUser.status === 'deactivated' ? (
+              <Alert tone="info">
+                Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn
+                {selectedUser.deactivated_at
+                  ? ` lúc ${formatEventDateTime(selectedUser.deactivated_at)}`
+                  : ''}
+                {selectedUser.status_reason ? ` (lý do: ${selectedUser.status_reason})` : ''}.
+              </Alert>
+            ) : selectedUser.status === 'suspended' ? (
               <Alert tone="destructive">
                 Đã bị khóa{selectedUser.status_reason ? `: ${selectedUser.status_reason}` : '.'}
               </Alert>

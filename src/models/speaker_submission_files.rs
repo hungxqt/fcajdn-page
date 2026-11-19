@@ -6,7 +6,7 @@ use std::{collections::HashMap, str::FromStr};
 use loco_rs::prelude::*;
 use sea_orm::{
     prelude::DateTimeWithTimeZone, sea_query::Expr, DatabaseTransaction, DbBackend,
-    FromQueryResult, QuerySelect, Statement,
+    FromQueryResult, QueryOrder, QuerySelect, Statement,
 };
 use uuid::Uuid;
 
@@ -14,6 +14,25 @@ pub use super::_entities::speaker_submission_files::{self, ActiveModel, Column, 
 use crate::errors::AppError;
 
 pub const MAX_DECLARED_SIZE_BYTES: i64 = 104_857_600; // 100 MB hard cap
+pub const MAX_ETAG_CHARS: usize = 128;
+
+/// Normalize an HTTP/S3 object `ETag` into a canonical strong unquoted value suitable for
+/// database persistence and equality comparison (`V26`).
+#[must_use]
+pub fn normalize_etag(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.starts_with("W/") || trimmed.starts_with("w/") {
+        return None;
+    }
+    let unquoted = trimmed.trim_matches('"').trim();
+    if unquoted.is_empty()
+        || unquoted.chars().count() > MAX_ETAG_CHARS
+        || unquoted.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(unquoted.to_string())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -99,6 +118,7 @@ pub enum RejectionReason {
     FileSizeMismatch,
     FileSignatureMismatch,
     FileMissing,
+    FileIntegrityMismatch,
 }
 
 impl RejectionReason {
@@ -109,6 +129,7 @@ impl RejectionReason {
             Self::FileSizeMismatch => "file_size_mismatch",
             Self::FileSignatureMismatch => "file_signature_mismatch",
             Self::FileMissing => "file_missing",
+            Self::FileIntegrityMismatch => "file_integrity_mismatch",
         }
     }
 }
@@ -122,6 +143,7 @@ impl FromStr for RejectionReason {
             "file_size_mismatch" => Ok(Self::FileSizeMismatch),
             "file_signature_mismatch" => Ok(Self::FileSignatureMismatch),
             "file_missing" => Ok(Self::FileMissing),
+            "file_integrity_mismatch" => Ok(Self::FileIntegrityMismatch),
             other => Err(AppError::Internal(format!(
                 "unknown rejection reason: {other}"
             ))),
@@ -429,5 +451,85 @@ impl Model {
             .exec(db)
             .await?;
         Ok(res.rows_affected)
+    }
+
+    /// Opportunistically persist a legacy active row's storage ETag when `etag IS NULL` (`V26`).
+    pub async fn backfill_etag_if_null<C: ConnectionTrait>(
+        db: &C,
+        id: i64,
+        raw_etag: &str,
+    ) -> ModelResult<u64> {
+        let Some(canonical) = normalize_etag(raw_etag) else {
+            return Ok(0);
+        };
+        let now = chrono::Utc::now().fixed_offset();
+        let res = Entity::update_many()
+            .col_expr(Column::Etag, Expr::value(Some(canonical)))
+            .col_expr(Column::UpdatedAt, Expr::value(now))
+            .filter(Column::Id.eq(id))
+            .filter(Column::Status.eq(FileStatus::Active.as_str()))
+            .filter(Column::Etag.is_null())
+            .exec(db)
+            .await?;
+        Ok(res.rows_affected)
+    }
+
+    /// List up to `limit` legacy active files past `upload_expires_at` still missing `etag` (`V26`).
+    pub async fn list_active_without_etag_for_backfill<C: ConnectionTrait>(
+        db: &C,
+        limit: i64,
+    ) -> ModelResult<Vec<Self>> {
+        let now = chrono::Utc::now().fixed_offset();
+        Ok(Entity::find()
+            .filter(Column::Status.eq(FileStatus::Active.as_str()))
+            .filter(Column::Etag.is_null())
+            .filter(Column::UploadExpiresAt.lt(now))
+            .order_by_asc(Column::Id)
+            .limit(u64::try_from(limit.max(1)).unwrap_or(100))
+            .all(db)
+            .await?)
+    }
+
+    /// Keyset-paginated active files (`id > after_id ORDER BY id ASC`) for integrity audit (`V26`).
+    pub async fn list_active_batch_after_id<C: ConnectionTrait>(
+        db: &C,
+        after_id: i64,
+        limit: u64,
+    ) -> ModelResult<Vec<Self>> {
+        Ok(Entity::find()
+            .filter(Column::Status.eq(FileStatus::Active.as_str()))
+            .filter(Column::Id.gt(after_id))
+            .order_by_asc(Column::Id)
+            .limit(limit.max(1))
+            .all(db)
+            .await?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_etag_canonicalizes_strong_and_rejects_weak_or_malformed() {
+        assert_eq!(
+            normalize_etag(r#""d41d8cd98f00b204e9800998ecf8427e""#).as_deref(),
+            Some("d41d8cd98f00b204e9800998ecf8427e")
+        );
+        assert_eq!(normalize_etag(r#"  "abc-1"  "#).as_deref(), Some("abc-1"));
+        assert_eq!(normalize_etag("barehash").as_deref(), Some("barehash"));
+        assert_eq!(normalize_etag(r#"W/"weak""#), None);
+        assert_eq!(normalize_etag(r#"w/"weak""#), None);
+        assert_eq!(normalize_etag(""), None);
+        assert_eq!(normalize_etag(r#""""#), None);
+        assert_eq!(normalize_etag(&"a".repeat(MAX_ETAG_CHARS + 1)), None);
+        assert_eq!(normalize_etag("bad\netag"), None);
+    }
+
+    #[test]
+    fn rejection_reason_includes_file_integrity_mismatch() {
+        let parsed: RejectionReason = "file_integrity_mismatch".parse().unwrap();
+        assert_eq!(parsed, RejectionReason::FileIntegrityMismatch);
+        assert_eq!(parsed.as_str(), "file_integrity_mismatch");
     }
 }

@@ -55,7 +55,9 @@ pub async fn open_request(
 ) -> users::Model {
     let requested = (Utc::now() - chrono::Duration::minutes(minutes_ago)).fixed_offset();
     let current = reload(ctx, user.id).await;
+    let current_id = current.id;
     let current_tv = current.token_version;
+    let pending_is_none = current.pending_email.is_none();
     let mut am = current.into_active_model();
     match kind {
         AuthEmailKind::Verification => {
@@ -73,6 +75,14 @@ pub async fn open_request(
         AuthEmailKind::PasswordReset => {
             am.password_reset_generation = Set(generation);
             am.reset_requested_at = Set(Some(requested));
+        }
+        AuthEmailKind::EmailChangeConfirm | AuthEmailKind::EmailChangeNotice => {
+            am.email_change_generation = Set(generation);
+            if pending_is_none {
+                am.pending_email = Set(Some(format!("pending-{current_id}@example.test")));
+            }
+            am.email_change_request_tv = Set(Some(current_tv));
+            am.email_change_requested_at = Set(Some(requested));
         }
     }
     am.update(&ctx.db).await.expect("open request")
@@ -92,6 +102,8 @@ fn stored_hash(user: &users::Model, kind: AuthEmailKind) -> Option<String> {
             user.email_verification_token.clone()
         }
         AuthEmailKind::PasswordReset => user.reset_token.clone(),
+        AuthEmailKind::EmailChangeConfirm => user.email_change_token_hash.clone(),
+        AuthEmailKind::EmailChangeNotice => None,
     }
 }
 

@@ -6,7 +6,9 @@ use std::collections::HashMap;
 use loco_rs::{
     app::AppContext, controller::views::pagination::PagerMeta, model::query::PageResponse,
 };
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{
+    sea_query::NullOrdering, ColumnTrait, EntityTrait, Order, QueryFilter, QueryOrder, QuerySelect,
+};
 use uuid::Uuid;
 
 use crate::{
@@ -15,7 +17,9 @@ use crate::{
     extractors::listing::{invalid_sort, PageParams},
     models::{
         _entities::{email_notifications, events, outbox_events},
-        email_notifications::{EmailStatus, Model as Email, TYPE_EVENT_PUBLISHED},
+        email_notifications::{
+            EmailNotificationType, EmailStatus, Model as Email, TYPE_EVENT_PUBLISHED,
+        },
         outbox_events::event_published_dedupe_key,
     },
     services::{email_notifications as emails, fetch_page},
@@ -125,30 +129,54 @@ impl EmailSort {
     }
 }
 
-/// Filters of #44, parsed.
+/// Status filter for `API-47`: omitted defaults to `failed` (backward compatibility); explicit
+/// `all` matches every status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmailStatusFilter {
+    All,
+    Specific(EmailStatus),
+}
+
+/// Filters of #44 (`API-47`), parsed.
 #[derive(Debug, Clone)]
 pub struct EmailFilter {
-    pub status: EmailStatus,
+    pub status: EmailStatusFilter,
+    pub notification_type: Option<EmailNotificationType>,
     pub event_id: Option<Uuid>,
     pub sort: EmailSort,
 }
 
 impl EmailFilter {
-    /// Parse the raw query values. `status` defaults to `failed`.
+    /// Parse the raw query values. `status` defaults to `failed`; `status=all` selects all.
     ///
     /// # Errors
-    /// `validation_failed` on `status`, `event_id` (not a UUID) or `sort`.
+    /// `validation_failed` on `status`, `notification_type`, `event_id` (not a UUID) or `sort`.
     pub fn parse(
         status: Option<&str>,
+        notification_type: Option<&str>,
         event_id: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
         let status = match status {
-            None => EmailStatus::Failed,
-            Some(raw) => raw.parse::<EmailStatus>().map_err(|_| {
+            None => EmailStatusFilter::Specific(EmailStatus::Failed),
+            Some("all") => EmailStatusFilter::All,
+            Some(raw) => EmailStatusFilter::Specific(raw.parse::<EmailStatus>().map_err(|_| {
                 AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
-            })?,
+            })?),
         };
+        let notification_type = notification_type
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|raw| {
+                raw.parse::<EmailNotificationType>().map_err(|_| {
+                    AppError::validation(
+                        "notification_type",
+                        "invalid_notification_type",
+                        "Giá trị notification_type không hợp lệ.",
+                    )
+                })
+            })
+            .transpose()?;
         let event_id = event_id
             .map(|raw| {
                 Uuid::parse_str(raw).map_err(|_| {
@@ -162,6 +190,7 @@ impl EmailFilter {
             .transpose()?;
         Ok(Self {
             status,
+            notification_type,
             event_id,
             sort: EmailSort::parse(sort)?,
         })
@@ -188,8 +217,13 @@ pub async fn list_emails(
     page: &PageParams,
 ) -> Result<EmailPage, AppError> {
     require_admin(actor)?;
-    let mut select = email_notifications::Entity::find()
-        .filter(email_notifications::Column::Status.eq(filter.status.as_str()));
+    let mut select = email_notifications::Entity::find();
+    if let EmailStatusFilter::Specific(st) = filter.status {
+        select = select.filter(email_notifications::Column::Status.eq(st.as_str()));
+    }
+    if let Some(nt) = filter.notification_type {
+        select = select.filter(email_notifications::Column::NotificationType.eq(nt.as_str()));
+    }
     if let Some(pid) = filter.event_id {
         let event = events::Entity::find()
             .filter(events::Column::Pid.eq(pid))
@@ -217,7 +251,11 @@ pub async fn list_emails(
             .order_by_desc(email_notifications::Column::CreatedAt)
             .order_by_desc(email_notifications::Column::Id),
         EmailSort::FailedAtDesc => select
-            .order_by_desc(email_notifications::Column::FailedAt)
+            .order_by_with_nulls(
+                email_notifications::Column::FailedAt,
+                Order::Desc,
+                NullOrdering::Last,
+            )
             .order_by_desc(email_notifications::Column::Id),
     };
     let page = fetch_page(&ctx.db, select, page).await?;

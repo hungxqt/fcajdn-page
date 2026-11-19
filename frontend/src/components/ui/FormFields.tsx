@@ -17,9 +17,13 @@ export function Field({ id, label, error, hint, required, children }: FieldWrapp
         {required ? <span aria-hidden="true"> *</span> : null}
       </label>
       {children}
-      {hint && !error ? <span className="field-hint">{hint}</span> : null}
+      {hint && !error ? (
+        <span id={`${id}-hint`} className="field-hint">
+          {hint}
+        </span>
+      ) : null}
       {error ? (
-        <span className="field-error" role="alert">
+        <span id={`${id}-error`} className="field-error" role="alert">
           {error}
         </span>
       ) : null}
@@ -34,13 +38,27 @@ interface TextInputProps extends InputHTMLAttributes<HTMLInputElement> {
   hint?: string;
 }
 
-export function TextInput({ id, label, error, hint, required, className = '', ...rest }: TextInputProps) {
+export function TextInput({
+  id,
+  label,
+  error,
+  hint,
+  required,
+  className = '',
+  'aria-describedby': ariaDescribedBy,
+  ...rest
+}: TextInputProps) {
+  const describedBy =
+    [ariaDescribedBy, error ? `${id}-error` : hint ? `${id}-hint` : undefined]
+      .filter(Boolean)
+      .join(' ') || undefined;
   return (
     <Field id={id} label={label} error={error} hint={hint} required={required}>
       <input
         id={id}
         required={required}
         aria-invalid={Boolean(error) || undefined}
+        aria-describedby={describedBy}
         className={`input ${error ? 'input-error' : ''} ${className}`.trim()}
         {...rest}
       />
@@ -55,13 +73,27 @@ interface TextareaFieldProps extends TextareaHTMLAttributes<HTMLTextAreaElement>
   hint?: string;
 }
 
-export function TextareaField({ id, label, error, hint, required, className = '', ...rest }: TextareaFieldProps) {
+export function TextareaField({
+  id,
+  label,
+  error,
+  hint,
+  required,
+  className = '',
+  'aria-describedby': ariaDescribedBy,
+  ...rest
+}: TextareaFieldProps) {
+  const describedBy =
+    [ariaDescribedBy, error ? `${id}-error` : hint ? `${id}-hint` : undefined]
+      .filter(Boolean)
+      .join(' ') || undefined;
   return (
     <Field id={id} label={label} error={error} hint={hint} required={required}>
       <textarea
         id={id}
         required={required}
         aria-invalid={Boolean(error) || undefined}
+        aria-describedby={describedBy}
         className={`textarea ${error ? 'input-error' : ''} ${className}`.trim()}
         {...rest}
       />
@@ -77,13 +109,28 @@ interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
   children: ReactNode;
 }
 
-export function SelectField({ id, label, error, hint, required, className = '', children, ...rest }: SelectFieldProps) {
+export function SelectField({
+  id,
+  label,
+  error,
+  hint,
+  required,
+  className = '',
+  children,
+  'aria-describedby': ariaDescribedBy,
+  ...rest
+}: SelectFieldProps) {
+  const describedBy =
+    [ariaDescribedBy, error ? `${id}-error` : hint ? `${id}-hint` : undefined]
+      .filter(Boolean)
+      .join(' ') || undefined;
   return (
     <Field id={id} label={label} error={error} hint={hint} required={required}>
       <select
         id={id}
         required={required}
         aria-invalid={Boolean(error) || undefined}
+        aria-describedby={describedBy}
         className={`select ${error ? 'input-error' : ''} ${className}`.trim()}
         {...rest}
       >

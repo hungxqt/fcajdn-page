@@ -13,9 +13,9 @@ use std::sync::{
 use chrono::{Duration, Utc};
 use loco_rs::{app::AppContext, hash, model::ModelError};
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
-    DatabaseTransaction, DbBackend, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder,
-    QuerySelect, Statement, TransactionTrait,
+    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseTransaction, DbBackend, EntityTrait, ExprTrait, IntoActiveModel, QueryFilter,
+    QueryOrder, QuerySelect, Statement, TransactionTrait,
 };
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use uuid::Uuid;
@@ -24,16 +24,23 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::{db_sqlstate, AppError},
     models::{
-        _entities::users,
+        _entities::{
+            event_participations, events, speaker_submission_fallbacks, speaker_submissions,
+            user_avatars as user_avatars_entity, users,
+        },
         account_verification_audits::{
             self, AuditWithActor, EventKind, NewAudit, VerificationMethod, VerificationSource,
             REASON_MAX_LENGTH,
         },
+        admin_audit_logs::{AuditPayload, Model as AdminAuditLogModel},
+        event_participations::ACTIVE_STATUSES,
+        events::EventStatus,
         notification_preferences::{Model as NotificationPreference, NotificationType},
-        user_avatars,
+        speaker_submission_fallbacks::{IntentStatus, OutcomeReason},
+        user_avatars::{self, AvatarRetiredReason, AvatarStatus},
         users::{Model, RegisterParams, VerificationPurpose},
     },
-    services::{begin_locking_tx, email_ownership_policies, tokens},
+    services::{begin_locking_tx, email_ownership_policies, outbox, participation, tokens},
     settings::AppSettings,
     workers::auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
 };
@@ -77,6 +84,14 @@ fn checked_next_i32(value: i32, field: &str) -> Result<i32, AppError> {
         tracing::error!(field, "integer counter overflow reached i32::MAX");
         AppError::ServiceUnavailable("counter capacity reached".to_string())
     })
+}
+
+fn ensure_active_status(status: AccountStatus) -> Result<(), AppError> {
+    match status {
+        AccountStatus::Active => Ok(()),
+        AccountStatus::Suspended => Err(AppError::AccountSuspended),
+        AccountStatus::Deactivated => Err(AppError::AccountDeactivated),
+    }
 }
 
 fn normalize_audit_reason(reason: Option<&str>) -> Result<Option<String>, AppError> {
@@ -337,7 +352,8 @@ pub async fn request_verification_resend_in_tx(
     let Some(user) = Model::find_by_email_for_update(&tx, email).await? else {
         return Ok(None);
     };
-    if user.email_verified_at.is_some()
+    if user.account_status()? != AccountStatus::Active
+        || user.email_verified_at.is_some()
         || !cooldown_elapsed(
             user.email_verification_requested_at,
             settings.auth.email_resend_cooldown_seconds,
@@ -455,6 +471,7 @@ pub async fn verify_email(ctx: &AppContext, raw_token: &str) -> Result<(), AppEr
     let Some(user) = Model::find_by_id_for_update(&tx, candidate.id).await? else {
         return Err(AppError::InvalidToken);
     };
+    let active = user.account_status()? == AccountStatus::Active;
     let unverified = user.email_verified_at.is_none();
     let purpose_matches = user.email_verification_purpose.as_deref()
         == Some(VerificationPurpose::AccountVerification.as_str());
@@ -462,7 +479,7 @@ pub async fn verify_email(ctx: &AppContext, raw_token: &str) -> Result<(), AppEr
     let fresh = user
         .email_verification_sent_at
         .is_some_and(|sent| sent + ttl >= now());
-    if !unverified || !purpose_matches || !current || !fresh {
+    if !active || !unverified || !purpose_matches || !current || !fresh {
         return Err(AppError::InvalidToken);
     }
 
@@ -587,9 +604,7 @@ pub async fn login(ctx: &AppContext, email: &str, password: &str) -> Result<Logi
     if user.email_verified_at.is_none() {
         return Err(AppError::EmailNotVerified);
     }
-    if user.account_status()? == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
-    }
+    ensure_active_status(user.account_status()?)?;
 
     let mut am = user.into_active_model();
     am.failed_login_attempts = Set(0);
@@ -657,6 +672,8 @@ pub async fn reset_password(
 
     let token_version = checked_next_i32(user.token_version, "token_version")?;
     let generation = checked_next_i32(user.password_reset_generation, "password_reset_generation")?;
+    let email_change_generation =
+        checked_next_i32(user.email_change_generation, "email_change_generation")?;
     let mut am = user.into_active_model();
     am.password = Set(password_hash);
     am.reset_token = Set(None);
@@ -665,6 +682,7 @@ pub async fn reset_password(
     am.password_reset_generation = Set(generation);
     am.failed_login_attempts = Set(0);
     am.locked_until = Set(None);
+    Model::clear_email_change_challenge(&mut am, email_change_generation);
     am.update(&tx).await?;
     tx.commit().await?;
     Ok(())
@@ -724,19 +742,23 @@ pub async fn change_password(
         locked.password_reset_generation,
         "password_reset_generation",
     )?;
+    let email_change_generation =
+        checked_next_i32(locked.email_change_generation, "email_change_generation")?;
     let mut am = locked.into_active_model();
     am.password = Set(password_hash);
     am.token_version = Set(token_version);
     am.password_reset_generation = Set(generation);
     am.reset_token = Set(None);
     am.reset_sent_at = Set(None);
+    Model::clear_email_change_challenge(&mut am, email_change_generation);
     let updated = am.update(&tx).await?;
     tx.commit().await?;
 
     issue_session(ctx, updated).await
 }
 
-/// Revoke every token of the user (`token_version + 1`).
+/// Revoke every token of the user (`token_version + 1`) and clear any pending email-change
+/// challenge.
 ///
 /// # Errors
 /// `Unauthorized` when missing; `ServiceUnavailable` on `i32::MAX` overflow; database failures.
@@ -746,8 +768,10 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
         return Err(AppError::Unauthorized);
     };
     let next_tv = checked_next_i32(user.token_version, "token_version")?;
+    let next_ec_gen = checked_next_i32(user.email_change_generation, "email_change_generation")?;
     let mut am = user.into_active_model();
     am.token_version = Set(next_tv);
+    Model::clear_email_change_challenge(&mut am, next_ec_gen);
     am.update(&tx).await?;
     tx.commit().await?;
     Ok(())
@@ -806,6 +830,8 @@ pub async fn suspend_in_tx(
     };
     let token_version = checked_next_i32(user.token_version, "token_version")?;
     let generation = checked_next_i32(user.password_reset_generation, "password_reset_generation")?;
+    let email_change_generation =
+        checked_next_i32(user.email_change_generation, "email_change_generation")?;
     let mut am = user.into_active_model();
     am.status = Set(AccountStatus::Suspended.as_str().to_string());
     am.status_reason = Set(Some(reason.to_string()));
@@ -815,6 +841,7 @@ pub async fn suspend_in_tx(
     am.password_reset_generation = Set(generation);
     am.reset_token = Set(None);
     am.reset_sent_at = Set(None);
+    Model::clear_email_change_challenge(&mut am, email_change_generation);
     Ok(am.update(tx).await?)
 }
 
@@ -861,9 +888,7 @@ pub async fn verify_account_manual_in_tx(
     if actor_row.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
-    if actor_row.account_status()? == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
-    }
+    ensure_active_status(actor_row.account_status()?)?;
     let fresh_actor = actor_row.to_actor()?;
     if fresh_actor.role != Role::Admin {
         return Err(AppError::Forbidden);
@@ -880,6 +905,12 @@ pub async fn verify_account_manual_in_tx(
 
     if !policies::can_verify_account(&fresh_actor, target.id) {
         return Err(AppError::Forbidden);
+    }
+    if target.account_status()? == AccountStatus::Deactivated {
+        return Err(AppError::InvalidStateTransition {
+            from: AccountStatus::Deactivated.as_str().to_string(),
+            to: "verified".to_string(),
+        });
     }
 
     if target.email_verified_at.is_some() {
@@ -929,6 +960,17 @@ pub async fn verify_account_manual_in_tx(
             source: VerificationSource::AdminManual,
             verified_at,
             reason: normalized_reason.as_deref(),
+        },
+    )
+    .await?;
+
+    AdminAuditLogModel::record_in_tx(
+        tx,
+        fresh_actor.id,
+        target_pid,
+        AuditPayload::UserVerifiedByAdmin {
+            verification_audit_id: audit.pid,
+            reason: normalized_reason,
         },
     )
     .await?;
@@ -1013,13 +1055,12 @@ pub async fn request_email_ownership_in_tx(
     if user.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
-    if user.account_status()? == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
-    }
+    ensure_active_status(user.account_status()?)?;
     if user.email_verified_at.is_none() {
         return Err(AppError::EmailNotVerified);
     }
     if user.locked_until.is_some_and(|until| until > now()) {
+        dummy_verify(current_password.to_string()).await?;
         return Err(AppError::InvalidCredentials);
     }
     if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
@@ -1040,9 +1081,7 @@ pub async fn request_email_ownership_in_tx(
     if locked.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
-    if locked.account_status()? == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
-    }
+    ensure_active_status(locked.account_status()?)?;
     if locked.email_verified_at.is_none() {
         return Err(AppError::EmailNotVerified);
     }
@@ -1111,9 +1150,7 @@ pub async fn confirm_email_ownership(
     if user.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
-    if user.account_status()? == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
-    }
+    ensure_active_status(user.account_status()?)?;
     if user.email_verified_at.is_none() {
         return Err(AppError::EmailNotVerified);
     }
@@ -1164,6 +1201,556 @@ pub async fn confirm_email_ownership(
     Ok(updated)
 }
 
+// ---------------------------------------------------------------------------------------------
+// verified email change (API-87..89) and self-service account deactivation (API-90)
+// ---------------------------------------------------------------------------------------------
+
+async fn verify_actor_password_for_sensitive_action(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    current_password: &str,
+    require_verified: bool,
+) -> Result<Model, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if user.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(user.account_status()?)?;
+    if require_verified && user.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+    if user.locked_until.is_some_and(|until| until > now()) {
+        dummy_verify(current_password.to_string()).await?;
+        return Err(AppError::InvalidCredentials);
+    }
+    if !verify_blocking(current_password.to_string(), user.password.clone()).await? {
+        record_failed_login(
+            ctx,
+            user.id,
+            settings.auth.login_max_failed_attempts,
+            settings.auth.login_lockout_minutes,
+        )
+        .await?;
+        return Err(AppError::InvalidCredentials);
+    }
+    Ok(user)
+}
+
+/// Request changing the authenticated user's email address (`POST /api/v1/me/email-change`, API-87).
+///
+/// Requires an active, verified caller and valid `current_password` (verified via `SEC-02`
+/// outside any DB transaction). Enqueues both a confirmation link to `new_email` and a token-free
+/// security notice to the current `user.email` after commit.
+pub async fn request_email_change(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    current_password: &str,
+    new_email: &str,
+) -> Result<(Model, Option<user_avatars::Model>), AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let user =
+        verify_actor_password_for_sensitive_action(ctx, actor, actor_tv, current_password, true)
+            .await?;
+
+    if new_email == user.email {
+        return Err(AppError::validation(
+            "new_email",
+            "same_as_current",
+            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+        ));
+    }
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let tx_now = db_now(&tx).await?;
+    let Some(locked) = Model::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if locked.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(locked.account_status()?)?;
+    if locked.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+    if locked.locked_until.is_some_and(|until| until > tx_now) || locked.password != user.password {
+        return Err(AppError::InvalidCredentials);
+    }
+    if new_email == locked.email {
+        return Err(AppError::validation(
+            "new_email",
+            "same_as_current",
+            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+        ));
+    }
+
+    if let Some(requested_at) = locked.email_change_requested_at {
+        let cooldown_until =
+            requested_at.to_utc() + Duration::seconds(settings.auth.email_resend_cooldown_seconds);
+        let remaining = (cooldown_until - tx_now.to_utc()).num_seconds();
+        if remaining > 0 {
+            tx.commit().await?;
+            return Err(AppError::RateLimited {
+                retry_after_seconds: std::cmp::Ord::max(u64::try_from(remaining).unwrap_or(1), 1),
+            });
+        }
+    }
+
+    match Model::find_by_email(&tx, new_email).await {
+        Ok(_) => return Err(AppError::EmailAlreadyExists),
+        Err(ModelError::EntityNotFound) => {}
+        Err(e) => return Err(e.into()),
+    }
+
+    let next_gen = checked_next_i32(locked.email_change_generation, "email_change_generation")?;
+    let user_id = locked.id;
+    let mut am = locked.into_active_model();
+    am.pending_email = Set(Some(new_email.to_string()));
+    am.email_change_token_hash = Set(None);
+    am.email_change_requested_at = Set(Some(tx_now));
+    am.email_change_sent_at = Set(None);
+    am.email_change_notice_sent_at = Set(None);
+    am.email_change_request_tv = Set(Some(actor_tv));
+    am.email_change_generation = Set(next_gen);
+    let updated = am.update(&tx).await?;
+    let avatar = user_avatars::Model::find_active_for_user(&tx, user_id).await?;
+    tx.commit().await?;
+
+    enqueue_after_commit(
+        ctx,
+        Some(AuthEmailArgs {
+            user_id,
+            kind: AuthEmailKind::EmailChangeConfirm,
+            generation: next_gen,
+        }),
+    )
+    .await;
+    enqueue_after_commit(
+        ctx,
+        Some(AuthEmailArgs {
+            user_id,
+            kind: AuthEmailKind::EmailChangeNotice,
+            generation: next_gen,
+        }),
+    )
+    .await;
+
+    Ok((updated, avatar))
+}
+
+/// Confirm the authenticated user's pending email change (`POST /api/v1/me/email-change/confirm`, API-88).
+///
+/// Binds email ownership (`VerificationSource::EmailChange`), rotates `token_version + 1`, clears
+/// pending challenge/reset tokens, and issues a fresh JWT session for the confirming client.
+pub async fn confirm_email_change(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    raw_token: &str,
+) -> Result<LoginResult, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let token_hash = tokens::hash(raw_token);
+    let ttl = Duration::hours(settings.auth.email_verification_ttl_hours);
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let tx_now = db_now(&tx).await?;
+    let Some(user) = Model::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if user.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(user.account_status()?)?;
+    if user.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+
+    let Some(pending_email) = user.pending_email.clone() else {
+        return Err(AppError::InvalidToken);
+    };
+    let tv_bound = user.email_change_request_tv == Some(actor_tv);
+    let token_matches = user.email_change_token_hash.as_deref() == Some(token_hash.as_str());
+    let fresh = user
+        .email_change_sent_at
+        .is_some_and(|sent| sent + ttl >= tx_now);
+    if !tv_bound || !token_matches || !fresh || pending_email == user.email {
+        return Err(AppError::InvalidToken);
+    }
+
+    let next_tv = checked_next_i32(user.token_version, "token_version")?;
+    let next_ec_gen = checked_next_i32(user.email_change_generation, "email_change_generation")?;
+    let next_ver_gen = checked_next_i32(
+        user.email_verification_generation,
+        "email_verification_generation",
+    )?;
+    let next_reset_gen =
+        checked_next_i32(user.password_reset_generation, "password_reset_generation")?;
+    let user_id = user.id;
+
+    let mut am = user.into_active_model();
+    am.email = Set(pending_email);
+    am.email_verified_at = Set(Some(tx_now));
+    am.email_ownership_verified_at = Set(Some(tx_now));
+    am.account_verification_method = Set(Some(VerificationMethod::EmailLink.as_str().to_string()));
+    am.token_version = Set(next_tv);
+    am.email_verification_token = Set(None);
+    am.email_verification_sent_at = Set(None);
+    am.email_verification_purpose = Set(None);
+    am.email_ownership_request_tv = Set(None);
+    am.email_verification_generation = Set(next_ver_gen);
+    am.reset_token = Set(None);
+    am.reset_sent_at = Set(None);
+    am.password_reset_generation = Set(next_reset_gen);
+    Model::clear_email_change_challenge(&mut am, next_ec_gen);
+    let updated = am.update(&tx).await?;
+
+    account_verification_audits::Model::record_in_tx(
+        &tx,
+        NewAudit {
+            target_user_id: user_id,
+            event_kind: EventKind::OwnershipEstablished,
+            actor_user_id: Some(user_id),
+            method: VerificationMethod::EmailLink,
+            source: VerificationSource::EmailChange,
+            verified_at: tx_now,
+            reason: None,
+        },
+    )
+    .await?;
+
+    tx.commit().await?;
+    issue_session(ctx, updated).await
+}
+
+/// Cancel any pending email-change request on the caller's account (`DELETE /api/v1/me/email-change`, API-89).
+pub async fn cancel_email_change(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+) -> Result<(Model, Option<user_avatars::Model>), AppError> {
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(user) = Model::find_by_id_for_update(&tx, actor.id).await? else {
+        return Err(AppError::Unauthorized);
+    };
+    if user.token_version != actor_tv {
+        return Err(AppError::Unauthorized);
+    }
+    ensure_active_status(user.account_status()?)?;
+
+    let updated = if user.pending_email.is_some()
+        || user.email_change_token_hash.is_some()
+        || user.email_change_requested_at.is_some()
+    {
+        let next_ec_gen =
+            checked_next_i32(user.email_change_generation, "email_change_generation")?;
+        let mut am = user.into_active_model();
+        Model::clear_email_change_challenge(&mut am, next_ec_gen);
+        am.update(&tx).await?
+    } else {
+        user
+    };
+
+    let avatar = user_avatars::Model::find_active_for_user(&tx, updated.id).await?;
+    tx.commit().await?;
+    Ok((updated, avatar))
+}
+
+async fn withdraw_speaker_participation_in_tx(
+    tx: &DatabaseTransaction,
+    event: &mut events::Model,
+    part: event_participations::Model,
+    tx_now: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<(), AppError> {
+    let sub = speaker_submissions::Entity::find()
+        .filter(speaker_submissions::Column::ParticipationId.eq(part.id))
+        .lock_exclusive()
+        .one(tx)
+        .await?;
+    let fallback = if let Some(ref s) = sub {
+        speaker_submission_fallbacks::Entity::find()
+            .filter(speaker_submission_fallbacks::Column::SubmissionId.eq(s.id))
+            .lock_exclusive()
+            .one(tx)
+            .await?
+    } else {
+        None
+    };
+
+    let is_approved = part.status == "approved";
+    if is_approved {
+        let res = events::Entity::update_many()
+            .col_expr(
+                events::Column::ApprovedSpeakerCount,
+                Expr::col(events::Column::ApprovedSpeakerCount).sub(1),
+            )
+            .col_expr(events::Column::UpdatedAt, Expr::cust("now()"))
+            .filter(events::Column::Id.eq(event.id))
+            .filter(events::Column::ApprovedSpeakerCount.gt(0))
+            .exec(tx)
+            .await?;
+        if res.rows_affected == 0 {
+            return Err(AppError::Internal(format!(
+                "approved_speaker_count underflow when deactivating speaker on event id {}",
+                event.id
+            )));
+        }
+        event.approved_speaker_count -= 1;
+    }
+
+    let mut part_am = part.into_active_model();
+    part_am.status = Set("withdrawn".to_string());
+    part_am.cancelled_at = Set(Some(tx_now));
+    part_am.updated_at = Set(tx_now);
+    part_am.update(tx).await?;
+
+    if !is_approved {
+        if let Some(fb) = fallback {
+            if fb.intent_status == IntentStatus::Requested.as_str() {
+                let mut fb_am = fb.into_active_model();
+                fb_am.intent_status = Set(IntentStatus::Cancelled.as_str().to_string());
+                fb_am.outcome_reason =
+                    Set(Some(OutcomeReason::SpeakerWithdrawn.as_str().to_string()));
+                fb_am.resolved_at = Set(Some(tx_now));
+                fb_am.updated_at = Set(tx_now);
+                fb_am.update(tx).await?;
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Permanently close the signed-in user's account (`POST /api/v1/me/deactivate`, API-90).
+///
+/// Strictly follows global lock order: `events FOR UPDATE (id ASC)` -> `event_participations`
+/// -> child tables -> leaf `outbox_events` -> `users FOR UPDATE (id ASC)` (`V52`) ->
+/// `user_avatars FOR UPDATE (id ASC)` -> `notification_preferences`.
+pub async fn deactivate_account(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_tv: i32,
+    current_password: &str,
+    reason: Option<&str>,
+) -> Result<(), AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let normalized_reason = normalize_audit_reason(reason)?;
+    let user =
+        verify_actor_password_for_sensitive_action(ctx, actor, actor_tv, current_password, false)
+            .await?;
+
+    let mut candidate_event_ids: Vec<i64> = event_participations::Entity::find()
+        .filter(event_participations::Column::UserId.eq(actor.id))
+        .filter(event_participations::Column::Status.is_in(ACTIVE_STATUSES.iter().copied()))
+        .order_by_asc(event_participations::Column::EventId)
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|p| p.event_id)
+        .collect();
+    candidate_event_ids.sort_unstable();
+    candidate_event_ids.dedup();
+
+    for attempt in 0..2 {
+        let tx = begin_locking_tx(&ctx.db).await?;
+        let tx_now = db_now(&tx).await?;
+        let tx_now_utc = tx_now.to_utc();
+
+        // Step A: Lock candidate events FOR UPDATE in ascending `id` order.
+        let locked_events = if candidate_event_ids.is_empty() {
+            Vec::new()
+        } else {
+            events::Entity::find()
+                .filter(events::Column::Id.is_in(candidate_event_ids.clone()))
+                .order_by_asc(events::Column::Id)
+                .lock_exclusive()
+                .all(&tx)
+                .await?
+        };
+
+        // Step B: Cancel/withdraw active participations on upcoming published events (`starts_at > tx_now`).
+        let mut outbox_ids = Vec::new();
+        for mut ev in locked_events {
+            if ev.status != EventStatus::Published.as_str() || ev.starts_at <= tx_now_utc {
+                continue;
+            }
+            let active_parts = event_participations::Entity::find()
+                .filter(event_participations::Column::EventId.eq(ev.id))
+                .filter(event_participations::Column::UserId.eq(actor.id))
+                .filter(event_participations::Column::Status.is_in(ACTIVE_STATUSES.iter().copied()))
+                .order_by_asc(event_participations::Column::Id)
+                .lock_exclusive()
+                .all(&tx)
+                .await?;
+            for part in active_parts {
+                match part.participation_type.as_str() {
+                    "attendee" => {
+                        let promoted = participation::deactivate_attendee_participation_in_tx(
+                            &tx, &mut ev, part, tx_now_utc, tx_now,
+                        )
+                        .await?;
+                        outbox_ids.extend(promoted);
+                    }
+                    "speaker" => {
+                        withdraw_speaker_participation_in_tx(&tx, &mut ev, part, tx_now).await?;
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        // Step C: Serialize active Admins + actor in ascending `users.id` order (`V52`).
+        let locked_users = Model::lock_active_admins_and_self_for_update(&tx, actor.id).await?;
+        let Some(locked_self) = locked_users.iter().find(|u| u.id == actor.id).cloned() else {
+            return Err(AppError::Unauthorized);
+        };
+        if locked_self.token_version != actor_tv {
+            return Err(AppError::Unauthorized);
+        }
+        ensure_active_status(locked_self.account_status()?)?;
+        if locked_self.locked_until.is_some_and(|until| until > tx_now)
+            || locked_self.password != user.password
+        {
+            return Err(AppError::InvalidCredentials);
+        }
+
+        // Self-race guard: retry once if the user concurrently joined another upcoming event in a
+        // separate request before `users` was locked.
+        let uncaptured_event_ids: Vec<i64> = event_participations::Entity::find()
+            .filter(event_participations::Column::UserId.eq(actor.id))
+            .filter(event_participations::Column::Status.is_in(ACTIVE_STATUSES.iter().copied()))
+            .all(&tx)
+            .await?
+            .into_iter()
+            .map(|p| p.event_id)
+            .filter(|eid| !candidate_event_ids.contains(eid))
+            .collect();
+        if !uncaptured_event_ids.is_empty() {
+            let uncaptured_upcoming = events::Entity::find()
+                .filter(events::Column::Id.is_in(uncaptured_event_ids.clone()))
+                .filter(events::Column::Status.eq(EventStatus::Published.as_str()))
+                .filter(events::Column::StartsAt.gt(tx_now))
+                .all(&tx)
+                .await?;
+            if !uncaptured_upcoming.is_empty() {
+                tx.rollback().await?;
+                if attempt == 0 {
+                    candidate_event_ids.extend(uncaptured_upcoming.into_iter().map(|e| e.id));
+                    candidate_event_ids.sort_unstable();
+                    candidate_event_ids.dedup();
+                    continue;
+                }
+                return Err(AppError::ServiceUnavailable(
+                    "concurrent participation modification during account closure".to_string(),
+                ));
+            }
+        }
+
+        let active_admin_count = locked_users
+            .iter()
+            .filter(|u| {
+                u.role == Role::Admin.as_str() && u.status == AccountStatus::Active.as_str()
+            })
+            .count();
+        if !policies::can_deactivate_self(
+            locked_self.role()?,
+            locked_self.account_status()?,
+            active_admin_count,
+        ) {
+            return Err(AppError::CannotDeactivateLastAdmin);
+        }
+
+        // Step D: Retire avatars (`ORDER BY id ASC FOR UPDATE`), disable opt-ins, close user row.
+        let open_avatars = user_avatars_entity::Entity::find()
+            .filter(user_avatars_entity::Column::UserId.eq(actor.id))
+            .filter(user_avatars_entity::Column::Status.is_in([
+                AvatarStatus::Pending.as_str(),
+                AvatarStatus::Active.as_str(),
+            ]))
+            .order_by_asc(user_avatars_entity::Column::Id)
+            .lock_exclusive()
+            .all(&tx)
+            .await?;
+        let purge_grace = i64::try_from(settings.avatars.purge_grace_seconds).unwrap_or(3600);
+        let purge_after = tx_now + Duration::seconds(purge_grace);
+        let mut retired_active_avatar = false;
+        for av in open_avatars {
+            let reason_enum = if av.status == AvatarStatus::Active.as_str() {
+                retired_active_avatar = true;
+                AvatarRetiredReason::Removed
+            } else {
+                AvatarRetiredReason::Expired
+            };
+            let mut av_am = av.into_active_model();
+            av_am.status = Set(AvatarStatus::Retired.as_str().to_string());
+            av_am.retired_reason = Set(Some(reason_enum.as_str().to_string()));
+            av_am.retired_at = Set(Some(tx_now));
+            av_am.purge_after = Set(Some(purge_after));
+            av_am.updated_at = Set(tx_now);
+            av_am.update(&tx).await?;
+        }
+
+        NotificationPreference::disable_all_for_user(&tx, actor.id).await?;
+
+        let next_tv = checked_next_i32(locked_self.token_version, "token_version")?;
+        let next_ver_gen = checked_next_i32(
+            locked_self.email_verification_generation,
+            "email_verification_generation",
+        )?;
+        let next_reset_gen = checked_next_i32(
+            locked_self.password_reset_generation,
+            "password_reset_generation",
+        )?;
+        let next_ec_gen = checked_next_i32(
+            locked_self.email_change_generation,
+            "email_change_generation",
+        )?;
+        let next_avatar_ver = if retired_active_avatar {
+            locked_self.avatar_version.checked_add(1).ok_or_else(|| {
+                AppError::ServiceUnavailable("avatar_version overflow".to_string())
+            })?
+        } else {
+            locked_self.avatar_version
+        };
+
+        let mut am = locked_self.into_active_model();
+        am.status = Set(AccountStatus::Deactivated.as_str().to_string());
+        am.deactivated_at = Set(Some(tx_now));
+        am.status_changed_at = Set(Some(tx_now));
+        am.status_changed_by = Set(Some(actor.id));
+        am.status_reason = Set(normalized_reason);
+        am.token_version = Set(next_tv);
+        am.avatar_version = Set(next_avatar_ver);
+        am.failed_login_attempts = Set(0);
+        am.locked_until = Set(None);
+        am.email_verification_token = Set(None);
+        am.email_verification_sent_at = Set(None);
+        am.email_verification_requested_at = Set(None);
+        am.email_verification_purpose = Set(None);
+        am.email_ownership_request_tv = Set(None);
+        am.email_verification_generation = Set(next_ver_gen);
+        am.reset_token = Set(None);
+        am.reset_sent_at = Set(None);
+        am.reset_requested_at = Set(None);
+        am.password_reset_generation = Set(next_reset_gen);
+        Model::clear_email_change_challenge(&mut am, next_ec_gen);
+        am.update(&tx).await?;
+
+        tx.commit().await?;
+        for outbox_id in outbox_ids {
+            outbox::enqueue_after_commit(ctx, outbox_id).await;
+        }
+        return Ok(());
+    }
+
+    Err(AppError::ServiceUnavailable(
+        "could not finalize account closure".to_string(),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use std::{sync::Arc, time::Duration};
@@ -1192,35 +1779,64 @@ mod tests {
     }
 
     /// V11 (design 7.6, 18.3): timing of Loco's Argon2id defaults in a release build.
-    /// Prints only the PHC parameter prefix, never a salt or digest.
+    /// Prints only the PHC parameter prefix and timing statistics, never a salt or digest.
     #[test]
     #[ignore = "V11 benchmark: run with `cargo test --lib --release argon2id_release_timing -- --ignored --nocapture`"]
     fn argon2id_release_timing() {
-        const ITERS: usize = 10;
+        const ITERS: usize = 40;
         const PASSWORD: &str = "CorrectHorseBatteryStaple!9";
+
+        fn summarize_ms(samples: &[f64]) -> (f64, f64, f64, f64, f64) {
+            let mut sorted = samples.to_vec();
+            sorted.sort_by(f64::total_cmp);
+            let n = sorted.len();
+            let min = sorted[0];
+            let p50 = f64::midpoint(sorted[n / 2 - 1], sorted[n / 2]);
+            let p95 = sorted[(n * 95).div_ceil(100) - 1];
+            let max = sorted[n - 1];
+            #[allow(clippy::cast_precision_loss)]
+            let mean = sorted.iter().sum::<f64>() / (n as f64);
+            (min, p50, p95, max, mean)
+        }
 
         // Warm up once so allocator and page faults do not skew the first sample.
         let warmup = hash::hash_password(PASSWORD).expect("warmup argon2id hash");
         assert!(hash::verify_password(PASSWORD, &warmup));
         let params_prefix = warmup.split('$').take(4).collect::<Vec<_>>().join("$");
 
-        let mut samples_ms: Vec<f64> = (0..ITERS)
+        let hash_samples_ms: Vec<f64> = (0..ITERS)
             .map(|_| {
                 let start = std::time::Instant::now();
-                hash::hash_password(PASSWORD).expect("argon2id hash");
+                let digest = hash::hash_password(PASSWORD).expect("argon2id hash");
+                std::hint::black_box(digest);
                 start.elapsed().as_secs_f64() * 1000.0
             })
             .collect();
-        samples_ms.sort_by(f64::total_cmp);
 
-        let min = samples_ms[0];
-        let median = f64::midpoint(samples_ms[ITERS / 2 - 1], samples_ms[ITERS / 2]);
-        let max = samples_ms[ITERS - 1];
-        #[allow(clippy::cast_precision_loss)]
-        let mean = samples_ms.iter().sum::<f64>() / (ITERS as f64);
+        let verify_samples_ms: Vec<f64> = (0..ITERS)
+            .map(|_| {
+                let start = std::time::Instant::now();
+                assert!(hash::verify_password(PASSWORD, &warmup));
+                start.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+
+        let (h_min, h_p50, h_p95, h_max, h_mean) = summarize_ms(&hash_samples_ms);
+        let (v_min, v_p50, v_p95, v_max, v_mean) = summarize_ms(&verify_samples_ms);
+        let cores = std::thread::available_parallelism()
+            .map(std::num::NonZeroUsize::get)
+            .unwrap_or(1);
+        let permits = (cores * 2).max(2);
+        let peak_ram_mib = permits * 19;
 
         println!(
-            "V11 Argon2id release timing ({params_prefix}, n={ITERS}): min={min:.2}ms median={median:.2}ms max={max:.2}ms mean={mean:.2}ms"
+            "V11 Argon2id release timing ({params_prefix}, n={ITERS}, available_parallelism={cores}, argon2_semaphore_permits={permits}, peak_argon2_ram_mib={peak_ram_mib}):"
+        );
+        println!(
+            "  hash_password:   min={h_min:.2}ms p50={h_p50:.2}ms p95={h_p95:.2}ms max={h_max:.2}ms mean={h_mean:.2}ms"
+        );
+        println!(
+            "  verify_password: min={v_min:.2}ms p50={v_p50:.2}ms p95={v_p95:.2}ms max={v_max:.2}ms mean={v_mean:.2}ms"
         );
     }
 }

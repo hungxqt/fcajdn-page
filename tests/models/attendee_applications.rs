@@ -472,7 +472,7 @@ async fn section_19_3_6_reconciliation_and_ops_snapshot_detect_violations() {
         participation_id: Set(p_pending.id),
         participation_type: Set("attendee".to_string()),
         reason: Set("Valid pending attendee reason".to_string()),
-        submitted_at: Set(chrono::Utc::now().fixed_offset()),
+        submitted_at: Set((chrono::Utc::now() - chrono::Duration::seconds(120)).fixed_offset()),
         ..Default::default()
     }
     .insert(db)

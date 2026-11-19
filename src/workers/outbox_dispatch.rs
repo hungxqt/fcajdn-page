@@ -12,8 +12,11 @@ use uuid::Uuid;
 
 use crate::{
     models::outbox_events::{
-        ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED, EVENT_PUBLISHED,
-        SPEAKER_FALLBACK_UNAVAILABLE, WAITLIST_JOINED, WAITLIST_PROMOTED,
+        ADMIN_STALLED_PENDING_ALERT, ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
+        EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED,
+        EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED,
+        SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
+        SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED, WAITLIST_PROMOTED,
     },
     services::outbox::{self, Claimed, FanOutResult},
     settings::AppSettings,
@@ -101,7 +104,14 @@ fn log_run(
         Some(c) => (
             c.event_type.as_str(),
             c.aggregate_id,
-            if c.event_type == EVENT_PUBLISHED {
+            if matches!(
+                c.event_type.as_str(),
+                EVENT_PUBLISHED
+                    | EVENT_CANCELLED
+                    | EVENT_SCHEDULE_CHANGED
+                    | EVENT_REMINDER_24H
+                    | ADMIN_STALLED_PENDING_ALERT
+            ) {
                 c.aggregate_id
             } else {
                 0
@@ -164,11 +174,29 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
 
         let result = match claimed.event_type.as_str() {
             EVENT_PUBLISHED => Some(outbox::fan_out_event_published(&self.ctx, s, id, token).await),
+            EVENT_CANCELLED | EVENT_SCHEDULE_CHANGED | EVENT_REMINDER_24H => {
+                Some(outbox::fan_out_event_participants(&self.ctx, s, id, token).await)
+            }
+            ADMIN_STALLED_PENDING_ALERT => Some(
+                outbox::fan_out_admin_stalled_alert(
+                    &self.ctx,
+                    s,
+                    app_settings.waitlist.pending_review_threshold_hours,
+                    id,
+                    token,
+                )
+                .await,
+            ),
             ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED
             | WAITLIST_JOINED
             | WAITLIST_PROMOTED
-            | SPEAKER_FALLBACK_UNAVAILABLE => {
+            | SPEAKER_FALLBACK_UNAVAILABLE
+            | SPEAKER_SUBMISSION_RECEIVED
+            | SPEAKER_SUBMISSION_REVIEWED
+            | SPEAKER_SUBMISSION_REVOKED
+            | SPEAKER_SUBMISSION_REVISION_REQUESTED
+            | EXTRA_SLOT_ALLOCATED => {
                 Some(outbox::dispatch_attendee_application(&self.ctx, s, id, token).await)
             }
             _ => None,

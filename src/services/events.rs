@@ -20,7 +20,8 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 pub use crate::models::events::{
-    EventDateMode, EventFilter, EventSort, EventStatusSelection, ListScope, RawEventFilter,
+    CloneEventInput, EventDateMode, EventFilter, EventSort, EventStatusSelection, ListScope,
+    RawEventFilter,
 };
 use crate::{
     authz::{policies, AccountStatus, Actor},
@@ -28,9 +29,17 @@ use crate::{
     extractors::listing::PageParams,
     models::{
         _entities::users,
+        admin_audit_logs::{AuditPayload, Model as AdminAuditModel},
+        attendee_applications::Model as AttendeeAppModel,
+        event_capacity_audits::{
+            self, CapacityAuditSource, CapacityAuditWithActor, Model as CapacityAuditModel,
+            NewCapacityAudit, DEFAULT_EVENT_UPDATE_REASON,
+        },
+        event_extra_slot_allocations::Model as ExtraSlotModel,
         events::{ActiveModel, Column as EventColumn, Entity, EventStatus, LocationType, Model},
     },
     services::{begin_locking_tx, fetch_page, outbox, waitlist},
+    settings::AppSettings,
     views::events::ViewerParticipationView,
 };
 
@@ -70,6 +79,7 @@ pub struct NewEvent {
     pub timezone: Option<String>,
     pub location: LocationInput,
     pub capacity: i32,
+    pub venue_capacity_limit: Option<i32>,
     pub registration_closes_at: Option<DateTime<Utc>>,
     pub cancellation_deadline: Option<DateTime<Utc>>,
     pub speaker_id: Option<String>,
@@ -86,6 +96,8 @@ pub struct EventPatch {
     pub timezone: Option<String>,
     pub location: Option<LocationInput>,
     pub capacity: Option<i32>,
+    pub venue_capacity_limit: Option<Option<i32>>,
+    pub capacity_change_reason: Option<String>,
     pub registration_closes_at: Option<Option<DateTime<Utc>>>,
     pub cancellation_deadline: Option<Option<DateTime<Utc>>>,
     pub speaker_applications_enabled: Option<bool>,
@@ -251,12 +263,66 @@ fn transition(from: EventStatus, to: &str) -> AppError {
 // create
 // ---------------------------------------------------------------------------------------------
 
-/// Create a draft (FR-EVT-01). Locks `users` (`actor` and optional `speaker`) `FOR SHARE`
-/// in ascending `id` order.
+/// Increase capacity for an event (FR-EVT-04, `API-ADMIN-84`).
+pub async fn admin_increase_capacity(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    new_capacity: i32,
+    new_venue_limit: Option<i32>,
+    reason: &str,
+) -> Result<Model, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let cleaned_reason = normalize_capacity_reason("reason", reason)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let guarded = lock_and_guard(&tx, actor, event_pid).await?;
+    let (event, _, _) = apply_capacity_adjustment_in_tx(
+        &tx,
+        &settings,
+        guarded.event,
+        guarded.status,
+        actor.id,
+        CapacityAuditSource::AdminIncreaseCapacity,
+        new_capacity,
+        new_venue_limit,
+        &cleaned_reason,
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(event)
+}
+
+/// Clone any existing event (`draft`, `published`, `completed`, or `cancelled`) into a fresh
+/// `draft` (`API-91`, Finding 9).
+pub async fn clone_event(
+    ctx: &AppContext,
+    actor: &Actor,
+    source_pid: &str,
+    input: CloneEventInput,
+) -> Result<Model, AppError> {
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let guarded = lock_and_guard(&tx, actor, source_pid).await?;
+    let active_model = guarded
+        .event
+        .build_cloned_draft(actor.id, input, Utc::now())?;
+    let cloned = active_model.insert(&tx).await?;
+    tx.commit().await?;
+    tracing::info!(
+        source_event_pid = %guarded.event.pid,
+        cloned_event_pid = %cloned.pid,
+        actor_pid = %actor.pid,
+        "event cloned"
+    );
+    Ok(cloned)
+}
+
+/// Create a draft (FR-EVT-01, v1.10 `FR-CAP-02`). Locks `users` (`actor` and optional `speaker`)
+/// `FOR SHARE` in ascending `id` order.
 ///
 /// # Errors
-/// `forbidden`, `validation_failed`, database errors.
+/// `forbidden`, `validation_failed`, `capacity_exceeds_venue_limit`, database errors.
 pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Model, AppError> {
+    let settings = AppSettings::get(ctx)?;
     let valid_speaker_pid = p
         .speaker_id
         .as_deref()
@@ -278,6 +344,13 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
             "Thời gian bắt đầu phải ở tương lai.",
         );
     }
+    if p.venue_capacity_limit.is_some_and(|v| v < 1) {
+        errs.push(
+            "venue_capacity_limit",
+            "range",
+            "Trần sức chứa địa điểm phải từ 1 trở lên.",
+        );
+    }
     check_times(
         &mut errs,
         p.starts_at,
@@ -288,6 +361,31 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     let location = p.location.normalized();
     check_location(&mut errs, &location);
     errs.finish()?;
+
+    let global_max = settings.waitlist.max_venue_capacity;
+    if let Some(v) = p.venue_capacity_limit {
+        if v > global_max {
+            return Err(AppError::CapacityExceedsVenueLimit {
+                requested_capacity: Some(p.capacity),
+                active_extra_capacity: Some(0),
+                effective_capacity: Some(p.capacity),
+                venue_capacity_limit: Some(v),
+                global_max_venue_capacity: Some(global_max),
+            });
+        }
+    }
+    let effective_venue_limit = settings
+        .waitlist
+        .effective_venue_limit(p.venue_capacity_limit);
+    if p.capacity > effective_venue_limit {
+        return Err(AppError::CapacityExceedsVenueLimit {
+            requested_capacity: Some(p.capacity),
+            active_extra_capacity: Some(0),
+            effective_capacity: Some(p.capacity),
+            venue_capacity_limit: Some(effective_venue_limit),
+            global_max_venue_capacity: Some(global_max),
+        });
+    }
 
     let speaker_id = if let Some(spk_pid_str) = p.speaker_id {
         let _ = parse_pid(&spk_pid_str)?;
@@ -307,6 +405,11 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         venue_address: Set(location.venue_address),
         online_url: Set(location.online_url),
         capacity: Set(p.capacity),
+        venue_capacity_limit: Set(p.venue_capacity_limit),
+        registered_count: Set(0),
+        general_registered_count: Set(0),
+        extra_registered_count: Set(0),
+        allocated_extra_count: Set(0),
         registration_closes_at: Set(p.registration_closes_at.map(|d| d.fixed_offset())),
         cancellation_deadline: Set(p.cancellation_deadline.map(|d| d.fixed_offset())),
         speaker_applications_enabled: Set(true),
@@ -327,13 +430,189 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
 }
 
 // ---------------------------------------------------------------------------------------------
+// shared normal capacity adjustment (`5.13.1` #3, `API-84` & `API-32`)
+// ---------------------------------------------------------------------------------------------
+
+fn normalize_capacity_reason(field: &str, raw: &str) -> Result<String, AppError> {
+    let cleaned = crate::extractors::valid_json::clean_multi_line(raw).map_err(|_| {
+        AppError::validation(field, "contains_nul", "Giá trị không được chứa ký tự NUL.")
+    })?;
+    let len = cleaned.chars().count();
+    let params = json!({
+        "min": event_capacity_audits::REASON_MIN_LENGTH,
+        "max": event_capacity_audits::REASON_MAX_LENGTH,
+    });
+    if len == 0 {
+        return Err(AppError::validation_with_params(
+            field,
+            "required",
+            "Vui lòng nhập lý do điều chỉnh sức chứa (1 đến 500 ký tự).",
+            params,
+        ));
+    }
+    if len > event_capacity_audits::REASON_MAX_LENGTH {
+        return Err(AppError::validation_with_params(
+            field,
+            "length",
+            "Lý do điều chỉnh sức chứa phải từ 1 đến 500 ký tự.",
+            params,
+        ));
+    }
+    Ok(cleaned)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_capacity_adjustment_guards(
+    event: &Model,
+    status: EventStatus,
+    settings: &AppSettings,
+    new_capacity: i32,
+    new_venue_limit: Option<i32>,
+    effective_starts_at: DateTime<Utc>,
+    enforce_started_gate: bool,
+) -> Result<(), AppError> {
+    if !matches!(status, EventStatus::Draft | EventStatus::Published) {
+        return Err(transition(status, status.as_str()));
+    }
+    if enforce_started_gate && status == EventStatus::Published && effective_starts_at <= Utc::now()
+    {
+        return Err(AppError::EventNotOpenForRegistration { reason: "started" });
+    }
+    let mut errs = FieldErrors::default();
+    if new_capacity < crate::models::events::CAPACITY_MIN {
+        errs.push("capacity", "range", "Sức chứa phải từ 1 trở lên.");
+    }
+    if new_venue_limit.is_some_and(|v| v < 1) {
+        errs.push(
+            "venue_capacity_limit",
+            "range",
+            "Trần sức chứa địa điểm phải từ 1 trở lên.",
+        );
+    }
+    errs.finish()?;
+
+    let global_max = settings.waitlist.max_venue_capacity;
+    let active_extra = event
+        .allocated_extra_count
+        .saturating_add(event.extra_registered_count);
+    let effective_cap = new_capacity.saturating_add(active_extra);
+    if let Some(v) = new_venue_limit {
+        if v > global_max {
+            return Err(AppError::CapacityExceedsVenueLimit {
+                requested_capacity: Some(new_capacity),
+                active_extra_capacity: Some(active_extra),
+                effective_capacity: Some(effective_cap),
+                venue_capacity_limit: Some(v),
+                global_max_venue_capacity: Some(global_max),
+            });
+        }
+    }
+    let effective_venue_limit = settings.waitlist.effective_venue_limit(new_venue_limit);
+    if effective_cap > effective_venue_limit {
+        return Err(AppError::CapacityExceedsVenueLimit {
+            requested_capacity: Some(new_capacity),
+            active_extra_capacity: Some(active_extra),
+            effective_capacity: Some(effective_cap),
+            venue_capacity_limit: Some(effective_venue_limit),
+            global_max_venue_capacity: Some(global_max),
+        });
+    }
+    if new_capacity < event.general_registered_count {
+        return Err(AppError::CapacityBelowRegistrationsDetail {
+            requested_capacity: new_capacity,
+            general_registered_count: event.general_registered_count,
+            total_registered_count: event.registered_count,
+        });
+    }
+    Ok(())
+}
+
+/// Shared transactional primitive for normal capacity & venue-ceiling adjustments (`5.13.1` #3,
+/// `FR-CAP-01..05`). Used directly by `API-84` ([`adjust_capacity`]) and composed with full event
+/// updates in `API-32` ([`update`]).
+///
+/// Caller holds `events FOR UPDATE` and `users (actor) FOR SHARE`.
+///
+/// # Errors
+/// `invalid_state_transition`, `event_not_open_for_registration`, `validation_failed`,
+/// `capacity_exceeds_venue_limit`, `capacity_below_registrations`, database errors.
+#[allow(clippy::too_many_arguments)]
+pub async fn apply_capacity_adjustment_in_tx(
+    tx: &DatabaseTransaction,
+    settings: &AppSettings,
+    event: Model,
+    status: EventStatus,
+    actor_id: i64,
+    source: CapacityAuditSource,
+    new_capacity: i32,
+    new_venue_limit: Option<i32>,
+    reason: &str,
+) -> Result<(Model, i32, Vec<i64>), AppError> {
+    let starts_at = event.starts_at.to_utc();
+    validate_capacity_adjustment_guards(
+        &event,
+        status,
+        settings,
+        new_capacity,
+        new_venue_limit,
+        starts_at,
+        true,
+    )?;
+
+    let previous_capacity = event.capacity;
+    let previous_venue_limit = event.venue_capacity_limit;
+    if new_capacity == previous_capacity && new_venue_limit == previous_venue_limit {
+        return Ok((event, 0, Vec::new()));
+    }
+
+    let general_snapshot = event.general_registered_count;
+    let extra_snapshot = event.extra_registered_count;
+    let allocated_snapshot = event.allocated_extra_count;
+
+    let mut am = event.into_active_model();
+    am.capacity = Set(new_capacity);
+    am.venue_capacity_limit = Set(new_venue_limit);
+    let updated_event = am.update(tx).await?;
+
+    let promoted_ids = if updated_event.is_live_published(Utc::now()) {
+        waitlist::auto_promote_fifo_in_tx(tx, &updated_event).await?
+    } else {
+        Vec::new()
+    };
+    let auto_promoted_count = i32::try_from(promoted_ids.len()).unwrap_or(i32::MAX);
+
+    CapacityAuditModel::record_in_tx(
+        tx,
+        NewCapacityAudit {
+            event_id: updated_event.id,
+            event_pid: updated_event.pid,
+            actor_id,
+            source_endpoint: source,
+            previous_capacity,
+            new_capacity,
+            previous_venue_limit,
+            new_venue_limit,
+            general_registered_count_snapshot: general_snapshot,
+            extra_registered_count_snapshot: extra_snapshot,
+            allocated_extra_count_snapshot: allocated_snapshot,
+            auto_promoted_count,
+            reason,
+        },
+    )
+    .await?;
+
+    Ok((updated_event, auto_promoted_count, promoted_ids))
+}
+
+// ---------------------------------------------------------------------------------------------
 // update
 // ---------------------------------------------------------------------------------------------
 
-/// Patch an event (FR-EVT-04).
+/// Patch an event (FR-EVT-04, v1.10 `FR-CAP-01..05`, `FR-FAIR-06.4`).
 ///
 /// # Errors
-/// `not_found`, `forbidden`, `invalid_state_transition`, `capacity_below_registrations`,
+/// `not_found`, `forbidden`, `invalid_state_transition`, `event_not_open_for_registration`,
+/// `capacity_exceeds_venue_limit`, `capacity_below_registrations`,
 /// `speaker_limit_below_approved`, `validation_failed`, database errors.
 pub async fn update(
     ctx: &AppContext,
@@ -341,6 +620,13 @@ pub async fn update(
     pid: &str,
     patch: EventPatch,
 ) -> Result<Model, AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let cleaned_cap_reason = patch
+        .capacity_change_reason
+        .as_deref()
+        .map(|r| normalize_capacity_reason("capacity_change_reason", r))
+        .transpose()?;
+
     let valid_speaker_pid = patch
         .speaker_id
         .as_ref()
@@ -350,22 +636,6 @@ pub async fn update(
     let (g, speaker_row) = lock_and_guard_with_speaker(&tx, actor, pid, valid_speaker_pid).await?;
     if !matches!(g.status, EventStatus::Draft | EventStatus::Published) {
         return Err(transition(g.status, g.status.as_str()));
-    }
-
-    if patch
-        .capacity
-        .is_some_and(|capacity| capacity < g.event.registered_count)
-    {
-        return Err(AppError::CapacityBelowRegistrations);
-    }
-
-    if let Some(Some(limit)) = patch.max_speakers {
-        if limit < g.event.approved_speaker_count {
-            return Err(AppError::SpeakerLimitBelowApproved {
-                approved_speaker_count: g.event.approved_speaker_count,
-                max_speakers: limit,
-            });
-        }
     }
 
     // Merged values.
@@ -385,6 +655,32 @@ pub async fn update(
     let speaker_materials_closes_at = patch
         .speaker_materials_closes_at
         .unwrap_or_else(|| g.event.speaker_materials_closes_at.map(|d| d.to_utc()));
+
+    let previous_capacity = g.event.capacity;
+    let previous_venue_limit = g.event.venue_capacity_limit;
+    let new_capacity = patch.capacity.unwrap_or(previous_capacity);
+    let new_venue_limit = patch.venue_capacity_limit.unwrap_or(previous_venue_limit);
+    let capacity_or_venue_changed =
+        new_capacity != previous_capacity || new_venue_limit != previous_venue_limit;
+
+    validate_capacity_adjustment_guards(
+        &g.event,
+        g.status,
+        &settings,
+        new_capacity,
+        new_venue_limit,
+        starts_at,
+        capacity_or_venue_changed,
+    )?;
+
+    if let Some(Some(limit)) = patch.max_speakers {
+        if limit < g.event.approved_speaker_count {
+            return Err(AppError::SpeakerLimitBelowApproved {
+                approved_speaker_count: g.event.approved_speaker_count,
+                max_speakers: limit,
+            });
+        }
+    }
 
     let location = match patch.location {
         Some(l) => l.normalized(),
@@ -440,6 +736,43 @@ pub async fn update(
     check_location(&mut errs, &location);
     errs.finish()?;
 
+    // Wave 1 Feature 2: guard existing approved speaker session windows when event bounds change.
+    let old_starts_at = g.event.starts_at.to_utc();
+    let old_ends_at = g.event.ends_at.to_utc();
+    if starts_at != old_starts_at || ends_at != old_ends_at {
+        let out_of_bounds_count =
+            crate::models::speaker_submissions::Model::count_out_of_bounds_approved_sessions(
+                &tx, g.event.id, starts_at, ends_at,
+            )
+            .await?;
+        if out_of_bounds_count > 0 {
+            return Err(AppError::SessionScheduleOutOfBounds {
+                out_of_bounds_count,
+            });
+        }
+    }
+
+    // Wave 1 Feature 1: detect material logistics changes on a live future published event.
+    let was_published = g.status == EventStatus::Published;
+    let old_timezone = g.event.timezone.clone();
+    let old_location_type = g.event.location_type.clone();
+    let old_venue_name = g.event.venue_name.clone();
+    let old_venue_address = g.event.venue_address.clone();
+    let old_schedule_revision = g.event.schedule_revision;
+    let general_snapshot = g.event.general_registered_count;
+    let extra_snapshot = g.event.extra_registered_count;
+    let allocated_snapshot = g.event.allocated_extra_count;
+
+    let effective_timezone = patch.timezone.as_deref().unwrap_or(&old_timezone);
+    let material_logistics_changed = starts_at != old_starts_at
+        || ends_at != old_ends_at
+        || effective_timezone != old_timezone
+        || location.kind.as_str() != old_location_type
+        || location.venue_name != old_venue_name
+        || location.venue_address != old_venue_address;
+    let notify_schedule_change =
+        was_published && Utc::now() < starts_at && material_logistics_changed;
+
     let mut am = g.event.into_active_model();
     if let Some(title) = patch.title {
         am.title = Set(title);
@@ -450,9 +783,8 @@ pub async fn update(
     if let Some(timezone) = patch.timezone {
         am.timezone = Set(timezone);
     }
-    if let Some(capacity) = patch.capacity {
-        am.capacity = Set(capacity);
-    }
+    am.capacity = Set(new_capacity);
+    am.venue_capacity_limit = Set(new_venue_limit);
     am.starts_at = Set(starts_at.fixed_offset());
     am.ends_at = Set(ends_at.fixed_offset());
     am.registration_closes_at = Set(registration_closes_at.map(|d| d.fixed_offset()));
@@ -461,6 +793,9 @@ pub async fn update(
     am.venue_name = Set(location.venue_name);
     am.venue_address = Set(location.venue_address);
     am.online_url = Set(location.online_url);
+    if notify_schedule_change {
+        am.schedule_revision = Set(old_schedule_revision.saturating_add(1));
+    }
 
     if let Some(enabled) = patch.speaker_applications_enabled {
         am.speaker_applications_enabled = Set(enabled);
@@ -483,16 +818,53 @@ pub async fn update(
         }
     }
 
-    let mut event = am.update(&tx).await?;
-    // v1.7 (D1): a capacity increase can open slots for the waiting list. A no-op unless the
-    // event is published and has free slots; draft events have no waiting list.
-    let promoted_ids = if event.status == EventStatus::Published.as_str() {
-        waitlist::promote_eligible_in_tx(&tx, &mut event).await?
+    let event = am.update(&tx).await?;
+    // v1.10 (`FR-CAP-05`, `FR-FAIR-06.4`): run `auto_fifo` whenever the updated event is live
+    // `published` (`now < starts_at`), covering both normal capacity increases and rescheduling
+    // `starts_at` into the future.
+    let promoted_ids = if event.is_live_published(Utc::now()) {
+        waitlist::auto_promote_fifo_in_tx(&tx, &event).await?
     } else {
         Vec::new()
     };
+    let auto_promoted_count = i32::try_from(promoted_ids.len()).unwrap_or(i32::MAX);
+
+    if capacity_or_venue_changed {
+        let audit_reason = cleaned_cap_reason
+            .as_deref()
+            .unwrap_or(DEFAULT_EVENT_UPDATE_REASON);
+        CapacityAuditModel::record_in_tx(
+            &tx,
+            NewCapacityAudit {
+                event_id: event.id,
+                event_pid: event.pid,
+                actor_id: actor.id,
+                source_endpoint: CapacityAuditSource::EventUpdate,
+                previous_capacity,
+                new_capacity,
+                previous_venue_limit,
+                new_venue_limit,
+                general_registered_count_snapshot: general_snapshot,
+                extra_registered_count_snapshot: extra_snapshot,
+                allocated_extra_count_snapshot: allocated_snapshot,
+                auto_promoted_count,
+                reason: audit_reason,
+            },
+        )
+        .await?;
+    }
+
+    let schedule_changed_outbox_id = if notify_schedule_change {
+        outbox::insert_event_schedule_changed(&tx, event.id, event.pid, event.schedule_revision)
+            .await?
+    } else {
+        None
+    };
     tx.commit().await?;
     for id in promoted_ids {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+    if let Some(id) = schedule_changed_outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event updated");
@@ -513,9 +885,19 @@ pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), Ap
     if g.status != EventStatus::Draft {
         return Err(transition(g.status, "deleted"));
     }
+    let event_pid = g.event.pid;
+    let event_title = g.event.title.clone();
+    crate::models::event_banners::Model::retire_for_deleted_event_in_tx(&tx, g.event.id).await?;
     Entity::delete_by_id(g.event.id).exec(&tx).await?;
+    AdminAuditModel::record_in_tx(
+        &tx,
+        actor.id,
+        event_pid,
+        AuditPayload::EventDraftDeleted { title: event_title },
+    )
+    .await?;
     tx.commit().await?;
-    tracing::info!(event_pid = %g.event.pid, actor_pid = %actor.pid, "event deleted");
+    tracing::info!(event_pid = %event_pid, actor_pid = %actor.pid, "event deleted");
     Ok(())
 }
 
@@ -598,6 +980,15 @@ async fn publish_tx(
     am.status = Set(EventStatus::Published.as_str().to_string());
     am.published_at = Set(Some(now.fixed_offset()));
     let event = am.update(&tx).await?;
+    AdminAuditModel::record_in_tx(
+        &tx,
+        actor.id,
+        event.pid,
+        AuditPayload::EventPublished {
+            title: event.title.clone(),
+        },
+    )
+    .await?;
 
     let outbox_id = tx
         .query_one_raw(Statement::from_sql_and_values(
@@ -623,7 +1014,11 @@ RETURNING id",
 // cancel
 // ---------------------------------------------------------------------------------------------
 
-/// Cancel a published event (FR-EVT-07). Cancelling a cancelled event returns it unchanged.
+/// Cancel a published event (FR-EVT-07, v1.10 `FR-XSLOT-07.4`). Cancelling a cancelled event
+/// returns it unchanged.
+///
+/// Atomically voids any lingering `'allocated'` targeted extra slots (`voided_event_cancelled`)
+/// and zeroes `events.allocated_extra_count` while keeping `'consumed'` rows intact.
 ///
 /// # Errors
 /// `not_found`, `forbidden`, `invalid_state_transition`, database errors.
@@ -642,14 +1037,222 @@ pub async fn cancel(
         }
         EventStatus::Published => {}
     }
+    ExtraSlotModel::void_allocated_for_event_cancelled_in_tx(&tx, g.event.id).await?;
+    let audit_reason = reason.clone();
     let mut am = g.event.into_active_model();
     am.status = Set(EventStatus::Cancelled.as_str().to_string());
+    am.allocated_extra_count = Set(0);
     am.cancelled_at = Set(Some(Utc::now().fixed_offset()));
     am.cancellation_reason = Set(Some(reason));
     let event = am.update(&tx).await?;
+    AdminAuditModel::record_in_tx(
+        &tx,
+        actor.id,
+        event.pid,
+        AuditPayload::EventCancelled {
+            title: event.title.clone(),
+            reason: audit_reason,
+        },
+    )
+    .await?;
+    let outbox_id = outbox::insert_event_cancelled(&tx, event.id, event.pid).await?;
     tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event cancelled");
     Ok(event)
+}
+
+// ---------------------------------------------------------------------------------------------
+// API-84 & API-85: dedicated capacity adjustment & full two-ledger breakdown
+// ---------------------------------------------------------------------------------------------
+
+pub const RECENT_CAPACITY_AUDITS_LIMIT: u64 = 10;
+
+/// Full two-ledger capacity breakdown for `AdminEventCapacityView` (`API-84`, `API-85`, `API-86`).
+#[derive(Debug, Clone)]
+pub struct EventCapacityBreakdown {
+    pub event: Model,
+    pub is_expired: bool,
+    pub effective_venue_limit: i32,
+    pub eligible_general_pending_count: i64,
+    pub open_general_review_slots: i64,
+    pub over_staged_general_pending_count: i64,
+    pub targeted_pending_count: i64,
+    pub active_allocated_extra_count: i32,
+    pub consumed_extra_count: i64,
+    pub expired_extra_count: i64,
+    pub released_extra_count: i64,
+    pub active_extra_capacity: i32,
+    pub effective_capacity: i32,
+    pub eligible_waitlist_count: i64,
+    pub stalled_pending_count: i64,
+    pub oldest_pending_age_seconds: Option<i64>,
+    pub pending_review_threshold_hours: i64,
+    pub auto_promoted_count: i32,
+    pub recent_audits: Vec<CapacityAuditWithActor>,
+}
+
+/// Assemble [`EventCapacityBreakdown`] for any existing event (`draft`, `published`, `completed`,
+/// `cancelled`; design `FR-FAIR-03`, `FR-XSLOT-08`, `8.24.2`).
+///
+/// # Errors
+/// A database error.
+pub async fn build_capacity_breakdown<C: ConnectionTrait>(
+    db: &C,
+    settings: &AppSettings,
+    event: &Model,
+    auto_promoted_count: i32,
+) -> Result<EventCapacityBreakdown, AppError> {
+    let event_status = event.status_enum()?;
+    let now = Utc::now();
+    let is_expired = event.is_expired_at(now);
+    let effective_venue_limit = settings
+        .waitlist
+        .effective_venue_limit(event.venue_capacity_limit);
+    let eligible_general_pending_count =
+        crate::models::event_participations::Model::eligible_general_pending_count_for_event(
+            db, event.id,
+        )
+        .await?;
+    let open_general_review_slots =
+        event.open_general_review_slots_at(now, eligible_general_pending_count);
+    let over_staged_general_pending_count =
+        event.over_staged_general_pending_count(eligible_general_pending_count);
+    let targeted_pending_count =
+        crate::models::event_participations::Model::targeted_pending_count_for_event(db, event.id)
+            .await?;
+    let slot_counts = ExtraSlotModel::status_counts_for_event(db, event.id).await?;
+    let active_allocated_extra_count = event.active_allocated_extra_count_at(now);
+    let expired_extra_count = slot_counts.effective_expired_count(
+        event_status,
+        event.starts_at,
+        now,
+        event.allocated_extra_count,
+    );
+    let active_extra_capacity = event.active_extra_capacity_at(now);
+    let effective_capacity = event.effective_capacity_at(now);
+    let eligible_waitlist_count = if event.is_live_published(now) {
+        waitlist::eligible_waitlist_count(db, event.id).await?
+    } else {
+        0
+    };
+    let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
+        db,
+        &[event.id],
+        settings.waitlist.pending_review_threshold_hours,
+    )
+    .await?;
+    let stalled = stalled_map.get(&event.id).copied().unwrap_or_default();
+    let recent_audits = CapacityAuditModel::find_recent_with_actors_for_event(
+        db,
+        event.id,
+        RECENT_CAPACITY_AUDITS_LIMIT,
+    )
+    .await?;
+
+    Ok(EventCapacityBreakdown {
+        event: event.clone(),
+        is_expired,
+        effective_venue_limit,
+        eligible_general_pending_count,
+        open_general_review_slots,
+        over_staged_general_pending_count,
+        targeted_pending_count,
+        active_allocated_extra_count,
+        consumed_extra_count: slot_counts.consumed,
+        expired_extra_count,
+        released_extra_count: slot_counts.released,
+        active_extra_capacity,
+        effective_capacity,
+        eligible_waitlist_count,
+        stalled_pending_count: stalled.stalled_pending_count,
+        oldest_pending_age_seconds: stalled.oldest_pending_age_seconds,
+        pending_review_threshold_hours: settings.waitlist.pending_review_threshold_hours,
+        auto_promoted_count,
+        recent_audits,
+    })
+}
+
+/// Adjust normal event capacity (`PATCH /api/v1/admin/events/{event_id}/capacity`, `API-84`,
+/// design `FR-CAP-01..05`, `8.24.2`).
+///
+/// `venue_capacity_limit`: `None` = keep unchanged; `Some(None)` = clear per-event limit;
+/// `Some(Some(v))` = set per-event limit.
+///
+/// # Errors
+/// `forbidden`, `not_found`, `validation_failed` (`reason`, `capacity`, `venue_capacity_limit`),
+/// `invalid_state_transition`, `event_not_open_for_registration`, `capacity_exceeds_venue_limit`,
+/// `capacity_below_registrations`.
+pub async fn adjust_capacity(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    capacity: i32,
+    venue_capacity_limit: Option<Option<i32>>,
+    reason: &str,
+) -> Result<EventCapacityBreakdown, AppError> {
+    if !policies::can_adjust_event_capacity(actor) {
+        return Err(AppError::Forbidden);
+    }
+    let settings = AppSettings::get(ctx)?;
+    let cleaned_reason = normalize_capacity_reason("reason", reason)?;
+    let _ = parse_pid(event_pid)?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let g = lock_and_guard(&tx, actor, event_pid).await?;
+    let merged_venue_limit = venue_capacity_limit.unwrap_or(g.event.venue_capacity_limit);
+    let (updated_event, auto_promoted_count, promoted_ids) = apply_capacity_adjustment_in_tx(
+        &tx,
+        &settings,
+        g.event,
+        g.status,
+        actor.id,
+        CapacityAuditSource::CapacityPatch,
+        capacity,
+        merged_venue_limit,
+        &cleaned_reason,
+    )
+    .await?;
+    tx.commit().await?;
+    for id in promoted_ids {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+
+    tracing::info!(
+        event_pid = %updated_event.pid,
+        actor_pid = %actor.pid,
+        new_capacity = updated_event.capacity,
+        auto_promoted_count,
+        "event capacity adjusted"
+    );
+
+    build_capacity_breakdown(&ctx.db, &settings, &updated_event, auto_promoted_count).await
+}
+
+/// Read full two-ledger capacity breakdown (`GET /api/v1/admin/events/{event_id}/capacity`,
+/// `API-85`, design `FR-XSLOT-08`, `8.24.2`). Returns `200 OK` on ALL existing events (`draft`,
+/// `published`, `completed`, `cancelled`; `404` only if event does not exist).
+///
+/// # Errors
+/// `forbidden`, `not_found`, database errors.
+pub async fn get_capacity_breakdown(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+) -> Result<EventCapacityBreakdown, AppError> {
+    if !actor.is_admin() {
+        return Err(AppError::Forbidden);
+    }
+    let settings = AppSettings::get(ctx)?;
+    let pid = parse_pid(event_pid)?;
+    let event = Entity::find()
+        .filter(EventColumn::Pid.eq(pid))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    build_capacity_breakdown(&ctx.db, &settings, &event, 0).await
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -672,13 +1275,68 @@ pub struct EventWithContext {
 }
 
 /// Admin event list item including derived pending attendee application count (API-30, FR-EVT-11)
-/// and the v1.7 waiting-list figures.
+/// and the v1.7 + v1.10 waiting-list & two-ledger figures.
 #[derive(Debug, Clone)]
 pub struct AdminEventRow {
     pub event: Model,
     pub pending_application_count: i64,
     pub waitlisted_count: i64,
     pub waitlist_available: bool,
+    pub eligible_general_pending_count: i64,
+    pub stalled_pending_count: i64,
+}
+
+/// Admin-only aggregate counts for a single event (`AdminEventView`, `8.24.2`).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AdminEventCounts {
+    pub pending_application_count: i64,
+    pub waitlisted_count: i64,
+    pub waitlist_available: bool,
+    pub eligible_general_pending_count: i64,
+    pub stalled_pending_count: i64,
+}
+
+/// Load [`AdminEventCounts`] for a single event (used by `API-31`, `API-32`, `API-34`, `API-35`).
+///
+/// # Errors
+/// `forbidden` for a non-admin, database errors.
+pub async fn load_admin_event_counts(
+    ctx: &AppContext,
+    actor: &Actor,
+    event: &Model,
+) -> Result<AdminEventCounts, AppError> {
+    if !policies::can_manage_events(actor.role, actor.status) {
+        return Err(AppError::Forbidden);
+    }
+    let settings = AppSettings::get(ctx)?;
+    let pending_application_count =
+        crate::models::event_participations::Model::pending_application_count_for_event(
+            &ctx.db, event.id,
+        )
+        .await?;
+    let (waitlisted_count, waitlist_available) =
+        waitlist_figures_for_admin(ctx, actor, event).await?;
+    let eligible_general_pending_count =
+        crate::models::event_participations::Model::eligible_general_pending_count_for_event(
+            &ctx.db, event.id,
+        )
+        .await?;
+    let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
+        &ctx.db,
+        &[event.id],
+        settings.waitlist.pending_review_threshold_hours,
+    )
+    .await?;
+    let stalled_pending_count = stalled_map
+        .get(&event.id)
+        .map_or(0, |s| s.stalled_pending_count);
+    Ok(AdminEventCounts {
+        pending_application_count,
+        waitlisted_count,
+        waitlist_available,
+        eligible_general_pending_count,
+        stalled_pending_count,
+    })
 }
 
 /// `GET /events` (#24). Drafts never appear.
@@ -710,7 +1368,8 @@ pub async fn list_admin(
     Model::find_list_page(&ctx.db, ListScope::Own, filter, page).await
 }
 
-/// `GET /admin/events` (API-30 v1.4): every event with derived `pending_application_count`.
+/// `GET /admin/events` (API-30 v1.4 + v1.10): every event with derived pending, waitlist, and
+/// stalled figures.
 ///
 /// # Errors
 /// `forbidden` for a non-admin, database errors.
@@ -723,6 +1382,7 @@ pub async fn list_admin_with_pending_counts(
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
+    let settings = AppSettings::get(ctx)?;
     let fetched = Model::find_list_page(&ctx.db, ListScope::Own, filter, page).await?;
     let event_ids: Vec<i64> = fetched.page.iter().map(|e| e.id).collect();
     let counts =
@@ -730,6 +1390,17 @@ pub async fn list_admin_with_pending_counts(
             &ctx.db, &event_ids,
         )
         .await?;
+    let eligible_general =
+        crate::models::event_participations::Model::eligible_general_pending_counts_by_event_ids(
+            &ctx.db, &event_ids,
+        )
+        .await?;
+    let stalled = AttendeeAppModel::stalled_pending_stats_by_event_ids(
+        &ctx.db,
+        &event_ids,
+        settings.waitlist.pending_review_threshold_hours,
+    )
+    .await?;
     let waitlisted = waitlist::waitlisted_counts_for_events(&ctx.db, &event_ids).await?;
     let event_refs: Vec<&Model> = fetched.page.iter().collect();
     let available = waitlist::waitlist_available_for_events(&ctx.db, &event_refs).await?;
@@ -742,6 +1413,13 @@ pub async fn list_admin_with_pending_counts(
                 pending_application_count,
                 waitlisted_count: waitlisted.get(&event.id).copied().unwrap_or(0),
                 waitlist_available: available.get(&event.id).copied().unwrap_or(false),
+                eligible_general_pending_count: eligible_general
+                    .get(&event.id)
+                    .copied()
+                    .unwrap_or(0),
+                stalled_pending_count: stalled
+                    .get(&event.id)
+                    .map_or(0, |s| s.stalled_pending_count),
                 event,
             }
         })
@@ -904,8 +1582,16 @@ pub async fn get_for_viewer(
 }
 
 // ---------------------------------------------------------------------------------------------
-// public program (Feature 14 / API-16)
+// public program (Feature 14 / API-16 + Wave 1 Feature 2 agenda & slide sharing)
 // ---------------------------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct PublicProgramSharedSlide {
+    pub original_filename: String,
+    pub file_kind: String,
+    pub size_bytes: i64,
+    pub can_download: bool,
+}
 
 #[derive(Debug)]
 pub struct PublicProgramRow {
@@ -914,16 +1600,24 @@ pub struct PublicProgramRow {
     pub topic_description: Option<String>,
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
+    pub session_starts_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
+    pub session_ends_at: Option<sea_orm::prelude::DateTimeWithTimeZone>,
+    pub session_room: Option<String>,
+    pub display_order: i32,
     pub speaker_pid: Uuid,
     pub speaker_name: String,
     pub speaker_bio: Option<String>,
+    pub shared_slide: Option<PublicProgramSharedSlide>,
 }
 
 /// Public event program query (API-16).
-/// Returns approved speaker submissions for published, completed, or cancelled events.
-/// Strips all private fields (`notes_to_admin`, `review_note`, files, emails).
+/// Returns approved speaker submissions for published, completed, or cancelled events in
+/// deterministic agenda order (`session_starts_at ASC NULLS LAST, display_order ASC,
+/// reviewed_at ASC NULLS LAST, id ASC`).
+/// Strips all private fields (`notes_to_admin`, `review_note`, `object_key`, presigned URLs, emails).
 pub async fn public_program(
     ctx: &AppContext,
+    viewer: Option<&Actor>,
     event_pid: &str,
     page: &PageParams,
 ) -> Result<(Model, PageResponse<PublicProgramRow>), AppError> {
@@ -934,7 +1628,8 @@ pub async fn public_program(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if event.status_enum()? == EventStatus::Draft {
+    let event_status = event.status_enum()?;
+    if event_status == EventStatus::Draft {
         return Err(AppError::NotFound);
     }
 
@@ -945,6 +1640,12 @@ pub async fn public_program(
         .filter(event_participations::Column::ParticipationType.eq("speaker"))
         .filter(event_participations::Column::Status.eq("approved"))
         .order_by_with_nulls(
+            speaker_submissions::Column::SessionStartsAt,
+            Order::Asc,
+            NullOrdering::Last,
+        )
+        .order_by_asc(speaker_submissions::Column::DisplayOrder)
+        .order_by_with_nulls(
             speaker_submissions::Column::ReviewedAt,
             Order::Asc,
             NullOrdering::Last,
@@ -952,6 +1653,30 @@ pub async fn public_program(
         .order_by_asc(speaker_submissions::Column::Id);
 
     let fetched = fetch_page(&ctx.db, select, page).await?;
+
+    let sub_ids: Vec<i64> = fetched.page.iter().map(|s| s.id).collect();
+    let active_files =
+        crate::models::speaker_submission_files::Model::find_active_map_for_submissions(
+            &ctx.db, &sub_ids,
+        )
+        .await?;
+
+    let viewer_part = if let Some(actor) = viewer {
+        event_participations::Entity::find()
+            .filter(event_participations::Column::EventId.eq(event.id))
+            .filter(event_participations::Column::UserId.eq(actor.id))
+            .filter(
+                event_participations::Column::Status
+                    .is_in(crate::models::event_participations::ACTIVE_STATUSES),
+            )
+            .one(&ctx.db)
+            .await?
+    } else {
+        None
+    };
+    let viewer_part_pair = viewer_part
+        .as_ref()
+        .map(|p| (p.participation_type.as_str(), p.status.as_str()));
 
     let part_ids: Vec<i64> = fetched.page.iter().map(|s| s.participation_id).collect();
     let participations = event_participations::Entity::find()
@@ -969,21 +1694,64 @@ pub async fn public_program(
     let part_map: HashMap<i64, &event_participations::Model> =
         participations.iter().map(|p| (p.id, p)).collect();
 
+    let now = Utc::now();
+    let event_starts_utc = event.starts_at.to_utc();
+
     let rows = fetched
         .page
         .into_iter()
         .filter_map(|sub| {
             let part = part_map.get(&sub.participation_id)?;
             let user = users_map.get(&part.user_id)?;
+            let active_file = active_files.get(&sub.id);
+            let shared_slide = if policies::is_slide_shared_on_program(
+                event_status,
+                now,
+                event_starts_utc,
+                "approved",
+                sub.speaker_share_slides,
+                sub.admin_share_slides_approved,
+                active_file.map(|f| f.status.as_str()),
+            ) {
+                active_file.map(|file| {
+                    let can_download = viewer.is_some_and(|actor| {
+                        policies::can_download_shared_program_slide(
+                            actor,
+                            event_status,
+                            now,
+                            event_starts_utc,
+                            viewer_part_pair,
+                            "approved",
+                            sub.speaker_share_slides,
+                            sub.admin_share_slides_approved,
+                            Some(file.status.as_str()),
+                        )
+                    });
+                    PublicProgramSharedSlide {
+                        original_filename: file.original_filename.clone(),
+                        file_kind: file.file_kind.clone(),
+                        size_bytes: file.size_bytes.unwrap_or(file.declared_size_bytes),
+                        can_download,
+                    }
+                })
+            } else {
+                None
+            };
+
             Some(PublicProgramRow {
                 submission_pid: sub.pid,
                 topic_title: sub.topic_title,
                 topic_description: sub.topic_description,
                 tags: sub.tags,
                 estimated_duration_minutes: sub.estimated_duration_minutes,
+                session_starts_at: sub.session_starts_at,
+                session_ends_at: sub.session_ends_at,
+                session_room: sub.session_room,
+                display_order: sub.display_order,
                 speaker_pid: user.pid,
                 speaker_name: user.name.clone(),
                 speaker_bio: sub.speaker_bio,
+                shared_slide,
             })
         })
         .collect();
@@ -995,4 +1763,65 @@ pub async fn public_program(
             page: rows,
         },
     ))
+}
+
+/// Export an RFC 5545 `.ics` document for a non-draft event (`API-76`), gating `online_url` via
+/// `policies::can_view_online_url` on the optional authenticated viewer.
+pub async fn export_calendar_ics(
+    ctx: &AppContext,
+    viewer: Option<&Actor>,
+    event_pid: &str,
+) -> Result<(Uuid, String), AppError> {
+    let pid = parse_pid(event_pid)?;
+    let event = Entity::find()
+        .filter(EventColumn::Pid.eq(pid))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let status = event.status_enum()?;
+    if status == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+
+    let include_online_url = if let Some(actor) = viewer {
+        if actor.status != AccountStatus::Active {
+            false
+        } else {
+            let is_admin = policies::can_manage_events(actor.role, actor.status);
+            let viewer_part = if is_admin {
+                None
+            } else {
+                use crate::models::_entities::event_participations;
+                event_participations::Entity::find()
+                    .filter(event_participations::Column::EventId.eq(event.id))
+                    .filter(event_participations::Column::UserId.eq(actor.id))
+                    .filter(
+                        event_participations::Column::Status
+                            .is_in(crate::models::event_participations::ACTIVE_STATUSES),
+                    )
+                    .one(&ctx.db)
+                    .await?
+            };
+            policies::can_view_online_url(
+                is_admin,
+                viewer_part
+                    .as_ref()
+                    .map(|p| (p.participation_type.as_str(), p.status.as_str())),
+            )
+        }
+    } else {
+        false
+    };
+
+    let settings = crate::settings::AppSettings::get(ctx)?;
+    let ics =
+        crate::services::icalendar::build_event_ics(&crate::services::icalendar::EventIcsInput {
+            event: &event,
+            frontend_url: &settings.frontend_url,
+            mail_domain: &settings.mail.domain,
+            now: Utc::now(),
+            include_online_url,
+        })?;
+    Ok((event.pid, ics))
 }

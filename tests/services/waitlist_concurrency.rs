@@ -77,7 +77,7 @@ async fn assert_no_duplicates(w: &World) {
         n(
             w,
             "SELECT count(*) AS n FROM (SELECT event_id, user_id FROM event_participations \
-             WHERE status IN ('registered','pending','waitlisted','approved') \
+             WHERE status IN ('registered','pending','waitlisted','approved','revision_requested') \
              GROUP BY event_id, user_id HAVING count(*) > 1) d"
         )
         .await,
@@ -100,6 +100,7 @@ async fn speaker_with_fallback(w: &World, actor: &Actor, event_pid: &str) -> Str
             notes_to_admin: None,
             attendee_fallback_requested: Some(true),
             attendee_fallback_reason: Some(FALLBACK_REASON.to_string()),
+            speaker_share_slides: None,
         },
     )
     .await
@@ -250,7 +251,11 @@ async fn parallel_approvals_for_one_seat() {
             1,
             "{outs:?}"
         );
-        assert_allowed(&outs, &["ok", "event_full"], "approvals");
+        assert_allowed(
+            &outs,
+            &["ok", "event_full", "approval_priority_violation"],
+            "approvals",
+        );
         assert_eq!(w.event_row(&event).await.registered_count, 1);
         assert_no_duplicates(&w).await;
     }
@@ -303,7 +308,7 @@ async fn cancel_vs_promote_next_vs_promote_next() {
         for admin in &admins {
             let (ctx, admin, event) = (w.ctx.clone(), admin.clone(), event.clone());
             jobs.push(Box::pin(async move {
-                waitlist::promote_next(&ctx, &admin, &event, Some(1))
+                waitlist::promote_next(&ctx, &admin, &event, Some(1), true)
                     .await
                     .map(|_| ())
             }));

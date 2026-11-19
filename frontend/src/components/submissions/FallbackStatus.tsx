@@ -57,7 +57,7 @@ export function FallbackStatus({
           <div className="text-xs mt-1">{PROMOTION_NOTICE}</div>
         ) : null}
         {fallback.reason ? (
-          <div className="text-xs mt-2" style={{ whiteSpace: 'pre-line' }}>
+          <div className="text-xs mt-2 pre-line">
             Lý do tham dự: {fallback.reason}
           </div>
         ) : null}

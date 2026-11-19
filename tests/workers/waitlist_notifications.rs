@@ -157,6 +157,11 @@ async fn seed_application(w: &World, event_id: i64, user_id: i64, spec: App_) ->
     } else {
         "NULL".to_string()
     };
+    let promotion_mode = if spec.promoted {
+        "'admin_override'"
+    } else {
+        "NULL"
+    };
     let (source_type, source_submission) = match spec.fallback_submission {
         Some(id) => ("'speaker_fallback'", id.to_string()),
         None => ("'direct'", "NULL".to_string()),
@@ -167,10 +172,10 @@ async fn seed_application(w: &World, event_id: i64, user_id: i64, spec: App_) ->
             "INSERT INTO attendee_applications \
              (pid, participation_id, reason, reviewed_by, reviewed_at, review_note, source_type, \
               source_speaker_submission_id, waitlisted_at, promoted_at, promoted_by, \
-              promotion_override_reason) \
+              promotion_override_reason, promotion_mode) \
              VALUES (gen_random_uuid(), {participation_id}, 'REASON {MARKER} reason', {admin}, \
                      now(), 'NOTE {MARKER}', {source_type}, {source_submission}, {waitlisted_at}, \
-                     {promoted_at}, {promoted_by}, {override_reason}) RETURNING id",
+                     {promoted_at}, {promoted_by}, {override_reason}, {promotion_mode}) RETURNING id",
             admin = w.admin.id
         ),
     )
@@ -648,7 +653,7 @@ async fn recheck_skips_when_the_application_or_fallback_state_changed() {
         sql(
             &w.ctx,
             &format!(
-                "UPDATE event_participations SET status = 'registered' WHERE id = \
+                "UPDATE event_participations SET status = 'registered', capacity_source = 'general' WHERE id = \
                  (SELECT participation_id FROM attendee_applications WHERE id = {promoted_registered})"
             ),
         )
@@ -659,7 +664,7 @@ async fn recheck_skips_when_the_application_or_fallback_state_changed() {
             &w.ctx,
             &format!(
                 "UPDATE attendee_applications SET promoted_by = NULL, \
-                 promotion_override_reason = NULL, promoted_at = NULL WHERE id = {promoted_unmarked}"
+                 promotion_override_reason = NULL, promotion_mode = NULL, promoted_at = NULL WHERE id = {promoted_unmarked}"
             ),
         )
         .await;

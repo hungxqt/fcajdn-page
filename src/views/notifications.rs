@@ -130,6 +130,7 @@ pub struct AdminEmailView {
     pub created_at: String,
     pub sent_at: Option<String>,
     pub failed_at: Option<String>,
+    pub skipped_reason: Option<String>,
 }
 
 impl AdminEmailView {
@@ -147,6 +148,7 @@ impl AdminEmailView {
             created_at: rfc3339(email.created_at),
             sent_at: email.sent_at.map(rfc3339),
             failed_at: email.failed_at.map(rfc3339),
+            skipped_reason: email.skipped_reason.clone(),
         }
     }
 }

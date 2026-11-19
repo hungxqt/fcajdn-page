@@ -23,6 +23,8 @@ pub enum AuthEmailKind {
     Verification,
     PasswordReset,
     EmailOwnership,
+    EmailChangeConfirm,
+    EmailChangeNotice,
 }
 
 impl AuthEmailKind {
@@ -32,6 +34,8 @@ impl AuthEmailKind {
             Self::Verification => "verification",
             Self::PasswordReset => "password_reset",
             Self::EmailOwnership => "email_ownership",
+            Self::EmailChangeConfirm => "email_change_confirm",
+            Self::EmailChangeNotice => "email_change_notice",
         }
     }
 }
@@ -118,7 +122,10 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
             issued.kind,
             &issued.email,
             &issued.name,
-            issued.raw_token.expose(),
+            issued
+                .raw_token
+                .as_ref()
+                .map(crate::services::tokens::RawToken::expose),
         ) {
             Ok(email) => email,
             Err(err) => {
@@ -281,6 +288,18 @@ mod tests {
             generation: 4,
         };
         assert_eq!(args.unique_key(), "auth:email_ownership:11:4");
+        let args = AuthEmailArgs {
+            user_id: 12,
+            kind: AuthEmailKind::EmailChangeConfirm,
+            generation: 2,
+        };
+        assert_eq!(args.unique_key(), "auth:email_change_confirm:12:2");
+        let args = AuthEmailArgs {
+            user_id: 12,
+            kind: AuthEmailKind::EmailChangeNotice,
+            generation: 2,
+        };
+        assert_eq!(args.unique_key(), "auth:email_change_notice:12:2");
     }
 
     #[test]

@@ -22,6 +22,7 @@ interface AuthContextValue {
   user: UserView | null;
   loading: boolean;
   suspendedReason: string | null;
+  deactivatedReason?: string | null;
   isAdmin: boolean;
   login: (email: string, password: string) => Promise<UserView>;
   register: (params: {
@@ -35,6 +36,7 @@ interface AuthContextValue {
   refreshUser: () => Promise<UserView | null>;
   setUserDirectly: (user: UserView | null) => void;
   clearSuspendedFlag: () => void;
+  clearDeactivatedFlag?: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -43,6 +45,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserView | null>(null);
   const [loading, setLoading] = useState<boolean>(() => Boolean(loadSession()));
   const [suspendedReason, setSuspendedReason] = useState<string | null>(null);
+  const [deactivatedReason, setDeactivatedReason] = useState<string | null>(null);
 
   const userRef = useRef<UserView | null>(null);
   const stateEpochRef = useRef(0);
@@ -111,12 +114,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (me.status === 'suspended') {
         clearSession();
         clearAvatarCache();
+        clearPendingAvatarAttempt();
         applyUserState(null);
+        setDeactivatedReason(null);
         setSuspendedReason('Tài khoản của bạn đã bị tạm khóa.');
+        return null;
+      }
+      if (me.status === 'deactivated') {
+        clearSession();
+        clearAvatarCache();
+        clearPendingAvatarAttempt();
+        applyUserState(null);
+        setSuspendedReason(null);
+        setDeactivatedReason('Tài khoản của bạn đã được đóng.');
         return null;
       }
       applyUserState(me);
       setSuspendedReason(null);
+      setDeactivatedReason(null);
       return me;
     } catch (err) {
       if (
@@ -129,8 +144,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (err instanceof ApiError && err.code === 'account_suspended') {
         clearSession();
         clearAvatarCache();
+        clearPendingAvatarAttempt();
         applyUserState(null);
+        setDeactivatedReason(null);
         setSuspendedReason(err.description);
+        return null;
+      }
+      if (err instanceof ApiError && err.code === 'account_deactivated') {
+        clearSession();
+        clearAvatarCache();
+        clearPendingAvatarAttempt();
+        applyUserState(null);
+        setSuspendedReason(null);
+        setDeactivatedReason(err.description || 'Tài khoản này đã được đóng.');
         return null;
       }
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -196,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string, password: string): Promise<UserView> => {
       setSuspendedReason(null);
+      setDeactivatedReason(null);
       const data = await apiFetch<LoginResponse>('/api/v1/auth/login', {
         method: 'POST',
         body: { email: email.trim(), password },
@@ -249,11 +276,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSuspendedReason(null);
   }, []);
 
+  const clearDeactivatedFlag = useCallback(() => {
+    setDeactivatedReason(null);
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       user,
       loading,
       suspendedReason,
+      deactivatedReason,
       isAdmin: user?.role === 'admin',
       login,
       register,
@@ -262,11 +294,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser,
       setUserDirectly,
       clearSuspendedFlag,
+      clearDeactivatedFlag,
     }),
     [
       user,
       loading,
       suspendedReason,
+      deactivatedReason,
       login,
       register,
       logout,
@@ -274,6 +308,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       refreshUser,
       setUserDirectly,
       clearSuspendedFlag,
+      clearDeactivatedFlag,
     ],
   );
 

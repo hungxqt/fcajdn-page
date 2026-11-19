@@ -1,20 +1,32 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
+import { MarkdownEditorField } from '../../components/ui/MarkdownEditorField';
 import { SelectField, TextInput, TextareaField } from '../../components/ui/FormFields';
+import { EventBannerManager } from '../../components/admin/EventBannerManager';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { LoadingState } from '../../components/ui/Feedback';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { DEFAULT_DISPLAY_TIME_ZONE, toDatetimeLocalValue, toIsoUtcOrNull } from '../../lib/format';
-import type { EventMutationPayload, EventView, LocationType } from '../../types/api';
+import { countChars } from '../../lib/validation';
+import type {
+  AdminEventCapacityView,
+  AdminEventView,
+  EventMutationPayload,
+  EventView,
+  LocationType,
+} from '../../types/api';
 
 export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
 
   const [originalEvent, setOriginalEvent] = useState<EventView | null>(null);
+  const [originalVenueLimit, setOriginalVenueLimit] = useState<number | null>(null);
+  const [activeExtraCapacity, setActiveExtraCapacity] = useState(0);
+  const [generalRegisteredCount, setGeneralRegisteredCount] = useState(0);
   const [loading, setLoading] = useState(mode === 'edit');
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -28,6 +40,8 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const [venueAddress, setVenueAddress] = useState('');
   const [onlineUrl, setOnlineUrl] = useState('');
   const [capacity, setCapacity] = useState('100');
+  const [venueCapacityLimit, setVenueCapacityLimit] = useState('');
+  const [capacityChangeReason, setCapacityChangeReason] = useState('');
   const [registrationClosesAt, setRegistrationClosesAt] = useState('');
   const [cancellationDeadline, setCancellationDeadline] = useState('');
 
@@ -39,13 +53,21 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     if (mode !== 'edit' || !eventId) return;
     let active = true;
-    apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`)
-      .then((ev) => {
+    const encodedId = encodeURIComponent(eventId);
+    Promise.all([
+      apiFetch<AdminEventView>(`/api/v1/events/${encodedId}`),
+      apiFetch<AdminEventCapacityView>(`/api/v1/admin/events/${encodedId}/capacity`).catch(
+        () => null,
+      ),
+    ])
+      .then(([ev, capView]) => {
         if (!active) return;
+        setNowMs(Date.now());
         setOriginalEvent(ev);
         setTitle(ev.title);
         setDescription(ev.description);
@@ -57,12 +79,43 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
         setVenueAddress(ev.location.venue_address ?? '');
         setOnlineUrl(ev.location.online_url ?? '');
         setCapacity(String(ev.capacity));
-        setRegistrationClosesAt(toDatetimeLocalValue(ev.registration_closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
-        setCancellationDeadline(toDatetimeLocalValue(ev.cancellation_deadline, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+        setRegistrationClosesAt(
+          toDatetimeLocalValue(ev.registration_closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE),
+        );
+        setCancellationDeadline(
+          toDatetimeLocalValue(ev.cancellation_deadline, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE),
+        );
         setSpeakerApplicationsEnabled(ev.speaker_application_window.enabled);
-        setSpeakerAppClosesAt(toDatetimeLocalValue(ev.speaker_application_window.closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
-        setSpeakerMaterialsClosesAt(toDatetimeLocalValue(ev.speaker_materials_closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+        setSpeakerAppClosesAt(
+          toDatetimeLocalValue(
+            ev.speaker_application_window.closes_at,
+            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+          ),
+        );
+        setSpeakerMaterialsClosesAt(
+          toDatetimeLocalValue(
+            ev.speaker_materials_closes_at,
+            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+          ),
+        );
         setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : '');
+
+        const hasValidCapView = Boolean(capView && typeof capView.base_capacity === 'number');
+        const resolvedVenueLimit = hasValidCapView
+          ? capView!.venue_capacity_limit
+          : (ev.venue_capacity_limit ?? null);
+        setOriginalVenueLimit(resolvedVenueLimit);
+        setVenueCapacityLimit(resolvedVenueLimit !== null ? String(resolvedVenueLimit) : '');
+        setActiveExtraCapacity(
+          hasValidCapView
+            ? (capView!.allocated_extra_count + capView!.consumed_extra_count)
+            : ((ev.allocated_extra_count ?? 0) + (ev.extra_registered_count ?? 0)),
+        );
+        setGeneralRegisteredCount(
+          hasValidCapView
+            ? capView!.general_registered_count
+            : (ev.general_registered_count ?? ev.registered_count),
+        );
       })
       .catch((err) => {
         if (active) setLoadError(getFriendlyErrorMessage(err));
@@ -81,18 +134,54 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       [endsAt, setEndsAt, originalEvent?.ends_at],
       [registrationClosesAt, setRegistrationClosesAt, originalEvent?.registration_closes_at],
       [cancellationDeadline, setCancellationDeadline, originalEvent?.cancellation_deadline],
-      [speakerAppClosesAt, setSpeakerAppClosesAt, originalEvent?.speaker_application_window.closes_at],
-      [speakerMaterialsClosesAt, setSpeakerMaterialsClosesAt, originalEvent?.speaker_materials_closes_at],
+      [
+        speakerAppClosesAt,
+        setSpeakerAppClosesAt,
+        originalEvent?.speaker_application_window.closes_at,
+      ],
+      [
+        speakerMaterialsClosesAt,
+        setSpeakerMaterialsClosesAt,
+        originalEvent?.speaker_materials_closes_at,
+      ],
     ] as const;
-    const instants = fields.map(([value, , original]) => value ? toIsoUtcOrNull(value, timezone, original) : null);
+    const instants = fields.map(([value, , original]) =>
+      value ? toIsoUtcOrNull(value, timezone, original) : null,
+    );
     if (fields.some(([value], index) => value && !instants[index])) {
       setFieldErrors({ timezone: 'Hãy sửa thời gian không hợp lệ trước khi đổi múi giờ.' });
       return;
     }
-    fields.forEach(([, setter], index) => setter(toDatetimeLocalValue(instants[index], nextZone)));
+    fields.forEach(([, setter], index) =>
+      setter(toDatetimeLocalValue(instants[index], nextZone)),
+    );
     setTimezone(nextZone);
     setFieldErrors({});
   };
+
+  const parsedStartPreviewIso = startsAt
+    ? toIsoUtcOrNull(startsAt, timezone, originalEvent?.starts_at)
+    : null;
+  const nowCheckMs = nowMs;
+  const eventAlreadyStarted =
+    mode === 'edit' &&
+    originalEvent?.status === 'published' &&
+    Boolean(originalEvent.starts_at) &&
+    new Date(originalEvent.starts_at).getTime() <= nowCheckMs;
+  const rescheduledToFuture = Boolean(
+    parsedStartPreviewIso && new Date(parsedStartPreviewIso).getTime() > nowCheckMs,
+  );
+  const capacityLockedByStartedEvent = eventAlreadyStarted && !rescheduledToFuture;
+
+  const trimmedVenueInput = venueCapacityLimit.trim();
+  const draftVenueLimitNum =
+    trimmedVenueInput === '' ? null : Number(trimmedVenueInput);
+  const draftCapacityNum = Number(capacity);
+  const hasCapacityOrVenueChange =
+    mode === 'edit' &&
+    Boolean(originalEvent) &&
+    !capacityLockedByStartedEvent &&
+    (draftCapacityNum !== originalEvent!.capacity || draftVenueLimitNum !== originalVenueLimit);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -104,21 +193,57 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       errs.title = 'Tiêu đề sự kiện cần từ 3 đến 200 ký tự.';
     }
     const cleanDesc = description.trim();
-    if (cleanDesc.length < 1 || cleanDesc.length > 10000) {
-      errs.description = 'Mô tả sự kiện cần từ 1 đến 10000 ký tự.';
+    const descLen = countChars(cleanDesc);
+    if (descLen < 1 || descLen > 20000) {
+      errs.description = 'Mô tả sự kiện cần từ 1 đến 20000 ký tự.';
     }
 
     const startIso = toIsoUtcOrNull(startsAt, timezone, originalEvent?.starts_at);
     const endIso = toIsoUtcOrNull(endsAt, timezone, originalEvent?.ends_at);
-    if (!startIso) errs.starts_at = 'Vui lòng chọn thời gian bắt đầu hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
-    if (!endIso) errs.ends_at = 'Vui lòng chọn thời gian kết thúc hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
+    if (!startIso) {
+      errs.starts_at =
+        'Vui lòng chọn thời gian bắt đầu hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
+    }
+    if (!endIso) {
+      errs.ends_at =
+        'Vui lòng chọn thời gian kết thúc hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
+    }
     if (startIso && endIso && new Date(endIso) <= new Date(startIso)) {
       errs.ends_at = 'Thời gian kết thúc phải sau thời gian bắt đầu.';
     }
 
-    const capNum = Number(capacity);
+    const lockedOnSubmit =
+      mode === 'edit' &&
+      originalEvent?.status === 'published' &&
+      Boolean(originalEvent.starts_at) &&
+      new Date(originalEvent.starts_at).getTime() <= Date.now() &&
+      !(startIso && new Date(startIso).getTime() > Date.now());
+
+    const capNum = lockedOnSubmit && originalEvent ? originalEvent.capacity : Number(capacity);
     if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
       errs.capacity = 'Sức chứa phải là số nguyên từ 1 đến 100000.';
+    } else if (mode === 'edit' && !lockedOnSubmit && capNum < generalRegisteredCount) {
+      errs.capacity = `Sức chứa thường không được thấp hơn số người tham dự thường đã xác nhận (${generalRegisteredCount}).`;
+    }
+
+    let venueLimitNum: number | null = null;
+    if (!lockedOnSubmit && venueCapacityLimit.trim() !== '') {
+      const parsedLimit = Number(venueCapacityLimit.trim());
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100000) {
+        errs.venue_capacity_limit = 'Trần sức chứa địa điểm phải là số nguyên từ 1 đến 100000.';
+      } else if (
+        Number.isInteger(capNum) &&
+        capNum + activeExtraCapacity > parsedLimit
+      ) {
+        errs.venue_capacity_limit = `Trần sức chứa địa điểm (${parsedLimit}) không được nhỏ hơn tổng sức chứa hiệu lực (${capNum + activeExtraCapacity}).`;
+      } else {
+        venueLimitNum = parsedLimit;
+      }
+    }
+
+    const cleanReason = capacityChangeReason.trim();
+    if (!lockedOnSubmit && cleanReason.length > 0 && countChars(cleanReason) > 500) {
+      errs.capacity_change_reason = 'Lý do thay đổi sức chứa tối đa 500 ký tự.';
     }
 
     if ((locationType === 'in_person' || locationType === 'hybrid') && !venueName.trim()) {
@@ -141,10 +266,20 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
     for (const [key, value, original] of [
       ['registration_closes_at', registrationClosesAt, originalEvent?.registration_closes_at],
       ['cancellation_deadline', cancellationDeadline, originalEvent?.cancellation_deadline],
-      ...(speakerApplicationsEnabled ? [
-        ['speaker_application_closes_at', speakerAppClosesAt, originalEvent?.speaker_application_window.closes_at],
-        ['speaker_materials_closes_at', speakerMaterialsClosesAt, originalEvent?.speaker_materials_closes_at],
-      ] : []),
+      ...(speakerApplicationsEnabled
+        ? [
+            [
+              'speaker_application_closes_at',
+              speakerAppClosesAt,
+              originalEvent?.speaker_application_window.closes_at,
+            ],
+            [
+              'speaker_materials_closes_at',
+              speakerMaterialsClosesAt,
+              originalEvent?.speaker_materials_closes_at,
+            ],
+          ]
+        : []),
     ]) {
       if (value && !toIsoUtcOrNull(value, timezone, original)) {
         errs[key!] = 'Thời gian không hợp lệ hoặc không xác định duy nhất trong múi giờ đã chọn.';
@@ -167,30 +302,63 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
         online_url: locationType === 'in_person' ? null : onlineUrl.trim() || null,
       },
       capacity: capNum,
-      registration_closes_at: toIsoUtcOrNull(registrationClosesAt, timezone, originalEvent?.registration_closes_at),
-      cancellation_deadline: toIsoUtcOrNull(cancellationDeadline, timezone, originalEvent?.cancellation_deadline),
+      registration_closes_at: toIsoUtcOrNull(
+        registrationClosesAt,
+        timezone,
+        originalEvent?.registration_closes_at,
+      ),
+      cancellation_deadline: toIsoUtcOrNull(
+        cancellationDeadline,
+        timezone,
+        originalEvent?.cancellation_deadline,
+      ),
       speaker_applications_enabled: speakerApplicationsEnabled,
       speaker_application_closes_at: speakerApplicationsEnabled
-        ? toIsoUtcOrNull(speakerAppClosesAt, timezone, originalEvent?.speaker_application_window.closes_at)
+        ? toIsoUtcOrNull(
+            speakerAppClosesAt,
+            timezone,
+            originalEvent?.speaker_application_window.closes_at,
+          )
         : null,
       speaker_materials_closes_at: speakerApplicationsEnabled
-        ? toIsoUtcOrNull(speakerMaterialsClosesAt, timezone, originalEvent?.speaker_materials_closes_at)
+        ? toIsoUtcOrNull(
+            speakerMaterialsClosesAt,
+            timezone,
+            originalEvent?.speaker_materials_closes_at,
+          )
         : null,
       max_speakers: speakerApplicationsEnabled ? maxSpeakersNum : null,
     };
+
+    if (mode === 'create' && venueLimitNum !== null) {
+      payload.venue_capacity_limit = venueLimitNum;
+    } else if (mode === 'edit' && !lockedOnSubmit && originalEvent) {
+      if (venueLimitNum !== originalVenueLimit) {
+        payload.venue_capacity_limit = venueLimitNum;
+      }
+      if (
+        (capNum !== originalEvent.capacity || venueLimitNum !== originalVenueLimit) &&
+        cleanReason.length > 0
+      ) {
+        payload.capacity_change_reason = cleanReason;
+      }
+    }
 
     setSubmitting(true);
     try {
       const saved =
         mode === 'create'
-          ? await apiFetch<EventView>('/api/v1/admin/events', {
+          ? await apiFetch<AdminEventView>('/api/v1/admin/events', {
               method: 'POST',
               body: payload,
             })
-          : await apiFetch<EventView>(`/api/v1/admin/events/${encodeURIComponent(eventId!)}`, {
-              method: 'PATCH',
-              body: payload,
-            });
+          : await apiFetch<AdminEventView>(
+              `/api/v1/admin/events/${encodeURIComponent(eventId!)}`,
+              {
+                method: 'PATCH',
+                body: payload,
+              },
+            );
       navigate(`/admin/events/${saved.id}`);
     } catch (err) {
       setFieldErrors(extractFieldErrors(err));
@@ -213,13 +381,17 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <Link to={backHref} className="text-sm text-subtle" style={{ textDecoration: 'underline' }}>
+        <Link to={backHref} className="text-sm text-subtle link-underline">
           ← Quay lại
         </Link>
         <h1 className="page-title mt-2">
           {mode === 'create' ? 'Tạo sự kiện mới' : 'Chỉnh sửa sự kiện'}
         </h1>
       </div>
+
+      {mode === 'edit' && originalEvent ? (
+        <EventBannerManager event={originalEvent} onEventUpdated={setOriginalEvent} />
+      ) : null}
 
       <Card>
         <form className="form-stack" onSubmit={handleSubmit} noValidate>
@@ -234,12 +406,14 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             error={fieldErrors.title}
           />
 
-          <TextareaField
+          <MarkdownEditorField
             id="ev-description"
             label="Mô tả chi tiết sự kiện"
             required
+            maxLength={20000}
+            rows={8}
             value={description}
-            onChange={(e) => setDescription(e.target.value)}
+            onChange={setDescription}
             error={fieldErrors.description}
           />
 
@@ -251,7 +425,10 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
               label="Thời gian bắt đầu"
               required
               value={startsAt}
-              onChange={(e) => setStartsAt(e.target.value)}
+              onChange={(e) => {
+                setNowMs(Date.now());
+                setStartsAt(e.target.value);
+              }}
               error={fieldErrors.starts_at}
             />
 
@@ -275,9 +452,13 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
               error={fieldErrors.timezone}
             >
               <option value="Asia/Ho_Chi_Minh">Asia/Ho_Chi_Minh (GMT+7)</option>
-              {!['Asia/Ho_Chi_Minh', 'UTC', 'Asia/Tokyo', 'Asia/Singapore', 'America/Los_Angeles'].includes(timezone) && (
-                <option value={timezone}>{timezone}</option>
-              )}
+              {![
+                'Asia/Ho_Chi_Minh',
+                'UTC',
+                'Asia/Tokyo',
+                'Asia/Singapore',
+                'America/Los_Angeles',
+              ].includes(timezone) && <option value={timezone}>{timezone}</option>}
               <option value="UTC">UTC</option>
               <option value="Asia/Tokyo">Asia/Tokyo (GMT+9)</option>
               <option value="Asia/Singapore">Asia/Singapore (GMT+8)</option>
@@ -287,11 +468,16 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
 
           <hr className="divider" />
 
-          <h2 className="section-title" style={{ marginBottom: 4 }}>
-            Địa điểm &amp; Sức chứa
-          </h2>
+          <h2 className="section-title section-title-tight">Địa điểm &amp; Sức chứa</h2>
 
-          <div className="grid-2">
+          {capacityLockedByStartedEvent ? (
+            <Alert tone="info">
+              Sự kiện đã bắt đầu — chỉ có thể sửa thông tin chung hoặc dời giờ bắt đầu sang tương
+              lai trước khi đổi sức chứa.
+            </Alert>
+          ) : null}
+
+          <div className="grid-3">
             <SelectField
               id="ev-location-type"
               label="Hình thức tổ chức"
@@ -310,11 +496,40 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
               max={100000}
               label="Sức chứa tối đa"
               required
+              disabled={capacityLockedByStartedEvent}
               value={capacity}
               onChange={(e) => setCapacity(e.target.value)}
               error={fieldErrors.capacity}
+              hint="Sức chứa thường (công khai)."
+            />
+
+            <TextInput
+              id="ev-venue-limit"
+              type="number"
+              min={1}
+              max={100000}
+              label="Trần sức chứa địa điểm (tùy chọn)"
+              placeholder="Không giới hạn riêng"
+              disabled={capacityLockedByStartedEvent}
+              value={venueCapacityLimit}
+              onChange={(e) => setVenueCapacityLimit(e.target.value)}
+              error={fieldErrors.venue_capacity_limit}
+              hint="Giới hạn vật lý tối đa (gồm cả suất bổ sung đích danh)."
             />
           </div>
+
+          {hasCapacityOrVenueChange ? (
+            <TextareaField
+              id="ev-capacity-reason"
+              label="Lý do thay đổi sức chứa"
+              rows={2}
+              placeholder="VD: Mở thêm khu vực ghế phụ dãy sau..."
+              value={capacityChangeReason}
+              onChange={(e) => setCapacityChangeReason(e.target.value)}
+              error={fieldErrors.capacity_change_reason}
+              hint="Tùy chọn (tối đa 500 ký tự). Được ghi nhận vào nhật ký kiểm toán sức chứa."
+            />
+          ) : null}
 
           {locationType !== 'online' ? (
             <div className="grid-2">
@@ -373,7 +588,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
 
           <hr className="divider" />
 
-          <h2 className="section-title" style={{ marginBottom: 4 }}>
+          <h2 className="section-title section-title-tight">
             Cấu hình diễn giả (Call for Speakers)
           </h2>
 

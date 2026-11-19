@@ -2,13 +2,19 @@
 //! registration reason and admin review metadata in a 1:1 relationship with an
 //! `event_participations` row of type `attendee`.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, str::FromStr};
 
+use chrono::{DateTime, Utc};
 use loco_rs::prelude::*;
-use sea_orm::{DatabaseTransaction, DbBackend, FromQueryResult, QuerySelect, Statement};
+use sea_orm::{
+    prelude::DateTimeWithTimeZone, DatabaseTransaction, DbBackend, FromQueryResult, QueryOrder,
+    QuerySelect, Statement, Value,
+};
 use uuid::Uuid;
 
 pub use super::_entities::attendee_applications::{ActiveModel, Column, Entity, Model};
+use super::events::EventStatus;
+use crate::errors::AppError;
 
 pub const REASON_MIN_LENGTH: usize = 10;
 pub const REASON_MAX_LENGTH: usize = 1000;
@@ -16,10 +22,66 @@ pub const REVIEW_NOTE_MIN_LENGTH: usize = 1;
 pub const REVIEW_NOTE_MAX_LENGTH: usize = 1000;
 pub const PROMOTION_OVERRIDE_REASON_MIN_LENGTH: usize = 1;
 pub const PROMOTION_OVERRIDE_REASON_MAX_LENGTH: usize = 500;
+pub const APPROVAL_OVERRIDE_REASON_MIN_LENGTH: usize = 1;
+pub const APPROVAL_OVERRIDE_REASON_MAX_LENGTH: usize = 500;
 
 /// `attendee_applications.source_type` (design 6.5.1, `ck_attendee_applications_source_type`).
 pub const SOURCE_TYPE_DIRECT: &str = "direct";
 pub const SOURCE_TYPE_SPEAKER_FALLBACK: &str = "speaker_fallback";
+
+/// `attendee_applications.promotion_mode` (`ck_aa_promotion_mode`, v1.10).
+pub const PROMOTION_MODE_AUTO_FIFO: &str = "auto_fifo";
+pub const PROMOTION_MODE_ADMIN_FIFO: &str = "admin_fifo";
+pub const PROMOTION_MODE_ADMIN_OVERRIDE: &str = "admin_override";
+pub const PROMOTION_MODE_ADMIN_BATCH: &str = "admin_batch";
+pub const PROMOTION_MODE_TARGETED_EXTRA: &str = "targeted_extra";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromotionMode {
+    AutoFifo,
+    AdminFifo,
+    AdminOverride,
+    AdminBatch,
+    TargetedExtra,
+}
+
+impl PromotionMode {
+    pub const ALL: [Self; 5] = [
+        Self::AutoFifo,
+        Self::AdminFifo,
+        Self::AdminOverride,
+        Self::AdminBatch,
+        Self::TargetedExtra,
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::AutoFifo => PROMOTION_MODE_AUTO_FIFO,
+            Self::AdminFifo => PROMOTION_MODE_ADMIN_FIFO,
+            Self::AdminOverride => PROMOTION_MODE_ADMIN_OVERRIDE,
+            Self::AdminBatch => PROMOTION_MODE_ADMIN_BATCH,
+            Self::TargetedExtra => PROMOTION_MODE_TARGETED_EXTRA,
+        }
+    }
+}
+
+impl FromStr for PromotionMode {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            PROMOTION_MODE_AUTO_FIFO => Ok(Self::AutoFifo),
+            PROMOTION_MODE_ADMIN_FIFO => Ok(Self::AdminFifo),
+            PROMOTION_MODE_ADMIN_OVERRIDE => Ok(Self::AdminOverride),
+            PROMOTION_MODE_ADMIN_BATCH => Ok(Self::AdminBatch),
+            PROMOTION_MODE_TARGETED_EXTRA => Ok(Self::TargetedExtra),
+            other => Err(AppError::Internal(format!(
+                "unknown attendee_applications.promotion_mode in database: {other}"
+            ))),
+        }
+    }
+}
 
 /// Reconciliation counts for §19.3.6 attendee application invariants.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,11 +102,78 @@ impl AttendeeReconciliationReport {
     }
 }
 
-/// Operational metrics for pending attendee applications (design 10.14, 19.3.6 (5)).
+/// Operational metrics for pending attendee applications (design 10.14, 19.3.6 (5), FR-FAIR-05).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PendingQueueMetrics {
     pub pending_application_count: i64,
     pub pending_oldest_age_secs: i64,
+}
+
+/// Detailed live pending queue breakdown distinguishing general vs targeted extra-slot pending
+/// applications and stalled count (`FR-FAIR-03`, `FR-FAIR-05`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PendingQueueBreakdown {
+    pub pending_application_count: i64,
+    pub general_pending_count: i64,
+    pub targeted_pending_count: i64,
+    pub stalled_pending_count: i64,
+    pub pending_oldest_age_secs: i64,
+}
+
+/// Per-event stalled pending metrics (`API-30`, `API-66`, `API-85`; always `0` / `None` on
+/// started, `completed`, or `cancelled` events per `FR-FAIR-05`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct EventStalledPendingStats {
+    pub stalled_pending_count: i64,
+    pub oldest_pending_age_seconds: Option<i64>,
+}
+
+/// Compute `pending_since` (`coalesce(promoted_at, submitted_at, registered_at)`) when
+/// `participation_status == "pending"`, or `None` otherwise (`FR-FAIR-05`).
+#[must_use]
+pub fn pending_since_for(
+    participation_status: &str,
+    registered_at: DateTimeWithTimeZone,
+    app: Option<&Model>,
+) -> Option<DateTime<Utc>> {
+    if participation_status != "pending" {
+        return None;
+    }
+    let ts = app
+        .and_then(|a| a.promoted_at.or(Some(a.submitted_at)))
+        .unwrap_or(registered_at);
+    Some(ts.to_utc())
+}
+
+/// Compute `(pending_since, pending_age_seconds, is_stalled)` per `FR-FAIR-05`:
+/// `pending_age_seconds` and `is_stalled` are strictly `None` / `false` whenever the event is not
+/// `published`, has already started (`now >= event_starts_at`), the participation is not
+/// `"pending"`, or the applicant is not `active`.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn pending_age_and_stalled(
+    participation_status: &str,
+    registered_at: DateTimeWithTimeZone,
+    app: Option<&Model>,
+    event_status: EventStatus,
+    event_starts_at: DateTimeWithTimeZone,
+    applicant_active: bool,
+    now: DateTime<Utc>,
+    threshold_hours: i64,
+) -> (Option<DateTime<Utc>>, Option<i64>, bool) {
+    let Some(since) = pending_since_for(participation_status, registered_at, app) else {
+        return (None, None, false);
+    };
+    if event_status != EventStatus::Published
+        || now >= event_starts_at.to_utc()
+        || !applicant_active
+    {
+        return (Some(since), None, false);
+    }
+    let age_secs = now.signed_duration_since(since).num_seconds().max(0);
+    let threshold_secs = threshold_hours.max(1).saturating_mul(3600);
+    let is_stalled = age_secs >= threshold_secs;
+    (Some(since), Some(age_secs), is_stalled)
 }
 
 #[async_trait::async_trait]
@@ -65,6 +194,14 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
+    /// Parse `promotion_mode` into [`PromotionMode`] when present.
+    ///
+    /// # Errors
+    /// `AppError::Internal` if unknown.
+    pub fn promotion_mode_enum(&self) -> Result<Option<PromotionMode>, AppError> {
+        self.promotion_mode.as_deref().map(str::parse).transpose()
+    }
+
     /// Find attendee application by internal public UUID.
     pub async fn find_by_pid<C: ConnectionTrait>(db: &C, pid: Uuid) -> ModelResult<Option<Self>> {
         Ok(Entity::find().filter(Column::Pid.eq(pid)).one(db).await?)
@@ -102,6 +239,23 @@ impl Model {
             .filter(Column::ParticipationId.eq(participation_id))
             .lock_exclusive()
             .one(tx)
+            .await?)
+    }
+
+    /// Lock attendee applications for multiple `participation_ids` in ascending `id` order
+    /// (`5.13.2` step `(3b)`).
+    pub async fn find_by_participation_ids_for_update(
+        tx: &DatabaseTransaction,
+        participation_ids: &[i64],
+    ) -> ModelResult<Vec<Self>> {
+        if participation_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(Entity::find()
+            .filter(Column::ParticipationId.is_in(participation_ids.iter().copied()))
+            .order_by_asc(Column::Id)
+            .lock_exclusive()
+            .all(tx)
             .await?)
     }
 
@@ -159,7 +313,9 @@ impl Model {
                 "SELECT COUNT(*) AS active_participation_duplicates FROM (
                    SELECT event_id, user_id
                      FROM event_participations
-                    WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
+                    WHERE status IN (
+                       'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
+                   )
                     GROUP BY event_id, user_id
                    HAVING count(*) > 1
                  ) AS dupes",
@@ -193,7 +349,9 @@ impl Model {
                (SELECT COUNT(*) FROM (
                   SELECT event_id, user_id
                     FROM event_participations
-                   WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
+                   WHERE status IN (
+                       'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
+                   )
                    GROUP BY event_id, user_id
                   HAVING count(*) > 1
                 ) AS dupes) AS active_participation_duplicates",
@@ -210,9 +368,9 @@ impl Model {
         })
     }
 
-    /// Operational metrics for §19.3.6 (5): pending attendee application count and oldest age in seconds.
-    /// A row promoted off the waiting list ages from `promoted_at` (v1.7), others from `registered_at`.
-    /// The review queue (API-52) stays ordered by `registered_at, id`.
+    /// Operational metrics for §19.3.6 (5) & v1.10 `FR-FAIR-05`: live pending attendee application
+    /// count and oldest age in seconds across upcoming `published` events (`e.starts_at > now()`)
+    /// and `active` users only, so started/past/`completed`/`cancelled` events never skew age.
     pub async fn pending_queue_metrics<C: ConnectionTrait>(
         db: &C,
     ) -> ModelResult<PendingQueueMetrics> {
@@ -226,13 +384,22 @@ impl Model {
             DbBackend::Postgres,
             "SELECT
                COUNT(*) AS pending_application_count,
-               COALESCE(
-                 EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, ep.registered_at))))::bigint,
+               GREATEST(
+                 COALESCE(
+                   EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, a.submitted_at, ep.registered_at))))::bigint,
+                   0
+                 ),
                  0
                ) AS pending_oldest_age_secs
              FROM event_participations ep
+             JOIN events e ON e.id = ep.event_id
+             JOIN users u ON u.id = ep.user_id
              LEFT JOIN attendee_applications a ON a.participation_id = ep.id
-             WHERE ep.participation_type = 'attendee' AND ep.status = 'pending'",
+             WHERE ep.participation_type = 'attendee'
+               AND ep.status = 'pending'
+               AND e.status = 'published'
+               AND e.starts_at > now()
+               AND u.status = 'active'",
         ))
         .one(db)
         .await?
@@ -242,5 +409,221 @@ impl Model {
             pending_application_count: row.pending_application_count,
             pending_oldest_age_secs: row.pending_oldest_age_secs,
         })
+    }
+
+    /// Live pending queue breakdown separating `general` vs `targeted_extra` pending applications
+    /// and counting stalled rows (`age >= threshold_hours`) across upcoming `published` events
+    /// (`e.starts_at > now()`) and `active` users (`FR-FAIR-03`, `FR-FAIR-05`).
+    pub async fn pending_queue_breakdown<C: ConnectionTrait>(
+        db: &C,
+        threshold_hours: i64,
+    ) -> ModelResult<PendingQueueBreakdown> {
+        #[derive(Debug, FromQueryResult)]
+        struct BreakdownRow {
+            pending_application_count: i64,
+            general_pending_count: i64,
+            targeted_pending_count: i64,
+            stalled_pending_count: i64,
+            pending_oldest_age_secs: i64,
+        }
+
+        let threshold_secs = threshold_hours.max(1).saturating_mul(3600);
+        let row = BreakdownRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT
+               COUNT(*) AS pending_application_count,
+               COUNT(*) FILTER (
+                 WHERE NOT EXISTS (
+                   SELECT 1 FROM event_extra_slot_allocations esa
+                    WHERE esa.participation_id = ep.id AND esa.status = 'allocated'
+                 )
+               ) AS general_pending_count,
+               COUNT(*) FILTER (
+                 WHERE EXISTS (
+                   SELECT 1 FROM event_extra_slot_allocations esa
+                    WHERE esa.participation_id = ep.id AND esa.status = 'allocated'
+                 )
+               ) AS targeted_pending_count,
+               COUNT(*) FILTER (
+                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.promoted_at, a.submitted_at, ep.registered_at)))::bigint >= $1
+               ) AS stalled_pending_count,
+               GREATEST(
+                 COALESCE(
+                   EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, a.submitted_at, ep.registered_at))))::bigint,
+                   0
+                 ),
+                 0
+               ) AS pending_oldest_age_secs
+             FROM event_participations ep
+             JOIN events e ON e.id = ep.event_id
+             JOIN users u ON u.id = ep.user_id
+             LEFT JOIN attendee_applications a ON a.participation_id = ep.id
+             WHERE ep.participation_type = 'attendee'
+               AND ep.status = 'pending'
+               AND e.status = 'published'
+               AND e.starts_at > now()
+               AND u.status = 'active'",
+            vec![threshold_secs.into()],
+        ))
+        .one(db)
+        .await?
+        .ok_or_else(|| ModelError::Message("pending queue breakdown query returned no row".into()))?;
+
+        Ok(PendingQueueBreakdown {
+            pending_application_count: row.pending_application_count,
+            general_pending_count: row.general_pending_count,
+            targeted_pending_count: row.targeted_pending_count,
+            stalled_pending_count: row.stalled_pending_count,
+            pending_oldest_age_secs: row.pending_oldest_age_secs,
+        })
+    }
+
+    /// Batch compute `(stalled_pending_count, oldest_pending_age_seconds)` keyed by `event_id`
+    /// (`API-30`, `API-66`, `API-85`). Started, `completed`, and `cancelled` events are excluded
+    /// by `e.status = 'published' AND e.starts_at > now()`, so they default to `(0, None)`.
+    pub async fn stalled_pending_stats_by_event_ids<C: ConnectionTrait>(
+        db: &C,
+        event_ids: &[i64],
+        threshold_hours: i64,
+    ) -> ModelResult<HashMap<i64, EventStalledPendingStats>> {
+        #[derive(Debug, FromQueryResult)]
+        struct StatRow {
+            event_id: i64,
+            stalled_pending_count: i64,
+            oldest_pending_age_seconds: Option<i64>,
+        }
+
+        if event_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let threshold_secs = threshold_hours.max(1).saturating_mul(3600);
+        let rows = StatRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT
+               ep.event_id,
+               COUNT(*) FILTER (
+                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.promoted_at, a.submitted_at, ep.registered_at)))::bigint >= $2
+               ) AS stalled_pending_count,
+               GREATEST(
+                 EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, a.submitted_at, ep.registered_at))))::bigint,
+                 0
+               ) AS oldest_pending_age_seconds
+             FROM event_participations ep
+             JOIN events e ON e.id = ep.event_id
+             JOIN users u ON u.id = ep.user_id
+             LEFT JOIN attendee_applications a ON a.participation_id = ep.id
+             WHERE ep.event_id = ANY($1::bigint[])
+               AND ep.participation_type = 'attendee'
+               AND ep.status = 'pending'
+               AND e.status = 'published'
+               AND e.starts_at > now()
+               AND u.status = 'active'
+             GROUP BY ep.event_id",
+            vec![Value::from(event_ids.to_vec()), threshold_secs.into()],
+        ))
+        .all(db)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                (
+                    r.event_id,
+                    EventStalledPendingStats {
+                        stalled_pending_count: r.stalled_pending_count,
+                        oldest_pending_age_seconds: r.oldest_pending_age_seconds,
+                    },
+                )
+            })
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn promotion_mode_round_trips_and_stalled_helper_excludes_past_events() {
+        for m in PromotionMode::ALL {
+            assert_eq!(m.as_str().parse::<PromotionMode>().unwrap(), m);
+        }
+        assert!("manual".parse::<PromotionMode>().is_err());
+
+        let now = Utc::now();
+        let reg_at: DateTimeWithTimeZone = (now - chrono::Duration::hours(60)).into();
+        let future: DateTimeWithTimeZone = (now + chrono::Duration::hours(5)).into();
+        let past: DateTimeWithTimeZone = (now - chrono::Duration::seconds(1)).into();
+
+        // Live published upcoming + active user + 60h >= 48h -> stalled
+        let (since, age, stalled) = pending_age_and_stalled(
+            "pending",
+            reg_at,
+            None,
+            EventStatus::Published,
+            future,
+            true,
+            now,
+            48,
+        );
+        assert!(since.is_some());
+        assert_eq!(age, Some(60 * 3600));
+        assert!(stalled);
+
+        // Started published event -> age = None, stalled = false
+        let (since_past, age_past, stalled_past) = pending_age_and_stalled(
+            "pending",
+            reg_at,
+            None,
+            EventStatus::Published,
+            past,
+            true,
+            now,
+            48,
+        );
+        assert!(since_past.is_some());
+        assert!(age_past.is_none());
+        assert!(!stalled_past);
+
+        // Completed / cancelled / suspended / non-pending -> never stalled
+        let (_, age_comp, stalled_comp) = pending_age_and_stalled(
+            "pending",
+            reg_at,
+            None,
+            EventStatus::Completed,
+            past,
+            true,
+            now,
+            48,
+        );
+        assert!(age_comp.is_none());
+        assert!(!stalled_comp);
+
+        let (_, age_susp, stalled_susp) = pending_age_and_stalled(
+            "pending",
+            reg_at,
+            None,
+            EventStatus::Published,
+            future,
+            false,
+            now,
+            48,
+        );
+        assert!(age_susp.is_none());
+        assert!(!stalled_susp);
+
+        let (since_reg, age_reg, stalled_reg) = pending_age_and_stalled(
+            "registered",
+            reg_at,
+            None,
+            EventStatus::Published,
+            future,
+            true,
+            now,
+            48,
+        );
+        assert!(since_reg.is_none());
+        assert!(age_reg.is_none());
+        assert!(!stalled_reg);
     }
 }

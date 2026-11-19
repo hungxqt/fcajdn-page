@@ -9,4 +9,5 @@ mod users;
 
 mod event_tickets;
 
+mod attendance_insights;
 mod event_check_ins;

@@ -1,6 +1,27 @@
 # Runbook: Failed Notification & Auth Emails
 
-Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_pending_stale_1h_gt_0`, or when `deploy/monitoring/queries.sql` shows growing `email_notifications` rows in `failed` or overdue `pending`. Since v1.4, `email_notifications` includes both broadcast `event_published` notifications and single-recipient transactional emails (`attendee_application_received`, `attendee_application_reviewed`).
+Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_pending_stale_1h_gt_0`, or when `deploy/monitoring/queries.sql` shows growing `email_notifications` rows in `failed` or overdue `pending`.
+
+`email_notifications` covers **15 notification types** across two delivery families (all honoring the `v1.6` `require_email_ownership_for_event_emails` policy), alongside **5 `AuthEmailWorker` authentication email kinds** (`verification`, `password_reset`, `email_ownership`, and Wave 2 `v1.11` `email_change_confirm` & `email_change_notice`):
+1. **Opt-in marketing broadcast (1 type — honors `notification_preferences` and includes RFC 8058 unsubscribe):**
+   - `event_published` (`outbox_events.event_type = 'event.published'`)
+2. **Transactional event, participant & ops lifecycle emails (14 types — ignore marketing preferences, omit unsubscribe links, never embed `online_url`, `review_note`, `grant_reason`, `cancellation_reason`, or applicant `reason`):**
+   - **Keyset fan-out (4 types):**
+     - `event_cancelled` (`event.cancelled` — active `registered`, `approved`, `pending`, `waitlisted`, `revision_requested` participants when `API-35` cancels a published event)
+     - `event_schedule_changed` (`event.schedule_changed` — confirmed `attendee/registered` and `speaker/approved` participants when `API-32` changes material time/venue fields on a published future event, fenced by `events.schedule_revision`)
+     - `event_reminder_24h` (`event.reminder_24h` — confirmed `attendee/registered` and `speaker/approved` participants enqueued by scheduled task `enqueue_event_reminders` within `(now + 60m, now + 24h]` or manually via `API-105`)
+     - `admin_stalled_pending_alert` (`admin.stalled_pending_alert`, `v1.10` — active `admin` accounts alerted on a 24h cooldown bucket by `reconcile_waitlist` when a published future event has `stalled` pending attendee applications; zero applicant PII)
+   - **Single-recipient transactional (10 types):**
+     - `attendee_application_received` (`attendee_application.received`)
+     - `attendee_application_reviewed` (`attendee_application.reviewed`)
+     - `waitlist_joined` (`waitlist.joined`)
+     - `waitlist_promoted` (`waitlist.promoted`)
+     - `speaker_fallback_unavailable` (`speaker_fallback.unavailable`)
+     - `speaker_submission_received` (`speaker_submission.received`)
+     - `speaker_submission_reviewed` (`speaker_submission.reviewed`)
+     - `extra_slot_allocated` (`extra_slot.allocated`, `v1.10` — informs recipient their registration received a targeted review slot and remains `pending` final approval)
+     - `speaker_submission_revoked` (`speaker_submission.revoked`, `v1.11` — informs speaker when Admin revokes an approved talk via `API-98`)
+     - `speaker_submission_revision_requested` (`speaker_submission.revision_requested`, `v1.11` — informs speaker when Admin requests proposal revisions via `API-99`, deduplicated per `revision_count`)
 
 ## 1. Triage (Read-Only)
 
@@ -9,12 +30,29 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec -T \
      postgres psql -U app_owner -d event_platform < deploy/monitoring/queries.sql
    ```
-   Or query the admin endpoints (#43 summary, #44 list) with an admin JWT:
-   - `GET /api/v1/admin/events/<event_id>/notification-summary`
-   - `GET /api/v1/admin/email-notifications?status=failed&page=1&per_page=50`
-     (Returns masked emails `l***@example.com`, `attempts`, `last_error_code`, and `last_error`.)
-   Note: rows marked `status = 'skipped'` with `skipped_reason` in `'event_not_published'`, `'application_status_changed'` (applicant withdrew/cancelled or decision changed before dispatch), `'opted_out'`, `'user_inactive'`, or `'email_ownership_unproven'` (when `require_email_ownership_for_event_emails = true` and the user has not proven mailbox ownership) are normal terminal states and must **not** be retried or auto-replayed (even if the user later proves ownership or an admin disables the policy).
-2. Check worker logs for structured SMTP errors (`outcome`, `error_code`, `email_notification_id`):
+   Or query the admin endpoints (`API-37` summary for `event_published` fan-out, `API-47` list across all 15 types, and `API-101` `/admin/health` snapshot) with an admin JWT:
+   - `GET /api/v1/admin/events/<event_id>/notification-summary` *(scoped to `event_published` broadcast metrics)*
+   - `GET /api/v1/admin/email-notifications?status=failed&page=1&page_size=50` *(omitting `status` defaults to `failed`; pass `status=all` to inspect `pending`, `sending`, `sent`, `failed`, and `skipped` together, and optional `notification_type=<type>` to filter any of the 15 types; returns masked emails `l***@example.com`, `attempts`, `skipped_reason`, `last_error_code`, and `last_error`.)*
+2. **Terminal `skipped` rows (`status = 'skipped'`) — DO NOT AUTO-RETRY BLINDLY:**
+   Rows marked `status = 'skipped'` are intentional pre-SMTP guards evaluated by `SendEmailNotificationWorker::recheck_and_render` and are never auto-replayed by background sweeps (an Admin may intentionally re-send an individual row via `API-106` `/resend` **only** after the underlying eligibility precondition is satisfied):
+
+   | `skipped_reason` | Triggering Condition | Applies To |
+   |---|---|---|
+   | `event_not_published` | Event is no longer `'published'` at send time | All types **except** `event_cancelled` (expects `'cancelled'`) and `speaker_fallback_unavailable` (allows any status) |
+   | `event_status_changed` | Event status is not `'cancelled'` when attempting to send cancellation notice | `event_cancelled` |
+   | `event_already_started` | `events.starts_at <= now()` reached before SMTP send | `event_schedule_changed`, `event_reminder_24h`, `extra_slot_allocated`, `admin_stalled_pending_alert`, `speaker_submission_revision_requested` |
+   | `superseded_schedule_revision` | `events.schedule_revision` advanced past the email's revision due to a newer schedule/venue edit | `event_schedule_changed` |
+   | `application_status_changed` | Attendee application / waitlist entry left expected state (`pending`, `waitlisted`, `registered`, `rejected`) before send | `attendee_application_received`, `attendee_application_reviewed`, `waitlist_joined`, `waitlist_promoted` |
+   | `allocation_status_changed` | Targeted extra-slot allocation left `'allocated'` or participation left `'pending'` before send (`v1.10`) | `extra_slot_allocated` |
+   | `stalled_backlog_cleared` | All stalled `pending` applications on the event were reviewed/cleared before send (`v1.10`) | `admin_stalled_pending_alert` |
+   | `submission_status_changed` | Speaker proposal left expected state (`'pending'`, reviewed decision, `'revoked'`, or `'revision_requested'` with matching `revision_count`) before send | `speaker_submission_received`, `speaker_submission_reviewed`, `speaker_submission_revoked`, `speaker_submission_revision_requested` |
+   | `participation_status_changed` | Recipient cancelled/withdrew and no longer holds an eligible participation on the event | `event_cancelled`, `event_schedule_changed`, `event_reminder_24h` |
+   | `fallback_status_changed` | Fallback row is no longer `'unavailable'` | `speaker_fallback_unavailable` |
+   | `opted_out` | User disabled `event_published` marketing preference before send | `event_published` only |
+   | `user_inactive` | User is `suspended`/`deactivated` or lacks `email_verified_at` | All 15 types |
+   | `email_ownership_unproven` | `require_email_ownership_for_event_emails = true` (`v1.6`) and `email_ownership_verified_at IS NULL` | All 15 types (never auto-replayed by background workers even if policy is later disabled or user later proves ownership) |
+
+3. Check worker logs for structured SMTP errors (`outcome`, `error_code`, `email_notification_id`):
    ```sh
    docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod logs --no-log-prefix --tail=200 worker \
      | jq 'select(.fields.outcome == "retry" or .fields.outcome == "failed" or .fields.error_code != null)'
@@ -32,12 +70,21 @@ Use this runbook when `ops_report` triggers `email_failed_1h_gt_5pct` or `email_
 
 ## 3. Recover Stale or Abandoned Rows
 
-### Single Row via Admin API (#45)
-For an individual failed email notification:
-```sh
-curl -fsS -X POST "https://<host>/api/v1/admin/email-notifications/<notification_pid>/retry" \
-  -H "Authorization: Bearer <admin-jwt>"
-```
+### Single Row Retry (`API-48`) or Manual Resend / Dispatch (`API-103..106`, Wave 2 `v1.11`)
+- **Failed-only retry (`API-48`)**:
+  ```sh
+  curl -fsS -X POST "https://<host>/api/v1/admin/email-notifications/<notification_pid>/retry" \
+    -H "Authorization: Bearer <admin-jwt>"
+  ```
+- **Manual resend of `sent`, `failed`, or newly eligible `skipped` rows (`API-106`, `/admin/notifications` `"Gửi lại"`)**:
+  ```sh
+  curl -fsS -X POST "https://<host>/api/v1/admin/email-notifications/<notification_pid>/resend" \
+    -H "Authorization: Bearer <admin-jwt>"
+  ```
+  `API-106` synchronously validates live DB state and `v1.6` ownership/opt-in rules (`409` if still ineligible), and automatically mints a fresh `Message-ID` when re-sending a previously `sent` row so Gmail/Exchange delivers the new copy instead of deduplicating it.
+- **Template preview, `[THỬ NGHIỆM]` SMTP test send, and operational manual dispatch (`API-103..105`, `ManualEmailModal` in `/admin/notifications`, `/admin/users/:id`, `/admin/events/:id`)**:
+  - `POST /api/v1/admin/emails/preview` (`API-103`) & `POST /api/v1/admin/emails/send-test` (`API-104`, restricted to active Admin recipients in production when `settings.admin_manual_email.test_allow_any_recipient = false`) verify Tera rendering and live SMTP connectivity with zero domain side effects.
+  - `POST /api/v1/admin/emails/dispatch` (`API-105`) dispatches operational auth emails (bumping generation + enqueueing `AuthEmailWorker` with zero raw token exposure) or event/participation emails after verifying live DB state preconditions.
 
 ### Bulk Retry via SQL (as `app_owner` or `app_runtime`)
 Only after fixing the root SMTP/DNS/quota issue, re-queue transient `failed` rows (leave permanently bounced addresses alone):

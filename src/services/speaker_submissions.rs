@@ -31,16 +31,20 @@ use crate::{
         _entities::{
             attendee_applications,
             event_participations::{self, Relation as ParticipationRelation},
-            events, speaker_submission_fallbacks,
+            events, speaker_submission_fallbacks, speaker_submission_files,
             speaker_submissions::{self, Relation as SubmissionRelation},
             users,
         },
         attendee_applications::SOURCE_TYPE_SPEAKER_FALLBACK,
+        email_notifications::SpeakerReviewDecision,
         event_participations::{ParticipationType, SpeakerParticipationStatus, ACTIVE_STATUSES},
         events::EventStatus,
         speaker_profiles,
         speaker_submission_fallbacks::{IntentStatus, Model as FallbackModel, OutcomeReason},
-        speaker_submissions::{MAX_TAGS_COUNT, REVIEW_NOTE_MAX_LENGTH, REVIEW_NOTE_MIN_LENGTH},
+        speaker_submissions::{
+            MAX_DISPLAY_ORDER, MAX_TAGS_COUNT, REVIEW_NOTE_MAX_LENGTH, REVIEW_NOTE_MIN_LENGTH,
+            SESSION_ROOM_MAX_LENGTH,
+        },
     },
     services::{
         begin_locking_tx, fetch_page, outbox,
@@ -99,6 +103,8 @@ pub struct NewProposalInput {
     /// Opt in to an attendee fallback application if this proposal is rejected (v1.7, D5).
     pub attendee_fallback_requested: Option<bool>,
     pub attendee_fallback_reason: Option<String>,
+    /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing (defaults `false`).
+    pub speaker_share_slides: Option<bool>,
 }
 
 /// Patch proposal input payload.
@@ -114,6 +120,37 @@ pub struct UpdateProposalInput {
     /// keeps it (v1.7, D5).
     pub attendee_fallback_requested: Option<bool>,
     pub attendee_fallback_reason: Option<String>,
+    /// Wave 1 Feature 2: `None` leaves `speaker_share_slides` unchanged.
+    pub speaker_share_slides: Option<bool>,
+}
+
+/// Admin schedule & two-party slide-sharing patch payload (`API-73`).
+#[derive(Debug, Default)]
+pub struct AdminScheduleAndSharingPatch {
+    pub session_starts_at: Option<Option<chrono::DateTime<Utc>>>,
+    pub session_ends_at: Option<Option<chrono::DateTime<Utc>>>,
+    pub session_room: Option<Option<String>>,
+    pub display_order: Option<i32>,
+    pub admin_share_slides_approved: Option<bool>,
+}
+
+impl AdminScheduleAndSharingPatch {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.session_starts_at.is_none()
+            && self.session_ends_at.is_none()
+            && self.session_room.is_none()
+            && self.display_order.is_none()
+            && self.admin_share_slides_approved.is_none()
+    }
+
+    #[must_use]
+    pub const fn has_schedule_fields(&self) -> bool {
+        self.session_starts_at.is_some()
+            || self.session_ends_at.is_some()
+            || self.session_room.is_some()
+            || self.display_order.is_some()
+    }
 }
 
 /// Attendee fallback state of a submission after a service call, for the `attendee_fallback`
@@ -373,6 +410,9 @@ pub async fn submit_proposal(
     ),
     AppError,
 > {
+    if actor.status == AccountStatus::Deactivated {
+        return Err(AppError::AccountDeactivated);
+    }
     if actor.status != AccountStatus::Active {
         return Err(AppError::Forbidden);
     }
@@ -479,6 +519,7 @@ pub async fn submit_proposal(
         reviewed_by: Set(None),
         reviewed_at: Set(None),
         review_note: Set(None),
+        speaker_share_slides: Set(input.speaker_share_slides.unwrap_or(false)),
         ..Default::default()
     };
     let submission = sub_model.insert(&tx).await?;
@@ -488,7 +529,12 @@ pub async fn submit_proposal(
         None => None,
     };
 
+    let outbox_id = outbox::insert_speaker_submission_received(&tx, submission.id).await?;
+
     tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
 
     tracing::info!(
         submission_pid = %submission.pid,
@@ -524,6 +570,13 @@ pub async fn edit_pending_proposal(
     ),
     AppError,
 > {
+    if actor.status == AccountStatus::Deactivated {
+        return Err(AppError::AccountDeactivated);
+    }
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+
     let pid = parse_pid(submission_pid)?;
     let settings = AppSettings::get(ctx)?;
     let fallback_patch = parse_edit_fallback(
@@ -561,31 +614,45 @@ pub async fn edit_pending_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    if part.status != "pending" {
-        return Err(AppError::SubmissionNotPending {
-            status: Some(part.status),
-        });
-    }
+    let is_revision = match part.status.as_str() {
+        "pending" => false,
+        "revision_requested" => true,
+        _ => {
+            return Err(AppError::SubmissionNotPending {
+                status: Some(part.status),
+            });
+        }
+    };
 
     let event_status = event.status_enum()?;
-    if event_status == EventStatus::Cancelled {
-        return Err(AppError::EventNotOpenForSpeakerApplications {
-            reason: "cancelled",
-        });
+    match event_status {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            });
+        }
+        EventStatus::Completed => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "completed",
+            });
+        }
+        EventStatus::Published => {}
     }
-    if event_status == EventStatus::Completed {
-        return Err(AppError::EventNotOpenForSpeakerApplications {
-            reason: "completed",
-        });
-    }
-    if !event.speaker_applications_enabled {
-        return Err(AppError::EventNotOpenForSpeakerApplications { reason: "disabled" });
-    }
-    let deadline = event
-        .speaker_application_closes_at
-        .unwrap_or(event.starts_at);
-    if Utc::now() >= deadline {
-        return Err(AppError::EventNotOpenForSpeakerApplications { reason: "closed" });
+    if is_revision {
+        if Utc::now() >= event.starts_at {
+            return Err(AppError::EventNotOpenForSpeakerApplications { reason: "started" });
+        }
+    } else {
+        if !event.speaker_applications_enabled {
+            return Err(AppError::EventNotOpenForSpeakerApplications { reason: "disabled" });
+        }
+        let deadline = event
+            .speaker_application_closes_at
+            .unwrap_or(event.starts_at);
+        if Utc::now() >= deadline {
+            return Err(AppError::EventNotOpenForSpeakerApplications { reason: "closed" });
+        }
     }
 
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
@@ -611,6 +678,9 @@ pub async fn edit_pending_proposal(
     }
     if let Some(notes) = patch.notes_to_admin {
         am.notes_to_admin = Set(notes);
+    }
+    if let Some(share) = patch.speaker_share_slides {
+        am.speaker_share_slides = Set(share);
     }
     am.updated_at = Set(Utc::now().fixed_offset());
     let updated_sub = am.update(&tx).await?;
@@ -639,6 +709,347 @@ pub async fn edit_pending_proposal(
             fallback,
             activated_participation: None,
         },
+    ))
+}
+
+struct LockedAdminSubmission {
+    event: events::Model,
+    part: event_participations::Model,
+    sub: speaker_submissions::Model,
+    fallback: Option<FallbackModel>,
+    applicant: users::Model,
+    admin_row: users::Model,
+}
+
+fn validate_review_note(review_note: String, msg: &'static str) -> Result<String, AppError> {
+    let trimmed = review_note.trim();
+    let note_len = trimmed.chars().count();
+    if !(REVIEW_NOTE_MIN_LENGTH..=REVIEW_NOTE_MAX_LENGTH).contains(&note_len) {
+        return Err(AppError::validation("review_note", "invalid_length", msg));
+    }
+    Ok(trimmed.to_string())
+}
+
+async fn lock_submission_for_admin_action(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    submission_pid: &str,
+) -> Result<LockedAdminSubmission, AppError> {
+    let pid = parse_pid(submission_pid)?;
+    let sub_pre = speaker_submissions::Model::find_by_pid(tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part_pre = event_participations::Entity::find_by_id(sub_pre.participation_id)
+        .one(tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // Strict lock order:
+    // 1. events FOR UPDATE -> 2. event_participations FOR UPDATE -> 3. speaker_submissions FOR UPDATE
+    // -> 4. speaker_submission_fallbacks FOR UPDATE -> 5. users FOR SHARE (id ASC).
+    let event = events::Entity::find_by_id(part_pre.event_id)
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part_pre.id)
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let sub = speaker_submissions::Model::find_by_pid_for_update(tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let fallback = FallbackModel::find_by_submission_id_for_update(tx, sub.id).await?;
+
+    let user_ids = if admin.id == part.user_id {
+        vec![admin.id]
+    } else if admin.id < part.user_id {
+        vec![admin.id, part.user_id]
+    } else {
+        vec![part.user_id, admin.id]
+    };
+    let users_rows = users::Model::find_by_ids_for_share(tx, &user_ids).await?;
+    let applicant = users_rows
+        .iter()
+        .find(|u| u.id == part.user_id)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    let admin_row = users_rows
+        .iter()
+        .find(|u| u.id == admin.id)
+        .cloned()
+        .ok_or(AppError::Unauthorized)?;
+
+    if admin_row.role()? != crate::authz::Role::Admin
+        || admin_row.account_status()? != AccountStatus::Active
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    // Self-review prevention MUST run before idempotency and state checks.
+    if admin.id == part.user_id {
+        return Err(AppError::CannotReviewOwnSubmission);
+    }
+    if !policies::can_review_submission(admin, part.user_id) {
+        return Err(AppError::Forbidden);
+    }
+
+    Ok(LockedAdminSubmission {
+        event,
+        part,
+        sub,
+        fallback,
+        applicant,
+        admin_row,
+    })
+}
+
+/// Revoke an approved speaker submission (`API-93`, `Q42`).
+///
+/// Lock order: `events FOR UPDATE` -> `event_participations FOR UPDATE` ->
+/// `speaker_submissions FOR UPDATE` -> `speaker_submission_fallbacks FOR UPDATE` -> `users FOR SHARE`.
+/// Self-review check runs before idempotency (`403 cannot_review_own_submission`).
+pub async fn admin_revoke(
+    ctx: &AppContext,
+    admin: &Actor,
+    submission_pid: &str,
+    review_note: String,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<users::Model>,
+        FallbackSnapshot,
+    ),
+    AppError,
+> {
+    if admin.status == AccountStatus::Deactivated {
+        return Err(AppError::AccountDeactivated);
+    }
+    if !policies::can_review_submissions(admin.role) || admin.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    let review_note = validate_review_note(review_note, "Lý do thu hồi phải từ 1 đến 1000 ký tự.")?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let LockedAdminSubmission {
+        mut event,
+        part,
+        sub,
+        fallback,
+        applicant,
+        admin_row,
+    } = lock_submission_for_admin_action(&tx, admin, submission_pid).await?;
+
+    if part.participation_type != ParticipationType::Speaker.as_str() {
+        return Err(AppError::NotFound);
+    }
+
+    // Idempotent 200 if already revoked
+    if part.status == "revoked" {
+        let reviewer = if let Some(r_id) = sub.reviewed_by {
+            users::Entity::find_by_id(r_id).one(&tx).await?
+        } else {
+            None
+        };
+        let snapshot = snapshot_of(&tx, fallback).await?;
+        tx.commit().await?;
+        return Ok((sub, part, event, applicant, reviewer, snapshot));
+    }
+
+    if part.status != "approved" {
+        return Err(AppError::InvalidStateTransition {
+            from: part.status,
+            to: "revoked".to_string(),
+        });
+    }
+
+    match event.status_enum()? {
+        EventStatus::Draft => {
+            return Err(AppError::InvalidStateTransition {
+                from: part.status,
+                to: "revoked".to_string(),
+            });
+        }
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            });
+        }
+        EventStatus::Completed => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "completed",
+            });
+        }
+        EventStatus::Published => {}
+    }
+    if Utc::now() >= event.starts_at {
+        return Err(AppError::EventNotOpenForSpeakerApplications { reason: "started" });
+    }
+
+    // 1. Update participation
+    let now = Utc::now().fixed_offset();
+    let mut part_am = part.into_active_model();
+    part_am.status = Set("revoked".to_string());
+    part_am.updated_at = Set(now);
+    let updated_part = part_am.update(&tx).await?;
+
+    // 2. Update submission
+    let mut sub_am = sub.into_active_model();
+    sub_am.reviewed_by = Set(Some(admin.id));
+    sub_am.reviewed_at = Set(Some(now));
+    sub_am.review_note = Set(Some(review_note));
+    sub_am.updated_at = Set(now);
+    let updated_sub = sub_am.update(&tx).await?;
+
+    // 3. Decrement speaker counter, clear any legacy requested fallback, and enqueue outbox row
+    drop_speaker_counter(&tx, event.id).await?;
+    event.approved_speaker_count -= 1;
+
+    let fallback = resolve_if_requested(&tx, fallback, OutcomeReason::SpeakerApproved).await?;
+    let snapshot = snapshot_of(&tx, fallback).await?;
+    let outbox_id = outbox::insert_speaker_submission_revoked(&tx, updated_sub.id).await?;
+
+    tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+
+    tracing::info!(
+        submission_pid = %updated_sub.pid,
+        admin_pid = %admin.pid,
+        "approved speaker submission revoked"
+    );
+
+    Ok((
+        updated_sub,
+        updated_part,
+        event,
+        applicant,
+        Some(admin_row),
+        snapshot,
+    ))
+}
+
+/// Request changes on a pending speaker submission (`API-94`: `pending -> revision_requested`).
+/// Keeps any `requested` attendee fallback row untouched so multi-round revisions continue seamlessly.
+pub async fn admin_request_changes(
+    ctx: &AppContext,
+    admin: &Actor,
+    submission_pid: &str,
+    review_note: String,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<users::Model>,
+        FallbackSnapshot,
+    ),
+    AppError,
+> {
+    if admin.status == AccountStatus::Deactivated {
+        return Err(AppError::AccountDeactivated);
+    }
+    if !policies::can_review_submissions(admin.role) || admin.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+    let review_note = validate_review_note(
+        review_note,
+        "Nội dung yêu cầu chỉnh sửa phải từ 1 đến 1000 ký tự.",
+    )?;
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let LockedAdminSubmission {
+        event,
+        part,
+        sub,
+        fallback,
+        applicant,
+        admin_row,
+    } = lock_submission_for_admin_action(&tx, admin, submission_pid).await?;
+
+    if part.participation_type != ParticipationType::Speaker.as_str() {
+        return Err(AppError::NotFound);
+    }
+    if part.status != "pending" {
+        return Err(AppError::InvalidStateTransition {
+            from: part.status,
+            to: "revision_requested".to_string(),
+        });
+    }
+
+    match event.status_enum()? {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            });
+        }
+        EventStatus::Completed => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "completed",
+            });
+        }
+        EventStatus::Published => {}
+    }
+    if Utc::now() >= event.starts_at {
+        return Err(AppError::EventNotOpenForSpeakerApplications { reason: "started" });
+    }
+    if applicant.account_status()? != AccountStatus::Active {
+        return Err(AppError::ApplicantNotActive);
+    }
+
+    let now = Utc::now().fixed_offset();
+    let next_revision = sub
+        .revision_count
+        .checked_add(1)
+        .ok_or_else(|| AppError::Internal("revision_count overflow".to_string()))?;
+
+    let mut part_am = part.into_active_model();
+    part_am.status = Set("revision_requested".to_string());
+    part_am.updated_at = Set(now);
+    let updated_part = part_am.update(&tx).await?;
+
+    let mut sub_am = sub.into_active_model();
+    sub_am.reviewed_by = Set(Some(admin.id));
+    sub_am.reviewed_at = Set(Some(now));
+    sub_am.review_note = Set(Some(review_note));
+    sub_am.revision_count = Set(next_revision);
+    sub_am.updated_at = Set(now);
+    let updated_sub = sub_am.update(&tx).await?;
+
+    let snapshot = snapshot_of(&tx, fallback).await?;
+    let outbox_id = outbox::insert_speaker_submission_revision_requested(
+        &tx,
+        updated_sub.id,
+        updated_sub.revision_count,
+    )
+    .await?;
+
+    tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
+
+    tracing::info!(
+        submission_pid = %updated_sub.pid,
+        admin_pid = %admin.pid,
+        revision_count = updated_sub.revision_count,
+        "speaker submission revision requested"
+    );
+
+    Ok((
+        updated_sub,
+        updated_part,
+        event,
+        applicant,
+        Some(admin_row),
+        snapshot,
     ))
 }
 
@@ -729,6 +1140,10 @@ pub async fn withdraw_proposal(
     ),
     AppError,
 > {
+    if actor.status == AccountStatus::Deactivated {
+        return Err(AppError::AccountDeactivated);
+    }
+
     let pid = parse_pid(submission_pid)?;
 
     let sub = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
@@ -769,9 +1184,9 @@ pub async fn withdraw_proposal(
         return Ok((sub, part, event, snapshot));
     }
 
-    if part.status == "rejected" {
+    if matches!(part.status.as_str(), "rejected" | "revoked") {
         return Err(AppError::SubmissionNotPending {
-            status: Some("rejected".to_string()),
+            status: Some(part.status),
         });
     }
 
@@ -798,7 +1213,7 @@ pub async fn withdraw_proposal(
     // speaker_submissions FOR UPDATE -> speaker_submission_fallbacks FOR UPDATE.
     let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
 
-    let was_pending = part.status == "pending";
+    let was_pending = matches!(part.status.as_str(), "pending" | "revision_requested");
     if part.status == "approved" {
         drop_speaker_counter(&tx, event.id).await?;
         event.approved_speaker_count -= 1;
@@ -826,6 +1241,123 @@ pub async fn withdraw_proposal(
     );
 
     Ok((sub, updated_part, event, snapshot))
+}
+
+/// Resubmit a `revision_requested` speaker proposal (`API-95`: `revision_requested -> pending`).
+/// Allowed right up to `event.starts_at` (even after `speaker_application_closes_at` has closed);
+/// repeating on an already-`pending` revised proposal before `event.starts_at` is an idempotent 200.
+pub async fn resubmit_proposal(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        FallbackSnapshot,
+    ),
+    AppError,
+> {
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
+    }
+
+    let pid = parse_pid(submission_pid)?;
+    let sub_pre = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part_pre = event_participations::Entity::find_by_id(sub_pre.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !policies::can_view_own_participation(actor.id, part_pre.user_id) {
+        return Err(AppError::NotFound);
+    }
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    // Lock order: events FOR UPDATE -> event_participations FOR UPDATE -> speaker_submissions FOR UPDATE
+    // -> speaker_submission_fallbacks FOR UPDATE -> users FOR SHARE.
+    let event = events::Entity::find_by_id(part_pre.event_id)
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part_pre.id)
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !policies::can_view_own_participation(actor.id, part.user_id)
+        || part.participation_type != ParticipationType::Speaker.as_str()
+    {
+        return Err(AppError::NotFound);
+    }
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
+    let user_rows = users::Model::find_by_ids_for_share(&tx, &[part.user_id]).await?;
+    let owner = user_rows.into_iter().next().ok_or(AppError::NotFound)?;
+    match owner.account_status()? {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
+    }
+
+    match event.status_enum()? {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            });
+        }
+        EventStatus::Completed => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "completed",
+            });
+        }
+        EventStatus::Published => {}
+    }
+    if Utc::now() >= event.starts_at {
+        return Err(AppError::EventNotOpenForSpeakerApplications { reason: "started" });
+    }
+
+    if part.status == "pending" && sub.revision_count > 0 {
+        let snapshot = snapshot_of(&tx, fallback).await?;
+        tx.commit().await?;
+        return Ok((sub, part, event, snapshot));
+    }
+    if part.status != "revision_requested" {
+        return Err(AppError::InvalidStateTransition {
+            from: part.status,
+            to: "pending".to_string(),
+        });
+    }
+
+    let now = Utc::now().fixed_offset();
+    let mut part_am = part.into_active_model();
+    part_am.status = Set("pending".to_string());
+    part_am.updated_at = Set(now);
+    let updated_part = part_am.update(&tx).await?;
+
+    let mut sub_am = sub.into_active_model();
+    sub_am.updated_at = Set(now);
+    let updated_sub = sub_am.update(&tx).await?;
+
+    let snapshot = snapshot_of(&tx, fallback).await?;
+    tx.commit().await?;
+
+    tracing::info!(
+        submission_pid = %updated_sub.pid,
+        actor_pid = %actor.pid,
+        revision_count = updated_sub.revision_count,
+        "speaker proposal resubmitted after revision"
+    );
+
+    Ok((updated_sub, updated_part, event, snapshot))
 }
 
 /// Admin approve proposal (API-40).
@@ -930,7 +1462,7 @@ pub async fn admin_approve(
         return Ok((sub, part, event, applicant, reviewer, snapshot));
     }
 
-    if part.status != "pending" {
+    if !matches!(part.status.as_str(), "pending" | "revision_requested") {
         return Err(AppError::SubmissionNotPending {
             status: Some(part.status),
         });
@@ -987,7 +1519,17 @@ pub async fn admin_approve(
 
     crate::models::event_tickets::Model::issue_in_tx(&tx, &updated_part).await?;
 
+    let outbox_id = outbox::insert_speaker_submission_reviewed(
+        &tx,
+        updated_sub.id,
+        SpeakerReviewDecision::Approved,
+    )
+    .await?;
+
     tx.commit().await?;
+    if let Some(id) = outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
 
     tracing::info!(
         submission_pid = %updated_sub.pid,
@@ -1120,7 +1662,7 @@ pub async fn admin_reject(
         return Ok((sub, part, event, applicant, reviewer, snapshot));
     }
 
-    if part.status != "pending" {
+    if !matches!(part.status.as_str(), "pending" | "revision_requested") {
         return Err(AppError::SubmissionNotPending {
             status: Some(part.status),
         });
@@ -1151,8 +1693,7 @@ pub async fn admin_reject(
     sub_am.updated_at = Set(now);
     let updated_sub = sub_am.update(&tx).await?;
 
-    let mut outbox_id = None;
-    let fallback = match fallback {
+    let (fallback, outbox_id) = match fallback {
         Some(fb) if fb.intent_status == IntentStatus::Requested.as_str() => {
             let (fb, id) = activate_fallback(
                 &tx,
@@ -1165,10 +1706,17 @@ pub async fn admin_reject(
                 fb,
             )
             .await?;
-            outbox_id = id;
-            Some(fb)
+            (Some(fb), id)
         }
-        other => other,
+        other => {
+            let id = outbox::insert_speaker_submission_reviewed(
+                &tx,
+                updated_sub.id,
+                SpeakerReviewDecision::Rejected,
+            )
+            .await?;
+            (other, id)
+        }
     };
     let snapshot = snapshot_of(&tx, fallback).await?;
 
@@ -1247,9 +1795,9 @@ async fn activate_fallback(
         return Ok((fb, outbox_id));
     }
 
-    // Case A: a free seat and nobody ahead on the waiting list -> `pending`.
-    // Case B: full, or the waiting list is not empty -> `waitlisted` (no overtaking).
-    let case_a = event.registered_count < event.capacity
+    // Case A: a free general seat and nobody ahead on the waiting list -> `pending`.
+    // Case B: general capacity full, or the waiting list is not empty -> `waitlisted` (no overtaking).
+    let case_a = event.general_registered_count < event.capacity
         && waitlist::eligible_waitlist_count(tx, event.id).await? == 0;
     let now = Utc::now().fixed_offset();
     let status = if case_a {
@@ -1509,6 +2057,7 @@ pub struct AdminSubmissionsFilter {
     pub event_id: Option<String>,
     pub status: Option<String>,
     pub sort: Option<String>,
+    pub q: Option<String>,
 }
 
 /// Admin list proposals (API-38).
@@ -1535,6 +2084,14 @@ pub async fn admin_list(
         JoinType::InnerJoin,
         SubmissionRelation::EventParticipations.def(),
     );
+
+    if let Some(q) = filter.q.as_deref() {
+        let search_cond = crate::models::speaker_submissions::Model::vn_search_condition(q)?;
+        select = select
+            .join(JoinType::InnerJoin, ParticipationRelation::Events.def())
+            .join(JoinType::InnerJoin, ParticipationRelation::Users.def())
+            .filter(search_cond);
+    }
 
     if let Some(event_pid_str) = filter.event_id {
         let event_pid = parse_pid(&event_pid_str)?;
@@ -1640,6 +2197,7 @@ pub async fn admin_get(
     if !admin.is_admin() {
         return Err(AppError::Forbidden);
     }
+
     let pid = parse_pid(submission_pid)?;
 
     let sub = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
@@ -1698,4 +2256,326 @@ pub async fn load_active_files_map(
         )
         .await?,
     )
+}
+
+/// Speaker owner toggle for `speaker_share_slides` (`API-74`).
+/// Enforces `BL-06` owner-only isolation (`404` for non-owners, including Admins!).
+pub async fn update_owner_slide_sharing(
+    ctx: &AppContext,
+    actor: &Actor,
+    submission_pid: &str,
+    speaker_share_slides: bool,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        FallbackSnapshot,
+    ),
+    AppError,
+> {
+    if actor.status == AccountStatus::Deactivated {
+        return Err(AppError::AccountDeactivated);
+    }
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+
+    let pid = parse_pid(submission_pid)?;
+
+    let sub_pre = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part_pre = event_participations::Entity::find_by_id(sub_pre.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if !policies::can_view_own_participation(actor.id, part_pre.user_id) {
+        return Err(AppError::NotFound);
+    }
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let event = events::Entity::find_by_id(part_pre.event_id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(part_pre.id)
+        .lock_shared()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if !policies::can_view_own_participation(actor.id, part.user_id) {
+        return Err(AppError::NotFound);
+    }
+
+    match event.status_enum()? {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            })
+        }
+        EventStatus::Published | EventStatus::Completed => {}
+    }
+
+    if !matches!(
+        part.status.as_str(),
+        "pending" | "revision_requested" | "approved"
+    ) {
+        return Err(AppError::SubmissionNotEligibleForSharing);
+    }
+
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let mut am = sub.into_active_model();
+    am.speaker_share_slides = Set(speaker_share_slides);
+    am.updated_at = Set(Utc::now().fixed_offset());
+    let updated_sub = am.update(&tx).await?;
+
+    let fallback = FallbackModel::find_by_submission_id(&tx, updated_sub.id).await?;
+    let snapshot = snapshot_of(&tx, fallback).await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        submission_pid = %updated_sub.pid,
+        actor_pid = %actor.pid,
+        speaker_share_slides,
+        "speaker slide sharing preference updated"
+    );
+
+    Ok((updated_sub, part, event, snapshot))
+}
+
+/// Admin update of session schedule slot and/or `admin_share_slides_approved` (`API-73`).
+///
+/// Lock order (`docs/SYSTEM_DESIGN.md` §5.6):
+/// `events FOR UPDATE` -> `event_participations FOR UPDATE` -> `speaker_submissions FOR UPDATE`
+/// -> `speaker_submission_files FOR UPDATE` -> `users FOR SHARE` (`id ASC`).
+pub async fn admin_update_schedule_and_sharing(
+    ctx: &AppContext,
+    admin: &Actor,
+    submission_pid: &str,
+    patch: AdminScheduleAndSharingPatch,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<users::Model>,
+        FallbackSnapshot,
+        Option<speaker_submission_files::Model>,
+    ),
+    AppError,
+> {
+    if patch.is_empty() {
+        return Err(AppError::validation(
+            "body",
+            "at_least_one_field_required",
+            "Cần cung cấp ít nhất một trường để cập nhật.",
+        ));
+    }
+
+    let pid = parse_pid(submission_pid)?;
+    let tx = begin_locking_tx(&ctx.db).await?;
+
+    let sub_pre = speaker_submissions::Model::find_by_pid(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part_pre = event_participations::Entity::find_by_id(sub_pre.participation_id)
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // 1. events FOR UPDATE
+    let event = events::Entity::find_by_id(part_pre.event_id)
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // 2. event_participations FOR UPDATE
+    let part = event_participations::Entity::find_by_id(part_pre.id)
+        .lock_exclusive()
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // 3. speaker_submissions FOR UPDATE
+    let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // 4. speaker_submission_files FOR UPDATE
+    let active_file =
+        crate::models::speaker_submission_files::Model::find_active_for_submission_for_update(
+            &tx, sub.id,
+        )
+        .await?;
+
+    // 5. users FOR SHARE (admin and applicant, ordered by id ASC)
+    let user_ids = if admin.id == part.user_id {
+        vec![admin.id]
+    } else if admin.id < part.user_id {
+        vec![admin.id, part.user_id]
+    } else {
+        vec![part.user_id, admin.id]
+    };
+    let users_rows = users::Model::find_by_ids_for_share(&tx, &user_ids).await?;
+    let applicant = users_rows
+        .iter()
+        .find(|u| u.id == part.user_id)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    let admin_row = users_rows
+        .iter()
+        .find(|u| u.id == admin.id)
+        .cloned()
+        .ok_or(AppError::Unauthorized)?;
+
+    if admin_row.role()? != crate::authz::Role::Admin
+        || admin_row.account_status()? != AccountStatus::Active
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    // Two-party slide-sharing self-approval block BEFORE status/idempotency checks!
+    if patch.admin_share_slides_approved == Some(true)
+        && !policies::can_approve_slide_sharing(admin, part.user_id)
+    {
+        return Err(AppError::Forbidden);
+    }
+
+    match event.status_enum()? {
+        EventStatus::Draft => return Err(AppError::NotFound),
+        EventStatus::Cancelled => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "cancelled",
+            })
+        }
+        EventStatus::Completed if patch.has_schedule_fields() => {
+            return Err(AppError::EventNotOpenForSpeakerApplications {
+                reason: "completed",
+            })
+        }
+        EventStatus::Published | EventStatus::Completed => {}
+    }
+
+    if part.participation_type != ParticipationType::Speaker.as_str() || part.status != "approved" {
+        return Err(AppError::SubmissionNotApproved);
+    }
+
+    if patch.admin_share_slides_approved == Some(true) && active_file.is_none() {
+        return Err(AppError::SlideFileRequired);
+    }
+
+    let merged_starts = match patch.session_starts_at {
+        Some(v) => v,
+        None => sub.session_starts_at.map(|d| d.to_utc()),
+    };
+    let merged_ends = match patch.session_ends_at {
+        Some(v) => v,
+        None => sub.session_ends_at.map(|d| d.to_utc()),
+    };
+
+    match (merged_starts, merged_ends) {
+        (Some(s), Some(e)) => {
+            if s >= e {
+                return Err(AppError::validation(
+                    "session_ends_at",
+                    "end_before_start",
+                    "Thời gian kết thúc phiên phải sau thời gian bắt đầu phiên.",
+                ));
+            }
+            if s < event.starts_at.to_utc() || e > event.ends_at.to_utc() {
+                return Err(AppError::validation(
+                    "session_starts_at",
+                    "outside_event_window",
+                    "Khung giờ phiên trình bày phải nằm trong thời gian diễn ra sự kiện.",
+                ));
+            }
+        }
+        (Some(_), None) => {
+            return Err(AppError::validation(
+                "session_ends_at",
+                "session_time_pair_required",
+                "Cần nhập cả thời gian bắt đầu và kết thúc phiên trình bày.",
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(AppError::validation(
+                "session_starts_at",
+                "session_time_pair_required",
+                "Cần nhập cả thời gian bắt đầu và kết thúc phiên trình bày.",
+            ));
+        }
+        (None, None) => {}
+    }
+
+    if let Some(Some(ref room)) = patch.session_room {
+        let len = room.chars().count();
+        if len == 0 || len > SESSION_ROOM_MAX_LENGTH {
+            return Err(AppError::validation(
+                "session_room",
+                if len == 0 { "blank" } else { "too_long" },
+                "Tên phòng/khung chương trình phải từ 1 đến 120 ký tự.",
+            ));
+        }
+    }
+
+    if let Some(order) = patch.display_order {
+        if !(0..=MAX_DISPLAY_ORDER).contains(&order) {
+            return Err(AppError::validation(
+                "display_order",
+                "out_of_range",
+                "Thứ tự hiển thị phải từ 0 đến 10000.",
+            ));
+        }
+    }
+
+    let mut am = sub.into_active_model();
+    am.session_starts_at = Set(merged_starts.map(|d| d.fixed_offset()));
+    am.session_ends_at = Set(merged_ends.map(|d| d.fixed_offset()));
+    if let Some(room_opt) = patch.session_room {
+        am.session_room = Set(room_opt);
+    }
+    if let Some(order) = patch.display_order {
+        am.display_order = Set(order);
+    }
+    if let Some(approved) = patch.admin_share_slides_approved {
+        am.admin_share_slides_approved = Set(approved);
+    }
+    am.updated_at = Set(Utc::now().fixed_offset());
+    let updated_sub = am.update(&tx).await?;
+
+    let reviewer = if let Some(r_id) = updated_sub.reviewed_by {
+        users::Entity::find_by_id(r_id).one(&tx).await?
+    } else {
+        None
+    };
+    let fallback = FallbackModel::find_by_submission_id(&tx, updated_sub.id).await?;
+    let snapshot = snapshot_of(&tx, fallback).await?;
+
+    tx.commit().await?;
+
+    tracing::info!(
+        submission_pid = %updated_sub.pid,
+        admin_pid = %admin.pid,
+        admin_share_slides_approved = updated_sub.admin_share_slides_approved,
+        "speaker submission schedule/sharing updated by admin"
+    );
+
+    Ok((
+        updated_sub,
+        part,
+        event,
+        applicant,
+        reviewer,
+        snapshot,
+        active_file,
+    ))
 }

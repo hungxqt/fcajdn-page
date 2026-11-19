@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::{
     services::waitlist::{PromoteNextOutcome, WaitlistRow},
-    views::common::rfc3339,
+    views::{admin::ApplicantAttendanceBriefView, common::rfc3339},
 };
 
 /// `user {id, name, email, status}` of an API-66 item.
@@ -18,7 +18,7 @@ pub struct WaitlistUserView {
     pub status: String,
 }
 
-/// An item of `GET /api/v1/admin/waitlist` (API-66).
+/// An item of `GET /api/v1/admin/waitlist` (API-66, design 8.21.2, 8.24.3).
 #[derive(Debug, Serialize)]
 pub struct WaitlistItemView {
     pub id: Uuid,
@@ -28,9 +28,14 @@ pub struct WaitlistItemView {
     pub event_status: String,
     pub event_capacity: i32,
     pub event_registered_count: i32,
+    pub event_total_registered_count: i32,
     pub seats_remaining: i32,
     pub active_pending_count: i64,
+    pub open_general_review_slots: i64,
+    pub allocated_extra_count: i32,
+    pub stalled_pending_count: i64,
     pub user: WaitlistUserView,
+    pub applicant_attendance: ApplicantAttendanceBriefView,
     pub status: String,
     pub effective_status: String,
     pub reason: String,
@@ -54,15 +59,20 @@ impl WaitlistItemView {
             event_starts_at: rfc3339(row.event.starts_at),
             event_status: row.event.status.clone(),
             event_capacity: row.event.capacity,
-            event_registered_count: row.event.registered_count,
+            event_registered_count: row.event.general_registered_count,
+            event_total_registered_count: row.event.registered_count,
             seats_remaining: row.seats_remaining,
             active_pending_count: row.active_pending_count,
+            open_general_review_slots: row.open_general_review_slots,
+            allocated_extra_count: row.allocated_extra_count,
+            stalled_pending_count: row.stalled_pending_count,
             user: WaitlistUserView {
                 id: row.applicant.pid,
                 name: row.applicant.name.clone(),
                 email: row.applicant.email.clone(),
                 status: row.applicant.status.clone(),
             },
+            applicant_attendance: row.applicant_attendance.into(),
             status: row.participation.status.clone(),
             effective_status: row.effective_status.to_string(),
             reason: application.map(|a| a.reason.clone()).unwrap_or_default(),

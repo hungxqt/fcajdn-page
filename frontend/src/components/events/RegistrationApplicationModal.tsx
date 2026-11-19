@@ -77,7 +77,7 @@ export function RegistrationApplicationModal({
       }
     >
       <form id="registration-apply-form" className="form-stack" onSubmit={handleSubmit} noValidate>
-        <p className="text-muted" style={{ margin: 0 }}>
+        <p className="text-muted m-0">
           Sự kiện: <strong>{eventTitle}</strong>
         </p>
 

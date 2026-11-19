@@ -126,7 +126,7 @@ async fn admin_creates_a_draft() {
             format!("/api/v1/admin/events/{id}")
         );
 
-        // The v1.4 AdminEventView key set, nulls present, no numeric ids.
+        // The v1.10 AdminEventView key set, nulls present, no numeric ids.
         let mut keys: Vec<&str> = body
             .as_object()
             .unwrap()
@@ -137,14 +137,22 @@ async fn admin_creates_a_draft() {
         assert_eq!(
             keys,
             [
+                "active_allocated_extra_count",
+                "allocated_extra_count",
                 "approved_speaker_count",
+                "banner",
+                "banner_version",
                 "cancellation_deadline",
                 "cancellation_reason",
                 "cancelled_at",
                 "capacity",
                 "created_at",
                 "description",
+                "effective_capacity",
+                "eligible_general_pending_count",
                 "ends_at",
+                "extra_registered_count",
+                "general_registered_count",
                 "id",
                 "location",
                 "max_speakers",
@@ -156,11 +164,14 @@ async fn admin_creates_a_draft() {
                 "seats_remaining",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
+                "stalled_pending_count",
                 "starts_at",
                 "status",
                 "timezone",
                 "title",
+                "total_registered_count",
                 "updated_at",
+                "venue_capacity_limit",
                 "viewer",
                 "waitlisted_count"
             ]
@@ -174,6 +185,16 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["capacity"], 50);
         assert_eq!(body["registered_count"], 0);
         assert_eq!(body["seats_remaining"], 50);
+        // v1.10 new fields on a fresh draft.
+        assert_eq!(body["venue_capacity_limit"], Value::Null);
+        assert_eq!(body["general_registered_count"], 0);
+        assert_eq!(body["extra_registered_count"], 0);
+        assert_eq!(body["total_registered_count"], 0);
+        assert_eq!(body["allocated_extra_count"], 0);
+        assert_eq!(body["active_allocated_extra_count"], 0);
+        assert_eq!(body["effective_capacity"], 50);
+        assert_eq!(body["eligible_general_pending_count"], 0);
+        assert_eq!(body["stalled_pending_count"], 0);
         assert_eq!(body["published_at"], Value::Null);
         assert_eq!(body["registration_closes_at"], Value::Null);
         assert_eq!(body["speaker_materials_closes_at"], Value::Null);

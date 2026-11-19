@@ -847,8 +847,8 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
         let stmts = split_sql_statements(&queries_sql);
         assert_eq!(
             stmts.len(),
-            16,
-            "expected 16 monitoring queries, found {}",
+            18,
+            "expected 18 monitoring queries, found {}",
             stmts.len()
         );
         let tx = db.begin().await.unwrap();
@@ -874,6 +874,32 @@ async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
             "waitlisted_without_application",
         ] {
             assert_eq!(q16.try_get::<i64>("", col).unwrap(), 0, "query 16 {col}");
+        }
+
+        // Query 17 (v1.9 Wave 1 lifecycle, agenda, reminder & feedback invariants) is clean on the migrated DB.
+        let q17 = &results[16][0];
+        for col in [
+            "cancelled_without_outbox",
+            "out_of_bounds_approved_sessions",
+            "approved_slide_share_without_active_file",
+            "missing_reminder_24h_outbox",
+            "invalid_event_feedback_rows",
+            "invalid_or_self_rated_session_feedback_rows",
+        ] {
+            assert_eq!(q17.try_get::<i64>("", col).unwrap(), 0, "query 17 {col}");
+        }
+
+        // Query 18 (v1.10 two-ledger capacity, extra-slot & priority-audit invariants) is clean on the migrated DB.
+        let q18 = &results[17][0];
+        for col in [
+            "unified_capacity_counter_drift_events",
+            "extra_slot_counter_drift_events",
+            "inconsistent_extra_slot_binding_rows",
+            "dangling_allocated_extra_slots_on_closed_events",
+            "priority_override_audit_mismatch_rows",
+            "premature_tickets_on_unconfirmed_rows",
+        ] {
+            assert_eq!(q18.try_get::<i64>("", col).unwrap(), 0, "query 18 {col}");
         }
 
         // Assert baseline values across all monitoring Queries 1–8 on migrated FX-V12 DB:
@@ -1253,7 +1279,7 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
             "UPDATE event_participations \
                 SET status = 'cancelled', cancelled_at = now(), updated_at = now() \
               WHERE event_id = 1 AND user_id = 6 AND participation_type = 'attendee'; \
-             UPDATE events SET registered_count = registered_count - 1 WHERE id = 1;",
+             UPDATE events SET registered_count = registered_count - 1, general_registered_count = general_registered_count - 1 WHERE id = 1;",
         )
         .await
         .unwrap();
@@ -1285,10 +1311,10 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
         assert_eq!(snap_pending.pending_application_count, 1);
 
         db.execute_unprepared(&format!(
-            "UPDATE event_participations SET status = 'registered', updated_at = now() WHERE id = {post_pid_id}; \
+            "UPDATE event_participations SET status = 'registered', capacity_source = 'general', updated_at = now() WHERE id = {post_pid_id}; \
              UPDATE attendee_applications SET reviewed_by = 1, reviewed_at = now(), review_note = 'Welcome', updated_at = now() \
               WHERE participation_id = {post_pid_id}; \
-             UPDATE events SET registered_count = registered_count + 1 WHERE id = 1;"
+             UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1 WHERE id = 1;"
         ))
         .await
         .unwrap();
@@ -1396,6 +1422,19 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "m20261701_000001_waitlist_and_speaker_fallback",
             "m20261702_000001_waitlist_fallback_notification_types",
             "m20261117_150421_add_event_tickets_and_check_ins",
+            "m20261801_000001_speaker_and_event_lifecycle_notifications",
+            "m20261802_000001_event_agenda_and_slide_sharing",
+            "m20261803_000001_event_reminder_notifications",
+            "m20261804_000001_add_event_check_ins_user_index",
+            "m20261805_000001_add_post_event_feedback",
+            "m20261901_000001_unified_capacity_priority_and_extra_slots",
+            "m20261902_000001_extra_slot_and_stalled_alert_notifications",
+            "m20261117_000001_add_admin_audit_logs",
+            "m20261118_000001_add_event_banners",
+            "m20261118_140000_add_vietnamese_trgm_search",
+            "m20261118_150000_add_etag_to_speaker_submission_files",
+            "m20261119_000001_add_email_change_and_account_deactivation",
+            "m20261119_000001_speaker_revocation_and_revision_controls",
         ];
         let applied_versions: Vec<String> = query_all(
             &db,
@@ -1614,6 +1653,8 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "DELETE FROM email_ownership_policies WHERE id = -1",
             "UPDATE email_ownership_policy_audits SET new_value = false WHERE id = -1",
             "DELETE FROM email_ownership_policy_audits WHERE id = -1",
+            "DELETE FROM event_feedbacks WHERE id = -1",
+            "DELETE FROM speaker_session_feedbacks WHERE id = -1",
         ] {
             let tx = db.begin().await.unwrap();
             tx.execute_unprepared(&format!("SET LOCAL ROLE {runtime_role};"))

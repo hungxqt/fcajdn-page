@@ -56,6 +56,9 @@ pub async fn request_was_accepted_seconds_ago(
             "email_verification_requested_at"
         }
         AuthEmailKind::PasswordReset => "reset_requested_at",
+        AuthEmailKind::EmailChangeConfirm | AuthEmailKind::EmailChangeNotice => {
+            "email_change_requested_at"
+        }
     };
     execute(
         ctx,

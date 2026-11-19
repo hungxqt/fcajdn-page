@@ -103,6 +103,87 @@ pub fn ilike_pattern(q: &str) -> String {
     out
 }
 
+/// Fold Vietnamese and Latin diacritics to lowercase base characters, matching `public.f_vn_fold`
+/// in PostgreSQL 17 across NFC and NFD inputs.
+#[must_use]
+pub fn fold_vn_search(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for c in input.chars() {
+        // Strip NFD combining diacritical marks (U+0300..=U+036F), matching PG `[\u0300-\u036f]+`.
+        if ('\u{0300}'..='\u{036F}').contains(&c) {
+            continue;
+        }
+        let mapped = match c {
+            'à' | 'á' | 'ả' | 'ã' | 'ạ' | 'â' | 'ầ' | 'ấ' | 'ẩ' | 'ẫ' | 'ậ' | 'ă' | 'ằ' | 'ắ'
+            | 'ẳ' | 'ẵ' | 'ặ' | 'À' | 'Á' | 'Ả' | 'Ã' | 'Ạ' | 'Â' | 'Ầ' | 'Ấ' | 'Ẩ' | 'Ẫ' | 'Ậ'
+            | 'Ă' | 'Ằ' | 'Ắ' | 'Ẳ' | 'Ẵ' | 'Ặ' | 'ä' | 'Ä' | 'å' | 'Å' | 'ā' | 'Ā' | 'ą' | 'Ą'
+            | 'ǎ' | 'Ǎ' => 'a',
+            'ç' | 'Ç' | 'ć' | 'Ć' | 'ĉ' | 'Ĉ' | 'ċ' | 'Ċ' | 'č' | 'Č' => 'c',
+            'đ' | 'Đ' | 'ď' | 'Ď' => 'd',
+            'è' | 'é' | 'ẻ' | 'ẽ' | 'ẹ' | 'ê' | 'ề' | 'ế' | 'ể' | 'ễ' | 'ệ' | 'È' | 'É' | 'Ẻ'
+            | 'Ẽ' | 'Ẹ' | 'Ê' | 'Ề' | 'Ế' | 'Ể' | 'Ễ' | 'Ệ' | 'ë' | 'Ë' | 'ē' | 'Ē' | 'ĕ' | 'Ĕ'
+            | 'ė' | 'Ė' | 'ę' | 'Ę' | 'ě' | 'Ě' => 'e',
+            'ĝ' | 'Ĝ' | 'ğ' | 'Ğ' | 'ġ' | 'Ġ' | 'ģ' | 'Ģ' => 'g',
+            'ĥ' | 'Ĥ' => 'h',
+            'ì' | 'í' | 'ỉ' | 'ĩ' | 'ị' | 'Ì' | 'Í' | 'Ỉ' | 'Ĩ' | 'Ị' | 'î' | 'Î' | 'ï' | 'Ï'
+            | 'ī' | 'Ī' | 'ĭ' | 'Ĭ' | 'į' | 'Į' => 'i',
+            'ĵ' | 'Ĵ' => 'j',
+            'ķ' | 'Ķ' => 'k',
+            'ł' | 'Ł' | 'ĺ' | 'Ĺ' | 'ļ' | 'Ļ' | 'ľ' | 'Ľ' => 'l',
+            'ñ' | 'Ñ' | 'ń' | 'Ń' | 'ņ' | 'Ņ' | 'ň' | 'Ň' => 'n',
+            'ò' | 'ó' | 'ỏ' | 'õ' | 'ọ' | 'ô' | 'ồ' | 'ố' | 'ổ' | 'ỗ' | 'ộ' | 'ơ' | 'ờ' | 'ớ'
+            | 'ở' | 'ỡ' | 'ợ' | 'Ò' | 'Ó' | 'Ỏ' | 'Õ' | 'Ọ' | 'Ô' | 'Ồ' | 'Ố' | 'Ổ' | 'Ỗ' | 'Ộ'
+            | 'Ơ' | 'Ờ' | 'Ớ' | 'Ở' | 'Ỡ' | 'Ợ' | 'ö' | 'Ö' | 'ø' | 'Ø' | 'ō' | 'Ō' | 'ŏ' | 'Ŏ'
+            | 'ő' | 'Ő' | 'ǒ' | 'Ǒ' => 'o',
+            'ŕ' | 'Ŕ' | 'ŗ' | 'Ŗ' | 'ř' | 'Ř' => 'r',
+            'ś' | 'Ś' | 'ŝ' | 'Ŝ' | 'ş' | 'Ş' | 'š' | 'Š' => 's',
+            'ţ' | 'Ţ' | 'ť' | 'Ť' => 't',
+            'ù' | 'ú' | 'ủ' | 'ũ' | 'ụ' | 'ư' | 'ừ' | 'ứ' | 'ử' | 'ữ' | 'ự' | 'Ù' | 'Ú' | 'Ủ'
+            | 'Ũ' | 'Ụ' | 'Ư' | 'Ừ' | 'Ứ' | 'Ử' | 'Ữ' | 'Ự' | 'û' | 'Û' | 'ü' | 'Ü' | 'ū' | 'Ū'
+            | 'ŭ' | 'Ŭ' | 'ů' | 'Ů' | 'ű' | 'Ű' | 'ų' | 'Ų' | 'ǔ' | 'Ǔ' => 'u',
+            'ŵ' | 'Ŵ' => 'w',
+            'ỳ' | 'ý' | 'ỷ' | 'ỹ' | 'ỵ' | 'Ỳ' | 'Ý' | 'Ỷ' | 'Ỹ' | 'Ỵ' | 'ÿ' | 'Ÿ' | 'ŷ' | 'Ŷ' => {
+                'y'
+            }
+            'ź' | 'Ź' | 'ż' | 'Ż' | 'ž' | 'Ž' => 'z',
+            other => {
+                for lc in other.to_lowercase() {
+                    if !('\u{0300}'..='\u{036F}').contains(&lc) {
+                        out.push(lc);
+                    }
+                }
+                continue;
+            }
+        };
+        out.push(mapped);
+    }
+    out
+}
+
+/// Validate a trimmed single-line search query (`2..=100` folded base characters) and return
+/// `(folded_like_pattern, raw_lower_like_pattern)` with `\`, `%`, and `_` escaped for `ESCAPE chr(92)`.
+///
+/// # Errors
+/// Returns `400 validation_failed` on field `"q"` (`code = "length"`) if the folded string has
+/// fewer than 2 or more than 100 characters.
+pub fn parse_vn_search_patterns(raw_q: &str) -> Result<(String, String), AppError> {
+    let raw_trimmed = raw_q.trim();
+    let folded = fold_vn_search(raw_trimmed);
+    let folded_trimmed = folded.trim();
+    let len = folded_trimmed.chars().count();
+    if !(2..=100).contains(&len) {
+        return Err(AppError::validation(
+            "q",
+            "length",
+            "q phải từ 2 đến 100 ký tự.",
+        ));
+    }
+    Ok((
+        ilike_pattern(folded_trimmed),
+        ilike_pattern(&raw_trimmed.to_lowercase()),
+    ))
+}
+
 /// Error for an unknown `sort` value (`validation_failed`, field `sort`).
 #[must_use]
 pub fn invalid_sort() -> AppError {
@@ -114,11 +195,42 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ilike_pattern_escapes_wildcards() {
-        assert_eq!(ilike_pattern("abc"), "%abc%");
-        assert_eq!(ilike_pattern("50%_off\\"), "%50\\%\\_off\\\\%");
-        assert_eq!(ilike_pattern(""), "%%");
-        assert_eq!(ilike_pattern("Đạt_"), "%Đạt\\_%");
+    fn fold_vn_search_diacritics_nfc_nfd_and_latin() {
+        assert_eq!(fold_vn_search("Đà Nẵng"), "da nang");
+        assert_eq!(fold_vn_search("Chia Sẻ Kỹ Thuật"), "chia se ky thuat");
+        assert_eq!(fold_vn_search("ĐẠI HỌC"), "dai hoc");
+        assert_eq!(fold_vn_search("123abcXYZ"), "123abcxyz");
+        // NFD decomposed Vietnamese (macOS keyboard style)
+        assert_eq!(fold_vn_search("Đa\u{0300} Na\u{0306}\u{0303}ng"), "da nang");
+        // Full Vietnamese 134-char coverage
+        let lower_vn = "àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ";
+        let upper_vn = "ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴĐ";
+        let expected = "aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd";
+        assert_eq!(fold_vn_search(lower_vn), expected);
+        assert_eq!(fold_vn_search(upper_vn), expected);
+        // International Latin letters matching SQL f_vn_fold
+        assert_eq!(fold_vn_search("José Łukasz Søren"), "jose lukasz soren");
+    }
+
+    #[test]
+    fn parse_vn_search_patterns_validation_and_wildcards() {
+        assert!(parse_vn_search_patterns("a").is_err());
+        assert!(parse_vn_search_patterns("đ").is_err());
+        // NFD single base character + combining mark must fail folded length >= 2
+        assert!(parse_vn_search_patterns("a\u{0301}").is_err());
+        // Combining marks only must fail folded length >= 2
+        assert!(parse_vn_search_patterns("\u{0301}\u{0309}").is_err());
+        let long = "a".repeat(101);
+        assert!(parse_vn_search_patterns(&long).is_err());
+
+        let (folded, raw) = parse_vn_search_patterns("100% a_b c\\d").unwrap();
+        assert_eq!(folded, "%100\\% a\\_b c\\\\d%");
+        assert_eq!(raw, "%100\\% a\\_b c\\\\d%");
+
+        let (folded_nfd, _) = parse_vn_search_patterns("  Đa\u{0300} Nă\u{0303}ng  ").unwrap();
+        assert_eq!(folded_nfd, "%da nang%");
+        assert!(parse_vn_search_patterns("ab").is_ok());
+        assert!(parse_vn_search_patterns("Đà").is_ok());
     }
 
     #[test]

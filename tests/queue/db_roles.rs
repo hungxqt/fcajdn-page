@@ -218,7 +218,12 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "attendee_applications",
         "speaker_submissions",
         "speaker_submission_files",
+        "event_feedbacks",
+        "speaker_session_feedbacks",
         "seaql_migrations",
+        "event_capacity_audits",
+        "attendee_approval_priority_audits",
+        "event_extra_slot_allocations",
     ] {
         assert!(
             harden_sql.contains(table),
@@ -432,6 +437,21 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             .replace("app_owner", &owner_role)
             .replace("app_queue", &queue_role);
         exec_sql(&owner_db, &harden_sql).await?;
+
+        let runtime_url = url_with_credentials(&admin_url, &runtime_role, test_pass, TEST_ROLES_DB);
+        let runtime_db = Database::connect(&runtime_url).await?;
+
+        // Verify Vietnamese diacritic-insensitive folding for app_runtime
+        let fold_result: String = runtime_db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT public.f_vn_fold('Đà Nẵng')".to_string(),
+            ))
+            .await?
+            .expect("missing f_vn_fold row")
+            .try_get("", "f_vn_fold")?;
+        assert_eq!(fold_result, "da nang");
+
         // `app_owner` can read `loco_queue.pg_loco_queue` (search_path = public, loco_queue + default SELECT grant),
         // but cannot mutate it.
         exec_sql(&owner_db, "SELECT count(*) FROM pg_loco_queue;").await?;
@@ -443,9 +463,6 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
         )
         .await;
         drop(owner_db);
-
-        let runtime_url = url_with_credentials(&admin_url, &runtime_role, test_pass, TEST_ROLES_DB);
-        let runtime_db = Database::connect(&runtime_url).await?;
 
         // `app_runtime` can query operational public tables (`users`, `events`) ...
         exec_sql(&runtime_db, "SELECT count(*) FROM public.users;").await?;
@@ -480,6 +497,18 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             &runtime_db,
             "DELETE FROM public.speaker_submission_files WHERE id = -1",
             "app_runtime deleting from speaker_submission_files",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_feedbacks WHERE id = -1",
+            "app_runtime deleting from event_feedbacks",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.speaker_session_feedbacks WHERE id = -1",
+            "app_runtime deleting from speaker_session_feedbacks",
         )
         .await;
         assert_permission_denied(

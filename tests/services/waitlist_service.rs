@@ -272,11 +272,15 @@ impl World {
         assert_eq!(
             scalar(
                 &self.ctx,
-                "SELECT count(*) AS n FROM events e WHERE e.registered_count > e.capacity"
+                "SELECT count(*) AS n FROM events e WHERE e.general_registered_count > e.capacity"
             )
             .await,
             0
         );
+        let v110 = EventModel::reconcile_v110_invariants(&self.ctx.db)
+            .await
+            .unwrap();
+        assert!(v110.is_clean(), "19.3.10 reconciliation dirty: {v110:?}");
     }
 
     pub(crate) async fn set_event(&self, event_id: i64, assignment: &str) {
@@ -1223,20 +1227,27 @@ async fn promote_next_validates_count_and_promotes_in_fifo_order() {
     let regs = w.join_all(&joiners, &pid).await;
 
     for bad in [0_i64, -1, 51, 1000] {
-        let err = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(bad))
+        let err = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(bad), true)
             .await
             .unwrap_err();
         assert!(matches!(err, AppError::ValidationFailed(_)), "count {bad}");
     }
+    // Without confirm_over_capacity on a 0-open-slot event, v1.10 requires confirmation:
     assert!(matches!(
-        waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(1))
+        waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(1), false)
+            .await
+            .unwrap_err(),
+        AppError::OverCapacityConfirmationRequired { .. }
+    ));
+    assert!(matches!(
+        waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(1), true)
             .await
             .map(|o| o.promoted.len()),
         Ok(1)
     ));
     // default count = 1 -> the next head; suspended users are skipped
     w.suspend(&joiners[1]).await;
-    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, None)
+    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, None, true)
         .await
         .unwrap();
     assert_eq!(out.requested_count, 1);
@@ -1257,14 +1268,14 @@ async fn promote_next_validates_count_and_promotes_in_fifo_order() {
     );
 
     // count larger than the eligible queue promotes what exists; an empty queue is a 200
-    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(5))
+    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(5), true)
         .await
         .unwrap();
     assert_eq!(out.requested_count, 5);
     assert_eq!(out.promoted.len(), 1);
     assert_eq!(out.promoted[0].registration_pid.to_string(), regs[3]);
     assert_eq!(out.remaining_eligible_waitlist_count, 0);
-    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(5))
+    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(5), false)
         .await
         .unwrap();
     assert!(out.promoted.is_empty());
@@ -1279,7 +1290,8 @@ async fn promote_next_validates_count_and_promotes_in_fifo_order() {
             &w.ctx,
             &w.admin_actor,
             &uuid::Uuid::new_v4().to_string(),
-            None
+            None,
+            false,
         )
         .await
         .unwrap_err(),
@@ -1291,14 +1303,14 @@ async fn promote_next_validates_count_and_promotes_in_fifo_order() {
     )
     .await;
     assert!(matches!(
-        waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, None)
+        waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, None, false)
             .await
             .unwrap_err(),
         AppError::EventNotOpenForRegistration { reason: "started" }
     ));
     // non-admins are forbidden
     assert!(matches!(
-        waitlist::promote_next(&w.ctx, &joiners[0], &pid, None)
+        waitlist::promote_next(&w.ctx, &joiners[0], &pid, None, false)
             .await
             .unwrap_err(),
         AppError::Forbidden
@@ -1319,7 +1331,7 @@ async fn promote_next_refuses_the_whole_request_when_own_row_is_selected() {
     let regs = w.join_all(&joiners, &pid).await;
 
     // count = 1 selects the admin's own row -> forbidden, nothing changed
-    let err = waitlist::promote_next(&w.ctx, &admins[0], &pid, Some(1))
+    let err = waitlist::promote_next(&w.ctx, &admins[0], &pid, Some(1), true)
         .await
         .unwrap_err();
     assert!(matches!(err, AppError::Forbidden));
@@ -1328,13 +1340,13 @@ async fn promote_next_refuses_the_whole_request_when_own_row_is_selected() {
     assert_eq!(w.outbox_type_count("waitlist.promoted").await, 0);
 
     // a different admin is fine
-    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(1))
+    let out = waitlist::promote_next(&w.ctx, &w.admin_actor, &pid, Some(1), true)
         .await
         .unwrap();
     assert_eq!(out.promoted.len(), 1);
     assert_eq!(out.promoted[0].registration_pid.to_string(), own);
     // now the admin's row is pending, count = 2 does not include it -> allowed
-    let out = waitlist::promote_next(&w.ctx, &admins[0], &pid, Some(2))
+    let out = waitlist::promote_next(&w.ctx, &admins[0], &pid, Some(2), true)
         .await
         .unwrap();
     assert_eq!(out.promoted.len(), 2);
@@ -1487,7 +1499,7 @@ async fn admin_list_filters_sorts_and_derives_fields() {
         AppError::Forbidden
     ));
 
-    let filter = WaitlistFilter::parse(Some(&pid), None, None, None, None).unwrap();
+    let filter = WaitlistFilter::parse(Some(&pid), None, None, None, None, None).unwrap();
     let res = waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
         .await
         .unwrap();
@@ -1534,7 +1546,7 @@ async fn admin_list_filters_sorts_and_derives_fields() {
     let as_owner = waitlist::admin_list(
         &w.ctx,
         &admins[0],
-        WaitlistFilter::parse(Some(&pid), None, None, None, None).unwrap(),
+        WaitlistFilter::parse(Some(&pid), None, None, None, None, None).unwrap(),
         &page(),
     )
     .await
@@ -1548,25 +1560,26 @@ async fn admin_list_filters_sorts_and_derives_fields() {
 
     // newest first
     let filter =
-        WaitlistFilter::parse(Some(&pid), None, None, None, Some("-waitlisted_at")).unwrap();
+        WaitlistFilter::parse(Some(&pid), None, None, None, None, Some("-waitlisted_at")).unwrap();
     let res = waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
         .await
         .unwrap();
     assert_eq!(res.page[0].participation.pid.to_string(), admin_reg);
 
     // applicant_status / source_type / q (wildcards are literal) / cross-event
-    let filter = WaitlistFilter::parse(None, None, Some("suspended"), None, None).unwrap();
+    let filter = WaitlistFilter::parse(None, None, Some("suspended"), None, None, None).unwrap();
     let res = waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
         .await
         .unwrap();
     assert_eq!(res.meta.total_items, 1);
     assert_eq!(res.page[0].participation.pid.to_string(), regs[1]);
-    let filter = WaitlistFilter::parse(None, Some("speaker_fallback"), None, None, None).unwrap();
+    let filter =
+        WaitlistFilter::parse(None, Some("speaker_fallback"), None, None, None, None).unwrap();
     let res = waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
         .await
         .unwrap();
     assert_eq!(res.meta.total_items, 0);
-    let filter = WaitlistFilter::parse(None, Some("direct"), None, None, None).unwrap();
+    let filter = WaitlistFilter::parse(None, Some("direct"), None, None, None, None).unwrap();
     assert_eq!(
         waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
             .await
@@ -1575,7 +1588,7 @@ async fn admin_list_filters_sorts_and_derives_fields() {
             .total_items,
         5
     );
-    let filter = WaitlistFilter::parse(None, None, None, Some("100% work"), None).unwrap();
+    let filter = WaitlistFilter::parse(None, None, None, None, Some("100% work"), None).unwrap();
     let res = waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
         .await
         .unwrap();
@@ -1583,7 +1596,7 @@ async fn admin_list_filters_sorts_and_derives_fields() {
         res.meta.total_items, 4,
         "q matches the event title literally"
     );
-    let filter = WaitlistFilter::parse(None, None, None, Some("100_ work"), None).unwrap();
+    let filter = WaitlistFilter::parse(None, None, None, None, Some("100_ work"), None).unwrap();
     assert_eq!(
         waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
             .await
@@ -1593,7 +1606,12 @@ async fn admin_list_filters_sorts_and_derives_fields() {
         0,
         "`_` is not a wildcard"
     );
-    let filter = WaitlistFilter::parse(None, None, None, Some("%"), None).unwrap();
+    let short_filter = WaitlistFilter::parse(None, None, None, None, Some("%"), None).unwrap();
+    assert!(matches!(
+        waitlist::admin_list(&w.ctx, &w.admin_actor, short_filter, &page()).await,
+        Err(AppError::ValidationFailed { .. })
+    ));
+    let filter = WaitlistFilter::parse(None, None, None, None, Some("100%"), None).unwrap();
     assert_eq!(
         waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
             .await
@@ -1601,9 +1619,9 @@ async fn admin_list_filters_sorts_and_derives_fields() {
             .meta
             .total_items,
         4,
-        "a lone % only matches the literal in the title"
+        "escaped % only matches the literal in the title"
     );
-    let filter = WaitlistFilter::parse(Some(&pid2), None, None, None, None).unwrap();
+    let filter = WaitlistFilter::parse(Some(&pid2), None, None, None, None, None).unwrap();
     let res = waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
         .await
         .unwrap();
@@ -1617,7 +1635,7 @@ async fn admin_list_filters_sorts_and_derives_fields() {
         "starts_at = now() - interval '1 minute', registration_closes_at = NULL",
     )
     .await;
-    let filter = WaitlistFilter::parse(Some(&pid), None, None, None, None).unwrap();
+    let filter = WaitlistFilter::parse(Some(&pid), None, None, None, None, None).unwrap();
     let res = waitlist::admin_list(&w.ctx, &w.admin_actor, filter, &page())
         .await
         .unwrap();
@@ -1629,19 +1647,22 @@ async fn admin_list_filters_sorts_and_derives_fields() {
 
     // invalid inputs
     for bad in [
-        WaitlistFilter::parse(Some("nope"), None, None, None, None),
-        WaitlistFilter::parse(None, Some("x"), None, None, None),
-        WaitlistFilter::parse(None, None, Some("deleted"), None, None),
-        WaitlistFilter::parse(None, None, None, Some(&"q".repeat(101)), None),
-        WaitlistFilter::parse(None, None, None, None, Some("registered_at")),
+        WaitlistFilter::parse(Some("nope"), None, None, None, None, None),
+        WaitlistFilter::parse(None, Some("x"), None, None, None, None),
+        WaitlistFilter::parse(None, None, Some("deleted"), None, None, None),
+        WaitlistFilter::parse(None, None, None, Some("invalid_lifecycle"), None, None),
+        WaitlistFilter::parse(None, None, None, None, Some(&"q".repeat(101)), None),
+        WaitlistFilter::parse(None, None, None, None, None, Some("registered_at")),
     ] {
         assert!(matches!(bad, Err(AppError::ValidationFailed(_))));
     }
     // blank q is ignored
-    assert!(WaitlistFilter::parse(None, None, None, Some("   "), None)
-        .unwrap()
-        .q
-        .is_none());
+    assert!(
+        WaitlistFilter::parse(None, None, None, None, Some("   "), None)
+            .unwrap()
+            .q
+            .is_none()
+    );
     w.assert_invariant().await;
 }
 

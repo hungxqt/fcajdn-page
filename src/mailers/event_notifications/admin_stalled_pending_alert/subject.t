@@ -1,0 +1,1 @@
+[EventHub] Cảnh báo tồn đọng {{ stalled_pending_count }} đơn chờ duyệt: {{ event_title }}

@@ -1,0 +1,1 @@
+[EventHub] Đơn đăng ký sự kiện "{{ event_title }}" được đưa vào diện xét duyệt bổ sung

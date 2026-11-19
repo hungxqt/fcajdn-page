@@ -3,7 +3,13 @@
 pub use sea_orm_migration::prelude::*;
 
 mod m20220101_000001_users;
+mod m20261117_000001_add_admin_audit_logs;
 mod m20261117_150421_add_event_tickets_and_check_ins;
+mod m20261118_000001_add_event_banners;
+mod m20261118_140000_add_vietnamese_trgm_search;
+mod m20261118_150000_add_etag_to_speaker_submission_files;
+mod m20261119_000001_add_email_change_and_account_deactivation;
+mod m20261119_000001_speaker_revocation_and_revision_controls;
 mod m20261201_000001_extend_users;
 mod m20261215_000001_speakers;
 mod m20261220_000001_events;
@@ -22,6 +28,13 @@ mod m20261502_000001_user_avatars;
 mod m20261601_000001_email_ownership_policies;
 mod m20261701_000001_waitlist_and_speaker_fallback;
 mod m20261702_000001_waitlist_fallback_notification_types;
+mod m20261801_000001_speaker_and_event_lifecycle_notifications;
+mod m20261802_000001_event_agenda_and_slide_sharing;
+mod m20261803_000001_event_reminder_notifications;
+mod m20261804_000001_add_event_check_ins_user_index;
+mod m20261805_000001_add_post_event_feedback;
+mod m20261901_000001_unified_capacity_priority_and_extra_slots;
+mod m20261902_000001_extra_slot_and_stalled_alert_notifications;
 
 pub struct Migrator;
 
@@ -49,6 +62,19 @@ impl MigratorTrait for Migrator {
             Box::new(m20261701_000001_waitlist_and_speaker_fallback::Migration),
             Box::new(m20261702_000001_waitlist_fallback_notification_types::Migration),
             Box::new(m20261117_150421_add_event_tickets_and_check_ins::Migration),
+            Box::new(m20261801_000001_speaker_and_event_lifecycle_notifications::Migration),
+            Box::new(m20261802_000001_event_agenda_and_slide_sharing::Migration),
+            Box::new(m20261803_000001_event_reminder_notifications::Migration),
+            Box::new(m20261804_000001_add_event_check_ins_user_index::Migration),
+            Box::new(m20261805_000001_add_post_event_feedback::Migration),
+            Box::new(m20261901_000001_unified_capacity_priority_and_extra_slots::Migration),
+            Box::new(m20261902_000001_extra_slot_and_stalled_alert_notifications::Migration),
+            Box::new(m20261117_000001_add_admin_audit_logs::Migration),
+            Box::new(m20261118_000001_add_event_banners::Migration),
+            Box::new(m20261118_140000_add_vietnamese_trgm_search::Migration),
+            Box::new(m20261118_150000_add_etag_to_speaker_submission_files::Migration),
+            Box::new(m20261119_000001_add_email_change_and_account_deactivation::Migration),
+            Box::new(m20261119_000001_speaker_revocation_and_revision_controls::Migration),
             // inject-above (do not remove this comment)
         ]
     }

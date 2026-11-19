@@ -17,12 +17,19 @@ use uuid::Uuid;
 use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::AppError,
-    extractors::listing::{ilike_pattern, invalid_sort, PageParams},
+    extractors::listing::{invalid_sort, parse_vn_search_patterns, PageParams},
     models::{
-        _entities::{event_participations, user_avatars, users},
-        account_verification_audits, user_avatars as user_avatars_model,
+        _entities::{event_participations, events, user_avatars, users},
+        account_verification_audits,
+        admin_audit_logs::{self, AuditPayload},
+        event_check_ins::{
+            self, UserAttendanceHistoryRow, UserAttendanceOutcomeFilter, UserAttendanceSummary,
+        },
+        event_participations::{ParticipationType, RegistrationStatus},
+        events::EventStatus,
+        user_avatars as user_avatars_model,
     },
-    services::{begin_locking_tx, fetch_page, identity},
+    services::{begin_locking_tx, fetch_page, identity, outbox, waitlist},
     views::admin::VerificationAuditView,
 };
 
@@ -182,18 +189,18 @@ pub async fn list(
         }
     }
     if let Some(q) = filter.q.as_deref() {
-        // Bind parameters only; `\`, `%` and `_` in `q` are literal thanks to `ESCAPE '\'`.
-        let pattern = ilike_pattern(q);
-        // sea-query renders `ilike(LikeExpr)` as `ILIKE ('..' ESCAPE ..)`, which Postgres rejects,
-        // so the (constant) SQL text is written out and `q` still travels as a bind value. The escape
-        // character is `chr(92)` (a backslash) because the custom-SQL tokenizer mangles a literal one.
-        let like = |column: &str| {
-            Expr::cust_with_values(
-                format!(r#""users"."{column}" ILIKE $1 ESCAPE chr(92)"#),
-                [pattern.clone()],
-            )
-        };
-        select = select.filter(Condition::any().add(like("email")).add(like("name")));
+        let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
+        select = select.filter(
+            Condition::any()
+                .add(Expr::cust_with_values(
+                    r#"public.f_vn_fold("users"."name") LIKE $1 ESCAPE chr(92)"#,
+                    [folded_pattern],
+                ))
+                .add(Expr::cust_with_values(
+                    r#"lower("users"."email") LIKE $1 ESCAPE chr(92)"#,
+                    [raw_pattern],
+                )),
+        );
     }
     let select = match filter.sort {
         UserSort::CreatedAtAsc => select
@@ -275,7 +282,8 @@ pub async fn get_detail(
     Ok((user, speaker_submissions, registrations))
 }
 
-/// Admin user detail counts, active avatar, and audits for `GET /api/v1/admin/users/{id}` (API-44).
+/// Admin user detail counts, active avatar, attendance summary, and audits for
+/// `GET /api/v1/admin/users/{id}` (API-44).
 #[derive(Debug, Clone)]
 pub struct AdminUserDetail {
     pub user: users::Model,
@@ -285,6 +293,7 @@ pub struct AdminUserDetail {
     pub pending_application_count: i64,
     pub verification_audit: Option<VerificationAuditView>,
     pub ownership_audit: Option<VerificationAuditView>,
+    pub attendance_summary: UserAttendanceSummary,
 }
 
 #[derive(Debug, FromQueryResult)]
@@ -339,6 +348,11 @@ pub async fn get_detail_with_pending(
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, user.id).await?;
     let (ver_audit, own_audit) =
         account_verification_audits::Model::find_with_actor_for_target(&tx, user.id).await?;
+    let attendance_summary =
+        event_check_ins::Model::batch_user_attendance_summaries(&tx, &[user.id])
+            .await?
+            .remove(&user.id)
+            .unwrap_or_default();
     tx.commit().await?;
 
     Ok(AdminUserDetail {
@@ -354,7 +368,44 @@ pub async fn get_detail_with_pending(
         ownership_audit: own_audit
             .as_ref()
             .map(VerificationAuditView::from_with_actor),
+        attendance_summary,
     })
+}
+
+/// Paginated Admin per-user attendance & no-show history (`GET /api/v1/admin/users/{id}/attendance`,
+/// `API-77`).
+///
+/// Runs inside a `REPEATABLE READ READ ONLY` snapshot matching `API-43`/`API-44`.
+///
+/// # Errors
+/// `forbidden` for non-admin, `not_found` for unknown or malformed `user_pid`, database errors.
+pub async fn list_attendance_history(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+    outcome: UserAttendanceOutcomeFilter,
+    page: u64,
+    page_size: u64,
+) -> Result<PageResponse<UserAttendanceHistoryRow>, AppError> {
+    require_admin(actor)?;
+    let pid = parse_pid(user_pid)?;
+    let tx = ctx
+        .db
+        .begin_with_config(
+            Some(IsolationLevel::RepeatableRead),
+            Some(AccessMode::ReadOnly),
+        )
+        .await?;
+    let user = users::Entity::find()
+        .filter(users::Column::Pid.eq(pid))
+        .one(&tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let res =
+        event_check_ins::Model::find_user_attendance_page(&tx, user.id, outcome, page, page_size)
+            .await?;
+    tx.commit().await?;
+    Ok(res)
 }
 
 fn extract_active_admin_actor(rows: &[users::Model], actor_id: i64) -> Result<Actor, AppError> {
@@ -393,6 +444,83 @@ async fn lock_actor_and_target_for_update(
     Ok((fresh_actor, target))
 }
 
+/// Post-commit `tx2` waitlist reconciliation (`5.13.3`, `FR-FAIR-07.1`):
+/// Runs strictly AFTER `tx1` (`users FOR UPDATE`) has committed so the global lock DAG
+/// `events -> ... -> users` is never inverted.
+///
+/// - After `suspend` (`API-45`): finds live `published` events (`starts_at > now()`) where the
+///   suspended user held an `attendee/pending` row (freeing a general review slot).
+/// - After `reactivate` (`API-46`): finds live `published` events (`starts_at > now()`) where the
+///   reactivated user holds an `attendee/waitlisted` row (re-entering `W_elig`).
+async fn reconcile_user_waitlists_after_commit(
+    ctx: &AppContext,
+    user_id: i64,
+    participation_status: RegistrationStatus,
+) {
+    let event_ids_res: Result<Vec<i64>, sea_orm::DbErr> = event_participations::Entity::find()
+        .select_only()
+        .column(event_participations::Column::EventId)
+        .distinct()
+        .inner_join(events::Entity)
+        .filter(event_participations::Column::UserId.eq(user_id))
+        .filter(
+            event_participations::Column::ParticipationType
+                .eq(ParticipationType::Attendee.as_str()),
+        )
+        .filter(event_participations::Column::Status.eq(participation_status.as_str()))
+        .filter(events::Column::Status.eq(EventStatus::Published.as_str()))
+        .filter(Expr::cust(r#""events"."starts_at" > now()"#))
+        .order_by_asc(event_participations::Column::EventId)
+        .into_tuple::<i64>()
+        .all(&ctx.db)
+        .await;
+
+    let event_ids = match event_ids_res {
+        Ok(ids) => ids,
+        Err(err) => {
+            tracing::warn!(
+                user_id,
+                error = %err,
+                "post-commit waitlist reconciliation query failed; reconcile_waitlist task will recover"
+            );
+            return;
+        }
+    };
+
+    for event_id in event_ids {
+        let step: Result<Vec<i64>, AppError> = async {
+            let tx2 = begin_locking_tx(&ctx.db).await?;
+            let Some(event) = events::Entity::find_by_id(event_id)
+                .lock_exclusive()
+                .one(&tx2)
+                .await?
+            else {
+                return Ok(Vec::new());
+            };
+            let promoted_ids = waitlist::auto_promote_fifo_in_tx(&tx2, &event).await?;
+            tx2.commit().await?;
+            Ok(promoted_ids)
+        }
+        .await;
+
+        match step {
+            Ok(outbox_ids) => {
+                for id in outbox_ids {
+                    outbox::enqueue_after_commit(ctx, id).await;
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    event_id,
+                    user_id,
+                    error_code = err.code(),
+                    "post-commit tx2 waitlist reconciliation deferred; reconcile_waitlist task will recover"
+                );
+            }
+        }
+    }
+}
+
 /// Suspend an account (7.9) and return `(user, active_avatar)` for `AdminUserView`.
 /// Already suspended: returned unchanged, no second `token_version` bump.
 ///
@@ -412,11 +540,29 @@ pub async fn suspend_with_avatar(
     if !policies::can_change_user_status(&fresh_actor, target.id, target.role()?) {
         return Err(AppError::Forbidden);
     }
+    if target.account_status()? == AccountStatus::Deactivated {
+        return Err(AppError::InvalidStateTransition {
+            from: AccountStatus::Deactivated.as_str().to_string(),
+            to: AccountStatus::Suspended.as_str().to_string(),
+        });
+    }
     if target.account_status()? == AccountStatus::Suspended {
         let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
         return Ok((target, avatar));
     }
     let updated = identity::suspend_in_tx(&tx, target.id, Some(fresh_actor.id), &reason).await?;
+    admin_audit_logs::Model::record_in_tx(
+        &tx,
+        fresh_actor.id,
+        updated.pid,
+        AuditPayload::UserSuspended {
+            reason: updated
+                .status_reason
+                .clone()
+                .unwrap_or_else(|| reason.clone()),
+        },
+    )
+    .await?;
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
     tracing::info!(
@@ -425,6 +571,7 @@ pub async fn suspend_with_avatar(
         reason_len = reason.chars().count(),
         "user_suspended"
     );
+    reconcile_user_waitlists_after_commit(ctx, updated.id, RegistrationStatus::Pending).await;
     Ok((updated, avatar))
 }
 
@@ -445,22 +592,43 @@ pub async fn suspend(
         .map(|(user, _)| user)
 }
 
-/// Reactivate a suspended account (7.9) and return `(user, active_avatar)` for `AdminUserView`.
-/// `token_version` stays unchanged. Already active: returned unchanged.
+/// Reactivate a suspended account (7.9) with an optional audit reason and return
+/// `(user, active_avatar)` for `AdminUserView`. `token_version` stays unchanged.
+/// Already active: returned unchanged without emitting a duplicate audit entry.
 ///
 /// # Errors
-/// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target), database errors.
-pub async fn reactivate_with_avatar(
+/// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target),
+/// `invalid_state_transition` (`deactivated` target), `validation_failed`, database errors.
+pub async fn reactivate_with_reason_and_avatar(
     ctx: &AppContext,
     actor: &Actor,
     user_pid: &str,
+    reason: Option<String>,
 ) -> Result<(users::Model, Option<user_avatars::Model>), AppError> {
     require_admin(actor)?;
     let pid = parse_pid(user_pid)?;
+    let normalized_reason = reason
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty());
+    if let Some(ref r) = normalized_reason {
+        if r.chars().count() > 500 {
+            return Err(AppError::validation(
+                "reason",
+                "length",
+                "Lý do kích hoạt lại tối đa 500 ký tự.",
+            ));
+        }
+    }
     let tx = begin_locking_tx(&ctx.db).await?;
     let (fresh_actor, target) = lock_actor_and_target_for_update(&tx, actor.id, pid).await?;
     if !policies::can_change_user_status(&fresh_actor, target.id, target.role()?) {
         return Err(AppError::Forbidden);
+    }
+    if target.account_status()? == AccountStatus::Deactivated {
+        return Err(AppError::InvalidStateTransition {
+            from: AccountStatus::Deactivated.as_str().to_string(),
+            to: AccountStatus::Active.as_str().to_string(),
+        });
     }
     if target.account_status()? == AccountStatus::Active {
         let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
@@ -472,10 +640,34 @@ pub async fn reactivate_with_avatar(
     am.status_changed_at = Set(Some(now()));
     am.status_changed_by = Set(Some(fresh_actor.id));
     let updated = am.update(&tx).await?;
+    admin_audit_logs::Model::record_in_tx(
+        &tx,
+        fresh_actor.id,
+        updated.pid,
+        AuditPayload::UserReactivated {
+            reason: normalized_reason,
+        },
+    )
+    .await?;
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
     tracing::info!(actor_pid = %fresh_actor.pid, target_pid = %updated.pid, "user_reactivated");
+    reconcile_user_waitlists_after_commit(ctx, updated.id, RegistrationStatus::Waitlisted).await;
     Ok((updated, avatar))
+}
+
+/// Reactivate a suspended account (7.9) and return `(user, active_avatar)` for `AdminUserView`.
+/// `token_version` stays unchanged. Already active: returned unchanged.
+///
+/// # Errors
+/// `not_found`, `forbidden` (non-admin/suspended actor, self, or admin target),
+/// `invalid_state_transition` (`deactivated` target), database errors.
+pub async fn reactivate_with_avatar(
+    ctx: &AppContext,
+    actor: &Actor,
+    user_pid: &str,
+) -> Result<(users::Model, Option<user_avatars::Model>), AppError> {
+    reactivate_with_reason_and_avatar(ctx, actor, user_pid, None).await
 }
 
 /// Reactivate a suspended account (7.9). `token_version` stays unchanged. Already active:
@@ -536,13 +728,20 @@ pub async fn change_role_with_avatar(
         return Err(AppError::Forbidden);
     }
 
+    let target_status = target.account_status()?;
+    if target_status == AccountStatus::Deactivated {
+        return Err(AppError::InvalidStateTransition {
+            from: AccountStatus::Deactivated.as_str().to_string(),
+            to: format!("role:{}", new_role.as_str()),
+        });
+    }
+
     let previous_role = target.role()?;
     if previous_role == new_role {
         let avatar = user_avatars_model::Model::find_active_for_user(&tx, target.id).await?;
         return Ok((target, avatar));
     }
 
-    let target_status = target.account_status()?;
     let active_admin_count = locked_rows
         .iter()
         .filter(|u| u.role == Role::Admin.as_str() && u.status == AccountStatus::Active.as_str())
@@ -564,6 +763,16 @@ pub async fn change_role_with_avatar(
     am.role = Set(new_role.as_str().to_string());
     am.token_version = Set(token_version);
     let updated = am.update(&tx).await?;
+    admin_audit_logs::Model::record_in_tx(
+        &tx,
+        fresh_actor.id,
+        updated.pid,
+        AuditPayload::UserRoleChanged {
+            from_role: previous_role.as_str(),
+            to_role: new_role.as_str(),
+        },
+    )
+    .await?;
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
     tracing::info!(

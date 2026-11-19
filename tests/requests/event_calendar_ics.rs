@@ -1,0 +1,240 @@
+//! Feature 3 HTTP request integration tests (`API-76` `GET /api/v1/events/{event_id}/calendar.ics`):
+//! - `draft` -> `404` for guests, users, and Admins
+//! - `online` & `hybrid` `published` event: `OptionalUser` + `can_view_online_url` redaction matrix
+//! - `Cache-Control: private, no-store`, `Vary: Authorization`, `X-Content-Type-Options: nosniff`,
+//!   `Content-Type: text/calendar; charset=utf-8`, `Content-Disposition: attachment`
+//! - `SEQUENCE:<schedule_revision>` and `STATUS:CONFIRMED` vs `STATUS:CANCELLED` (omitting `online_url` on `cancelled`)
+//! - Invalid Bearer -> `401`; suspended user -> `403`.
+
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE, VARY, X_CONTENT_TYPE_OPTIONS,
+};
+use event_platform::app::App;
+use loco_rs::testing::prelude::*;
+use serial_test::serial;
+
+use crate::support::{
+    create_admin, create_user, execute, insert_event, login, registration_insert_sql, row,
+    TEST_PASSWORD,
+};
+
+const SECRET_MEET_URL: &str = "https://meet.example.test/secret-room-987654";
+
+/// Unfold RFC 5545 `CRLF + SPACE` continuation lines so assertions inspect logical properties.
+fn unfold_ics(raw: &str) -> String {
+    assert!(raw.ends_with("\r\n"), "ICS must terminate with CRLF");
+    raw.replace("\r\n ", "")
+}
+
+#[tokio::test]
+#[serial]
+#[allow(clippy::too_many_lines)]
+async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_state() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "ics-adm@example.test").await;
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+
+        let u_reg = create_user(&ctx, "ics-reg@example.test", TEST_PASSWORD, true).await;
+        let reg_token = login(&request, &u_reg.email, TEST_PASSWORD).await;
+        let u_spk_app = create_user(&ctx, "ics-spka@example.test", TEST_PASSWORD, true).await;
+        let spk_app_token = login(&request, &u_spk_app.email, TEST_PASSWORD).await;
+        let u_spk_pend = create_user(&ctx, "ics-spkp@example.test", TEST_PASSWORD, true).await;
+        let spk_pend_token = login(&request, &u_spk_pend.email, TEST_PASSWORD).await;
+        let u_pend = create_user(&ctx, "ics-pend@example.test", TEST_PASSWORD, true).await;
+        let pend_token = login(&request, &u_pend.email, TEST_PASSWORD).await;
+        let u_wait = create_user(&ctx, "ics-wait@example.test", TEST_PASSWORD, true).await;
+        let wait_token = login(&request, &u_wait.email, TEST_PASSWORD).await;
+        let u_canc = create_user(&ctx, "ics-canc@example.test", TEST_PASSWORD, true).await;
+        let canc_token = login(&request, &u_canc.email, TEST_PASSWORD).await;
+        let u_other_ev = create_user(&ctx, "ics-other@example.test", TEST_PASSWORD, true).await;
+        let other_ev_token = login(&request, &u_other_ev.email, TEST_PASSWORD).await;
+        let u_susp = create_user(&ctx, "ics-susp@example.test", TEST_PASSWORD, true).await;
+        let susp_token = login(&request, &u_susp.email, TEST_PASSWORD).await;
+        execute(
+            &ctx,
+            "UPDATE users SET status = 'suspended', status_reason = 'abuse' WHERE id = $1",
+            vec![u_susp.id.into()],
+        )
+        .await;
+
+        // 1. Draft event -> 404 on public `.ics` endpoint for everyone (including Admin).
+        let draft_pid = insert_event(&ctx, admin.id, "draft", &[]).await;
+        for maybe_tok in [None, Some(reg_token.as_str()), Some(admin_token.as_str())] {
+            let mut req = request.get(&format!("/api/v1/events/{draft_pid}/calendar.ics"));
+            if let Some(t) = maybe_tok {
+                req = req.authorization_bearer(t);
+            }
+            assert_eq!(req.await.status_code(), 404);
+        }
+
+        // 2. Published `online` event (`schedule_revision = 3`) + another published event for cross-event BOLA check.
+        let online_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("title", "'Rust Online Summit; 2026, Edition'"),
+                ("location_type", "'online'"),
+                ("venue_name", "NULL"),
+                ("online_url", &format!("'{SECRET_MEET_URL}'")),
+                ("schedule_revision", "3"),
+            ],
+        )
+        .await;
+        let online_id = row(&ctx, &online_pid).await.id;
+
+        let other_pid = insert_event(&ctx, admin.id, "published", &[]).await;
+        let other_id = row(&ctx, &other_pid).await.id;
+        execute(
+            &ctx,
+            &registration_insert_sql(other_id, u_other_ev.id, &[("status", "'registered'")]),
+            vec![],
+        )
+        .await;
+
+        for (uid, ptype, st) in [
+            (u_reg.id, "'attendee'", "'registered'"),
+            (u_spk_app.id, "'speaker'", "'approved'"),
+            (u_spk_pend.id, "'speaker'", "'pending'"),
+            (u_pend.id, "'attendee'", "'pending'"),
+            (u_wait.id, "'attendee'", "'waitlisted'"),
+            (u_canc.id, "'attendee'", "'cancelled'"),
+        ] {
+            let cancelled_at = if st == "'cancelled'" { "now()" } else { "NULL" };
+            execute(
+                &ctx,
+                &registration_insert_sql(
+                    online_id,
+                    uid,
+                    &[
+                        ("participation_type", ptype),
+                        ("status", st),
+                        ("cancelled_at", cancelled_at),
+                    ],
+                ),
+                vec![],
+            )
+            .await;
+        }
+
+        // Invalid Bearer -> 401; Suspended user -> 403.
+        let r_bad_tok = request
+            .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
+            .authorization_bearer("invalid.jwt.token")
+            .await;
+        assert_eq!(r_bad_tok.status_code(), 401);
+
+        let r_susp = request
+            .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
+            .authorization_bearer(&susp_token)
+            .await;
+        assert_eq!(r_susp.status_code(), 403);
+
+        // Guests & unconfirmed / other-event users MUST NOT see `SECRET_MEET_URL`!
+        for (label, maybe_tok) in [
+            ("guest", None),
+            ("attendee/pending", Some(pend_token.as_str())),
+            ("attendee/waitlisted", Some(wait_token.as_str())),
+            ("attendee/cancelled", Some(canc_token.as_str())),
+            ("speaker/pending", Some(spk_pend_token.as_str())),
+            ("registered-on-other-event", Some(other_ev_token.as_str())),
+        ] {
+            let mut req = request.get(&format!("/api/v1/events/{online_pid}/calendar.ics"));
+            if let Some(t) = maybe_tok {
+                req = req.authorization_bearer(t);
+            }
+            let res = req.await;
+            assert_eq!(res.status_code(), 200, "{label}");
+            assert_eq!(
+                res.maybe_header(CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok().map(ToString::to_string))
+                    .as_deref(),
+                Some("text/calendar; charset=utf-8")
+            );
+            assert_eq!(
+                res.maybe_header(CACHE_CONTROL)
+                    .and_then(|v| v.to_str().ok().map(ToString::to_string))
+                    .as_deref(),
+                Some("private, no-store")
+            );
+            assert_eq!(
+                res.maybe_header(VARY)
+                    .and_then(|v| v.to_str().ok().map(ToString::to_string))
+                    .as_deref(),
+                Some("Authorization")
+            );
+            assert_eq!(
+                res.maybe_header(X_CONTENT_TYPE_OPTIONS)
+                    .and_then(|v| v.to_str().ok().map(ToString::to_string))
+                    .as_deref(),
+                Some("nosniff")
+            );
+            assert_eq!(
+                res.maybe_header(CONTENT_DISPOSITION)
+                    .and_then(|v| v.to_str().ok().map(ToString::to_string))
+                    .as_deref(),
+                Some(format!("attachment; filename=\"event-{online_pid}.ics\"").as_str())
+            );
+
+            let unfolded = unfold_ics(&res.text());
+            assert!(
+                !unfolded.contains(SECRET_MEET_URL),
+                "{label} leaked online_url: {unfolded}"
+            );
+            assert!(
+                unfolded.contains("LOCATION:Trực tuyến (xem liên kết trong ứng dụng)\r\n"),
+                "{unfolded}"
+            );
+            assert!(unfolded.contains("SEQUENCE:3\r\n"), "{unfolded}");
+            assert!(unfolded.contains("STATUS:CONFIRMED\r\n"), "{unfolded}");
+            assert!(
+                unfolded.contains("SUMMARY:Rust Online Summit\\; 2026\\, Edition\r\n"),
+                "{unfolded}"
+            );
+        }
+
+        // Confirmed (`attendee/registered`, `speaker/approved`, and active `Admin`) DO receive `SECRET_MEET_URL`!
+        for (label, tok) in [
+            ("attendee/registered", reg_token.as_str()),
+            ("speaker/approved", spk_app_token.as_str()),
+            ("admin", admin_token.as_str()),
+        ] {
+            let res = request
+                .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
+                .authorization_bearer(tok)
+                .await;
+            assert_eq!(res.status_code(), 200, "{label}");
+            let unfolded = unfold_ics(&res.text());
+            assert!(
+                unfolded.contains(SECRET_MEET_URL),
+                "{label} missing online_url: {unfolded}"
+            );
+            assert!(
+                unfolded.contains(&format!("LOCATION:{SECRET_MEET_URL}\r\n")),
+                "{label}: {unfolded}"
+            );
+        }
+
+        // 3. Cancelled event returns `STATUS:CANCELLED` and omits `online_url` even for formerly `registered` attendees and Admins!
+        execute(
+            &ctx,
+            "UPDATE events SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'cancelled' WHERE id = $1",
+            vec![online_id.into()],
+        )
+        .await;
+        for tok in [reg_token.as_str(), admin_token.as_str()] {
+            let res = request
+                .get(&format!("/api/v1/events/{online_pid}/calendar.ics"))
+                .authorization_bearer(tok)
+                .await;
+            assert_eq!(res.status_code(), 200);
+            let unfolded = unfold_ics(&res.text());
+            assert!(unfolded.contains("STATUS:CANCELLED\r\n"), "{unfolded}");
+            assert!(
+                !unfolded.contains(SECRET_MEET_URL),
+                "cancelled event must omit online_url: {unfolded}"
+            );
+        }
+    })
+    .await;
+}

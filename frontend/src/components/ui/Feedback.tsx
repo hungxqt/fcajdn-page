@@ -21,10 +21,8 @@ export function EmptyState({
 }) {
   return (
     <div className="card flex flex-col items-start gap-2">
-      <div className="font-semibold" style={{ fontSize: 16 }}>
-        {title}
-      </div>
-      {description ? <p className="text-muted" style={{ margin: 0 }}>{description}</p> : null}
+      <div className="font-semibold empty-state-title">{title}</div>
+      {description ? <p className="text-muted m-0">{description}</p> : null}
       {action ? <div className="mt-2">{action}</div> : null}
     </div>
   );

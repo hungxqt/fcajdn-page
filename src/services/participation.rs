@@ -12,9 +12,9 @@ use std::{collections::HashMap, str::FromStr};
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction,
-    EntityTrait, ExprTrait, IntoActiveModel, JoinType, QueryFilter, QueryOrder, QuerySelect,
-    RelationTrait, Select,
+    sea_query::Expr, ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition,
+    DatabaseTransaction, EntityTrait, IntoActiveModel, JoinType, QueryFilter, QueryOrder,
+    QuerySelect, RelationTrait, Select,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -23,7 +23,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
     extractors::{
-        listing::{invalid_sort, PageParams},
+        listing::{invalid_sort, parse_vn_search_patterns, PageParams},
         valid_json::clean_multi_line,
     },
     models::{
@@ -32,13 +32,26 @@ use crate::{
             event_participations::{self, Relation as ParticipationRelation},
             speaker_submissions, users,
         },
-        attendee_applications::Model as AttendeeAppModel,
+        attendee_applications::{
+            pending_age_and_stalled, Model as AttendeeAppModel, APPROVAL_OVERRIDE_REASON_MAX_LENGTH,
+        },
+        attendee_approval_priority_audits::{
+            Model as PriorityAuditModel, NewApprovalPriorityAudit, PriorityAuditQueueCategory,
+        },
         email_notifications::ApplicationDecision,
-        event_participations::{ParticipationType, RegistrationStatus},
+        event_check_ins::{self, UserAttendanceSummary},
+        event_extra_slot_allocations::{
+            Model as ExtraSlotModel, STATUS_ALLOCATED, STATUS_CONSUMED, STATUS_RELEASED_CANCELLED,
+            STATUS_RELEASED_REJECTED, STATUS_RELEASED_WITHDRAWN,
+        },
+        event_participations::{
+            attendee_application_relation, CapacitySource, GeneralPendingPriorityItem,
+            LifecycleFilter, ParticipationType, QueueCategory, RegistrationStatus,
+        },
         events::{self, EventStatus},
     },
     services::{begin_locking_tx, fetch_page, outbox, waitlist},
-    settings::{AppSettings, RegistrationSettings},
+    settings::{AppSettings, RegistrationSettings, WaitlistSettings},
 };
 
 fn parse_pid(raw: &str) -> Result<Uuid, AppError> {
@@ -198,12 +211,50 @@ pub(crate) fn normalize_required_review_note(
     Ok(cleaned)
 }
 
-/// `registered_count = registered_count + 1` as a SQL expression.
-async fn bump_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), AppError> {
+fn normalize_optional_approval_override_reason(
+    raw: Option<String>,
+) -> Result<Option<String>, AppError> {
+    let Some(text) = raw else {
+        return Ok(None);
+    };
+    let cleaned = clean_multi_line(&text).map_err(|_| {
+        AppError::validation(
+            "override_reason",
+            "contains_nul",
+            "Giá trị không được chứa ký tự NUL.",
+        )
+    })?;
+    if cleaned.is_empty() {
+        return Ok(None);
+    }
+    if cleaned.chars().count() > APPROVAL_OVERRIDE_REASON_MAX_LENGTH {
+        return Err(AppError::validation_with_params(
+            "override_reason",
+            "length",
+            &format!(
+                "Lý do duyệt vượt thứ tự ưu tiên tối đa {} ký tự.",
+                APPROVAL_OVERRIDE_REASON_MAX_LENGTH
+            ),
+            json!({
+                "min": 1,
+                "max": APPROVAL_OVERRIDE_REASON_MAX_LENGTH,
+            }),
+        ));
+    }
+    Ok(Some(cleaned))
+}
+
+/// Increment `registered_count` and `general_registered_count` on an ordinary general approval.
+async fn bump_general_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), AppError> {
+    use sea_orm::ExprTrait;
     events::Entity::update_many()
         .col_expr(
             events::Column::RegisteredCount,
             Expr::col(events::Column::RegisteredCount).add(1),
+        )
+        .col_expr(
+            events::Column::GeneralRegisteredCount,
+            Expr::col(events::Column::GeneralRegisteredCount).add(1),
         )
         .col_expr(events::Column::UpdatedAt, Expr::cust("now()"))
         .filter(events::Column::Id.eq(event_id))
@@ -212,24 +263,143 @@ async fn bump_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), App
     Ok(())
 }
 
-/// The decrement is guarded: it never goes below 0.
-async fn drop_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), AppError> {
+/// Consume one `'allocated'` targeted extra slot (`allocated_extra_count - 1`,
+/// `extra_registered_count + 1`, `registered_count + 1`; `general_registered_count` untouched).
+async fn consume_extra_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), AppError> {
+    use sea_orm::ExprTrait;
+    let result = events::Entity::update_many()
+        .col_expr(
+            events::Column::RegisteredCount,
+            Expr::col(events::Column::RegisteredCount).add(1),
+        )
+        .col_expr(
+            events::Column::ExtraRegisteredCount,
+            Expr::col(events::Column::ExtraRegisteredCount).add(1),
+        )
+        .col_expr(
+            events::Column::AllocatedExtraCount,
+            Expr::col(events::Column::AllocatedExtraCount).sub(1),
+        )
+        .col_expr(events::Column::UpdatedAt, Expr::cust("now()"))
+        .filter(events::Column::Id.eq(event_id))
+        .filter(events::Column::AllocatedExtraCount.gt(0))
+        .exec(tx)
+        .await?;
+    if result.rows_affected == 0 {
+        return Err(AppError::Internal(format!(
+            "allocated_extra_count underflow when consuming extra slot on event id {event_id}"
+        )));
+    }
+    Ok(())
+}
+
+/// Decrement `registered_count` and `general_registered_count` (guarded > 0).
+async fn drop_general_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), AppError> {
+    use sea_orm::ExprTrait;
     let result = events::Entity::update_many()
         .col_expr(
             events::Column::RegisteredCount,
             Expr::col(events::Column::RegisteredCount).sub(1),
         )
+        .col_expr(
+            events::Column::GeneralRegisteredCount,
+            Expr::col(events::Column::GeneralRegisteredCount).sub(1),
+        )
         .col_expr(events::Column::UpdatedAt, Expr::cust("now()"))
         .filter(events::Column::Id.eq(event_id))
         .filter(events::Column::RegisteredCount.gt(0))
+        .filter(events::Column::GeneralRegisteredCount.gt(0))
         .exec(tx)
         .await?;
     if result.rows_affected == 0 {
         return Err(AppError::Internal(format!(
-            "registered_count underflow on event id {event_id}"
+            "general_registered_count underflow on event id {event_id}"
         )));
     }
     Ok(())
+}
+
+/// Decrement `registered_count` and `extra_registered_count` (guarded > 0; `general_registered_count` untouched).
+async fn drop_extra_counter(tx: &DatabaseTransaction, event_id: i64) -> Result<(), AppError> {
+    use sea_orm::ExprTrait;
+    let result = events::Entity::update_many()
+        .col_expr(
+            events::Column::RegisteredCount,
+            Expr::col(events::Column::RegisteredCount).sub(1),
+        )
+        .col_expr(
+            events::Column::ExtraRegisteredCount,
+            Expr::col(events::Column::ExtraRegisteredCount).sub(1),
+        )
+        .col_expr(events::Column::UpdatedAt, Expr::cust("now()"))
+        .filter(events::Column::Id.eq(event_id))
+        .filter(events::Column::RegisteredCount.gt(0))
+        .filter(events::Column::ExtraRegisteredCount.gt(0))
+        .exec(tx)
+        .await?;
+    if result.rows_affected == 0 {
+        return Err(AppError::Internal(format!(
+            "extra_registered_count underflow on event id {event_id}"
+        )));
+    }
+    Ok(())
+}
+
+/// Decrement `allocated_extra_count` when an `'allocated'` extra slot is withdrawn or rejected.
+async fn drop_allocated_extra_counter(
+    tx: &DatabaseTransaction,
+    event_id: i64,
+) -> Result<(), AppError> {
+    use sea_orm::ExprTrait;
+    let result = events::Entity::update_many()
+        .col_expr(
+            events::Column::AllocatedExtraCount,
+            Expr::col(events::Column::AllocatedExtraCount).sub(1),
+        )
+        .col_expr(events::Column::UpdatedAt, Expr::cust("now()"))
+        .filter(events::Column::Id.eq(event_id))
+        .filter(events::Column::AllocatedExtraCount.gt(0))
+        .exec(tx)
+        .await?;
+    if result.rows_affected == 0 {
+        return Err(AppError::Internal(format!(
+            "allocated_extra_count underflow on event id {event_id}"
+        )));
+    }
+    Ok(())
+}
+
+async fn guarded_approve_attendee(
+    tx: &DatabaseTransaction,
+    participation_id: i64,
+    capacity_source: CapacitySource,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<event_participations::Model, AppError> {
+    let result = event_participations::Entity::update_many()
+        .col_expr(
+            event_participations::Column::Status,
+            Expr::value(RegistrationStatus::Registered.as_str()),
+        )
+        .col_expr(
+            event_participations::Column::CapacitySource,
+            Expr::value(Some(capacity_source.as_str().to_string())),
+        )
+        .col_expr(event_participations::Column::RegisteredAt, Expr::value(now))
+        .col_expr(event_participations::Column::UpdatedAt, Expr::value(now))
+        .filter(event_participations::Column::Id.eq(participation_id))
+        .filter(event_participations::Column::Status.eq(RegistrationStatus::Pending.as_str()))
+        .exec(tx)
+        .await?;
+    if result.rows_affected != 1 {
+        return Err(AppError::Internal(format!(
+            "expected 1 participation approval transition for id {participation_id}, affected {}",
+            result.rows_affected
+        )));
+    }
+    event_participations::Entity::find_by_id(participation_id)
+        .one(tx)
+        .await?
+        .ok_or_else(|| AppError::Internal("updated participation missing".into()))
 }
 
 pub(crate) async fn guarded_transition_attendee(
@@ -353,8 +523,12 @@ pub async fn apply_in_tx_with_outbox(
     ),
     AppError,
 > {
-    if !policies::can_register_as_attendee(actor.status) {
-        return Err(AppError::AccountSuspended);
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        status if !policies::can_register_as_attendee(status) => {
+            return Err(AppError::AccountSuspended)
+        }
+        _ => {}
     }
     let cleaned_reason = normalize_reason(reason, settings)?;
     let pid = parse_pid(event_pid)?;
@@ -396,9 +570,8 @@ pub async fn apply_in_tx_with_outbox(
     }
 
     // Capacity check (no seat held, Q53) plus the v1.7 Bypass Guard: a direct application never
-    // overtakes a non-empty (eligible) waiting list (D2). The window is open at this point, so
-    // the waiting list can always be joined.
-    if event.registered_count >= event.capacity
+    // overtakes a non-empty (eligible) waiting list (D2, v1.10 `FR-FAIR-03`).
+    if event.general_registered_count >= event.capacity
         || waitlist::eligible_waitlist_count(tx, event.id).await? > 0
     {
         return Err(AppError::EventFull {
@@ -446,8 +619,12 @@ pub async fn apply(
     event_pid: &str,
     reason: &str,
 ) -> Result<(event_participations::Model, AttendeeAppModel, events::Model), AppError> {
-    if !policies::can_register_as_attendee(actor.status) {
-        return Err(AppError::AccountSuspended);
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        status if !policies::can_register_as_attendee(status) => {
+            return Err(AppError::AccountSuspended)
+        }
+        _ => {}
     }
     let settings = AppSettings::get(ctx)?;
     let cleaned_reason = normalize_reason(reason, &settings.registration)?;
@@ -496,6 +673,7 @@ pub(crate) struct LockedReviewContext {
     pub(crate) event: events::Model,
     pub(crate) part: event_participations::Model,
     pub(crate) application: Option<AttendeeAppModel>,
+    pub(crate) extra_slots: Vec<ExtraSlotModel>,
     pub(crate) applicant: users::Model,
     pub(crate) admin_row: users::Model,
 }
@@ -545,10 +723,13 @@ pub(crate) async fn lock_application_for_review(
         .filter(|p| p.participation_type == ParticipationType::Attendee.as_str())
         .ok_or(AppError::NotFound)?;
 
-    // 3. attendee_applications FOR UPDATE (optional for legacy pre-v1.4 rows)
+    // 3b. attendee_applications FOR UPDATE (optional for legacy pre-v1.4 rows)
     let application = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
 
-    // 4. users FOR SHARE in ascending id order
+    // 4. event_extra_slot_allocations FOR UPDATE (ascending id, `5.13.2`)
+    let extra_slots = ExtraSlotModel::find_for_participation_for_update(tx, part.id).await?;
+
+    // 5. users FOR SHARE in ascending id order
     let user_ids = sorted_unique_pair(admin.id, part.user_id);
     let user_rows = crate::models::users::Model::find_by_ids_for_share(tx, &user_ids).await?;
     let applicant = user_rows
@@ -579,6 +760,7 @@ pub(crate) async fn lock_application_for_review(
         event,
         part,
         application,
+        extra_slots,
         applicant,
         admin_row,
     })
@@ -606,27 +788,150 @@ pub async fn approve_in_tx_with_outbox(
     registration_pid: &str,
     review_note: Option<String>,
 ) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
+    approve_with_priority_in_tx_with_outbox(
+        tx,
+        admin,
+        settings,
+        &WaitlistSettings::default(),
+        registration_pid,
+        review_note,
+        false,
+        None,
+    )
+    .await
+}
+
+/// Full v1.10 transactional attendee approval (`API-50`, design `5.13.1` #4, `5.13.2`, `FR-FAIR-02`,
+/// `FR-XSLOT-05`):
+/// - Branch A (`esa.status == 'allocated'`): consumes the targeted extra slot (`capacity_source = 'targeted_extra'`),
+///   increments `extra_registered_count` & `registered_count`, decrements `allocated_extra_count`,
+///   independent of `general_registered_count` and general priority order.
+/// - Branch B (no `'allocated'` extra slot): checks `general_registered_count < base_capacity`
+///   (`409 event_full`) and enforces `(registered_at ASC, id ASC)` priority among
+///   `eligible_general_pending` (`409 approval_priority_violation` unless `override_priority == true`
+///   with valid `override_reason`, recording `attendee_approval_priority_audits`).
+#[allow(clippy::too_many_arguments)]
+pub async fn approve_with_priority_in_tx_with_outbox(
+    tx: &DatabaseTransaction,
+    admin: &Actor,
+    settings: &RegistrationSettings,
+    waitlist_settings: &WaitlistSettings,
+    registration_pid: &str,
+    review_note: Option<String>,
+    override_priority: bool,
+    override_reason: Option<String>,
+) -> Result<(AttendeeReviewOutcome, Option<i64>), AppError> {
     ensure_active_review_admin(admin)?;
     let cleaned_note = normalize_optional_review_note(review_note, settings)?;
+    let cleaned_override_reason = normalize_optional_approval_override_reason(override_reason)?;
     let pid = parse_pid(registration_pid)?;
 
-    let mut ctx = lock_application_for_review(tx, admin, pid).await?;
+    // Unlocked pre-read to obtain parent `event_id` for strict DAG lock ordering (`5.13.2`).
+    let part_pre = event_participations::Entity::find()
+        .filter(event_participations::Column::Pid.eq(pid))
+        .filter(
+            event_participations::Column::ParticipationType
+                .eq(ParticipationType::Attendee.as_str()),
+        )
+        .one(tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // (1) Lock `events FOR UPDATE`
+    let mut event = events::Entity::find_by_id(part_pre.event_id)
+        .lock_exclusive()
+        .one(tx)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // (2) Lock all `pending` attendee rows of `event.id` plus `part_pre.id` in ascending `id` order
+    let locked_parts = event_participations::Entity::find()
+        .filter(event_participations::Column::EventId.eq(event.id))
+        .filter(
+            event_participations::Column::ParticipationType
+                .eq(ParticipationType::Attendee.as_str()),
+        )
+        .filter(
+            Condition::any()
+                .add(event_participations::Column::Status.eq(RegistrationStatus::Pending.as_str()))
+                .add(event_participations::Column::Id.eq(part_pre.id)),
+        )
+        .order_by_asc(event_participations::Column::Id)
+        .lock_exclusive()
+        .all(tx)
+        .await?;
+    let part = locked_parts
+        .into_iter()
+        .find(|p| p.id == part_pre.id)
+        .ok_or(AppError::NotFound)?;
+
+    // (3b) Lock `attendee_applications FOR UPDATE`
+    let application = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
+
+    // (4) Lock `event_extra_slot_allocations FOR UPDATE` (ascending id)
+    let allocs = ExtraSlotModel::find_for_participation_for_update(tx, part.id).await?;
+    let allocated_slot = allocs.into_iter().find(|a| a.status == STATUS_ALLOCATED);
+
+    // Pre-compute general priority ranks BEFORE locking `users` so `skipped_head_user_id` is locked
+    // in the single ascending `users FOR SHARE` batch (`5.13.2` anti-inversion proof).
+    let now_utc = Utc::now();
+    let priority_ranks: Vec<GeneralPendingPriorityItem> = if allocated_slot.is_none()
+        && part.status == RegistrationStatus::Pending.as_str()
+        && event.is_live_published(now_utc)
+    {
+        crate::models::event_participations::Model::eligible_general_pending_priority_ranks(
+            tx, event.id,
+        )
+        .await?
+    } else {
+        Vec::new()
+    };
+
+    // (5) Lock `users (actor ∪ applicant ∪ optional skipped_head_user)` in ascending `id` `FOR SHARE`
+    let mut user_ids = vec![admin.id, part.user_id];
+    if let Some(head) = priority_ranks.first() {
+        user_ids.push(head.user_id);
+    }
+    let user_rows = crate::models::users::Model::find_by_ids_for_share(tx, &user_ids).await?;
+    let applicant = user_rows
+        .iter()
+        .find(|u| u.id == part.user_id)
+        .cloned()
+        .ok_or(AppError::NotFound)?;
+    let admin_row = user_rows
+        .iter()
+        .find(|u| u.id == admin.id)
+        .cloned()
+        .ok_or(AppError::Unauthorized)?;
+
+    // Active admin & self-review prevention BEFORE idempotency (`7.10`, `8.12.1`, `tc_app_18`)
+    let fresh_admin = Actor {
+        id: admin_row.id,
+        pid: admin_row.pid,
+        role: admin_row.role()?,
+        status: admin_row.account_status()?,
+    };
+    if fresh_admin.status != AccountStatus::Active
+        || !policies::can_review_attendee_application(&fresh_admin, part.user_id)
+    {
+        return Err(AppError::Forbidden);
+    }
 
     // Idempotent 200 if already registered (never modify note/reviewer/counter; ensure ticket exists)
-    if ctx.part.status == RegistrationStatus::Registered.as_str() {
-        crate::models::event_tickets::Model::issue_in_tx(tx, &ctx.part).await?;
+    if part.status == RegistrationStatus::Registered.as_str() {
+        crate::models::event_tickets::Model::issue_in_tx(tx, &part).await?;
         let reviewer = load_reviewer_opt(
             tx,
-            ctx.application.as_ref().and_then(|a| a.reviewed_by),
-            &ctx.admin_row,
+            application.as_ref().and_then(|a| a.reviewed_by),
+            &admin_row,
         )
         .await?;
         return Ok((
             AttendeeReviewOutcome {
-                participation: ctx.part,
-                application: ctx.application,
-                event: ctx.event,
-                applicant: ctx.applicant,
+                participation: part,
+                application,
+                event,
+                applicant,
                 reviewer,
                 transitioned: false,
             },
@@ -634,20 +939,20 @@ pub async fn approve_in_tx_with_outbox(
         ));
     }
 
-    if ctx.part.status != RegistrationStatus::Pending.as_str() {
+    if part.status != RegistrationStatus::Pending.as_str() {
         return Err(AppError::RegistrationNotPending {
-            status: Some(ctx.part.status),
+            status: Some(part.status),
         });
     }
 
-    let app = ctx.application.ok_or_else(|| {
+    let app = application.ok_or_else(|| {
         AppError::Internal(format!(
             "pending attendee participation {} missing attendee_applications row",
-            ctx.part.id
+            part.id
         ))
     })?;
 
-    let event_status = ctx.event.status_enum()?;
+    let event_status = event.status_enum()?;
     match event_status {
         EventStatus::Draft => return Err(AppError::NotFound),
         EventStatus::Cancelled => {
@@ -662,42 +967,170 @@ pub async fn approve_in_tx_with_outbox(
         }
         EventStatus::Published => {}
     }
-    // Note: Q54 allows approval after registration_closes_at, until starts_at.
-    if ctx.event.starts_at <= Utc::now() {
+    // Q54 & FR-FAIR-06: approval allowed after registration_closes_at, strictly before starts_at.
+    if event.starts_at <= now_utc {
         return Err(AppError::EventNotOpenForRegistration { reason: "started" });
     }
-
-    if ctx.applicant.account_status()? != AccountStatus::Active {
+    if applicant.account_status()? != AccountStatus::Active {
         return Err(AppError::ApplicantNotActive);
     }
 
-    if ctx.event.registered_count >= ctx.event.capacity {
-        return Err(AppError::EventFull {
-            capacity: Some(ctx.event.capacity),
-            waitlist_available: None,
+    let now = now_utc.fixed_offset();
+
+    // Branch A: applicant holds an active `'allocated'` targeted extra slot (`FR-XSLOT-05`)
+    if let Some(esa) = allocated_slot {
+        let updated_part =
+            guarded_approve_attendee(tx, part.id, CapacitySource::TargetedExtra, now).await?;
+
+        let mut app_am = app.into_active_model();
+        app_am.reviewed_by = Set(Some(admin_row.id));
+        app_am.reviewed_at = Set(Some(now));
+        app_am.review_note = Set(cleaned_note);
+        app_am.approval_priority_overridden = Set(false);
+        app_am.approval_override_reason = Set(None);
+        app_am.approval_skipped_head_participation_id = Set(None);
+        app_am.approval_priority_rank_at_decision = Set(None);
+        app_am.updated_at = Set(now);
+        let updated_app = app_am.update(tx).await?;
+
+        let mut esa_am = esa.into_active_model();
+        esa_am.status = Set(STATUS_CONSUMED.to_string());
+        esa_am.consumed_at = Set(Some(now));
+        esa_am.updated_at = Set(now);
+        esa_am.update(tx).await?;
+
+        consume_extra_counter(tx, event.id).await?;
+        event.registered_count += 1;
+        event.extra_registered_count += 1;
+        event.allocated_extra_count -= 1;
+
+        crate::models::event_tickets::Model::issue_in_tx(tx, &updated_part).await?;
+        let outbox_id = outbox::insert_attendee_application_reviewed(
+            tx,
+            updated_app.id,
+            ApplicationDecision::Approved,
+        )
+        .await?;
+
+        return Ok((
+            AttendeeReviewOutcome {
+                participation: updated_part,
+                application: Some(updated_app),
+                event,
+                applicant,
+                reviewer: Some(admin_row),
+                transitioned: true,
+            },
+            outbox_id,
+        ));
+    }
+
+    // Branch B: ordinary general ledger approval (`FR-FAIR-02`, `FR-FAIR-03`)
+    if event.general_registered_count >= event.capacity {
+        let effective_venue_limit =
+            waitlist_settings.effective_venue_limit(event.venue_capacity_limit);
+        let can_grant_extra_slot = event.effective_capacity_at(now_utc) < effective_venue_limit;
+        return Err(AppError::GeneralCapacityFull {
+            base_capacity: event.capacity,
+            general_registered_count: event.general_registered_count,
+            can_grant_extra_slot,
         });
     }
 
-    let now = Utc::now().fixed_offset();
-    let updated_part = guarded_transition_attendee(
-        tx,
-        ctx.part.id,
-        RegistrationStatus::Pending,
-        RegistrationStatus::Registered,
-        None,
-        now,
-    )
-    .await?;
+    let priority_rank = priority_ranks
+        .iter()
+        .find(|item| item.participation_id == part.id)
+        .map_or(1, |item| item.priority_rank);
+    let ahead_count = (priority_rank - 1).max(0);
+    let general_seats_remaining_before = event.general_seats_remaining();
+
+    let override_meta = if ahead_count > 0 {
+        let head = priority_ranks.first().ok_or_else(|| {
+            AppError::Internal("ahead_count > 0 with empty priority_ranks".into())
+        })?;
+        if !override_priority {
+            return Err(AppError::ApprovalPriorityViolation {
+                head_registration_id: head.participation_pid,
+                priority_rank,
+                ahead_count,
+                general_seats_remaining: general_seats_remaining_before,
+            });
+        }
+        if !policies::can_override_approval_priority(&fresh_admin, part.user_id) {
+            return Err(AppError::Forbidden);
+        }
+        let Some(reason_text) = cleaned_override_reason else {
+            return Err(AppError::validation_with_params(
+                "override_reason",
+                "required",
+                &format!(
+                    "Vui lòng nhập lý do duyệt vượt thứ tự ưu tiên (1 đến {} ký tự).",
+                    APPROVAL_OVERRIDE_REASON_MAX_LENGTH
+                ),
+                json!({
+                    "min": 1,
+                    "max": APPROVAL_OVERRIDE_REASON_MAX_LENGTH,
+                }),
+            ));
+        };
+        Some((head.clone(), reason_text))
+    } else {
+        None
+    };
+
+    let selected_queue_category = if app.waitlisted_at.is_some() {
+        PriorityAuditQueueCategory::PromotedWaitlist
+    } else {
+        PriorityAuditQueueCategory::DirectPending
+    };
+    let original_registered_at = part.registered_at;
+
+    let updated_part = guarded_approve_attendee(tx, part.id, CapacitySource::General, now).await?;
 
     let mut app_am = app.into_active_model();
-    app_am.reviewed_by = Set(Some(ctx.admin_row.id));
+    app_am.reviewed_by = Set(Some(admin_row.id));
     app_am.reviewed_at = Set(Some(now));
     app_am.review_note = Set(cleaned_note);
+    if let Some((ref head, ref reason_text)) = override_meta {
+        app_am.approval_priority_overridden = Set(true);
+        app_am.approval_override_reason = Set(Some(reason_text.clone()));
+        app_am.approval_skipped_head_participation_id = Set(Some(head.participation_id));
+        app_am.approval_priority_rank_at_decision = Set(Some(priority_rank));
+    } else {
+        app_am.approval_priority_overridden = Set(false);
+        app_am.approval_override_reason = Set(None);
+        app_am.approval_skipped_head_participation_id = Set(None);
+        app_am.approval_priority_rank_at_decision = Set(Some(1));
+    }
     app_am.updated_at = Set(now);
     let updated_app = app_am.update(tx).await?;
 
-    bump_counter(tx, ctx.event.id).await?;
-    ctx.event.registered_count += 1;
+    if let Some((head, reason_text)) = override_meta {
+        PriorityAuditModel::record_in_tx(
+            tx,
+            NewApprovalPriorityAudit {
+                event_id: event.id,
+                selected_participation_id: updated_part.id,
+                selected_application_id: updated_app.id,
+                selected_user_id: updated_part.user_id,
+                selected_registered_at: original_registered_at,
+                selected_queue_category,
+                priority_rank,
+                ahead_count,
+                skipped_head_participation_id: head.participation_id,
+                skipped_head_user_id: head.user_id,
+                skipped_head_registered_at: head.registered_at,
+                general_seats_remaining_before,
+                actor_id: admin_row.id,
+                override_reason: &reason_text,
+            },
+        )
+        .await?;
+    }
+
+    bump_general_counter(tx, event.id).await?;
+    event.registered_count += 1;
+    event.general_registered_count += 1;
 
     crate::models::event_tickets::Model::issue_in_tx(tx, &updated_part).await?;
 
@@ -712,9 +1145,9 @@ pub async fn approve_in_tx_with_outbox(
         AttendeeReviewOutcome {
             participation: updated_part,
             application: Some(updated_app),
-            event: ctx.event,
-            applicant: ctx.applicant,
-            reviewer: Some(ctx.admin_row),
+            event,
+            applicant,
+            reviewer: Some(admin_row),
             transitioned: true,
         },
         outbox_id,
@@ -728,18 +1161,34 @@ pub async fn approve(
     registration_pid: &str,
     review_note: Option<String>,
 ) -> Result<AttendeeReviewOutcome, AppError> {
+    approve_v110(ctx, admin, registration_pid, review_note, false, None).await
+}
+
+/// Admin approve an attendee registration application with v1.10 priority override support (`API-50`).
+pub async fn approve_v110(
+    ctx: &AppContext,
+    admin: &Actor,
+    registration_pid: &str,
+    review_note: Option<String>,
+    override_priority: bool,
+    override_reason: Option<String>,
+) -> Result<AttendeeReviewOutcome, AppError> {
     ensure_active_review_admin(admin)?;
     let settings = AppSettings::get(ctx)?;
     let cleaned_note = normalize_optional_review_note(review_note, &settings.registration)?;
+    let cleaned_override_reason = normalize_optional_approval_override_reason(override_reason)?;
     let _ = parse_pid(registration_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
-    let (outcome, outbox_id) = approve_in_tx_with_outbox(
+    let (outcome, outbox_id) = approve_with_priority_in_tx_with_outbox(
         &tx,
         admin,
         &settings.registration,
+        &settings.waitlist,
         registration_pid,
         cleaned_note,
+        override_priority,
+        cleaned_override_reason,
     )
     .await?;
     tx.commit().await?;
@@ -753,6 +1202,7 @@ pub async fn approve(
         admin_pid = %admin.pid,
         applicant_pid = %outcome.applicant.pid,
         transitioned = outcome.transitioned,
+        override_priority,
         has_note = outcome.application.as_ref().is_some_and(|a| a.review_note.is_some()),
         "attendee application approved"
     );
@@ -880,8 +1330,26 @@ pub async fn reject_in_tx_full(
     )
     .await?;
 
-    // T3 frees a pending slot: promote the FIFO head of the waiting list (D1).
-    let promoted_ids = waitlist::promote_eligible_in_tx(tx, &mut ctx.event).await?;
+    // v1.10 (`FR-XSLOT-07.2`): if the rejected pending row held an `'allocated'` targeted extra
+    // slot, release it (`released_rejected`), decrement `allocated_extra_count`, and DO NOT
+    // trigger general `auto_fifo`!
+    let promoted_ids = if let Some(esa) = ctx
+        .extra_slots
+        .into_iter()
+        .find(|a| a.status == STATUS_ALLOCATED)
+    {
+        let mut esa_am = esa.into_active_model();
+        esa_am.status = Set(STATUS_RELEASED_REJECTED.to_string());
+        esa_am.released_at = Set(Some(now));
+        esa_am.updated_at = Set(now);
+        esa_am.update(tx).await?;
+        drop_allocated_extra_counter(tx, ctx.event.id).await?;
+        ctx.event.allocated_extra_count = (ctx.event.allocated_extra_count - 1).max(0);
+        Vec::new()
+    } else {
+        // General pending row rejected: frees a general review slot -> run `auto_fifo`.
+        waitlist::promote_eligible_in_tx(tx, &mut ctx.event).await?
+    };
 
     Ok((
         AttendeeReviewOutcome {
@@ -1001,22 +1469,25 @@ pub async fn cancel_in_tx_full(
 
     let prev_status = part.status.clone();
 
-    // Child read after parent lock (read-only metadata for response DTO)
-    let app = AttendeeAppModel::find_by_participation_id(tx, part.id).await?;
+    // 3b. attendee_applications FOR UPDATE (optional for legacy pre-v1.4 rows)
+    let app = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
 
-    // 3. Idempotent return if already cancelled
+    // 4. event_extra_slot_allocations FOR UPDATE (ascending id, `5.13.2`)
+    let extra_slots = ExtraSlotModel::find_for_participation_for_update(tx, part.id).await?;
+
+    // 5. Idempotent return if already cancelled
     if part.status == RegistrationStatus::Cancelled.as_str() {
         return Ok((part, app, event, prev_status, Vec::new()));
     }
 
-    // 4. Rejected applications cannot be cancelled/withdrawn
+    // 6. Rejected applications cannot be cancelled/withdrawn
     if part.status == RegistrationStatus::Rejected.as_str() {
         return Err(AppError::RegistrationNotActive {
             status: Some(part.status),
         });
     }
 
-    // 5. Event status check
+    // 7. Event status check
     let event_status = event.status_enum()?;
     match event_status {
         EventStatus::Draft => return Err(AppError::NotFound),
@@ -1031,12 +1502,28 @@ pub async fn cancel_in_tx_full(
     let now_utc = Utc::now();
     let now = now_utc.fixed_offset();
 
-    // 6. Branch strictly on post-lock status (T4 vs T5)
+    // 8. Branch strictly on post-lock status (T4 vs T5 vs T9, v1.10 `FR-XSLOT-07`)
+    let (updated_part, promoted_ids) =
+        cancel_attendee_after_locks_in_tx(tx, &mut event, part, extra_slots, now_utc, now, true)
+            .await?;
+
+    Ok((updated_part, app, event, prev_status, promoted_ids))
+}
+
+async fn cancel_attendee_after_locks_in_tx(
+    tx: &DatabaseTransaction,
+    event: &mut events::Model,
+    part: event_participations::Model,
+    extra_slots: Vec<crate::models::_entities::event_extra_slot_allocations::Model>,
+    now_utc: DateTime<Utc>,
+    now: chrono::DateTime<chrono::FixedOffset>,
+    enforce_deadlines: bool,
+) -> Result<(event_participations::Model, Vec<i64>), AppError> {
     let mut promote = false;
     let updated_part = match RegistrationStatus::from_str(&part.status)? {
         // T9: leaving the waiting list never frees a seat or a pending slot.
         RegistrationStatus::Waitlisted => {
-            if now_utc >= event.starts_at {
+            if enforce_deadlines && now_utc >= event.starts_at {
                 return Err(AppError::WithdrawalWindowClosed);
             }
             guarded_transition_attendee(
@@ -1050,11 +1537,10 @@ pub async fn cancel_in_tx_full(
             .await?
         }
         RegistrationStatus::Pending => {
-            if now_utc >= event.starts_at {
+            if enforce_deadlines && now_utc >= event.starts_at {
                 return Err(AppError::WithdrawalWindowClosed);
             }
-            promote = true;
-            guarded_transition_attendee(
+            let updated = guarded_transition_attendee(
                 tx,
                 part.id,
                 RegistrationStatus::Pending,
@@ -1062,13 +1548,33 @@ pub async fn cancel_in_tx_full(
                 Some(now_utc),
                 now,
             )
-            .await?
+            .await?;
+            if let Some(esa) = extra_slots
+                .into_iter()
+                .find(|a| a.status == STATUS_ALLOCATED)
+            {
+                let mut esa_am = esa.into_active_model();
+                esa_am.status = Set(STATUS_RELEASED_WITHDRAWN.to_string());
+                esa_am.released_at = Set(Some(now));
+                esa_am.updated_at = Set(now);
+                esa_am.update(tx).await?;
+                drop_allocated_extra_counter(tx, event.id).await?;
+                event.allocated_extra_count = (event.allocated_extra_count - 1).max(0);
+                // Withdrawing a targeted extra-slot pending row never opens a general review slot!
+                promote = false;
+            } else {
+                promote = true;
+            }
+            updated
         }
         RegistrationStatus::Registered => {
-            let deadline = event.cancellation_deadline.unwrap_or(event.starts_at);
-            if now_utc >= deadline {
-                return Err(AppError::CancellationWindowClosed);
+            if enforce_deadlines {
+                let deadline = event.cancellation_deadline.unwrap_or(event.starts_at);
+                if now_utc >= deadline {
+                    return Err(AppError::CancellationWindowClosed);
+                }
             }
+            let cap_source = part.capacity_source_enum()?;
             let updated = guarded_transition_attendee(
                 tx,
                 part.id,
@@ -1078,9 +1584,31 @@ pub async fn cancel_in_tx_full(
                 now,
             )
             .await?;
-            drop_counter(tx, event.id).await?;
-            event.registered_count -= 1;
-            promote = true;
+            match cap_source {
+                Some(CapacitySource::TargetedExtra) => {
+                    if let Some(esa) = extra_slots
+                        .into_iter()
+                        .find(|a| a.status == STATUS_CONSUMED)
+                    {
+                        let mut esa_am = esa.into_active_model();
+                        esa_am.status = Set(STATUS_RELEASED_CANCELLED.to_string());
+                        esa_am.released_at = Set(Some(now));
+                        esa_am.updated_at = Set(now);
+                        esa_am.update(tx).await?;
+                    }
+                    drop_extra_counter(tx, event.id).await?;
+                    event.registered_count -= 1;
+                    event.extra_registered_count -= 1;
+                    // Never decrement `general_registered_count` and never trigger general `auto_fifo`!
+                    promote = false;
+                }
+                Some(CapacitySource::General) | None => {
+                    drop_general_counter(tx, event.id).await?;
+                    event.registered_count -= 1;
+                    event.general_registered_count -= 1;
+                    promote = true;
+                }
+            }
             updated
         }
         RegistrationStatus::Rejected | RegistrationStatus::Cancelled => {
@@ -1091,14 +1619,33 @@ pub async fn cancel_in_tx_full(
         }
     };
 
-    // T4 and T5 free a pending slot or a seat: promote the FIFO head of the waiting list (D1).
+    // General T4 and T5 free a general pending slot or general seat: promote FIFO head (`FR-FAIR-07`).
     let promoted_ids = if promote {
-        waitlist::promote_eligible_in_tx(tx, &mut event).await?
+        waitlist::promote_eligible_in_tx(tx, event).await?
     } else {
         Vec::new()
     };
 
-    Ok((updated_part, app, event, prev_status, promoted_ids))
+    Ok((updated_part, promoted_ids))
+}
+
+/// Shared deactivation primitive for `identity::deactivate_account` (`API-90`).
+/// Caller must already hold `events FOR UPDATE` and `part FOR UPDATE` on `event`.
+/// Locks `attendee_applications` and `event_extra_slot_allocations` before transitioning,
+/// freeing v1.10 two-ledger counters / extra slots and auto-promoting eligible general waitlist rows.
+pub(crate) async fn deactivate_attendee_participation_in_tx(
+    tx: &DatabaseTransaction,
+    event: &mut events::Model,
+    part: event_participations::Model,
+    now_utc: DateTime<Utc>,
+    now_fixed: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<Vec<i64>, AppError> {
+    let _app = AttendeeAppModel::find_by_participation_id_for_update(tx, part.id).await?;
+    let extra_slots = ExtraSlotModel::find_for_participation_for_update(tx, part.id).await?;
+    let (_, promoted_ids) =
+        cancel_attendee_after_locks_in_tx(tx, event, part, extra_slots, now_utc, now_fixed, false)
+            .await?;
+    Ok(promoted_ids)
 }
 
 /// Withdraw/cancel the actor's own attendee application or registration (`API-20`), returning any linked application.
@@ -1466,31 +2013,66 @@ pub async fn get_mine(
 #[derive(Debug)]
 pub struct AttendeeFilter {
     pub status: RegistrationStatus,
+    pub q: Option<String>,
     pub descending: bool,
 }
 
 impl AttendeeFilter {
     pub fn parse(status: Option<&str>, sort: Option<&str>) -> Result<Self, AppError> {
+        Self::parse_with_q(status, None, sort)
+    }
+
+    pub fn parse_with_q(
+        status: Option<&str>,
+        q: Option<&str>,
+        sort: Option<&str>,
+    ) -> Result<Self, AppError> {
         let status = parse_status(status)?.unwrap_or(RegistrationStatus::Registered);
+        let q = q
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref query) = q {
+            let _ = parse_vn_search_patterns(query)?;
+        }
         let descending = match sort {
             None | Some("applied_at") | Some("registered_at") => false,
             Some("-applied_at") | Some("-registered_at") => true,
             Some(_) => return Err(invalid_sort()),
         };
-        Ok(Self { status, descending })
+        Ok(Self {
+            status,
+            q,
+            descending,
+        })
+    }
+
+    #[must_use]
+    pub fn with_q(mut self, q: Option<String>) -> Self {
+        self.q = q.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        self
     }
 }
 
-/// Summary counts for `GET /api/v1/admin/events/{event_id}/registrations` (API-36, design 8.6.6).
+/// Summary counts for `GET /api/v1/admin/events/{event_id}/registrations` (API-36, design 8.6.6, 8.24.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttendeeSummary {
     pub waitlisted: i64,
     pub pending: i64,
     pub registered: i64,
+    pub checked_in: i64,
     pub rejected: i64,
     pub cancelled: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
+    pub base_capacity: i32,
+    pub general_registered: i32,
+    pub extra_registered: i32,
+    pub allocated_extra: i32,
+    pub active_allocated_extra: i32,
+    pub expired_extra: i64,
+    pub effective_capacity: i32,
+    pub stalled_pending: i64,
 }
 
 /// One attendee/application row for `list_attendees_v14` (API-36).
@@ -1505,6 +2087,8 @@ pub struct AttendeeApplicationRow {
     pub source_submission_pid: Option<Uuid>,
     /// Admin who promoted a waitlisted entry (`None` for auto-promotion or no promotion).
     pub promoted_by_user: Option<users::Model>,
+    /// Recorded check-in for this registered attendee (`API-36`, v1.8).
+    pub check_in: Option<event_check_ins::Model>,
 }
 
 /// Legacy single attendee item for compatibility until R3 updates `controllers/admin_events.rs`.
@@ -1564,13 +2148,30 @@ pub async fn list_attendees_v14(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let select = event_participations::Entity::find()
+    let mut select = event_participations::Entity::find()
         .filter(event_participations::Column::EventId.eq(event.id))
         .filter(
             event_participations::Column::ParticipationType
                 .eq(ParticipationType::Attendee.as_str()),
         )
         .filter(event_participations::Column::Status.eq(filter.status.as_str()));
+
+    if let Some(q) = filter.q.as_deref() {
+        let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
+        select = select
+            .join(JoinType::InnerJoin, ParticipationRelation::Users.def())
+            .filter(
+                Condition::any()
+                    .add(Expr::cust_with_values(
+                        r#"public.f_vn_fold("users"."name") LIKE $1 ESCAPE chr(92)"#,
+                        [folded_pattern],
+                    ))
+                    .add(Expr::cust_with_values(
+                        r#"lower("users"."email") LIKE $1 ESCAPE chr(92)"#,
+                        [raw_pattern],
+                    )),
+            );
+    }
 
     let select = if filter.descending {
         select
@@ -1585,6 +2186,18 @@ pub async fn list_attendees_v14(
     let fetched = fetch_page(&ctx.db, select, page).await?;
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &fetched.page).await?;
     let source_pids = source_submission_pids(&ctx.db, apps.values()).await?;
+    let registered_user_ids: Vec<i64> = fetched
+        .page
+        .iter()
+        .filter(|p| p.status == RegistrationStatus::Registered.as_str())
+        .map(|p| p.user_id)
+        .collect();
+    let check_ins_by_user = event_check_ins::Model::event_attendee_check_ins_map(
+        &ctx.db,
+        event.id,
+        &registered_user_ids,
+    )
+    .await?;
     let show_email = policies::can_view_attendees(actor.role);
 
     let mut rows = Vec::with_capacity(fetched.page.len());
@@ -1607,6 +2220,9 @@ pub async fn list_attendees_v14(
             .as_ref()
             .and_then(|a| a.promoted_by)
             .and_then(|id| users_by_id.get(&id).cloned());
+        let check_in = (part.status == RegistrationStatus::Registered.as_str())
+            .then(|| check_ins_by_user.get(&part.user_id).cloned())
+            .flatten();
         rows.push(AttendeeApplicationRow {
             participation: part,
             application,
@@ -1615,6 +2231,7 @@ pub async fn list_attendees_v14(
             reviewer,
             source_submission_pid,
             promoted_by_user,
+            check_in,
         });
     }
 
@@ -1646,14 +2263,45 @@ pub async fn list_attendees_v14(
         }
     }
 
+    let checked_in =
+        event_check_ins::Model::count_event_attendee_check_ins(&ctx.db, event.id).await?;
+    let settings = AppSettings::get(ctx)?;
+    let now = Utc::now();
+    let event_status = event.status_enum()?;
+    let slot_counts = ExtraSlotModel::status_counts_for_event(&ctx.db, event.id).await?;
+    let expired_extra = slot_counts.effective_expired_count(
+        event_status,
+        event.starts_at,
+        now,
+        event.allocated_extra_count,
+    );
+    let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
+        &ctx.db,
+        &[event.id],
+        settings.waitlist.pending_review_threshold_hours,
+    )
+    .await?;
+    let stalled_pending = stalled_map
+        .get(&event.id)
+        .map_or(0, |s| s.stalled_pending_count);
+
     let summary = AttendeeSummary {
         waitlisted,
         pending,
         registered: i64::from(event.registered_count),
+        checked_in,
         rejected,
         cancelled,
         capacity: event.capacity,
-        seats_remaining: std::cmp::max(0, event.capacity - event.registered_count),
+        seats_remaining: event.general_seats_remaining(),
+        base_capacity: event.capacity,
+        general_registered: event.general_registered_count,
+        extra_registered: event.extra_registered_count,
+        allocated_extra: event.allocated_extra_count,
+        active_allocated_extra: event.active_allocated_extra_count_at(now),
+        expired_extra,
+        effective_capacity: event.effective_capacity_at(now),
+        stalled_pending,
     };
 
     Ok((
@@ -1689,37 +2337,108 @@ pub async fn list_attendees(
     })
 }
 
+/// Sort order for `GET /api/v1/admin/registrations` (`API-52`, design `8.24.3`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AdminQueueSort {
+    /// `(ep.registered_at ASC, ep.id ASC)` — default for `status=pending`.
+    #[default]
+    Priority,
+    /// `(ep.registered_at ASC, ep.id ASC)` (`applied_at` / `registered_at`).
+    AppliedAtAsc,
+    /// `(ep.registered_at DESC, ep.id DESC)` (`-applied_at` / `-registered_at`).
+    AppliedAtDesc,
+    /// `COALESCE(aa.promoted_at, aa.submitted_at, ep.registered_at) ASC, ep.id ASC`.
+    PendingSinceAsc,
+    /// `COALESCE(aa.promoted_at, aa.submitted_at, ep.registered_at) DESC, ep.id DESC`.
+    PendingSinceDesc,
+}
+
 /// Parsed filter for cross-event admin review queue (`GET /api/v1/admin/registrations`, API-52).
 #[derive(Debug)]
 pub struct AdminQueueFilter {
     pub event_id: Option<Uuid>,
     pub status: RegistrationStatus,
-    pub descending: bool,
+    pub lifecycle: LifecycleFilter,
+    pub queue_category: Option<QueueCategory>,
+    pub stalled: Option<bool>,
+    pub q: Option<String>,
+    pub sort: AdminQueueSort,
 }
 
 impl AdminQueueFilter {
-    /// Parse `event_id`, `status` (defaults to `pending`), and `sort` (`applied_at` oldest-first default).
+    /// Legacy 3-argument parser (`lifecycle = All`, no category/stalled filter).
     pub fn parse(
         event_id: Option<&str>,
         status: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
+        Self::parse_v110(event_id, status, None, None, None, sort)
+    }
+
+    /// Parse full `API-52` v1.10 query parameters (`8.24.3`).
+    pub fn parse_v110(
+        event_id: Option<&str>,
+        status: Option<&str>,
+        lifecycle: Option<&str>,
+        queue_category: Option<&str>,
+        stalled: Option<bool>,
+        sort: Option<&str>,
+    ) -> Result<Self, AppError> {
+        Self::parse_v110_with_q(
+            event_id,
+            status,
+            lifecycle,
+            queue_category,
+            stalled,
+            None,
+            sort,
+        )
+    }
+
+    /// Parse full `API-52` v1.10 + Wave 2 Finding 6 `q` query parameters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn parse_v110_with_q(
+        event_id: Option<&str>,
+        status: Option<&str>,
+        lifecycle: Option<&str>,
+        queue_category: Option<&str>,
+        stalled: Option<bool>,
+        q: Option<&str>,
+        sort: Option<&str>,
+    ) -> Result<Self, AppError> {
         let event_id = parse_optional_event_id(event_id)?;
         let status = parse_status(status)?.unwrap_or(RegistrationStatus::Pending);
-        let descending = match sort {
-            None | Some("applied_at") | Some("registered_at") => false,
-            Some("-applied_at") | Some("-registered_at") => true,
+        let lifecycle = LifecycleFilter::parse(lifecycle)?;
+        let queue_category = QueueCategory::parse_filter(queue_category)?;
+        let q = q
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        if let Some(ref query) = q {
+            let _ = parse_vn_search_patterns(query)?;
+        }
+        let sort = match sort.map(str::trim).filter(|s| !s.is_empty()) {
+            None if status == RegistrationStatus::Pending => AdminQueueSort::Priority,
+            None | Some("applied_at") | Some("registered_at") => AdminQueueSort::AppliedAtAsc,
+            Some("priority") => AdminQueueSort::Priority,
+            Some("-applied_at") | Some("-registered_at") => AdminQueueSort::AppliedAtDesc,
+            Some("pending_since") => AdminQueueSort::PendingSinceAsc,
+            Some("-pending_since") => AdminQueueSort::PendingSinceDesc,
             Some(_) => return Err(invalid_sort()),
         };
         Ok(Self {
             event_id,
             status,
-            descending,
+            lifecycle,
+            queue_category,
+            stalled,
+            q,
+            sort,
         })
     }
 }
 
-/// UI/UX advisory reason why `approve` would fail for an application (design 8.12).
+/// UI/UX advisory reason why `approve` would fail for an application (design 8.12, 8.24.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApproveBlockReason {
     OwnApplication,
@@ -1728,6 +2447,7 @@ pub enum ApproveBlockReason {
     Started,
     ApplicantNotActive,
     EventFull,
+    PriorityAhead,
 }
 
 impl ApproveBlockReason {
@@ -1740,8 +2460,48 @@ impl ApproveBlockReason {
             Self::Started => "started",
             Self::ApplicantNotActive => "applicant_not_active",
             Self::EventFull => "event_full",
+            Self::PriorityAhead => "priority_ahead",
         }
     }
+}
+
+/// Compute `(can_approve, can_approve_with_priority_override, approve_blocked_reason)` matching
+/// `API-50` two-ledger + priority server enforcement (`8.24.3`).
+#[must_use]
+pub fn compute_review_hints(
+    admin: &Actor,
+    applicant: &users::Model,
+    part: &event_participations::Model,
+    event: &events::Model,
+    has_allocated_extra_slot: bool,
+    priority_rank: Option<i64>,
+    now: DateTime<Utc>,
+) -> (bool, bool, Option<ApproveBlockReason>) {
+    if !policies::can_review_attendee_application(admin, applicant.id) {
+        return (false, false, Some(ApproveBlockReason::OwnApplication));
+    }
+    if part.status != RegistrationStatus::Pending.as_str() {
+        return (false, false, Some(ApproveBlockReason::NotPending));
+    }
+    if event.status != EventStatus::Published.as_str() {
+        return (false, false, Some(ApproveBlockReason::EventNotOpen));
+    }
+    if event.starts_at <= now {
+        return (false, false, Some(ApproveBlockReason::Started));
+    }
+    if applicant.account_status().ok() != Some(AccountStatus::Active) {
+        return (false, false, Some(ApproveBlockReason::ApplicantNotActive));
+    }
+    if has_allocated_extra_slot {
+        return (true, false, None);
+    }
+    if event.general_registered_count >= event.capacity {
+        return (false, false, Some(ApproveBlockReason::EventFull));
+    }
+    if priority_rank.is_some_and(|r| r > 1) {
+        return (false, true, Some(ApproveBlockReason::PriorityAhead));
+    }
+    (true, false, None)
 }
 
 /// Compute advisory `approve_blocked_reason` matching API-50 server enforcement precedence (design 8.12).
@@ -1753,25 +2513,7 @@ pub fn compute_approve_block_reason(
     event: &events::Model,
     now: DateTime<Utc>,
 ) -> Option<ApproveBlockReason> {
-    if !policies::can_review_attendee_application(admin, applicant.id) {
-        return Some(ApproveBlockReason::OwnApplication);
-    }
-    if part.status != RegistrationStatus::Pending.as_str() {
-        return Some(ApproveBlockReason::NotPending);
-    }
-    if event.status != EventStatus::Published.as_str() {
-        return Some(ApproveBlockReason::EventNotOpen);
-    }
-    if event.starts_at <= now {
-        return Some(ApproveBlockReason::Started);
-    }
-    if applicant.account_status().ok() != Some(AccountStatus::Active) {
-        return Some(ApproveBlockReason::ApplicantNotActive);
-    }
-    if event.registered_count >= event.capacity {
-        return Some(ApproveBlockReason::EventFull);
-    }
-    None
+    compute_review_hints(admin, applicant, part, event, false, None, now).2
 }
 
 /// Advisory `can_reject` matching API-51 rules (published events remain rejectable after `starts_at`).
@@ -1787,19 +2529,31 @@ pub fn can_reject_application(
         && event.status == EventStatus::Published.as_str()
 }
 
-/// One row for `AdminRegistrationView` (`GET /api/v1/admin/registrations` and `/{id}`, API-52/53).
+/// One row for `AdminRegistrationView` (`GET /api/v1/admin/registrations` and `/{id}`, API-50..53, 67, 69).
 #[derive(Debug, Clone)]
 pub struct AdminApplicationRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
     pub event: events::Model,
     pub applicant: users::Model,
+    pub applicant_attendance: UserAttendanceSummary,
     pub reviewer: Option<users::Model>,
     /// `pid` of the source speaker submission of a fallback application (v1.7).
     pub source_submission_pid: Option<Uuid>,
     /// Admin who promoted a waitlisted entry (`None` for auto-promotion or no promotion).
     pub promoted_by_user: Option<users::Model>,
+    pub queue_category: QueueCategory,
+    pub priority_rank: Option<i64>,
+    pub ahead_count: i64,
+    pub requires_priority_override: bool,
+    pub pending_since: Option<DateTime<Utc>>,
+    pub pending_age_seconds: Option<i64>,
+    pub is_stalled: bool,
+    pub extra_slot: Option<ExtraSlotModel>,
+    pub eligible_general_pending_count: i64,
+    pub open_general_review_slots: i64,
     pub can_approve: bool,
+    pub can_approve_with_priority_override: bool,
     pub can_reject: bool,
     pub approve_blocked_reason: Option<ApproveBlockReason>,
 }
@@ -1813,6 +2567,52 @@ fn ensure_active_review_admin(actor: &Actor) -> Result<(), AppError> {
     Ok(())
 }
 
+async fn batch_priority_ranks_by_participation_id<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    live_event_ids: &[i64],
+) -> Result<HashMap<i64, i64>, AppError> {
+    use sea_orm::{DbBackend, FromQueryResult, Statement, Value};
+
+    #[derive(Debug, FromQueryResult)]
+    struct RankRow {
+        participation_id: i64,
+        priority_rank: i64,
+    }
+
+    if live_event_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let rows = RankRow::find_by_statement(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT ep.id AS participation_id,
+                ROW_NUMBER() OVER (
+                  PARTITION BY ep.event_id
+                  ORDER BY ep.registered_at ASC, ep.id ASC
+                )::bigint AS priority_rank
+           FROM event_participations ep
+           JOIN events e ON e.id = ep.event_id
+           JOIN users u ON u.id = ep.user_id
+          WHERE ep.event_id = ANY($1::bigint[])
+            AND ep.participation_type = 'attendee'
+            AND ep.status = 'pending'
+            AND e.status = 'published'
+            AND e.starts_at > now()
+            AND u.status = 'active'
+            AND NOT EXISTS (
+              SELECT 1 FROM event_extra_slot_allocations esa
+               WHERE esa.participation_id = ep.id
+                 AND esa.status = 'allocated'
+            )",
+        vec![Value::from(live_event_ids.to_vec())],
+    ))
+    .all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| (r.participation_id, r.priority_rank))
+        .collect())
+}
+
 /// List attendee applications across events for admin review (`GET /api/v1/admin/registrations`, API-52).
 pub async fn admin_list_applications(
     ctx: &AppContext,
@@ -1821,9 +2621,12 @@ pub async fn admin_list_applications(
     page: &PageParams,
 ) -> Result<PageResponse<AdminApplicationRow>, AppError> {
     ensure_active_review_admin(actor)?;
+    let settings = AppSettings::get(ctx)?;
 
     let mut select = event_participations::Entity::find()
         .join(JoinType::InnerJoin, ParticipationRelation::Events.def())
+        .join(JoinType::InnerJoin, ParticipationRelation::Users.def())
+        .join(JoinType::LeftJoin, attendee_application_relation())
         .filter(
             event_participations::Column::ParticipationType
                 .eq(ParticipationType::Attendee.as_str()),
@@ -1834,47 +2637,152 @@ pub async fn admin_list_applications(
         select = select.filter(events::Column::Pid.eq(event_pid));
     }
 
-    let select = if filter.descending {
-        select
-            .order_by_desc(event_participations::Column::RegisteredAt)
-            .order_by_desc(event_participations::Column::Id)
-    } else {
-        select
+    match filter.lifecycle {
+        LifecycleFilter::All => {}
+        LifecycleFilter::Active => {
+            select = select
+                .filter(events::Column::Status.eq(EventStatus::Published.as_str()))
+                .filter(Expr::cust(r#""events"."starts_at" > now()"#));
+        }
+        LifecycleFilter::Expired => {
+            select = select.filter(
+                Condition::any()
+                    .add(events::Column::Status.ne(EventStatus::Published.as_str()))
+                    .add(Expr::cust(r#""events"."starts_at" <= now()"#)),
+            );
+        }
+    }
+
+    if let Some(cat) = filter.queue_category {
+        let targeted_pred = r#"(("event_participations"."capacity_source" = 'targeted_extra') OR EXISTS (SELECT 1 FROM "event_extra_slot_allocations" "esa" WHERE "esa"."participation_id" = "event_participations"."id" AND "esa"."status" IN ('allocated', 'consumed')))"#;
+        select = match cat {
+            QueueCategory::TargetedExtra => select.filter(Expr::cust(targeted_pred)),
+            QueueCategory::PromotedWaitlist => select.filter(Expr::cust(format!(
+                r#"(NOT {targeted_pred}) AND "attendee_applications"."waitlisted_at" IS NOT NULL"#
+            ))),
+            QueueCategory::DirectPending => select.filter(Expr::cust(format!(
+                r#"(NOT {targeted_pred}) AND "attendee_applications"."waitlisted_at" IS NULL"#
+            ))),
+        };
+    }
+
+    if let Some(stalled_flag) = filter.stalled {
+        let threshold_secs = settings.waitlist.pending_review_threshold_seconds();
+        let stalled_pred = r#"("event_participations"."status" = 'pending' AND "events"."status" = 'published' AND "events"."starts_at" > now() AND "users"."status" = 'active' AND EXTRACT(EPOCH FROM (now() - COALESCE("attendee_applications"."promoted_at", "attendee_applications"."submitted_at", "event_participations"."registered_at")))::bigint >= $1)"#;
+        if stalled_flag {
+            select = select.filter(Expr::cust_with_values(stalled_pred, [threshold_secs]));
+        } else {
+            select = select.filter(Expr::cust_with_values(
+                format!("NOT {stalled_pred}"),
+                [threshold_secs],
+            ));
+        }
+    }
+
+    if let Some(q) = filter.q.as_deref() {
+        let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
+        select = select.filter(
+            Condition::any()
+                .add(Expr::cust_with_values(
+                    r#"public.f_vn_fold("users"."name") LIKE $1 ESCAPE chr(92)"#,
+                    [folded_pattern.clone()],
+                ))
+                .add(Expr::cust_with_values(
+                    r#"lower("users"."email") LIKE $1 ESCAPE chr(92)"#,
+                    [raw_pattern],
+                ))
+                .add(Expr::cust_with_values(
+                    r#"public.f_vn_fold("events"."title") LIKE $1 ESCAPE chr(92)"#,
+                    [folded_pattern],
+                )),
+        );
+    }
+
+    let pending_since_expr = r#"COALESCE("attendee_applications"."promoted_at", "attendee_applications"."submitted_at", "event_participations"."registered_at")"#;
+    let select = match filter.sort {
+        AdminQueueSort::Priority | AdminQueueSort::AppliedAtAsc => select
             .order_by_asc(event_participations::Column::RegisteredAt)
-            .order_by_asc(event_participations::Column::Id)
+            .order_by_asc(event_participations::Column::Id),
+        AdminQueueSort::AppliedAtDesc => select
+            .order_by_desc(event_participations::Column::RegisteredAt)
+            .order_by_desc(event_participations::Column::Id),
+        AdminQueueSort::PendingSinceAsc => select
+            .order_by_asc(Expr::cust(pending_since_expr))
+            .order_by_asc(event_participations::Column::Id),
+        AdminQueueSort::PendingSinceDesc => select
+            .order_by_desc(Expr::cust(pending_since_expr))
+            .order_by_desc(event_participations::Column::Id),
     };
 
     let fetched = fetch_page(&ctx.db, select, page).await?;
-    let mut event_ids: Vec<i64> = fetched.page.iter().map(|r| r.event_id).collect();
+    hydrate_admin_application_rows(ctx, actor, &settings, fetched.page)
+        .await
+        .map(|rows| PageResponse {
+            page: rows,
+            meta: fetched.meta,
+        })
+}
+
+async fn hydrate_admin_application_rows(
+    ctx: &AppContext,
+    actor: &Actor,
+    settings: &AppSettings,
+    parts: Vec<event_participations::Model>,
+) -> Result<Vec<AdminApplicationRow>, AppError> {
+    if parts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut event_ids: Vec<i64> = parts.iter().map(|r| r.event_id).collect();
     event_ids.sort_unstable();
     event_ids.dedup();
 
-    let events_by_id: HashMap<i64, events::Model> = if event_ids.is_empty() {
-        HashMap::new()
-    } else {
-        events::Entity::find()
-            .filter(events::Column::Id.is_in(event_ids))
-            .all(&ctx.db)
-            .await?
-            .into_iter()
-            .map(|e| (e.id, e))
-            .collect()
-    };
+    let events_by_id: HashMap<i64, events::Model> = events::Entity::find()
+        .filter(events::Column::Id.is_in(event_ids.iter().copied()))
+        .all(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|e| (e.id, e))
+        .collect();
 
-    let (apps, users_by_id) = batch_load_users_and_apps(ctx, &fetched.page).await?;
+    let (apps, users_by_id) = batch_load_users_and_apps(ctx, &parts).await?;
     let source_pids = source_submission_pids(&ctx.db, apps.values()).await?;
-    let now = Utc::now();
+    let applicant_ids: Vec<i64> = parts.iter().map(|p| p.user_id).collect();
+    let attendance_by_user =
+        event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &applicant_ids).await?;
+    let part_ids: Vec<i64> = parts.iter().map(|p| p.id).collect();
+    let extra_slots_by_part =
+        ExtraSlotModel::find_latest_relevant_by_participation_ids(&ctx.db, &part_ids).await?;
+    let eligible_general_pending_by_event =
+        crate::models::event_participations::Model::eligible_general_pending_counts_by_event_ids(
+            &ctx.db, &event_ids,
+        )
+        .await?;
 
-    let mut rows = Vec::with_capacity(fetched.page.len());
-    for part in fetched.page {
+    let now = Utc::now();
+    let live_event_ids: Vec<i64> = events_by_id
+        .values()
+        .filter(|e| e.is_live_published(now))
+        .map(|e| e.id)
+        .collect();
+    let priority_ranks_by_part =
+        batch_priority_ranks_by_participation_id(&ctx.db, &live_event_ids).await?;
+
+    let mut rows = Vec::with_capacity(parts.len());
+    for part in parts {
         let event = events_by_id
             .get(&part.event_id)
             .cloned()
             .ok_or_else(|| AppError::Internal("registration without event".into()))?;
+        let event_status = event.status_enum()?;
         let applicant = users_by_id
             .get(&part.user_id)
             .cloned()
             .ok_or_else(|| AppError::Internal("registration without user".into()))?;
+        let applicant_active = applicant.account_status().ok() == Some(AccountStatus::Active);
+        let applicant_attendance = attendance_by_user
+            .get(&applicant.id)
+            .copied()
+            .unwrap_or_default();
         let application = apps.get(&part.id).cloned();
         let reviewer = application
             .as_ref()
@@ -1888,28 +2796,82 @@ pub async fn admin_list_applications(
             .as_ref()
             .and_then(|a| a.promoted_by)
             .and_then(|id| users_by_id.get(&id).cloned());
-        let approve_blocked_reason =
-            compute_approve_block_reason(actor, &applicant, &part, &event, now);
-        let can_approve = approve_blocked_reason.is_none();
+
+        let extra_slot = extra_slots_by_part.get(&part.id).cloned();
+        let has_active_db_extra_slot = extra_slot
+            .as_ref()
+            .is_some_and(|a| matches!(a.status.as_str(), STATUS_ALLOCATED | STATUS_CONSUMED));
+        let has_live_allocated_extra_slot = extra_slot
+            .as_ref()
+            .is_some_and(|a| a.status == STATUS_ALLOCATED)
+            && event.is_live_published(now);
+
+        let queue_category = QueueCategory::classify(
+            part.capacity_source.as_deref(),
+            has_active_db_extra_slot,
+            application
+                .as_ref()
+                .is_some_and(|a| a.waitlisted_at.is_some()),
+        );
+        let priority_rank = priority_ranks_by_part.get(&part.id).copied();
+        let ahead_count = priority_rank.map_or(0, |r| (r - 1).max(0));
+        let requires_priority_override = ahead_count > 0;
+        let (pending_since, pending_age_seconds, is_stalled) = pending_age_and_stalled(
+            &part.status,
+            part.registered_at,
+            application.as_ref(),
+            event_status,
+            event.starts_at,
+            applicant_active,
+            now,
+            settings.waitlist.pending_review_threshold_hours,
+        );
+
+        let eligible_general_pending_count = eligible_general_pending_by_event
+            .get(&event.id)
+            .copied()
+            .unwrap_or(0);
+        let open_general_review_slots =
+            event.open_general_review_slots_at(now, eligible_general_pending_count);
+
+        let (can_approve, can_approve_with_priority_override, approve_blocked_reason) =
+            compute_review_hints(
+                actor,
+                &applicant,
+                &part,
+                &event,
+                has_live_allocated_extra_slot,
+                priority_rank,
+                now,
+            );
         let can_reject = can_reject_application(actor, applicant.id, &part, &event);
+
         rows.push(AdminApplicationRow {
             participation: part,
             application,
             event,
             applicant,
+            applicant_attendance,
             reviewer,
             source_submission_pid,
             promoted_by_user,
+            queue_category,
+            priority_rank,
+            ahead_count,
+            requires_priority_override,
+            pending_since,
+            pending_age_seconds,
+            is_stalled,
+            extra_slot,
+            eligible_general_pending_count,
+            open_general_review_slots,
             can_approve,
+            can_approve_with_priority_override,
             can_reject,
             approve_blocked_reason,
         });
     }
-
-    Ok(PageResponse {
-        page: rows,
-        meta: fetched.meta,
-    })
+    Ok(rows)
 }
 
 /// v1.7 audit extras of one application for admin views: `pid` of the source speaker submission
@@ -1942,6 +2904,7 @@ pub async fn admin_get_application(
     registration_pid: &str,
 ) -> Result<AdminApplicationRow, AppError> {
     ensure_active_review_admin(actor)?;
+    let settings = AppSettings::get(ctx)?;
     let pid = parse_pid(registration_pid)?;
 
     let part = event_participations::Entity::find()
@@ -1954,38 +2917,7 @@ pub async fn admin_get_application(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    let event = events::Entity::find_by_id(part.event_id)
-        .one(&ctx.db)
-        .await?
-        .ok_or_else(|| AppError::Internal("registration without event".into()))?;
-    let applicant = users::Entity::find_by_id(part.user_id)
-        .one(&ctx.db)
-        .await?
-        .ok_or_else(|| AppError::Internal("registration without user".into()))?;
-    let application = AttendeeAppModel::find_by_participation_id(&ctx.db, part.id).await?;
-    let reviewer = match application.as_ref().and_then(|a| a.reviewed_by) {
-        Some(reviewer_id) => users::Entity::find_by_id(reviewer_id).one(&ctx.db).await?,
-        None => None,
-    };
-    let (source_submission_pid, promoted_by_user) =
-        audit_extras(&ctx.db, application.as_ref()).await?;
-
-    let now = Utc::now();
-    let approve_blocked_reason =
-        compute_approve_block_reason(actor, &applicant, &part, &event, now);
-    let can_approve = approve_blocked_reason.is_none();
-    let can_reject = can_reject_application(actor, applicant.id, &part, &event);
-
-    Ok(AdminApplicationRow {
-        participation: part,
-        application,
-        event,
-        applicant,
-        reviewer,
-        source_submission_pid,
-        promoted_by_user,
-        can_approve,
-        can_reject,
-        approve_blocked_reason,
-    })
+    let mut rows = hydrate_admin_application_rows(ctx, actor, &settings, vec![part]).await?;
+    rows.pop()
+        .ok_or_else(|| AppError::Internal("admin_get_application hydration empty".into()))
 }

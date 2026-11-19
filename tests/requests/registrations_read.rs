@@ -630,15 +630,25 @@ async fn attendees_admin_sees_registered_list_with_emails() {
         assert_eq!(
             sorted_keys(&body["summary"]),
             [
+                "active_allocated_extra",
+                "allocated_extra",
+                "base_capacity",
                 "cancelled",
                 "capacity",
+                "checked_in",
+                "effective_capacity",
+                "expired_extra",
+                "extra_registered",
+                "general_registered",
                 "pending",
                 "registered",
                 "rejected",
                 "seats_remaining",
+                "stalled_pending",
                 "waitlisted"
             ]
         );
+        assert_eq!(body["summary"]["checked_in"], 0);
         assert_eq!(ids(&body), [ra.clone(), rb.clone()]);
         let item = &body["data"][0];
         assert_eq!(
@@ -647,12 +657,17 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "application",
                 "applied_at",
                 "attendee",
+                "capacity_source",
+                "check_in_method",
+                "checked_in_at",
                 "effective_status",
                 "id",
                 "registered_at",
                 "status"
             ]
         );
+        assert!(item["checked_in_at"].is_null());
+        assert!(item["check_in_method"].is_null());
         assert_eq!(sorted_keys(&item["attendee"]), ["email", "id", "name"]);
         assert_eq!(item["status"], "registered");
         assert_eq!(item["effective_status"], "registered");
@@ -1083,7 +1098,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         let ev1 = row(&ctx, &e1).await;
         execute(
             &ctx,
-            "UPDATE events SET registered_count = 1 WHERE id = $1",
+            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
             vec![ev1.id.into()],
         )
         .await;
@@ -1124,7 +1139,11 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         let app_resp = request
             .post(&format!("/api/v1/admin/registrations/{r_u2_id}/approve"))
             .authorization_bearer(&admin_token)
-            .json(&serde_json::json!({ "review_note": "Approved for E2." }))
+            .json(&serde_json::json!({
+                "review_note": "Approved for E2.",
+                "override_priority": true,
+                "override_reason": "test: approve u2 before u1 second application"
+            }))
             .await;
         assert_eq!(app_resp.status_code(), 200);
 
@@ -1177,13 +1196,22 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         assert_eq!(
             reg_tab["summary"],
             serde_json::json!({
+                "waitlisted": 0,
                 "pending": 1,
                 "registered": 1,
+                "checked_in": 0,
                 "rejected": 1,
                 "cancelled": 0,
                 "capacity": 10,
                 "seats_remaining": 9,
-                "waitlisted": 0
+                "base_capacity": 10,
+                "general_registered": 1,
+                "extra_registered": 0,
+                "allocated_extra": 0,
+                "active_allocated_extra": 0,
+                "expired_extra": 0,
+                "effective_capacity": 10,
+                "stalled_pending": 0
             })
         );
         assert_eq!(

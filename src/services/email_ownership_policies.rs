@@ -16,6 +16,7 @@ use crate::{
     errors::AppError,
     models::{
         _entities::users,
+        admin_audit_logs::{self, AuditPayload, EMAIL_OWNERSHIP_POLICY_TARGET_PID},
         email_ownership_policies::{self, EmailOwnershipPolicy},
         email_ownership_policy_audits::{
             self, NewPolicyAudit, PolicyAuditWithActor, SettingKey, RECENT_AUDITS_LIMIT,
@@ -108,8 +109,10 @@ fn require_verified_active_admin(
     actor: &Actor,
     actor_email_verified: bool,
 ) -> Result<(), AppError> {
-    if actor.status == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
     }
     if actor.role != Role::Admin {
         return Err(AppError::Forbidden);
@@ -173,8 +176,10 @@ pub async fn update_admin_settings_in_tx(
     if actor_row.token_version != actor_tv {
         return Err(AppError::Unauthorized);
     }
-    if actor_row.account_status()? == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
+    match actor_row.account_status()? {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
     }
     let fresh_actor = actor_row.to_actor()?;
     require_verified_active_admin(&fresh_actor, actor_row.email_verified_at.is_some())?;
@@ -227,6 +232,16 @@ pub async fn update_admin_settings_in_tx(
             )
             .await?;
         }
+        admin_audit_logs::Model::record_in_tx(
+            tx,
+            fresh_actor.id,
+            EMAIL_OWNERSHIP_POLICY_TARGET_PID,
+            AuditPayload::PolicyEmailOwnershipUpdated {
+                reset_change: reset_changed.then_some((old_reset, new_reset)),
+                event_change: event_changed.then_some((old_event, new_event)),
+            },
+        )
+        .await?;
     }
 
     build_admin_snapshot(tx).await

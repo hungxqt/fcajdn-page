@@ -12,7 +12,10 @@ const futureIso = (hoursOffset: number) =>
   new Date(Date.now() + hoursOffset * 3600 * 1000).toISOString();
 
 const { mockUseAuth } = vi.hoisted(() => ({ mockUseAuth: vi.fn() }));
-vi.mock('../../context/AuthContext', () => ({ useAuth: mockUseAuth }));
+vi.mock('../../context/AuthContext', () => ({
+  useAuth: mockUseAuth,
+  useOptionalAuth: mockUseAuth,
+}));
 
 const REASON = 'Tôi muốn tham dự để học hỏi kinh nghiệm vận hành Rust thực tế.';
 const EMPTY_PAGE = { data: [], meta: { page: 1, page_size: 20, total_pages: 0, total_items: 0 } };

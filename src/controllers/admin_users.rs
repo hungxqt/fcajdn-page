@@ -9,19 +9,48 @@ use validator::{Validate, ValidationError};
 use crate::{
     extractors::{
         current_user::RequireAdmin,
-        listing::PageParams,
+        listing::{lenient_u64, PageParams},
         valid_json::{
-            multi_line_nonempty_opt, single_line, single_line_opt, ValidJson, ValidQuery,
+            multi_line_nonempty_opt, single_line, single_line_opt, OptionalValidJson, ValidJson,
+            ValidQuery,
         },
     },
+    models::event_check_ins::{UserAttendanceOutcomeFilter, USER_ATTENDANCE_DEFAULT_PAGE_SIZE},
     services::admin_users::{self, UserFilter, UserSort},
     views::{
         admin::{
-            AdminUserDetailView, AdminUserView, AdminVerifyAccountView, VerificationAuditView,
+            AdminUserDetailView, AdminUserView, AdminVerifyAccountView,
+            UserAttendanceHistoryItemView, VerificationAuditView,
         },
         common::ListResponse,
     },
 };
+
+const fn default_attendance_page() -> u64 {
+    1
+}
+
+const fn default_attendance_page_size() -> u64 {
+    USER_ATTENDANCE_DEFAULT_PAGE_SIZE
+}
+
+#[derive(Debug, Deserialize, Validate)]
+pub struct UserAttendanceQuery {
+    pub outcome: Option<String>,
+    #[serde(default = "default_attendance_page", deserialize_with = "lenient_u64")]
+    #[validate(range(
+        min = 1,
+        max = 1_000_000,
+        message = "page must be between 1 and 1000000."
+    ))]
+    pub page: u64,
+    #[serde(
+        default = "default_attendance_page_size",
+        deserialize_with = "lenient_u64"
+    )]
+    #[validate(range(min = 1, max = 100, message = "page_size must be between 1 and 100."))]
+    pub page_size: u64,
+}
 
 #[derive(Debug, Deserialize, Validate)]
 pub struct UserListQuery {
@@ -98,15 +127,44 @@ async fn show(
 ) -> Result<Response> {
     let detail = admin_users::get_detail_with_pending(&ctx, &admin.actor, &id).await?;
     let pending = u64::try_from(detail.pending_application_count.max(0)).unwrap_or(0);
-    format::json(AdminUserDetailView::with_details(
-        &detail.user,
-        detail.avatar.as_ref(),
-        detail.speaker_submission_count,
-        detail.registration_count,
-        pending,
-        detail.verification_audit,
-        detail.ownership_audit,
-    ))
+    format::json(
+        AdminUserDetailView::with_details(
+            &detail.user,
+            detail.avatar.as_ref(),
+            detail.speaker_submission_count,
+            detail.registration_count,
+            pending,
+            detail.verification_audit,
+            detail.ownership_audit,
+        )
+        .with_attendance(detail.attendance_summary),
+    )
+}
+
+/// `GET /api/v1/admin/users/{id}/attendance` (API-77).
+#[debug_handler]
+async fn attendance(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(id): Path<String>,
+    ValidQuery(query): ValidQuery<UserAttendanceQuery>,
+) -> Result<Response> {
+    let outcome = UserAttendanceOutcomeFilter::parse(query.outcome.as_deref())?;
+    let page = admin_users::list_attendance_history(
+        &ctx,
+        &admin.actor,
+        &id,
+        outcome,
+        query.page,
+        query.page_size,
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(ListResponse::from_page(
+            page,
+            UserAttendanceHistoryItemView::from_row,
+        ))
 }
 
 /// `POST /api/v1/admin/users/{id}/suspend` (API-45).
@@ -122,14 +180,28 @@ async fn suspend(
     format::json(AdminUserView::with_avatar(&user, avatar.as_ref()))
 }
 
+#[derive(Debug, Default, Deserialize, Validate)]
+pub struct ReactivateParams {
+    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
+    #[validate(length(
+        min = 1,
+        max = 500,
+        message = "Lý do kích hoạt lại phải từ 1 đến 500 ký tự."
+    ))]
+    pub reason: Option<String>,
+}
+
 /// `POST /api/v1/admin/users/{id}/reactivate` (API-46).
 #[debug_handler]
 async fn reactivate(
     State(ctx): State<AppContext>,
     RequireAdmin(admin): RequireAdmin,
     Path(id): Path<String>,
+    OptionalValidJson(params): OptionalValidJson<ReactivateParams>,
 ) -> Result<Response> {
-    let (user, avatar) = admin_users::reactivate_with_avatar(&ctx, &admin.actor, &id).await?;
+    let (user, avatar) =
+        admin_users::reactivate_with_reason_and_avatar(&ctx, &admin.actor, &id, params.reason)
+            .await?;
     format::json(AdminUserView::with_avatar(&user, avatar.as_ref()))
 }
 
@@ -181,6 +253,7 @@ pub fn routes() -> Routes {
         .prefix("/api/v1/admin/users")
         .add("", get(index))
         .add("/{id}", get(show))
+        .add("/{id}/attendance", get(attendance))
         .add("/{id}/suspend", post(suspend))
         .add("/{id}/reactivate", post(reactivate))
         .add("/{id}/role", patch(update_role))

@@ -1,12 +1,14 @@
 import type { ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Activity,
   Calendar,
   ClipboardCheck,
   ListOrdered,
   LogOut,
   Mail,
   QrCode,
+  ScrollText,
   Settings,
   Shield,
   Ticket,
@@ -174,6 +176,20 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Settings size={15} />
                 <span>Cài đặt hệ thống</span>
+              </NavLink>
+              <NavLink
+                to="/admin/health"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <Activity size={15} />
+                <span>Sức khỏe hệ thống</span>
+              </NavLink>
+              <NavLink
+                to="/admin/audit-logs"
+                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+              >
+                <ScrollText size={15} />
+                <span>Nhật ký quản trị</span>
               </NavLink>
             </aside>
             <div style={{ minWidth: 0 }}>{children}</div>

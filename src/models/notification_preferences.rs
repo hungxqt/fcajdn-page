@@ -130,6 +130,26 @@ impl Model {
             .await?
             .is_some())
     }
+
+    /// Disable all enabled email notification preferences for a user (used on account closure).
+    ///
+    /// # Errors
+    ///
+    /// A DB error.
+    pub async fn disable_all_for_user<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> ModelResult<u64> {
+        let now = chrono::Utc::now().fixed_offset();
+        let res = Entity::update_many()
+            .col_expr(Column::EmailEnabled, sea_orm::sea_query::Expr::value(false))
+            .col_expr(Column::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::EmailEnabled.eq(true))
+            .exec(db)
+            .await?;
+        Ok(res.rows_affected)
+    }
 }
 
 #[cfg(test)]

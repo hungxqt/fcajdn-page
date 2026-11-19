@@ -18,6 +18,7 @@ import {
   type CalendarUrlState,
   type PublicEventStatus,
 } from '../../lib/eventCalendar';
+import { hasMinSearchTermLength } from '../../lib/search';
 import type { EventSummaryView, ListResponse, LocationType } from '../../types/api';
 
 const EventsCalendar = lazy(() =>
@@ -100,7 +101,7 @@ export function EventsDiscoveryPage() {
     if (urlState.locationType) {
       query.location_type = urlState.locationType;
     }
-    if (urlState.q.length >= MIN_CALENDAR_SEARCH_LENGTH) {
+    if (hasMinSearchTermLength(urlState.q, MIN_CALENDAR_SEARCH_LENGTH)) {
       query.q = urlState.q;
     }
 
@@ -159,7 +160,10 @@ export function EventsDiscoveryPage() {
       const currentState = urlStateRef.current;
       if (normalized === currentState.q) return;
 
-      if (normalized.length >= MIN_CALENDAR_SEARCH_LENGTH || normalized.length === 0) {
+      if (
+        hasMinSearchTermLength(normalized, MIN_CALENDAR_SEARCH_LENGTH) ||
+        normalized.length === 0
+      ) {
         commitUrlState(
           { ...currentState, q: normalized },
           { resetPage: true, replace: true },
@@ -295,25 +299,17 @@ export function EventsDiscoveryPage() {
 
       <Card compact className="mb-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div style={{ flex: '1 1 260px', position: 'relative', minWidth: 0 }}>
-            <Search
-              size={15}
-              style={{
-                position: 'absolute',
-                left: 14,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-subtle)',
-              }}
-              aria-hidden="true"
-            />
+          <div className="search-field-wrap">
+            <Search size={15} className="search-field-icon" aria-hidden="true" />
             <input
               type="search"
               aria-label="Tìm kiếm sự kiện"
-              className="input"
-              style={{ paddingLeft: 38 }}
+              className="input input-with-search-icon"
               maxLength={MAX_CALENDAR_SEARCH_LENGTH}
-              placeholder="Tìm sự kiện theo tiêu đề (tối thiểu 2 ký tự)..."
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Tìm theo tiêu đề, địa điểm, diễn giả hoặc chủ đề..."
               value={searchInput}
               onChange={(e) => handleSearchChange(e.target.value)}
             />
@@ -321,8 +317,7 @@ export function EventsDiscoveryPage() {
 
           <select
             aria-label="Lọc trạng thái sự kiện"
-            className="select"
-            style={{ width: 'auto', minWidth: 160 }}
+            className="select select-min-160"
             value={urlState.status}
             onChange={(e) => handleStatusChange(e.target.value as PublicEventStatus)}
           >
@@ -334,8 +329,7 @@ export function EventsDiscoveryPage() {
 
           <select
             aria-label="Lọc hình thức tổ chức"
-            className="select"
-            style={{ width: 'auto', minWidth: 160 }}
+            className="select select-min-160"
             value={urlState.locationType}
             onChange={(e) => handleLocationChange(e.target.value as '' | LocationType)}
           >
@@ -349,8 +343,7 @@ export function EventsDiscoveryPage() {
             <select
               aria-label="Lọc thời điểm"
               aria-describedby="calendar-period-hint"
-              className="select"
-              style={{ width: 'auto', minWidth: 170 }}
+              className="select select-min-170"
               value={urlState.period}
               disabled={isCancelledFilter}
               onChange={(e) => handlePeriodChange(e.target.value as CalendarPeriod)}
@@ -363,8 +356,7 @@ export function EventsDiscoveryPage() {
           ) : (
             <select
               aria-label="Sắp xếp sự kiện"
-              className="select"
-              style={{ width: 'auto', minWidth: 170 }}
+              className="select select-min-170"
               value={sort}
               onChange={(e) => handleSortChange(e.target.value)}
             >
@@ -376,7 +368,7 @@ export function EventsDiscoveryPage() {
         </div>
 
         {isCalendarMode ? (
-          <p id="calendar-period-hint" className="field-hint mt-2" style={{ marginBottom: 0 }}>
+          <p id="calendar-period-hint" className="field-hint mt-2 mb-0">
             {isCancelledFilter
               ? 'Trong khoảng ngày đang xem · Sự kiện đã hủy luôn hiển thị theo tất cả thời điểm.'
               : 'Trong khoảng ngày đang xem'}

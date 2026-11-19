@@ -4,7 +4,7 @@
 use std::{collections::HashMap, str::FromStr};
 
 use loco_rs::prelude::*;
-use sea_orm::{prelude::DateTimeWithTimeZone, ActiveValue::Set, DatabaseTransaction};
+use sea_orm::{prelude::DateTimeWithTimeZone, ActiveValue::Set, DatabaseTransaction, QueryOrder};
 use uuid::Uuid;
 
 pub use super::_entities::account_verification_audits::{self, ActiveModel, Column, Entity, Model};
@@ -76,6 +76,7 @@ impl FromStr for VerificationMethod {
 pub enum VerificationSource {
     VerifyEmail,
     EstablishEmailOwnership,
+    EmailChange,
     AdminManual,
 }
 
@@ -85,6 +86,7 @@ impl VerificationSource {
         match self {
             Self::VerifyEmail => "verify_email",
             Self::EstablishEmailOwnership => "establish_email_ownership",
+            Self::EmailChange => "email_change",
             Self::AdminManual => "admin_manual",
         }
     }
@@ -97,6 +99,7 @@ impl FromStr for VerificationSource {
         match s {
             "verify_email" => Ok(Self::VerifyEmail),
             "establish_email_ownership" => Ok(Self::EstablishEmailOwnership),
+            "email_change" => Ok(Self::EmailChange),
             "admin_manual" => Ok(Self::AdminManual),
             other => Err(AppError::Internal(format!(
                 "unknown account verification source: {other}"
@@ -163,7 +166,7 @@ impl Model {
         .await?)
     }
 
-    /// Find one audit record by `(target_user_id, event_kind)`.
+    /// Find the latest audit record by `(target_user_id, event_kind)`.
     pub async fn find_by_target_and_kind<C: ConnectionTrait>(
         db: &C,
         target_user_id: i64,
@@ -172,18 +175,22 @@ impl Model {
         Ok(Entity::find()
             .filter(Column::TargetUserId.eq(target_user_id))
             .filter(Column::EventKind.eq(kind.as_str()))
+            .order_by_desc(Column::VerifiedAt)
+            .order_by_desc(Column::Id)
             .one(db)
             .await?)
     }
 
-    /// Fetch all audit rows for a target user (at most 2: `account_verified` and
-    /// `ownership_established`).
+    /// Fetch all audit rows for a target user ordered chronologically (`account_verified` plus
+    /// append-only `ownership_established` entries including email changes).
     pub async fn find_all_for_target<C: ConnectionTrait>(
         db: &C,
         target_user_id: i64,
     ) -> ModelResult<Vec<Self>> {
         Ok(Entity::find()
             .filter(Column::TargetUserId.eq(target_user_id))
+            .order_by_asc(Column::VerifiedAt)
+            .order_by_asc(Column::Id)
             .all(db)
             .await?)
     }

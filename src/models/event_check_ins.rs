@@ -7,11 +7,11 @@
 
 use std::{collections::HashMap, str::FromStr};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, Utc};
 use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
 use sea_orm::{
-    entity::prelude::*, DatabaseTransaction, DbBackend, JoinType, PaginatorTrait, QueryOrder,
-    QuerySelect, Statement,
+    entity::prelude::*, DatabaseTransaction, DbBackend, FromQueryResult, JoinType, PaginatorTrait,
+    QueryOrder, QuerySelect, Statement,
 };
 
 pub use super::_entities::event_check_ins::{self, ActiveModel, Column, Entity, Model};
@@ -123,6 +123,113 @@ pub struct CheckInSummary {
     pub checked_in_total: i64,
     pub checked_in_attendees: i64,
     pub checked_in_speakers: i64,
+}
+
+/// Default page size for `GET /api/v1/admin/users/{id}/attendance` (API-77).
+pub const USER_ATTENDANCE_DEFAULT_PAGE_SIZE: u64 = 20;
+
+/// Cutover-safe & unscanned-event-safe attendance summary for one user (`API-44`, `API-50..53`,
+/// `API-66`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UserAttendanceSummary {
+    pub checked_in_attendee_count: i64,
+    pub checked_in_speaker_count: i64,
+    pub tracked_completed_registered_count: i64,
+    pub no_show_count: i64,
+    pub last_checked_in_at: Option<DateTime<FixedOffset>>,
+}
+
+impl UserAttendanceSummary {
+    #[must_use]
+    pub const fn checked_in_count(&self) -> i64 {
+        self.checked_in_attendee_count + self.checked_in_speaker_count
+    }
+}
+
+/// Outcome of a confirmed participation in `API-77` (`checked_in` or `no_show`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserAttendanceOutcome {
+    CheckedIn,
+    NoShow,
+}
+
+impl UserAttendanceOutcome {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::CheckedIn => "checked_in",
+            Self::NoShow => "no_show",
+        }
+    }
+}
+
+/// Optional `outcome` query filter on `GET /api/v1/admin/users/{id}/attendance` (`API-77`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum UserAttendanceOutcomeFilter {
+    #[default]
+    All,
+    CheckedIn,
+    NoShow,
+}
+
+impl UserAttendanceOutcomeFilter {
+    /// Parse `all` (default), `checked_in`, or `no_show`.
+    ///
+    /// # Errors
+    /// `validation_failed` on field `outcome` (`invalid_outcome`) for any unknown value.
+    pub fn parse(raw: Option<&str>) -> Result<Self, AppError> {
+        match raw {
+            None | Some("all") => Ok(Self::All),
+            Some("checked_in") => Ok(Self::CheckedIn),
+            Some("no_show") => Ok(Self::NoShow),
+            Some(_) => Err(AppError::validation(
+                "outcome",
+                "invalid_outcome",
+                "Bộ lọc kết quả điểm danh không hợp lệ.",
+            )),
+        }
+    }
+}
+
+/// One row of `GET /api/v1/admin/users/{id}/attendance` (`API-77`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UserAttendanceHistoryRow {
+    pub participation_pid: Uuid,
+    pub participation_type: String,
+    pub participation_status: String,
+    pub outcome: UserAttendanceOutcome,
+    pub checked_in_at: Option<DateTime<FixedOffset>>,
+    pub check_in_method: Option<String>,
+    pub event_pid: Uuid,
+    pub event_title: String,
+    pub event_status: String,
+    pub event_starts_at: DateTime<FixedOffset>,
+    pub event_ends_at: DateTime<FixedOffset>,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct BatchUserAttendanceRow {
+    user_id: i64,
+    checked_in_attendee_count: i64,
+    checked_in_speaker_count: i64,
+    tracked_completed_registered_count: i64,
+    no_show_count: i64,
+    last_checked_in_at: Option<DateTime<FixedOffset>>,
+}
+
+#[derive(Debug, FromQueryResult)]
+struct RawUserAttendanceHistoryRow {
+    participation_pid: Uuid,
+    participation_type: String,
+    participation_status: String,
+    is_checked_in: bool,
+    checked_in_at: Option<DateTime<FixedOffset>>,
+    check_in_method: Option<String>,
+    event_pid: Uuid,
+    event_title: String,
+    event_status: String,
+    event_starts_at: DateTime<FixedOffset>,
+    event_ends_at: DateTime<FixedOffset>,
 }
 
 #[async_trait::async_trait]
@@ -258,8 +365,10 @@ impl Model {
         now: DateTime<Utc>,
     ) -> Result<AdmitReceipt, AppError> {
         // 1. Pre-check caller state so direct model/task callers cannot bypass HTTP authorization.
-        if actor.status == AccountStatus::Suspended {
-            return Err(AppError::AccountSuspended);
+        match actor.status {
+            AccountStatus::Active => {}
+            AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         }
         if actor.role != Role::Admin {
             return Err(AppError::Forbidden);
@@ -324,8 +433,10 @@ impl Model {
         if admin_row.token_version != actor_token_version {
             return Err(AppError::Unauthorized);
         }
-        if admin_row.account_status()? == AccountStatus::Suspended {
-            return Err(AppError::AccountSuspended);
+        match admin_row.account_status()? {
+            AccountStatus::Active => {}
+            AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
         }
         if admin_row.role()? != Role::Admin {
             return Err(AppError::Forbidden);
@@ -594,6 +705,281 @@ impl Model {
             },
             summary,
         ))
+    }
+
+    /// Batch-compute cutover-safe and unscanned-event-safe attendance summaries for `user_ids` in a
+    /// single SQL round-trip (`API-44`, `API-50..53`, `API-66`; Plan 4 §2.2).
+    ///
+    /// # Errors
+    /// Returns database errors.
+    pub async fn batch_user_attendance_summaries<C: ConnectionTrait>(
+        db: &C,
+        user_ids: &[i64],
+    ) -> Result<HashMap<i64, UserAttendanceSummary>, AppError> {
+        if user_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut unique_ids: Vec<i64> = user_ids.to_vec();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+
+        let rows = BatchUserAttendanceRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r"WITH target_users AS (
+  SELECT unnest($1::bigint[]) AS user_id
+),
+tracked_events AS (
+  SELECT DISTINCT ci.event_id
+    FROM event_check_ins ci
+    JOIN events e ON e.id = ci.event_id
+   WHERE e.status = 'completed'
+),
+reg_outcomes AS (
+  SELECT ep.user_id,
+         COUNT(*)::bigint AS tracked_completed_registered_count,
+         COUNT(*) FILTER (WHERE ci.id IS NULL)::bigint AS no_show_count
+    FROM event_participations ep
+    JOIN tracked_events te ON te.event_id = ep.event_id
+    JOIN event_tickets t ON t.participation_id = ep.id
+    LEFT JOIN event_check_ins ci
+           ON ci.event_id = ep.event_id AND ci.user_id = ep.user_id
+   WHERE ep.user_id = ANY($1::bigint[])
+     AND ep.participation_type = 'attendee'
+     AND ep.status = 'registered'
+   GROUP BY ep.user_id
+),
+checkin_totals AS (
+  SELECT ci.user_id,
+         COUNT(*) FILTER (WHERE ep.participation_type = 'attendee')::bigint AS checked_in_attendee_count,
+         COUNT(*) FILTER (WHERE ep.participation_type = 'speaker')::bigint  AS checked_in_speaker_count,
+         MAX(ci.checked_in_at) AS last_checked_in_at
+    FROM event_check_ins ci
+    JOIN event_tickets t ON t.id = ci.ticket_id
+    JOIN event_participations ep ON ep.id = t.participation_id
+   WHERE ci.user_id = ANY($1::bigint[])
+   GROUP BY ci.user_id
+)
+SELECT tu.user_id,
+       COALESCE(ct.checked_in_attendee_count, 0)          AS checked_in_attendee_count,
+       COALESCE(ct.checked_in_speaker_count, 0)           AS checked_in_speaker_count,
+       COALESCE(ro.tracked_completed_registered_count, 0) AS tracked_completed_registered_count,
+       COALESCE(ro.no_show_count, 0)                      AS no_show_count,
+       ct.last_checked_in_at                              AS last_checked_in_at
+  FROM target_users tu
+  LEFT JOIN checkin_totals ct ON ct.user_id = tu.user_id
+  LEFT JOIN reg_outcomes ro   ON ro.user_id = tu.user_id",
+            [unique_ids.into()],
+        ))
+        .all(db)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                (
+                    r.user_id,
+                    UserAttendanceSummary {
+                        checked_in_attendee_count: r.checked_in_attendee_count,
+                        checked_in_speaker_count: r.checked_in_speaker_count,
+                        tracked_completed_registered_count: r.tracked_completed_registered_count,
+                        no_show_count: r.no_show_count,
+                        last_checked_in_at: r.last_checked_in_at,
+                    },
+                )
+            })
+            .collect())
+    }
+
+    /// Batch-load `event_check_ins` rows keyed by `user_id` for one event (`API-36`).
+    ///
+    /// # Errors
+    /// Returns database errors.
+    pub async fn event_attendee_check_ins_map<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_ids: &[i64],
+    ) -> Result<HashMap<i64, Self>, AppError> {
+        if user_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let mut unique_ids: Vec<i64> = user_ids.to_vec();
+        unique_ids.sort_unstable();
+        unique_ids.dedup();
+
+        let rows = Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.is_in(unique_ids))
+            .all(db)
+            .await?;
+        Ok(rows.into_iter().map(|ci| (ci.user_id, ci)).collect())
+    }
+
+    /// Count `attendee` check-ins recorded on `event_id` (`API-36` `summary.checked_in`).
+    ///
+    /// # Errors
+    /// Returns database errors.
+    pub async fn count_event_attendee_check_ins<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> Result<i64, AppError> {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                r"SELECT COUNT(*)::bigint AS cnt
+                    FROM event_check_ins ci
+                    JOIN event_tickets et ON et.id = ci.ticket_id
+                    JOIN event_participations ep ON ep.id = et.participation_id
+                   WHERE ci.event_id = $1
+                     AND ep.participation_type = 'attendee'",
+                [event_id.into()],
+            ))
+            .await?
+            .ok_or_else(|| AppError::Internal("attendee check-in count returned no row".into()))?;
+        Ok(row.try_get("", "cnt")?)
+    }
+
+    /// Paginated Admin per-user attendance & no-show history (`API-77`, Plan 4 §3.2).
+    ///
+    /// Returns confirmed participations (`attendee/registered` or `speaker/approved`) on non-draft
+    /// events where the user either checked in (`outcome = "checked_in"`) or held a tracked
+    /// completed attendee registration without checking in (`outcome = "no_show"`), ordered by
+    /// `(COALESCE(ci.checked_in_at, e.starts_at) DESC, ep.id DESC)`.
+    ///
+    /// # Errors
+    /// Returns database errors.
+    pub async fn find_user_attendance_page<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+        outcome_filter: UserAttendanceOutcomeFilter,
+        page: u64,
+        page_size: u64,
+    ) -> Result<PageResponse<UserAttendanceHistoryRow>, AppError> {
+        let outcome_predicate = match outcome_filter {
+            UserAttendanceOutcomeFilter::All => {
+                r"(
+                    ci.id IS NOT NULL
+                    OR (
+                      ep.participation_type = 'attendee'
+                      AND ep.status = 'registered'
+                      AND e.status = 'completed'
+                      AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)
+                      AND EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)
+                    )
+                  )"
+            }
+            UserAttendanceOutcomeFilter::CheckedIn => "ci.id IS NOT NULL",
+            UserAttendanceOutcomeFilter::NoShow => {
+                r"(
+                    ci.id IS NULL
+                    AND ep.participation_type = 'attendee'
+                    AND ep.status = 'registered'
+                    AND e.status = 'completed'
+                    AND EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)
+                    AND EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)
+                  )"
+            }
+        };
+
+        let base_from_where = format!(
+            r"FROM event_participations ep
+              JOIN events e ON e.id = ep.event_id
+              LEFT JOIN event_check_ins ci
+                     ON ci.event_id = ep.event_id AND ci.user_id = ep.user_id
+             WHERE ep.user_id = $1
+               AND e.status <> 'draft'
+               AND (
+                 (ep.participation_type = 'attendee' AND ep.status = 'registered')
+                 OR (ep.participation_type = 'speaker' AND ep.status = 'approved')
+               )
+               AND {outcome_predicate}"
+        );
+
+        let count_row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!("SELECT COUNT(*)::bigint AS total_items {base_from_where}"),
+                [user_id.into()],
+            ))
+            .await?
+            .ok_or_else(|| AppError::Internal("attendance history count returned no row".into()))?;
+        let total_items_i64: i64 = count_row.try_get("", "total_items")?;
+        let total_items = u64::try_from(total_items_i64.max(0)).unwrap_or(0);
+        let total_pages = if total_items == 0 {
+            0
+        } else {
+            total_items.div_ceil(page_size)
+        };
+
+        if total_items == 0 {
+            return Ok(PageResponse {
+                page: Vec::new(),
+                meta: PagerMeta {
+                    page,
+                    page_size,
+                    total_pages,
+                    total_items,
+                },
+            });
+        }
+
+        let limit = i64::try_from(page_size).unwrap_or(100);
+        let offset =
+            i64::try_from(page.saturating_sub(1).saturating_mul(page_size)).unwrap_or(i64::MAX);
+
+        let raw_rows =
+            RawUserAttendanceHistoryRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                format!(
+                    r"SELECT ep.pid AS participation_pid,
+                             ep.participation_type,
+                             ep.status AS participation_status,
+                             (ci.id IS NOT NULL) AS is_checked_in,
+                             ci.checked_in_at,
+                             ci.method AS check_in_method,
+                             e.pid AS event_pid,
+                             e.title AS event_title,
+                             e.status AS event_status,
+                             e.starts_at AS event_starts_at,
+                             e.ends_at AS event_ends_at
+                        {base_from_where}
+                       ORDER BY COALESCE(ci.checked_in_at, e.starts_at) DESC, ep.id DESC
+                       LIMIT $2 OFFSET $3"
+                ),
+                [user_id.into(), limit.into(), offset.into()],
+            ))
+            .all(db)
+            .await?;
+
+        let rows = raw_rows
+            .into_iter()
+            .map(|r| UserAttendanceHistoryRow {
+                participation_pid: r.participation_pid,
+                participation_type: r.participation_type,
+                participation_status: r.participation_status,
+                outcome: if r.is_checked_in {
+                    UserAttendanceOutcome::CheckedIn
+                } else {
+                    UserAttendanceOutcome::NoShow
+                },
+                checked_in_at: r.checked_in_at,
+                check_in_method: r.check_in_method,
+                event_pid: r.event_pid,
+                event_title: r.event_title,
+                event_status: r.event_status,
+                event_starts_at: r.event_starts_at,
+                event_ends_at: r.event_ends_at,
+            })
+            .collect();
+
+        Ok(PageResponse {
+            page: rows,
+            meta: PagerMeta {
+                page,
+                page_size,
+                total_pages,
+                total_items,
+            },
+        })
     }
 }
 

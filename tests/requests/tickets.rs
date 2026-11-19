@@ -145,9 +145,11 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
         assert_eq!(
             sorted_keys(&sub_body),
             [
+                "admin_share_slides_approved",
                 "attendee_fallback",
                 "can_edit",
                 "can_manage_files",
+                "display_order",
                 "effective_status",
                 "estimated_duration_minutes",
                 "event",
@@ -157,7 +159,12 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
                 "participation_id",
                 "review_note",
                 "reviewed_at",
+                "session_ends_at",
+                "session_room",
+                "session_starts_at",
+                "slides_shared_publicly",
                 "speaker_bio",
+                "speaker_share_slides",
                 "status",
                 "submitted_at",
                 "tags",
@@ -407,6 +414,141 @@ async fn owner_ticket_live_ineligible_reasons_and_historical_checked_in_at() {
         );
         assert_eq!(draft_view["admission_status"], "ineligible");
         assert_eq!(draft_view["blocked_reason"], "event_not_published");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn owner_ticket_lazily_backfills_pre_v1_8_approved_participations() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "tkt-lazy-admin@example.test").await;
+        let att = create_user(&ctx, "tkt-lazy-att@example.test", TEST_PASSWORD, true).await;
+        let att_token = login(&request, "tkt-lazy-att@example.test", TEST_PASSWORD).await;
+        let spk = create_user(&ctx, "tkt-lazy-spk@example.test", TEST_PASSWORD, true).await;
+        let spk_token = login(&request, "tkt-lazy-spk@example.test", TEST_PASSWORD).await;
+
+        let event_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", "now() + interval '1 day'"),
+                ("ends_at", "now() + interval '1 day 3 hours'"),
+                ("capacity", "20"),
+                ("registered_count", "1"),
+                ("approved_speaker_count", "1"),
+            ],
+        )
+        .await;
+        let ev = row(&ctx, &event_pid).await;
+
+        // Directly insert pre-v1.8 approved `attendee/registered` and `speaker/approved` rows without `event_tickets`.
+        let att_sql = format!(
+            "{} RETURNING id, pid::text AS pid",
+            registration_insert_sql(
+                ev.id,
+                att.id,
+                &[
+                    ("participation_type", "'attendee'"),
+                    ("status", "'registered'"),
+                ],
+            )
+        );
+        let att_rec = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                att_sql,
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let att_part_id: i64 = att_rec.try_get("", "id").unwrap();
+        let att_part_pid: String = att_rec.try_get("", "pid").unwrap();
+
+        let spk_sql = format!(
+            "{} RETURNING id, pid::text AS pid",
+            registration_insert_sql(
+                ev.id,
+                spk.id,
+                &[
+                    ("participation_type", "'speaker'"),
+                    ("status", "'approved'"),
+                ],
+            )
+        );
+        let spk_rec = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                spk_sql,
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let spk_part_id: i64 = spk_rec.try_get("", "id").unwrap();
+        let spk_part_pid: String = spk_rec.try_get("", "pid").unwrap();
+
+        assert!(TicketModel::find_by_participation_id(&ctx.db, att_part_id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(TicketModel::find_by_participation_id(&ctx.db, spk_part_id)
+            .await
+            .unwrap()
+            .is_none());
+
+        // First GET lazily issues durable ticket for pre-v1.8 approved attendee.
+        let att_resp_1 = request
+            .get(&format!("/api/v1/me/participations/{att_part_pid}/ticket"))
+            .authorization_bearer(&att_token)
+            .await;
+        assert_eq!(att_resp_1.status_code(), 200, "{}", att_resp_1.text());
+        let att_body_1 = json_body(&att_resp_1.text());
+        let att_code = att_body_1["ticket_id"].as_str().unwrap().to_string();
+        assert_eq!(att_code.len(), 20);
+        assert_eq!(att_body_1["admission_status"], "eligible");
+        assert_eq!(att_body_1["participant"]["type"], "attendee");
+
+        let stored_att = TicketModel::find_by_participation_id(&ctx.db, att_part_id)
+            .await
+            .unwrap()
+            .expect("durable event_tickets row lazily created for attendee");
+        assert_eq!(stored_att.ticket_code, att_code);
+
+        // Subsequent GET returns the exact same ticket_id.
+        let att_resp_2 = request
+            .get(&format!("/api/v1/me/participations/{att_part_pid}/ticket"))
+            .authorization_bearer(&att_token)
+            .await;
+        assert_eq!(att_resp_2.status_code(), 200);
+        assert_eq!(json_body(&att_resp_2.text())["ticket_id"], att_code);
+
+        // First GET lazily issues durable ticket for pre-v1.8 approved speaker.
+        let spk_resp_1 = request
+            .get(&format!("/api/v1/me/participations/{spk_part_pid}/ticket"))
+            .authorization_bearer(&spk_token)
+            .await;
+        assert_eq!(spk_resp_1.status_code(), 200, "{}", spk_resp_1.text());
+        let spk_body_1 = json_body(&spk_resp_1.text());
+        let spk_code = spk_body_1["ticket_id"].as_str().unwrap().to_string();
+        assert_eq!(spk_code.len(), 20);
+        assert_eq!(spk_body_1["admission_status"], "eligible");
+        assert_eq!(spk_body_1["participant"]["type"], "speaker");
+
+        let stored_spk = TicketModel::find_by_participation_id(&ctx.db, spk_part_id)
+            .await
+            .unwrap()
+            .expect("durable event_tickets row lazily created for speaker");
+        assert_eq!(stored_spk.ticket_code, spk_code);
+
+        let spk_resp_2 = request
+            .get(&format!("/api/v1/me/participations/{spk_part_pid}/ticket"))
+            .authorization_bearer(&spk_token)
+            .await;
+        assert_eq!(spk_resp_2.status_code(), 200);
+        assert_eq!(json_body(&spk_resp_2.text())["ticket_id"], spk_code);
     })
     .await;
 }

@@ -1,22 +1,26 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Clock, Edit3, Ticket } from 'lucide-react';
+import { Calendar, Clock, Edit3, MapPin, Send, Share2, Ticket } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { Modal } from '../../components/ui/Modal';
+import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { SlideUploader } from '../../components/submissions/SlideUploader';
+import { SpeakerFeedbackSummaryCard } from '../../components/feedback/SpeakerFeedbackSummaryCard';
 import { FallbackStatus } from '../../components/submissions/FallbackStatus';
-import { apiFetch } from '../../lib/api';
+import { apiFetch, resubmitMySpeakerSubmission } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
   computeEffectiveSubmissionStatus,
+  formatDateRange,
   formatEventDateTime,
   submissionStatusBadgeTone,
   submissionStatusLabel,
 } from '../../lib/format';
+import { updateMySubmissionSlideSharing } from '../../lib/submissionFilesApi';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 export function MySubmissionDetailPage() {
@@ -33,8 +37,14 @@ export function MySubmissionDetailPage() {
   const [editFieldErrors, setEditFieldErrors] = useState<Record<string, string>>({});
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
+  const [togglingShare, setTogglingShare] = useState(false);
+  const togglingShareRef = useRef(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+
   const [withdrawOpen, setWithdrawOpen] = useState(false);
   const [withdrawing, setWithdrawing] = useState(false);
+  const [resubmitting, setResubmitting] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const loadSubmission = useCallback(async () => {
     if (!submissionId) return;
@@ -46,9 +56,13 @@ export function MySubmissionDetailPage() {
         `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}`,
       );
       setSubmission(sub);
+      setNowMs(Date.now());
       // Fetch event details best-effort to show speaker_materials_closes_at.
       apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(sub.event.id)}`)
-        .then((ev) => setEventInfo(ev))
+        .then((ev) => {
+          setEventInfo(ev);
+          setNowMs(Date.now());
+        })
         .catch(() => undefined);
     } catch (err) {
       setLoadError(getFriendlyErrorMessage(err));
@@ -89,6 +103,47 @@ export function MySubmissionDetailPage() {
       setEditError(getFriendlyErrorMessage(err));
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleToggleSlideSharing = async () => {
+    if (!submission || togglingShareRef.current) return;
+    togglingShareRef.current = true;
+    setTogglingShare(true);
+    setShareError(null);
+    setActionMsg(null);
+    const nextValue = !submission.speaker_share_slides;
+    try {
+      const updated = await updateMySubmissionSlideSharing(submission.id, nextValue);
+      setSubmission(updated);
+      setActionMsg(
+        nextValue
+          ? 'Đã bật đồng ý chia sẻ slide với người tham dự đã xác nhận.'
+          : 'Đã tắt chia sẻ slide với người tham dự.',
+      );
+    } catch (err) {
+      setShareError(getFriendlyErrorMessage(err));
+    } finally {
+      togglingShareRef.current = false;
+      setTogglingShare(false);
+    }
+  };
+
+  const handleResubmit = async () => {
+    if (!submissionId || resubmitting) return;
+    setResubmitting(true);
+    setEditError(null);
+    setActionMsg(null);
+    try {
+      const updated = await resubmitMySpeakerSubmission(submissionId);
+      setSubmission(updated);
+      setNowMs(Date.now());
+      setEditing(false);
+      setActionMsg('Đã gửi duyệt lại đề xuất diễn giả.');
+    } catch (err) {
+      setEditError(getFriendlyErrorMessage(err));
+    } finally {
+      setResubmitting(false);
     }
   };
 
@@ -137,25 +192,59 @@ export function MySubmissionDetailPage() {
     submission.effective_status,
   );
   const isEventPublished = submission.event.status === 'published';
-  const canEdit = submission.can_edit && submission.status === 'pending' && isEventPublished;
+  const canEdit =
+    submission.can_edit &&
+    (submission.status === 'pending' || submission.status === 'revision_requested') &&
+    isEventPublished;
+  const canResubmit =
+    submission.status === 'revision_requested' && submission.can_edit && isEventPublished;
   const canWithdraw =
-    (submission.status === 'pending' || submission.status === 'approved') && isEventPublished;
+    (submission.status === 'pending' ||
+      submission.status === 'revision_requested' ||
+      submission.status === 'approved') &&
+    isEventPublished;
   const canManageFiles =
     submission.can_manage_files &&
-    (submission.status === 'pending' || submission.status === 'approved') &&
+    (submission.status === 'pending' ||
+      submission.status === 'revision_requested' ||
+      submission.status === 'approved') &&
     isEventPublished;
+  const canToggleSlideSharing =
+    (submission.status === 'pending' ||
+      submission.status === 'revision_requested' ||
+      submission.status === 'approved') &&
+    (submission.event.status === 'published' || submission.event.status === 'completed');
   const canViewTicket =
     Boolean(submission.participation_id) &&
     (submission.status === 'approved' ||
+      submission.status === 'revoked' ||
       (submission.status === 'withdrawn' && Boolean(submission.reviewed_at)));
 
+  const speakerOptIn = Boolean(submission.speaker_share_slides);
+  const adminSlideApproved = Boolean(submission.admin_share_slides_approved);
+  const slidesSharedPublicly =
+    submission.slides_shared_publicly ??
+    (submission.status === 'approved' &&
+      Boolean(submission.file && submission.file.status === 'active') &&
+      speakerOptIn &&
+      adminSlideApproved);
+
+  const hasScheduledSlot = Boolean(submission.session_starts_at && submission.session_ends_at);
+  const resolvedEventEndsAt = submission.event.ends_at ?? eventInfo?.ends_at ?? null;
+  const hasEventEnded =
+    submission.event.status === 'completed' ||
+    (Boolean(resolvedEventEndsAt) && nowMs >= new Date(resolvedEventEndsAt!).getTime());
+  const canViewFeedbackSummary =
+    submission.status === 'approved' &&
+    submission.event.status !== 'cancelled' &&
+    hasEventEnded;
+
   return (
-    <div style={{ maxWidth: 860, margin: '0 auto' }} className="flex flex-col gap-5">
+    <div className="page-narrow-860 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Link
           to="/me/participations?tab=submissions"
-          className="text-sm text-subtle"
-          style={{ textDecoration: 'underline' }}
+          className="text-sm text-subtle link-underline"
         >
           ← Quay lại Tham gia của tôi
         </Link>
@@ -171,13 +260,13 @@ export function MySubmissionDetailPage() {
         <Alert
           tone="info"
           title={
-            submission.status === 'pending'
+            submission.status === 'pending' || submission.status === 'revision_requested'
               ? 'Sự kiện đã kết thúc — Đề xuất không được xét duyệt'
               : 'Sự kiện đã kết thúc'
           }
         >
-          {submission.status === 'pending'
-            ? 'Sự kiện đã kết thúc khi đề xuất vẫn đang chờ duyệt, nên đề xuất giữ trạng thái hiệu lực "Sự kiện đã kết thúc" và không thể chỉnh sửa, rút hoặc tải lên/xóa slide mới. Tệp slide hiện có (nếu có) vẫn có thể tải xuống cho đến khi hệ thống dọn theo thời hạn lưu trữ sau khi sự kiện kết thúc.'
+          {submission.status === 'pending' || submission.status === 'revision_requested'
+            ? 'Sự kiện đã kết thúc khi đề xuất vẫn đang chờ xử lý, nên đề xuất giữ trạng thái hiệu lực "Sự kiện đã kết thúc" và không thể chỉnh sửa, rút hoặc tải lên/xóa slide mới. Tệp slide hiện có (nếu có) vẫn có thể tải xuống cho đến khi hệ thống dọn theo thời hạn lưu trữ sau khi sự kiện kết thúc.'
             : 'Sự kiện này đã kết thúc nên không thể chỉnh sửa, rút đề xuất hoặc thay đổi tệp slide. Tệp slide đã duyệt vẫn có thể tải xuống.'}
         </Alert>
       ) : effective === 'event_cancelled' ? (
@@ -207,6 +296,28 @@ export function MySubmissionDetailPage() {
               Sự kiện: <strong>{submission.event.title}</strong> · Bắt đầu{' '}
               {formatEventDateTime(submission.event.starts_at)}
             </p>
+
+            {hasScheduledSlot || submission.session_room ? (
+              <div className="flex items-center gap-2 flex-wrap mt-3">
+                {hasScheduledSlot ? (
+                  <Badge tone="neutral" className="tabular-nums">
+                    <Calendar size={12} aria-hidden="true" />
+                    Khung giờ phiên:{' '}
+                    {formatDateRange(submission.session_starts_at!, submission.session_ends_at!)}
+                  </Badge>
+                ) : null}
+                {submission.session_room ? (
+                  <Badge tone="outline">
+                    <MapPin size={12} aria-hidden="true" />
+                    {submission.session_room}
+                  </Badge>
+                ) : null}
+              </div>
+            ) : submission.status === 'approved' ? (
+              <div className="mt-3">
+                <Badge tone="outline">Chưa xếp khung giờ</Badge>
+              </div>
+            ) : null}
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -225,6 +336,18 @@ export function MySubmissionDetailPage() {
                 Chỉnh sửa đề xuất
               </Button>
             ) : null}
+            {canResubmit && !editing ? (
+              <Button
+                variant="primary"
+                size="sm"
+                loading={resubmitting}
+                disabled={resubmitting}
+                onClick={handleResubmit}
+              >
+                <Send size={14} aria-hidden="true" />
+                Gửi duyệt lại
+              </Button>
+            ) : null}
             {canWithdraw ? (
               <Button
                 variant="destructive-outline"
@@ -237,7 +360,35 @@ export function MySubmissionDetailPage() {
           </div>
         </div>
 
-        {submission.review_note ? (
+        {submission.status === 'revision_requested' && effective === 'revision_requested' ? (
+          <Alert tone="warning" title="Ban tổ chức yêu cầu chỉnh sửa đề xuất" className="mt-4">
+            <div>
+              {submission.review_note ||
+                'Vui lòng cập nhật nội dung đề xuất hoặc tài liệu slide theo góp ý và bấm Gửi duyệt lại.'}
+            </div>
+            {submission.reviewed_at ? (
+              <div className="text-xs text-subtle mt-1">
+                Yêu cầu lúc {formatEventDateTime(submission.reviewed_at)}
+              </div>
+            ) : null}
+          </Alert>
+        ) : submission.status === 'revoked' ? (
+          <Alert tone="destructive" title="Bài trình bày đã bị Ban tổ chức thu hồi" className="mt-4">
+            <div>
+              {submission.review_note ||
+                'Bài trình bày này đã bị Ban tổ chức thu hồi khỏi chương trình sự kiện.'}
+            </div>
+            <div className="text-xs mt-1">
+              Bài nói không còn nằm trong chương trình công khai và vé diễn giả cho phiên này không
+              còn hiệu lực check-in.
+            </div>
+            {submission.reviewed_at ? (
+              <div className="text-xs text-subtle mt-1">
+                Thu hồi lúc {formatEventDateTime(submission.reviewed_at)}
+              </div>
+            ) : null}
+          </Alert>
+        ) : submission.review_note ? (
           <Alert
             tone={submission.status === 'rejected' ? 'destructive' : 'info'}
             title={
@@ -273,6 +424,7 @@ export function MySubmissionDetailPage() {
                     ? String(submission.estimated_duration_minutes)
                     : '',
                 notes_to_admin: submission.notes_to_admin ?? '',
+                speaker_share_slides: speakerOptIn,
               }}
               submitLabel="Lưu chỉnh sửa"
               fallback={{
@@ -293,14 +445,16 @@ export function MySubmissionDetailPage() {
           <div className="flex flex-col gap-4 mt-5">
             <div>
               <div className="text-xs font-semibold text-subtle uppercase">Mô tả nội dung</div>
-              <p className="mt-1" style={{ marginBottom: 0, whiteSpace: 'pre-line' }}>
-                {submission.topic_description || 'Không có mô tả.'}
-              </p>
+              {submission.topic_description ? (
+                <SafeMarkdown content={submission.topic_description} className="mt-1" />
+              ) : (
+                <p className="mt-1 text-muted m-0">Không có mô tả.</p>
+              )}
             </div>
 
             <div>
               <div className="text-xs font-semibold text-subtle uppercase">Giới thiệu diễn giả</div>
-              <p className="mt-1" style={{ marginBottom: 0, whiteSpace: 'pre-line' }}>
+              <p className="mt-1 pre-line m-0">
                 {submission.speaker_bio || 'Chưa cung cấp.'}
               </p>
             </div>
@@ -323,7 +477,7 @@ export function MySubmissionDetailPage() {
                 <div className="text-xs font-semibold text-subtle uppercase">
                   Ghi chú nội bộ cho Ban tổ chức
                 </div>
-                <p className="mt-1 text-muted" style={{ marginBottom: 0, whiteSpace: 'pre-line' }}>
+                <p className="mt-1 text-muted pre-line m-0">
                   {submission.notes_to_admin}
                 </p>
               </div>
@@ -336,6 +490,78 @@ export function MySubmissionDetailPage() {
           </div>
         )}
       </Card>
+
+      <Card>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h2 className="section-title mb-1">Chia sẻ slide với người tham dự</h2>
+            <p className="text-sm text-subtle m-0">
+              Tài liệu trình bày chỉ mở tải xuống cho người tham dự đã xác nhận sau khi sự kiện bắt
+              đầu và khi đủ cả hai bước xác nhận bên dưới.
+            </p>
+          </div>
+          {slidesSharedPublicly ? (
+            <Badge tone="ink">Đủ điều kiện chia sẻ</Badge>
+          ) : (
+            <Badge tone="outline">Đang riêng tư</Badge>
+          )}
+        </div>
+
+        {shareError ? (
+          <Alert tone="destructive" className="mt-3">
+            {shareError}
+          </Alert>
+        ) : null}
+
+        <div className="slide-gates-grid mt-4">
+          <div className="slide-gate-box">
+            <span className="text-xs font-semibold text-subtle uppercase">Diễn giả đồng ý</span>
+            <div>
+              <Badge tone={speakerOptIn ? 'ink' : 'neutral'}>
+                {speakerOptIn ? 'Đã bật chia sẻ' : 'Chưa bật chia sẻ'}
+              </Badge>
+            </div>
+          </div>
+
+          <div className="slide-gate-box">
+            <span className="text-xs font-semibold text-subtle uppercase">
+              Quản trị viên phê duyệt tệp
+            </span>
+            <div>
+              <Badge tone={adminSlideApproved ? 'ink' : 'outline'}>
+                {adminSlideApproved
+                  ? 'Đã phê duyệt tệp'
+                  : submission.file
+                    ? 'Chờ Quản trị viên duyệt tệp'
+                    : 'Chưa có tệp slide'}
+              </Badge>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-xs text-subtle mt-3 m-0">
+          Lưu ý: Tải lên tệp slide mới hoặc xóa tệp hiện tại sẽ tự động đặt lại trạng thái phê duyệt
+          tệp của Quản trị viên.
+        </p>
+
+        {canToggleSlideSharing ? (
+          <div className="mt-4">
+            <Button
+              variant={speakerOptIn ? 'outline' : 'primary'}
+              size="sm"
+              loading={togglingShare}
+              onClick={handleToggleSlideSharing}
+            >
+              <Share2 size={14} aria-hidden="true" />
+              {speakerOptIn ? 'Tắt chia sẻ slide' : 'Bật chia sẻ slide'}
+            </Button>
+          </div>
+        ) : null}
+      </Card>
+
+      {canViewFeedbackSummary ? (
+        <SpeakerFeedbackSummaryCard submissionId={submission.id} />
+      ) : null}
 
       <SlideUploader
         key={submission.id}
@@ -367,7 +593,7 @@ export function MySubmissionDetailPage() {
           </>
         }
       >
-        <p className="text-muted" style={{ margin: 0 }}>
+        <p className="text-muted m-0">
           Sau khi rút đề xuất, bài nói sẽ không còn trong hàng chờ/chương trình. Bạn vẫn có thể nộp đề xuất mới hoặc đăng ký tham dự sự kiện nếu cổng vẫn đang mở.
         </p>
       </Modal>

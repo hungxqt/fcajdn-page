@@ -1,14 +1,31 @@
 import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
 import { clearSession, getAccessToken } from './storage';
 import type {
+  AdminAuditLogQueryParams,
+  AdminAuditLogView,
   AdminEmailOwnershipSettingsPatchPayload,
   AdminEmailOwnershipSettingsView,
+  AdminEmailView,
+  AdminEventView,
+  AdminOpsHealthView,
+  AdminSpeakerSubmissionView,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
+  CloneEventPayload,
+  EmailChangeRequestResponse,
   EmailOwnershipConfirmResponse,
   EmailOwnershipPolicyView,
+  EmailPreviewPayload,
+  EmailPreviewView,
   ErrorDetailBody,
+  ListResponse,
+  LoginResponse,
+  ManualDispatchPayload,
+  ManualDispatchResponse,
   MessageResponse,
+  SendTestEmailPayload,
+  SendTestEmailView,
+  SpeakerSubmissionView,
   UserView,
 } from '../types/api';
 
@@ -46,6 +63,12 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): voi
   unauthorizedHandler = handler;
 }
 
+export function notifyUnauthorized(): void {
+  clearSession();
+  clearAvatarCache();
+  unauthorizedHandler?.();
+}
+
 export interface ApiRequestOptions {
   method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
   body?: unknown;
@@ -69,6 +92,22 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     return true;
   }
   if (method === 'POST' && cleanPath.startsWith('/api/v1/me/email-ownership/')) {
+    return true;
+  }
+  if (
+    cleanPath === '/api/v1/me/email-change' ||
+    cleanPath === '/api/v1/me/email-change/confirm' ||
+    cleanPath === '/api/v1/me/deactivate'
+  ) {
+    return true;
+  }
+  if (/^\/api\/v1\/admin\/events\/[^/]+\/banner$/.test(cleanPath) && (method === 'PUT' || method === 'DELETE')) {
+    return true;
+  }
+  if (method === 'POST' && /^\/api\/v1\/admin\/events\/[^/]+\/clone$/.test(cleanPath)) {
+    return true;
+  }
+  if (method === 'POST' && cleanPath.startsWith('/api/v1/admin/emails/')) {
     return true;
   }
   return false;
@@ -572,4 +611,413 @@ export function getMyEmailOwnershipPolicy(
   return apiFetch<EmailOwnershipPolicyView>('/api/v1/me/email-ownership-policy', {
     signal,
   });
+}
+
+// ============================================================================
+// Wave 2: Event Cover Banners (Finding 7)
+// ============================================================================
+
+export interface UploadEventBannerOptions {
+  eventId: string;
+  file: File;
+  bannerVersion: string;
+  attemptId: string;
+  signal?: AbortSignal;
+}
+
+export async function uploadEventBanner(
+  options: UploadEventBannerOptions,
+): Promise<AdminEventView> {
+  const path = `/api/v1/admin/events/${encodeURIComponent(options.eventId)}/banner`;
+  if (!isSafeSameOriginApiUrl(path)) {
+    throw new ApiError({
+      status: 400,
+      code: 'invalid_request',
+      description: 'Đường dẫn tải ảnh bìa không hợp lệ.',
+    });
+  }
+
+  const token = getAccessToken();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'If-Match': `"banner-${options.bannerVersion}"`,
+    'Upload-Attempt-ID': options.attemptId,
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const formData = new FormData();
+  formData.append('file', options.file);
+
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method: 'PUT',
+      headers,
+      body: formData,
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiError({
+      status: 0,
+      code: 'network_error',
+      description: 'Không thể kết nối đến máy chủ khi tải ảnh bìa. Vui lòng thử lại.',
+    });
+  }
+
+  if (res.ok) {
+    return (await res.json()) as AdminEventView;
+  }
+
+  const requestId = res.headers.get('x-request-id');
+  const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('retry-after'));
+  const body = await parseErrorBody(res);
+  const code = body?.error || (res.status === 412 ? 'precondition_failed' : `http_${res.status}`);
+  const description = body?.description || `Yêu cầu thất bại (${res.status})`;
+
+  if (res.status === 401) {
+    clearSession();
+    clearAvatarCache();
+    unauthorizedHandler?.();
+  }
+
+  throw new ApiError({
+    status: res.status,
+    code,
+    description,
+    errors: body?.errors,
+    requestId,
+    retryAfterSeconds,
+  });
+}
+
+export function deleteEventBanner(
+  eventId: string,
+  bannerVersion: string,
+): Promise<AdminEventView> {
+  return apiFetch<AdminEventView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/banner`,
+    {
+      method: 'DELETE',
+      headers: {
+        'If-Match': `"banner-${bannerVersion}"`,
+      },
+    },
+  );
+}
+
+export async function fetchDraftBannerBlobUrl(
+  bannerUrl: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (!isSafeSameOriginApiUrl(bannerUrl)) {
+    return null;
+  }
+  const token = getAccessToken();
+  const headers: Record<string, string> = {
+    Accept: 'image/webp,image/*,*/*;q=0.8',
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+  const res = await fetch(bannerUrl, {
+    method: 'GET',
+    headers,
+    signal,
+  });
+  if (!res.ok) {
+    if (res.status === 401) {
+      clearSession();
+      clearAvatarCache();
+      unauthorizedHandler?.();
+    }
+    return null;
+  }
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+// ============================================================================
+// Wave 2: Verified Email Change & Account Deactivation (Finding 8)
+// ============================================================================
+
+export function requestEmailChange(
+  currentPassword: string,
+  newEmail: string,
+): Promise<EmailChangeRequestResponse> {
+  return apiFetch<EmailChangeRequestResponse>('/api/v1/me/email-change', {
+    method: 'POST',
+    skipAuthRedirect: true,
+    body: {
+      current_password: currentPassword,
+      new_email: newEmail,
+    },
+  });
+}
+
+export function confirmEmailChange(token: string): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/v1/me/email-change/confirm', {
+    method: 'POST',
+    body: { token },
+  });
+}
+
+export function cancelEmailChange(): Promise<UserView> {
+  return apiFetch<UserView>('/api/v1/me/email-change', {
+    method: 'DELETE',
+  });
+}
+
+export function deactivateMyAccount(
+  currentPassword: string,
+  reason?: string | null,
+): Promise<MessageResponse> {
+  const trimmedReason = reason?.trim() ?? '';
+  return apiFetch<MessageResponse>('/api/v1/me/deactivate', {
+    method: 'POST',
+    skipAuthRedirect: true,
+    body: {
+      current_password: currentPassword,
+      ...(trimmedReason ? { reason: trimmedReason } : {}),
+    },
+  });
+}
+
+// ============================================================================
+// Wave 2: One-Click Event Cloning (Finding 9)
+// ============================================================================
+
+export function cloneAdminEvent(
+  eventId: string,
+  payload: CloneEventPayload,
+): Promise<AdminEventView> {
+  return apiFetch<AdminEventView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/clone`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+// ============================================================================
+// Wave 2: CSV Roster Export & Speaker Revocation / Revision (Finding 10)
+// ============================================================================
+
+function extractFilenameFromContentDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const utf8Match = /filename\*=UTF-8''([^;\s]+)/i.exec(header);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1]);
+    } catch {
+      // ignore malformed URI encoding and fall back to standard filename
+    }
+  }
+  const quotedMatch = /filename="([^"]+)"/i.exec(header);
+  if (quotedMatch?.[1]) {
+    return quotedMatch[1];
+  }
+  const plainMatch = /filename=([^;\s]+)/i.exec(header);
+  return plainMatch?.[1] ?? null;
+}
+
+export async function downloadApiFile(
+  path: string,
+  fallbackFilename: string,
+  options: {
+    query?: ApiRequestOptions['query'];
+    accept?: string;
+    signal?: AbortSignal;
+  } = {},
+): Promise<void> {
+  const url = buildUrl(path, options.query);
+  if (!isSafeSameOriginApiUrl(url)) {
+    throw new ApiError({
+      status: 400,
+      code: 'invalid_request',
+      description: 'Đường dẫn tải tệp không hợp lệ.',
+    });
+  }
+
+  const headers: Record<string, string> = {
+    Accept: options.accept ?? 'text/csv, application/octet-stream, */*',
+  };
+  const token = getAccessToken();
+  if (token && url.startsWith('/api/')) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: options.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    throw new ApiError({
+      status: 0,
+      code: 'network_error',
+      description: 'Không thể kết nối đến máy chủ để tải tệp.',
+    });
+  }
+
+  if (!res.ok) {
+    const requestId = res.headers.get('x-request-id');
+    const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('retry-after'));
+    const body = await parseErrorBody(res);
+    const code = body?.error || `http_${res.status}`;
+    const description = body?.description || `Yêu cầu tải tệp thất bại (${res.status})`;
+
+    if (res.status === 401) {
+      clearSession();
+      clearAvatarCache();
+      unauthorizedHandler?.();
+    }
+
+    throw new ApiError({
+      status: res.status,
+      code,
+      description,
+      errors: body?.errors,
+      requestId,
+      retryAfterSeconds,
+    });
+  }
+
+  const blob = await res.blob();
+  const filename =
+    extractFilenameFromContentDisposition(res.headers.get('content-disposition')) ||
+    fallbackFilename;
+
+  const blobUrl = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  } finally {
+    window.setTimeout(() => {
+      URL.revokeObjectURL(blobUrl);
+    }, 0);
+  }
+}
+
+export function revokeAdminSpeakerSubmission(
+  submissionId: string,
+  reviewNote: string,
+): Promise<AdminSpeakerSubmissionView> {
+  return apiFetch<AdminSpeakerSubmissionView>(
+    `/api/v1/admin/speaker-submissions/${encodeURIComponent(submissionId)}/revoke`,
+    {
+      method: 'POST',
+      body: { review_note: reviewNote },
+    },
+  );
+}
+
+export function requestSpeakerSubmissionChanges(
+  submissionId: string,
+  reviewNote: string,
+): Promise<AdminSpeakerSubmissionView> {
+  return apiFetch<AdminSpeakerSubmissionView>(
+    `/api/v1/admin/speaker-submissions/${encodeURIComponent(submissionId)}/request-changes`,
+    {
+      method: 'POST',
+      body: { review_note: reviewNote },
+    },
+  );
+}
+
+export function resubmitMySpeakerSubmission(
+  submissionId: string,
+): Promise<SpeakerSubmissionView> {
+  return apiFetch<SpeakerSubmissionView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/resubmit`,
+    {
+      method: 'POST',
+      body: {},
+    },
+  );
+}
+
+// ============================================================================
+// Wave 2: System Health Dashboard & Unified Admin Audit Log (Finding 11)
+// ============================================================================
+
+export function getAdminOpsHealth(signal?: AbortSignal): Promise<AdminOpsHealthView> {
+  return apiFetch<AdminOpsHealthView>('/api/v1/admin/ops/health', { signal });
+}
+
+export function getAdminAuditLogs(
+  query: AdminAuditLogQueryParams,
+  signal?: AbortSignal,
+): Promise<ListResponse<AdminAuditLogView>> {
+  return apiFetch<ListResponse<AdminAuditLogView>>('/api/v1/admin/audit-logs', {
+    query: {
+      action: query.action || undefined,
+      target_type: query.target_type || undefined,
+      actor_id: query.actor_id || undefined,
+      target_id: query.target_id || undefined,
+      from: query.from || undefined,
+      to: query.to || undefined,
+      page: query.page,
+      page_size: query.page_size,
+    },
+    signal,
+  });
+}
+
+// ============================================================================
+// Wave 2: Admin Manual Email Dispatch & Template Test Console (Finding 14)
+// ============================================================================
+
+export function previewAdminEmail(
+  payload: EmailPreviewPayload,
+  signal?: AbortSignal,
+): Promise<EmailPreviewView> {
+  return apiFetch<EmailPreviewView>('/api/v1/admin/emails/preview', {
+    method: 'POST',
+    body: payload,
+    signal,
+  });
+}
+
+export function sendAdminTestEmail(
+  payload: SendTestEmailPayload,
+): Promise<SendTestEmailView> {
+  return apiFetch<SendTestEmailView>('/api/v1/admin/emails/send-test', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function dispatchAdminManualEmail(
+  payload: ManualDispatchPayload,
+): Promise<ManualDispatchResponse> {
+  return apiFetch<ManualDispatchResponse>('/api/v1/admin/emails/dispatch', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export function resendAdminEmailNotification(
+  notificationId: string,
+): Promise<AdminEmailView> {
+  return apiFetch<AdminEmailView>(
+    `/api/v1/admin/email-notifications/${encodeURIComponent(notificationId)}/resend`,
+    {
+      method: 'POST',
+    },
+  );
 }

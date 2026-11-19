@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { FileText } from 'lucide-react';
+import { FileText, Search } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
@@ -13,18 +13,47 @@ import {
   submissionStatusBadgeTone,
   submissionStatusLabel,
 } from '../../lib/format';
+import { hasMinSearchTermLength } from '../../lib/search';
 import type { AdminSpeakerSubmissionSummaryView, ListResponse } from '../../types/api';
 
 export function AdminReviewQueuePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get('status') || 'pending';
   const sort = searchParams.get('sort') || 'submitted_at';
+  const qParam = searchParams.get('q') || '';
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
 
+  const [searchInput, setSearchInput] = useState(qParam);
+  const [syncedQParam, setSyncedQParam] = useState(qParam);
+  if (qParam !== syncedQParam) {
+    setSyncedQParam(qParam);
+    if (searchInput.trim() !== qParam) {
+      setSearchInput(qParam);
+    }
+  }
   const [result, setResult] =
     useState<ListResponse<AdminSpeakerSubmissionSummaryView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const trimmed = searchInput.trim();
+      if (trimmed !== qParam) {
+        const next = new URLSearchParams(searchParams);
+        if (hasMinSearchTermLength(trimmed)) {
+          next.set('q', trimmed);
+        } else if (trimmed.length === 0) {
+          next.delete('q');
+        } else {
+          return;
+        }
+        next.set('page', '1');
+        setSearchParams(next, { replace: true });
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, qParam, searchParams, setSearchParams]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -39,6 +68,7 @@ export function AdminReviewQueuePage() {
           {
             query: {
               status: status === 'all' ? undefined : status,
+              q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
               sort,
               page,
               page_size: 20,
@@ -59,18 +89,19 @@ export function AdminReviewQueuePage() {
       });
 
     return () => controller.abort();
-  }, [status, sort, page]);
+  }, [status, sort, qParam, page]);
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
-    next.set(key, value);
+    if (value) next.set(key, value);
+    else next.delete(key);
     if (key !== 'page') next.set('page', '1');
     setSearchParams(next);
   };
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="page-header" style={{ marginBottom: 0 }}>
+      <div className="page-header mb-0">
         <div>
           <h1 className="page-title">Hàng chờ duyệt diễn giả</h1>
           <p className="page-subtitle">
@@ -81,24 +112,40 @@ export function AdminReviewQueuePage() {
 
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
+          <div className="search-field-wrap">
+            <Search size={15} className="search-field-icon" aria-hidden="true" />
+            <input
+              type="search"
+              aria-label="Tìm theo chủ đề, thẻ, diễn giả hoặc sự kiện"
+              className="input input-with-search-icon"
+              maxLength={100}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Tìm theo chủ đề, thẻ, diễn giả hoặc sự kiện..."
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+            />
+          </div>
+
           <select
             aria-label="Lọc trạng thái đề xuất"
-            className="select"
-            style={{ width: 'auto', minWidth: 190 }}
+            className="select select-min-190"
             value={status}
             onChange={(e) => updateParam('status', e.target.value)}
           >
             <option value="pending">Chờ duyệt</option>
+            <option value="revision_requested">Cần chỉnh sửa</option>
             <option value="approved">Đã duyệt</option>
             <option value="rejected">Bị từ chối</option>
             <option value="withdrawn">Đã rút</option>
+            <option value="revoked">Đã thu hồi</option>
             <option value="all">Tất cả trạng thái</option>
           </select>
 
           <select
             aria-label="Sắp xếp đề xuất"
-            className="select"
-            style={{ width: 'auto', minWidth: 190 }}
+            className="select select-min-190"
             value={sort}
             onChange={(e) => updateParam('sort', e.target.value)}
           >
@@ -115,7 +162,7 @@ export function AdminReviewQueuePage() {
       ) : !result || result.data.length === 0 ? (
         <EmptyState
           title="Không có đề xuất nào trong hàng chờ này"
-          description="Thử chuyển bộ lọc sang Tất cả trạng thái để xem các đề xuất đã xét duyệt."
+          description="Thử thay đổi từ khóa tìm kiếm hoặc chuyển bộ lọc sang Tất cả trạng thái."
         />
       ) : (
         <>
@@ -139,15 +186,15 @@ export function AdminReviewQueuePage() {
                     item.effective_status,
                   );
                   const canReviewItem =
-                    item.status === 'pending' && item.event.status === 'published';
+                    (item.status === 'pending' || item.status === 'revision_requested') &&
+                    item.event.status === 'published';
 
                   return (
                     <tr key={item.id}>
                       <td>
                         <Link
                           to={`/admin/submissions/${item.id}`}
-                          className="font-semibold"
-                          style={{ textDecoration: 'underline' }}
+                          className="font-semibold link-underline"
                         >
                           {item.topic_title}
                         </Link>

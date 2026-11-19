@@ -5,6 +5,7 @@ import {
   type CalendarFilters,
   type CalendarRange,
 } from './eventCalendar';
+import { hasMinSearchTermLength } from './search';
 import type { EventSummaryView, ListResponse, PageMeta } from '../types/api';
 
 export const CALENDAR_PAGE_SIZE = 100;
@@ -72,7 +73,7 @@ export async function fetchCalendarEvents(
     from: range.from,
     to: range.to,
     location_type: filters.locationType || undefined,
-    q: normalizedQ.length >= MIN_CALENDAR_SEARCH_LENGTH ? normalizedQ : undefined,
+    q: hasMinSearchTermLength(normalizedQ, MIN_CALENDAR_SEARCH_LENGTH) ? normalizedQ : undefined,
     sort: 'starts_at' as const,
     page_size: CALENDAR_PAGE_SIZE,
   };

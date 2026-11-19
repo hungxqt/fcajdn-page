@@ -13,6 +13,7 @@ import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { AccountSuspendedPage } from './pages/auth/AccountSuspendedPage';
 import { AccountPage } from './pages/me/AccountPage';
 import { ApplyToSpeakPage } from './pages/me/ApplyToSpeakPage';
+import { EmailChangeConfirmPage } from './pages/me/EmailChangeConfirmPage';
 import { EmailOwnershipConfirmPage } from './pages/me/EmailOwnershipConfirmPage';
 import { MyParticipationsPage } from './pages/me/MyParticipationsPage';
 import { MySubmissionDetailPage } from './pages/me/MySubmissionDetailPage';
@@ -30,6 +31,8 @@ import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
 import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+import { AdminHealthPage } from './pages/admin/AdminHealthPage';
+import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 export function AppRoutes() {
@@ -75,6 +78,14 @@ export function AppRoutes() {
           element={
             <RequireAuth>
               <EmailOwnershipConfirmPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/me/email-change"
+          element={
+            <RequireAuth>
+              <EmailChangeConfirmPage />
             </RequireAuth>
           }
         />
@@ -236,6 +247,22 @@ export function AppRoutes() {
           element={
             <RequireAdmin>
               <AdminSettingsPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/health"
+          element={
+            <RequireAdmin>
+              <AdminHealthPage />
+            </RequireAdmin>
+          }
+        />
+        <Route
+          path="/admin/audit-logs"
+          element={
+            <RequireAdmin>
+              <AdminAuditLogsPage />
             </RequireAdmin>
           }
         />

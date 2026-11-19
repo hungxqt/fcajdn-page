@@ -1,5 +1,8 @@
 import { apiFetch } from './api';
 import type {
+  AdminSpeakerSubmissionView,
+  AdminSubmissionSchedulePatchPayload,
+  SpeakerSubmissionView,
   SubmissionDownloadUrlResponse,
   SubmissionFileView,
   SubmissionUploadInitResponse,
@@ -68,6 +71,44 @@ export async function getAdminSubmissionFileDownloadUrl(
 ): Promise<SubmissionDownloadUrlResponse> {
   return apiFetch<SubmissionDownloadUrlResponse>(
     `/api/v1/admin/speaker-submissions/${encodeURIComponent(submissionId)}/files/${encodeURIComponent(fileId)}/download-url`,
+  );
+}
+
+/** API-75: Confirmed participant / Admin presigned GET URL for shared program slides. */
+export async function getProgramSharedSlideDownloadUrl(
+  eventId: string,
+  submissionId: string,
+): Promise<SubmissionDownloadUrlResponse> {
+  return apiFetch<SubmissionDownloadUrlResponse>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/program/${encodeURIComponent(submissionId)}/slides/download-url`,
+  );
+}
+
+/** API-74: Speaker owner toggle for `speaker_share_slides`. */
+export async function updateMySubmissionSlideSharing(
+  submissionId: string,
+  speakerShareSlides: boolean,
+): Promise<SpeakerSubmissionView> {
+  return apiFetch<SpeakerSubmissionView>(
+    `/api/v1/me/speaker-submissions/${encodeURIComponent(submissionId)}/slide-sharing`,
+    {
+      method: 'PATCH',
+      body: { speaker_share_slides: speakerShareSlides },
+    },
+  );
+}
+
+/** API-73: Admin session schedule & two-party slide-sharing approval PATCH. */
+export async function updateAdminSubmissionSchedule(
+  submissionId: string,
+  payload: AdminSubmissionSchedulePatchPayload,
+): Promise<AdminSpeakerSubmissionView> {
+  return apiFetch<AdminSpeakerSubmissionView>(
+    `/api/v1/admin/speaker-submissions/${encodeURIComponent(submissionId)}/schedule`,
+    {
+      method: 'PATCH',
+      body: payload,
+    },
   );
 }
 

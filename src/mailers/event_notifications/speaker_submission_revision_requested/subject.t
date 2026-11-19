@@ -1,0 +1,1 @@
+Đề xuất trình bày cần chỉnh sửa: {{ event.title }}

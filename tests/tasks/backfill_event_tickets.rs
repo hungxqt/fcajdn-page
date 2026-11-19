@@ -313,7 +313,7 @@ async fn backfill_interrupted_restart_cancellation_and_concurrent_approval() {
     .await;
     execute(
         ctx,
-        "UPDATE events SET registered_count = 4 WHERE id = $1",
+        "UPDATE events SET registered_count = 4, general_registered_count = 4 WHERE id = $1",
         vec![ev.id.into()],
     )
     .await;
@@ -350,7 +350,7 @@ async fn backfill_interrupted_restart_cancellation_and_concurrent_approval() {
         seed_participation_sql(ctx, ev.id, extra_user.id, "attendee", "registered").await;
     execute(
         ctx,
-        "UPDATE events SET registered_count = registered_count + 1 WHERE id = $1",
+        "UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1 WHERE id = $1",
         vec![ev.id.into()],
     )
     .await;

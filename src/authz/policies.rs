@@ -35,6 +35,14 @@ pub fn can_demote_active_admin(
         && active_admin_count <= 1)
 }
 
+/// Last-active-admin protection for self-service deactivation (`API-90`, `V52`):
+/// an active `Admin` may close their own account only when at least one other active
+/// `Admin` exists (`active_admin_count > 1`). Inactive admins and ordinary users are not blocked.
+#[must_use]
+pub fn can_deactivate_self(role: Role, status: AccountStatus, active_admin_count: usize) -> bool {
+    !(role == Role::Admin && status == AccountStatus::Active && active_admin_count <= 1)
+}
+
 /// Event management (create, update, delete draft, publish, cancel): active admin only (design 7.10).
 #[must_use]
 pub fn can_manage_events(role: Role, status: AccountStatus) -> bool {
@@ -141,6 +149,55 @@ pub fn can_reject_waitlist_entry(admin: &Actor, applicant_id: i64) -> bool {
     can_manage_waitlist(admin.role, admin.status) && admin.id != applicant_id
 }
 
+/// Batch FIFO waitlist promotion (`API-68`, design `7.16.1`, `FR-FAIR-04.4`): active Admin only,
+/// and rejects the entire batch (`403 forbidden`) if `admin.id` appears anywhere among the top
+/// `N` candidate `user_id`s.
+#[must_use]
+pub fn can_promote_waitlist_batch(admin: &Actor, candidate_user_ids: &[i64]) -> bool {
+    can_manage_waitlist(admin.role, admin.status) && !candidate_user_ids.contains(&admin.id)
+}
+
+/// Overriding approval priority on `API-50` (`design 7.16.1`, `FR-FAIR-02`): active Admin only,
+/// and never on their own application.
+#[must_use]
+pub fn can_override_approval_priority(admin: &Actor, applicant_id: i64) -> bool {
+    can_review_attendee_application(admin, applicant_id)
+}
+
+/// Adjusting normal event capacity (`API-84`, `API-32`, design `7.16.1`): active Admin only.
+#[must_use]
+pub fn can_adjust_event_capacity(admin: &Actor) -> bool {
+    can_manage_events(admin.role, admin.status)
+}
+
+/// Granting a targeted extra slot (`API-86`, design `7.16.1`, `FR-XSLOT-02`): active Admin only,
+/// and never to themselves (`granted_by != beneficiary_user_id`).
+#[must_use]
+pub fn can_grant_extra_slot(admin: &Actor, beneficiary_user_id: i64) -> bool {
+    admin.role == Role::Admin
+        && admin.status == AccountStatus::Active
+        && admin.id != beneficiary_user_id
+}
+
+/// Granting one or more targeted extra slots in a single atomic batch (`API-86`, design `7.16.1`):
+/// active Admin only, and fails the whole batch (`403 forbidden`) if `admin.id` is in
+/// `beneficiary_user_ids`.
+#[must_use]
+pub fn can_grant_extra_slots(admin: &Actor, beneficiary_user_ids: &[i64]) -> bool {
+    admin.role == Role::Admin
+        && admin.status == AccountStatus::Active
+        && !beneficiary_user_ids.contains(&admin.id)
+}
+
+/// Revoking an unused targeted extra slot (`API-88`, design `7.16.1`, `FR-XSLOT-06`): active Admin
+/// only, and never on a slot whose beneficiary is themselves.
+#[must_use]
+pub fn can_revoke_extra_slot(admin: &Actor, beneficiary_user_id: i64) -> bool {
+    admin.role == Role::Admin
+        && admin.status == AccountStatus::Active
+        && admin.id != beneficiary_user_id
+}
+
 /// Public program entries: non-draft event and approved speaker participation.
 #[must_use]
 pub fn is_public_program_entry(event_status: EventStatus, participation_status: &str) -> bool {
@@ -148,7 +205,7 @@ pub fn is_public_program_entry(event_status: EventStatus, participation_status: 
 }
 
 /// Managing presentation files (init, complete, delete): active owner while submission is
-/// `pending` or `approved`, event is `published`, and `now < materials_deadline` (design 11.18.2).
+/// `pending`, `revision_requested`, or `approved`, event is `published`, and `now < materials_deadline` (design 11.18.2).
 #[must_use]
 pub fn can_manage_own_submission_files(
     actor: &Actor,
@@ -160,7 +217,10 @@ pub fn can_manage_own_submission_files(
 ) -> bool {
     actor.status == AccountStatus::Active
         && actor.id == owner_id
-        && matches!(participation_status, "pending" | "approved")
+        && matches!(
+            participation_status,
+            "pending" | "revision_requested" | "approved"
+        )
         && event_status == EventStatus::Published
         && now < materials_deadline
 }
@@ -222,13 +282,134 @@ pub fn can_manage_email_ownership_policies(actor: &Actor, actor_email_verified: 
     actor.role == Role::Admin && actor.status == AccountStatus::Active && actor_email_verified
 }
 
+/// Approving attendee slide sharing (`admin_share_slides_approved = true` on API-73): active
+/// Admin only, and never on their own speaker submission (two-party `ADR-022` + `Q41` self-review
+/// prevention).
+#[must_use]
+pub fn can_approve_slide_sharing(admin: &Actor, speaker_user_id: i64) -> bool {
+    admin.role == Role::Admin
+        && admin.status == AccountStatus::Active
+        && admin.id != speaker_user_id
+}
+
+/// Whether a talk's slide metadata is eligible to appear on the public program (`API-16`) and
+/// unlock for confirmed participants (`API-75`).
+#[must_use]
+pub fn is_slide_shared_on_program(
+    event_status: EventStatus,
+    now: chrono::DateTime<chrono::Utc>,
+    event_starts_at: chrono::DateTime<chrono::Utc>,
+    submission_status: &str,
+    speaker_share_slides: bool,
+    admin_share_slides_approved: bool,
+    file_status: Option<&str>,
+) -> bool {
+    matches!(
+        event_status,
+        EventStatus::Published | EventStatus::Completed
+    ) && now >= event_starts_at
+        && submission_status == "approved"
+        && speaker_share_slides
+        && admin_share_slides_approved
+        && file_status == Some("active")
+}
+
+/// Downloading a shared program presentation file (`API-75` and `shared_slide.can_download` on
+/// `API-16`): requires an `active` user, unlocked two-party shared active slides on a
+/// `published`/`completed` event (`now >= event.starts_at`), and the viewer is an `Admin` or
+/// holds `attendee/registered` or `speaker/approved` on the same event.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn can_download_shared_program_slide(
+    actor: &Actor,
+    event_status: EventStatus,
+    now: chrono::DateTime<chrono::Utc>,
+    event_starts_at: chrono::DateTime<chrono::Utc>,
+    viewer_participation: Option<(&str, &str)>,
+    submission_status: &str,
+    speaker_share_slides: bool,
+    admin_share_slides_approved: bool,
+    file_status: Option<&str>,
+) -> bool {
+    actor.status == AccountStatus::Active
+        && is_slide_shared_on_program(
+            event_status,
+            now,
+            event_starts_at,
+            submission_status,
+            speaker_share_slides,
+            admin_share_slides_approved,
+            file_status,
+        )
+        && (actor.role == Role::Admin
+            || matches!(
+                viewer_participation,
+                Some(("attendee", "registered")) | Some(("speaker", "approved"))
+            ))
+}
+
+/// Submitting or editing overall event feedback (`API-79`, `API-78` `can_submit`): requires an
+/// `active` user holding `attendee/registered` on a `published` or `completed` event within the
+/// open window `[event_ends_at, feedback_closes_at)`.
+#[must_use]
+pub fn can_submit_event_feedback(
+    actor: &Actor,
+    event_status: EventStatus,
+    now: chrono::DateTime<chrono::Utc>,
+    event_ends_at: chrono::DateTime<chrono::Utc>,
+    feedback_closes_at: chrono::DateTime<chrono::Utc>,
+    viewer_participation: Option<(&str, &str)>,
+) -> bool {
+    actor.status == AccountStatus::Active
+        && matches!(
+            event_status,
+            EventStatus::Published | EventStatus::Completed
+        )
+        && now >= event_ends_at
+        && now < feedback_closes_at
+        && matches!(viewer_participation, Some(("attendee", "registered")))
+}
+
+/// Submitting or editing speaker session feedback (`API-80`): requires all overall event feedback
+/// preconditions, an `approved` speaker submission belonging to the same event, and the caller is
+/// not the speaker owner (`actor.id != speaker_user_id`).
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn can_submit_session_feedback(
+    actor: &Actor,
+    event_id: i64,
+    event_status: EventStatus,
+    now: chrono::DateTime<chrono::Utc>,
+    event_ends_at: chrono::DateTime<chrono::Utc>,
+    feedback_closes_at: chrono::DateTime<chrono::Utc>,
+    viewer_participation: Option<(&str, &str)>,
+    submission_event_id: i64,
+    submission_status: &str,
+    speaker_user_id: i64,
+) -> bool {
+    can_submit_event_feedback(
+        actor,
+        event_status,
+        now,
+        event_ends_at,
+        feedback_closes_at,
+        viewer_participation,
+    ) && submission_event_id == event_id
+        && submission_status == "approved"
+        && actor.id != speaker_user_id
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use uuid::Uuid;
 
     const ROLES: [Role; 2] = [Role::User, Role::Admin];
-    const STATUSES: [AccountStatus; 2] = [AccountStatus::Active, AccountStatus::Suspended];
+    const STATUSES: [AccountStatus; 3] = [
+        AccountStatus::Active,
+        AccountStatus::Suspended,
+        AccountStatus::Deactivated,
+    ];
     const EVENT_STATUSES: [EventStatus; 4] = [
         EventStatus::Draft,
         EventStatus::Published,
@@ -340,6 +521,7 @@ mod tests {
     fn online_url_every_combination() {
         let combinations: &[Option<(&str, &str)>] = &[
             None,
+            Some(("attendee", "waitlisted")),
             Some(("attendee", "pending")),
             Some(("attendee", "registered")),
             Some(("attendee", "rejected")),
@@ -640,6 +822,221 @@ mod tests {
                         can_manage_email_ownership_policies(&a, verified),
                         expected,
                         "role={role:?} status={acc_status:?} verified={verified}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn approve_slide_sharing_truth_table() {
+        for role in ROLES {
+            for acc_status in STATUSES {
+                for same_id in [false, true] {
+                    let a = actor(7, role, acc_status);
+                    let speaker_id = if same_id { 7 } else { 8 };
+                    let expected =
+                        role == Role::Admin && acc_status == AccountStatus::Active && !same_id;
+                    assert_eq!(
+                        can_approve_slide_sharing(&a, speaker_id),
+                        expected,
+                        "role={role:?} status={acc_status:?} same_id={same_id}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn download_shared_program_slide_truth_table() {
+        let now = chrono::Utc::now();
+        let started = now - chrono::Duration::seconds(1);
+        let future = now + chrono::Duration::minutes(10);
+        let participations: &[Option<(&str, &str)>] = &[
+            None,
+            Some(("attendee", "pending")),
+            Some(("attendee", "waitlisted")),
+            Some(("attendee", "registered")),
+            Some(("attendee", "rejected")),
+            Some(("attendee", "cancelled")),
+            Some(("speaker", "pending")),
+            Some(("speaker", "approved")),
+            Some(("speaker", "rejected")),
+            Some(("speaker", "withdrawn")),
+        ];
+
+        for role in ROLES {
+            for acc_status in STATUSES {
+                let a = actor(7, role, acc_status);
+                for ev_status in EVENT_STATUSES {
+                    for has_started in [false, true] {
+                        let starts_at = if has_started { started } else { future };
+                        for viewer_part in participations {
+                            for sub_status in ["pending", "approved", "rejected", "withdrawn"] {
+                                for speaker_opt_in in [false, true] {
+                                    for admin_opt_in in [false, true] {
+                                        for file_status in [
+                                            None,
+                                            Some("pending"),
+                                            Some("active"),
+                                            Some("superseded"),
+                                            Some("deleted"),
+                                        ] {
+                                            let expected = acc_status == AccountStatus::Active
+                                                && matches!(
+                                                    ev_status,
+                                                    EventStatus::Published | EventStatus::Completed
+                                                )
+                                                && has_started
+                                                && sub_status == "approved"
+                                                && speaker_opt_in
+                                                && admin_opt_in
+                                                && file_status == Some("active")
+                                                && (role == Role::Admin
+                                                    || matches!(
+                                                        *viewer_part,
+                                                        Some(("attendee", "registered"))
+                                                            | Some(("speaker", "approved"))
+                                                    ));
+                                            assert_eq!(
+                                                can_download_shared_program_slide(
+                                                    &a,
+                                                    ev_status,
+                                                    now,
+                                                    starts_at,
+                                                    *viewer_part,
+                                                    sub_status,
+                                                    speaker_opt_in,
+                                                    admin_opt_in,
+                                                    file_status,
+                                                ),
+                                                expected,
+                                                "role={role:?} acc={acc_status:?} ev={ev_status:?} started={has_started} part={viewer_part:?} sub={sub_status} spk={speaker_opt_in} adm={admin_opt_in} file={file_status:?}"
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn feedback_submission_truth_tables() {
+        let ends_at = chrono::Utc::now();
+        let closes_at = ends_at + chrono::Duration::days(30);
+        let times = [
+            (ends_at - chrono::Duration::seconds(1), false), // before ends_at
+            (ends_at, true),                                 // exact ends_at
+            (ends_at + chrono::Duration::days(5), true),     // inside window
+            (closes_at, false),                              // exact close boundary
+            (closes_at + chrono::Duration::seconds(1), false), // past close
+        ];
+        let participations: &[Option<(&str, &str)>] = &[
+            None,
+            Some(("attendee", "pending")),
+            Some(("attendee", "waitlisted")),
+            Some(("attendee", "registered")),
+            Some(("attendee", "rejected")),
+            Some(("attendee", "cancelled")),
+            Some(("speaker", "pending")),
+            Some(("speaker", "approved")),
+            Some(("speaker", "rejected")),
+            Some(("speaker", "withdrawn")),
+        ];
+
+        for role in ROLES {
+            for acc_status in STATUSES {
+                let a = actor(7, role, acc_status);
+                for ev_status in EVENT_STATUSES {
+                    for (now, in_window) in times {
+                        for part in participations {
+                            let expected_event = acc_status == AccountStatus::Active
+                                && matches!(
+                                    ev_status,
+                                    EventStatus::Published | EventStatus::Completed
+                                )
+                                && in_window
+                                && matches!(*part, Some(("attendee", "registered")));
+                            assert_eq!(
+                                can_submit_event_feedback(
+                                    &a, ev_status, now, ends_at, closes_at, *part
+                                ),
+                                expected_event,
+                                "event feedback: role={role:?} acc={acc_status:?} ev={ev_status:?} in_win={in_window} part={part:?}"
+                            );
+
+                            for same_event in [false, true] {
+                                let sub_ev = if same_event { 100 } else { 101 };
+                                for sub_status in ["pending", "approved", "rejected", "withdrawn"] {
+                                    for same_speaker in [false, true] {
+                                        let spk_id = if same_speaker { 7 } else { 8 };
+                                        let expected_session = expected_event
+                                            && same_event
+                                            && sub_status == "approved"
+                                            && !same_speaker;
+                                        assert_eq!(
+                                            can_submit_session_feedback(
+                                                &a, 100, ev_status, now, ends_at, closes_at, *part,
+                                                sub_ev, sub_status, spk_id,
+                                            ),
+                                            expected_session,
+                                            "session feedback: expected={expected_session}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn v110_capacity_priority_and_extra_slot_policies_truth_table() {
+        for role in ROLES {
+            for acc_status in STATUSES {
+                let a = actor(7, role, acc_status);
+                let is_active_admin = role == Role::Admin && acc_status == AccountStatus::Active;
+                assert_eq!(can_adjust_event_capacity(&a), is_active_admin);
+
+                for same_id in [false, true] {
+                    let target_id = if same_id { 7 } else { 8 };
+                    let expected_other = is_active_admin && !same_id;
+                    assert_eq!(
+                        can_override_approval_priority(&a, target_id),
+                        expected_other
+                    );
+                    assert_eq!(can_grant_extra_slot(&a, target_id), expected_other);
+                    assert_eq!(can_revoke_extra_slot(&a, target_id), expected_other);
+                }
+
+                assert_eq!(can_promote_waitlist_batch(&a, &[8, 9, 10]), is_active_admin);
+                assert!(!can_promote_waitlist_batch(&a, &[8, 7, 10]));
+                assert!(!can_promote_waitlist_batch(&a, &[7]));
+
+                assert_eq!(can_grant_extra_slots(&a, &[8, 9]), is_active_admin);
+                assert!(!can_grant_extra_slots(&a, &[8, 7]));
+                assert!(!can_grant_extra_slots(&a, &[7]));
+            }
+        }
+    }
+
+    #[test]
+    fn deactivate_self_truth_table() {
+        for role in ROLES {
+            for status in STATUSES {
+                for count in 0..=3 {
+                    let is_last_active_admin =
+                        role == Role::Admin && status == AccountStatus::Active && count <= 1;
+                    assert_eq!(
+                        can_deactivate_self(role, status, count),
+                        !is_last_active_admin,
+                        "role={role:?} status={status:?} count={count}"
                     );
                 }
             }

@@ -95,8 +95,10 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 24] = [
+const VIEW_KEYS: [&str; 26] = [
     "approved_speaker_count",
+    "banner",
+    "banner_version",
     "cancellation_deadline",
     "cancellation_reason",
     "cancelled_at",

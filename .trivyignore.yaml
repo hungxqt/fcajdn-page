@@ -1,0 +1,45 @@
+# Trivy vulnerability exception register (`SEC-13`, `docs/security-review.md`).
+#
+# Policy:
+#   1. Fixed OS/library vulnerabilities MUST be remediated via base-image updates, `apt-get upgrade`,
+#      or Cargo/npm dependency upgrades rather than ignored here (`ignore-unfixed: false` enforces that
+#      every unapproved CVE — fixed or unfixed — fails CI).
+#   2. An entry is permitted ONLY when upstream Debian `bookworm-slim` (`12.15`) has no patched binary
+#      package (`Fixed Version` empty: `will_not_fix` / `fix_deferred` / upstream-unfixed) AND the
+#      affected component is non-exploitable in our hardened non-root (`10001:10001`), `read_only`,
+#      `cap_drop: [ALL]`, `no-new-privileges:true` runtime container.
+#   3. Every entry MUST include an explicit `expired_at` review date <= 90 days from review (2026-11-18).
+vulnerabilities:
+  - id: CVE-2023-45853
+    expired_at: 2027-02-15
+    statement: "Debian bookworm zlib1g 1:1.2.13.dfsg-1 marks MiniZip zipOpenNewFileInZip4_6 will_not_fix; MiniZip contrib is not shipped in libz.so.1 and event_platform-cli uses pure-Rust zip/deflate crates."
+  - id: CVE-2025-6020
+    expired_at: 2027-02-15
+    statement: "Debian bookworm linux-pam 1.5.2-6+deb12u2 has no fixed package; container runs a single non-root UID 10001 with cap_drop ALL, no-new-privileges, and zero PAM login/su/ssh services."
+  - id: CVE-2025-69720
+    expired_at: 2027-02-15
+    statement: "Debian bookworm ncurses/libtinfo6 6.4-4 has no fixed package; headless non-interactive Rust daemon never parses untrusted terminfo descriptions."
+  - id: CVE-2026-9538
+    expired_at: 2027-02-15
+    statement: "Debian bookworm perl-base 5.36.0-7+deb12u4 marks Archive::Tar DoS fix_deferred; perl is never invoked at runtime by event_platform-cli."
+  - id: CVE-2026-16742
+    expired_at: 2027-02-15
+    statement: "Debian bookworm systemd/libsystemd0/libudev1 252.39-1~deb12u2 marks systemd-homed LPE fix_deferred; container runs no systemd/systemd-homed and enforces no-new-privileges + cap_drop ALL."
+  - id: CVE-2026-41992
+    expired_at: 2027-02-15
+    statement: "Debian bookworm gzip 1.12-1 marks LZH decompression issue fix_deferred; runtime never invokes gzip on untrusted LZH archives."
+  - id: CVE-2026-53613
+    expired_at: 2027-02-15
+    statement: "Debian bookworm util-linux/mount/libmount1 2.38.1-5+deb12u3 has no fixed package; mount syscall is blocked by cap_drop ALL, read_only rootfs, and no-new-privileges."
+  - id: CVE-2026-53615
+    expired_at: 2027-02-15
+    statement: "Debian bookworm util-linux/libblkid1 2.38.1-5+deb12u3 has no fixed package; container has no block device access and never parses DOS partition tables."
+  - id: CVE-2026-54369
+    expired_at: 2027-02-15
+    statement: "Debian bookworm acl/libacl1 2.3.1-3 marks symlink traversal fix_deferred; read-only container never invokes setfacl or POSIX ACL mutation APIs."
+  - id: CVE-2026-78410
+    expired_at: 2027-02-15
+    statement: "Debian bookworm util-linux 2.38.1-5+deb12u3 has no fixed package; restricted bind-mount options cannot be invoked under cap_drop ALL and no-new-privileges."
+  - id: CVE-2026-85091
+    expired_at: 2027-02-15
+    statement: "Debian bookworm zlib1g 1:1.2.13.dfsg-1 has no fixed package for gz_vacate; event_platform-cli does not call zlib gz* streaming APIs."

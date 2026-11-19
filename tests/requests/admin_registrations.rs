@@ -166,16 +166,34 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body),
             [
+                "ahead_count",
                 "applicant",
+                "applicant_attendance",
                 "application",
                 "applied_at",
                 "cancelled_at",
+                "capacity_source",
                 "effective_status",
                 "event",
+                "extra_slot",
                 "id",
+                "is_stalled",
+                "pending_age_seconds",
+                "pending_since",
+                "priority_rank",
+                "queue_category",
                 "registered_at",
+                "requires_priority_override",
                 "review",
                 "status",
+            ]
+        );
+        assert_eq!(
+            sorted_keys(&r1.body["applicant_attendance"]),
+            [
+                "checked_in_count",
+                "no_show_count",
+                "tracked_completed_registered_count",
             ]
         );
         assert_eq!(
@@ -185,20 +203,32 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body["event"]),
             [
+                "active_allocated_extra_count",
+                "allocated_extra_count",
                 "capacity",
+                "eligible_general_pending_count",
+                "extra_registered_count",
+                "general_registered_count",
                 "id",
+                "open_general_review_slots",
                 "registered_count",
                 "seats_remaining",
                 "starts_at",
                 "status",
                 "title",
+                "total_registered_count",
             ]
         );
         assert_eq!(
             sorted_keys(&r1.body["application"]),
             [
+                "approval_override_reason",
+                "approval_priority_overridden",
+                "approval_priority_rank_at_decision",
+                "original_waitlist_position",
                 "promoted_at",
                 "promoted_by",
+                "promotion_mode",
                 "promotion_override_reason",
                 "reason",
                 "review_note",
@@ -211,7 +241,12 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         );
         assert_eq!(
             sorted_keys(&r1.body["review"]),
-            ["approve_blocked_reason", "can_approve", "can_reject"]
+            [
+                "approve_blocked_reason",
+                "can_approve",
+                "can_approve_with_priority_override",
+                "can_reject"
+            ]
         );
         assert_eq!(r1.body["status"], "registered");
         assert_eq!(r1.body["effective_status"], "registered");
@@ -350,7 +385,7 @@ async fn tc_app_06_reject_transitions_pending_without_changing_capacity() {
             execute(&ctx, &registration_insert_sql(ev.id, seeded_u, &[]), vec![]).await;
             execute(
                 &ctx,
-                "UPDATE events SET registered_count = 1 WHERE id = $1",
+                "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
                 vec![ev.id.into()],
             )
             .await;
@@ -760,8 +795,9 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
         let e_full = insert_event(&ctx, admin1_id, "published", &[("capacity", "1")]).await;
         let (_, u2_token) = user(&request, &ctx, "u2@example.com").await;
 
-        let p_own = apply(&request, &admin1_token, &e_open).await;
+        // Apply u1 first so p_ok has FIFO priority rank 1; admin1's own application follows at rank 2.
         let p_ok = apply(&request, &u1_token, &e_open).await;
+        let p_own = apply(&request, &admin1_token, &e_open).await;
         // Both u1 and u2 apply before u1 is approved, so p_full remains pending on a full event.
         let r_seed = apply(&request, &u1_token, &e_full).await;
         let p_full = apply(&request, &u2_token, &e_full).await;
@@ -782,7 +818,7 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
         .await;
         execute(
             &ctx,
-            "UPDATE events SET registered_count = 1 WHERE id = $1",
+            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
             vec![ev_open.id.into()],
         )
         .await;
@@ -818,24 +854,31 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
             .iter()
             .map(|item| item["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, [p_own.as_str(), p_ok.as_str(), p_full.as_str()]);
+        assert_eq!(ids, [p_ok.as_str(), p_own.as_str(), p_full.as_str()]);
 
         // Block reasons in queue for admin1 vs admin2:
         let items = list.body["data"].as_array().unwrap();
-        assert_eq!(items[0]["review"]["approve_blocked_reason"], "own_application");
-        assert_eq!(items[0]["review"]["can_approve"], false);
-        assert_eq!(items[0]["review"]["can_reject"], false);
-        assert_eq!(items[1]["review"]["approve_blocked_reason"], Value::Null);
-        assert_eq!(items[1]["review"]["can_approve"], true);
-        assert_eq!(items[1]["review"]["can_reject"], true);
+        assert_eq!(items[0]["review"]["approve_blocked_reason"], Value::Null);
+        assert_eq!(items[0]["review"]["can_approve"], true);
+        assert_eq!(items[0]["review"]["can_reject"], true);
+        assert_eq!(items[1]["review"]["approve_blocked_reason"], "own_application");
+        assert_eq!(items[1]["review"]["can_approve"], false);
+        assert_eq!(items[1]["review"]["can_reject"], false);
         assert_eq!(items[2]["review"]["approve_blocked_reason"], "event_full");
         assert_eq!(items[2]["review"]["can_approve"], false);
 
-        // For admin2, p_own is NOT own_application.
+        // For admin2, p_own is NOT own_application (blocked only by priority_ahead while p_ok leads).
         let d_own_a2 = get(&request, Some(&admin2_token), &format!("{BASE}/{p_own}"), &[]).await;
         assert_eq!(d_own_a2.status, 200);
-        assert_eq!(d_own_a2.body["review"]["approve_blocked_reason"], Value::Null);
-        assert_eq!(d_own_a2.body["review"]["can_approve"], true);
+        assert_eq!(
+            d_own_a2.body["review"]["approve_blocked_reason"],
+            "priority_ahead"
+        );
+        assert_eq!(d_own_a2.body["review"]["can_approve"], false);
+        assert_eq!(
+            d_own_a2.body["review"]["can_approve_with_priority_override"],
+            true
+        );
 
         // Filter by event_id and -applied_at + status=registered (shows legacy & approved rows).
         let by_ev = get(
@@ -852,7 +895,7 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
             .iter()
             .map(|item| item["id"].as_str().unwrap())
             .collect();
-        assert_eq!(ev_ids, [p_ok.as_str(), p_own.as_str()]);
+        assert_eq!(ev_ids, [p_own.as_str(), p_ok.as_str()]);
 
         let reg_list = get(
             &request,

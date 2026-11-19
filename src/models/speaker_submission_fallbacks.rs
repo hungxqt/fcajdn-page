@@ -259,7 +259,7 @@ impl Model {
                (SELECT COUNT(*) FROM speaker_submission_fallbacks f
                   JOIN speaker_submissions s ON s.id = f.submission_id
                   JOIN event_participations p ON p.id = s.participation_id
-                 WHERE f.intent_status = 'requested' AND p.status = 'rejected') AS fallback_stuck,
+                 WHERE f.intent_status = 'requested' AND p.status IN ('rejected', 'withdrawn', 'revoked')) AS fallback_stuck,
                (SELECT COUNT(*) FROM speaker_submission_fallbacks f
                   LEFT JOIN attendee_applications a ON a.participation_id = f.activated_participation_id
                  WHERE f.intent_status = 'activated'

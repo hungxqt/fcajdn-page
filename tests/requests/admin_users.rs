@@ -338,9 +338,20 @@ async fn list_and_detail_never_expose_secrets() {
             assert!(item.get("verification_audit").is_none());
             assert!(item.get("ownership_audit").is_none());
             assert!(item.get("actor_user_id").is_none());
+            assert!(item.get("attendance_summary").is_none());
         }
         // Numeric ids are never exposed: `id` is the pid.
         assert_eq!(detail["id"], row.pid.to_string());
+        assert_eq!(
+            detail["attendance_summary"],
+            json!({
+                "checked_in_attendee_count": 0,
+                "checked_in_speaker_count": 0,
+                "tracked_completed_registered_count": 0,
+                "no_show_count": 0,
+                "last_checked_in_at": null,
+            })
+        );
     })
     .await;
 }
@@ -456,8 +467,8 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
             &ctx,
             &format!(
                 "INSERT INTO event_participations \
-                 (pid, event_id, user_id, participation_type, status) \
-                 VALUES (gen_random_uuid(), {att_event_1_id}, {}, 'attendee', 'registered')",
+                 (pid, event_id, user_id, participation_type, status, capacity_source) \
+                 VALUES (gen_random_uuid(), {att_event_1_id}, {}, 'attendee', 'registered', 'general')",
                 lan.id
             ),
             vec![],

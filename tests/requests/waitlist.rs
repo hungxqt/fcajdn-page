@@ -470,6 +470,8 @@ async fn admin_waitlist_list_filters_and_privacy() {
             keys(&data[0]),
             [
                 "active_pending_count",
+                "allocated_extra_count",
+                "applicant_attendance",
                 "can_promote_fifo",
                 "can_promote_with_override",
                 "effective_status",
@@ -479,16 +481,27 @@ async fn admin_waitlist_list_filters_and_privacy() {
                 "event_starts_at",
                 "event_status",
                 "event_title",
+                "event_total_registered_count",
                 "fifo_position",
                 "id",
                 "is_eligible_for_auto_promote",
+                "open_general_review_slots",
                 "reason",
                 "seats_remaining",
                 "source_speaker_submission_id",
                 "source_type",
+                "stalled_pending_count",
                 "status",
                 "user",
                 "waitlisted_at"
+            ]
+        );
+        assert_eq!(
+            keys(&data[0]["applicant_attendance"]),
+            [
+                "checked_in_count",
+                "no_show_count",
+                "tracked_completed_registered_count",
             ]
         );
         // Suspended W2 has no FIFO position; W3 moves up to 2.
@@ -519,8 +532,12 @@ async fn admin_waitlist_list_filters_and_privacy() {
         assert_eq!(r.body["meta"]["total_items"], 1);
         let r = get(&request, Some(&admin_token), path, &[("q", "Other")]).await;
         assert_eq!(r.body["data"][0]["id"], other.as_str());
-        let r = get(&request, Some(&admin_token), path, &[("q", "%")]).await;
+        let r = get(&request, Some(&admin_token), path, &[("q", "%%")]).await;
+        assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(r.body["meta"]["total_items"], 0, "wildcards are literal");
+        let r = get(&request, Some(&admin_token), path, &[("q", "%")]).await;
+        assert_eq!(r.status, 400);
+        assert_eq!(r.body["error"], "validation_failed");
         let r = get(
             &request,
             Some(&admin_token),
@@ -701,7 +718,19 @@ async fn admin_promote_next_batches_in_fifo_order() {
             let r = post(&request, Some(&admin_token), &path, Some(bad)).await;
             assert_eq!((r.status, r.code()), (400, "validation_failed"));
         }
-        let r = post(&request, Some(&admin_token), &path, Some(json!({}))).await;
+        // v1.10: promoting beyond open_general_review_slots (0) requires explicit confirmation.
+        let need_confirm = post(&request, Some(&admin_token), &path, Some(json!({}))).await;
+        assert_eq!(
+            (need_confirm.status, need_confirm.code()),
+            (409, "over_capacity_confirmation_required")
+        );
+        let r = post(
+            &request,
+            Some(&admin_token),
+            &path,
+            Some(json!({ "confirm_over_capacity": true })),
+        )
+        .await;
         assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(r.body["requested_count"], 1);
         assert_eq!(r.body["promoted_count"], 1);
@@ -712,7 +741,7 @@ async fn admin_promote_next_batches_in_fifo_order() {
             &request,
             Some(&admin_token),
             &path,
-            Some(json!({ "count": 5 })),
+            Some(json!({ "count": 5, "confirm_over_capacity": true })),
         )
         .await;
         assert_eq!(r.status, 200, "{}", r.body);
@@ -734,11 +763,17 @@ async fn admin_promote_next_batches_in_fifo_order() {
             &request,
             Some(&admin_token),
             &p2,
-            Some(json!({ "count": 2 })),
+            Some(json!({ "count": 2, "confirm_over_capacity": true })),
         )
         .await;
         assert_eq!((r.status, r.code()), (403, "forbidden"));
-        let r = post(&request, Some(&other_admin_token), &p2, None).await;
+        let r = post(
+            &request,
+            Some(&other_admin_token),
+            &p2,
+            Some(json!({ "confirm_over_capacity": true })),
+        )
+        .await;
         assert_eq!(r.status, 200, "{}", r.body);
 
         // An admin suspended in the DB with a still-valid token is refused, nothing promoted.

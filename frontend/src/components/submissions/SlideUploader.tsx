@@ -384,10 +384,10 @@ export function SlideUploader({
     <Card>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h3 className="section-title" style={{ marginBottom: 4 }}>
+          <h3 className="section-title mb-1">
             Tài liệu &amp; Slide thuyết trình
           </h3>
-          <p className="text-sm text-subtle" style={{ margin: 0 }}>
+          <p className="text-sm text-subtle m-0">
             Hỗ trợ định dạng .pdf hoặc .pptx (tối đa 25 MB). Tài liệu này chỉ dành cho Ban tổ chức và bạn.
           </p>
         </div>
@@ -448,13 +448,10 @@ export function SlideUploader({
       ) : null}
 
       {activeFile ? (
-        <div
-          className="mt-4 card card-compact"
-          style={{ background: 'var(--bg-sidebar)' }}
-        >
+        <div className="mt-4 card card-compact bg-sidebar">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <div className="flex items-start gap-3">
-              <FileText size={20} style={{ marginTop: 2 }} aria-hidden="true" />
+              <FileText size={20} className="icon-inline-top" aria-hidden="true" />
               <div>
                 <div className="font-medium">{activeFile.original_filename}</div>
                 <div className="text-xs text-subtle mt-1 tabular-nums">
@@ -498,7 +495,7 @@ export function SlideUploader({
                 href={downloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                style={{ textDecoration: 'underline', fontWeight: 500 }}
+                className="link-underline font-medium"
               >
                 Mở tệp slide
               </a>
@@ -515,7 +512,7 @@ export function SlideUploader({
 
       {canManageFiles ? (
         <div className="mt-5">
-          <label htmlFor="slide-file-input" className="field-label" style={{ display: 'block', marginBottom: 8 }}>
+          <label htmlFor="slide-file-input" className="field-label inline-block mb-1">
             {activeFile ? 'Thay thế bằng tệp slide mới' : 'Tải lên tệp slide'}
           </label>
           <div className="flex items-center gap-3 flex-wrap">
@@ -526,8 +523,7 @@ export function SlideUploader({
               accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
               disabled={isBusy}
               onChange={(e) => handleFileSelect(e.target.files)}
-              className="input"
-              style={{ maxWidth: 420, padding: '8px 12px' }}
+              className="input file-input-compact"
             />
 
             {!isBusy ? (
@@ -552,14 +548,7 @@ export function SlideUploader({
                 <button
                   type="button"
                   onClick={handleClearSelection}
-                  className="text-xs text-subtle"
-                  style={{
-                    background: 'none',
-                    border: 'none',
-                    padding: 0,
-                    textDecoration: 'underline',
-                    cursor: 'pointer',
-                  }}
+                  className="text-xs text-subtle btn-link-inline"
                 >
                   Bỏ chọn
                 </button>
@@ -579,9 +568,7 @@ export function SlideUploader({
                 </span>
                 <span>{progress}%</span>
               </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${progress}%` }} />
-              </div>
+              <progress className="progress-native" value={progress} max={100} />
             </div>
           ) : null}
         </div>
@@ -606,7 +593,7 @@ export function SlideUploader({
           </>
         }
       >
-        <p className="text-muted" style={{ margin: 0 }}>
+        <p className="text-muted m-0">
           Bạn có chắc chắn muốn xóa tệp slide <strong>{activeFile?.original_filename}</strong>? Bạn có thể tải tệp mới lên nếu thời hạn nộp tài liệu vẫn mở.
         </p>
       </Modal>

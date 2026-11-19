@@ -1,28 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { Calendar, ExternalLink, MapPin, Mic, Shield, Ticket, Users } from 'lucide-react';
-import { Badge, Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
+import { Shield } from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
+import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
-import { Modal } from '../../components/ui/Modal';
-import { ProgramTab } from '../../components/events/ProgramTab';
+import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
+import { CancelParticipationModal } from '../../components/events/CancelParticipationModal';
+import { EventHeroCard } from '../../components/events/EventHeroCard';
+import { EventParticipationSidebar } from '../../components/events/EventParticipationSidebar';
 import { ParticipationModal } from '../../components/events/ParticipationModal';
+import { ProgramTab } from '../../components/events/ProgramTab';
 import { RegistrationApplicationModal } from '../../components/events/RegistrationApplicationModal';
+import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch } from '../../lib/api';
+import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
   computeEffectiveRegistrationStatus,
-  eventStatusBadgeTone,
-  eventStatusLabel,
-  formatDateRange,
   formatEventDateTime,
-  formatLocationLabel,
-  registrationStatusBadgeTone,
-  registrationStatusLabel,
-  submissionStatusBadgeTone,
-  submissionStatusLabel,
   WAITLIST_NOTICE,
 } from '../../lib/format';
 import type {
@@ -31,6 +27,14 @@ import type {
   PublicProgramItemView,
   RegistrationView,
 } from '../../types/api';
+
+function parseRequestedEventTab(search: string): 'overview' | 'program' | 'feedback' {
+  const requested = new URLSearchParams(search).get('tab');
+  if (requested === 'program' || requested === 'feedback') {
+    return requested;
+  }
+  return 'overview';
+}
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -42,7 +46,20 @@ export function EventDetailPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'program'>('overview');
+  const [tabState, setTabState] = useState<{
+    search: string;
+    tab: 'overview' | 'program' | 'feedback';
+  }>(() => ({
+    search: location.search,
+    tab: parseRequestedEventTab(location.search),
+  }));
+  const activeTab =
+    tabState.search === location.search
+      ? tabState.tab
+      : parseRequestedEventTab(location.search);
+  const selectTab = (tab: 'overview' | 'program' | 'feedback') => {
+    setTabState({ search: location.search, tab });
+  };
   const [programPage, setProgramPage] = useState(1);
   const [program, setProgram] = useState<ListResponse<PublicProgramItemView> | null>(null);
   const [programLoading, setProgramLoading] = useState(false);
@@ -51,6 +68,10 @@ export function EventDetailPage() {
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [downloadingIcs, setDownloadingIcs] = useState(false);
+  const downloadingIcsRef = useRef(false);
+  const icsAbortRef = useRef<AbortController | null>(null);
+
   const [participationModalOpen, setParticipationModalOpen] = useState(false);
   const [applyModalOpen, setApplyModalOpen] = useState(false);
   const [applyMode, setApplyMode] = useState<'apply' | 'waitlist'>('apply');
@@ -61,6 +82,12 @@ export function EventDetailPage() {
   const [lastClosedReg, setLastClosedReg] = useState<RegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const loadReqIdRef = useRef(0);
+
+  useEffect(() => {
+    return () => {
+      icsAbortRef.current?.abort();
+    };
+  }, []);
 
   const loadEvent = useCallback(async () => {
     if (!eventId) return;
@@ -146,6 +173,27 @@ export function EventDetailPage() {
     };
   }, [loadProgram]);
 
+  const handleDownloadIcs = async () => {
+    if (!event || downloadingIcsRef.current) return;
+    downloadingIcsRef.current = true;
+    setDownloadingIcs(true);
+    setActionError(null);
+    const controller = new AbortController();
+    icsAbortRef.current = controller;
+    try {
+      await downloadEventIcs(event.id, controller.signal);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      downloadingIcsRef.current = false;
+      setDownloadingIcs(false);
+      if (icsAbortRef.current === controller) {
+        icsAbortRef.current = null;
+      }
+    }
+  };
+
   const openApplyModal = (mode: 'apply' | 'waitlist' = 'apply') => {
     setApplyMode(mode);
     setApplyNotice(null);
@@ -198,7 +246,6 @@ export function EventDetailPage() {
         err.errors?.waitlist_available === true &&
         applyMode === 'apply'
       ) {
-        // Keep the modal (and the typed reason) open and offer the waiting list instead.
         setApplyMode('waitlist');
         setApplyNotice(
           'Sự kiện vừa hết chỗ hoặc đang có người chờ. Bạn có thể vào danh sách chờ với cùng lý do đã nhập.',
@@ -285,6 +332,10 @@ export function EventDetailPage() {
   }
 
   const isPublished = event.status === 'published';
+  const canExportIcs =
+    event.status === 'published' ||
+    event.status === 'completed' ||
+    event.status === 'cancelled';
   const regWindowOpen = event.registration_window
     ? event.registration_window.is_open
     : isPublished &&
@@ -296,7 +347,12 @@ export function EventDetailPage() {
     event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
 
   const waitlistAvailable = event.registration_window?.waitlist_available ?? false;
-  const canAttend = isPublished && event.seats_remaining > 0 && regWindowOpen && !waitlistAvailable;
+  const canAttend =
+    isPublished &&
+    event.seats_remaining > 0 &&
+    regWindowOpen &&
+    !waitlistAvailable &&
+    (event.viewer?.can_register_as_attendee ?? true);
   const canJoinWaitlist =
     isPublished && regWindowOpen && waitlistAvailable && (event.viewer?.can_join_waitlist ?? true);
   const canSpeak = isPublished && event.speaker_application_window.is_open && !speakerQuotaFull;
@@ -304,6 +360,15 @@ export function EventDetailPage() {
   const participation = event.viewer?.participation ?? null;
   const hasConfirmedAttendee =
     participation?.type === 'attendee' && participation.status === 'registered';
+  const confirmedEffectiveStatus = hasConfirmedAttendee
+    ? computeEffectiveRegistrationStatus(
+        'registered',
+        event.status,
+        event.starts_at,
+        participation?.effective_status,
+        nowMs,
+      )
+    : 'registered';
   const hasPendingAttendee =
     participation?.type === 'attendee' && participation.status === 'pending';
   const hasWaitlisted =
@@ -321,15 +386,35 @@ export function EventDetailPage() {
     participation?.type === 'speaker' &&
     (participation.status === 'pending' || participation.status === 'approved');
   const pendingEffectiveStatus = hasPendingAttendee
-    ? computeEffectiveRegistrationStatus('pending', event.status, event.starts_at, undefined, nowMs)
+    ? computeEffectiveRegistrationStatus(
+        'pending',
+        event.status,
+        event.starts_at,
+        participation?.effective_status,
+        nowMs,
+      )
     : 'pending';
 
   const programCount = program?.meta.total_items ?? event.approved_speaker_count;
+  const eventEnded =
+    event.status === 'completed' || new Date(event.ends_at).getTime() <= nowMs;
+  const canAccessFeedback =
+    Boolean(user) &&
+    hasConfirmedAttendee &&
+    (event.status === 'published' || event.status === 'completed') &&
+    eventEnded;
+  const resolvedTab =
+    activeTab === 'feedback' && !canAccessFeedback ? 'overview' : activeTab;
+  const cancelModalMode = hasWaitlisted
+    ? 'waitlisted'
+    : hasPendingAttendee
+      ? 'pending'
+      : 'registered';
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <Link to="/events" className="text-sm text-subtle" style={{ textDecoration: 'underline' }}>
+        <Link to="/events" className="text-sm text-subtle link-underline">
           ← Quay lại danh sách sự kiện
         </Link>
 
@@ -365,80 +450,71 @@ export function EventDetailPage() {
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
       {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
 
-      <div className="grid-3" style={{ alignItems: 'start' }}>
-        <div style={{ gridColumn: 'span 2' }} className="flex flex-col gap-5">
-          <Card>
-            <div className="flex items-center gap-2 flex-wrap">
-              <Badge tone={eventStatusBadgeTone(event.status)}>
-                {eventStatusLabel(event.status)}
-              </Badge>
-              {event.speaker_application_window.is_open ? (
-                <Badge tone="outline">Đang nhận đề xuất diễn giả</Badge>
-              ) : null}
-            </div>
-
-            <h1 className="page-title mt-4">{event.title}</h1>
-
-            <div className="flex flex-col gap-2 mt-4 text-sm text-muted">
-              <div className="flex items-start gap-2">
-                <Calendar size={16} style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
-                <span className="tabular-nums">
-                  {formatDateRange(event.starts_at, event.ends_at)}
-                </span>
-              </div>
-              <div className="flex items-start gap-2">
-                <MapPin size={16} style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
-                <span>{formatLocationLabel(event.location)}</span>
-              </div>
-              {event.location.online_url &&
-              (event.viewer?.can_manage ||
-                hasConfirmedAttendee ||
-                (participation?.type === 'speaker' && participation.status === 'approved')) ? (
-                <div className="flex items-center gap-2">
-                  <ExternalLink size={16} style={{ flexShrink: 0 }} aria-hidden="true" />
-                  <a
-                    href={event.location.online_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ textDecoration: 'underline', fontWeight: 500 }}
-                  >
-                    Liên kết tham dự trực tuyến
-                  </a>
-                </div>
-              ) : null}
-            </div>
-          </Card>
+      <div className="grid-3 items-start">
+        <div className="col-span-2 flex flex-col gap-5">
+          <EventHeroCard
+            event={event}
+            hasConfirmedAttendee={hasConfirmedAttendee}
+            participation={participation}
+          />
 
           <div className="tabs" role="tablist" aria-label="Thông tin sự kiện">
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'overview'}
-              className={`tab-btn ${activeTab === 'overview' ? 'active' : ''}`}
-              onClick={() => setActiveTab('overview')}
+              aria-selected={resolvedTab === 'overview'}
+              className={`tab-btn ${resolvedTab === 'overview' ? 'active' : ''}`}
+              onClick={() => selectTab('overview')}
             >
               Tổng quan sự kiện
             </button>
             <button
               type="button"
               role="tab"
-              aria-selected={activeTab === 'program'}
-              className={`tab-btn ${activeTab === 'program' ? 'active' : ''}`}
-              onClick={() => setActiveTab('program')}
+              aria-selected={resolvedTab === 'program'}
+              className={`tab-btn ${resolvedTab === 'program' ? 'active' : ''}`}
+              onClick={() => selectTab('program')}
             >
               Chương trình &amp; Diễn giả ({programCount})
             </button>
+            {canAccessFeedback ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resolvedTab === 'feedback'}
+                className={`tab-btn ${resolvedTab === 'feedback' ? 'active' : ''}`}
+                onClick={() => selectTab('feedback')}
+              >
+                Đánh giá sự kiện
+              </button>
+            ) : null}
           </div>
 
-          {activeTab === 'overview' ? (
-            <Card>
-              <h2 className="section-title">Giới thiệu sự kiện</h2>
-              <div style={{ whiteSpace: 'pre-line', color: 'var(--text-secondary)' }}>
-                {event.description}
-              </div>
-            </Card>
+          {resolvedTab === 'overview' ? (
+            <>
+              <Card>
+                <h2 className="section-title">Giới thiệu sự kiện</h2>
+                <SafeMarkdown content={event.description} />
+              </Card>
+              {canAccessFeedback ? (
+                <EventFeedbackPanel
+                  eventId={event.id}
+                  programItems={program ? program.data : undefined}
+                  currentUserId={user?.id ?? null}
+                />
+              ) : null}
+            </>
+          ) : resolvedTab === 'feedback' && canAccessFeedback ? (
+            <EventFeedbackPanel
+              eventId={event.id}
+              programItems={program ? program.data : undefined}
+              currentUserId={user?.id ?? null}
+            />
           ) : (
             <ProgramTab
+              eventId={event.id}
+              eventStartsAt={event.starts_at}
+              eventEndsAt={event.ends_at}
               program={program}
               loading={programLoading}
               error={programError}
@@ -447,251 +523,34 @@ export function EventDetailPage() {
           )}
         </div>
 
-        <aside className="flex flex-col gap-4">
-          <Card>
-            <h2 className="section-title">Tham gia sự kiện</h2>
-
-            <div className="flex flex-col gap-2 text-sm text-muted tabular-nums">
-              <div className="flex items-center justify-between">
-                <span className="flex items-center gap-2">
-                  <Users size={15} aria-hidden="true" />
-                  Số chỗ còn lại
-                </span>
-                <strong>
-                  {event.seats_remaining} / {event.capacity}
-                </strong>
-              </div>
-
-              {event.registration_closes_at ? (
-                <div className="flex items-center justify-between text-xs text-subtle">
-                  <span>Hạn đăng ký</span>
-                  <span>{formatEventDateTime(event.registration_closes_at)}</span>
-                </div>
-              ) : null}
-
-              {event.cancellation_deadline ? (
-                <div className="flex items-center justify-between text-xs text-subtle">
-                  <span>Hạn hủy đăng ký</span>
-                  <span>{formatEventDateTime(event.cancellation_deadline)}</span>
-                </div>
-              ) : null}
-
-              {event.speaker_application_window.enabled ? (
-                <div className="flex items-center justify-between text-xs text-subtle">
-                  <span>Hạn nộp đề xuất diễn giả</span>
-                  <span>
-                    {event.speaker_application_window.closes_at
-                      ? formatEventDateTime(event.speaker_application_window.closes_at)
-                      : 'Tới khi bắt đầu'}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-
-            <hr className="divider" />
-
-            {!user ? (
-              isPublished ? (
-                <div className="flex flex-col gap-2">
-                  <Link
-                    to="/login"
-                    state={{ from: `${location.pathname}${location.search}` }}
-                    className="btn btn-primary"
-                  >
-                    Đăng nhập để đăng ký
-                  </Link>
-                  <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                    Bạn cần đăng nhập để nộp đơn tham dự hoặc gửi đề xuất diễn giả.
-                  </p>
-                </div>
-              ) : (
-                <p className="text-sm text-subtle" style={{ margin: 0 }}>
-                  Sự kiện hiện không mở đăng ký.
-                </p>
-              )
-            ) : hasConfirmedAttendee ? (
-              <div className="flex flex-col gap-3">
-                <Badge tone="ink">
-                  <Ticket size={13} aria-hidden="true" />
-                  {registrationStatusLabel('registered', 'registered')}
-                </Badge>
-                <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                  Mỗi người dùng chỉ tham gia với 1 vai trò (Người tham dự hoặc Diễn giả) cho mỗi sự kiện.
-                </p>
-                {isPublished && !cancelWindowClosed ? (
-                  <Button
-                    variant="destructive-outline"
-                    onClick={() => setCancelConfirmOpen(true)}
-                  >
-                    Hủy đăng ký tham dự
-                  </Button>
-                ) : (
-                  <span className="text-xs text-subtle">
-                    Đã quá hạn hủy đăng ký hoặc sự kiện không còn mở.
-                  </span>
-                )}
-                <Link to="/me/participations" className="btn btn-secondary">
-                  Xem vé trong Tham gia của tôi
-                </Link>
-              </div>
-            ) : hasWaitlisted ? (
-              <div className="flex flex-col gap-3">
-                <span role="status" aria-live="polite">
-                  <Badge tone={registrationStatusBadgeTone(waitlistEffectiveStatus)}>
-                    <Ticket size={13} aria-hidden="true" />
-                    {registrationStatusLabel(waitlistEffectiveStatus, 'waitlisted')}
-                    {waitlistEffectiveStatus === 'waitlisted' && participation?.waitlist_position
-                      ? ` · vị trí #${participation.waitlist_position}`
-                      : ''}
-                  </Badge>
-                </span>
-                <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                  {waitlistEffectiveStatus === 'waitlist_expired'
-                    ? 'Sự kiện đã bắt đầu khi bạn vẫn đang trong danh sách chờ.'
-                    : WAITLIST_NOTICE}
-                </p>
-                <Link to="/me/participations" className="btn btn-secondary">
-                  Xem trong Tham gia của tôi
-                </Link>
-                {isPublished && !withdrawWindowClosed ? (
-                  <Button
-                    variant="destructive-outline"
-                    onClick={() => setCancelConfirmOpen(true)}
-                  >
-                    Rời danh sách chờ
-                  </Button>
-                ) : null}
-              </div>
-            ) : hasPendingAttendee ? (
-              <div className="flex flex-col gap-3">
-                <Badge tone={registrationStatusBadgeTone(pendingEffectiveStatus)}>
-                  <Ticket size={13} aria-hidden="true" />
-                  {registrationStatusLabel(pendingEffectiveStatus, 'pending')}
-                </Badge>
-                <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                  {pendingEffectiveStatus === 'application_expired'
-                    ? 'Sự kiện đã bắt đầu khi đơn vẫn đang chờ duyệt nên không thể phê duyệt hoặc rút đơn.'
-                    : pendingEffectiveStatus === 'event_cancelled'
-                      ? 'Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.'
-                      : pendingEffectiveStatus === 'event_completed'
-                        ? 'Sự kiện đã kết thúc khi đơn vẫn đang chờ duyệt.'
-                        : 'Đơn đăng ký của bạn đang chờ Admin xét duyệt. Suất tham dự chưa được giữ.'}
-                </p>
-                <Link to="/me/participations" className="btn btn-secondary">
-                  Xem đơn của tôi
-                </Link>
-                {isPublished && !withdrawWindowClosed ? (
-                  <Button
-                    variant="destructive-outline"
-                    onClick={() => setCancelConfirmOpen(true)}
-                  >
-                    Rút đơn đăng ký
-                  </Button>
-                ) : null}
-                {event.speaker_application_window.enabled ? (
-                  <div className="flex flex-col gap-1 pt-2" style={{ borderTop: '1px solid var(--border-hairline)' }}>
-                    <Button variant="outline" disabled>
-                      <Mic size={15} />
-                      Đăng ký làm diễn giả
-                    </Button>
-                    <span className="text-xs text-subtle">
-                      Bạn đang có đơn tham dự chờ duyệt — hãy rút đơn trước nếu muốn nộp đề xuất diễn giả.
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            ) : hasActiveSpeaker ? (
-              <div className="flex flex-col gap-3">
-                <Badge tone={submissionStatusBadgeTone(participation!.status)}>
-                  <Mic size={13} aria-hidden="true" />
-                  Diễn giả: {submissionStatusLabel(participation!.status)}
-                </Badge>
-                <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                  Bạn đã gửi đề xuất diễn giả cho sự kiện này nên không cần đăng ký tham dự.
-                </p>
-                {participation?.submission_id ? (
-                  <Link
-                    to={`/me/submissions/${participation.submission_id}`}
-                    className="btn btn-primary"
-                  >
-                    Xem / Quản lý đề xuất &amp; Slide
-                  </Link>
-                ) : null}
-              </div>
-            ) : !isPublished ? (
-              <p className="text-sm text-subtle" style={{ margin: 0 }}>
-                Sự kiện hiện không ở trạng thái mở đăng ký.
-              </p>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {lastClosedReg ? (
-                  <div className="flex flex-col gap-1">
-                    <div>
-                      <Badge tone={registrationStatusBadgeTone(lastClosedReg.status)}>
-                        {registrationStatusLabel(lastClosedReg.status, lastClosedReg.status)}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-subtle" style={{ margin: 0 }}>
-                      {lastClosedReg.status === 'rejected'
-                        ? 'Đơn trước đây đã bị từ chối. Bạn có thể xem phản hồi ở Tham gia của tôi hoặc nộp đơn mới để được xét duyệt lại.'
-                        : 'Bạn đã hủy/rút đơn trước đó. Nộp đơn lại sẽ tạo đơn mới và cần Admin xét duyệt.'}
-                    </p>
-                  </div>
-                ) : null}
-
-                {canAttend ? (
-                  <Button loading={actionBusy} onClick={() => openApplyModal('apply')}>
-                    <Ticket size={15} />
-                    {lastClosedReg ? 'Nộp đơn lại' : 'Đăng ký tham dự'}
-                  </Button>
-                ) : canJoinWaitlist ? (
-                  <div className="flex flex-col gap-1">
-                    <Button loading={actionBusy} onClick={() => openApplyModal('waitlist')}>
-                      <Ticket size={15} />
-                      Tham gia danh sách chờ
-                    </Button>
-                    <span className="text-xs text-subtle">{WAITLIST_NOTICE}</span>
-                  </div>
-                ) : (
-                  <Button disabled>
-                    {event.seats_remaining <= 0 ? 'Sự kiện đã hết chỗ' : 'Đã đóng đăng ký tham dự'}
-                  </Button>
-                )}
-
-                {event.speaker_application_window.enabled ? (
-                  canSpeak ? (
-                    <Link to={`/events/${event.id}/apply`} className="btn btn-outline">
-                      <Mic size={15} />
-                      Đăng ký làm diễn giả
-                    </Link>
-                  ) : (
-                    <Button variant="outline" disabled>
-                      {speakerQuotaFull ? 'Đã đủ diễn giả' : 'Đã đóng nhận đề xuất diễn giả'}
-                    </Button>
-                  )
-                ) : null}
-
-                {canAttend && canSpeak ? (
-                  <button
-                    type="button"
-                    className="text-xs text-subtle"
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      padding: 0,
-                      textAlign: 'left',
-                      textDecoration: 'underline',
-                      cursor: 'pointer',
-                    }}
-                    onClick={() => setParticipationModalOpen(true)}
-                  >
-                    Phân vân giữa Tham dự và Diễn giả? Xem so sánh vai trò
-                  </button>
-                ) : null}
-              </div>
-            )}
-          </Card>
-        </aside>
+        <EventParticipationSidebar
+          event={event}
+          user={user}
+          locationPathWithSearch={`${location.pathname}${location.search}`}
+          canExportIcs={canExportIcs}
+          downloadingIcs={downloadingIcs}
+          isPublished={isPublished}
+          cancelWindowClosed={cancelWindowClosed}
+          withdrawWindowClosed={withdrawWindowClosed}
+          speakerQuotaFull={speakerQuotaFull}
+          canAttend={canAttend}
+          canJoinWaitlist={canJoinWaitlist}
+          canSpeak={canSpeak}
+          actionBusy={actionBusy}
+          participation={participation}
+          hasConfirmedAttendee={hasConfirmedAttendee}
+          confirmedEffectiveStatus={confirmedEffectiveStatus}
+          hasWaitlisted={hasWaitlisted}
+          waitlistEffectiveStatus={waitlistEffectiveStatus}
+          hasPendingAttendee={hasPendingAttendee}
+          pendingEffectiveStatus={pendingEffectiveStatus}
+          hasActiveSpeaker={hasActiveSpeaker}
+          lastClosedReg={lastClosedReg}
+          onDownloadIcs={handleDownloadIcs}
+          onOpenApplyModal={openApplyModal}
+          onOpenCancelConfirm={() => setCancelConfirmOpen(true)}
+          onOpenParticipationCompare={() => setParticipationModalOpen(true)}
+        />
       </div>
 
       <ParticipationModal
@@ -723,51 +582,14 @@ export function EventDetailPage() {
         />
       ) : null}
 
-      <Modal
+      <CancelParticipationModal
         open={cancelConfirmOpen}
-        title={
-          hasWaitlisted
-            ? 'Rời danh sách chờ'
-            : hasPendingAttendee
-              ? 'Rút đơn đăng ký tham dự'
-              : 'Hủy đăng ký tham dự'
-        }
-        onClose={() => !actionBusy && setCancelConfirmOpen(false)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setCancelConfirmOpen(false)} disabled={actionBusy}>
-              {hasWaitlisted ? 'Ở lại danh sách chờ' : hasPendingAttendee ? 'Giữ đơn' : 'Giữ vé'}
-            </Button>
-            <Button variant="destructive" loading={actionBusy} onClick={handleCancelRegistration}>
-              {hasWaitlisted
-                ? 'Xác nhận rời danh sách chờ'
-                : hasPendingAttendee
-                  ? 'Xác nhận rút đơn'
-                  : 'Xác nhận hủy đăng ký'}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-muted" style={{ margin: 0 }}>
-          {hasWaitlisted ? (
-            <>
-              Bạn sẽ rời danh sách chờ của <strong>{event.title}</strong>. Nếu tham gia lại, bạn sẽ
-              đứng cuối danh sách.
-            </>
-          ) : hasPendingAttendee ? (
-            <>
-              Sau khi rút đơn đăng ký tham dự <strong>{event.title}</strong>, bạn có thể nộp đơn lại
-              hoặc gửi đề xuất làm diễn giả nếu cổng vẫn đang mở.
-            </>
-          ) : (
-            <>
-              Sau khi hủy đăng ký tham dự <strong>{event.title}</strong>, chỗ ngồi của bạn sẽ được
-              giải phóng và bạn có thể nộp đơn đăng ký lại (cần duyệt lại) hoặc gửi đề xuất làm diễn
-              giả nếu cổng còn mở.
-            </>
-          )}
-        </p>
-      </Modal>
+        eventTitle={event.title}
+        busy={actionBusy}
+        mode={cancelModalMode}
+        onClose={() => setCancelConfirmOpen(false)}
+        onConfirm={handleCancelRegistration}
+      />
     </div>
   );
 }

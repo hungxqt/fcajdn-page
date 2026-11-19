@@ -153,6 +153,31 @@ impl EmailOwnershipPolicyView {
     }
 }
 
+const DEFAULT_EMAIL_VERIFICATION_TTL_HOURS: i64 = 24;
+
+/// Pending verified email-change challenge surfaced to the signed-in owner (API-08, API-87).
+/// Never exposes `email_change_token_hash`, `email_change_generation`, or `email_change_request_tv`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingEmailChangeView {
+    pub pending_email: String,
+    pub requested_at: String,
+    pub expires_at: String,
+}
+
+impl PendingEmailChangeView {
+    #[must_use]
+    pub fn from_user(user: &users::Model, ttl_hours: i64) -> Option<Self> {
+        let pending_email = user.pending_email.clone()?;
+        let requested_at = user.email_change_requested_at?;
+        let expires_at = user.active_pending_email_change_expiry(ttl_hours, chrono::Utc::now())?;
+        Some(Self {
+            pending_email,
+            requested_at: rfc3339(requested_at),
+            expires_at: rfc3339(expires_at),
+        })
+    }
+}
+
 /// Public view of a user. Never carries the numeric id, password hash, api key, tokens or
 /// lockout counters (design 7.12, 8.13).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -168,15 +193,37 @@ pub struct UserView {
     pub created_at: String,
     pub email_ownership: EmailOwnershipView,
     pub verification: AccountVerificationView,
+    pub pending_email_change: Option<PendingEmailChangeView>,
     /// Decimal string representation of `users.avatar_version` to avoid JS precision loss.
     pub avatar_version: String,
     pub avatar: Option<AvatarView>,
 }
 
-impl UserView {
-    /// Build a `UserView` with an optional active avatar attached.
+/// Response of `POST /api/v1/me/email-change` (`API-87`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmailChangeRequestResponse {
+    pub message: String,
+    pub user: UserView,
+}
+
+impl EmailChangeRequestResponse {
     #[must_use]
-    pub fn with_avatar(user: &users::Model, avatar: Option<&user_avatars::Model>) -> Self {
+    pub fn new(message: &str, user: UserView) -> Self {
+        Self {
+            message: message.to_string(),
+            user,
+        }
+    }
+}
+
+impl UserView {
+    /// Build a `UserView` with an optional active avatar and explicit email-change expiry TTL.
+    #[must_use]
+    pub fn with_avatar_and_ttl(
+        user: &users::Model,
+        avatar: Option<&user_avatars::Model>,
+        email_verification_ttl_hours: i64,
+    ) -> Self {
         Self {
             id: user.pid,
             email: user.email.clone(),
@@ -187,9 +234,19 @@ impl UserView {
             created_at: rfc3339(user.created_at),
             email_ownership: EmailOwnershipView::from_user(user),
             verification: AccountVerificationView::from_user(user),
+            pending_email_change: PendingEmailChangeView::from_user(
+                user,
+                email_verification_ttl_hours,
+            ),
             avatar_version: user.avatar_version.to_string(),
             avatar: avatar.and_then(|a| AvatarView::from_model(user.pid, a)),
         }
+    }
+
+    /// Build a `UserView` with an optional active avatar attached.
+    #[must_use]
+    pub fn with_avatar(user: &users::Model, avatar: Option<&user_avatars::Model>) -> Self {
+        Self::with_avatar_and_ttl(user, avatar, DEFAULT_EMAIL_VERIFICATION_TTL_HOURS)
     }
 
     /// Build a `UserView` without querying/attaching an avatar (sets `avatar: None`).

@@ -44,8 +44,10 @@ where
         if tv != Some(i64::from(user.token_version)) {
             return Err(AppError::Unauthorized.into());
         }
-        if user.account_status().map_err(Error::from)? == AccountStatus::Suspended {
-            return Err(AppError::AccountSuspended.into());
+        match user.account_status().map_err(Error::from)? {
+            AccountStatus::Active => {}
+            AccountStatus::Suspended => return Err(AppError::AccountSuspended.into()),
+            AccountStatus::Deactivated => return Err(AppError::AccountDeactivated.into()),
         }
         let actor = user.to_actor().map_err(Error::from)?;
         Ok(Self { actor, user })

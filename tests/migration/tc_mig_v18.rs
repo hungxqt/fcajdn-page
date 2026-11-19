@@ -105,7 +105,7 @@ async fn tc_mig_16_ticket_and_check_in_schema_constraints_and_down_up_round_trip
         )
         .await;
 
-        Migrator::up(&db, None)
+        Migrator::up(&db, Some(1))
             .await
             .expect("m20261117_150421_add_event_tickets_and_check_ins succeeds");
         assert_eq!(
@@ -268,8 +268,8 @@ async fn tc_mig_16_ticket_and_check_in_schema_constraints_and_down_up_round_trip
             "down must restore exact pre-ticket schema without drift"
         );
 
-        Migrator::up(&db, None).await.expect("re-apply 20th migration");
-        Migrator::up(&parity_db, None)
+        Migrator::up(&db, Some(1)).await.expect("re-apply 20th migration");
+        Migrator::up(&parity_db, Some(1))
             .await
             .expect("apply 20th migration on parity DB");
         assert_eq!(

@@ -33,7 +33,7 @@ export function ParticipationModal({
         </Button>
       }
     >
-      <p className="text-muted" style={{ marginTop: 0 }}>
+      <p className="text-muted m-0 mb-3">
         Sự kiện <strong>{eventTitle}</strong> hiện mở cả hai hình thức tham gia. Bạn chỉ có thể chọn một vai trò cho mỗi sự kiện.
       </p>
 

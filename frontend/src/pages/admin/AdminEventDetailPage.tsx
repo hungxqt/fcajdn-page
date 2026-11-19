@@ -1,32 +1,28 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Edit3, Globe, QrCode, Trash2, XCircle } from 'lucide-react';
-import { Badge, Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
+import { ScrollText } from 'lucide-react';
+import { AdminEventAttendeesTab } from '../../components/admin/AdminEventAttendeesTab';
+import { AdminEventHeaderStats } from '../../components/admin/AdminEventHeaderStats';
+import { AdminEventLifecycleModals } from '../../components/admin/AdminEventLifecycleModals';
+import { AdminEventNotificationsTab } from '../../components/admin/AdminEventNotificationsTab';
+import { AdminEventSubmissionsTab } from '../../components/admin/AdminEventSubmissionsTab';
+import { CloneEventModal } from '../../components/admin/CloneEventModal';
+import { ManualEmailModal } from '../../components/admin/ManualEmailModal';
+import { useSafeAuthUser } from '../../components/admin/useSafeAuthUser';
+import { AdminEventFeedbackTab } from '../../components/feedback/AdminEventFeedbackTab';
 import { Alert } from '../../components/ui/Alert';
-import { Modal } from '../../components/ui/Modal';
-import { TextareaField } from '../../components/ui/FormFields';
-import { EmptyState, LoadingState } from '../../components/ui/Feedback';
-import { Pagination } from '../../components/ui/Pagination';
-import { apiFetch } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import {
-  computeEffectiveRegistrationStatus,
-  computeEffectiveSubmissionStatus,
-  eventStatusBadgeTone,
-  eventStatusLabel,
-  formatDateRange,
-  formatEventDateTime,
-  formatLocationLabel,
-  registrationStatusBadgeTone,
-  registrationStatusLabel,
-  submissionStatusBadgeTone,
-  submissionStatusLabel,
-} from '../../lib/format';
+import { LoadingState } from '../../components/ui/Feedback';
+import { ApiError, apiFetch, downloadApiFile } from '../../lib/api';
+import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { hasMinSearchTermLength } from '../../lib/search';
+import { countChars } from '../../lib/validation';
 import type {
+  AdminEventCapacityView,
   AdminSpeakerSubmissionSummaryView,
   AttendeeListResponse,
   EventView,
+  ExtraSlotAllocationView,
+  ExtraSlotStatusFilter,
   ListResponse,
   NotificationSummaryView,
   RegistrationStatus,
@@ -35,21 +31,49 @@ import type {
 export function AdminEventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
+  const user = useSafeAuthUser();
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'attendees' | 'submissions' | 'notifications'>(
-    'attendees',
-  );
+  const [activeTab, setActiveTab] = useState<
+    'attendees' | 'submissions' | 'notifications' | 'feedback'
+  >('attendees');
+
+  // Capacity breakdown (API-85) & Adjust modal (API-84)
+  const [capacityBreakdown, setCapacityBreakdown] = useState<AdminEventCapacityView | null>(null);
+  const [capacityError, setCapacityError] = useState<string | null>(null);
+  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [adjustCapacityInput, setAdjustCapacityInput] = useState('');
+  const [adjustVenueLimitInput, setAdjustVenueLimitInput] = useState('');
+  const [adjustReasonInput, setAdjustReasonInput] = useState('');
+  const [adjustFieldErrors, setAdjustFieldErrors] = useState<Record<string, string>>({});
+  const [adjustFormError, setAdjustFormError] = useState<string | null>(null);
+  const [adjustSubmitting, setAdjustSubmitting] = useState(false);
+
+  // Targeted Extra-Slot Allocations (API-87) & Revoke modal (API-88)
+  const [extraSlotFilter, setExtraSlotFilter] = useState<ExtraSlotStatusFilter>('all');
+  const [extraSlotsPage, setExtraSlotsPage] = useState(1);
+  const [extraSlots, setExtraSlots] = useState<ListResponse<ExtraSlotAllocationView> | null>(null);
+  const [extraSlotsLoading, setExtraSlotsLoading] = useState(false);
+  const [extraSlotsError, setExtraSlotsError] = useState<string | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<ExtraSlotAllocationView | null>(null);
+  const [revokeReason, setRevokeReason] = useState('');
+  const [revokeError, setRevokeError] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState(false);
 
   // Attendees
   const [attendeeStatus, setAttendeeStatus] = useState<RegistrationStatus>('registered');
+  const [attendeeSearchInput, setAttendeeSearchInput] = useState('');
+  const [attendeeQ, setAttendeeQ] = useState('');
   const [attendeeSort, setAttendeeSort] = useState<'-applied_at' | 'applied_at'>('-applied_at');
   const [attendeePage, setAttendeePage] = useState(1);
   const [attendees, setAttendees] = useState<AttendeeListResponse | null>(null);
   const [attendeesLoading, setAttendeesLoading] = useState(false);
+  const [csvInclude, setCsvInclude] = useState<'confirmed' | 'all'>('confirmed');
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   // Submissions for this event
   const [submissions, setSubmissions] =
@@ -60,14 +84,66 @@ export function AdminEventDetailPage() {
   // Notification summary
   const [notifSummary, setNotifSummary] = useState<NotificationSummaryView | null>(null);
 
-  // Lifecycle modals
+  // Lifecycle & utility modals
   const [publishOpen, setPublishOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
+  const [manualEmailOpen, setManualEmailOpen] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+
+  const loadCapacityBreakdown = useCallback(async () => {
+    if (!eventId) return;
+    await Promise.resolve();
+    setCapacityError(null);
+    try {
+      const res = await apiFetch<AdminEventCapacityView>(
+        `/api/v1/admin/events/${encodeURIComponent(eventId)}/capacity`,
+      );
+      if (res && typeof res.base_capacity === 'number') {
+        setCapacityBreakdown(res);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setCapacityBreakdown(null);
+        return;
+      }
+      setCapacityError(getFriendlyErrorMessage(err));
+    }
+  }, [eventId]);
+
+  const loadExtraSlots = useCallback(async () => {
+    if (!eventId) return;
+    await Promise.resolve();
+    setExtraSlotsLoading(true);
+    setExtraSlotsError(null);
+    try {
+      const res = await apiFetch<ListResponse<ExtraSlotAllocationView>>(
+        `/api/v1/admin/events/${encodeURIComponent(eventId)}/extra-slots`,
+        {
+          query: {
+            status: extraSlotFilter,
+            page: extraSlotsPage,
+            page_size: 20,
+          },
+        },
+      );
+      if (res && Array.isArray(res.data)) {
+        setExtraSlots(res);
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        setExtraSlots(null);
+        return;
+      }
+      setExtraSlotsError(getFriendlyErrorMessage(err));
+    } finally {
+      setExtraSlotsLoading(false);
+    }
+  }, [eventId, extraSlotFilter, extraSlotsPage]);
 
   const loadEvent = useCallback(async () => {
     if (!eventId) return;
@@ -76,6 +152,7 @@ export function AdminEventDetailPage() {
     setLoadError(null);
     try {
       const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
+      setNowMs(Date.now());
       setEvent(ev);
       if (ev.status !== 'draft') {
         apiFetch<NotificationSummaryView>(
@@ -91,6 +168,22 @@ export function AdminEventDetailPage() {
     }
   }, [eventId]);
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const trimmed = attendeeSearchInput.trim();
+      if (trimmed.length === 0) {
+        if (attendeeQ !== '') {
+          setAttendeeQ('');
+          setAttendeePage(1);
+        }
+      } else if (hasMinSearchTermLength(trimmed) && trimmed !== attendeeQ) {
+        setAttendeeQ(trimmed);
+        setAttendeePage(1);
+      }
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [attendeeSearchInput, attendeeQ]);
+
   const loadAttendees = useCallback(async () => {
     if (!eventId) return;
     await Promise.resolve();
@@ -101,6 +194,7 @@ export function AdminEventDetailPage() {
         {
           query: {
             status: attendeeStatus,
+            q: attendeeQ || undefined,
             sort: attendeeSort,
             page: attendeePage,
             page_size: 20,
@@ -113,7 +207,28 @@ export function AdminEventDetailPage() {
     } finally {
       setAttendeesLoading(false);
     }
-  }, [eventId, attendeeStatus, attendeeSort, attendeePage]);
+  }, [eventId, attendeeStatus, attendeeQ, attendeeSort, attendeePage]);
+
+  const handleExportRosterCsv = async () => {
+    if (!eventId) return;
+    setExportingCsv(true);
+    setActionError(null);
+    setActionSuccess(null);
+    try {
+      await downloadApiFile(
+        `/api/v1/admin/events/${encodeURIComponent(eventId)}/roster.csv`,
+        `event-${eventId}-roster.csv`,
+        {
+          query: { include: csvInclude },
+          accept: 'text/csv, application/json',
+        },
+      );
+    } catch (err) {
+      setActionError(getFriendlyErrorMessage(err));
+    } finally {
+      setExportingCsv(false);
+    }
+  };
 
   const loadEventSubmissions = useCallback(async () => {
     if (!eventId) return;
@@ -152,6 +267,26 @@ export function AdminEventDetailPage() {
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
+      if (active) void loadCapacityBreakdown();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadCapacityBreakdown]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadExtraSlots();
+    });
+    return () => {
+      active = false;
+    };
+  }, [loadExtraSlots]);
+
+  useEffect(() => {
+    let active = true;
+    Promise.resolve().then(() => {
       if (active) void loadAttendees();
     });
     return () => {
@@ -183,6 +318,7 @@ export function AdminEventDetailPage() {
       setPublishOpen(false);
       setActionSuccess('Đã công bố sự kiện và đưa thông báo vào hàng đợi gửi email.');
       void loadEvent();
+      void loadCapacityBreakdown();
     } catch (err) {
       setPublishOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -210,6 +346,8 @@ export function AdminEventDetailPage() {
       setCancelReason('');
       setActionSuccess('Sự kiện đã được hủy.');
       void loadEvent();
+      void loadCapacityBreakdown();
+      void loadExtraSlots();
     } catch (err) {
       setCancelOpen(false);
       setActionError(getFriendlyErrorMessage(err));
@@ -234,6 +372,139 @@ export function AdminEventDetailPage() {
     }
   };
 
+  const openAdjustModal = () => {
+    if (!event) return;
+    const baseCap = capacityBreakdown?.base_capacity ?? event.capacity;
+    const currentVenueLimit = capacityBreakdown?.venue_capacity_limit ?? null;
+    setAdjustCapacityInput(String(baseCap));
+    setAdjustVenueLimitInput(currentVenueLimit !== null ? String(currentVenueLimit) : '');
+    setAdjustReasonInput('');
+    setAdjustFieldErrors({});
+    setAdjustFormError(null);
+    setAdjustOpen(true);
+  };
+
+  const handleAdjustCapacitySubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!event) return;
+    setAdjustFieldErrors({});
+    setAdjustFormError(null);
+
+    const errs: Record<string, string> = {};
+    const capNum = Number(adjustCapacityInput);
+    if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
+      errs.capacity = 'Sức chứa thường phải là số nguyên từ 1 đến 100000.';
+    }
+
+    let venueLimitPayload: number | null | undefined = undefined;
+    const trimmedVenue = adjustVenueLimitInput.trim();
+    const currentVenueLimit = capacityBreakdown?.venue_capacity_limit ?? null;
+    if (trimmedVenue === '') {
+      if (currentVenueLimit !== null) {
+        venueLimitPayload = null;
+      }
+    } else {
+      const parsedLimit = Number(trimmedVenue);
+      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100000) {
+        errs.venue_capacity_limit = 'Trần sức chứa địa điểm phải là số nguyên từ 1 đến 100000.';
+      } else {
+        venueLimitPayload = parsedLimit;
+      }
+    }
+
+    const trimmedReason = adjustReasonInput.trim();
+    const reasonLen = countChars(trimmedReason);
+    if (reasonLen < 1 || reasonLen > 500) {
+      errs.reason = 'Vui lòng nhập lý do điều chỉnh sức chứa (1 đến 500 ký tự).';
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setAdjustFieldErrors(errs);
+      return;
+    }
+
+    setAdjustSubmitting(true);
+    try {
+      const updatedBreakdown = await apiFetch<AdminEventCapacityView>(
+        `/api/v1/admin/events/${encodeURIComponent(event.id)}/capacity`,
+        {
+          method: 'PATCH',
+          body: {
+            capacity: capNum,
+            ...(venueLimitPayload !== undefined ? { venue_capacity_limit: venueLimitPayload } : {}),
+            reason: trimmedReason,
+          },
+        },
+      );
+      setCapacityBreakdown(updatedBreakdown);
+      setAdjustOpen(false);
+      const promotedNote =
+        updatedBreakdown.auto_promoted_count > 0
+          ? ` Đã tự động chuyển ${updatedBreakdown.auto_promoted_count} ứng viên từ danh sách chờ sang chờ duyệt (chưa xác nhận chỗ).`
+          : '';
+      setActionSuccess(
+        `Đã cập nhật sức chứa thường thành ${updatedBreakdown.base_capacity}.${promotedNote}`,
+      );
+      void loadEvent();
+      void loadAttendees();
+    } catch (err) {
+      const fields = extractFieldErrors(err);
+      setAdjustFieldErrors(fields);
+      setAdjustFormError(getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.status === 409) {
+        void loadCapacityBreakdown();
+      }
+    } finally {
+      setAdjustSubmitting(false);
+    }
+  };
+
+  const openRevokeModal = (alloc: ExtraSlotAllocationView) => {
+    setRevokeTarget(alloc);
+    setRevokeReason('');
+    setRevokeError(null);
+  };
+
+  const handleRevokeSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!revokeTarget) return;
+    const cleanReason = revokeReason.trim();
+    const len = countChars(cleanReason);
+    if (len < 1 || len > 500) {
+      setRevokeError('Vui lòng nhập lý do thu hồi suất bổ sung (1 đến 500 ký tự).');
+      return;
+    }
+
+    const allocId = revokeTarget.id || revokeTarget.allocation_id || '';
+    setRevoking(true);
+    setRevokeError(null);
+    try {
+      await apiFetch<ExtraSlotAllocationView>(
+        `/api/v1/admin/extra-slots/${encodeURIComponent(allocId)}/revoke`,
+        {
+          method: 'POST',
+          body: { reason: cleanReason },
+        },
+      );
+      const beneficiaryName = revokeTarget.beneficiary.name;
+      setRevokeTarget(null);
+      setRevokeReason('');
+      setActionSuccess(
+        `Đã thu hồi suất bổ sung của ${beneficiaryName}. Đơn vẫn giữ trạng thái chờ duyệt trên sức chứa chung.`,
+      );
+      await Promise.all([loadCapacityBreakdown(), loadExtraSlots(), loadEvent(), loadAttendees()]);
+    } catch (err) {
+      const fields = extractFieldErrors(err);
+      setRevokeError(fields.reason ?? getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.status === 409) {
+        void loadCapacityBreakdown();
+        void loadExtraSlots();
+      }
+    } finally {
+      setRevoking(false);
+    }
+  };
+
   if (loading && !event) {
     return <LoadingState label="Đang tải chi tiết sự kiện..." />;
   }
@@ -245,126 +516,86 @@ export function AdminEventDetailPage() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <Link to="/admin/events" className="text-sm text-subtle" style={{ textDecoration: 'underline' }}>
+        <Link to="/admin/events" className="text-sm text-subtle link-underline">
           ← Danh sách sự kiện Admin
         </Link>
-        <Link to={`/events/${event.id}`} className="text-sm text-subtle" style={{ textDecoration: 'underline' }}>
-          Xem trang công khai
-        </Link>
+        <div className="flex items-center gap-3 flex-wrap">
+          <Link
+            to={`/admin/audit-logs?target_type=event&target_id=${encodeURIComponent(event.id)}`}
+            className="text-sm text-subtle link-underline inline-flex items-center gap-1"
+          >
+            <ScrollText size={14} aria-hidden="true" />
+            Xem nhật ký quản trị
+          </Link>
+          <Link to={`/events/${event.id}`} className="text-sm text-subtle link-underline">
+            Xem trang công khai
+          </Link>
+        </div>
       </div>
 
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
       {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
 
-      <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <Badge tone={eventStatusBadgeTone(event.status)}>
-              {eventStatusLabel(event.status)}
-            </Badge>
-            <h1 className="page-title mt-3">{event.title}</h1>
-            <div className="text-sm text-muted mt-2 tabular-nums">
-              {formatDateRange(event.starts_at, event.ends_at)} ·{' '}
-              {formatLocationLabel(event.location)}
-            </div>
-            {event.location.online_url ? (
-              <div className="text-xs text-subtle mt-1">URL trực tuyến: {event.location.online_url}</div>
-            ) : null}
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <Link
-              to={`/admin/check-in?event_id=${encodeURIComponent(event.id)}`}
-              className="btn btn-secondary btn-sm"
-            >
-              <QrCode size={14} aria-hidden="true" />
-              Check-in
-            </Link>
-            {event.status === 'draft' || event.status === 'published' ? (
-              <Link to={`/admin/events/${event.id}/edit`} className="btn btn-outline btn-sm">
-                <Edit3 size={14} />
-                Chỉnh sửa
-              </Link>
-            ) : null}
-            {event.status === 'draft' ? (
-              <>
-                <Button size="sm" onClick={() => setPublishOpen(true)}>
-                  <Globe size={14} />
-                  Công bố
-                </Button>
-                <Button
-                  variant="destructive-outline"
-                  size="sm"
-                  onClick={() => setDeleteOpen(true)}
-                >
-                  <Trash2 size={14} />
-                  Xóa nháp
-                </Button>
-              </>
-            ) : null}
-            {event.status === 'published' ? (
-              <Button
-                variant="destructive-outline"
-                size="sm"
-                onClick={() => setCancelOpen(true)}
-              >
-                <XCircle size={14} />
-                Hủy sự kiện
-              </Button>
-            ) : null}
-          </div>
-        </div>
-
-        <div
-          className="mt-5"
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
-            gap: 14,
-          }}
-        >
-          <div className="stat-card">
-            <div className="stat-label">Đơn chờ duyệt</div>
-            <div className="stat-value">
-              {attendees?.summary?.pending ?? event.pending_application_count ?? 0}
-            </div>
-            <Link
-              to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
-              className="text-xs underline mt-1"
-              style={{ display: 'inline-block' }}
-            >
-              Mở hàng chờ duyệt
-            </Link>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">Đã xác nhận</div>
-            <div className="stat-value">
-              {event.registered_count} / {event.capacity}
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">Chỗ còn lại</div>
-            <div className="stat-value">{event.seats_remaining}</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">Diễn giả đã duyệt</div>
-            <div className="stat-value">
-              {event.approved_speaker_count}
-              {event.max_speakers ? ` / ${event.max_speakers}` : ''}
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">Cổng diễn giả</div>
-            <div className="stat-value" style={{ fontSize: 18 }}>
-              {event.speaker_application_window.enabled
-                ? event.speaker_application_window.is_open
-                  ? 'Đang mở'
-                  : 'Đã đóng'
-                : 'Tắt'}
-            </div>
-          </div>
-        </div>
-      </Card>
+      <AdminEventHeaderStats
+        event={event}
+        attendeeSummary={attendees?.summary}
+        user={user}
+        nowMs={nowMs}
+        capacityBreakdown={capacityBreakdown}
+        capacityError={capacityError}
+        extraSlots={extraSlots}
+        extraSlotsLoading={extraSlotsLoading}
+        extraSlotsError={extraSlotsError}
+        extraSlotFilter={extraSlotFilter}
+        adjustOpen={adjustOpen}
+        adjustCapacityInput={adjustCapacityInput}
+        adjustVenueLimitInput={adjustVenueLimitInput}
+        adjustReasonInput={adjustReasonInput}
+        adjustFieldErrors={adjustFieldErrors}
+        adjustFormError={adjustFormError}
+        adjustSubmitting={adjustSubmitting}
+        revokeTarget={revokeTarget}
+        revokeReason={revokeReason}
+        revokeError={revokeError}
+        revoking={revoking}
+        onOpenClone={() => setCloneOpen(true)}
+        onOpenPublish={() => setPublishOpen(true)}
+        onOpenDelete={() => setDeleteOpen(true)}
+        onOpenCancel={() => setCancelOpen(true)}
+        onOpenAdjustModal={openAdjustModal}
+        onCloseAdjustModal={() => setAdjustOpen(false)}
+        onAdjustCapacityInputChange={(val) => {
+          setAdjustCapacityInput(val);
+          if (adjustFieldErrors.capacity) {
+            setAdjustFieldErrors((prev) => ({ ...prev, capacity: '' }));
+          }
+        }}
+        onAdjustVenueLimitInputChange={(val) => {
+          setAdjustVenueLimitInput(val);
+          if (adjustFieldErrors.venue_capacity_limit) {
+            setAdjustFieldErrors((prev) => ({ ...prev, venue_capacity_limit: '' }));
+          }
+        }}
+        onAdjustReasonInputChange={(val) => {
+          setAdjustReasonInput(val);
+          if (adjustFieldErrors.reason) {
+            setAdjustFieldErrors((prev) => ({ ...prev, reason: '' }));
+          }
+        }}
+        onSubmitAdjustCapacity={(e) => void handleAdjustCapacitySubmit(e)}
+        onExtraSlotFilterChange={(filter) => {
+          setExtraSlotFilter(filter);
+          setExtraSlotsPage(1);
+        }}
+        onExtraSlotsPageChange={setExtraSlotsPage}
+        onOpenRevokeModal={openRevokeModal}
+        onCloseRevokeModal={() => setRevokeTarget(null)}
+        onRevokeReasonChange={(val) => {
+          setRevokeReason(val);
+          if (revokeError) setRevokeError(null);
+        }}
+        onSubmitRevoke={(e) => void handleRevokeSubmit(e)}
+      />
 
       <div className="tabs" role="tablist">
         <button
@@ -394,311 +625,99 @@ export function AdminEventDetailPage() {
         >
           Thông báo email
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'feedback'}
+          className={`tab-btn ${activeTab === 'feedback' ? 'active' : ''}`}
+          onClick={() => setActiveTab('feedback')}
+        >
+          Đánh giá
+        </button>
       </div>
 
       {activeTab === 'attendees' ? (
-        <div className="flex flex-col gap-4">
-          <Card compact>
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  aria-label="Lọc trạng thái người tham dự"
-                  className="select"
-                  style={{ width: 'auto', minWidth: 210 }}
-                  value={attendeeStatus}
-                  onChange={(e) => {
-                    setAttendeeStatus(e.target.value as RegistrationStatus);
-                    setAttendeePage(1);
-                  }}
-                >
-                  <option value="pending">
-                    Chờ duyệt
-                    {attendees?.summary ? ` (${attendees.summary.pending})` : ''}
-                  </option>
-                  <option value="registered">
-                    Đã được duyệt
-                    {attendees?.summary ? ` (${attendees.summary.registered})` : ''}
-                  </option>
-                  <option value="rejected">
-                    Bị từ chối
-                    {attendees?.summary ? ` (${attendees.summary.rejected})` : ''}
-                  </option>
-                  <option value="cancelled">
-                    Đã hủy
-                    {attendees?.summary ? ` (${attendees.summary.cancelled})` : ''}
-                  </option>
-                </select>
-
-                <select
-                  aria-label="Sắp xếp người tham dự"
-                  className="select"
-                  style={{ width: 'auto', minWidth: 170 }}
-                  value={attendeeSort}
-                  onChange={(e) => {
-                    setAttendeeSort(e.target.value as '-applied_at' | 'applied_at');
-                    setAttendeePage(1);
-                  }}
-                >
-                  <option value="-applied_at">Mới nhất trước</option>
-                  <option value="applied_at">Cũ nhất trước</option>
-                </select>
-              </div>
-
-              <Link
-                to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
-                className="btn btn-outline btn-sm"
-              >
-                Mở hàng chờ duyệt
-              </Link>
-            </div>
-          </Card>
-
-          {attendeesLoading && !attendees ? (
-            <LoadingState label="Đang tải danh sách người tham dự..." />
-          ) : !attendees || attendees.data.length === 0 ? (
-            <EmptyState title="Chưa có người tham dự trong mục này" />
-          ) : (
-            <>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Họ tên</th>
-                      <th>Email</th>
-                      <th>Trạng thái</th>
-                      <th>Lý do tham gia</th>
-                      <th>Thời gian</th>
-                      <th>Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {attendees.data.map((row) => {
-                      const effectiveStatus = computeEffectiveRegistrationStatus(
-                        row.status,
-                        event.status,
-                        event.starts_at,
-                        row.effective_status,
-                      );
-                      const reasonText = row.application?.reason?.trim();
-                      const reasonChars = reasonText ? Array.from(reasonText) : [];
-                      const previewReason =
-                        reasonChars.length > 90
-                          ? `${reasonChars.slice(0, 90).join('')}…`
-                          : reasonText;
-                      return (
-                        <tr key={row.id}>
-                          <td className="font-medium">{row.attendee.name}</td>
-                          <td>{row.attendee.email}</td>
-                          <td>
-                            <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
-                              {registrationStatusLabel(effectiveStatus, row.status)}
-                            </Badge>
-                          </td>
-                          <td className="text-xs text-muted" style={{ maxWidth: 260 }}>
-                            {previewReason || 'Đăng ký trực tiếp (phiên bản trước)'}
-                          </td>
-                          <td className="tabular-nums text-xs text-muted">
-                            {row.applied_at ? (
-                              <div>Nộp: {formatEventDateTime(row.applied_at)}</div>
-                            ) : null}
-                            {row.registered_at ? (
-                              <div>
-                                Duyệt: {formatEventDateTime(row.registered_at)}
-                              </div>
-                            ) : (
-                              <div>Duyệt: —</div>
-                            )}
-                          </td>
-                          <td>
-                            <Link
-                              to={`/admin/registrations/${row.id}`}
-                              className="btn btn-outline btn-sm"
-                            >
-                              Chi tiết
-                            </Link>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <Pagination meta={attendees.meta} onPageChange={setAttendeePage} />
-            </>
-          )}
-        </div>
+        <AdminEventAttendeesTab
+          event={event}
+          attendees={attendees}
+          attendeesLoading={attendeesLoading}
+          attendeeStatus={attendeeStatus}
+          attendeeSearchInput={attendeeSearchInput}
+          attendeeSort={attendeeSort}
+          csvInclude={csvInclude}
+          exportingCsv={exportingCsv}
+          onSearchInputChange={setAttendeeSearchInput}
+          onStatusChange={(status) => {
+            setAttendeeStatus(status);
+            setAttendeePage(1);
+          }}
+          onSortChange={(sort) => {
+            setAttendeeSort(sort);
+            setAttendeePage(1);
+          }}
+          onCsvIncludeChange={setCsvInclude}
+          onExportRosterCsv={() => void handleExportRosterCsv()}
+          onPageChange={setAttendeePage}
+        />
       ) : null}
 
       {activeTab === 'submissions' ? (
-        <div className="flex flex-col gap-4">
-          {subsLoading && !submissions ? (
-            <LoadingState label="Đang tải đề xuất diễn giả..." />
-          ) : !submissions || submissions.data.length === 0 ? (
-            <EmptyState title="Chưa có đề xuất diễn giả nào cho sự kiện này" />
-          ) : (
-            <>
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Chủ đề</th>
-                      <th>Ứng viên</th>
-                      <th>Trạng thái</th>
-                      <th>Slide</th>
-                      <th>Thao tác</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {submissions.data.map((sub) => {
-                      const effectiveStatus = computeEffectiveSubmissionStatus(
-                        sub.status,
-                        sub.event?.status ?? event.status,
-                        sub.effective_status,
-                      );
-                      const canReviewSub =
-                        sub.status === 'pending' &&
-                        (sub.event?.status ?? event.status) === 'published';
-
-                      return (
-                        <tr key={sub.id}>
-                          <td className="font-medium">{sub.topic_title}</td>
-                          <td>
-                            <div>{sub.applicant.name}</div>
-                            <div className="text-xs text-subtle">{sub.applicant.email}</div>
-                          </td>
-                          <td>
-                            <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
-                              {submissionStatusLabel(effectiveStatus)}
-                            </Badge>
-                          </td>
-                          <td>{sub.has_file ? 'Có tệp' : 'Chưa có'}</td>
-                          <td>
-                            <Link
-                              to={`/admin/submissions/${sub.id}`}
-                              className={
-                                canReviewSub
-                                  ? 'btn btn-primary btn-sm'
-                                  : 'btn btn-secondary btn-sm'
-                              }
-                            >
-                              {canReviewSub ? 'Xem & Duyệt' : 'Xem chi tiết'}
-                            </Link>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <Pagination meta={submissions.meta} onPageChange={setSubPage} />
-            </>
-          )}
-        </div>
+        <AdminEventSubmissionsTab
+          event={event}
+          submissions={submissions}
+          subsLoading={subsLoading}
+          onPageChange={setSubPage}
+        />
       ) : null}
 
       {activeTab === 'notifications' ? (
-        <Card>
-          <h2 className="section-title">Tiến độ gửi thông báo email công bố</h2>
-          {notifSummary ? (
-            <div className="grid-4 mt-3">
-              <div className="stat-card">
-                <div className="stat-label">Trạng thái Outbox</div>
-                <div className="stat-value" style={{ fontSize: 18 }}>
-                  {notifSummary.outbox_status ?? 'Chưa kích hoạt'}
-                </div>
-              </div>
-              <div className="stat-card">
-                <div className="stat-label">Tổng người nhận</div>
-                <div className="stat-value">{notifSummary.total}</div>
-              </div>
-              <div className="stat-card">
-                <div className="stat-label">Đã gửi</div>
-                <div className="stat-value">{notifSummary.sent}</div>
-              </div>
-              <div className="stat-card">
-                <div className="stat-label">Thất bại / Bỏ qua</div>
-                <div className="stat-value">
-                  {notifSummary.failed} / {notifSummary.skipped}
-                </div>
-              </div>
-            </div>
-          ) : (
-            <p className="text-muted" style={{ margin: 0 }}>
-              Chưa có thống kê gửi email (sự kiện ở trạng thái bản nháp).
-            </p>
-          )}
-          <div className="mt-4">
-            <Link to={`/admin/notifications?event_id=${event.id}`} className="btn btn-outline btn-sm">
-              Xem chi tiết nhật ký gửi email
-            </Link>
-          </div>
-        </Card>
+        <AdminEventNotificationsTab
+          event={event}
+          notifSummary={notifSummary}
+          onOpenManualEmail={() => setManualEmailOpen(true)}
+        />
       ) : null}
 
-      <Modal
-        open={publishOpen}
-        title="Công bố sự kiện"
-        onClose={() => !busyAction && setPublishOpen(false)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setPublishOpen(false)} disabled={busyAction}>
-              Hủy
-            </Button>
-            <Button loading={busyAction} onClick={handlePublish}>
-              Xác nhận công bố
-            </Button>
-          </>
-        }
-      >
-        <p className="text-muted" style={{ margin: 0 }}>
-          Sau khi công bố <strong>{event.title}</strong>, sự kiện sẽ hiển thị công khai và hệ thống sẽ gửi email thông báo tới người dùng đã đăng ký nhận tin.
-        </p>
-      </Modal>
+      {activeTab === 'feedback' ? (
+        <AdminEventFeedbackTab eventId={event.id} eventStatus={event.status} />
+      ) : null}
 
-      <Modal
-        open={cancelOpen}
-        title="Hủy sự kiện"
-        onClose={() => !busyAction && setCancelOpen(false)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setCancelOpen(false)} disabled={busyAction}>
-              Quay lại
-            </Button>
-            <Button variant="destructive" loading={busyAction} onClick={handleCancelEvent}>
-              Xác nhận hủy sự kiện
-            </Button>
-          </>
-        }
-      >
-        <TextareaField
-          id="cancel-event-reason"
-          label="Lý do hủy sự kiện"
-          required
-          placeholder="Nhập lý do hiển thị cho người tham dự và diễn giả..."
-          value={cancelReason}
-          onChange={(e) => setCancelReason(e.target.value)}
-        />
-      </Modal>
+      <AdminEventLifecycleModals
+        event={event}
+        busyAction={busyAction}
+        publishOpen={publishOpen}
+        cancelOpen={cancelOpen}
+        cancelReason={cancelReason}
+        deleteOpen={deleteOpen}
+        onClosePublish={() => setPublishOpen(false)}
+        onConfirmPublish={() => void handlePublish()}
+        onCloseCancel={() => setCancelOpen(false)}
+        onCancelReasonChange={setCancelReason}
+        onConfirmCancel={() => void handleCancelEvent()}
+        onCloseDelete={() => setDeleteOpen(false)}
+        onConfirmDelete={() => void handleDeleteDraft()}
+      />
 
-      <Modal
-        open={deleteOpen}
-        title="Xóa bản nháp sự kiện"
-        onClose={() => !busyAction && setDeleteOpen(false)}
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setDeleteOpen(false)} disabled={busyAction}>
-              Giữ lại
-            </Button>
-            <Button variant="destructive" loading={busyAction} onClick={handleDeleteDraft}>
-              Xóa vĩnh viễn
-            </Button>
-          </>
-        }
-      >
-        <p className="text-muted" style={{ margin: 0 }}>
-          Bạn có chắc chắn muốn xóa bản nháp <strong>{event.title}</strong>? Thao tác này không thể hoàn tác.
-        </p>
-      </Modal>
+      <CloneEventModal
+        open={cloneOpen}
+        source={event}
+        onClose={() => setCloneOpen(false)}
+      />
+
+      <ManualEmailModal
+        open={manualEmailOpen}
+        onClose={() => setManualEmailOpen(false)}
+        initialEvent={{ id: event.id, title: event.title, status: event.status }}
+        onDispatched={() => {
+          if (event.status !== 'draft') {
+            apiFetch<NotificationSummaryView>(
+              `/api/v1/admin/events/${encodeURIComponent(event.id)}/notification-summary`,
+            )
+              .then((ns) => setNotifSummary(ns))
+              .catch(() => undefined);
+          }
+        }}
+      />
     </div>
   );
 }

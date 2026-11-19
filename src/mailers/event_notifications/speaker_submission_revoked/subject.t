@@ -1,0 +1,1 @@
+Bài trình bày tại sự kiện đã bị thu hồi: {{ event.title }}

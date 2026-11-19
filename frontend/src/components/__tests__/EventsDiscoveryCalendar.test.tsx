@@ -182,7 +182,9 @@ describe('EventsDiscoveryPage calendar integration', () => {
     expect(screen.queryByTestId('events-calendar')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Sắp xếp sự kiện')).toBeInTheDocument();
     expect(screen.queryByLabelText('Lọc thời điểm')).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText('Tìm sự kiện theo tiêu đề (tối thiểu 2 ký tự)...')).toHaveAttribute(
+    expect(
+      screen.getByPlaceholderText('Tìm theo tiêu đề, địa điểm, diễn giả hoặc chủ đề...'),
+    ).toHaveAttribute(
       'maxLength',
       '100',
     );

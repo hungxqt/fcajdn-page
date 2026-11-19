@@ -1,13 +1,53 @@
 //! Operational health and reconciliation snapshot (design 10.10, 19.3). Read-only SQL; the
 //! `ops_report` task and the tests share it.
 
+use std::{sync::Arc, time::Duration};
+
+use chrono::Utc;
 use loco_rs::{config::QueueConfig, environment::Environment, prelude::*};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    QuerySelect, Statement,
 };
 use serde::Serialize;
 
-use crate::models::attendee_applications;
+use crate::{
+    models::{attendee_applications, events, outbox_events},
+    services::{begin_locking_tx, outbox},
+    settings::AppSettings,
+};
+
+/// Bounded 1-connection pool targeting `QUEUE_URL` (`app_queue`) so `API-96` / `ops_report`
+/// reads `loco_queue.pg_loco_queue` without opening a transient TCP/SCRAM session per call
+/// while preserving `app_runtime` vs `app_queue` PostgreSQL 17 role isolation (`V42`).
+#[derive(Debug, Clone)]
+pub struct QueueMonitorPool(DatabaseConnection);
+
+impl QueueMonitorPool {
+    /// Open a lazy 1-connection pool when `config.queue` is a PostgreSQL queue with a distinct
+    /// URI from `config.database.uri`.
+    ///
+    /// # Errors
+    /// Propagates SeaORM connection option/pool initialization errors.
+    pub async fn connect_from_config(config: &loco_rs::config::Config) -> Result<Option<Self>> {
+        let Some(QueueConfig::Postgres(q)) = &config.queue else {
+            return Ok(None);
+        };
+        if q.uri == config.database.uri {
+            return Ok(None);
+        }
+        let mut opt = ConnectOptions::new(q.uri.clone());
+        opt.max_connections(1)
+            .min_connections(0)
+            .connect_timeout(Duration::from_secs(2))
+            .acquire_timeout(Duration::from_secs(3))
+            .idle_timeout(Duration::from_secs(300))
+            .connect_lazy(true)
+            .sqlx_logging(false);
+        let conn = Database::connect(opt).await?;
+        Ok(Some(Self(conn)))
+    }
+}
 
 /// Snapshot of operational health metrics (design 10.10) and reconciliation invariants (19.3).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -39,8 +79,24 @@ pub struct OpsSnapshot {
     pub attendee_decision_mismatch: i64,
     pub attendee_self_review: i64,
     pub active_participation_duplicates: i64,
+    pub waitlisted_with_active_conflict: i64,
+    pub waitlisted_without_application: i64,
+    pub orphan_requested_fallbacks: i64,
+    pub activated_fallback_mismatch: i64,
+    pub waitlist_promotion_stall: i64,
     pub pending_application_count: i64,
     pub pending_oldest_age_secs: i64,
+    pub stalled_pending_count: i64,
+    pub v110_capacity_invariant_drift: i64,
+    pub submission_files_stale_pending: i64,
+    pub submission_files_unpurged_1h: i64,
+    pub submission_files_unpurged_24h: i64,
+    pub avatars_stale_pending: i64,
+    pub avatars_retired_unpurged_1h: i64,
+    pub avatars_retired_unpurged_24h: i64,
+    pub event_banners_stale_pending: i64,
+    pub event_banners_retired_unpurged_1h: i64,
+    pub event_banners_retired_unpurged_24h: i64,
 }
 
 /// Serialised `ops_report` output: the verdict, the breached threshold names and the counts.
@@ -120,6 +176,39 @@ impl OpsSnapshot {
         if self.active_participation_duplicates > 0 {
             list.push("active_participation_duplicates_gt_0");
         }
+        if self.v110_capacity_invariant_drift > 0 {
+            list.push("v110_capacity_invariant_drift_gt_0");
+        }
+        if self.waitlisted_with_active_conflict > 0 {
+            list.push("waitlisted_with_active_conflict_gt_0");
+        }
+        if self.waitlisted_without_application > 0 {
+            list.push("waitlisted_without_application_gt_0");
+        }
+        if self.orphan_requested_fallbacks > 0 {
+            list.push("orphan_requested_fallbacks_gt_0");
+        }
+        if self.activated_fallback_mismatch > 0 {
+            list.push("activated_fallback_mismatch_gt_0");
+        }
+        if self.submission_files_stale_pending > 0 {
+            list.push("submission_files_stale_pending_gt_0");
+        }
+        if self.submission_files_unpurged_24h > 0 {
+            list.push("submission_files_unpurged_24h_gt_0");
+        }
+        if self.avatars_stale_pending > 0 {
+            list.push("avatars_stale_pending_gt_0");
+        }
+        if self.avatars_retired_unpurged_24h > 0 {
+            list.push("avatars_retired_unpurged_24h_gt_0");
+        }
+        if self.event_banners_stale_pending > 0 {
+            list.push("event_banners_stale_pending_gt_0");
+        }
+        if self.event_banners_retired_unpurged_24h > 0 {
+            list.push("event_banners_retired_unpurged_24h_gt_0");
+        }
         list
     }
 }
@@ -182,12 +271,238 @@ async fn collect_queue_metrics(ctx: &AppContext) -> Result<QueueMetrics> {
     if q.uri == ctx.config.database.uri {
         return query_queue_metrics(&ctx.db, required).await;
     }
+    if let Some(pool) = ctx.shared_store.get::<Arc<QueueMonitorPool>>() {
+        return query_queue_metrics(&pool.0, required).await;
+    }
     let mut opt = ConnectOptions::new(q.uri.clone());
     opt.max_connections(1).sqlx_logging(false);
     let qdb: DatabaseConnection = Database::connect(opt).await?;
     let res = query_queue_metrics(&qdb, required).await;
     let _ = qdb.close().await;
     res
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct WaitlistOpsMetrics {
+    waitlisted_with_active_conflict: i64,
+    waitlisted_without_application: i64,
+    orphan_requested_fallbacks: i64,
+    activated_fallback_mismatch: i64,
+    waitlist_promotion_stall: i64,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct StorageCleanupMetrics {
+    submission_files_stale_pending: i64,
+    submission_files_unpurged_1h: i64,
+    submission_files_unpurged_24h: i64,
+    avatars_stale_pending: i64,
+    avatars_retired_unpurged_1h: i64,
+    avatars_retired_unpurged_24h: i64,
+    event_banners_stale_pending: i64,
+    event_banners_retired_unpurged_1h: i64,
+    event_banners_retired_unpurged_24h: i64,
+}
+
+async fn table_exists<C: ConnectionTrait>(db: &C, qualified_name: &str) -> Result<bool> {
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT to_regclass($1) IS NOT NULL AS exists",
+            [qualified_name.into()],
+        ))
+        .await?
+        .ok_or_else(|| Error::string("to_regclass query returned no row"))?;
+    row.try_get::<bool>("", "exists").map_err(Into::into)
+}
+
+async fn collect_waitlist_ops_metrics(ctx: &AppContext) -> Result<WaitlistOpsMetrics> {
+    if !table_exists(&ctx.db, "public.speaker_submission_fallbacks").await? {
+        return Ok(WaitlistOpsMetrics::default());
+    }
+    let has_extra_slots = table_exists(&ctx.db, "public.event_extra_slot_allocations").await?;
+    let has_two_ledger = table_exists(&ctx.db, "public.events").await?;
+    let _ = has_two_ledger;
+    let stall_sql = if has_extra_slots {
+        "(SELECT COUNT(*) FROM events e
+           WHERE e.status = 'published' AND e.starts_at > now()
+             AND e.capacity - e.general_registered_count - (
+                   SELECT COUNT(*) FROM event_participations p
+                     JOIN users u ON u.id = p.user_id
+                    WHERE p.event_id = e.id
+                      AND p.participation_type = 'attendee'
+                      AND p.status = 'pending'
+                      AND u.status = 'active'
+                      AND NOT EXISTS (
+                        SELECT 1 FROM event_extra_slot_allocations esa
+                         WHERE esa.participation_id = p.id
+                           AND esa.status IN ('allocated', 'consumed')
+                      )
+                 ) > 0
+             AND EXISTS (
+                   SELECT 1 FROM event_participations p
+                     JOIN users u ON u.id = p.user_id
+                    WHERE p.event_id = e.id
+                      AND p.participation_type = 'attendee'
+                      AND p.status = 'waitlisted'
+                      AND u.status = 'active'
+                 ))"
+    } else {
+        "(SELECT COUNT(*) FROM events e
+           WHERE e.status = 'published' AND e.starts_at > now()
+             AND e.capacity - e.registered_count - (
+                   SELECT COUNT(*) FROM event_participations p
+                     JOIN users u ON u.id = p.user_id
+                    WHERE p.event_id = e.id
+                      AND p.participation_type = 'attendee'
+                      AND p.status = 'pending'
+                      AND u.status = 'active'
+                 ) > 0
+             AND EXISTS (
+                   SELECT 1 FROM event_participations p
+                     JOIN users u ON u.id = p.user_id
+                    WHERE p.event_id = e.id
+                      AND p.participation_type = 'attendee'
+                      AND p.status = 'waitlisted'
+                      AND u.status = 'active'
+                 ))"
+    };
+
+    let sql = format!(
+        "SELECT
+           (SELECT COUNT(*) FROM event_participations p
+             WHERE p.status = 'waitlisted'
+               AND EXISTS (
+                 SELECT 1 FROM event_participations p2
+                  WHERE p2.event_id = p.event_id
+                    AND p2.user_id = p.user_id
+                    AND p2.id <> p.id
+                    AND p2.status IN ('registered', 'pending', 'waitlisted', 'approved', 'revision_requested')
+               )) AS waitlisted_with_active_conflict,
+           (SELECT COUNT(*) FROM event_participations p
+              LEFT JOIN attendee_applications a ON a.participation_id = p.id
+             WHERE p.participation_type = 'attendee'
+               AND p.status = 'waitlisted'
+               AND (a.id IS NULL OR a.waitlisted_at IS NULL)) AS waitlisted_without_application,
+           (SELECT COUNT(*) FROM speaker_submission_fallbacks f
+              JOIN speaker_submissions s ON s.id = f.submission_id
+              JOIN event_participations p ON p.id = s.participation_id
+             WHERE f.intent_status = 'requested'
+               AND p.status NOT IN ('pending', 'revision_requested')) AS orphan_requested_fallbacks,
+           (SELECT COUNT(*) FROM speaker_submission_fallbacks f
+              LEFT JOIN attendee_applications a ON a.participation_id = f.activated_participation_id
+             WHERE f.intent_status = 'activated'
+               AND (
+                 a.id IS NULL
+                 OR a.source_speaker_submission_id IS DISTINCT FROM f.submission_id
+                 OR a.source_type <> 'speaker_fallback'
+               )) AS activated_fallback_mismatch,
+           {stall_sql} AS waitlist_promotion_stall"
+    );
+
+    let row = query_one_row(&ctx.db, &sql).await?;
+    Ok(WaitlistOpsMetrics {
+        waitlisted_with_active_conflict: col_i64(&row, "waitlisted_with_active_conflict")?,
+        waitlisted_without_application: col_i64(&row, "waitlisted_without_application")?,
+        orphan_requested_fallbacks: col_i64(&row, "orphan_requested_fallbacks")?,
+        activated_fallback_mismatch: col_i64(&row, "activated_fallback_mismatch")?,
+        waitlist_promotion_stall: col_i64(&row, "waitlist_promotion_stall")?,
+    })
+}
+
+async fn collect_storage_cleanup_metrics(
+    ctx: &AppContext,
+    pending_upload_grace_seconds: u64,
+) -> Result<StorageCleanupMetrics> {
+    let mut out = StorageCleanupMetrics::default();
+    let grace_secs = i64::try_from(pending_upload_grace_seconds).unwrap_or(3600);
+
+    if table_exists(&ctx.db, "public.speaker_submission_files").await? {
+        let row = ctx
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT
+                   COUNT(*) FILTER (
+                     WHERE status = 'pending'
+                       AND upload_expires_at + ($1::bigint * interval '1 second') < now() - interval '15 minutes'
+                   ) AS submission_files_stale_pending,
+                   COUNT(*) FILTER (
+                     WHERE status IN ('superseded', 'rejected', 'expired', 'deleted')
+                       AND object_deleted_at IS NULL
+                       AND greatest(ended_at, upload_expires_at + ($1::bigint * interval '1 second')) < now() - interval '1 hour'
+                   ) AS submission_files_unpurged_1h,
+                   COUNT(*) FILTER (
+                     WHERE status IN ('superseded', 'rejected', 'expired', 'deleted')
+                       AND object_deleted_at IS NULL
+                       AND greatest(ended_at, upload_expires_at + ($1::bigint * interval '1 second')) < now() - interval '24 hours'
+                   ) AS submission_files_unpurged_24h
+                 FROM speaker_submission_files",
+                [grace_secs.into()],
+            ))
+            .await?
+            .ok_or_else(|| Error::string("submission_files cleanup query returned no row"))?;
+        out.submission_files_stale_pending = col_i64(&row, "submission_files_stale_pending")?;
+        out.submission_files_unpurged_1h = col_i64(&row, "submission_files_unpurged_1h")?;
+        out.submission_files_unpurged_24h = col_i64(&row, "submission_files_unpurged_24h")?;
+    }
+
+    if table_exists(&ctx.db, "public.user_avatars").await? {
+        let row = query_one_row(
+            &ctx.db,
+            "SELECT
+               COUNT(*) FILTER (
+                 WHERE status = 'pending'
+                   AND upload_expires_at < now() - interval '15 minutes'
+               ) AS avatars_stale_pending,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND object_key IS NOT NULL
+                   AND object_deleted_at IS NULL
+                   AND purge_after < now() - interval '1 hour'
+               ) AS avatars_retired_unpurged_1h,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND object_key IS NOT NULL
+                   AND object_deleted_at IS NULL
+                   AND purge_after < now() - interval '24 hours'
+               ) AS avatars_retired_unpurged_24h
+             FROM user_avatars",
+        )
+        .await?;
+        out.avatars_stale_pending = col_i64(&row, "avatars_stale_pending")?;
+        out.avatars_retired_unpurged_1h = col_i64(&row, "avatars_retired_unpurged_1h")?;
+        out.avatars_retired_unpurged_24h = col_i64(&row, "avatars_retired_unpurged_24h")?;
+    }
+
+    if table_exists(&ctx.db, "public.event_banners").await? {
+        let row = query_one_row(
+            &ctx.db,
+            "SELECT
+               COUNT(*) FILTER (
+                 WHERE status = 'pending'
+                   AND upload_expires_at < now() - interval '15 minutes'
+               ) AS event_banners_stale_pending,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND object_deleted_at IS NULL
+                   AND purge_after < now() - interval '1 hour'
+               ) AS event_banners_retired_unpurged_1h,
+               COUNT(*) FILTER (
+                 WHERE status = 'retired'
+                   AND object_deleted_at IS NULL
+                   AND purge_after < now() - interval '24 hours'
+               ) AS event_banners_retired_unpurged_24h
+             FROM event_banners",
+        )
+        .await?;
+        out.event_banners_stale_pending = col_i64(&row, "event_banners_stale_pending")?;
+        out.event_banners_retired_unpurged_1h = col_i64(&row, "event_banners_retired_unpurged_1h")?;
+        out.event_banners_retired_unpurged_24h =
+            col_i64(&row, "event_banners_retired_unpurged_24h")?;
+    }
+
+    Ok(out)
 }
 
 /// Collect the operational monitoring and reconciliation snapshot (design 10.10, 19.3).
@@ -253,9 +568,27 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     )
     .await?;
 
+    let settings = AppSettings::get(ctx)?;
     let queue = collect_queue_metrics(ctx).await?;
     let attendee_inv = attendee_applications::Model::reconcile_invariants(&ctx.db).await?;
-    let pending_metrics = attendee_applications::Model::pending_queue_metrics(&ctx.db).await?;
+    let pending_breakdown = attendee_applications::Model::pending_queue_breakdown(
+        &ctx.db,
+        settings.waitlist.pending_review_threshold_hours,
+    )
+    .await?;
+    let v110_inv = events::Model::reconcile_v110_invariants(&ctx.db).await?;
+    let v110_drift = v110_inv.unified_capacity_counter_drift_events
+        + v110_inv.extra_slot_counter_drift_events
+        + v110_inv.inconsistent_extra_slot_binding_rows
+        + v110_inv.dangling_allocated_extra_slots_on_closed_events
+        + v110_inv.priority_override_audit_mismatch_rows
+        + v110_inv.premature_tickets_on_unconfirmed_rows;
+    let wl_metrics = collect_waitlist_ops_metrics(ctx).await?;
+    let storage_metrics = collect_storage_cleanup_metrics(
+        ctx,
+        settings.submission_files.pending_upload_grace_seconds,
+    )
+    .await?;
 
     Ok(OpsSnapshot {
         outbox_pending: col_i64(&outbox_row, "outbox_pending")?,
@@ -284,7 +617,130 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         attendee_decision_mismatch: attendee_inv.attendee_decision_mismatch,
         attendee_self_review: attendee_inv.attendee_self_review,
         active_participation_duplicates: attendee_inv.active_participation_duplicates,
-        pending_application_count: pending_metrics.pending_application_count,
-        pending_oldest_age_secs: pending_metrics.pending_oldest_age_secs,
+        waitlisted_with_active_conflict: wl_metrics.waitlisted_with_active_conflict,
+        waitlisted_without_application: wl_metrics.waitlisted_without_application,
+        orphan_requested_fallbacks: wl_metrics.orphan_requested_fallbacks,
+        activated_fallback_mismatch: wl_metrics.activated_fallback_mismatch,
+        waitlist_promotion_stall: wl_metrics.waitlist_promotion_stall,
+        pending_application_count: pending_breakdown.pending_application_count,
+        pending_oldest_age_secs: pending_breakdown.pending_oldest_age_secs,
+        stalled_pending_count: pending_breakdown.stalled_pending_count,
+        v110_capacity_invariant_drift: v110_drift,
+        submission_files_stale_pending: storage_metrics.submission_files_stale_pending,
+        submission_files_unpurged_1h: storage_metrics.submission_files_unpurged_1h,
+        submission_files_unpurged_24h: storage_metrics.submission_files_unpurged_24h,
+        avatars_stale_pending: storage_metrics.avatars_stale_pending,
+        avatars_retired_unpurged_1h: storage_metrics.avatars_retired_unpurged_1h,
+        avatars_retired_unpurged_24h: storage_metrics.avatars_retired_unpurged_24h,
+        event_banners_stale_pending: storage_metrics.event_banners_stale_pending,
+        event_banners_retired_unpurged_1h: storage_metrics.event_banners_retired_unpurged_1h,
+        event_banners_retired_unpurged_24h: storage_metrics.event_banners_retired_unpurged_24h,
     })
+}
+
+/// Scan upcoming `published` events (`starts_at > now()`) with stalled pending applications
+/// (`age >= pending_review_threshold_hours`) and emit `admin.stalled_pending_alert` outbox rows
+/// deduplicated per `(event_id, cooldown_bucket)` (`design 5.13.4`, `10.20.2`).
+///
+/// Returns `(events_with_stalled, alerts_emitted)`.
+///
+/// # Errors
+/// Database or settings errors.
+pub async fn emit_stalled_pending_alerts(
+    ctx: &AppContext,
+    dry_run: bool,
+) -> Result<(usize, usize)> {
+    let settings = AppSettings::get(ctx)?;
+    let threshold_secs = settings.waitlist.pending_review_threshold_seconds();
+    let cooldown_hours = settings.waitlist.stalled_alert_cooldown_hours;
+    let batch_size = settings.waitlist.reconcile_batch_size;
+    let bucket =
+        outbox_events::stalled_alert_cooldown_bucket(Utc::now().timestamp(), cooldown_hours);
+
+    let rows = ctx
+        .db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r"SELECT e.id
+  FROM events e
+ WHERE e.status = 'published'
+   AND e.starts_at > now()
+   AND EXISTS (
+     SELECT 1
+       FROM event_participations ep
+       JOIN users u ON u.id = ep.user_id
+       LEFT JOIN attendee_applications a ON a.participation_id = ep.id
+      WHERE ep.event_id = e.id
+        AND ep.participation_type = 'attendee'
+        AND ep.status = 'pending'
+        AND u.status = 'active'
+        AND EXTRACT(EPOCH FROM (now() - COALESCE(a.promoted_at, a.submitted_at, ep.registered_at)))::bigint >= $1::bigint
+   )
+ ORDER BY e.id ASC
+ LIMIT $2::bigint",
+            vec![threshold_secs.into(), batch_size.into()],
+        ))
+        .await?;
+
+    let candidate_ids: Vec<i64> = rows
+        .iter()
+        .map(|r| r.try_get::<i64>("", "id"))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+
+    if dry_run || candidate_ids.is_empty() {
+        return Ok((candidate_ids.len(), 0));
+    }
+
+    let mut emitted = 0_usize;
+    for event_id in &candidate_ids {
+        let step: std::result::Result<Option<i64>, crate::errors::AppError> = async {
+            let tx = begin_locking_tx(&ctx.db).await?;
+            let Some(event) = events::Entity::find_by_id(*event_id)
+                .lock_exclusive()
+                .one(&tx)
+                .await?
+            else {
+                return Ok(None);
+            };
+            if !event.is_live_published(Utc::now()) {
+                return Ok(None);
+            }
+            let stats_map = attendee_applications::Model::stalled_pending_stats_by_event_ids(
+                &tx,
+                &[event.id],
+                settings.waitlist.pending_review_threshold_hours,
+            )
+            .await?;
+            if stats_map
+                .get(&event.id)
+                .map_or(0, |s| s.stalled_pending_count)
+                <= 0
+            {
+                return Ok(None);
+            }
+            let ob_id =
+                outbox::insert_admin_stalled_pending_alert(&tx, event.id, event.pid, bucket)
+                    .await?;
+            tx.commit().await?;
+            Ok(ob_id)
+        }
+        .await;
+
+        match step {
+            Ok(Some(outbox_id)) => {
+                emitted += 1;
+                outbox::enqueue_after_commit(ctx, outbox_id).await;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(
+                    event_id = *event_id,
+                    error_code = err.code(),
+                    "stalled pending alert emission skipped on lock/tx contention"
+                );
+            }
+        }
+    }
+
+    Ok((candidate_ids.len(), emitted))
 }

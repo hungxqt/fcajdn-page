@@ -1,0 +1,154 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { AuthProvider } from '../../context/AuthContext';
+import { clearSession, loadSession, saveSession } from '../../lib/storage';
+import { EmailChangeConfirmPage } from '../../pages/me/EmailChangeConfirmPage';
+import type { UserView } from '../../types/api';
+
+function LocationProbe() {
+  const loc = useLocation();
+  return <div data-testid="loc-probe">{`${loc.pathname}${loc.search}`}</div>;
+}
+
+function makeUser(overrides: Partial<UserView> = {}): UserView {
+  return {
+    id: 'user-1',
+    email: 'old@example.com',
+    name: 'Trần Minh',
+    role: 'user',
+    status: 'active',
+    email_verified: true,
+    created_at: '2026-11-01T00:00:00Z',
+    pending_email_change: {
+      pending_email: 'new@example.com',
+      requested_at: '2026-11-17T08:00:00Z',
+      expires_at: '2026-11-18T08:00:00Z',
+    },
+    ...overrides,
+  };
+}
+
+describe('Finding 8 EmailChangeConfirmPage', () => {
+  beforeEach(() => {
+    clearSession();
+    vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+    clearSession();
+  });
+
+  it('strips ?token= from URL on mount, requires explicit click, rotates JWT, and shows new email', async () => {
+    saveSession('old-jwt', 3600);
+    const confirmCalls: { url: string; token?: string }[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(makeUser()), { status: 200 });
+      }
+      if (url === '/api/v1/me/email-change/confirm' && init?.method === 'POST') {
+        const parsed = JSON.parse(String(init.body || '{}')) as { token?: string };
+        confirmCalls.push({ url, token: parsed.token });
+        return new Response(
+          JSON.stringify({
+            access_token: 'rotated-jwt',
+            token_type: 'Bearer',
+            expires_in: 3600,
+            user: makeUser({
+              email: 'new@example.com',
+              pending_email_change: null,
+            }),
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/me/email-change?token=secret-change-token']}>
+          <Routes>
+            <Route
+              path="/me/email-change"
+              element={
+                <>
+                  <EmailChangeConfirmPage />
+                  <LocationProbe />
+                </>
+              }
+            />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    // Token scrubbed from URL immediately without triggering POST on GET load
+    await waitFor(() => {
+      expect(screen.getByTestId('loc-probe')).toHaveTextContent('/me/email-change');
+      expect(screen.getByTestId('loc-probe').textContent).not.toContain('secret-change-token');
+    });
+    expect(confirmCalls).toHaveLength(0);
+
+    // User identity and pending target displayed
+    expect(await screen.findByText('Trần Minh')).toBeInTheDocument();
+    expect(screen.getByText('new@example.com')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đổi email' }));
+
+    expect(await screen.findByRole('heading', { name: 'Đổi email thành công' })).toBeInTheDocument();
+    expect(confirmCalls).toEqual([
+      { url: '/api/v1/me/email-change/confirm', token: 'secret-change-token' },
+    ]);
+    expect(loadSession()?.accessToken).toBe('rotated-jwt');
+    expect(screen.getByRole('link', { name: 'Quay lại trang tài khoản' })).toHaveAttribute(
+      'href',
+      '/me',
+    );
+  });
+
+  it('shows friendly errors when token is missing or expired', async () => {
+    saveSession('old-jwt', 3600);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/me') {
+        return new Response(JSON.stringify(makeUser()), { status: 200 });
+      }
+      if (url === '/api/v1/me/email-change/confirm') {
+        return new Response(
+          JSON.stringify({ error: 'token_expired', description: 'Expired' }),
+          { status: 400 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const { unmount } = render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/me/email-change']}>
+          <Routes>
+            <Route path="/me/email-change" element={<EmailChangeConfirmPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+    expect(await screen.findByText(/thiếu mã xác thực/i)).toBeInTheDocument();
+    unmount();
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/me/email-change?token=expired-tok']}>
+          <Routes>
+            <Route path="/me/email-change" element={<EmailChangeConfirmPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đổi email' }));
+    expect(await screen.findByText(/Liên kết đã hết hạn/i)).toBeInTheDocument();
+  });
+});

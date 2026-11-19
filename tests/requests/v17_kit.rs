@@ -165,8 +165,8 @@ pub(crate) async fn seed_registered(ctx: &AppContext, event_pid: &str, n: usize)
         exec(
             ctx,
             &format!(
-                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, registered_at) \
-                 VALUES (gen_random_uuid(), {}, {}, 'attendee', 'registered', now())",
+                "INSERT INTO event_participations (pid, event_id, user_id, participation_type, status, capacity_source, registered_at) \
+                 VALUES (gen_random_uuid(), {}, {}, 'attendee', 'registered', 'general', now())",
                 e.id, u.id
             ),
         )
@@ -174,7 +174,7 @@ pub(crate) async fn seed_registered(ctx: &AppContext, event_pid: &str, n: usize)
         exec(
             ctx,
             &format!(
-                "UPDATE events SET registered_count = registered_count + 1 WHERE id = {}",
+                "UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1 WHERE id = {}",
                 e.id
             ),
         )
@@ -213,7 +213,8 @@ pub(crate) async fn suspend(ctx: &AppContext, user_id: i64) {
     .await;
 }
 
-/// `registered_count = COUNT(registered) <= capacity` for every event (19.3).
+/// Two-ledger invariants: `general_registered_count <= capacity`, `registered_count = general + extra`,
+/// and all 6 §19.3.10 checks hold for every event.
 pub(crate) async fn assert_invariant(ctx: &AppContext) {
     let bad = EventModel::registration_counter_mismatches(&ctx.db)
         .await
@@ -221,10 +222,14 @@ pub(crate) async fn assert_invariant(ctx: &AppContext) {
     assert!(bad.is_empty(), "counter mismatch: {bad:?}");
     let over = scalar(
         ctx,
-        "SELECT count(*)::bigint FROM events WHERE registered_count > capacity",
+        "SELECT count(*)::bigint FROM events WHERE general_registered_count > capacity",
     )
     .await;
-    assert_eq!(over, 0, "registered_count > capacity");
+    assert_eq!(over, 0, "general_registered_count > capacity");
+    let v110 = EventModel::reconcile_v110_invariants(&ctx.db)
+        .await
+        .unwrap();
+    assert!(v110.is_clean(), "19.3.10 invariant violation: {v110:?}");
 }
 
 pub(crate) async fn status_of(ctx: &AppContext, registration_pid: &str) -> String {

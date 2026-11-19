@@ -429,6 +429,7 @@ async fn list_defaults_to_failed_masks_the_address_and_shows_the_event() {
                 "notification_type",
                 "recipient_email",
                 "sent_at",
+                "skipped_reason",
                 "status"
             ]
         );
@@ -902,6 +903,127 @@ async fn summary_excludes_attendee_application_emails_and_list_reports_notificat
             .collect();
         types.sort_unstable();
         assert_eq!(types, ["attendee_application_received", "event_published"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn api47_status_all_and_notification_type_filter_across_all_13_types() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "api47-boss@example.com").await;
+        let user = create_user(&ctx, "api47-rcpt@example.com", TEST_PASSWORD, true).await;
+        let event_pid = insert_event(&ctx, boss, "published", &[]).await;
+        let event_id = row(&ctx, &event_pid).await.id;
+
+        let all_11_types = [
+            ("event_published", "'sent'", "now()", "NULL"),
+            ("attendee_application_received", "'sent'", "now()", "NULL"),
+            ("attendee_application_reviewed", "'failed'", "NULL", "now()"),
+            ("waitlist_joined", "'pending'", "NULL", "NULL"),
+            ("waitlist_promoted", "'sending'", "NULL", "NULL"),
+            ("speaker_fallback_unavailable", "'skipped'", "NULL", "NULL"),
+            ("speaker_submission_received", "'sent'", "now()", "NULL"),
+            ("speaker_submission_reviewed", "'failed'", "NULL", "now()"),
+            ("event_cancelled", "'sent'", "now()", "NULL"),
+            ("event_schedule_changed", "'skipped'", "NULL", "NULL"),
+            ("event_reminder_24h", "'sent'", "now()", "NULL"),
+            ("extra_slot_allocated", "'sent'", "now()", "NULL"),
+            ("admin_stalled_pending_alert", "'sent'", "now()", "NULL"),
+        ];
+
+        for (i, (nt, st, sent_at, failed_at)) in all_11_types.iter().enumerate() {
+            let nt_lit = format!("'{nt}'");
+            let dk_lit = format!("'api47:{nt}:{i}'");
+            let mut ov: Vec<(&str, &str)> = vec![
+                ("notification_type", nt_lit.as_str()),
+                ("dedupe_key", dk_lit.as_str()),
+                ("status", st),
+                ("sent_at", sent_at),
+                ("failed_at", failed_at),
+            ];
+            if *st == "'failed'" {
+                ov.extend_from_slice(&[
+                    ("attempts", "3"),
+                    ("last_error_code", "'smtp_permanent'"),
+                    ("last_error", "'smtp_permanent'"),
+                ]);
+            } else if *st == "'sending'" {
+                ov.extend_from_slice(&[
+                    ("lease_token", "gen_random_uuid()"),
+                    ("lease_expires_at", "now() + interval '1 minute'"),
+                ]);
+            } else if *st == "'skipped'" {
+                ov.push(("skipped_reason", "'event_already_started'"));
+            }
+            email_row(&ctx, user.id, event_id, &format!("u{i}@example.com"), &ov).await;
+        }
+
+        // 1. Omitted `status` preserves backward compatibility: defaults strictly to `failed` (2 rows).
+        let (code, default_list) = list(&request, &token, &[("event_id", &event_pid)]).await;
+        assert_eq!(code, 200, "{default_list}");
+        assert_eq!(default_list["meta"]["total_items"], 2);
+        for item in default_list["data"].as_array().unwrap() {
+            assert_eq!(item["status"], "failed");
+        }
+
+        // 2. `status=all` returns all 13 rows across every status, including NULL `failed_at` rows under `-failed_at`.
+        let (code, all_list) = list(
+            &request,
+            &token,
+            &[
+                ("status", "all"),
+                ("event_id", &event_pid),
+                ("page_size", "50"),
+            ],
+        )
+        .await;
+        assert_eq!(code, 200, "{all_list}");
+        assert_eq!(all_list["meta"]["total_items"], 13);
+        assert_eq!(all_list["data"].as_array().unwrap().len(), 13);
+
+        // 3. `notification_type` filters cleanly for each of the 13 supported types.
+        for (nt, expected_status_lit, _, _) in &all_11_types {
+            let (code, filtered) = list(
+                &request,
+                &token,
+                &[
+                    ("status", "all"),
+                    ("event_id", &event_pid),
+                    ("notification_type", nt),
+                ],
+            )
+            .await;
+            assert_eq!(code, 200, "{nt}: {filtered}");
+            assert_eq!(filtered["meta"]["total_items"], 1, "{nt}");
+            assert_eq!(filtered["data"][0]["notification_type"], *nt);
+            assert_eq!(
+                filtered["data"][0]["status"],
+                expected_status_lit.trim_matches('\'')
+            );
+        }
+
+        // 4. Unknown `notification_type` returns `400 validation_failed` (`invalid_notification_type`).
+        let (code, bad_nt) = list(
+            &request,
+            &token,
+            &[("status", "all"), ("notification_type", "bogus_type")],
+        )
+        .await;
+        assert_eq!(code, 400, "{bad_nt}");
+        assert_eq!(bad_nt["error"], "validation_failed");
+        assert_eq!(
+            bad_nt["errors"]["notification_type"][0]["code"],
+            "invalid_notification_type"
+        );
+
+        // 5. `API-37` summary counts ONLY `event_published` (`total = 1`, `sent = 1`).
+        let (code, sum) = summary(&request, &token, &event_pid).await;
+        assert_eq!(code, 200, "{sum}");
+        assert_eq!(sum["total"], 1);
+        assert_eq!(sum["sent"], 1);
+        assert_eq!(sum["failed"], 0);
+        assert_eq!(sum["skipped"], 0);
     })
     .await;
 }

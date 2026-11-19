@@ -60,12 +60,15 @@ async fn check_constraints_reject_bad_rows() {
     let (event, a, _) = fixture(ctx).await;
     let c = |o: &[(&str, &str)]| registration_insert_sql(event.id, a.id, o);
 
-    // A bad status also violates ck_event_participations_cancel, which Postgres evaluates first
-    // (CHECKs run in name order). To prove ck_event_participations_status on its own, drop the
-    // other check inside a transaction that is rolled back.
+    // A bad status also violates ck_event_participations_cancel and
+    // ck_event_participations_capacity_source, which Postgres evaluates first (CHECKs run in name
+    // order). To prove ck_event_participations_status on its own, drop those checks inside a
+    // transaction that is rolled back.
     let tx = db.begin().await.unwrap();
     tx.execute_unprepared(
-        "ALTER TABLE event_participations DROP CONSTRAINT ck_event_participations_cancel",
+        "ALTER TABLE event_participations \
+         DROP CONSTRAINT ck_event_participations_cancel, \
+         DROP CONSTRAINT ck_event_participations_capacity_source",
     )
     .await
     .unwrap();
@@ -214,23 +217,23 @@ async fn counter_bump_past_capacity_maps_to_event_full() {
     .unwrap();
     let err = db_error(
         db,
-        "UPDATE events SET registered_count = registered_count + 1",
+        "UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1",
     )
     .await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
     assert_eq!(
         db_constraint(&err).as_deref(),
-        Some("ck_events_registered_count_range")
+        Some("ck_events_general_registered_range")
     );
     assert!(matches!(AppError::from(err), AppError::EventFull { .. }));
 
     // Going below zero violates the same constraint; that is the same domain mapping.
-    db.execute_unprepared("UPDATE events SET registered_count = 0")
+    db.execute_unprepared("UPDATE events SET registered_count = 0, general_registered_count = 0")
         .await
         .unwrap();
     let err = db_error(
         db,
-        "UPDATE events SET registered_count = registered_count - 1",
+        "UPDATE events SET registered_count = registered_count - 1, general_registered_count = general_registered_count - 1",
     )
     .await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
@@ -510,7 +513,7 @@ async fn counter_reconciliation_reports_only_broken_events() {
     ))
     .await
     .unwrap();
-    db.execute_unprepared("UPDATE events SET registered_count = 2")
+    db.execute_unprepared("UPDATE events SET registered_count = 2, general_registered_count = 2")
         .await
         .unwrap();
     assert!(EventModel::registration_counter_mismatches(db)
@@ -519,7 +522,7 @@ async fn counter_reconciliation_reports_only_broken_events() {
         .is_empty());
 
     // Break the counter: reported with the stored and the actual value.
-    db.execute_unprepared("UPDATE events SET registered_count = 3")
+    db.execute_unprepared("UPDATE events SET registered_count = 3, general_registered_count = 3")
         .await
         .unwrap();
     assert_eq!(

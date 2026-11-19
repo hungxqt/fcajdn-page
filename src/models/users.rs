@@ -1,6 +1,6 @@
 use async_trait::async_trait;
 use loco_rs::{auth::jwt, hash, prelude::*};
-use sea_orm::{DatabaseTransaction, QuerySelect};
+use sea_orm::{ActiveValue::Set, DatabaseTransaction, QueryOrder, QuerySelect};
 use serde::Deserialize;
 use serde_json::{json, Map};
 use uuid::Uuid;
@@ -268,6 +268,79 @@ impl Model {
             .filter(users::Column::ResetToken.eq(hash))
             .one(db)
             .await?)
+    }
+
+    /// Finds the user holding this SHA-256 hex of an email change token.
+    ///
+    /// # Errors
+    ///
+    /// A DB error.
+    pub async fn find_by_email_change_token_hash<C: ConnectionTrait>(
+        db: &C,
+        hash: &str,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find()
+            .filter(users::Column::EmailChangeTokenHash.eq(hash))
+            .one(db)
+            .await?)
+    }
+
+    /// Lock every active `Admin` row plus `self_id` in ascending `id` order `FOR UPDATE` (`V52`).
+    ///
+    /// # Errors
+    ///
+    /// A DB error, including `55P03` when `lock_timeout` expires.
+    pub async fn lock_active_admins_and_self_for_update(
+        tx: &DatabaseTransaction,
+        self_id: i64,
+    ) -> ModelResult<Vec<Self>> {
+        use sea_orm::Condition;
+        Ok(users::Entity::find()
+            .filter(
+                Condition::any()
+                    .add(
+                        Condition::all()
+                            .add(users::Column::Role.eq(Role::Admin.as_str()))
+                            .add(users::Column::Status.eq(AccountStatus::Active.as_str())),
+                    )
+                    .add(users::Column::Id.eq(self_id)),
+            )
+            .order_by_asc(users::Column::Id)
+            .lock_exclusive()
+            .all(tx)
+            .await?)
+    }
+
+    /// Clear all in-flight email-change challenge fields on an `ActiveModel` and advance
+    /// `email_change_generation` to satisfy `ck_users_email_change_state`.
+    pub fn clear_email_change_challenge(am: &mut ActiveModel, next_generation: i32) {
+        am.pending_email = Set(None);
+        am.email_change_token_hash = Set(None);
+        am.email_change_requested_at = Set(None);
+        am.email_change_sent_at = Set(None);
+        am.email_change_notice_sent_at = Set(None);
+        am.email_change_request_tv = Set(None);
+        am.email_change_generation = Set(next_generation);
+    }
+
+    /// Expiry timestamp for an active pending email-change challenge, or `None` when absent or
+    /// already expired relative to `ttl_hours`.
+    #[must_use]
+    pub fn active_pending_email_change_expiry(
+        &self,
+        ttl_hours: i64,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<chrono::DateTime<chrono::FixedOffset>> {
+        self.pending_email.as_ref()?;
+        let basis = self
+            .email_change_sent_at
+            .or(self.email_change_requested_at)?;
+        let expires_at = basis + chrono::Duration::hours(ttl_hours);
+        if expires_at.to_utc() <= now {
+            None
+        } else {
+            Some(expires_at)
+        }
     }
 
     /// Verifies whether the provided plain password matches the stored Argon2id hash.

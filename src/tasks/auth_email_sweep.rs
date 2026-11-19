@@ -2,9 +2,9 @@ use loco_rs::prelude::*;
 
 use crate::services::auth_email;
 
-/// Scheduler job: re-enqueue verification / password-reset requests whose job was lost before a
-/// token was issued. Idempotent; the queue's unique key and the worker's generation check
-/// prevent duplicates.
+/// Scheduler job: re-enqueue verification, email-ownership, email-change, and password-reset
+/// requests whose job was lost before sending. Idempotent; the queue's unique key and the
+/// worker's generation check prevent duplicates.
 pub struct AuthEmailSweep;
 
 #[async_trait]

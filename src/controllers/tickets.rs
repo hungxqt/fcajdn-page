@@ -15,9 +15,10 @@ use crate::{
 
 /// `GET /api/v1/me/participations/{participation_id}/ticket` (`API-70`).
 ///
-/// Pure read: returns `404 not_found` for malformed, nonexistent, or another user's participation
-/// (even for admin callers), and `409 ticket_not_issued` for the caller's own participation when
-/// no ticket has been issued yet.
+/// Returns `404 not_found` for malformed, nonexistent, or another user's participation
+/// (even for admin callers), `409 ticket_not_issued` for the caller's own non-admissible
+/// participation when no ticket has been issued yet, and lazily backfills a durable ticket
+/// if an approved (`attendee/registered` or `speaker/approved`) participation lacks one.
 #[debug_handler]
 async fn show(
     State(ctx): State<AppContext>,

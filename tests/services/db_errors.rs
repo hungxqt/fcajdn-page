@@ -17,14 +17,30 @@ async fn unique_and_check_violations_are_internal_errors_without_row_values() {
     let ctx = boot.app_context;
     let user = create_user(&ctx, "dup@example.test", TEST_PASSWORD, true).await;
 
-    // 23505: same email again.
+    // 23505: known domain constraint (`users_email_key`) maps to EmailAlreadyExists;
+    // unmapped unique constraint (`users_pid_key`) maps to Internal without leaking row values.
+    let dup_email = ctx
+        .db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO users (email, password, name, pid, api_key) \
+             VALUES ($1, 'x', 'Dup', gen_random_uuid(), 'k-dup-email')",
+            ["dup@example.test".into()],
+        ))
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        AppError::from(dup_email),
+        AppError::EmailAlreadyExists
+    ));
+
     let duplicate = ctx
         .db
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO users (email, password, name, pid, api_key) \
-             VALUES ($1, 'x', 'Dup', gen_random_uuid(), 'k-dup')",
-            ["dup@example.test".into()],
+             VALUES ('dup2@example.test', 'x', 'Dup', $1, 'k-dup-pid')",
+            [user.pid.into()],
         ))
         .await
         .unwrap_err();
@@ -35,7 +51,7 @@ async fn unique_and_check_violations_are_internal_errors_without_row_values() {
     };
     assert!(detail.contains("23505"), "{detail}");
     assert!(
-        !detail.contains("dup@example.test"),
+        !detail.contains("dup2@example.test") && !detail.contains(&user.pid.to_string()),
         "row value leaked: {detail}"
     );
 

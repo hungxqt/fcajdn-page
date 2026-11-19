@@ -57,6 +57,23 @@ const ERROR_MESSAGES: Record<string, string> = {
   submission_not_withdrawable: 'Không thể rút đề xuất ở trạng thái hiện tại.',
   submission_already_reviewed: 'Đề xuất này đã được xét duyệt trước đó.',
   submission_not_pending: 'Đề xuất không còn ở trạng thái chờ duyệt.',
+  submission_not_approved:
+    'Chỉ có thể xếp lịch phiên hoặc duyệt chia sẻ tài liệu cho đề xuất đã được phê duyệt.',
+  submission_not_eligible_for_sharing:
+    'Đề xuất không còn ở trạng thái cho phép thay đổi tùy chọn chia sẻ slide.',
+  session_schedule_out_of_bounds:
+    'Có phiên trình bày đã duyệt nằm ngoài khung thời gian mới của sự kiện. Vui lòng cập nhật lịch các phiên trước.',
+  slide_file_required:
+    'Cần có tệp slide đang hoạt động trước khi phê duyệt chia sẻ tài liệu.',
+  slides_not_available: 'Tài liệu trình bày hiện chưa khả dụng để tải xuống.',
+  at_least_one_field_required: 'Vui lòng cung cấp ít nhất một thông tin cần cập nhật.',
+  session_time_pair_required:
+    'Cần nhập đầy đủ cả giờ bắt đầu và giờ kết thúc phiên (hoặc để trống cả hai).',
+  end_before_start: 'Giờ kết thúc phiên phải sau giờ bắt đầu phiên.',
+  outside_event_window: 'Khung giờ phiên phải nằm trong thời gian diễn ra sự kiện.',
+  out_of_range: 'Thứ tự hiển thị phải nằm trong khoảng từ 0 đến 10000.',
+  invalid_status: 'Trạng thái lọc không hợp lệ.',
+  invalid_notification_type: 'Loại thông báo lọc không hợp lệ.',
   submission_invalid_state: 'Trạng thái đề xuất không hợp lệ cho thao tác này.',
   applicant_not_active: 'Tài khoản người nộp đang bị tạm khóa.',
   review_note_required: 'Vui lòng nhập lý do từ chối đề xuất.',
@@ -113,6 +130,79 @@ const ERROR_MESSAGES: Record<string, string> = {
   check_in_unavailable: 'Cổng check-in hiện không khả dụng cho sự kiện này.',
   invalid_ticket_id: 'Mã vé không hợp lệ. Vui lòng nhập mã gồm 20 ký tự hệ thập lục phân (0-9, A-F).',
   invalid_qr_payload: 'Mã QR không hợp lệ.',
+  invalid_outcome: 'Bộ lọc kết quả điểm danh không hợp lệ.',
+
+  // Post-Event Feedback & Speaker Session Ratings (Feature 5)
+  feedback_unavailable: 'Cổng đánh giá hiện chưa khả dụng cho sự kiện này.',
+  feedback_window_closed: 'Đã hết thời hạn gửi hoặc chỉnh sửa đánh giá cho sự kiện này.',
+  feedback_ineligible:
+    'Chỉ người tham dự đã được xác nhận chỗ mới có thể gửi đánh giá cho sự kiện này.',
+  cannot_rate_own_session: 'Bạn không thể tự đánh giá phiên trình bày của chính mình.',
+  attendance_required_for_feedback:
+    'Bạn cần được ghi nhận check-in tại sự kiện để có thể gửi đánh giá.',
+  invalid_scope: 'Phạm vi lọc đánh giá không hợp lệ.',
+  invalid_rating: 'Mức sao lọc không hợp lệ (chọn từ 1 đến 5 sao).',
+
+  // v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots
+  approval_priority_violation:
+    'Không thể duyệt vượt thứ tự ưu tiên khi còn ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt.',
+  over_capacity_confirmation_required:
+    'Số lượng đưa lên xét duyệt vượt quá số chỗ xem xét thường đang trống; cần xác nhận tường minh.',
+  pending_backlog_limit_reached:
+    'Số lượng đơn chờ duyệt chung đã chạm giới hạn tồn đọng tối đa của sự kiện.',
+  capacity_exceeds_venue_limit:
+    'Tổng sức chứa hiệu lực (gồm sức chứa thường và suất bổ sung) vượt quá trần sức chứa vật lý của địa điểm.',
+  extra_slot_already_allocated:
+    'Ứng viên này đã được cấp suất bổ sung đang hoạt động cho sự kiện.',
+  extra_slot_ineligible_status:
+    'Chỉ có thể cấp suất bổ sung cho bản ghi đang trong danh sách chờ hoặc đang chờ duyệt.',
+  extra_slot_not_revocable:
+    'Không thể thu hồi suất bổ sung vì phân bổ không còn ở trạng thái đang mở chờ duyệt.',
+  invalid_lifecycle: 'Bộ lọc vòng đời không hợp lệ.',
+  invalid_queue_category: 'Bộ lọc phân loại hàng đợi không hợp lệ.',
+
+  // Wave 2: Event Banners, Email Change & Deactivation, Cloning, Roster CSV, Speaker Lifecycle, Ops, Audit & Manual Email
+  concurrent_upload_in_progress:
+    'Đang có một lần tải ảnh bìa sự kiện chưa hoàn tất. Vui lòng chờ giây lát và thử lại.',
+  banner_upload_in_progress:
+    'Đang có một lần tải ảnh bìa sự kiện chưa hoàn tất. Vui lòng chờ giây lát và thử lại.',
+  precondition_failed:
+    'Dữ liệu vừa được cập nhật ở nơi khác. Vui lòng làm mới trang để lấy phiên bản mới nhất trước khi thử lại.',
+  banner_version_conflict:
+    'Ảnh bìa sự kiện vừa được cập nhật ở nơi khác. Vui lòng làm mới dữ liệu sự kiện và thử lại.',
+  banner_unavailable: 'Ảnh bìa sự kiện hiện không khả dụng trên hệ thống lưu trữ.',
+  account_deactivated: 'Tài khoản đã được đóng.',
+  cannot_deactivate_last_admin: 'Không thể đóng tài khoản của Admin hoạt động cuối cùng.',
+  same_as_current: 'Email mới phải khác địa chỉ email hiện tại của bạn.',
+  starts_in_past: 'Thời gian bắt đầu phải ở tương lai.',
+  after_starts_at: 'Thời gian kết thúc phải sau thời gian bắt đầu.',
+  timestamp_overflow: 'Mốc thời gian vượt giới hạn hỗ trợ của hệ thống.',
+  invalid_include: 'Phạm vi xuất danh sách CSV không hợp lệ.',
+  invalid_type: 'Loại người tham gia lọc không hợp lệ.',
+  invalid_action: 'Loại hành động lọc không hợp lệ.',
+  invalid_target_type: 'Loại đối tượng lọc không hợp lệ.',
+  invalid_uuid: 'Định dạng mã định danh (UUID) không hợp lệ.',
+  after_from: 'Mốc thời gian kết thúc phải sau hoặc bằng mốc thời gian bắt đầu.',
+  file_integrity_mismatch:
+    'Tệp tài liệu trên kho lưu trữ không còn khớp chữ ký toàn vẹn ban đầu. Vui lòng liên hệ Ban tổ chức hoặc tải lại tệp mới.',
+  test_recipient_restricted:
+    'Môi trường hiện tại chỉ cho phép gửi email thử nghiệm đến địa chỉ của Quản trị viên đang hoạt động.',
+  user_not_active: 'Tài khoản người nhận hiện không ở trạng thái hoạt động.',
+  already_verified: 'Tài khoản này đã xác nhận email trước đó.',
+  user_email_not_verified:
+    'Người nhận chưa xác nhận địa chỉ email nên chưa đủ điều kiện nhận loại email này.',
+  email_ownership_already_proven: 'Người dùng này đã xác minh quyền sở hữu hộp thư trước đó.',
+  email_ownership_unproven:
+    'Chính sách hiện hành yêu cầu người nhận phải xác minh quyền sở hữu hộp thư trước khi gửi loại email này.',
+  recipient_opted_out: 'Người nhận đã từ chối nhận thông báo sự kiện mới qua email.',
+  event_status_mismatch: 'Trạng thái hiện tại của sự kiện không phù hợp với loại email đã chọn.',
+  event_already_started: 'Sự kiện đã bắt đầu nên không thể gửi loại thông báo này.',
+  participation_not_found: 'Người dùng chưa có bản ghi tham gia phù hợp cho sự kiện này.',
+  participation_status_mismatch:
+    'Trạng thái đăng ký hoặc đề xuất của người nhận không khớp với loại email đã chọn.',
+  fallback_not_unavailable: 'Bản ghi dự phòng của diễn giả không ở trạng thái không khả dụng.',
+  email_already_in_flight: 'Email này đang nằm trong hàng đợi hoặc đang được gửi.',
+  outbox_already_in_flight: 'Đợt gửi thông báo sự kiện này đang nằm trong hàng đợi xử lý.',
 
   // Raw HTTP status fallbacks (e.g. non-JSON proxy responses like 413/408/502/504)
   http_408: 'Yêu cầu quá thời gian chờ. Vui lòng kiểm tra lại trạng thái trước khi thử lại.',
@@ -132,6 +222,27 @@ const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {
   contains_nul: 'Nội dung chứa ký tự không hợp lệ.',
 };
 
+export function readErrorNumber(
+  errors: Record<string, unknown> | undefined,
+  key: string,
+): number | null {
+  if (!errors) return null;
+  const raw = errors[key];
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw === 'string' && raw.trim() !== '') {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (Array.isArray(raw) && raw.length > 0) {
+    const first = raw[0] as Partial<FieldValidationError> | undefined;
+    if (typeof first?.code === 'string' && first.code.trim() !== '') {
+      const parsed = Number(first.code);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  }
+  return null;
+}
+
 function getContextualErrorMessage(err: ApiError): string | null {
   const reason =
     err.errors && typeof err.errors.reason === 'string' ? err.errors.reason : null;
@@ -139,7 +250,7 @@ function getContextualErrorMessage(err: ApiError): string | null {
   if (err.code === 'event_not_open_for_registration' && reason) {
     switch (reason) {
       case 'started':
-        return 'Sự kiện đã bắt đầu nên không thể phê duyệt đơn đăng ký.';
+        return 'Sự kiện đã bắt đầu nên không thể thực hiện thao tác phê duyệt hoặc điều chỉnh sức chứa.';
       case 'registration_closed':
         return 'Đã quá thời hạn nộp đơn đăng ký tham dự.';
       case 'cancelled':
@@ -157,12 +268,25 @@ function getContextualErrorMessage(err: ApiError): string | null {
         return 'Sự kiện này không mở nhận đăng ký diễn giả.';
       case 'closed':
         return 'Đã quá thời hạn nộp đề xuất diễn giả.';
+      case 'started':
+        return 'Sự kiện đã bắt đầu nên không thể thực hiện thao tác này.';
       case 'cancelled':
         return 'Sự kiện đã bị hủy.';
       case 'completed':
         return 'Sự kiện đã kết thúc.';
       default:
         break;
+    }
+  }
+
+  if (err.code === 'rate_limited' || err.code === 'too_many_requests') {
+    const secs =
+      readErrorNumber(err.errors, 'retry_after_seconds') ??
+      (typeof err.retryAfterSeconds === 'number' && Number.isFinite(err.retryAfterSeconds)
+        ? err.retryAfterSeconds
+        : null);
+    if (secs !== null && secs > 0) {
+      return `Bạn thao tác quá nhanh. Vui lòng thử lại sau ${secs} giây.`;
     }
   }
 
@@ -204,6 +328,108 @@ function getContextualErrorMessage(err: ApiError): string | null {
         return 'Sự kiện đã qua thời gian kết thúc nên cổng check-in đã đóng.';
       default:
         break;
+    }
+  }
+
+  if (err.code === 'session_schedule_out_of_bounds') {
+    const count =
+      err.errors && typeof err.errors.out_of_bounds_count === 'number'
+        ? err.errors.out_of_bounds_count
+        : null;
+    if (count !== null && count > 0) {
+      return `Có ${count} phiên trình bày đã duyệt nằm ngoài khung thời gian mới của sự kiện. Vui lòng cập nhật lịch các phiên trước.`;
+    }
+  }
+
+  if (err.code === 'slides_not_available' && reason) {
+    switch (reason) {
+      case 'event_cancelled':
+      case 'cancelled':
+        return 'Sự kiện đã bị hủy nên tài liệu trình bày không khả dụng.';
+      case 'event_not_started':
+      case 'not_started':
+        return 'Tài liệu trình bày chỉ mở tải xuống sau khi sự kiện bắt đầu.';
+      case 'not_shared':
+        return 'Tài liệu trình bày của phiên này hiện chưa được chia sẻ công khai.';
+      default:
+        break;
+    }
+  }
+
+  if (err.code === 'feedback_unavailable' && reason) {
+    switch (reason) {
+      case 'event_cancelled':
+      case 'cancelled':
+        return 'Sự kiện đã bị hủy nên không nhận đánh giá.';
+      case 'event_not_ended':
+      case 'not_ended':
+        return 'Sự kiện chưa kết thúc nên chưa mở cổng đánh giá.';
+      default:
+        break;
+    }
+  }
+
+  if (err.code === 'approval_priority_violation' && err.errors) {
+    const rank = readErrorNumber(err.errors, 'priority_rank');
+    const ahead = readErrorNumber(err.errors, 'ahead_count');
+    if (rank !== null && ahead !== null && ahead > 0) {
+      return `Ứng viên này đang xếp hạng #${rank} (còn ${ahead} ứng viên hợp lệ nộp sớm hơn phía trước). Cần xác nhận duyệt vượt thứ tự ưu tiên kèm lý do.`;
+    }
+  }
+
+  if (err.code === 'over_capacity_confirmation_required' && err.errors) {
+    const cand = readErrorNumber(err.errors, 'candidate_promote_count');
+    const open = readErrorNumber(err.errors, 'open_general_review_slots');
+    const over = readErrorNumber(err.errors, 'over_capacity_count') ?? (cand !== null && open !== null ? Math.max(1, cand - open) : null);
+    if (cand !== null && open !== null && over !== null) {
+      return `Đang yêu cầu chuyển ${cand} người lên chờ duyệt nhưng hiện chỉ còn ${open} chỗ xem xét thường trống (vượt ${over} đơn). Vui lòng xác nhận rõ ràng nếu muốn tiếp tục.`;
+    }
+  }
+
+  if (err.code === 'pending_backlog_limit_reached' && err.errors) {
+    const maxAdd = readErrorNumber(err.errors, 'max_allowed_additional');
+    if (maxAdd !== null) {
+      return maxAdd > 0
+        ? `Số lượng vượt trần tồn đọng đơn chờ duyệt của sự kiện (chỉ có thể chuyển thêm tối đa ${maxAdd} đơn).`
+        : 'Sự kiện đã chạm trần tối đa số đơn chờ duyệt tồn đọng. Hãy xét duyệt các đơn hiện tại trước khi chuyển thêm.';
+    }
+    const cap = readErrorNumber(err.errors, 'effective_pending_cap');
+    if (cap !== null) {
+      return `Số lượng đơn chờ duyệt chung vượt trần tồn đọng tối đa (${cap} đơn) của sự kiện.`;
+    }
+  }
+
+  if (err.code === 'capacity_exceeds_venue_limit' && err.errors) {
+    const limit =
+      readErrorNumber(err.errors, 'venue_capacity_limit') ??
+      readErrorNumber(err.errors, 'effective_venue_limit');
+    const eff = readErrorNumber(err.errors, 'effective_capacity');
+    if (limit !== null && eff !== null) {
+      return `Tổng sức chứa hiệu lực (${eff}) vượt trần sức chứa địa điểm (${limit}).`;
+    }
+    if (limit !== null) {
+      return `Sức chứa vượt quá trần sức chứa vật lý của địa điểm (${limit}).`;
+    }
+  }
+
+  if (err.code === 'capacity_below_registrations' && err.errors) {
+    const gen = readErrorNumber(err.errors, 'general_registered_count');
+    if (gen !== null) {
+      return `Sức chứa thường không được thấp hơn số người tham dự thường đã được xác nhận (${gen}).`;
+    }
+  }
+
+  if (err.code === 'extra_slot_not_revocable' && err.errors) {
+    const current =
+      typeof err.errors.current_status === 'string' ? err.errors.current_status : null;
+    if (current === 'consumed') {
+      return 'Suất bổ sung đã được tiêu thụ để xác nhận tham dự nên không thể thu hồi.';
+    }
+    if (current === 'expired') {
+      return 'Suất bổ sung đã hết hạn khi sự kiện kết thúc nên không thể thu hồi.';
+    }
+    if (current === 'revoked') {
+      return 'Suất bổ sung này đã được thu hồi trước đó.';
     }
   }
 
@@ -251,10 +477,16 @@ export function getCheckInErrorMessage(err: unknown): string {
 export function getFriendlyErrorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.code === 'validation_failed' && err.errors) {
-      for (const value of Object.values(err.errors)) {
+      for (const [field, value] of Object.entries(err.errors)) {
         if (Array.isArray(value) && value.length > 0) {
           const first = value[0] as Partial<FieldValidationError> | string;
           if (typeof first === 'object' && first) {
+            if (
+              (field === 'overall_rating' || field === 'rating') &&
+              (first.code === 'out_of_range' || first.code === 'range')
+            ) {
+              return 'Vui lòng chọn mức đánh giá từ 1 đến 5 sao.';
+            }
             if (first.code && ERROR_MESSAGES[first.code]) {
               return ERROR_MESSAGES[first.code];
             }
@@ -293,6 +525,12 @@ export function extractFieldErrors(err: unknown): Record<string, string> {
       const first = value[0] as Partial<FieldValidationError> | string;
       if (typeof first === 'string') {
         result[field] = first;
+      } else if (
+        first &&
+        (field === 'overall_rating' || field === 'rating') &&
+        (first.code === 'out_of_range' || first.code === 'range')
+      ) {
+        result[field] = 'Vui lòng chọn mức đánh giá từ 1 đến 5 sao.';
       } else if (first && typeof first.message === 'string' && first.message) {
         result[field] = first.message;
       } else if (first && typeof first.code === 'string') {

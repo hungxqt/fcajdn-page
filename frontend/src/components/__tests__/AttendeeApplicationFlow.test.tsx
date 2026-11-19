@@ -19,6 +19,7 @@ const { mockUseAuth } = vi.hoisted(() => ({
 
 vi.mock('../../context/AuthContext', () => ({
   useAuth: mockUseAuth,
+  useOptionalAuth: mockUseAuth,
 }));
 
 function buildPublicEvent(overrides: Record<string, unknown> = {}) {

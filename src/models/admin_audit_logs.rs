@@ -1,0 +1,474 @@
+//! Unified append-only Admin audit log (Finding 11, closing `V53` / `Q51`).
+//!
+//! All entries record inside the mutation's `DatabaseTransaction` (`record_in_tx`), enforce strict
+//! `(action, target_type)` pairing, and reject any PII or credential keys in `metadata`.
+
+use std::str::FromStr;
+
+use loco_rs::prelude::*;
+use sea_orm::{ActiveValue::Set, DatabaseTransaction};
+use serde_json::{json, Map, Value};
+use uuid::Uuid;
+
+pub use super::_entities::admin_audit_logs::{self, ActiveModel, Column, Entity, Model};
+pub type AdminAuditLogs = Entity;
+
+/// Deterministic UUID target for the `email_ownership_policies (id = 1)` singleton (`SMALLINT` PK).
+pub const EMAIL_OWNERSHIP_POLICY_TARGET_PID: Uuid = Uuid::from_u128(1);
+
+const FORBIDDEN_METADATA_KEYS: &[&str] = &[
+    "email",
+    "actor_email",
+    "target_email",
+    "recipient_email",
+    "pending_email",
+    "password",
+    "password_hash",
+    "token",
+    "raw_token",
+    "token_hash",
+    "api_key",
+    "secret",
+    "ip",
+    "ip_address",
+    "remote_addr",
+    "online_url",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditTargetType {
+    User,
+    Event,
+    Registration,
+    Policy,
+}
+
+impl AuditTargetType {
+    pub const ALL: [&'static str; 4] = ["user", "event", "registration", "policy"];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Event => "event",
+            Self::Registration => "registration",
+            Self::Policy => "policy",
+        }
+    }
+}
+
+impl FromStr for AuditTargetType {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "user" => Ok(Self::User),
+            "event" => Ok(Self::Event),
+            "registration" => Ok(Self::Registration),
+            "policy" => Ok(Self::Policy),
+            _ => Err("unknown admin audit target_type"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuditAction {
+    UserRoleChanged,
+    UserSuspended,
+    UserReactivated,
+    UserVerifiedByAdmin,
+    EventPublished,
+    EventCancelled,
+    EventDraftDeleted,
+    WaitlistPromoted,
+    PolicyEmailOwnershipUpdated,
+}
+
+impl AuditAction {
+    pub const ALL: [&'static str; 9] = [
+        "user.role_changed",
+        "user.suspended",
+        "user.reactivated",
+        "user.verified_by_admin",
+        "event.published",
+        "event.cancelled",
+        "event.draft_deleted",
+        "waitlist.promoted",
+        "policy.email_ownership_updated",
+    ];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UserRoleChanged => "user.role_changed",
+            Self::UserSuspended => "user.suspended",
+            Self::UserReactivated => "user.reactivated",
+            Self::UserVerifiedByAdmin => "user.verified_by_admin",
+            Self::EventPublished => "event.published",
+            Self::EventCancelled => "event.cancelled",
+            Self::EventDraftDeleted => "event.draft_deleted",
+            Self::WaitlistPromoted => "waitlist.promoted",
+            Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
+        }
+    }
+
+    #[must_use]
+    pub const fn target_type(self) -> AuditTargetType {
+        match self {
+            Self::UserRoleChanged
+            | Self::UserSuspended
+            | Self::UserReactivated
+            | Self::UserVerifiedByAdmin => AuditTargetType::User,
+            Self::EventPublished | Self::EventCancelled | Self::EventDraftDeleted => {
+                AuditTargetType::Event
+            }
+            Self::WaitlistPromoted => AuditTargetType::Registration,
+            Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
+        }
+    }
+}
+
+impl FromStr for AuditAction {
+    type Err = &'static str;
+
+    fn from_str(s: &str) -> std::result::Result<Self, Self::Err> {
+        match s {
+            "user.role_changed" => Ok(Self::UserRoleChanged),
+            "user.suspended" => Ok(Self::UserSuspended),
+            "user.reactivated" => Ok(Self::UserReactivated),
+            "user.verified_by_admin" => Ok(Self::UserVerifiedByAdmin),
+            "event.published" => Ok(Self::EventPublished),
+            "event.cancelled" => Ok(Self::EventCancelled),
+            "event.draft_deleted" => Ok(Self::EventDraftDeleted),
+            "waitlist.promoted" => Ok(Self::WaitlistPromoted),
+            "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
+            _ => Err("unknown admin audit action"),
+        }
+    }
+}
+
+/// Strongly typed zero-PII/zero-secret metadata payloads for audited Admin mutations.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuditPayload {
+    UserRoleChanged {
+        from_role: &'static str,
+        to_role: &'static str,
+    },
+    UserSuspended {
+        reason: String,
+    },
+    UserReactivated {
+        reason: Option<String>,
+    },
+    UserVerifiedByAdmin {
+        verification_audit_id: Uuid,
+        reason: Option<String>,
+    },
+    EventPublished {
+        title: String,
+    },
+    EventCancelled {
+        title: String,
+        reason: String,
+    },
+    EventDraftDeleted {
+        title: String,
+    },
+    WaitlistPromoted {
+        event_pid: Uuid,
+        applicant_user_id: Uuid,
+        override_fifo: bool,
+        promoted_mode: &'static str,
+        reason: Option<String>,
+    },
+    PolicyEmailOwnershipUpdated {
+        reset_change: Option<(bool, bool)>,
+        event_change: Option<(bool, bool)>,
+    },
+}
+
+impl AuditPayload {
+    #[must_use]
+    pub const fn action(&self) -> AuditAction {
+        match self {
+            Self::UserRoleChanged { .. } => AuditAction::UserRoleChanged,
+            Self::UserSuspended { .. } => AuditAction::UserSuspended,
+            Self::UserReactivated { .. } => AuditAction::UserReactivated,
+            Self::UserVerifiedByAdmin { .. } => AuditAction::UserVerifiedByAdmin,
+            Self::EventPublished { .. } => AuditAction::EventPublished,
+            Self::EventCancelled { .. } => AuditAction::EventCancelled,
+            Self::EventDraftDeleted { .. } => AuditAction::EventDraftDeleted,
+            Self::WaitlistPromoted { .. } => AuditAction::WaitlistPromoted,
+            Self::PolicyEmailOwnershipUpdated { .. } => AuditAction::PolicyEmailOwnershipUpdated,
+        }
+    }
+
+    #[must_use]
+    pub fn into_metadata(self) -> Value {
+        match self {
+            Self::UserRoleChanged { from_role, to_role } => json!({
+                "from_role": from_role,
+                "to_role": to_role,
+            }),
+            Self::UserSuspended { reason } => json!({
+                "reason": reason,
+            }),
+            Self::UserReactivated { reason } => {
+                let mut map = Map::new();
+                if let Some(r) = reason {
+                    map.insert("reason".to_string(), Value::String(r));
+                }
+                Value::Object(map)
+            }
+            Self::UserVerifiedByAdmin {
+                verification_audit_id,
+                reason,
+            } => {
+                let mut map = Map::new();
+                map.insert(
+                    "verification_audit_id".to_string(),
+                    Value::String(verification_audit_id.to_string()),
+                );
+                if let Some(r) = reason {
+                    map.insert("reason".to_string(), Value::String(r));
+                }
+                Value::Object(map)
+            }
+            Self::EventPublished { title } | Self::EventDraftDeleted { title } => json!({
+                "title": title,
+            }),
+            Self::EventCancelled { title, reason } => json!({
+                "title": title,
+                "reason": reason,
+            }),
+            Self::WaitlistPromoted {
+                event_pid,
+                applicant_user_id,
+                override_fifo,
+                promoted_mode,
+                reason,
+            } => {
+                let mut map = Map::new();
+                map.insert(
+                    "event_pid".to_string(),
+                    Value::String(event_pid.to_string()),
+                );
+                map.insert(
+                    "applicant_user_id".to_string(),
+                    Value::String(applicant_user_id.to_string()),
+                );
+                map.insert("override_fifo".to_string(), Value::Bool(override_fifo));
+                map.insert(
+                    "promoted_mode".to_string(),
+                    Value::String(promoted_mode.to_string()),
+                );
+                if let Some(r) = reason {
+                    map.insert("reason".to_string(), Value::String(r));
+                }
+                Value::Object(map)
+            }
+            Self::PolicyEmailOwnershipUpdated {
+                reset_change,
+                event_change,
+            } => {
+                let mut changes = Map::new();
+                if let Some((from, to)) = reset_change {
+                    changes.insert(
+                        "require_email_ownership_for_password_reset".to_string(),
+                        json!({ "from": from, "to": to }),
+                    );
+                }
+                if let Some((from, to)) = event_change {
+                    changes.insert(
+                        "require_email_ownership_for_event_emails".to_string(),
+                        json!({ "from": from, "to": to }),
+                    );
+                }
+                json!({ "changes": Value::Object(changes) })
+            }
+        }
+    }
+}
+
+fn contains_forbidden_key(value: &Value) -> Option<&str> {
+    match value {
+        Value::Object(map) => {
+            for (k, v) in map {
+                let lower = k.to_ascii_lowercase();
+                if FORBIDDEN_METADATA_KEYS.contains(&lower.as_str()) {
+                    return Some(k.as_str());
+                }
+                if let Some(found) = contains_forbidden_key(v) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        Value::Array(items) => {
+            for item in items {
+                if let Some(found) = contains_forbidden_key(item) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+pub fn validate_metadata_object(metadata: &Value) -> std::result::Result<(), DbErr> {
+    if !metadata.is_object() {
+        return Err(DbErr::Custom(
+            "admin_audit_logs metadata must be a JSON object".to_string(),
+        ));
+    }
+    if let Some(bad_key) = contains_forbidden_key(metadata) {
+        return Err(DbErr::Custom(format!(
+            "admin_audit_logs metadata contains forbidden key: {bad_key}"
+        )));
+    }
+    Ok(())
+}
+
+#[async_trait::async_trait]
+impl ActiveModelBehavior for ActiveModel {
+    async fn before_save<C>(self, _db: &C, insert: bool) -> std::result::Result<Self, DbErr>
+    where
+        C: ConnectionTrait,
+    {
+        if !insert {
+            return Err(DbErr::Custom("admin_audit_logs is append-only".to_string()));
+        }
+
+        let mut this = self;
+        if !this.pid.is_set() {
+            this.pid = Set(Uuid::new_v4());
+        }
+        if !this.metadata.is_set() {
+            this.metadata = Set(json!({}));
+        }
+
+        let action_str = this
+            .action
+            .try_as_ref()
+            .ok_or_else(|| DbErr::Custom("admin_audit_logs action is required".to_string()))?;
+        let action = AuditAction::from_str(action_str)
+            .map_err(|e| DbErr::Custom(format!("{e}: {action_str}")))?;
+
+        let target_type_str = this
+            .target_type
+            .try_as_ref()
+            .ok_or_else(|| DbErr::Custom("admin_audit_logs target_type is required".to_string()))?;
+        if target_type_str != action.target_type().as_str() {
+            return Err(DbErr::Custom(format!(
+                "admin_audit_logs target_type '{target_type_str}' mismatches action '{}'",
+                action.as_str()
+            )));
+        }
+
+        if let Some(metadata) = this.metadata.try_as_ref() {
+            validate_metadata_object(metadata)?;
+        }
+
+        Ok(this)
+    }
+}
+
+impl Model {
+    /// Insert one append-only audit row inside the caller's open `DatabaseTransaction`.
+    ///
+    /// # Errors
+    /// Propagates any database or validation error so the enclosing transaction rolls back cleanly.
+    pub async fn record_in_tx(
+        tx: &DatabaseTransaction,
+        actor_user_id: i64,
+        target_pid: Uuid,
+        payload: AuditPayload,
+    ) -> std::result::Result<Self, DbErr> {
+        let action = payload.action();
+        let target_type = action.target_type();
+        let metadata = payload.into_metadata();
+        ActiveModel {
+            actor_user_id: Set(actor_user_id),
+            action: Set(action.as_str().to_string()),
+            target_type: Set(target_type.as_str().to_string()),
+            target_pid: Set(target_pid),
+            metadata: Set(metadata),
+            ..Default::default()
+        }
+        .insert(tx)
+        .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn singleton_policy_target_pid_is_canonical() {
+        assert_eq!(
+            EMAIL_OWNERSHIP_POLICY_TARGET_PID.to_string(),
+            "00000000-0000-0000-0000-000000000001"
+        );
+    }
+
+    #[test]
+    fn all_payloads_produce_clean_metadata_objects() {
+        let event_pid = Uuid::new_v4();
+        let user_pid = Uuid::new_v4();
+        let audit_pid = Uuid::new_v4();
+        let payloads = [
+            AuditPayload::UserRoleChanged {
+                from_role: "user",
+                to_role: "admin",
+            },
+            AuditPayload::UserSuspended {
+                reason: "Spam".to_string(),
+            },
+            AuditPayload::UserReactivated { reason: None },
+            AuditPayload::UserVerifiedByAdmin {
+                verification_audit_id: audit_pid,
+                reason: Some("ID checked".to_string()),
+            },
+            AuditPayload::EventPublished {
+                title: "Meetup".to_string(),
+            },
+            AuditPayload::EventCancelled {
+                title: "Meetup".to_string(),
+                reason: "Weather".to_string(),
+            },
+            AuditPayload::EventDraftDeleted {
+                title: "Draft".to_string(),
+            },
+            AuditPayload::WaitlistPromoted {
+                event_pid,
+                applicant_user_id: user_pid,
+                override_fifo: true,
+                promoted_mode: "admin_override",
+                reason: Some("Guest".to_string()),
+            },
+            AuditPayload::PolicyEmailOwnershipUpdated {
+                reset_change: Some((true, false)),
+                event_change: None,
+            },
+        ];
+
+        assert_eq!(payloads.len(), AuditAction::ALL.len());
+        for p in payloads {
+            let meta = p.into_metadata();
+            validate_metadata_object(&meta).expect("metadata must be zero-PII object");
+        }
+    }
+
+    #[test]
+    fn metadata_validator_rejects_non_objects_and_forbidden_keys() {
+        assert!(validate_metadata_object(&json!(["bad"])).is_err());
+        assert!(validate_metadata_object(&json!("bad")).is_err());
+        assert!(validate_metadata_object(&json!({ "email": "a@b.c" })).is_err());
+        assert!(
+            validate_metadata_object(&json!({ "nested": { "online_url": "https://x" } })).is_err()
+        );
+        assert!(validate_metadata_object(&json!({ "items": [{ "token": "abc" }] })).is_err());
+    }
+}

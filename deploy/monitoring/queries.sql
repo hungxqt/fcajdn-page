@@ -137,7 +137,15 @@ SELECT
       AND ((p.status = 'rejected'  AND s.reviewed_at  < now() - interval '31 days')
         OR (p.status = 'withdrawn' AND p.cancelled_at < now() - interval '31 days')
         OR (e.status = 'cancelled' AND e.cancelled_at < now() - interval '31 days')
-        OR (e.status = 'completed' AND p.status = 'pending' AND e.completed_at < now() - interval '31 days'))) AS overdue_retention_active_files;
+        OR (e.status = 'completed' AND p.status = 'pending' AND e.completed_at < now() - interval '31 days'))) AS overdue_retention_active_files,
+  (SELECT COUNT(*) FROM speaker_submission_files
+    WHERE status = 'active'
+      AND etag IS NULL
+      AND completed_at >= COALESCE(
+        (SELECT to_timestamp(applied_at) FROM seaql_migrations
+          WHERE version = 'm20261118_150000_add_etag_to_speaker_submission_files'),
+        'infinity'::timestamptz
+      )) AS post_v26_active_without_etag;
 
 -- 9. Section 19.3.6 attendee application invariants (v1.4) [Target: 0 across all four counts]
 SELECT
@@ -163,18 +171,25 @@ SELECT
      HAVING count(*) > 1
    ) AS dupes) AS active_participation_duplicates;
 
--- 10. Pending attendee application queue metrics (v1.4, design 10.14 & 19.3.6 (5))
+-- 10. Pending attendee application queue metrics (v1.4, design 10.14, 19.3.6 (5) & v1.10 FR-FAIR-05)
 -- v1.7: a row promoted off the waiting list ages from promoted_at.
+-- v1.10: excludes started/past/non-published events and non-active users so historical rows never skew operational age.
 SELECT
   COUNT(*) AS pending_application_count,
-  MIN(COALESCE(a.promoted_at, p.registered_at)) AS oldest_pending_at,
+  MIN(COALESCE(a.promoted_at, a.submitted_at, p.registered_at)) AS oldest_pending_at,
   COALESCE(
-    EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, p.registered_at))))::bigint,
+    EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, a.submitted_at, p.registered_at))))::bigint,
     0
   ) AS pending_oldest_age_secs
 FROM event_participations p
+JOIN events e ON e.id = p.event_id
+JOIN users u ON u.id = p.user_id
 LEFT JOIN attendee_applications a ON a.participation_id = p.id
-WHERE p.participation_type = 'attendee' AND p.status = 'pending';
+WHERE p.participation_type = 'attendee'
+  AND p.status = 'pending'
+  AND e.status = 'published'
+  AND e.starts_at > now()
+  AND u.status = 'active';
 
 -- 11. Attendee reapplication limit check (v1.4, design 19.3.6 (6)) [INFORMATIONAL ONLY: default limit = 5]
 SELECT event_id, user_id, count(*) AS attempts
@@ -313,10 +328,9 @@ SELECT
   (SELECT COUNT(*) FROM email_ownership_policies WHERE id <> 1) AS policy_non_singleton_rows,
   (SELECT COUNT(*) FROM email_ownership_policy_audits WHERE old_value = new_value) AS policy_noop_audit_rows;
 
--- 16. v1.7 Waiting List & Attendee Fallback reconciliation (design 19.3.7, PLAN D15) [Target: 0 across all counts]
---  a) promotion_stall: published future event with an open review slot
---     (capacity - registered_count - active pending) > 0 while an active user is still waitlisted
---     (no trigger fired, e.g. a pending applicant was suspended): run API-68 promote-next.
+-- 16. v1.7 / v1.10 Waiting List & Attendee Fallback reconciliation (design 19.3.7, 19.3.10) [Target: 0 across all counts]
+--  a) promotion_stall: published future event with an open general review slot
+--     (capacity - general_registered_count - eligible_general_pending) > 0 while an active user is still waitlisted.
 --  b) fallback_stuck: intent still 'requested' although the speaker row is already 'rejected'.
 --  c) fallback_link_mismatch: activated intent whose participation's application does not point
 --     back to the same speaker submission.
@@ -325,10 +339,14 @@ SELECT
 SELECT
   (SELECT COUNT(*) FROM events e
     WHERE e.status = 'published' AND e.starts_at > now()
-      AND e.capacity - e.registered_count - (
+      AND e.capacity - e.general_registered_count - (
             SELECT COUNT(*) FROM event_participations p JOIN users u ON u.id = p.user_id
              WHERE p.event_id = e.id AND p.participation_type = 'attendee'
-               AND p.status = 'pending' AND u.status = 'active') > 0
+               AND p.status = 'pending' AND u.status = 'active'
+               AND NOT EXISTS (
+                 SELECT 1 FROM event_extra_slot_allocations esa
+                  WHERE esa.participation_id = p.id AND esa.status = 'allocated'
+               )) > 0
       AND EXISTS (
             SELECT 1 FROM event_participations p JOIN users u ON u.id = p.user_id
              WHERE p.event_id = e.id AND p.participation_type = 'attendee'
@@ -345,3 +363,109 @@ SELECT
      LEFT JOIN attendee_applications a ON a.participation_id = p.id
     WHERE p.participation_type = 'attendee' AND p.status = 'waitlisted'
       AND (a.id IS NULL OR a.waitlisted_at IS NULL)) AS waitlisted_without_application;
+
+-- 17. Wave 1 lifecycle, agenda/slide-sharing, 24h reminder & post-event feedback invariants (v1.9, design 19.3.9) [Target: 0 across all counts]
+SELECT
+  (SELECT COUNT(*)
+     FROM events e
+    WHERE e.status = 'cancelled'
+      AND e.cancelled_at > now() - interval '30 days'
+      AND e.cancelled_at >= COALESCE(
+        (SELECT to_timestamp(applied_at) FROM seaql_migrations
+          WHERE version = 'm20261801_000001_speaker_and_event_lifecycle_notifications'),
+        '-infinity'::timestamptz
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM outbox_events o
+         WHERE o.dedupe_key = 'event.cancelled:' || e.id::text
+      )) AS cancelled_without_outbox,
+  (SELECT COUNT(*)
+     FROM speaker_submissions s
+     JOIN event_participations p ON p.id = s.participation_id
+     JOIN events e ON e.id = p.event_id
+    WHERE p.participation_type = 'speaker'
+      AND p.status = 'approved'
+      AND s.session_starts_at IS NOT NULL
+      AND (s.session_starts_at < e.starts_at OR s.session_ends_at > e.ends_at)) AS out_of_bounds_approved_sessions,
+  (SELECT COUNT(*)
+     FROM speaker_submissions s
+    WHERE s.admin_share_slides_approved = true
+      AND NOT EXISTS (
+        SELECT 1 FROM speaker_submission_files f
+         WHERE f.submission_id = s.id AND f.status = 'active'
+      )) AS approved_slide_share_without_active_file,
+  (SELECT COUNT(*)
+     FROM events e
+    WHERE e.status = 'published'
+      AND e.starts_at > now() + interval '1 hour'
+      AND e.starts_at <= now() + interval '23 hours'
+      AND NOT EXISTS (
+        SELECT 1 FROM outbox_events o
+         WHERE o.dedupe_key = 'event.reminder_24h:' || e.id::text
+      )) AS missing_reminder_24h_outbox,
+  (SELECT COUNT(*)
+     FROM event_feedbacks ef
+     LEFT JOIN event_participations ep ON ep.id = ef.participation_id
+    WHERE ep.id IS NULL
+       OR ep.event_id <> ef.event_id
+       OR ep.user_id <> ef.user_id
+       OR ep.participation_type <> 'attendee'
+       OR ep.status <> 'registered') AS invalid_event_feedback_rows,
+  (SELECT COUNT(*)
+     FROM speaker_session_feedbacks sf
+     JOIN speaker_submissions s ON s.id = sf.submission_id
+     JOIN event_participations sp ON sp.id = s.participation_id
+     LEFT JOIN event_participations ap ON ap.id = sf.attendee_participation_id
+    WHERE sp.event_id <> sf.event_id
+       OR sp.participation_type <> 'speaker'
+       OR sp.status <> 'approved'
+       OR sp.user_id = sf.user_id
+       OR ap.id IS NULL
+       OR ap.event_id <> sf.event_id
+       OR ap.user_id <> sf.user_id
+       OR ap.participation_type <> 'attendee'
+       OR ap.status <> 'registered') AS invalid_or_self_rated_session_feedback_rows;
+
+-- 18. v1.10 two-ledger capacity, targeted extra-slot & approval priority audit invariants (design 19.3.10) [Target: 0 across all six counts]
+SELECT
+  (SELECT COUNT(*) FROM (
+     SELECT e.id
+       FROM events e
+       LEFT JOIN event_participations p
+         ON p.event_id = e.id AND p.participation_type = 'attendee' AND p.status = 'registered'
+      GROUP BY e.id
+     HAVING e.general_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'general')
+         OR e.extra_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'targeted_extra')
+         OR e.registered_count <> e.general_registered_count + e.extra_registered_count
+         OR e.general_registered_count > e.capacity
+  ) AS drift_unified) AS unified_capacity_counter_drift_events,
+  (SELECT COUNT(*) FROM (
+     SELECT e.id
+       FROM events e
+       LEFT JOIN event_extra_slot_allocations esa ON esa.event_id = e.id
+      GROUP BY e.id
+     HAVING e.allocated_extra_count <> COUNT(esa.id) FILTER (WHERE esa.status = 'allocated')
+         OR e.extra_registered_count <> COUNT(esa.id) FILTER (WHERE esa.status = 'consumed')
+  ) AS drift_extra) AS extra_slot_counter_drift_events,
+  (SELECT COUNT(*)
+     FROM event_extra_slot_allocations esa
+     JOIN event_participations ep ON ep.id = esa.participation_id
+    WHERE esa.event_id <> ep.event_id
+       OR esa.beneficiary_user_id <> ep.user_id
+       OR ep.participation_type <> 'attendee'
+       OR (esa.status = 'allocated' AND ep.status <> 'pending')
+       OR (esa.status = 'consumed' AND (ep.status <> 'registered' OR ep.capacity_source <> 'targeted_extra'))
+       OR (esa.status = 'released_cancelled' AND ep.capacity_source <> 'targeted_extra')) AS inconsistent_extra_slot_binding_rows,
+  (SELECT COUNT(*)
+     FROM event_extra_slot_allocations esa
+     JOIN events e ON e.id = esa.event_id
+    WHERE e.status IN ('cancelled', 'completed')
+      AND esa.status = 'allocated') AS dangling_allocated_extra_slots_on_closed_events,
+  (SELECT COUNT(*)
+     FROM attendee_applications aa
+     FULL OUTER JOIN attendee_approval_priority_audits apa ON apa.selected_application_id = aa.id
+    WHERE COALESCE(aa.approval_priority_overridden, false) <> (apa.id IS NOT NULL)) AS priority_override_audit_mismatch_rows,
+  (SELECT COUNT(*)
+     FROM event_tickets et
+     JOIN event_participations ep ON ep.id = et.participation_id
+    WHERE ep.status IN ('waitlisted', 'pending')) AS premature_tickets_on_unconfirmed_rows;

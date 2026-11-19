@@ -1,6 +1,6 @@
 # Runbook: Event Tickets & Admin Check-in
 
-Matches `docs/SYSTEM_DESIGN.md` (sections `0.16`, `1.10`, `2.10`, `5.11`, `6.18`, `8.22`, `11.22`, `14.12`, `15.12`, `16.11`, `18.9`, `19.2.7`, `19.3.8`), `docs/UI_DESIGN/DESIGN.md`, and `docs/superpowers/plans/2026-11-17-ticket-check-in.md`.
+Matches `docs/SYSTEM_DESIGN.md` (sections `0.16`, `0.17`, `1.10`, `1.11`, `2.10`, `2.11`, `5.11`, `5.12`, `6.18`, `6.19`, `8.22`, `8.23`, `11.22`, `11.23`, `14.12`, `14.13`, `15.12`, `15.13`, `16.11`, `16.12`, `18.9`, `18.10`, `19.2.7`, `19.2.8`, `19.3.8`, `19.3.9`), `docs/UI_DESIGN/DESIGN.md`, `docs/superpowers/plans/2026-11-17-ticket-check-in.md`, and `docs/superpowers/plans/2026-11-17-attendance-and-no-show-insights.md`.
 
 ---
 
@@ -134,8 +134,30 @@ If an admin tapped *"Don't Allow"* / *"Block"* or the camera fails to open:
 - **Decoupled from registration status & capacity**:
   - Checking someone in **does not** mutate `event_participations.status` (there is no `checked_in` participation status) and **never** increments or decrements `events.registered_count` or `events.approved_speaker_count`.
   - `API-72` `summary` (`checked_in_total`, `checked_in_attendees`, `checked_in_speakers`) reflects **historical physical/admin attendance** for the event (role derived from the ticket's participation), not current active registration capacity.
-- **Post-check-in cancellation or suspension**:
-  - If a participant checks in and later cancels their registration, withdraws their speaker submission, or has their account suspended, their historical `event_check_ins` row **remains intact and counted** in `API-72`, while any subsequent attempt to check in again with an ineligible ticket or suspended account is blocked (`409 participation_ineligible` / `409 participant_suspended`).
+- **Post-check-in cancellation, speaker revocation, suspension, or self-deactivation**:
+  - If a participant checks in and later cancels their registration (`API-20`), withdraws their speaker submission (`API-25`), has their approved talk revoked by an Admin (`API-98`, `approved -> revoked`), has their account suspended (`API-45`), or closes their own account (`API-95`, `status = 'deactivated'`), their historical `event_check_ins` row **remains intact and counted** in `API-72`, while any subsequent attempt to check in again with an ineligible/revoked ticket or inactive account is blocked (`409 participation_ineligible` / `409 participant_suspended`).
+- **Venue Security Desk CSV Guest-List Export (`v1.11` Wave 2, `API-97`)**:
+  - When a physical venue or office building requires an offline security-desk roster ahead of or after an event, Admins can export `GET /api/v1/admin/events/{event_id}/roster.csv` (`include=confirmed` default or `include=all`) from `/admin/events/:eventId` (`"Xuất CSV khách mời"`), emitting UTF-8 BOM + OWASP formula-injection-sanitized RFC 4180 CSV containing `name,email,participation_type,status,effective_status,topic_title,ticket_code,checked_in_at,registered_at` (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`).
+
+### 8.1 Phase 2 Companion: Admin Attendance History & Cutover-Safe No-Show Insights (`v1.9` Wave 1 Feature 4)
+
+Building directly on `event_tickets` and `event_check_ins`, Wave 1 Feature 4 (`docs/superpowers/plans/2026-11-17-attendance-and-no-show-insights.md`) adds a leading-`user_id` composite index (`ix_event_check_ins_user_time ON event_check_ins (user_id, checked_in_at DESC, id DESC)`) and surfaces attendance reliability across Admin review workflows:
+
+1. **Four-Condition Cutover-Safe & Unscanned-Event-Safe `no_show` Rule (Zero False Positives)**:
+   A past participation (`ep`) is counted in `tracked_completed_registered_count` — and counted in **`no_show_count`** when lacking a matching `(event_id, user_id)` row in `event_check_ins` — **if and only if all 4 conditions hold**:
+   - **(1) Confirmed Attendee Seat**: `ep.participation_type = 'attendee' AND ep.status = 'registered'` *(applicants who cancelled before `cancellation_deadline` freed their seat for the waiting list and are **never** counted as no-shows; `pending`, `waitlisted`, and `rejected` rows are excluded)*.
+   - **(2) Completed Event**: `e.status = 'completed'` *(upcoming, ongoing `published`, and `cancelled` events are never counted toward `no_show_count`)*.
+   - **(3) Post-Cutover Issued Ticket**: `EXISTS (SELECT 1 FROM event_tickets t WHERE t.participation_id = ep.id)` *(excludes every historical event completed before `v1.8` ticket issuance existed, since `backfill_event_tickets` only backfills events with `ends_at > now()`)*.
+   - **(4) Door Check-in Operated at Event**: `EXISTS (SELECT 1 FROM event_check_ins ci_any WHERE ci_any.event_id = e.id)` *(proves staff actually ran check-in for that event — ensuring online webinars or in-person meetups where staff never opened `/admin/check-in` **never** falsely mark 100% of registrants as no-shows)*.
+   - **Role-switch / re-registration safety**: Because `event_check_ins` enforces `uq_event_check_ins_person (event_id, user_id)`, if a user checked in at `event_id` via an earlier ticket or as an approved speaker, `ci.id IS NOT NULL` holds for `(event_id, user_id)` and they are never counted as a no-show on that event. `no_show_count <= tracked_completed_registered_count` always holds.
+2. **Admin Endpoints & Additive DTOs (Strictly Admin-Only)**:
+   - **`API-77` (`GET /api/v1/admin/users/{user_id}/attendance?outcome=all|checked_in|no_show&page=1&page_size=20`)**: `RequireAdmin`, `Cache-Control: no-store`. Returns paginated confirmed participations (`attendee/registered` or `speaker/approved`) on non-draft events where the user either checked in (`outcome: "checked_in"`) or held a tracked completed attendee registration without checking in (`outcome: "no_show"`), ordered by `(COALESCE(ci.checked_in_at, e.starts_at) DESC, ep.id DESC)`. Unknown `outcome` returns `400 validation_failed` (`field: "outcome"`, `code: "invalid_outcome"`).
+   - **`API-44` (`GET /api/v1/admin/users/{user_id}`)**: `AdminUserDetailView` adds top-level `attendance_summary: { checked_in_attendee_count, checked_in_speaker_count, tracked_completed_registered_count, no_show_count, last_checked_in_at }` computed inside the same `REPEATABLE READ READ ONLY` transaction.
+   - **`API-50..53` (`AdminRegistrationView`) & `API-66` (`AdminWaitlistItemView`)**: Both add **top-level** `applicant_attendance: { checked_in_count, tracked_completed_registered_count, no_show_count }` (batch-loaded in 1 SQL round-trip per page via `batch_user_attendance_summaries`, keeping `ApplicantBrief` / `user` sub-objects unchanged).
+   - **`API-36` (`GET /api/v1/admin/events/{event_id}/registrations`)**: `AttendeeView` adds `checked_in_at: Option<String>` and `check_in_method: Option<String>` (`"qr" | "manual" | null`); `AttendeeSummary` adds `checked_in: i64` (total `attendee` check-ins on that event).
+3. **Operational & Privacy Policy**:
+   - Attendance summaries and `no_show_count` are **strictly Admin-only** (never exposed on public `API-14..16` or `/me/*` DTOs).
+   - Reliability badges on `/admin/registrations*` and `/admin/waitlist` are **purely informational** for human Admin curation; they never auto-reject applicants, alter `registered_count`, change FIFO waitlist order, or reduce `max_applications_per_event`.
 
 ---
 

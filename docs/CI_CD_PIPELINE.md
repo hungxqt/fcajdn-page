@@ -44,7 +44,7 @@ flowchart LR
 
 | Stage | Where | What | AWS identity |
 |-------|-------|------|--------------|
-| **CI** (`ci.yaml`) | GitHub runner | unchanged: fmt, clippy, `cargo test` with Postgres/Mailpit/MinIO services, frontend lint/test/build, `cargo audit`/`cargo deny` | none |
+| **CI** (`ci.yaml`) | GitHub runner | fmt, clippy, `cargo test` with Postgres/Mailpit/MinIO services, frontend lint/test/build (`npm ci --ignore-scripts`), `cargo audit`/`cargo deny`, and `container-security` Trivy image scan; third-party `uses:` pinned to 40-char SHAs with `persist-credentials: false` (plus Dependabot) | none |
 | **plan** | GitHub runner | resolve target commit (must be on `main`), read last deployed SHA from SSM Parameter Store, run `deploy/ci/deploy-paths.sh` | `fcaj-dn-gha-build` (OIDC, `ref:refs/heads/main`) |
 | **build** | GitHub runner | `docker buildx` the existing multi-stage `Dockerfile` for `linux/amd64`, push `…/fcaj-dn/event-platform:<sha12>`; skipped if the tag already exists (re-runs, rollbacks) | `fcaj-dn-gha-build` |
 | **deploy** | GitHub runner → EC2 | tar `deploy/` runtime files → S3, `ssm send-command` → host runs `deploy/ci/ec2-apply.sh` as `ec2-user`; full host log streamed back from S3 | `fcaj-dn-gha-deploy` (OIDC, `environment:production` only) |

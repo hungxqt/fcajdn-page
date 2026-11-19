@@ -36,7 +36,10 @@ use moxcms::{ColorProfile, DataColorSpace, Layout, TransformOptions};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
-use crate::{errors::AppError, settings::AvatarsSettings};
+use crate::{
+    errors::AppError,
+    settings::{AvatarsSettings, EventBannersSettings},
+};
 
 const PNG_MAGIC: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 const PNG_IEND_CRC: [u8; 4] = [0xAE, 0x42, 0x60, 0x82];
@@ -96,19 +99,77 @@ pub struct NormalizedAvatar {
     pub sha256: String,
 }
 
+pub type MultipartImagePayload = MultipartAvatarPayload;
+pub type NormalizedImage = NormalizedAvatar;
+
+const DEFAULT_DECODE_CONCURRENCY: usize = 2;
+const DEFAULT_MAX_PIXELS: u64 = 16_777_216;
+const DEFAULT_DECODE_MEMORY_BYTES: usize = 134_217_728;
+
+/// Target normalization & safety bounds shared by avatars (`512x512`) and event cover banners
+/// (`1280x720`, Finding 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageDecodeSpec {
+    pub min_width: u32,
+    pub min_height: u32,
+    pub max_dimension: u32,
+    pub max_pixels: u64,
+    pub output_max_width: u32,
+    pub output_max_height: u32,
+    pub decode_memory_bytes: usize,
+    pub max_output_bytes: usize,
+    pub dimensions_error_message: &'static str,
+}
+
+impl ImageDecodeSpec {
+    #[must_use]
+    pub fn from_avatars(settings: &AvatarsSettings) -> Self {
+        Self {
+            min_width: settings.min_dimension,
+            min_height: settings.min_dimension,
+            max_dimension: settings.max_dimension,
+            max_pixels: settings.max_pixels,
+            output_max_width: settings.output_max_dimension,
+            output_max_height: settings.output_max_dimension,
+            decode_memory_bytes: settings.decode_memory_bytes,
+            max_output_bytes: usize::try_from(settings.max_size_bytes).unwrap_or(0),
+            dimensions_error_message:
+                "Kích thước mỗi chiều của ảnh phải nằm trong khoảng từ 32 đến 4096 pixel.",
+        }
+    }
+
+    #[must_use]
+    pub fn from_event_banners(settings: &EventBannersSettings) -> Self {
+        Self {
+            min_width: settings.min_width,
+            min_height: settings.min_height,
+            max_dimension: settings.max_dimension,
+            max_pixels: DEFAULT_MAX_PIXELS,
+            output_max_width: settings.output_max_width,
+            output_max_height: settings.output_max_height,
+            decode_memory_bytes: DEFAULT_DECODE_MEMORY_BYTES,
+            max_output_bytes: usize::try_from(settings.max_size_bytes).unwrap_or(0),
+            dimensions_error_message:
+                "Kích thước banner sự kiện phải tối thiểu 320x180 và tối đa 4096x4096 pixel.",
+        }
+    }
+}
+
 fn file_validation_error(code: &'static str, message: &'static str) -> AppError {
     AppError::validation("file", code, message)
 }
 
-fn dimensions_error(settings: &AvatarsSettings) -> AppError {
+fn dimensions_error(spec: &ImageDecodeSpec) -> AppError {
     AppError::validation_with_params(
         "file",
         "dimensions_out_of_range",
-        "Kích thước mỗi chiều của ảnh phải nằm trong khoảng từ 32 đến 4096 pixel.",
+        spec.dimensions_error_message,
         serde_json::json!({
-            "min_dimension": settings.min_dimension,
-            "max_dimension": settings.max_dimension,
-            "max_pixels": settings.max_pixels,
+            "min_width": spec.min_width,
+            "min_height": spec.min_height,
+            "min_dimension": spec.min_width.min(spec.min_height),
+            "max_dimension": spec.max_dimension,
+            "max_pixels": spec.max_pixels,
         }),
     )
 }
@@ -678,23 +739,34 @@ fn read_orientation<D: ImageDecoder>(decoder: &mut D) -> image::metadata::Orient
     Orientation::NoTransforms
 }
 
+fn effective_dimensions_for_orientation(
+    w: u32,
+    h: u32,
+    orientation: image::metadata::Orientation,
+) -> (u32, u32) {
+    use image::metadata::Orientation;
+    match orientation {
+        Orientation::Rotate90
+        | Orientation::Rotate270
+        | Orientation::Rotate90FlipH
+        | Orientation::Rotate270FlipH => (h, w),
+        _ => (w, h),
+    }
+}
+
 fn check_predecode_limits<D: ImageDecoder>(
     decoder: &D,
-    settings: &AvatarsSettings,
+    spec: &ImageDecodeSpec,
 ) -> Result<(), AppError> {
     let (w, h) = decoder.dimensions();
-    if w < settings.min_dimension
-        || h < settings.min_dimension
-        || w > settings.max_dimension
-        || h > settings.max_dimension
-    {
-        return Err(dimensions_error(settings));
+    if w == 0 || h == 0 || w > spec.max_dimension || h > spec.max_dimension {
+        return Err(dimensions_error(spec));
     }
     let total_pixels = u64::from(w) * u64::from(h);
-    if total_pixels > settings.max_pixels {
-        return Err(dimensions_error(settings));
+    if total_pixels > spec.max_pixels {
+        return Err(dimensions_error(spec));
     }
-    let max_decode_bytes = u64::try_from(settings.decode_memory_bytes).unwrap_or(u64::MAX);
+    let max_decode_bytes = u64::try_from(spec.decode_memory_bytes).unwrap_or(u64::MAX);
     if decoder.total_bytes() > max_decode_bytes {
         return Err(file_validation_error(
             "invalid_image",
@@ -704,10 +776,10 @@ fn check_predecode_limits<D: ImageDecoder>(
     Ok(())
 }
 
-fn map_image_decode_err(err: ImageError, settings: &AvatarsSettings) -> AppError {
+fn map_image_decode_err(err: ImageError, spec: &ImageDecodeSpec) -> AppError {
     match err {
         ImageError::Limits(limit_err) => match limit_err.kind() {
-            image::error::LimitErrorKind::DimensionError => dimensions_error(settings),
+            image::error::LimitErrorKind::DimensionError => dimensions_error(spec),
             _ => file_validation_error(
                 "invalid_image",
                 "Ảnh vượt quá giới hạn bộ nhớ giải mã cho phép.",
@@ -720,16 +792,26 @@ fn map_image_decode_err(err: ImageError, settings: &AvatarsSettings) -> AppError
 fn decode_with_limits<D: ImageDecoder>(
     mut decoder: D,
     limits: Limits,
-    settings: &AvatarsSettings,
+    spec: &ImageDecodeSpec,
 ) -> Result<(DynamicImage, image::metadata::Orientation, Option<Vec<u8>>), AppError> {
     decoder
         .set_limits(limits)
-        .map_err(|e| map_image_decode_err(e, settings))?;
-    check_predecode_limits(&decoder, settings)?;
+        .map_err(|e| map_image_decode_err(e, spec))?;
+    check_predecode_limits(&decoder, spec)?;
 
+    let (raw_w, raw_h) = decoder.dimensions();
     let orientation = read_orientation(&mut decoder);
+    let (eff_w, eff_h) = effective_dimensions_for_orientation(raw_w, raw_h, orientation);
+    if eff_w < spec.min_width
+        || eff_h < spec.min_height
+        || eff_w > spec.max_dimension
+        || eff_h > spec.max_dimension
+    {
+        return Err(dimensions_error(spec));
+    }
+
     let icc_profile = decoder.icc_profile().ok().flatten();
-    let img = DynamicImage::from_decoder(decoder).map_err(|e| map_image_decode_err(e, settings))?;
+    let img = DynamicImage::from_decoder(decoder).map_err(|e| map_image_decode_err(e, spec))?;
     Ok((img, orientation, icc_profile))
 }
 
@@ -950,55 +1032,63 @@ fn convert_to_srgb_8bit(img: DynamicImage, icc_profile: Option<&[u8]>) -> Dynami
     }
 }
 
-pub fn normalize_avatar_blocking(
+pub fn normalize_image_blocking(
     payload: &MultipartAvatarPayload,
-    settings: &AvatarsSettings,
+    spec: &ImageDecodeSpec,
 ) -> Result<NormalizedAvatar, AppError> {
     validate_declared_container(payload.declared_mime, &payload.bytes)?;
 
     let mut limits = Limits::no_limits();
-    limits.max_image_width = Some(settings.max_dimension);
-    limits.max_image_height = Some(settings.max_dimension);
-    limits.max_alloc = Some(u64::try_from(settings.decode_memory_bytes).unwrap_or(u64::MAX));
+    limits.max_image_width = Some(spec.max_dimension);
+    limits.max_image_height = Some(spec.max_dimension);
+    limits.max_alloc = Some(u64::try_from(spec.decode_memory_bytes).unwrap_or(u64::MAX));
 
     let (mut img, orientation, icc_profile) = match payload.declared_mime {
         DeclaredImageMime::Jpeg => {
             let decoder = JpegDecoder::new(Cursor::new(&payload.bytes))
-                .map_err(|e| map_image_decode_err(e, settings))?;
-            decode_with_limits(decoder, limits, settings)?
+                .map_err(|e| map_image_decode_err(e, spec))?;
+            decode_with_limits(decoder, limits, spec)?
         }
         DeclaredImageMime::Png => {
             let decoder = PngDecoder::with_limits(Cursor::new(&payload.bytes), limits.clone())
-                .map_err(|e| map_image_decode_err(e, settings))?;
+                .map_err(|e| map_image_decode_err(e, spec))?;
             if decoder.is_apng().unwrap_or(false) {
                 return Err(file_validation_error(
                     "animated_image",
                     "Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh.",
                 ));
             }
-            decode_with_limits(decoder, limits, settings)?
+            decode_with_limits(decoder, limits, spec)?
         }
         DeclaredImageMime::Webp => {
             let decoder = WebPDecoder::new(Cursor::new(&payload.bytes))
-                .map_err(|e| map_image_decode_err(e, settings))?;
+                .map_err(|e| map_image_decode_err(e, spec))?;
             if decoder.has_animation() {
                 return Err(file_validation_error(
                     "animated_image",
                     "Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh.",
                 ));
             }
-            decode_with_limits(decoder, limits, settings)?
+            decode_with_limits(decoder, limits, spec)?
         }
     };
 
-    // Downscale first (never upscaling) so orientation transforms and ICC conversion operate on a
-    // <= 512x512 buffer rather than duplicating a 4096x4096 allocation.
-    let out_max = settings.output_max_dimension;
-    if img.width() > out_max || img.height() > out_max {
-        img = img.resize(out_max, out_max, FilterType::CatmullRom);
+    // Bound memory before orientation via max(out_w, out_h), apply EXIF orientation, then
+    // enforce rectangular bounds without ever upscaling.
+    let bound = spec.output_max_width.max(spec.output_max_height);
+    if img.width() > bound || img.height() > bound {
+        img = img.resize(bound, bound, FilterType::CatmullRom);
     }
 
     img.apply_orientation(orientation);
+    if img.width() > spec.output_max_width || img.height() > spec.output_max_height {
+        img = img.resize(
+            spec.output_max_width,
+            spec.output_max_height,
+            FilterType::CatmullRom,
+        );
+    }
+
     let srgb = convert_to_srgb_8bit(img, icc_profile.as_deref());
 
     let (width, height, color_type, raw_pixels) = match &srgb {
@@ -1021,9 +1111,10 @@ pub fn normalize_avatar_blocking(
         }
     };
 
-    if width == 0 || height == 0 || width > out_max || height > out_max {
+    if width == 0 || height == 0 || width > spec.output_max_width || height > spec.output_max_height
+    {
         return Err(AppError::Internal(format!(
-            "normalized avatar dimensions out of bounds: {width}x{height}"
+            "normalized image dimensions out of bounds: {width}x{height}"
         )));
     }
 
@@ -1032,8 +1123,7 @@ pub fn normalize_avatar_blocking(
         .write_image(raw_pixels, width, height, color_type)
         .map_err(|e| AppError::Internal(format!("WebP encoding failed: {e}")))?;
 
-    let max_size_bytes = usize::try_from(settings.max_size_bytes).unwrap_or(0);
-    if encoded.is_empty() || encoded.len() > max_size_bytes {
+    if encoded.is_empty() || encoded.len() > spec.max_output_bytes {
         return Err(AppError::PayloadTooLarge);
     }
 
@@ -1050,32 +1140,67 @@ pub fn normalize_avatar_blocking(
     })
 }
 
-/// Bounded concurrent decode & normalization within `deadline`.
-pub async fn normalize_avatar(
-    payload: MultipartAvatarPayload,
+pub fn normalize_avatar_blocking(
+    payload: &MultipartAvatarPayload,
     settings: &AvatarsSettings,
+) -> Result<NormalizedAvatar, AppError> {
+    normalize_image_blocking(payload, &ImageDecodeSpec::from_avatars(settings))
+}
+
+pub fn normalize_banner_blocking(
+    payload: &MultipartAvatarPayload,
+    settings: &EventBannersSettings,
+) -> Result<NormalizedAvatar, AppError> {
+    normalize_image_blocking(payload, &ImageDecodeSpec::from_event_banners(settings))
+}
+
+/// Bounded concurrent decode & normalization within `deadline` sharing `decode_semaphore`.
+pub async fn normalize_image(
+    payload: MultipartAvatarPayload,
+    spec: &ImageDecodeSpec,
+    decode_concurrency: usize,
     deadline: Instant,
 ) -> Result<NormalizedAvatar, AppError> {
     let now = Instant::now();
     if now >= deadline {
         return Err(AppError::ServiceUnavailable(
-            "avatar handler budget exhausted before decode".to_string(),
+            "image handler budget exhausted before decode".to_string(),
         ));
     }
     let wait_budget = deadline.duration_since(now);
-    let sem = decode_semaphore(settings.decode_concurrency);
+    let sem = decode_semaphore(decode_concurrency);
     let permit = tokio::time::timeout(wait_budget, sem.acquire_owned())
         .await
-        .map_err(|_| AppError::ServiceUnavailable("avatar decode concurrency limit".to_string()))?
-        .map_err(|_| AppError::Internal("avatar decode semaphore closed".to_string()))?;
+        .map_err(|_| AppError::ServiceUnavailable("image decode concurrency limit".to_string()))?
+        .map_err(|_| AppError::Internal("image decode semaphore closed".to_string()))?;
 
-    let settings_cloned = settings.clone();
+    let spec_copy = *spec;
     tokio::task::spawn_blocking(move || {
         let _permit = permit;
-        normalize_avatar_blocking(&payload, &settings_cloned)
+        normalize_image_blocking(&payload, &spec_copy)
     })
     .await
-    .map_err(|e| AppError::Internal(format!("avatar decode task failed: {e}")))?
+    .map_err(|e| AppError::Internal(format!("image decode task failed: {e}")))?
+}
+
+/// Bounded concurrent avatar decode & normalization within `deadline`.
+pub async fn normalize_avatar(
+    payload: MultipartAvatarPayload,
+    settings: &AvatarsSettings,
+    deadline: Instant,
+) -> Result<NormalizedAvatar, AppError> {
+    let spec = ImageDecodeSpec::from_avatars(settings);
+    normalize_image(payload, &spec, settings.decode_concurrency, deadline).await
+}
+
+/// Bounded concurrent event banner decode & normalization within `deadline`.
+pub async fn normalize_banner(
+    payload: MultipartAvatarPayload,
+    settings: &EventBannersSettings,
+    deadline: Instant,
+) -> Result<NormalizedAvatar, AppError> {
+    let spec = ImageDecodeSpec::from_event_banners(settings);
+    normalize_image(payload, &spec, DEFAULT_DECODE_CONCURRENCY, deadline).await
 }
 
 #[cfg(test)]
@@ -1454,6 +1579,98 @@ mod tests {
         .unwrap_err();
         assert!(
             matches!(err_bomb, AppError::ValidationFailed(ref v) if v["file"][0]["code"] == "dimensions_out_of_range")
+        );
+    }
+
+    #[test]
+    fn banner_codec_handles_rectangular_bounds_orientation_and_rejects_small_or_animated() {
+        let b = EventBannersSettings::default();
+
+        // 1920x1080 JPEG -> normalized 1280x720 lossless sRGB WebP with metadata stripped.
+        let large = make_jpeg(1920, 1080);
+        let out_large = normalize_banner_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Jpeg,
+                bytes: large,
+            },
+            &b,
+        )
+        .expect("1920x1080 banner succeeds");
+        assert_eq!((out_large.width, out_large.height), (1280, 720));
+        assert_eq!(out_large.content_type, "image/webp");
+        assert_webp_metadata_clean(&out_large.bytes);
+
+        // 1080x1920 JPEG with EXIF Rotate90 -> post-orientation 1920x1080 -> normalized 1280x720.
+        let portrait_raw = make_jpeg(1080, 1920);
+        let rotated = inject_jpeg_app1_exif_orientation(&portrait_raw, 6);
+        let out_rot = normalize_banner_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Jpeg,
+                bytes: rotated,
+            },
+            &b,
+        )
+        .expect("EXIF Rotate90 1080x1920 banner normalizes to 1280x720");
+        assert_eq!((out_rot.width, out_rot.height), (1280, 720));
+        assert_webp_metadata_clean(&out_rot.bytes);
+
+        // 640x360 PNG stays 640x360 (never upscaled).
+        let medium = make_png(640, 360, false);
+        let out_med = normalize_banner_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Png,
+                bytes: medium,
+            },
+            &b,
+        )
+        .expect("640x360 png stays 640x360");
+        assert_eq!((out_med.width, out_med.height), (640, 360));
+        assert_webp_metadata_clean(&out_med.bytes);
+
+        // 200x200 image rejected with dimensions_out_of_range (< 320x180).
+        let small = make_png(200, 200, false);
+        let err_small = normalize_banner_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Png,
+                bytes: small,
+            },
+            &b,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_small, AppError::ValidationFailed(ref v) if v["file"][0]["code"] == "dimensions_out_of_range")
+        );
+
+        // APNG and trailing polyglot rejected for banners.
+        let valid_png = make_png(320, 180, false);
+        let mut actl = Vec::new();
+        actl.extend_from_slice(&2_u32.to_be_bytes());
+        actl.extend_from_slice(&0_u32.to_be_bytes());
+        let apng = insert_png_chunk_before_idat(&valid_png, b"acTL", &actl);
+        let err_apng = normalize_banner_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Png,
+                bytes: apng,
+            },
+            &b,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_apng, AppError::ValidationFailed(ref v) if v["file"][0]["code"] == "animated_image")
+        );
+
+        let mut polyglot = valid_png;
+        polyglot.extend_from_slice(b"PK\x03\x04trailing");
+        let err_poly = normalize_banner_blocking(
+            &MultipartAvatarPayload {
+                declared_mime: DeclaredImageMime::Png,
+                bytes: polyglot,
+            },
+            &b,
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err_poly, AppError::ValidationFailed(ref v) if v["file"][0]["code"] == "invalid_image")
         );
     }
 }

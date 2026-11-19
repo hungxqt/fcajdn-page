@@ -72,13 +72,13 @@ async fn check_constraints_reject_bad_rows() {
     expect_constraint(
         db,
         &c(&[("registered_count", "-1")]),
-        "ck_events_registered_count_range",
+        "ck_events_general_registered_range",
     )
     .await;
     expect_constraint(
         db,
         &c(&[("capacity", "5"), ("registered_count", "6")]),
-        "ck_events_registered_count_range",
+        "ck_events_general_registered_range",
     )
     .await;
 

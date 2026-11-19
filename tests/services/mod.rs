@@ -4,6 +4,8 @@ mod check_in_concurrency;
 mod concurrency;
 mod db_errors;
 pub(crate) mod event_concurrency;
+mod extra_slots_and_priority_concurrency;
+mod feedback_concurrency;
 mod notification_concurrency;
 mod registration_concurrency;
 mod role_concurrency;

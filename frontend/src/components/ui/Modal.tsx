@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from 'react';
+import { useEffect, useId, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 
 export function Modal({
@@ -7,13 +7,17 @@ export function Modal({
   onClose,
   children,
   footer,
+  size = 'md',
 }: {
   open: boolean;
   title: string;
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  size?: 'md' | 'lg';
 }) {
+  const titleId = useId();
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -32,16 +36,16 @@ export function Modal({
       className="modal-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-labelledby="modal-title"
+      aria-labelledby={titleId}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           onClose();
         }
       }}
     >
-      <div className="modal-panel">
+      <div className={size === 'lg' ? 'modal-panel modal-panel-lg' : 'modal-panel'}>
         <div className="flex items-center justify-between gap-3">
-          <h2 id="modal-title" className="section-title" style={{ margin: 0 }}>
+          <h2 id={titleId} className="section-title m-0">
             {title}
           </h2>
           <button

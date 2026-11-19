@@ -1,5 +1,6 @@
-//! Admin waiting list endpoints (API-66, API-67, API-69, design 8.21). API-68
-//! (`promote-next`) lives under the admin events routes. All endpoints require `RequireAdmin`.
+//! Admin waiting list endpoints (API-66, API-67, API-69, design 8.21, 8.24.3). API-68
+//! (`promote-next`) lives under the admin events routes. All endpoints require `RequireAdmin`
+//! and emit `Cache-Control: no-store`.
 //!
 //! A promotion only moves an entry to `pending` (awaiting review); it never reserves a seat.
 
@@ -17,7 +18,8 @@ use crate::{
     },
     services::waitlist::{self, WaitlistFilter},
     views::{
-        common::ListResponse, registrations::AdminRegistrationView, waitlist::WaitlistItemView,
+        common::ListResponse, registrations::AdminRegistrationView, tickets::with_no_store,
+        waitlist::WaitlistItemView,
     },
 };
 
@@ -25,6 +27,7 @@ use crate::{
 #[derive(Debug, Deserialize, Validate)]
 pub struct AdminWaitlistQuery {
     pub event_id: Option<String>,
+    pub lifecycle: Option<String>,
     pub source_type: Option<String>,
     pub applicant_status: Option<String>,
     pub q: Option<String>,
@@ -59,6 +62,7 @@ async fn index(
         query.event_id.as_deref(),
         query.source_type.as_deref(),
         query.applicant_status.as_deref(),
+        query.lifecycle.as_deref(),
         query.q.as_deref(),
         query.sort.as_deref(),
     )?;
@@ -102,7 +106,16 @@ async fn reject(
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1/admin/waitlist")
-        .add("", get(index))
-        .add("/{registration_id}/promote", post(promote))
-        .add("/{registration_id}/reject", post(reject))
+        .add(
+            "",
+            get(index).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{registration_id}/promote",
+            post(promote).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{registration_id}/reject",
+            post(reject).layer(axum::middleware::map_response(with_no_store)),
+        )
 }

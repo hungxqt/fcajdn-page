@@ -31,7 +31,7 @@ What `restore.sh` does:
 3. Re-applies database-scoped `search_path` (which `pg_dump` does not back up!):
    - `ALTER ROLE app_queue IN DATABASE <db> SET search_path = loco_queue;`
    - `ALTER ROLE app_owner IN DATABASE <db> SET search_path = public, loco_queue;`
-4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` on `users`, `speaker_applications`, `event_participations`, `attendee_applications`, `speaker_submissions`, `speaker_submission_files`, `user_avatars`, and `email_ownership_policies`; append-only `REVOKE UPDATE, DELETE` on `account_verification_audits` and `email_ownership_policy_audits`; M3 freeze `REVOKE INSERT, UPDATE, DELETE` on legacy `speaker_applications` and `speaker_profiles`; and read-only `seaql_migrations` protection).
+4. Re-applies `deploy/postgres/harden.sql` (`REVOKE DELETE` on `users`, `speaker_applications`, `event_participations`, `attendee_applications`, `speaker_submissions`, `speaker_submission_files`, `speaker_submission_fallbacks`, `user_avatars`, `email_ownership_policies`, `event_feedbacks`, `speaker_session_feedbacks`, `event_extra_slot_allocations`, and `event_banners`; append-only `REVOKE UPDATE, DELETE` on `account_verification_audits`, `email_ownership_policy_audits`, `event_capacity_audits`, `attendee_approval_priority_audits`, and `admin_audit_logs`; `GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime`; M3 freeze `REVOKE INSERT, UPDATE, DELETE` on legacy `speaker_applications` and `speaker_profiles`; and read-only `seaql_migrations` protection).
 5. Runs `outbox_sweep` and `email_notification_sweep` against the restored database (design 12.5), before any report. (`submission_file_cleanup` and `avatar_cleanup` are intentionally **not** run during a restore drill because they touch object storage.)
 6. Computes the section 19.3, 19.3.6, and 19.6 counts: the data-integrity invariants are a **hard gate** (any non-zero count fails the drill: registration/speaker counter drift, missing `event.published` outbox row, post-`m20261401` `attendee` rows missing `attendee_applications`, `pending` rows missing applications, review decision/status mismatches, duplicate active/pending avatars, active avatars missing `activated_at` or marked deleted, retired avatars missing `purge_after`/`retired_at`/`retired_reason`, avatar key mismatches, method/ownership vs `email_verified_at` mismatches, missing/mismatched `account_verification_audits`, and completed-verification leftover tokens), while expired leases and aged `stale_pending_avatars` / `retired_unpurged_avatars_1h` counts are reported as informational `NOTE`s only.
 7. Runs `check_registration_counters`, then `ops_report allow_degraded:true` (prints the JSON, never fails the drill).
@@ -121,14 +121,16 @@ When recovering Postgres to a backup or PITR timestamp `T`:
    - Uploads completed after `T` (or abandoned `pending` uploads written after the restored snapshot) leave objects in `STORAGE_BUCKET` with no `pending` or `active` row in `speaker_submission_files`.
    - Export all live DB keys (`SELECT object_key FROM speaker_submission_files WHERE object_deleted_at IS NULL;`), list keys under prefix `submission-files/`, and **explicitly ignore `submission-files/_probe/`** (reserved for `probe_storage` sentinel checks, `submission-files/_probe/sentinel` and transient `absent-*` probes).
    - Dry-run the diff first; move or delete confirmed orphan objects (not present in `speaker_submission_files WHERE object_deleted_at IS NULL`) only after verifying no recent legitimate upload is still in flight.
-4. **Run `submission_file_cleanup` & Verify `queries.sql` Query 8**:
-   - Start Postgres/storage and run `submission_file_cleanup` to execute `probe_storage`, expire abandoned `pending` uploads, apply retention rules, and purge queued deletes:
+4. **Run `submission_file_cleanup` (including `mode:audit`) & Verify `queries.sql` Query 8**:
+   - Start Postgres/storage and run `submission_file_cleanup` to execute `probe_storage`, expire abandoned `pending` uploads, apply retention rules, backfill legacy `etag`s (`V26`), and purge queued deletes, followed by `mode:audit` to verify that every `active` file's live S3/MinIO `size_bytes` and `etag` match PostgreSQL:
      ```sh
      docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
        --profile tools run --rm --no-deps api task submission_file_cleanup
+     docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
+       --profile tools run --rm --no-deps api task submission_file_cleanup mode:audit
      ```
-     Confirm the structured JSON log shows `"probe":"Ok"` (and zero `storage_probe_failed` events).
-   - Run `deploy/monitoring/queries.sql` (as `app_owner`) and verify **Query 6** (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`), **Query 8** (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`), and **Queries 9–11** (section 19.3.6 attendee-application invariants) all return `0` before resuming traffic.
+     Confirm the structured JSON log shows `"probe":"Ok"`, `integrity_mismatches = 0`, and zero `storage_probe_failed` events.
+   - Run `deploy/monitoring/queries.sql` (as `app_owner`) and verify **Query 6** (`registration_counter_drift`, `published_without_outbox`, `approved_speaker_count_drift`), **Query 8** (`stale_pending_uploads`, `unpurged_ended_files_1h`, `unpurged_ended_files_24h`, `file_ownership_or_key_violation`, `overdue_retention_active_files`, `post_v26_active_without_etag`), and **Queries 9–11** (section 19.3.6 attendee-application invariants) all return `0` before resuming traffic.
 
 ## 6. v1.5 Object Storage (`user_avatars`) Restore Quarantine & Audit Synchronization
 
@@ -154,3 +156,23 @@ In v1.5, avatar lifecycle metadata lives in `user_avatars` (with optimistic vers
 5. **Run verification queries and cleanup**:
    - Run `deploy/monitoring/queries.sql` as `app_owner` and confirm **Query 12** (`user_avatars` / `NFR-AV-03`), **Query 13** (`19.6` verification & audit parity), and **Query 15** (`19.7` policy singleton & audit invariants) return `0` across all integrity columns, and review **Query 14** (`require_email_ownership_for_password_reset` and `require_email_ownership_for_event_emails` effective policy flags).
    - Start `worker` and `api`, run `api task avatar_cleanup` (`--profile tools`) and optionally `api task avatar_cleanup mode:inventory`, and confirm `pending_oldest_age_secs` / `retired_unpurged_count` settle and no `storage_permission_denied` errors occur.
+
+## 7. v1.11 (Wave 2) Object Storage (`event_banners`) & Append-Only Audit Tables Restore Synchronization
+
+In `v1.10`–`v1.11` (Wave 2), event cover banner lifecycle metadata lives in `event_banners` (with optimistic `events.banner_version` and `ON DELETE SET NULL` + immutable `event_pid`), transcoded `<= 1280x720` sRGB lossless WebP bytes live in `STORAGE_BUCKET` under `event-banners/<event_pid>/<banner_pid>.webp`, and `event_capacity_audits`, `attendee_approval_priority_audits`, and `admin_audit_logs` (`V53`) are strictly append-only (`REVOKE UPDATE, DELETE` in `deploy/postgres/harden.sql`):
+
+1. **Keep `api` and `worker` stopped (so `event_banner_cleanup` does not run) until storage reconciliation finishes.**
+2. **Never purge or rewrite `event_capacity_audits`, `attendee_approval_priority_audits`, or `admin_audit_logs`**: all three audit tables are append-only (`REVOKE UPDATE, DELETE FROM app_runtime`) and exempt from `purge_history`.
+3. **Reconcile `active` event banners against `STORAGE_BUCKET`**:
+   - Rolling Postgres back to timestamp `T` can restore an `active` `event_banners` row whose object under `event-banners/<event_pid>/<banner_pid>.webp` was later replaced/removed and purged after `T`:
+     ```sql
+     SELECT b.pid AS banner_pid, b.event_pid, b.object_key, b.activated_at
+     FROM event_banners b
+     WHERE b.status = 'active'
+     ORDER BY b.id;
+     ```
+   - Verify each `object_key` via `aws s3api head-object` / `mc stat` (distinguishing `404 NotFound` from `403`/`5xx`). Restore any genuinely missing object from bucket versioning or cross-region replication valid at `T`.
+   - Quarantine unindexed objects under `event-banners/` created after `T` for at least 24 hours before manual cleanup (never touch `submission-files/` or `avatars/` while reconciling `event-banners/`).
+4. **Run post-restore reconciliation queries & `event_banner_cleanup`**:
+   - Run `deploy/monitoring/queries.sql` (including `v1.10` Query 18 and Wave 2 `v1.11` reconciliation checks, design `19.3.10`–`19.3.11`), run `api task event_banner_cleanup` (`--profile tools`), and verify `api task ops_report` (`healthy: true`) or `/admin/health` (`API-101`).
+

@@ -18,8 +18,13 @@ use loco_rs::{
     config::StorageConfig,
     storage::{drivers::PresignPutOptions, Storage, StorageError, StorageResult},
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, EntityTrait, IntoActiveModel, QuerySelect};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter,
+    QuerySelect,
+};
 use serde_json::json;
+#[cfg(test)]
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -36,7 +41,7 @@ use crate::{
         _entities::{event_participations, events, speaker_submissions},
         events::EventStatus,
         speaker_submission_files::{
-            self, FileKind, FileStatus, RejectionReason, MAX_DECLARED_SIZE_BYTES,
+            self, normalize_etag, FileKind, FileStatus, RejectionReason, MAX_DECLARED_SIZE_BYTES,
         },
     },
     services::begin_locking_tx,
@@ -99,7 +104,7 @@ pub enum ProbeOutcome {
     Failed(&'static str),
 }
 
-/// Summary metrics emitted by `run_cleanup`.
+/// Summary metrics emitted by `run_cleanup` and `run_active_integrity_audit`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct CleanupSummary {
     pub probe: Option<ProbeOutcome>,
@@ -107,6 +112,9 @@ pub struct CleanupSummary {
     pub soft_deleted_retention: u64,
     pub purged_objects: u64,
     pub failed_purge_objects: u64,
+    pub backfilled_etags: u64,
+    pub audited_active_files: u64,
+    pub integrity_mismatches: u64,
 }
 
 fn parse_pid(raw: &str) -> Result<Uuid, AppError> {
@@ -259,7 +267,10 @@ fn ensure_materials_editable(
     part: &event_participations::Model,
     now: DateTime<Utc>,
 ) -> Result<(), AppError> {
-    if !matches!(part.status.as_str(), "pending" | "approved") {
+    if !matches!(
+        part.status.as_str(),
+        "pending" | "revision_requested" | "approved"
+    ) {
         return Err(AppError::SubmissionNotPending {
             status: Some(part.status.clone()),
         });
@@ -490,14 +501,29 @@ fn resolve_submission_storage(ctx: &AppContext) -> StorageResult<SubmissionStora
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ObjectStat {
+    content_length: Option<u64>,
+    etag: Option<String>,
+}
+
 impl SubmissionStorage<'_> {
-    async fn stat_len(&self, path: &Path) -> StorageResult<Option<u64>> {
+    async fn stat_object(&self, path: &Path) -> StorageResult<ObjectStat> {
         match self {
             Self::RawS3(op) => {
                 let meta = op.stat(&path.display().to_string()).await?;
-                Ok(Some(meta.content_length()))
+                Ok(ObjectStat {
+                    content_length: Some(meta.content_length()),
+                    etag: meta.etag().and_then(normalize_etag),
+                })
             }
-            Self::Loco(storage) => Ok(storage.stat(path).await?.content_length),
+            Self::Loco(storage) => {
+                let entry = storage.stat(path).await?;
+                Ok(ObjectStat {
+                    content_length: entry.content_length,
+                    etag: entry.etag.as_deref().and_then(normalize_etag),
+                })
+            }
         }
     }
 
@@ -565,16 +591,20 @@ fn rejection_validation_error(reason: RejectionReason) -> AppError {
             "Nội dung tệp không khớp với định dạng đã khai báo.",
         ),
         RejectionReason::FileMissing => ("file_missing", "Không tìm thấy tệp trên kho lưu trữ."),
+        RejectionReason::FileIntegrityMismatch => (
+            "file_integrity_mismatch",
+            "Tệp tài liệu trên kho lưu trữ không còn khớp chữ ký toàn vẹn ban đầu.",
+        ),
     };
     AppError::validation("file", code, message)
 }
 
-async fn reject_and_fail(
+async fn mark_pending_rejected_in_tx(
     ctx: &AppContext,
     file_pid: Uuid,
     reason: RejectionReason,
     actual_size: Option<i64>,
-) -> Result<speaker_submission_files::Model, AppError> {
+) -> Result<Option<speaker_submission_files::Model>, AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
     let Some(locked) =
         speaker_submission_files::Model::find_by_pid_for_update(&tx, file_pid).await?
@@ -585,7 +615,7 @@ async fn reject_and_fail(
     match locked.file_status_enum()? {
         FileStatus::Active => {
             tx.commit().await?;
-            return Ok(locked);
+            return Ok(Some(locked));
         }
         FileStatus::Pending => {}
         _ => {
@@ -605,6 +635,18 @@ async fn reject_and_fail(
     am.updated_at = Set(now);
     am.update(&tx).await?;
     tx.commit().await?;
+    Ok(None)
+}
+
+async fn reject_and_fail(
+    ctx: &AppContext,
+    file_pid: Uuid,
+    reason: RejectionReason,
+    actual_size: Option<i64>,
+) -> Result<speaker_submission_files::Model, AppError> {
+    if let Some(active) = mark_pending_rejected_in_tx(ctx, file_pid, reason, actual_size).await? {
+        return Ok(active);
+    }
 
     tracing::info!(
         file_pid = %file_pid,
@@ -613,6 +655,25 @@ async fn reject_and_fail(
     );
 
     Err(rejection_validation_error(reason))
+}
+
+async fn reject_with_integrity_mismatch(
+    ctx: &AppContext,
+    file_pid: Uuid,
+    actual_size: Option<i64>,
+) -> Result<speaker_submission_files::Model, AppError> {
+    if let Some(active) = mark_pending_rejected_in_tx(
+        ctx,
+        file_pid,
+        RejectionReason::FileIntegrityMismatch,
+        actual_size,
+    )
+    .await?
+    {
+        return Ok(active);
+    }
+
+    Err(AppError::FileIntegrityMismatch)
 }
 
 fn compute_remaining_upload_presign_ttl(
@@ -852,9 +913,9 @@ pub async fn complete_upload(
         }
     };
 
-    // 2. Storage stat & prefix verification OUTSIDE any DB transaction
-    let actual_size_opt = match storage.stat_len(object_path).await {
-        Ok(len) => len,
+    // 2. Storage stat & prefix verification OUTSIDE any DB transaction (TOCTOU-fenced, V26)
+    let stat_before = match storage.stat_object(object_path).await {
+        Ok(stat) => stat,
         Err(err) => {
             let reason = map_storage_verify_error(
                 classify_storage_error(&err),
@@ -867,7 +928,7 @@ pub async fn complete_upload(
         }
     };
 
-    let Some(actual_size_u64) = actual_size_opt else {
+    let Some(actual_size_u64) = stat_before.content_length else {
         tracing::error!(
             file_pid = %file.pid,
             "storage_metadata_missing"
@@ -903,6 +964,17 @@ pub async fn complete_upload(
         .await;
     }
 
+    let Some(etag_before) = stat_before.etag else {
+        tracing::error!(
+            file_pid = %file.pid,
+            "storage_metadata_missing"
+        );
+        return Err(AppError::Internal(format!(
+            "storage stat returned no etag for file_pid={}",
+            file.pid
+        )));
+    };
+
     let verified_size_i64 = actual_size_i64.ok_or_else(|| {
         AppError::Internal(format!("file size overflow for file_pid={}", file.pid))
     })?;
@@ -930,6 +1002,56 @@ pub async fn complete_upload(
             file.pid,
             RejectionReason::FileSignatureMismatch,
             Some(verified_size_i64),
+        )
+        .await;
+    }
+
+    // Step 2c: Post-read `stat_object` TOCTOU fence before DB promotion (`V26`).
+    let stat_after = match storage.stat_object(object_path).await {
+        Ok(stat) => stat,
+        Err(err) => match classify_storage_error(&err) {
+            StorageFailureKind::NotFound => {
+                tracing::warn!(
+                    security_alert = "submission_file_toctou_overwrite",
+                    file_pid = %file.pid,
+                    etag_before = %etag_before,
+                    reason = "object_disappeared",
+                    "submission file disappeared between pre-stat and post-stat"
+                );
+                return reject_with_integrity_mismatch(ctx, file.pid, Some(verified_size_i64))
+                    .await;
+            }
+            kind => {
+                let reason = map_storage_verify_error(
+                    kind,
+                    "stat_after",
+                    file.pid,
+                    sf_settings,
+                    err.to_string(),
+                )?;
+                return reject_and_fail(ctx, file.pid, reason, Some(verified_size_i64)).await;
+            }
+        },
+    };
+    if stat_after.content_length != Some(actual_size_u64)
+        || stat_after.etag.as_deref() != Some(etag_before.as_str())
+    {
+        tracing::warn!(
+            security_alert = "submission_file_toctou_overwrite",
+            file_pid = %file.pid,
+            etag_before = %etag_before,
+            etag_after = ?stat_after.etag,
+            size_before = actual_size_u64,
+            size_after = ?stat_after.content_length,
+            "submission file changed between pre-stat and post-stat"
+        );
+        let post_size_i64 = stat_after
+            .content_length
+            .and_then(|n| i64::try_from(n).ok());
+        return reject_with_integrity_mismatch(
+            ctx,
+            file.pid,
+            post_size_i64.or(Some(verified_size_i64)),
         )
         .await;
     }
@@ -998,11 +1120,14 @@ pub async fn complete_upload(
     let mut am = locked_file.into_active_model();
     am.status = Set(FileStatus::Active.as_str().to_string());
     am.size_bytes = Set(Some(verified_size_i64));
+    am.etag = Set(Some(etag_before.clone()));
     am.completed_at = Set(Some(now_fixed));
     am.updated_at = Set(now_fixed);
     let promoted = am.update(&tx).await?;
 
     let mut sub_am = sub.into_active_model();
+    // ADR-022 bait-and-switch defense: promoting a new file resets prior Admin slide-share approval.
+    sub_am.admin_share_slides_approved = Set(false);
     sub_am.updated_at = Set(now_fixed);
     let updated_sub = sub_am.update(&tx).await?;
 
@@ -1093,6 +1218,7 @@ pub async fn delete_file(
     }
 
     let now_fixed = now_utc.fixed_offset();
+    let was_active = locked_file.file_status_enum()? == FileStatus::Active;
     let mut am = locked_file.into_active_model();
     am.status = Set(FileStatus::Deleted.as_str().to_string());
     am.ended_at = Set(Some(now_fixed));
@@ -1100,6 +1226,9 @@ pub async fn delete_file(
     am.update(&tx).await?;
 
     let mut sub_am = sub.into_active_model();
+    if was_active {
+        sub_am.admin_share_slides_approved = Set(false);
+    }
     sub_am.updated_at = Set(now_fixed);
     let updated_sub = sub_am.update(&tx).await?;
 
@@ -1161,6 +1290,8 @@ async fn presign_download_inner(
     let settings = AppSettings::get(ctx)?;
     let ttl_secs = settings.submission_files.download_url_ttl_seconds;
 
+    verify_active_file_object_integrity(ctx, &file).await?;
+
     let presigned = ctx
         .storage
         .presign_get(Path::new(&file.object_key), Duration::from_secs(ttl_secs))
@@ -1189,6 +1320,142 @@ async fn presign_download_inner(
     })
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ObjectIntegrityCheck {
+    Match {
+        etag: Option<String>,
+    },
+    Mismatch {
+        reason: &'static str,
+        expected_etag: Option<String>,
+        actual_etag: Option<String>,
+        actual_size: Option<u64>,
+    },
+}
+
+async fn verify_object_against_row(
+    storage: &SubmissionStorage<'_>,
+    file: &speaker_submission_files::Model,
+    sf_settings: &SubmissionFilesSettings,
+    operation: &'static str,
+) -> Result<ObjectIntegrityCheck, AppError> {
+    let stat = match storage.stat_object(Path::new(&file.object_key)).await {
+        Ok(stat) => stat,
+        Err(err) => match classify_storage_error(&err) {
+            StorageFailureKind::NotFound => {
+                return Ok(ObjectIntegrityCheck::Mismatch {
+                    reason: "object_missing",
+                    expected_etag: file.etag.clone(),
+                    actual_etag: None,
+                    actual_size: None,
+                });
+            }
+            StorageFailureKind::PermissionDenied => {
+                let detail = err.to_string();
+                log_permission_denied(
+                    operation,
+                    file.pid,
+                    sf_settings.missing_object_reported_as_not_found,
+                    &detail,
+                );
+                return Err(AppError::StoragePermissionDenied(detail));
+            }
+            StorageFailureKind::Transient => {
+                return Err(AppError::ServiceUnavailable(format!(
+                    "storage {operation} temporarily unavailable: {err}"
+                )));
+            }
+            StorageFailureKind::Other => {
+                return Err(AppError::Internal(format!(
+                    "storage {operation} failed for file_pid={}: {err}",
+                    file.pid
+                )));
+            }
+        },
+    };
+
+    let actual_size_i64 = stat.content_length.and_then(|n| i64::try_from(n).ok());
+    if actual_size_i64 != file.size_bytes {
+        return Ok(ObjectIntegrityCheck::Mismatch {
+            reason: "size_mismatch",
+            expected_etag: file.etag.clone(),
+            actual_etag: stat.etag,
+            actual_size: stat.content_length,
+        });
+    }
+
+    if let Some(expected_etag) = &file.etag {
+        if stat.etag.as_deref() != Some(expected_etag.as_str()) {
+            return Ok(ObjectIntegrityCheck::Mismatch {
+                reason: "etag_mismatch",
+                expected_etag: Some(expected_etag.clone()),
+                actual_etag: stat.etag,
+                actual_size: stat.content_length,
+            });
+        }
+    }
+
+    Ok(ObjectIntegrityCheck::Match { etag: stat.etag })
+}
+
+/// Verify an `active` file's storage object size and pinned `ETag` BEFORE minting a presigned GET
+/// URL (`V26` gate for `API-29`, `API-42`, and `API-75`). Must run outside any DB transaction.
+pub async fn verify_active_file_object_integrity(
+    ctx: &AppContext,
+    file: &speaker_submission_files::Model,
+) -> Result<(), AppError> {
+    let settings = AppSettings::get(ctx)?;
+    let storage = resolve_submission_storage(ctx).map_err(|err| {
+        if classify_storage_error(&err) == StorageFailureKind::Transient {
+            AppError::ServiceUnavailable(format!("storage initialization failed: {err}"))
+        } else {
+            AppError::Internal(format!("storage initialization failed: {err}"))
+        }
+    })?;
+
+    match verify_object_against_row(&storage, file, &settings.submission_files, "stat_download")
+        .await?
+    {
+        ObjectIntegrityCheck::Match { etag } => {
+            if file.etag.is_none() && Utc::now() > file.upload_expires_at.to_utc() {
+                if let Some(actual) = etag {
+                    if let Err(err) = speaker_submission_files::Model::backfill_etag_if_null(
+                        &ctx.db, file.id, &actual,
+                    )
+                    .await
+                    {
+                        tracing::warn!(
+                            file_pid = %file.pid,
+                            error = %err,
+                            "opportunistic submission file etag backfill failed"
+                        );
+                    }
+                }
+            }
+            Ok(())
+        }
+        ObjectIntegrityCheck::Mismatch {
+            reason,
+            expected_etag,
+            actual_etag,
+            actual_size,
+        } => {
+            tracing::error!(
+                security_alert = "submission_file_integrity_mismatch",
+                reason,
+                file_pid = %file.pid,
+                submission_id = file.submission_id,
+                expected_size = ?file.size_bytes,
+                actual_size = ?actual_size,
+                expected_etag = ?expected_etag,
+                actual_etag = ?actual_etag,
+                "active submission file failed pre-download integrity check"
+            );
+            Err(AppError::FileIntegrityMismatch)
+        }
+    }
+}
+
 /// Issue a short-lived presigned GET URL for the submission owner (API-29).
 pub async fn presign_download_for_author(
     ctx: &AppContext,
@@ -1207,6 +1474,139 @@ pub async fn presign_download_for_admin(
     file_pid: &str,
 ) -> Result<DownloadUrlResult, AppError> {
     presign_download_inner(ctx, actor, submission_pid, file_pid, true).await
+}
+
+/// Issue a short-lived presigned GET URL for a confirmed event participant (`attendee/registered`,
+/// `speaker/approved` on the same event, or active `Admin`) once `now >= event.starts_at` and both
+/// `speaker_share_slides` and `admin_share_slides_approved` are `true` (`API-75`).
+pub async fn presign_shared_program_slide(
+    ctx: &AppContext,
+    actor: &Actor,
+    event_pid: &str,
+    submission_pid: &str,
+) -> Result<DownloadUrlResult, AppError> {
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::Forbidden);
+    }
+
+    let ev_pid = parse_pid(event_pid)?;
+    let sub_pid = parse_pid(submission_pid)?;
+
+    let event = events::Entity::find()
+        .filter(events::Column::Pid.eq(ev_pid))
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    let event_status = event.status_enum()?;
+    if event_status == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
+
+    let sub = speaker_submissions::Model::find_by_pid(&ctx.db, sub_pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let part = event_participations::Entity::find_by_id(sub.participation_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    // Never reveal unapproved or cross-event submissions on the public program route.
+    if part.event_id != event.id
+        || part.participation_type != "speaker"
+        || part.status != "approved"
+    {
+        return Err(AppError::NotFound);
+    }
+
+    if event_status == EventStatus::Cancelled {
+        return Err(AppError::SlidesNotAvailable {
+            reason: "event_cancelled",
+        });
+    }
+    let now = Utc::now();
+    let event_starts_utc = event.starts_at.to_utc();
+    if now < event_starts_utc {
+        return Err(AppError::SlidesNotAvailable {
+            reason: "event_not_started",
+        });
+    }
+
+    let active_file =
+        speaker_submission_files::Model::find_active_for_submission(&ctx.db, sub.id).await?;
+    let Some(file) = active_file else {
+        return Err(AppError::SlidesNotAvailable {
+            reason: "not_shared",
+        });
+    };
+    if !sub.speaker_share_slides || !sub.admin_share_slides_approved {
+        return Err(AppError::SlidesNotAvailable {
+            reason: "not_shared",
+        });
+    }
+
+    let viewer_part = if actor.role == Role::Admin {
+        None
+    } else {
+        event_participations::Entity::find()
+            .filter(event_participations::Column::EventId.eq(event.id))
+            .filter(event_participations::Column::UserId.eq(actor.id))
+            .filter(
+                event_participations::Column::Status
+                    .is_in(crate::models::event_participations::ACTIVE_STATUSES),
+            )
+            .one(&ctx.db)
+            .await?
+    };
+    let viewer_part_pair = viewer_part
+        .as_ref()
+        .map(|p| (p.participation_type.as_str(), p.status.as_str()));
+
+    if !crate::authz::policies::can_download_shared_program_slide(
+        actor,
+        event_status,
+        now,
+        event_starts_utc,
+        viewer_part_pair,
+        &part.status,
+        sub.speaker_share_slides,
+        sub.admin_share_slides_approved,
+        Some(file.status.as_str()),
+    ) {
+        return Err(AppError::Forbidden);
+    }
+
+    let settings = AppSettings::get(ctx)?;
+    let ttl_secs = settings.submission_files.download_url_ttl_seconds;
+
+    verify_active_file_object_integrity(ctx, &file).await?;
+
+    let presigned = ctx
+        .storage
+        .presign_get(Path::new(&file.object_key), Duration::from_secs(ttl_secs))
+        .await
+        .map_err(|e| {
+            AppError::Internal(format!(
+                "storage presign_get failed for shared program file_pid={}: {e}",
+                file.pid
+            ))
+        })?;
+
+    let ttl_i64 = i64::try_from(ttl_secs).unwrap_or(300);
+    let expires_at = Utc::now() + chrono::Duration::seconds(ttl_i64);
+
+    tracing::info!(
+        file_pid = %file.pid,
+        submission_pid = %sub.pid,
+        event_pid = %event.pid,
+        user_pid = %actor.pid,
+        "shared program slide download url issued"
+    );
+
+    Ok(DownloadUrlResult {
+        url: presigned.url(),
+        expires_at,
+    })
 }
 
 /// Probe bucket read/write and `404` vs `403` semantics (design 4.5.9).
@@ -1234,7 +1634,7 @@ async fn probe_storage_with(
     sf: &SubmissionFilesSettings,
 ) -> ProbeOutcome {
     let sentinel = Path::new("submission-files/_probe/sentinel");
-    match storage.stat_len(sentinel).await {
+    match storage.stat_object(sentinel).await {
         Ok(_) => {}
         Err(err) => {
             if classify_storage_error(&err) == StorageFailureKind::Transient {
@@ -1249,7 +1649,7 @@ async fn probe_storage_with(
                 tracing::error!(check = "read_write", error = %up_err, "storage_probe_failed");
                 return ProbeOutcome::Failed("read_write");
             }
-            if let Err(st_err) = storage.stat_len(sentinel).await {
+            if let Err(st_err) = storage.stat_object(sentinel).await {
                 if classify_storage_error(&st_err) == StorageFailureKind::Transient {
                     tracing::warn!(error = %st_err, "storage_probe_unavailable");
                     return ProbeOutcome::Unavailable;
@@ -1262,7 +1662,7 @@ async fn probe_storage_with(
 
     if sf.missing_object_reported_as_not_found {
         let absent_key = format!("submission-files/_probe/absent-{}", Uuid::new_v4());
-        match storage.stat_len(Path::new(&absent_key)).await {
+        match storage.stat_object(Path::new(&absent_key)).await {
             Err(err) => match classify_storage_error(&err) {
                 StorageFailureKind::NotFound => {}
                 StorageFailureKind::Transient => {
@@ -1359,12 +1759,159 @@ pub async fn run_cleanup(ctx: &AppContext) -> Result<CleanupSummary, AppError> {
         speaker_submission_files::Model::mark_objects_deleted(&ctx.db, &deleted_ids).await?
     };
 
+    let mut backfilled_etags = 0_u64;
+    let legacy_rows = speaker_submission_files::Model::list_active_without_etag_for_backfill(
+        &ctx.db,
+        sf.cleanup_batch_size,
+    )
+    .await?;
+    if !legacy_rows.is_empty() {
+        match resolve_submission_storage(ctx) {
+            Ok(storage) => {
+                for row in &legacy_rows {
+                    match verify_object_against_row(&storage, row, sf, "stat_backfill").await {
+                        Ok(ObjectIntegrityCheck::Match { etag: Some(actual) }) => {
+                            match speaker_submission_files::Model::backfill_etag_if_null(
+                                &ctx.db, row.id, &actual,
+                            )
+                            .await
+                            {
+                                Ok(n) => backfilled_etags += n,
+                                Err(err) => {
+                                    tracing::warn!(
+                                        file_pid = %row.pid,
+                                        error = %err,
+                                        "failed persisting backfilled etag"
+                                    );
+                                }
+                            }
+                        }
+                        Ok(ObjectIntegrityCheck::Match { etag: None }) => {
+                            tracing::warn!(
+                                file_pid = %row.pid,
+                                "storage returned no strong etag during legacy backfill"
+                            );
+                        }
+                        Ok(ObjectIntegrityCheck::Mismatch {
+                            reason,
+                            expected_etag,
+                            actual_etag,
+                            actual_size,
+                        }) => {
+                            tracing::error!(
+                                security_alert = "submission_file_integrity_mismatch",
+                                reason,
+                                file_pid = %row.pid,
+                                submission_id = row.submission_id,
+                                expected_size = ?row.size_bytes,
+                                actual_size = ?actual_size,
+                                expected_etag = ?expected_etag,
+                                actual_etag = ?actual_etag,
+                                "legacy active submission file failed size check during etag backfill"
+                            );
+                        }
+                        Err(err) => {
+                            tracing::warn!(
+                                file_pid = %row.pid,
+                                error = %err,
+                                "storage stat failed during legacy etag backfill"
+                            );
+                        }
+                    }
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "storage unavailable for legacy etag backfill");
+            }
+        }
+    }
+
     Ok(CleanupSummary {
         probe,
         expired_pending,
         soft_deleted_retention,
         purged_objects,
         failed_purge_objects,
+        backfilled_etags,
+        audited_active_files: 0,
+        integrity_mismatches: 0,
+    })
+}
+
+/// Audit all `active` `speaker_submission_files` against object storage size & ETag (`mode:audit`, `V26`).
+pub async fn run_active_integrity_audit(ctx: &AppContext) -> Result<CleanupSummary, AppError> {
+    const AUDIT_BATCH_LIMIT: u64 = 100;
+
+    let settings = AppSettings::get(ctx)?;
+    let sf = &settings.submission_files;
+    let storage = resolve_submission_storage(ctx).map_err(|err| {
+        if classify_storage_error(&err) == StorageFailureKind::Transient {
+            AppError::ServiceUnavailable(format!("storage initialization failed: {err}"))
+        } else {
+            AppError::Internal(format!("storage initialization failed: {err}"))
+        }
+    })?;
+
+    let mut cursor = 0_i64;
+    let mut audited_active_files = 0_u64;
+    let mut integrity_mismatches = 0_u64;
+    let mut backfilled_etags = 0_u64;
+
+    loop {
+        let batch = speaker_submission_files::Model::list_active_batch_after_id(
+            &ctx.db,
+            cursor,
+            AUDIT_BATCH_LIMIT,
+        )
+        .await?;
+        if batch.is_empty() {
+            break;
+        }
+        for row in &batch {
+            cursor = row.id;
+            audited_active_files += 1;
+            match verify_object_against_row(&storage, row, sf, "stat_audit").await? {
+                ObjectIntegrityCheck::Match { etag } => {
+                    if row.etag.is_none() && Utc::now() > row.upload_expires_at.to_utc() {
+                        if let Some(actual) = etag {
+                            if let Ok(n) = speaker_submission_files::Model::backfill_etag_if_null(
+                                &ctx.db, row.id, &actual,
+                            )
+                            .await
+                            {
+                                backfilled_etags += n;
+                            }
+                        }
+                    }
+                }
+                ObjectIntegrityCheck::Mismatch {
+                    reason,
+                    expected_etag,
+                    actual_etag,
+                    actual_size,
+                } => {
+                    integrity_mismatches += 1;
+                    tracing::error!(
+                        security_alert = "submission_file_integrity_mismatch",
+                        reason,
+                        file_pid = %row.pid,
+                        submission_id = row.submission_id,
+                        expected_size = ?row.size_bytes,
+                        actual_size = ?actual_size,
+                        expected_etag = ?expected_etag,
+                        actual_etag = ?actual_etag,
+                        "active submission file audit detected integrity mismatch"
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(CleanupSummary {
+        backfilled_etags,
+        audited_active_files,
+        integrity_mismatches,
+        ..Default::default()
     })
 }
 
@@ -1723,14 +2270,16 @@ mod tests {
 
         async fn stat(&self, path: &Path) -> loco_rs::storage::StorageResult<ListEntry> {
             let key = path.to_string_lossy().replace('\\', "/");
-            let len = self
+            let bytes = self
                 .objects
                 .lock()
                 .unwrap()
                 .get(&key)
-                .map(|b| b.len() as u64)
+                .cloned()
                 .ok_or_else(|| StorageError::Io(std::io::Error::from(ErrorKind::NotFound)))?;
-            Ok(ListEntry::new(key, false, Some(len), None, None))
+            let len = bytes.len() as u64;
+            let etag = hex::encode(Sha256::digest(&bytes));
+            Ok(ListEntry::new(key, false, Some(len), None, Some(etag)))
         }
 
         async fn presign_get(
@@ -1888,7 +2437,11 @@ mod tests {
                         )
                     } else if path.contains("okpdf") {
                         if method == "HEAD" {
-                            ("200 OK", "Content-Length: 9\r\n", b"")
+                            (
+                                "200 OK",
+                                "Content-Length: 9\r\nETag: \"0123456789abcdef0123456789abcdef\"\r\n",
+                                b"",
+                            )
                         } else {
                             (
                                 "206 Partial Content",
@@ -2055,12 +2608,21 @@ mod tests {
         // as well as 429 while keeping `NoSuchBucket` and HTTP 400 as `Failed("read_write")`.
         let sf = default_sf();
         let raw_ok = SubmissionStorage::RawS3(build_raw_s3_operator(&adapter_cfg).unwrap());
-        let unavail_err = raw_ok.stat_len(Path::new("unavail503")).await.unwrap_err();
+        let unavail_err = raw_ok
+            .stat_object(Path::new("unavail503"))
+            .await
+            .unwrap_err();
         assert_eq!(
             classify_storage_error(&unavail_err),
             StorageFailureKind::Transient
         );
-        assert_eq!(raw_ok.stat_len(Path::new("okpdf")).await.unwrap(), Some(9));
+        assert_eq!(
+            raw_ok.stat_object(Path::new("okpdf")).await.unwrap(),
+            ObjectStat {
+                content_length: Some(9),
+                etag: Some("0123456789abcdef0123456789abcdef".to_string()),
+            }
+        );
         assert_eq!(
             raw_ok
                 .read_magic_prefix(Path::new("okpdf"), 9, MAX_MAGIC_BYTES)
@@ -2102,5 +2664,110 @@ mod tests {
         );
 
         server_handle.abort();
+    }
+
+    #[tokio::test]
+    async fn v26_integrity_check_detects_tampering_and_accepts_matching_and_legacy() {
+        let driver = MockDriver {
+            objects: Mutex::new(HashMap::new()),
+        };
+        let payload = Bytes::from_static(b"%PDF-1.7\ncontents");
+        let expected_etag = hex::encode(Sha256::digest(&payload));
+        let key = "submission-files/00000000-0000-4000-8000-000000000001".to_string();
+        driver
+            .objects
+            .lock()
+            .unwrap()
+            .insert(key.clone(), payload.clone());
+
+        let storage = Storage::single(Box::new(driver));
+        let sub_storage = SubmissionStorage::Loco(&storage);
+        let sf = default_sf();
+        let now_fixed = Utc::now().fixed_offset();
+
+        let make_row =
+            |size_bytes: Option<i64>, etag: Option<String>| speaker_submission_files::Model {
+                id: 1,
+                pid: Uuid::new_v4(),
+                submission_id: 10,
+                uploaded_by: 20,
+                object_key: key.clone(),
+                original_filename: "slides.pdf".to_string(),
+                file_kind: "pdf".to_string(),
+                content_type: "application/pdf".to_string(),
+                declared_size_bytes: payload.len() as i64,
+                size_bytes,
+                etag,
+                status: "active".to_string(),
+                upload_expires_at: now_fixed,
+                completed_at: Some(now_fixed),
+                ended_at: None,
+                rejection_reason: None,
+                object_deleted_at: None,
+                created_at: now_fixed,
+                updated_at: now_fixed,
+            };
+
+        // Matching size and pinned ETag passes cleanly
+        let row_ok = make_row(Some(payload.len() as i64), Some(expected_etag.clone()));
+        assert_eq!(
+            verify_object_against_row(&sub_storage, &row_ok, &sf, "stat_download")
+                .await
+                .unwrap(),
+            ObjectIntegrityCheck::Match {
+                etag: Some(expected_etag.clone()),
+            }
+        );
+
+        // Legacy active row without ETag passes size check and yields observed ETag for backfill
+        let row_legacy = make_row(Some(payload.len() as i64), None);
+        assert_eq!(
+            verify_object_against_row(&sub_storage, &row_legacy, &sf, "stat_download")
+                .await
+                .unwrap(),
+            ObjectIntegrityCheck::Match {
+                etag: Some(expected_etag.clone()),
+            }
+        );
+
+        // ETag mismatch with identical byte length is rejected
+        let row_bad_etag = make_row(
+            Some(payload.len() as i64),
+            Some("deadbeefdeadbeefdeadbeefdeadbeef".to_string()),
+        );
+        assert!(matches!(
+            verify_object_against_row(&sub_storage, &row_bad_etag, &sf, "stat_download")
+                .await
+                .unwrap(),
+            ObjectIntegrityCheck::Mismatch {
+                reason: "etag_mismatch",
+                ..
+            }
+        ));
+
+        // Size mismatch is rejected
+        let row_bad_size = make_row(Some((payload.len() + 5) as i64), Some(expected_etag));
+        assert!(matches!(
+            verify_object_against_row(&sub_storage, &row_bad_size, &sf, "stat_download")
+                .await
+                .unwrap(),
+            ObjectIntegrityCheck::Mismatch {
+                reason: "size_mismatch",
+                ..
+            }
+        ));
+
+        // Missing object is rejected
+        let mut row_missing = make_row(Some(payload.len() as i64), None);
+        row_missing.object_key = "submission-files/does-not-exist".to_string();
+        assert!(matches!(
+            verify_object_against_row(&sub_storage, &row_missing, &sf, "stat_download")
+                .await
+                .unwrap(),
+            ObjectIntegrityCheck::Mismatch {
+                reason: "object_missing",
+                ..
+            }
+        ));
     }
 }

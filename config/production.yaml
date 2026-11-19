@@ -136,6 +136,9 @@ scheduler:
     complete_past_events:
       run: "complete_past_events"
       schedule: "run every 10 minutes"
+    enqueue_event_reminders:
+      run: "enqueue_event_reminders"
+      schedule: "run every 5 minutes"
     outbox_sweep:
       run: "outbox_sweep"
       schedule: "run every 1 minute"
@@ -157,6 +160,10 @@ scheduler:
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
+    reconcile_waitlist:
+      run: "reconcile_waitlist"
+      schedule: "0 */5 * * * * *"
+      output: silent
 
 settings:
   frontend_url: <%= get_env(name="FRONTEND_URL") %>
@@ -197,6 +204,8 @@ settings:
     max_sends_per_second: 10
     outbox_retention_days: 30
     email_retention_days: 180
+    reminder_lead_hours: 24
+    reminder_min_lead_minutes: 60
   submission_files:
     max_size_bytes: 26214400
     allowed_kinds: ["pdf", "pptx"]
@@ -206,7 +215,7 @@ settings:
     max_upload_inits_per_hour: 5
     ended_file_retention_days: 30
     cleanup_batch_size: 100
-    missing_object_reported_as_not_found: true
+    missing_object_reported_as_not_found: <%= get_env(name="STORAGE_MISSING_OBJECT_AS_404", default="true") %>
     storage_public_origin: <%= get_env(name="STORAGE_PUBLIC_ORIGIN") %>
   registration:
     reason_min_length: 10
@@ -216,6 +225,13 @@ settings:
   waitlist:
     max_batch_promote: 50
     override_reason_max_length: 500
+    max_over_capacity_pending_per_event: 50
+    max_outstanding_pending_per_event: 200
+    pending_review_threshold_hours: 48
+    stalled_alert_cooldown_hours: 24
+    max_venue_capacity: 100000
+    max_batch_extra_slots: 50
+    reconcile_batch_size: 100
   avatars:
     enabled: true
     max_size_bytes: 2097152
@@ -235,3 +251,14 @@ settings:
     object_prefix: "avatars/"
   account_verification:
     manual_enabled: true
+  feedback:
+    window_days: 30                         # 1..=365
+    event_comment_max_length: 2000          # 1..=2000
+    session_comment_max_length: 1000        # 1..=1000
+    min_responses_for_speaker_comments: 1   # 1..=20
+    require_check_in_when_tracked: false
+  admin_manual_email:
+    enabled: true
+    test_allow_any_recipient: false
+    test_max_per_window: 10
+    test_window_seconds: 600

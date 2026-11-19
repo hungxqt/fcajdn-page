@@ -15,6 +15,10 @@ use crate::{errors::AppError, settings::AppSettings, workers::auth_email::AuthEm
 static welcome: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/welcome");
 static forgot: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/forgot");
 static ownership: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/ownership");
+static email_change_confirm: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_confirm");
+static email_change_notice: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/auth/email_change_notice");
 
 #[allow(clippy::module_name_repetitions)]
 pub struct AuthMailer {}
@@ -32,32 +36,61 @@ impl AuthMailer {
         kind: AuthEmailKind,
         to: &str,
         name: &str,
-        raw_token: &str,
+        raw_token: Option<&str>,
     ) -> Result<Email, AppError> {
-        let (dir, path, ttl_key, ttl_value) = match kind {
-            AuthEmailKind::Verification => (
-                &welcome,
-                "verify-email",
-                "ttl_hours",
-                settings.auth.email_verification_ttl_hours,
-            ),
-            AuthEmailKind::PasswordReset => (
-                &forgot,
-                "reset-password",
-                "ttl_minutes",
-                settings.auth.password_reset_ttl_minutes,
-            ),
-            AuthEmailKind::EmailOwnership => (
-                &ownership,
-                "me/email-ownership",
+        let base_url = settings.frontend_url.trim_end_matches('/');
+        let (dir, link, ttl_key, ttl_value) = match kind {
+            AuthEmailKind::Verification => {
+                let tok = raw_token.ok_or_else(|| {
+                    AppError::Internal("verification email requires raw_token".to_string())
+                })?;
+                (
+                    &welcome,
+                    format!("{base_url}/verify-email?token={tok}"),
+                    "ttl_hours",
+                    settings.auth.email_verification_ttl_hours,
+                )
+            }
+            AuthEmailKind::PasswordReset => {
+                let tok = raw_token.ok_or_else(|| {
+                    AppError::Internal("password reset email requires raw_token".to_string())
+                })?;
+                (
+                    &forgot,
+                    format!("{base_url}/reset-password?token={tok}"),
+                    "ttl_minutes",
+                    settings.auth.password_reset_ttl_minutes,
+                )
+            }
+            AuthEmailKind::EmailOwnership => {
+                let tok = raw_token.ok_or_else(|| {
+                    AppError::Internal("email ownership email requires raw_token".to_string())
+                })?;
+                (
+                    &ownership,
+                    format!("{base_url}/me/email-ownership?token={tok}"),
+                    "ttl_hours",
+                    settings.auth.email_verification_ttl_hours,
+                )
+            }
+            AuthEmailKind::EmailChangeConfirm => {
+                let tok = raw_token.ok_or_else(|| {
+                    AppError::Internal("email change confirm email requires raw_token".to_string())
+                })?;
+                (
+                    &email_change_confirm,
+                    format!("{base_url}/me/email-change?token={tok}"),
+                    "ttl_hours",
+                    settings.auth.email_verification_ttl_hours,
+                )
+            }
+            AuthEmailKind::EmailChangeNotice => (
+                &email_change_notice,
+                format!("{base_url}/me"),
                 "ttl_hours",
                 settings.auth.email_verification_ttl_hours,
             ),
         };
-        let link = format!(
-            "{}/{path}?token={raw_token}",
-            settings.frontend_url.trim_end_matches('/')
-        );
 
         let mut context = Context::new();
         context.insert("name", name);
@@ -129,7 +162,10 @@ mod tests {
             registration: Default::default(),
             waitlist: Default::default(),
             avatars: Default::default(),
+            event_banners: Default::default(),
             account_verification: Default::default(),
+            feedback: Default::default(),
+            admin_manual_email: Default::default(),
         }
     }
 
@@ -140,7 +176,7 @@ mod tests {
             AuthEmailKind::Verification,
             "lan@example.test",
             "Lan",
-            "tok_123-abc",
+            Some("tok_123-abc"),
         )
         .unwrap();
         let link = "https://app.example.test/verify-email?token=tok_123-abc";
@@ -163,7 +199,7 @@ mod tests {
             AuthEmailKind::PasswordReset,
             "lan@example.test",
             "Lan",
-            "tok_456",
+            Some("tok_456"),
         )
         .unwrap();
         assert!(email
@@ -180,7 +216,7 @@ mod tests {
             AuthEmailKind::EmailOwnership,
             "lan@example.test",
             "Lan",
-            "tok_789",
+            Some("tok_789"),
         )
         .unwrap();
         let link = "https://app.example.test/me/email-ownership?token=tok_789";
@@ -193,13 +229,54 @@ mod tests {
     }
 
     #[test]
+    fn email_change_confirm_and_notice_mails_follow_sec03_and_link_contracts() {
+        let confirm = AuthMailer::build_email(
+            &settings(),
+            AuthEmailKind::EmailChangeConfirm,
+            "new@example.test",
+            "Lan",
+            Some("tok_chg"),
+        )
+        .unwrap();
+        let confirm_link = "https://app.example.test/me/email-change?token=tok_chg";
+        assert!(confirm.text.contains(confirm_link), "{}", confirm.text);
+        assert!(confirm.html.contains(confirm_link), "{}", confirm.html);
+        assert!(confirm.text.contains("24 giờ"));
+        assert!(confirm.html.contains("24 giờ"));
+        assert!(!confirm.subject.is_empty());
+        assert!(!confirm.subject.contains('\n'));
+
+        let notice = AuthMailer::build_email(
+            &settings(),
+            AuthEmailKind::EmailChangeNotice,
+            "old@example.test",
+            "Lan",
+            None,
+        )
+        .unwrap();
+        assert!(notice.text.contains("https://app.example.test/me"));
+        assert!(notice.html.contains("https://app.example.test/me"));
+        assert!(!notice.text.contains("?token="));
+        assert!(!notice.html.contains("?token="));
+        assert!(!notice.subject.is_empty());
+        assert!(!notice.subject.contains('\n'));
+    }
+
+    #[test]
     fn user_supplied_name_is_never_echoed_in_auth_mails() {
         // SEC-03: the address may not belong to the person who typed the name.
         for kind in [
             AuthEmailKind::Verification,
             AuthEmailKind::PasswordReset,
             AuthEmailKind::EmailOwnership,
+            AuthEmailKind::EmailChangeConfirm,
+            AuthEmailKind::EmailChangeNotice,
         ] {
+            let tok = if kind == AuthEmailKind::EmailChangeNotice {
+                None
+            } else {
+                Some("tok")
+            };
             let email = AuthMailer::build_email(
                 &settings(),
                 kind,
@@ -207,7 +284,7 @@ mod tests {
                 "Lan
 
 SECURITY ALERT <script>alert(1)</script>",
-                "tok",
+                tok,
             )
             .unwrap();
             for body in [&email.text, &email.html] {

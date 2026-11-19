@@ -80,6 +80,8 @@ pub struct SubmissionEventView {
     pub title: String,
     pub status: String,
     pub starts_at: String,
+    pub ends_at: String,
+    pub timezone: String,
 }
 
 impl SubmissionEventView {
@@ -90,6 +92,8 @@ impl SubmissionEventView {
             title: event.title.clone(),
             status: event.status.clone(),
             starts_at: rfc3339(event.starts_at),
+            ends_at: rfc3339(event.ends_at),
+            timezone: event.timezone.clone(),
         }
     }
 }
@@ -244,7 +248,7 @@ impl From<&AttendeeFallbackView> for AttendeeFallbackSummaryView {
     }
 }
 
-/// View of a speaker proposal for its author (API-21 to API-25).
+/// View of a speaker proposal for its author (API-21 to API-25, API-74).
 #[derive(Debug, Serialize)]
 pub struct SpeakerSubmissionView {
     pub id: Uuid,
@@ -263,6 +267,13 @@ pub struct SpeakerSubmissionView {
     pub can_edit: bool,
     pub can_manage_files: bool,
     pub file: Option<SubmissionFileView>,
+    pub session_starts_at: Option<String>,
+    pub session_ends_at: Option<String>,
+    pub session_room: Option<String>,
+    pub display_order: i32,
+    pub speaker_share_slides: bool,
+    pub admin_share_slides_approved: bool,
+    pub slides_shared_publicly: bool,
     pub submitted_at: String,
     pub reviewed_at: Option<String>,
     pub updated_at: String,
@@ -282,14 +293,20 @@ impl SpeakerSubmissionView {
             .to_utc();
         let window_open =
             event.status == "published" && event.speaker_applications_enabled && now < deadline;
-        let can_edit = part.status == "pending" && window_open;
+        let can_edit = match part.status.as_str() {
+            "pending" => window_open,
+            "revision_requested" => event.status == "published" && now < event.starts_at.to_utc(),
+            _ => false,
+        };
 
         let materials_deadline = event
             .speaker_materials_closes_at
             .unwrap_or(event.starts_at)
             .to_utc();
-        let can_manage_files = matches!(part.status.as_str(), "pending" | "approved")
-            && event.status == "published"
+        let can_manage_files = matches!(
+            part.status.as_str(),
+            "pending" | "revision_requested" | "approved"
+        ) && event.status == "published"
             && now < materials_deadline;
 
         let effective_status = speaker_effective_status_or_warn(part, event);
@@ -311,6 +328,13 @@ impl SpeakerSubmissionView {
             can_edit,
             can_manage_files,
             file: None,
+            session_starts_at: sub.session_starts_at.map(rfc3339),
+            session_ends_at: sub.session_ends_at.map(rfc3339),
+            session_room: sub.session_room.clone(),
+            display_order: sub.display_order,
+            speaker_share_slides: sub.speaker_share_slides,
+            admin_share_slides_approved: sub.admin_share_slides_approved,
+            slides_shared_publicly: false,
             submitted_at: rfc3339(sub.submitted_at),
             reviewed_at: sub.reviewed_at.map(rfc3339),
             updated_at: rfc3339(sub.updated_at),
@@ -320,6 +344,10 @@ impl SpeakerSubmissionView {
     #[must_use]
     pub fn with_file(mut self, file: Option<&speaker_submission_files::Model>) -> Self {
         self.file = file.map(SubmissionFileView::new);
+        self.slides_shared_publicly = self.status == "approved"
+            && self.file.as_ref().is_some_and(|f| f.status == "active")
+            && self.speaker_share_slides
+            && self.admin_share_slides_approved;
         self
     }
 
@@ -358,7 +386,7 @@ pub struct ReviewerView {
     pub name: String,
 }
 
-/// Detailed admin view of a speaker submission (API-39, API-40, API-41).
+/// Detailed admin view of a speaker submission (API-39, API-40, API-41, API-73).
 #[derive(Debug, Serialize)]
 pub struct AdminSpeakerSubmissionView {
     pub id: Uuid,
@@ -377,6 +405,13 @@ pub struct AdminSpeakerSubmissionView {
     pub review_note: Option<String>,
     pub attendee_fallback: AttendeeFallbackView,
     pub file: Option<SubmissionFileView>,
+    pub session_starts_at: Option<String>,
+    pub session_ends_at: Option<String>,
+    pub session_room: Option<String>,
+    pub display_order: i32,
+    pub speaker_share_slides: bool,
+    pub admin_share_slides_approved: bool,
+    pub slides_shared_publicly: bool,
     pub submitted_at: String,
     pub updated_at: String,
 }
@@ -413,6 +448,13 @@ impl AdminSpeakerSubmissionView {
             review_note: sub.review_note.clone(),
             attendee_fallback: AttendeeFallbackView::none(),
             file: None,
+            session_starts_at: sub.session_starts_at.map(rfc3339),
+            session_ends_at: sub.session_ends_at.map(rfc3339),
+            session_room: sub.session_room.clone(),
+            display_order: sub.display_order,
+            speaker_share_slides: sub.speaker_share_slides,
+            admin_share_slides_approved: sub.admin_share_slides_approved,
+            slides_shared_publicly: false,
             submitted_at: rfc3339(sub.submitted_at),
             updated_at: rfc3339(sub.updated_at),
         }
@@ -421,6 +463,10 @@ impl AdminSpeakerSubmissionView {
     #[must_use]
     pub fn with_file(mut self, file: Option<&speaker_submission_files::Model>) -> Self {
         self.file = file.map(SubmissionFileView::new);
+        self.slides_shared_publicly = self.status == "approved"
+            && self.file.as_ref().is_some_and(|f| f.status == "active")
+            && self.speaker_share_slides
+            && self.admin_share_slides_approved;
         self
     }
 
@@ -442,9 +488,15 @@ pub struct AdminSpeakerSubmissionSummaryView {
     pub status: String,
     pub effective_status: String,
     pub has_file: bool,
+    pub session_starts_at: Option<String>,
+    pub session_ends_at: Option<String>,
+    pub session_room: Option<String>,
+    pub slides_shared_publicly: bool,
     pub attendee_fallback: AttendeeFallbackSummaryView,
     pub submitted_at: String,
     pub reviewed_at: Option<String>,
+    #[serde(skip)]
+    both_share_flags: bool,
 }
 
 impl AdminSpeakerSubmissionSummaryView {
@@ -467,15 +519,22 @@ impl AdminSpeakerSubmissionSummaryView {
             status: part.status.clone(),
             effective_status,
             has_file: false,
+            session_starts_at: sub.session_starts_at.map(rfc3339),
+            session_ends_at: sub.session_ends_at.map(rfc3339),
+            session_room: sub.session_room.clone(),
+            slides_shared_publicly: false,
             attendee_fallback: AttendeeFallbackSummaryView::from(&AttendeeFallbackView::none()),
             submitted_at: rfc3339(sub.submitted_at),
             reviewed_at: sub.reviewed_at.map(rfc3339),
+            both_share_flags: sub.speaker_share_slides && sub.admin_share_slides_approved,
         }
     }
 
     #[must_use]
     pub fn with_has_file(mut self, has_file: bool) -> Self {
         self.has_file = has_file;
+        self.slides_shared_publicly =
+            self.status == "approved" && has_file && self.both_share_flags;
         self
     }
 
@@ -495,6 +554,16 @@ pub struct PublicProgramSpeakerView {
     pub bio: Option<String>,
 }
 
+/// Shared slide metadata exposed on `API-16` once unlocked (`now >= event.starts_at` and two-party
+/// opt-in on an active file). Never exposes `object_key` or presigned URLs.
+#[derive(Debug, Clone, Serialize)]
+pub struct SharedSlideProgramView {
+    pub original_filename: String,
+    pub file_kind: String,
+    pub size_bytes: i64,
+    pub can_download: bool,
+}
+
 /// Public program item view (API-16).
 #[derive(Debug, Serialize)]
 pub struct PublicProgramItemView {
@@ -503,7 +572,12 @@ pub struct PublicProgramItemView {
     pub topic_description: Option<String>,
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
+    pub session_starts_at: Option<String>,
+    pub session_ends_at: Option<String>,
+    pub session_room: Option<String>,
+    pub display_order: i32,
     pub speaker: PublicProgramSpeakerView,
+    pub shared_slide: Option<SharedSlideProgramView>,
 }
 
 #[cfg(test)]
@@ -526,7 +600,11 @@ mod tests {
             venue_address: None,
             online_url: Some("https://example.test".to_string()),
             capacity: 10,
+            venue_capacity_limit: None,
             registered_count: 0,
+            general_registered_count: 0,
+            extra_registered_count: 0,
+            allocated_extra_count: 0,
             registration_closes_at: None,
             cancellation_deadline: None,
             speaker_applications_enabled: true,
@@ -541,6 +619,8 @@ mod tests {
             cancelled_at: None,
             cancellation_reason: None,
             completed_at: None,
+            schedule_revision: 0,
+            banner_version: 0,
             created_at: now,
             updated_at: now,
         }
@@ -555,6 +635,7 @@ mod tests {
             user_id: 2,
             participation_type: "speaker".to_string(),
             status: status.to_string(),
+            capacity_source: None,
             registered_at: now,
             cancelled_at: None,
             created_at: now,
@@ -608,6 +689,13 @@ mod tests {
             reviewed_by: None,
             reviewed_at: None,
             review_note: None,
+            session_starts_at: None,
+            session_ends_at: None,
+            session_room: None,
+            display_order: 0,
+            speaker_share_slides: false,
+            admin_share_slides_approved: false,
+            revision_count: 0,
             submitted_at: now,
             created_at: now,
             updated_at: now,
@@ -629,9 +717,11 @@ mod tests {
         assert_eq!(
             keys,
             [
+                "admin_share_slides_approved",
                 "attendee_fallback",
                 "can_edit",
                 "can_manage_files",
+                "display_order",
                 "effective_status",
                 "estimated_duration_minutes",
                 "event",
@@ -641,7 +731,12 @@ mod tests {
                 "participation_id",
                 "review_note",
                 "reviewed_at",
+                "session_ends_at",
+                "session_room",
+                "session_starts_at",
+                "slides_shared_publicly",
                 "speaker_bio",
+                "speaker_share_slides",
                 "status",
                 "submitted_at",
                 "tags",
@@ -650,5 +745,53 @@ mod tests {
                 "updated_at",
             ]
         );
+    }
+
+    #[test]
+    fn speaker_submission_view_flags_handle_revision_requested_and_revoked() {
+        let now = Utc::now().with_timezone(&FixedOffset::east_opt(0).expect("utc"));
+        let mut closed_event = sample_event("published");
+        closed_event.starts_at = now + chrono::Duration::hours(2);
+        closed_event.ends_at = now + chrono::Duration::hours(4);
+        closed_event.speaker_applications_enabled = false;
+        closed_event.speaker_application_closes_at = Some(now - chrono::Duration::hours(1));
+
+        let revision_part = sample_part("revision_requested");
+        let revoked_part = sample_part("revoked");
+        let sub = speaker_submissions::Model {
+            id: 11,
+            pid: Uuid::new_v4(),
+            participation_id: revision_part.id,
+            participation_type: "speaker".to_string(),
+            topic_title: "Talk".to_string(),
+            topic_description: None,
+            speaker_bio: None,
+            tags: Vec::new(),
+            estimated_duration_minutes: None,
+            notes_to_admin: None,
+            reviewed_by: None,
+            reviewed_at: Some(now),
+            review_note: Some("Please add benchmarks".to_string()),
+            session_starts_at: None,
+            session_ends_at: None,
+            session_room: None,
+            display_order: 0,
+            speaker_share_slides: false,
+            admin_share_slides_approved: false,
+            revision_count: 1,
+            submitted_at: now,
+            created_at: now,
+            updated_at: now,
+        };
+
+        let rev_view = SpeakerSubmissionView::new(&sub, &revision_part, &closed_event);
+        assert!(rev_view.can_edit);
+        assert!(rev_view.can_manage_files);
+        assert_eq!(rev_view.effective_status, "revision_requested");
+
+        let revoked_view = SpeakerSubmissionView::new(&sub, &revoked_part, &closed_event);
+        assert!(!revoked_view.can_edit);
+        assert!(!revoked_view.can_manage_files);
+        assert_eq!(revoked_view.effective_status, "revoked");
     }
 }

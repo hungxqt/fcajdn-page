@@ -62,6 +62,9 @@ pub struct CreateSubmissionParams {
     /// v1.7: required when `attendee_fallback_requested` is `true`, validated by the service.
     #[serde(default, deserialize_with = "multi_line_opt")]
     pub attendee_fallback_reason: Option<String>,
+    /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
+    #[serde(default)]
+    pub speaker_share_slides: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -88,6 +91,15 @@ pub struct UpdateSubmissionParams {
     pub attendee_fallback_requested: Option<bool>,
     #[serde(default, deserialize_with = "multi_line_opt")]
     pub attendee_fallback_reason: Option<String>,
+    /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
+    #[serde(default)]
+    pub speaker_share_slides: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSlideSharingParams {
+    pub speaker_share_slides: bool,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -110,7 +122,7 @@ pub struct InitUploadParams {
     pub size_bytes: i64,
 }
 
-fn map_submission_file_err(err: AppError) -> Result<Response> {
+pub(crate) fn map_submission_file_err(err: AppError) -> Result<Response> {
     if let AppError::StoragePermissionDenied(_) = err {
         return Ok((
             StatusCode::SERVICE_UNAVAILABLE,
@@ -146,6 +158,7 @@ async fn create(
             notes_to_admin: params.notes_to_admin,
             attendee_fallback_requested: params.attendee_fallback_requested,
             attendee_fallback_reason: params.attendee_fallback_reason,
+            speaker_share_slides: params.speaker_share_slides,
         },
     )
     .await?;
@@ -277,10 +290,34 @@ async fn update(
             notes_to_admin: params.notes_to_admin,
             attendee_fallback_requested: params.attendee_fallback_requested,
             attendee_fallback_reason: params.attendee_fallback_reason,
+            speaker_share_slides: params.speaker_share_slides,
         },
     )
     .await?;
 
+    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    format::json(
+        SpeakerSubmissionView::new(&sub, &part, &event)
+            .with_file(active_file.as_ref())
+            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+    )
+}
+
+/// `PATCH /api/v1/me/speaker-submissions/{id}/slide-sharing` (API-74).
+#[debug_handler]
+async fn update_slide_sharing(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<UpdateSlideSharingParams>,
+) -> Result<Response> {
+    let (sub, part, event, fallback) = speaker_submissions::update_owner_slide_sharing(
+        &ctx,
+        &current.actor,
+        &id,
+        params.speaker_share_slides,
+    )
+    .await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
     format::json(
         SpeakerSubmissionView::new(&sub, &part, &event)
@@ -300,6 +337,23 @@ async fn withdraw(
         speaker_submissions::withdraw_proposal(&ctx, &current.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
     format::json(
+        SpeakerSubmissionView::new(&sub, &part, &event)
+            .with_file(active_file.as_ref())
+            .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+    )
+}
+
+/// `POST /api/v1/me/speaker-submissions/{id}/resubmit` (`API-95`).
+#[debug_handler]
+async fn resubmit(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response> {
+    let (sub, part, event, fallback) =
+        speaker_submissions::resubmit_proposal(&ctx, &current.actor, &id).await?;
+    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    format::render().header("Cache-Control", "no-store").json(
         SpeakerSubmissionView::new(&sub, &part, &event)
             .with_file(active_file.as_ref())
             .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
@@ -368,15 +422,16 @@ async fn download_url(
     current: CurrentUser,
     Path((id, file_id)): Path<(String, String)>,
 ) -> Result<Response> {
-    let res =
-        submission_files::presign_download_for_author(&ctx, &current.actor, &id, &file_id).await?;
-    format::render()
-        .header("Cache-Control", "no-store")
-        .json(DownloadUrlView {
-            url: res.url.clone(),
-            download_url: res.url,
-            expires_at: rfc3339(res.expires_at.fixed_offset()),
-        })
+    match submission_files::presign_download_for_author(&ctx, &current.actor, &id, &file_id).await {
+        Ok(res) => format::render()
+            .header("Cache-Control", "no-store")
+            .json(DownloadUrlView {
+                url: res.url.clone(),
+                download_url: res.url,
+                expires_at: rfc3339(res.expires_at.fixed_offset()),
+            }),
+        Err(err) => map_submission_file_err(err),
+    }
 }
 
 pub fn event_routes() -> Routes {
@@ -391,7 +446,9 @@ pub fn me_routes() -> Routes {
         .add("", get(index))
         .add("/{id}", get(show))
         .add("/{id}", patch(update))
+        .add("/{id}/slide-sharing", patch(update_slide_sharing))
         .add("/{id}/withdraw", post(withdraw))
+        .add("/{id}/resubmit", post(resubmit))
         .add("/{id}/files", post(init_upload))
         .add("/{id}/files/{file_id}/complete", post(complete_upload))
         .add("/{id}/files/{file_id}", delete(delete_file))

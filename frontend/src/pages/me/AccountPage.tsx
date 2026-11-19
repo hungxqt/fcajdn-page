@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
+import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
+import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
 import { Badge, Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
@@ -264,6 +266,8 @@ export function AccountPage() {
         onRetryPolicy={() => void loadPolicy()}
       />
 
+      <EmailChangeSection />
+
       <Card>
         <h2 className="section-title">Cập nhật tên hiển thị</h2>
         <form className="form-stack" onSubmit={handleSaveName} noValidate>
@@ -419,6 +423,8 @@ export function AccountPage() {
           </Button>
         </div>
       </Card>
+
+      <DeactivateAccountSection />
 
       <Modal
         open={logoutAllOpen}

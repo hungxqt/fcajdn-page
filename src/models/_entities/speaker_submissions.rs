@@ -29,6 +29,13 @@ pub struct Model {
     pub review_note: Option<String>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub session_starts_at: Option<DateTimeWithTimeZone>,
+    pub session_ends_at: Option<DateTimeWithTimeZone>,
+    pub session_room: Option<String>,
+    pub display_order: i32,
+    pub speaker_share_slides: bool,
+    pub admin_share_slides_approved: bool,
+    pub revision_count: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -43,6 +50,8 @@ pub enum Relation {
         on_delete = "Restrict"
     )]
     EventParticipations,
+    #[sea_orm(has_many = "super::speaker_session_feedbacks::Entity")]
+    SpeakerSessionFeedbacks,
     #[sea_orm(has_one = "super::speaker_submission_fallbacks::Entity")]
     SpeakerSubmissionFallbacks,
     #[sea_orm(has_many = "super::speaker_submission_files::Entity")]
@@ -66,6 +75,12 @@ impl Related<super::attendee_applications::Entity> for Entity {
 impl Related<super::event_participations::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventParticipations.def()
+    }
+}
+
+impl Related<super::speaker_session_feedbacks::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::SpeakerSessionFeedbacks.def()
     }
 }
 

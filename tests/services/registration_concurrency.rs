@@ -452,6 +452,27 @@ impl World {
         })
     }
 
+    fn approve_override(&self, admin: &Actor, reg_pid: &str, note: Option<&str>) -> Job {
+        let (ctx, admin, pid, note) = (
+            self.ctx.clone(),
+            admin.clone(),
+            reg_pid.to_string(),
+            note.map(ToString::to_string),
+        );
+        Box::pin(async move {
+            registrations::approve_v110(
+                &ctx,
+                &admin,
+                &pid,
+                note,
+                true,
+                Some("Concurrent capacity test override".to_string()),
+            )
+            .await
+            .map(|o| Some(o.participation.pid.to_string()))
+        })
+    }
+
     fn reject(&self, admin: &Actor, reg_pid: &str, note: &str) -> Job {
         let (ctx, admin, pid, note) = (
             self.ctx.clone(),
@@ -560,7 +581,7 @@ async fn tc_con_01_many_applications_no_seat_hold_then_race_approve() {
     let approve_jobs = reg_pids
         .iter()
         .enumerate()
-        .map(|(i, rpid)| w.approve(&admins[i % 2], rpid, None))
+        .map(|(i, rpid)| w.approve_override(&admins[i % 2], rpid, None))
         .collect();
     let approve_run = many(approve_jobs, None).await;
 
@@ -682,7 +703,7 @@ async fn tc_con_04_interleaved_apply_approve_reject_withdraw_cancel() {
         }
         for (i, rpid) in pending_pids.iter().enumerate() {
             if i < 5 {
-                jobs.push(w.approve(&admins[i % 2], rpid, None));
+                jobs.push(w.approve_override(&admins[i % 2], rpid, None));
             } else {
                 jobs.push(w.reject(&admins[i % 2], rpid, "Rất tiếc, suất ưu tiên đã đủ."));
             }
@@ -739,7 +760,7 @@ async fn tc_con_05_and_09_capacity_patch_races_approvals() {
             pending_pids
                 .iter()
                 .enumerate()
-                .map(|(i, rpid)| w.approve(&admins[i % 2], rpid, None)),
+                .map(|(i, rpid)| w.approve_override(&admins[i % 2], rpid, None)),
         );
         let run = many(jobs, None).await;
         overlap.record(run.peak >= 2);
@@ -906,6 +927,9 @@ async fn apply_races_complete_past_events() {
             Some("completed") => completed += 1,
             other => panic!("unexpected reason {other:?}"),
         }
+        // `EventModel::complete_past` uses `FOR UPDATE SKIP LOCKED`, so if `apply_default` locked
+        // `ended_pid` first, a follow-up sweep completes it cleanly once the lock is released.
+        EventModel::complete_past(&w.ctx.db).await.unwrap();
         assert_eq!(row(&w.ctx, &ended_pid).await.status, "completed");
         assert_eq!(row(&w.ctx, &open_pid).await.status, "published");
         assert_eq!(w.counts(ended_id).await, (0, 0, 0));
@@ -990,7 +1014,7 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[1].id, &[]),
         w.admin.id,
         users[1].id,
@@ -1030,7 +1054,7 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[3].id, &[]),
         w.admin.id,
         users[3].id,
@@ -1129,7 +1153,9 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
     assert_eq!(w.counts(id).await, (1, 0, 1));
     exec(
         &w.ctx,
-        &format!("UPDATE events SET registered_count = 0 WHERE id = {id}"),
+        &format!(
+            "UPDATE events SET registered_count = 0, general_registered_count = 0 WHERE id = {id}"
+        ),
     )
     .await;
     w.assert_invariant().await;
@@ -1393,11 +1419,13 @@ async fn tc_app_04_05_06_20_approve_reject_idempotency_and_self_review() {
         .await
         .expect_err("self-approve forbidden");
     assert_eq!(self_app.code(), "forbidden");
-    let adm_approved = registrations::approve(
+    let adm_approved = registrations::approve_v110(
         &w.ctx,
         &admins[1],
         &p_adm0.pid.to_string(),
         Some("LGTM".into()),
+        true,
+        Some("test: approve admin's own app out of order".to_string()),
     )
     .await
     .unwrap();
@@ -1495,10 +1523,17 @@ async fn tc_app_07_08_withdraw_and_cancel_transitions() {
         .await
         .unwrap();
 
-    // Approve p1 so registered_count = 1.
-    registrations::approve(&w.ctx, &admin, &p1.pid.to_string(), None)
-        .await
-        .unwrap();
+    // Approve p1 so registered_count = 1 (out of FIFO order, needs override).
+    registrations::approve_v110(
+        &w.ctx,
+        &admin,
+        &p1.pid.to_string(),
+        None,
+        true,
+        Some("test: approve out of order".to_string()),
+    )
+    .await
+    .unwrap();
     // Reject p2.
     registrations::reject(&w.ctx, &admin, &p2.pid.to_string(), "Not selected")
         .await
@@ -1572,7 +1607,7 @@ async fn tc_app_09_concurrent_approvals_do_not_exceed_capacity() {
         let jobs = reg_pids
             .iter()
             .enumerate()
-            .map(|(i, rpid)| w.approve(&admins[i % 2], rpid, None))
+            .map(|(i, rpid)| w.approve_override(&admins[i % 2], rpid, None))
             .collect();
         let run = many(jobs, None).await;
         overlap.record(run.peak >= 2);
@@ -1799,6 +1834,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
+            speaker_share_slides: None,
         },
     )
     .await
@@ -1832,6 +1868,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
+            speaker_share_slides: None,
         },
     )
     .await
@@ -1859,6 +1896,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
+            speaker_share_slides: None,
         },
     )
     .await
@@ -2034,9 +2072,16 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
         registrations::apply(&w.ctx, &actor_of(&reactivated_u2), &ev2_pid, VALID_REASON)
             .await
             .unwrap();
-    registrations::approve(&w.ctx, &admin, &re_part.pid.to_string(), None)
-        .await
-        .unwrap();
+    registrations::approve_v110(
+        &w.ctx,
+        &admin,
+        &re_part.pid.to_string(),
+        None,
+        true,
+        Some("Reactivated applicant test override".to_string()),
+    )
+    .await
+    .unwrap();
     let my_page_after = registrations::list_mine_with_applications(
         &w.ctx,
         &users[2],
@@ -2157,7 +2202,7 @@ async fn tc_con_07_four_admins_approve_three_hundred_pending_to_capacity_hundred
     let jobs = reg_pids
         .iter()
         .enumerate()
-        .map(|(i, rpid)| w.approve(&admins[i % 4], rpid, None))
+        .map(|(i, rpid)| w.approve_override(&admins[i % 4], rpid, None))
         .collect();
     let started = Instant::now();
     let run = many(jobs, CON_IN_FLIGHT).await;
@@ -2194,14 +2239,14 @@ async fn tc_con_08_mixed_workload_preserves_all_invariants() {
     for (i, rpid) in reg_pids.iter().enumerate() {
         let adm = &admins[i % 3];
         match (i * 7 + 3) % 4 {
-            0 => jobs.push(w.approve(adm, rpid, None)),
+            0 => jobs.push(w.approve_override(adm, rpid, None)),
             1 => jobs.push(w.reject(adm, rpid, "Seeded rejection")),
             2 => {
                 jobs.push(w.cancel_registration(&applicants[i], rpid));
-                jobs.push(w.approve(adm, rpid, None));
+                jobs.push(w.approve_override(adm, rpid, None));
             }
             _ => {
-                jobs.push(w.approve(adm, rpid, Some("Seeded approval")));
+                jobs.push(w.approve_override(adm, rpid, Some("Seeded approval")));
                 jobs.push(w.reject(adm, rpid, "Racing rejection"));
             }
         }

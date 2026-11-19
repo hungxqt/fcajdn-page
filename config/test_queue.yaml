@@ -95,6 +95,8 @@ settings:
     max_sends_per_second: 1000
     outbox_retention_days: 30
     email_retention_days: 180
+    reminder_lead_hours: 24
+    reminder_min_lead_minutes: 60
   submission_files:
     max_size_bytes: 26214400
     allowed_kinds: ["pdf", "pptx"]
@@ -114,6 +116,13 @@ settings:
   waitlist:
     max_batch_promote: 50
     override_reason_max_length: 500
+    max_over_capacity_pending_per_event: 50
+    max_outstanding_pending_per_event: 200
+    pending_review_threshold_hours: 48
+    stalled_alert_cooldown_hours: 24
+    max_venue_capacity: 100000
+    max_batch_extra_slots: 50
+    reconcile_batch_size: 100
   avatars:
     enabled: true
     max_size_bytes: 2097152
@@ -133,3 +142,14 @@ settings:
     object_prefix: "avatars/"
   account_verification:
     manual_enabled: true
+  feedback:
+    window_days: 30                         # 1..=365
+    event_comment_max_length: 2000          # 1..=2000
+    session_comment_max_length: 1000        # 1..=1000
+    min_responses_for_speaker_comments: 1   # 1..=20
+    require_check_in_when_tracked: false
+  admin_manual_email:
+    enabled: true
+    test_allow_any_recipient: true
+    test_max_per_window: 10
+    test_window_seconds: 600

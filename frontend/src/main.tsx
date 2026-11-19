@@ -7,6 +7,7 @@ import '@fontsource/geist/600.css';
 import '@fontsource/geist/700.css';
 import './styles/tokens.css';
 import './styles/global.css';
+import './styles/feedback.css';
 import App from './App';
 
 createRoot(document.getElementById('root')!).render(

@@ -2,11 +2,15 @@
 
 > **Trạng thái tổng quát (2026-11-15, working tree chưa commit atop HEAD `ce151f1`):** Toàn bộ hạng mục mã nguồn, migration, frontend, script vận hành và test tự động thuộc phạm vi kiểm chứng cục bộ đã được hiện thực và chạy xanh sau lần sửa mã cuối (`cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --lib` `153 passed / 1 ignored`, `cargo test --test mod -- --test-threads=1` `442 passed`, `cargo test --test e2e -- --test-threads=1` `312 passed`, frontend `24 passed`, `deploy/rehearsals/test_m5_gate_and_release.sh` thoát `0`).
 >
-> **Cổng bên ngoài & quyết định vẫn mở (`Phase 6 Acceptance = Pending`):**
-> - AWS S3 thật (**V27**, **V28** AWS S3 leg, **V35** AWS S3 max-PUT) — mọi bài thử S3 vừa qua chạy trên MinIO cục bộ / STS Policy B / mock S3 server.
-> - Benchmark Argon2 chế độ release (**V11**: `argon2id_release_timing` còn `#[ignore]` ở debug).
-> - Diễn tập dừng-rồi-migrate trên stack Docker Compose đa container thật với binary cũ (**V51**; `test_m5_gate_and_release.sh` dùng PostgreSQL 17 thật nhưng stub CLI `docker compose`).
-> - Quyết định mở chưa có xác nhận sản phẩm/chủ rủi ro: `Q47`, `Q48`, `Q49`, `Q50`+`Q39`, `Q51` (phần audit DB / **V53**), và **V26 / ADR-022 / Q44** (`Risk Acceptance Proposed`).
+> **Cổng bên ngoài & quyết định vẫn mở (`Phase 6 Acceptance = Pending` tại đường cơ sở `2026-11-15`; cập nhật Wave 2 `v1.11` ngày `2026-11-18` bên dưới):**
+> - AWS S3 thật (**V27**, **V28** AWS S3 leg, **V35** AWS S3 max-PUT) — mọi bài thử S3 vừa qua chạy trên MinIO cục bộ / STS Policy B / mock S3 server *(cập nhật `v1.11` Finding 12: bổ sung ma trận chốt phương án lưu trữ MinIO tự chủ vs AWS S3 Policy A/B trong `docs/verification/`).*
+> - Benchmark Argon2 chế độ release (**V11**: `argon2id_release_timing` còn `#[ignore]` ở debug; *cập nhật `v1.11` Finding 12: nâng cấp đo `p50`/`p95`/`max` cho cả `hash` và `verify` + lưu biên bản `--release` trong `docs/verification/`*).
+> - Diễn tập dừng-rồi-migrate trên stack Docker Compose đa container thật với binary cũ (**V51**; `test_m5_gate_and_release.sh` dùng PostgreSQL 17 thật nhưng stub CLI `docker compose`; *cập nhật `v1.11` Finding 12: bổ sung kịch bản diễn tập đa container và biên bản kiểm chứng trong `docs/verification/`*).
+> - Quyết định mở & đóng cổng bảo mật ở Wave 2 (`v1.11`, `2026-11-18`):
+>   - **`V53` (`Q51` audit DB) → Closed in code (`v1.11` Finding 11):** bảng kiểm toán hợp nhất bất biến `admin_audit_logs` (`REVOKE UPDATE, DELETE`, `API-102` `GET /api/v1/admin/audit-logs`).
+>   - **`V26` / `V29` (`R2` / `RR2` ghi đè trong TTL PUT 600s) → Closed in code (`v1.11` Finding 12):** cột `speaker_submission_files.etag` + rào chắn TOCTOU `stat_before`/`stat_after` ở `API-27` + kiểm tra `etag`/`size_bytes` (`409 file_integrity_mismatch`) trước mọi presigned GET (`API-29`, `API-42`, `API-75`) + `submission_file_cleanup mode:audit` (không còn phụ thuộc `Risk Acceptance Proposed` cho `V26`).
+>   - **`SEC-13` & `SEC-14` → Closed in repo (`v1.11` Finding 12):** ghim SHA 40 ký tự cho toàn bộ GitHub Actions + quét ảnh Trivy (`CRITICAL,HIGH`) + gỡ biến thừa `FRONTEND_ORIGIN`.
+>   - Còn chờ quyết định Product/Chủ rủi ro riêng: `Q47`, `Q48`, `Q49`, `Q50`+`Q39`, và `ADR-022`/`Q44` (hoãn quét mã độc ClamAV ở MVP).
 >
 > Nguồn sự thật: `docs/SYSTEM_DESIGN.md` §18.3 (V27–V53) và §18.4 (ma trận **13 Blocking / 7 Conditionally Blocking / 7 Non-blocking**, giữ nguyên phân loại chặn).
 
@@ -60,9 +64,9 @@
 - **Bằng chứng:** `deploy/rehearsals/test_m5_gate_and_release.sh` (`TC-MIG-09`).
 
 ### BL-09 – Bảo vệ Admin `active` cuối cùng ở API đổi vai trò — **P0** (V52; kèm V53 P2)
-- **Trạng thái:** **V52 Verified locally**; **V53 Open / Condition-dependent (Non-blocking theo Q51)**.
-- **Hiện thực (V52):** `AppError::LastAdminProtected` (`409 last_admin_protected`, `src/errors.rs`), `can_demote_active_admin` (`src/authz/policies.rs`), `lock_actor_and_target_for_update` + khóa tập Admin `active` theo `id` tăng dần trong `src/services/admin_users.rs` (`change_role`, `suspend`, `reactivate`), cùng khóa `FOR SHARE` theo `id` tăng dần trong `src/services/events.rs` (`lock_actor_and_optional_speaker_for_share`). Comment `src/tasks/create_admin.rs:5` đã cập nhật. Audit DB (**V53**) chưa thêm vì phần audit của `Q51` chưa chốt.
-- **Bằng chứng:** `tc_role_07..09` (`tests/requests/admin_users.rs`), `role_concurrency::*` (`6/6`, `tests/services/role_concurrency.rs`), `suspend_and_reactivate_racing_demote_never_deadlock_or_bypass_authz`.
+- **Trạng thái:** **V52 Verified locally**; **V53 Closed in Wave 2 (`v1.11`, 2026-11-18 — Verified locally)** *(lịch sử `2026-11-15`: Open / Condition-dependent theo Q51)*.
+- **Hiện thực (V52 & V53):** `AppError::LastAdminProtected` (`409 last_admin_protected`, `src/errors.rs`), `can_demote_active_admin` (`src/authz/policies.rs`), `lock_actor_and_target_for_update` + khóa tập Admin `active` theo `id` tăng dần trong `src/services/admin_users.rs` (`change_role`, `suspend`, `reactivate`), cùng khóa `FOR SHARE` theo `id` tăng dần trong `src/services/events.rs` (`lock_actor_and_optional_speaker_for_share`). Comment `src/tasks/create_admin.rs:5` đã cập nhật. Ở Wave 2 (`v1.11`, Finding 11), bổ sung bảng append-only `admin_audit_logs` (`REVOKE UPDATE, DELETE ON admin_audit_logs FROM app_runtime;` trong `deploy/postgres/harden.sql`, không lưu PII/secret trong `metadata`) ghi trong cùng transaction cho đổi vai trò (`API-49`), khóa/mở khóa (`API-45/46`), xác minh thủ công (`API-57`), công bố/hủy/xóa nháp sự kiện (`API-33..35`), promote hàng chờ (`API-67/68`), và đổi chính sách sở hữu email (`API-63`), hiển thị qua `API-102` (`GET /api/v1/admin/audit-logs`).
+- **Bằng chứng:** `tc_role_07..09` (`tests/requests/admin_users.rs`), `role_concurrency::*` (`6/6`, `tests/services/role_concurrency.rs`), `suspend_and_reactivate_racing_demote_never_deadlock_or_bypass_authz`, `tests/requests/admin_audit_logs.rs`, `tests/queue/db_roles.rs`.
 
 ### BL-10 – Kiểm chứng storage trên AWS S3 thật — **P0** (V27, V28; hạ tầng)
 - **Trạng thái:** **V27 Partially Verified (raw-S3/retry logic verified; AWS S3 thật Pending)**; **V28 Partially Verified (MinIO STS Policy B verified; AWS S3 thật Pending)**.
@@ -97,10 +101,10 @@
 - **Bằng chứng hiện có:** `tc_mig_02_m2_backfill_collision_and_non_replay` (`tests/migration/tc_mig.rs`) xác nhận migration backfill chạy một lần không ghi đè lại.
 
 ### BL-17 – Mục P2 còn lại — **P2** (V29, V30, V45)
-- **V29 (`etag` ổn định):** Defer có chủ đích (R2/RR2 giữ rủi ro tồn dư đã ghi nhận; V26 còn `Risk Acceptance Proposed`).
+- **V29 / V26 (`etag` ổn định, đóng `R2`/`RR2`):** **Closed in Wave 2 (`v1.11`, 2026-11-18 — Verified locally)** *(lịch sử `2026-11-15`: Defer có chủ đích)*. Bổ sung cột `speaker_submission_files.etag VARCHAR(128)` (`ck_speaker_submission_files_etag_nonempty`), rào chắn TOCTOU hai lần `stat_object` bao quanh `read_magic_prefix` trong `complete_upload` (`API-27`), kiểm tra đối chiếu `etag` + `size_bytes` (`409 file_integrity_mismatch`) trước khi cấp mọi URL tải xuống (`API-29`, `API-42`, `API-75`), backfill tự động cho dòng cũ và chế độ kiểm toán `submission_file_cleanup mode:audit`.
 - **V30 (bảng ánh xạ TC → test ở SD §15.7):** **Verified / Synced**.
 - **V45 (`API-37` khi outbox đã purge):** **Verified locally** qua `tc_noti_09_summary_of_published_event_with_purged_outbox_and_emails_returns_null_outbox_and_counts` (`tests/requests/admin_notifications.rs`).
 
 ## 3. Tiêu chí nghiệm thu Phase 6 (§16.2 & §18.4)
-- Toàn bộ kiểm tra mã nguồn, migration `tc_mig_01..08`, concurrency `V52`, bảo mật `/me/*`, MinIO storage và frontend đang **0 thất bại** sau lần sửa mã cuối.
-- **Điều kiện còn lại trước khi chuyển `Phase 6 Acceptance` từ Pending sang Đạt:** (1) Biên bản AWS S3 thật cho **V27**, **V28**, **V35** (hoặc xác nhận văn bản dùng MinIO ở production); (2) Chạy `argon2id_release_timing` ở `--release` (**V11**); (3) Biên bản diễn tập `deploy/release.sh --maintenance` trên stack Compose đa container thật (**V51**); (4) Quyết định của Product/Chủ rủi ro cho `Q47–Q51`, `Q39`, và `Q44`/`ADR-022`/`V26`.
+- Toàn bộ kiểm tra mã nguồn, migration `tc_mig_01..08` (+ migrations `v1.4`–`v1.11`), concurrency `V52`, bảo mật `/me/*`, `V53` `admin_audit_logs`, `SEC-13`/`SEC-14` CI/Compose hardening, MinIO storage và frontend đang theo dõi trong đợt Wave 2 `v1.11` (xem báo cáo nghiệm thu `docs/SYSTEM_DESIGN.md` §18.4 & §18.12).
+- **Trạng thái các cổng hạ tầng & quyết định còn lại (cập nhật Wave 2 `v1.11`, `2026-11-18`):** (1) **V27**, **V28**, **V35**: đã bổ sung kịch bản `deploy/rehearsals/verify_storage_v27_v28_v35.sh`, `deploy/smoke.sh` Check 12 (`SMOKE_RUN_STORAGE_PROBE=1`) và ma trận chốt phương án `Option M` (MinIO tự chủ) vs `Option S-A`/`S-B` (AWS S3 Policy A/B) trong `docs/verification/V27_V28_V35.md` — **chờ ký xác nhận phương án & chạy staging thật nếu chọn S3**; (2) **V11**: kiểm chứng `--release` trong `docs/verification/V11.md` **chờ chạy trên VM/target phần cứng thật**; (3) **V51**: đã bổ sung kịch bản diễn tập Compose đa container sống `deploy/rehearsals/rehearse_v51_live_compose_maintenance.sh` và biên bản `docs/verification/V51.md` (tách bạch phần stub CLI + PG-17 đã qua ở `test_m5_gate_and_release.sh`) — **chờ chạy Compose đa container thật**; (4) Quyết định của Product/Chủ rủi ro cho `Q47–Q50`, `Q39`, và `Q44`/`ADR-022` (kết hợp đóng `V26` ở tầng Rust `v1.11`).

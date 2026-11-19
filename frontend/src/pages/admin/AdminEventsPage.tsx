@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Plus, Search } from 'lucide-react';
+import { Copy, Plus, Search } from 'lucide-react';
+import { CloneEventModal } from '../../components/admin/CloneEventModal';
 import { Badge, Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Pagination } from '../../components/ui/Pagination';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { eventStatusBadgeTone, eventStatusLabel, formatDateRange } from '../../lib/format';
-import type { EventStatus, EventSummaryView, ListResponse } from '../../types/api';
+import { hasMinSearchTermLength } from '../../lib/search';
+import type { AdminEventSummaryView, EventStatus, ListResponse } from '../../types/api';
 
 export function AdminEventsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -18,19 +21,22 @@ export function AdminEventsPage() {
   const qParam = searchParams.get('q') || '';
 
   const [searchInput, setSearchInput] = useState(qParam);
-  const [result, setResult] = useState<ListResponse<EventSummaryView> | null>(null);
+  const [result, setResult] = useState<ListResponse<AdminEventSummaryView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [cloneTarget, setCloneTarget] = useState<AdminEventSummaryView | null>(null);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmed = searchInput.trim();
       if (trimmed !== qParam) {
         const next = new URLSearchParams(searchParams);
-        if (trimmed.length >= 2) {
+        if (hasMinSearchTermLength(trimmed)) {
           next.set('q', trimmed);
         } else if (trimmed.length === 0) {
           next.delete('q');
+        } else {
+          return;
         }
         next.set('page', '1');
         setSearchParams(next, { replace: true });
@@ -47,11 +53,11 @@ export function AdminEventsPage() {
         if (controller.signal.aborted) return null;
         setLoading(true);
         setErrorMsg(null);
-        return apiFetch<ListResponse<EventSummaryView>>('/api/v1/admin/events', {
+        return apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
           query: {
             status: status === 'all' ? undefined : status,
             sort,
-            q: qParam.trim().length >= 2 ? qParam.trim() : undefined,
+            q: hasMinSearchTermLength(qParam) ? qParam.trim() : undefined,
             page,
             page_size: 20,
           },
@@ -82,7 +88,7 @@ export function AdminEventsPage() {
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="page-header" style={{ marginBottom: 0 }}>
+      <div className="page-header mb-0">
         <div>
           <h1 className="page-title">Quản lý sự kiện</h1>
           <p className="page-subtitle">Tạo, chỉnh sửa, công bố, hủy sự kiện và cấu hình diễn giả.</p>
@@ -95,24 +101,17 @@ export function AdminEventsPage() {
 
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
-          <div style={{ flex: '1 1 240px', position: 'relative' }}>
-            <Search
-              size={15}
-              style={{
-                position: 'absolute',
-                left: 14,
-                top: '50%',
-                transform: 'translateY(-50%)',
-                color: 'var(--text-subtle)',
-              }}
-              aria-hidden="true"
-            />
+          <div className="search-field-wrap">
+            <Search size={15} className="search-field-icon" aria-hidden="true" />
             <input
               type="search"
               aria-label="Tìm kiếm sự kiện"
-              className="input"
-              style={{ paddingLeft: 38 }}
-              placeholder="Tìm sự kiện..."
+              className="input input-with-search-icon"
+              maxLength={100}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              placeholder="Tìm theo tiêu đề, địa điểm, diễn giả hoặc chủ đề..."
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
@@ -120,8 +119,7 @@ export function AdminEventsPage() {
 
           <select
             aria-label="Lọc trạng thái"
-            className="select"
-            style={{ width: 'auto', minWidth: 160 }}
+            className="select select-min-160"
             value={status}
             onChange={(e) => updateParam('status', e.target.value)}
           >
@@ -134,8 +132,7 @@ export function AdminEventsPage() {
 
           <select
             aria-label="Sắp xếp"
-            className="select"
-            style={{ width: 'auto', minWidth: 170 }}
+            className="select select-min-170"
             value={sort}
             onChange={(e) => updateParam('sort', e.target.value)}
           >
@@ -166,72 +163,127 @@ export function AdminEventsPage() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Sự kiện</th>
-                  <th>Trạng thái</th>
-                  <th>Thời gian</th>
-                  <th>Tham dự</th>
-                  <th>Diễn giả</th>
-                  <th>Thao tác</th>
+                  <th scope="col">Sự kiện</th>
+                  <th scope="col">Trạng thái</th>
+                  <th scope="col">Thời gian</th>
+                  <th scope="col">Tham dự</th>
+                  <th scope="col">Diễn giả</th>
+                  <th scope="col">Thao tác</th>
                 </tr>
               </thead>
               <tbody>
-                {result.data.map((ev) => (
-                  <tr key={ev.id}>
-                    <td>
-                      <Link
-                        to={`/admin/events/${ev.id}`}
-                        className="font-semibold"
-                        style={{ textDecoration: 'underline' }}
-                      >
-                        {ev.title}
-                      </Link>
-                    </td>
-                    <td>
-                      <Badge tone={eventStatusBadgeTone(ev.status)}>
-                        {eventStatusLabel(ev.status)}
-                      </Badge>
-                    </td>
-                    <td className="tabular-nums text-xs text-muted">
-                      {formatDateRange(ev.starts_at, ev.ends_at)}
-                    </td>
-                    <td className="tabular-nums">
-                      <div>
-                        {ev.registered_count} / {ev.capacity}
-                      </div>
-                      {(ev.pending_application_count ?? 0) > 0 ? (
-                        <div className="mt-1">
-                          <Badge tone="neutral">{ev.pending_application_count} chờ duyệt</Badge>
-                        </div>
-                      ) : null}
-                    </td>
-                    <td className="tabular-nums">
-                      {ev.speaker_application_window.enabled
-                        ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ''}`
-                        : 'Tắt'}
-                    </td>
-                    <td>
-                      <div className="flex items-center gap-2">
-                        <Link to={`/admin/events/${ev.id}`} className="btn btn-secondary btn-sm">
-                          Chi tiết
+                {result.data.map((ev) => {
+                  const generalReg = ev.general_registered_count ?? ev.registered_count;
+                  const extraReg = ev.extra_registered_count ?? 0;
+                  const activeAllocExtra = ev.active_allocated_extra_count ?? 0;
+                  const stalledCount =
+                    ev.status === 'completed' || ev.status === 'cancelled'
+                      ? 0
+                      : (ev.stalled_pending_count ?? 0);
+
+                  return (
+                    <tr key={ev.id}>
+                      <td>
+                        <Link
+                          to={`/admin/events/${ev.id}`}
+                          className="font-semibold link-underline"
+                        >
+                          {ev.title}
                         </Link>
-                        {ev.status === 'draft' || ev.status === 'published' ? (
-                          <Link
-                            to={`/admin/events/${ev.id}/edit`}
-                            className="btn btn-outline btn-sm"
-                          >
-                            Sửa
-                          </Link>
+                      </td>
+                      <td>
+                        <Badge tone={eventStatusBadgeTone(ev.status)}>
+                          {eventStatusLabel(ev.status)}
+                        </Badge>
+                      </td>
+                      <td className="tabular-nums text-xs text-muted">
+                        {formatDateRange(ev.starts_at, ev.ends_at)}
+                      </td>
+                      <td className="tabular-nums">
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <span>
+                            {generalReg} / {ev.capacity}
+                          </span>
+                          {extraReg > 0 ? (
+                            <Badge tone="ink">+{extraReg} bổ sung</Badge>
+                          ) : null}
+                          {activeAllocExtra > 0 ? (
+                            <Badge tone="outline">
+                              {activeAllocExtra} suất bổ sung chờ duyệt
+                            </Badge>
+                          ) : null}
+                        </div>
+                        {ev.venue_capacity_limit ? (
+                          <div className="text-xs text-subtle mt-1">
+                            Trần địa điểm: {ev.venue_capacity_limit}
+                          </div>
                         ) : null}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                        {(ev.pending_application_count ?? 0) > 0 ||
+                        (ev.waitlisted_count ?? 0) > 0 ||
+                        stalledCount > 0 ? (
+                          <div className="mt-1 pill-balance-row">
+                            {(ev.pending_application_count ?? 0) > 0 ? (
+                              <Badge tone="neutral">
+                                {ev.pending_application_count} chờ duyệt
+                              </Badge>
+                            ) : null}
+                            {(ev.waitlisted_count ?? 0) > 0 ? (
+                              <Badge tone="outline">
+                                {ev.waitlisted_count} danh sách chờ
+                              </Badge>
+                            ) : null}
+                            {stalledCount > 0 ? (
+                              <Badge tone="destructive">
+                                {stalledCount} đơn quá hạn
+                              </Badge>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </td>
+                      <td className="tabular-nums">
+                        {ev.speaker_application_window.enabled
+                          ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ''}`
+                          : 'Tắt'}
+                      </td>
+                      <td>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <Link to={`/admin/events/${ev.id}`} className="btn btn-secondary btn-sm">
+                            Chi tiết
+                          </Link>
+                          {ev.status === 'draft' || ev.status === 'published' ? (
+                            <Link
+                              to={`/admin/events/${ev.id}/edit`}
+                              className="btn btn-outline btn-sm"
+                            >
+                              Sửa
+                            </Link>
+                          ) : null}
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            aria-label={`Nhân bản ${ev.title}`}
+                            onClick={() => setCloneTarget(ev)}
+                          >
+                            <Copy size={13} aria-hidden="true" />
+                            Nhân bản
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
           <Pagination meta={result.meta} onPageChange={(p) => updateParam('page', String(p))} />
         </>
       )}
+
+      <CloneEventModal
+        open={Boolean(cloneTarget)}
+        source={cloneTarget}
+        onClose={() => setCloneTarget(null)}
+      />
     </div>
   );
 }

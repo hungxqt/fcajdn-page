@@ -378,6 +378,7 @@ async fn approval_services_issue_tickets_preserve_idempotency_and_rollback() {
             notes_to_admin: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
+            speaker_share_slides: None,
         },
     )
     .await

@@ -1,6 +1,11 @@
-//! Profile endpoints #8 to #10 (design 8.4).
+//! Profile, credential, verified email change, and account closure endpoints (design 8.4, 8.19).
 
-use axum::{http::StatusCode, Json as AxumJson};
+use axum::{
+    http::{header, StatusCode},
+    response::IntoResponse,
+    routing::delete,
+    Json as AxumJson,
+};
 use loco_rs::prelude::*;
 use serde::Deserialize;
 use validator::Validate;
@@ -9,21 +14,27 @@ use crate::{
     errors::AppError,
     extractors::{
         current_user::CurrentUser,
-        valid_json::{single_line_opt, ValidJson},
+        valid_json::{normalized_email, single_line_nonempty_opt, single_line_opt, ValidJson},
     },
     models::{
         user_avatars,
         users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     },
     services::{email_ownership_policies, identity},
+    settings::AppSettings,
     views::{
         auth::{LoginResponse, MessageResponse},
-        users::{EmailOwnershipConfirmResponse, EmailOwnershipPolicyView, UserView},
+        users::{
+            EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
+            UserView,
+        },
     },
 };
 
 const EMAIL_OWNERSHIP_REQUEST_MESSAGE: &str =
     "Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký.";
+const EMAIL_CHANGE_REQUEST_MESSAGE: &str =
+    "Hướng dẫn xác nhận thay đổi email đã được gửi tới địa chỉ email mới của bạn.";
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateMeParams {
@@ -62,11 +73,64 @@ pub struct EmailOwnershipConfirmParams {
     pub token: String,
 }
 
+/// No `Debug` derive: holds the caller's current password.
+#[derive(Deserialize, Validate)]
+pub struct EmailChangeRequestParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+    #[serde(deserialize_with = "normalized_email")]
+    #[validate(email(message = "Email không hợp lệ."), length(max = 254))]
+    pub new_email: String,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct EmailChangeConfirmParams {
+    #[validate(length(min = 1, max = 256))]
+    pub token: String,
+}
+
+/// No `Debug` derive: holds the caller's current password.
+#[derive(Deserialize, Validate)]
+pub struct DeactivateAccountParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+    #[serde(default, deserialize_with = "single_line_nonempty_opt")]
+    #[validate(length(min = 1, max = 1000, message = "Lý do tối đa 1000 ký tự."))]
+    pub reason: Option<String>,
+}
+
+fn map_me_err(err: AppError) -> Result<Response> {
+    if let AppError::RateLimited {
+        retry_after_seconds,
+    } = err
+    {
+        return Ok((
+            StatusCode::TOO_MANY_REQUESTS,
+            [
+                (header::RETRY_AFTER, retry_after_seconds.max(1).to_string()),
+                (header::CACHE_CONTROL, "no-store".to_string()),
+            ],
+            AxumJson(serde_json::json!({
+                "error": err.code(),
+                "description": err.description(),
+                "errors": { "retry_after_seconds": retry_after_seconds },
+            })),
+        )
+            .into_response());
+    }
+    Err(err.into())
+}
+
 /// `GET /api/v1/me` (#8).
 #[debug_handler]
 async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, current.user.id).await?;
-    format::json(UserView::with_avatar(&current.user, avatar.as_ref()))
+    format::json(UserView::with_avatar_and_ttl(
+        &current.user,
+        avatar.as_ref(),
+        settings.auth.email_verification_ttl_hours,
+    ))
 }
 
 /// `PATCH /api/v1/me` (#9).
@@ -76,9 +140,14 @@ async fn update(
     current: CurrentUser,
     ValidJson(params): ValidJson<UpdateMeParams>,
 ) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
     let user = identity::update_profile(&ctx, &current.actor, params.name).await?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
-    format::json(UserView::with_avatar(&user, avatar.as_ref()))
+    format::json(UserView::with_avatar_and_ttl(
+        &user,
+        avatar.as_ref(),
+        settings.auth.email_verification_ttl_hours,
+    ))
 }
 
 /// `POST /api/v1/me/password` (#10). Returns a new session; every other session is revoked.
@@ -150,6 +219,97 @@ async fn email_ownership_policy(
         .json(EmailOwnershipPolicyView::from_policy(policy))
 }
 
+/// `POST /api/v1/me/email-change` (API-87).
+#[debug_handler]
+async fn request_email_change(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<EmailChangeRequestParams>,
+) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    match identity::request_email_change(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.current_password,
+        &params.new_email,
+    )
+    .await
+    {
+        Ok((user, avatar)) => Ok((
+            StatusCode::ACCEPTED,
+            [(header::CACHE_CONTROL, "no-store")],
+            AxumJson(EmailChangeRequestResponse::new(
+                EMAIL_CHANGE_REQUEST_MESSAGE,
+                UserView::with_avatar_and_ttl(
+                    &user,
+                    avatar.as_ref(),
+                    settings.auth.email_verification_ttl_hours,
+                ),
+            )),
+        )
+            .into_response()),
+        Err(err) => map_me_err(err),
+    }
+}
+
+/// `POST /api/v1/me/email-change/confirm` (API-88).
+#[debug_handler]
+async fn confirm_email_change(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<EmailChangeConfirmParams>,
+) -> Result<Response> {
+    let result = identity::confirm_email_change(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.token,
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(LoginResponse::new(&result))
+}
+
+/// `DELETE /api/v1/me/email-change` (API-89).
+#[debug_handler]
+async fn cancel_email_change(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+) -> Result<Response> {
+    let settings = AppSettings::get(&ctx)?;
+    let (user, avatar) =
+        identity::cancel_email_change(&ctx, &current.actor, current.user.token_version).await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(UserView::with_avatar_and_ttl(
+            &user,
+            avatar.as_ref(),
+            settings.auth.email_verification_ttl_hours,
+        ))
+}
+
+/// `POST /api/v1/me/deactivate` (API-90).
+#[debug_handler]
+async fn deactivate_account(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<DeactivateAccountParams>,
+) -> Result<Response> {
+    identity::deactivate_account(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.current_password,
+        params.reason.as_deref(),
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(MessageResponse::new("account_deactivated"))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1")
@@ -162,4 +322,8 @@ pub fn routes() -> Routes {
         )
         .add("/me/email-ownership/confirm", post(confirm_email_ownership))
         .add("/me/email-ownership-policy", get(email_ownership_policy))
+        .add("/me/email-change", post(request_email_change))
+        .add("/me/email-change/confirm", post(confirm_email_change))
+        .add("/me/email-change", delete(cancel_email_change))
+        .add("/me/deactivate", post(deactivate_account))
 }

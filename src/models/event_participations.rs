@@ -7,16 +7,167 @@
 use std::{collections::HashMap, str::FromStr};
 
 use loco_rs::prelude::*;
-use sea_orm::{prelude::DateTimeWithTimeZone, DatabaseTransaction, QuerySelect};
+use sea_orm::{
+    prelude::DateTimeWithTimeZone, DatabaseTransaction, DbBackend, FromQueryResult, QuerySelect,
+    RelationTrait, Statement, Value,
+};
 use uuid::Uuid;
 
-pub use super::_entities::event_participations::{self, ActiveModel, Column, Entity, Model};
+pub use super::_entities::event_participations::{
+    self, ActiveModel, Column, Entity, Model, Relation,
+};
 use super::events::EventStatus;
 use crate::errors::AppError;
 
 /// Statuses that occupy the `uq_event_participations_active` slot of an `(event, user)`
-/// (v1.7 adds `waitlisted`).
-pub const ACTIVE_STATUSES: [&str; 4] = ["registered", "pending", "waitlisted", "approved"];
+/// (v1.7 adds `waitlisted`, v1.10 adds `revision_requested`).
+pub const ACTIVE_STATUSES: [&str; 5] = [
+    "registered",
+    "pending",
+    "waitlisted",
+    "revision_requested",
+    "approved",
+];
+
+pub const CAPACITY_SOURCE_GENERAL: &str = "general";
+pub const CAPACITY_SOURCE_TARGETED_EXTRA: &str = "targeted_extra";
+
+/// `event_participations.capacity_source` (`ck_event_participations_capacity_source`, v1.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapacitySource {
+    General,
+    TargetedExtra,
+}
+
+impl CapacitySource {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::General => CAPACITY_SOURCE_GENERAL,
+            Self::TargetedExtra => CAPACITY_SOURCE_TARGETED_EXTRA,
+        }
+    }
+}
+
+impl FromStr for CapacitySource {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            CAPACITY_SOURCE_GENERAL => Ok(Self::General),
+            CAPACITY_SOURCE_TARGETED_EXTRA => Ok(Self::TargetedExtra),
+            other => Err(AppError::Internal(format!(
+                "unknown event_participations.capacity_source in database: {other}"
+            ))),
+        }
+    }
+}
+
+/// Disjoint three-way queue provenance classification (`8.24.3`, `FR-FAIR-02`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum QueueCategory {
+    DirectPending,
+    PromotedWaitlist,
+    TargetedExtra,
+}
+
+impl QueueCategory {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::DirectPending => "direct_pending",
+            Self::PromotedWaitlist => "promoted_waitlist",
+            Self::TargetedExtra => "targeted_extra",
+        }
+    }
+
+    /// Disjoint classification (`8.24.3`):
+    /// - `TargetedExtra` when an active (`allocated | consumed`) extra-slot allocation exists OR
+    ///   `capacity_source == Some("targeted_extra")`
+    /// - else `PromotedWaitlist` when `waitlisted_at` is present
+    /// - else `DirectPending`
+    #[must_use]
+    pub fn classify(
+        capacity_source: Option<&str>,
+        has_active_extra_slot: bool,
+        waitlisted_at_present: bool,
+    ) -> Self {
+        if has_active_extra_slot || capacity_source == Some(CAPACITY_SOURCE_TARGETED_EXTRA) {
+            Self::TargetedExtra
+        } else if waitlisted_at_present {
+            Self::PromotedWaitlist
+        } else {
+            Self::DirectPending
+        }
+    }
+
+    /// Parse `queue_category` query filter on `API-52` (`None` / `"all"` -> `Ok(None)`).
+    ///
+    /// # Errors
+    /// `AppError::ValidationFailed` on `"queue_category"` when unknown.
+    pub fn parse_filter(raw: Option<&str>) -> Result<Option<Self>, AppError> {
+        match raw.map(str::trim).filter(|s| !s.is_empty()) {
+            None | Some("all") => Ok(None),
+            Some("direct_pending") => Ok(Some(Self::DirectPending)),
+            Some("promoted_waitlist") => Ok(Some(Self::PromotedWaitlist)),
+            Some("targeted_extra") => Ok(Some(Self::TargetedExtra)),
+            Some(_) => Err(AppError::validation(
+                "queue_category",
+                "invalid_queue_category",
+                "Giá trị queue_category không hợp lệ.",
+            )),
+        }
+    }
+}
+
+/// Server-side `lifecycle` filter for `API-52` and `API-66` (`8.24.3`: `"all" | "active" | "expired"`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LifecycleFilter {
+    #[default]
+    All,
+    /// `e.status = 'published' AND e.starts_at > now()`.
+    Active,
+    /// `NOT (e.status = 'published' AND e.starts_at > now())`.
+    Expired,
+}
+
+impl LifecycleFilter {
+    /// Parse `lifecycle` query param (`"all"` default, `"active"`, `"expired"`).
+    ///
+    /// # Errors
+    /// `AppError::ValidationFailed` on `"lifecycle"` with code `"invalid_lifecycle"`.
+    pub fn parse(raw: Option<&str>) -> Result<Self, AppError> {
+        match raw.map(str::trim).filter(|s| !s.is_empty()) {
+            None | Some("all") => Ok(Self::All),
+            Some("active") => Ok(Self::Active),
+            Some("expired") => Ok(Self::Expired),
+            Some(_) => Err(AppError::validation(
+                "lifecycle",
+                "invalid_lifecycle",
+                "Giá trị lifecycle không hợp lệ.",
+            )),
+        }
+    }
+}
+
+/// Primary 1:1 relation from `event_participations` (`id, participation_type`) to
+/// `attendee_applications` (`participation_id, participation_type`).
+#[must_use]
+pub fn attendee_application_relation() -> sea_orm::RelationDef {
+    super::_entities::attendee_applications::Relation::EventParticipations1
+        .def()
+        .rev()
+}
+
+/// Priority rank row within `eligible_general_pending` for an event (`(registered_at ASC, id ASC)`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GeneralPendingPriorityItem {
+    pub participation_id: i64,
+    pub participation_pid: Uuid,
+    pub user_id: i64,
+    pub registered_at: DateTimeWithTimeZone,
+    pub priority_rank: i64,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParticipationType {
@@ -90,9 +241,11 @@ impl FromStr for RegistrationStatus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeakerParticipationStatus {
     Pending,
+    RevisionRequested,
     Approved,
     Rejected,
     Withdrawn,
+    Revoked,
 }
 
 impl SpeakerParticipationStatus {
@@ -100,9 +253,11 @@ impl SpeakerParticipationStatus {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",
+            Self::RevisionRequested => "revision_requested",
             Self::Approved => "approved",
             Self::Rejected => "rejected",
             Self::Withdrawn => "withdrawn",
+            Self::Revoked => "revoked",
         }
     }
 }
@@ -113,9 +268,11 @@ impl FromStr for SpeakerParticipationStatus {
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
             "pending" => Ok(Self::Pending),
+            "revision_requested" => Ok(Self::RevisionRequested),
             "approved" => Ok(Self::Approved),
             "rejected" => Ok(Self::Rejected),
             "withdrawn" => Ok(Self::Withdrawn),
+            "revoked" => Ok(Self::Revoked),
             other => Err(AppError::Internal(format!(
                 "unknown speaker participation status in database: {other}"
             ))),
@@ -145,11 +302,17 @@ pub fn effective_status_for_participation(
         ("speaker", "pending", EventStatus::Cancelled) => "event_cancelled",
         ("speaker", "pending", EventStatus::Completed) => "event_completed",
         ("speaker", "pending", EventStatus::Draft | EventStatus::Published) => "pending",
+        ("speaker", "revision_requested", EventStatus::Cancelled) => "event_cancelled",
+        ("speaker", "revision_requested", EventStatus::Completed) => "event_completed",
+        ("speaker", "revision_requested", EventStatus::Draft | EventStatus::Published) => {
+            "revision_requested"
+        }
         ("speaker", "approved", EventStatus::Cancelled) => "event_cancelled",
         ("speaker", "approved", EventStatus::Completed) => "event_completed",
         ("speaker", "approved", EventStatus::Draft | EventStatus::Published) => "approved",
         ("speaker", "rejected", _) => "rejected",
         ("speaker", "withdrawn", _) => "withdrawn",
+        ("speaker", "revoked", _) => "revoked",
         _ => "unknown",
     }
 }
@@ -228,6 +391,33 @@ pub const fn effective_status(
     }
 }
 
+#[derive(Debug, Clone, FromQueryResult)]
+pub struct RosterRow {
+    pub name: String,
+    pub email: String,
+    pub participation_type: String,
+    pub status: String,
+    pub topic_title: Option<String>,
+    pub ticket_code: Option<String>,
+    pub checked_in_at: Option<DateTimeWithTimeZone>,
+    pub registered_at: DateTimeWithTimeZone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RosterInclude {
+    Confirmed,
+    All,
+}
+
+impl RosterInclude {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw {
+            Some("all") => Self::All,
+            _ => Self::Confirmed,
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl ActiveModelBehavior for ActiveModel {
     async fn before_save<C>(self, _db: &C, insert: bool) -> Result<Self, DbErr>
@@ -245,6 +435,96 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
+    pub async fn find_roster_for_event<C: ConnectionTrait + sea_orm::TransactionTrait>(
+        db: &C,
+        event_id: i64,
+        include: RosterInclude,
+        participation_type: Option<&str>,
+    ) -> ModelResult<Vec<RosterRow>> {
+        let tx = db
+            .begin_with_config(
+                Some(sea_orm::IsolationLevel::RepeatableRead),
+                Some(sea_orm::AccessMode::ReadOnly),
+            )
+            .await?;
+
+        #[derive(Debug, FromQueryResult)]
+        struct RegclassRow {
+            has_tickets: bool,
+            has_check_ins: bool,
+        }
+        let reg = RegclassRow::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT (to_regclass('event_tickets') IS NOT NULL) AS has_tickets, \
+             (to_regclass('event_check_ins') IS NOT NULL) AS has_check_ins",
+        ))
+        .one(&tx)
+        .await?
+        .unwrap_or(RegclassRow {
+            has_tickets: false,
+            has_check_ins: false,
+        });
+
+        let ticket_col = if reg.has_tickets {
+            "et.ticket_code"
+        } else {
+            "NULL::varchar AS ticket_code"
+        };
+        let ticket_join = if reg.has_tickets {
+            "LEFT JOIN event_tickets et ON et.participation_id = ep.id"
+        } else {
+            ""
+        };
+        let (check_in_col, check_in_join) = match (reg.has_tickets, reg.has_check_ins) {
+            (true, true) => (
+                "COALESCE(ci_by_ticket.checked_in_at, CASE WHEN ep.status IN ('registered', 'approved') THEN ci_by_person.checked_in_at END) AS checked_in_at",
+                "LEFT JOIN event_check_ins ci_by_ticket ON ci_by_ticket.ticket_id = et.id \
+                 LEFT JOIN event_check_ins ci_by_person ON ci_by_person.event_id = ep.event_id AND ci_by_person.user_id = ep.user_id",
+            ),
+            (false, true) => (
+                "CASE WHEN ep.status IN ('registered', 'approved') THEN ci_by_person.checked_in_at END AS checked_in_at",
+                "LEFT JOIN event_check_ins ci_by_person ON ci_by_person.event_id = ep.event_id AND ci_by_person.user_id = ep.user_id",
+            ),
+            (_, false) => ("NULL::timestamptz AS checked_in_at", ""),
+        };
+
+        let status_filter = match include {
+            RosterInclude::Confirmed => "AND ep.status IN ('registered', 'approved')",
+            RosterInclude::All => "",
+        };
+        let mut params: Vec<Value> = vec![event_id.into()];
+        let type_filter = if let Some(pt) = participation_type {
+            params.push(pt.into());
+            "AND ep.participation_type = $2::text"
+        } else {
+            ""
+        };
+
+        let sql = format!(
+            r"SELECT u.name, u.email, ep.participation_type, ep.status, ss.topic_title,
+       {ticket_col}, {check_in_col}, ep.registered_at
+  FROM event_participations ep
+  JOIN users u ON u.id = ep.user_id
+  LEFT JOIN speaker_submissions ss ON ss.participation_id = ep.id
+  {ticket_join}
+  {check_in_join}
+ WHERE ep.event_id = $1::bigint
+   {status_filter}
+   {type_filter}
+ ORDER BY ep.participation_type DESC, lower(u.name) ASC, ep.id ASC"
+        );
+
+        let rows = RosterRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            &sql,
+            params,
+        ))
+        .all(&tx)
+        .await?;
+        sea_orm::TransactionSession::commit(tx).await?;
+        Ok(rows)
+    }
+
     pub fn participation_type_enum(&self) -> Result<ParticipationType, AppError> {
         self.participation_type.parse()
     }
@@ -253,13 +533,17 @@ impl Model {
         self.status.parse()
     }
 
-    /// Backward compatibility alias for registration_status_enum.
+    /// Backward compatibility alias for `registration_status_enum`.
     pub fn status_enum(&self) -> Result<RegistrationStatus, AppError> {
         self.registration_status_enum()
     }
 
     pub fn speaker_status_enum(&self) -> Result<SpeakerParticipationStatus, AppError> {
         self.status.parse()
+    }
+
+    pub fn capacity_source_enum(&self) -> Result<Option<CapacitySource>, AppError> {
+        self.capacity_source.as_deref().map(str::parse).transpose()
     }
 
     /// `SELECT ... FOR UPDATE` locking all participations (across types and history) for
@@ -412,6 +696,177 @@ impl Model {
             .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
             .one(db)
             .await?)
+    }
+
+    /// Lock all `attendee/pending` rows for `event_id` in ascending `id` order (`5.13.2` step `(2)`).
+    pub async fn find_pending_attendees_for_event_for_update(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+    ) -> ModelResult<Vec<Self>> {
+        Ok(Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
+            .filter(Column::Status.eq(RegistrationStatus::Pending.as_str()))
+            .order_by_asc(Column::Id)
+            .lock_exclusive()
+            .all(tx)
+            .await?)
+    }
+
+    /// Lock all `attendee` rows matching `pids` on `event_id` in ascending `id` order (`API-86`).
+    pub async fn find_attendees_by_pids_for_event_for_update(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+        pids: &[Uuid],
+    ) -> ModelResult<Vec<Self>> {
+        if pids.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
+            .filter(Column::Pid.is_in(pids.iter().copied()))
+            .order_by_asc(Column::Id)
+            .lock_exclusive()
+            .all(tx)
+            .await?)
+    }
+
+    /// Count `eligible_general_pending` for a single event (`FR-FAIR-02`, `FR-FAIR-03`):
+    /// `0` when the event is not `published` or has already started (`starts_at <= now()`).
+    pub async fn eligible_general_pending_count_for_event<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> ModelResult<i64> {
+        let map = Self::eligible_general_pending_counts_by_event_ids(db, &[event_id]).await?;
+        Ok(map.get(&event_id).copied().unwrap_or(0))
+    }
+
+    /// Batch-count `eligible_general_pending` keyed by `event_id` (`FR-FAIR-02`, `FR-FAIR-03`).
+    pub async fn eligible_general_pending_counts_by_event_ids<C: ConnectionTrait>(
+        db: &C,
+        event_ids: &[i64],
+    ) -> ModelResult<HashMap<i64, i64>> {
+        #[derive(Debug, FromQueryResult)]
+        struct CountRow {
+            event_id: i64,
+            cnt: i64,
+        }
+
+        if event_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows = CountRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT ep.event_id, COUNT(*) AS cnt
+               FROM event_participations ep
+               JOIN events e ON e.id = ep.event_id
+               JOIN users u ON u.id = ep.user_id
+              WHERE ep.event_id = ANY($1::bigint[])
+                AND ep.participation_type = 'attendee'
+                AND ep.status = 'pending'
+                AND e.status = 'published'
+                AND e.starts_at > now()
+                AND u.status = 'active'
+                AND NOT EXISTS (
+                  SELECT 1 FROM event_extra_slot_allocations esa
+                   WHERE esa.participation_id = ep.id
+                     AND esa.status = 'allocated'
+                )
+              GROUP BY ep.event_id",
+            vec![Value::from(event_ids.to_vec())],
+        ))
+        .all(db)
+        .await?;
+
+        Ok(rows.into_iter().map(|r| (r.event_id, r.cnt)).collect())
+    }
+
+    /// Count active `attendee/pending` rows holding an `'allocated'` targeted extra slot on a live
+    /// `published` upcoming event (`FR-FAIR-03` `targeted_pending_count`).
+    pub async fn targeted_pending_count_for_event<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> ModelResult<i64> {
+        #[derive(Debug, FromQueryResult)]
+        struct CountRow {
+            cnt: i64,
+        }
+
+        let row = CountRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT COUNT(*) AS cnt
+               FROM event_participations ep
+               JOIN events e ON e.id = ep.event_id
+               JOIN users u ON u.id = ep.user_id
+               JOIN event_extra_slot_allocations esa
+                 ON esa.participation_id = ep.id AND esa.status = 'allocated'
+              WHERE ep.event_id = $1
+                AND ep.participation_type = 'attendee'
+                AND ep.status = 'pending'
+                AND e.status = 'published'
+                AND e.starts_at > now()
+                AND u.status = 'active'",
+            vec![event_id.into()],
+        ))
+        .one(db)
+        .await?;
+
+        Ok(row.map_or(0, |r| r.cnt))
+    }
+
+    /// Compute deterministic 1-based FIFO approval-priority ranks (`(ep.registered_at ASC, ep.id ASC)`)
+    /// across `eligible_general_pending` for `event_id` (`FR-FAIR-02`). Returns an empty list if
+    /// the event is not `published` or `starts_at <= now()`.
+    pub async fn eligible_general_pending_priority_ranks<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> ModelResult<Vec<GeneralPendingPriorityItem>> {
+        #[derive(Debug, FromQueryResult)]
+        struct RankRow {
+            participation_id: i64,
+            participation_pid: Uuid,
+            user_id: i64,
+            registered_at: DateTimeWithTimeZone,
+        }
+
+        let rows = RankRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT ep.id AS participation_id,
+                    ep.pid AS participation_pid,
+                    ep.user_id,
+                    ep.registered_at
+               FROM event_participations ep
+               JOIN events e ON e.id = ep.event_id
+               JOIN users u ON u.id = ep.user_id
+              WHERE ep.event_id = $1
+                AND ep.participation_type = 'attendee'
+                AND ep.status = 'pending'
+                AND e.status = 'published'
+                AND e.starts_at > now()
+                AND u.status = 'active'
+                AND NOT EXISTS (
+                  SELECT 1 FROM event_extra_slot_allocations esa
+                   WHERE esa.participation_id = ep.id
+                     AND esa.status = 'allocated'
+                )
+              ORDER BY ep.registered_at ASC, ep.id ASC",
+            vec![event_id.into()],
+        ))
+        .all(db)
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .enumerate()
+            .map(|(idx, r)| GeneralPendingPriorityItem {
+                participation_id: r.participation_id,
+                participation_pid: r.participation_pid,
+                user_id: r.user_id,
+                registered_at: r.registered_at,
+                priority_rank: i64::try_from(idx + 1).unwrap_or(i64::MAX),
+            })
+            .collect())
     }
 }
 
@@ -614,8 +1069,9 @@ mod tests {
             effective_status_for_participation("attendee", "waitlisted", EventStatus::Published),
             "waitlisted"
         );
-        assert_eq!(ACTIVE_STATUSES.len(), 4);
+        assert_eq!(ACTIVE_STATUSES.len(), 5);
         assert!(ACTIVE_STATUSES.contains(&"waitlisted"));
+        assert!(ACTIVE_STATUSES.contains(&"revision_requested"));
     }
 
     #[test]
@@ -645,5 +1101,49 @@ mod tests {
             assert_eq!(p.as_str().parse::<SpeakerParticipationStatus>().unwrap(), p);
         }
         assert!("nope".parse::<SpeakerParticipationStatus>().is_err());
+
+        for c in [CapacitySource::General, CapacitySource::TargetedExtra] {
+            assert_eq!(c.as_str().parse::<CapacitySource>().unwrap(), c);
+        }
+        assert!("other".parse::<CapacitySource>().is_err());
+
+        assert_eq!(
+            QueueCategory::classify(None, false, false),
+            QueueCategory::DirectPending
+        );
+        assert_eq!(
+            QueueCategory::classify(None, false, true),
+            QueueCategory::PromotedWaitlist
+        );
+        assert_eq!(
+            QueueCategory::classify(None, true, true),
+            QueueCategory::TargetedExtra
+        );
+        assert_eq!(
+            QueueCategory::classify(Some("targeted_extra"), false, false),
+            QueueCategory::TargetedExtra
+        );
+        assert_eq!(QueueCategory::parse_filter(None).unwrap(), None);
+        assert_eq!(QueueCategory::parse_filter(Some("all")).unwrap(), None);
+        assert_eq!(
+            QueueCategory::parse_filter(Some("targeted_extra")).unwrap(),
+            Some(QueueCategory::TargetedExtra)
+        );
+        assert!(QueueCategory::parse_filter(Some("bad")).is_err());
+
+        assert_eq!(LifecycleFilter::parse(None).unwrap(), LifecycleFilter::All);
+        assert_eq!(
+            LifecycleFilter::parse(Some("all")).unwrap(),
+            LifecycleFilter::All
+        );
+        assert_eq!(
+            LifecycleFilter::parse(Some("active")).unwrap(),
+            LifecycleFilter::Active
+        );
+        assert_eq!(
+            LifecycleFilter::parse(Some("expired")).unwrap(),
+            LifecycleFilter::Expired
+        );
+        assert!(LifecycleFilter::parse(Some("future")).is_err());
     }
 }

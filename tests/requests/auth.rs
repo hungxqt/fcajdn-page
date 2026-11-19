@@ -531,6 +531,7 @@ async fn login_returns_token_and_public_user_view() {
                 "email_verified",
                 "id",
                 "name",
+                "pending_email_change",
                 "role",
                 "status",
                 "verification"

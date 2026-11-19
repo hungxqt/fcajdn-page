@@ -30,12 +30,12 @@ export function Alert({
       className={`alert alert-${tone} ${className}`.trim()}
       role={tone === 'destructive' ? 'alert' : 'status'}
     >
-      <Icon size={18} style={{ flexShrink: 0, marginTop: 1 }} aria-hidden="true" />
-      <div style={{ flex: 1, minWidth: 0 }}>
+      <Icon size={18} className="alert-icon" aria-hidden="true" />
+      <div className="alert-body">
         {title ? <div className="font-semibold">{title}</div> : null}
         {children ? <div className={title ? 'mt-1' : undefined}>{children}</div> : null}
       </div>
-      {action ? <div style={{ flexShrink: 0 }}>{action}</div> : null}
+      {action ? <div className="shrink-0">{action}</div> : null}
     </div>
   );
 }

@@ -27,7 +27,7 @@ pub struct IssuedAuthEmail {
     pub name: String,
     pub kind: AuthEmailKind,
     pub generation: i32,
-    pub raw_token: RawToken,
+    pub raw_token: Option<RawToken>,
     /// When the user's request was accepted; the base of the queue-wait latency.
     pub requested_at: Option<chrono::DateTime<chrono::FixedOffset>>,
 }
@@ -54,6 +54,7 @@ pub enum StaleReason {
     OwnershipAlreadyProven,
     OwnershipUnproven,
     PurposeMismatch,
+    NoPendingEmailChange,
     TokenVersionMismatch,
     RequestTooOld,
 }
@@ -70,6 +71,7 @@ impl StaleReason {
             Self::OwnershipAlreadyProven => "ownership_already_proven",
             Self::OwnershipUnproven => "ownership_unproven",
             Self::PurposeMismatch => "purpose_mismatch",
+            Self::NoPendingEmailChange => "no_pending_email_change",
             Self::TokenVersionMismatch => "token_version_mismatch",
             Self::RequestTooOld => "request_too_old",
         }
@@ -109,6 +111,9 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
             user.email_verification_requested_at,
         ),
         AuthEmailKind::PasswordReset => (user.password_reset_generation, user.reset_requested_at),
+        AuthEmailKind::EmailChangeConfirm | AuthEmailKind::EmailChangeNotice => {
+            (user.email_change_generation, user.email_change_requested_at)
+        }
     };
     let max_age = Duration::minutes(settings.auth.auth_request_max_age_minutes);
     let kind_stale = match args.kind {
@@ -150,6 +155,17 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
                 None
             }
         }
+        AuthEmailKind::EmailChangeConfirm | AuthEmailKind::EmailChangeNotice => {
+            if user.email_verified_at.is_none() {
+                Some(StaleReason::NotVerified)
+            } else if user.pending_email.is_none() {
+                Some(StaleReason::NoPendingEmailChange)
+            } else if user.email_change_request_tv != Some(user.token_version) {
+                Some(StaleReason::TokenVersionMismatch)
+            } else {
+                None
+            }
+        }
     };
     let stale = if args.generation != current_generation {
         Some(StaleReason::GenerationMismatch)
@@ -170,28 +186,74 @@ pub async fn issue_token(ctx: &AppContext, args: &AuthEmailArgs) -> Result<Issue
         });
     }
 
-    let (raw_token, digest) = tokens::generate();
-    let issued = IssuedAuthEmail {
-        user_pid: user.pid,
-        email: user.email.clone(),
-        name: user.name.clone(),
-        kind: args.kind,
-        generation: args.generation,
-        raw_token,
-        requested_at,
-    };
     let sent_at = Utc::now().fixed_offset();
-    let mut active = user.into_active_model();
-    match args.kind {
+    let (issued, active) = match args.kind {
         AuthEmailKind::Verification | AuthEmailKind::EmailOwnership => {
+            let (raw_token, digest) = tokens::generate();
+            let issued = IssuedAuthEmail {
+                user_pid: user.pid,
+                email: user.email.clone(),
+                name: user.name.clone(),
+                kind: args.kind,
+                generation: args.generation,
+                raw_token: Some(raw_token),
+                requested_at,
+            };
+            let mut active = user.into_active_model();
             active.email_verification_token = Set(Some(digest));
             active.email_verification_sent_at = Set(Some(sent_at));
+            (issued, active)
         }
         AuthEmailKind::PasswordReset => {
+            let (raw_token, digest) = tokens::generate();
+            let issued = IssuedAuthEmail {
+                user_pid: user.pid,
+                email: user.email.clone(),
+                name: user.name.clone(),
+                kind: args.kind,
+                generation: args.generation,
+                raw_token: Some(raw_token),
+                requested_at,
+            };
+            let mut active = user.into_active_model();
             active.reset_token = Set(Some(digest));
             active.reset_sent_at = Set(Some(sent_at));
+            (issued, active)
         }
-    }
+        AuthEmailKind::EmailChangeConfirm => {
+            let target_email = user.pending_email.clone().ok_or_else(|| {
+                AppError::Internal("email_change_confirm without pending_email".to_string())
+            })?;
+            let (raw_token, digest) = tokens::generate();
+            let issued = IssuedAuthEmail {
+                user_pid: user.pid,
+                email: target_email,
+                name: user.name.clone(),
+                kind: args.kind,
+                generation: args.generation,
+                raw_token: Some(raw_token),
+                requested_at,
+            };
+            let mut active = user.into_active_model();
+            active.email_change_token_hash = Set(Some(digest));
+            active.email_change_sent_at = Set(Some(sent_at));
+            (issued, active)
+        }
+        AuthEmailKind::EmailChangeNotice => {
+            let issued = IssuedAuthEmail {
+                user_pid: user.pid,
+                email: user.email.clone(),
+                name: user.name.clone(),
+                kind: args.kind,
+                generation: args.generation,
+                raw_token: None,
+                requested_at,
+            };
+            let mut active = user.into_active_model();
+            active.email_change_notice_sent_at = Set(Some(sent_at));
+            (issued, active)
+        }
+    };
     sea_orm::ActiveModelTrait::update(active, &tx).await?;
     // The lock is released here, before any SMTP traffic.
     tx.commit().await?;
@@ -277,6 +339,30 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         .limit(SWEEP_BATCH)
         .all(&ctx.db)
         .await?;
+    let email_change_confirm = users::Entity::find()
+        .filter(users::Column::Status.eq("active"))
+        .filter(users::Column::EmailVerifiedAt.is_not_null())
+        .filter(users::Column::PendingEmail.is_not_null())
+        .filter(users::Column::EmailChangeSentAt.is_null())
+        .filter(users::Column::EmailChangeRequestTv.is_not_null())
+        .filter(Expr::cust("email_change_request_tv = token_version"))
+        .filter(users::Column::EmailChangeRequestedAt.between(oldest, newest))
+        .order_by_asc(users::Column::EmailChangeRequestedAt)
+        .limit(SWEEP_BATCH)
+        .all(&ctx.db)
+        .await?;
+    let email_change_notice = users::Entity::find()
+        .filter(users::Column::Status.eq("active"))
+        .filter(users::Column::EmailVerifiedAt.is_not_null())
+        .filter(users::Column::PendingEmail.is_not_null())
+        .filter(users::Column::EmailChangeNoticeSentAt.is_null())
+        .filter(users::Column::EmailChangeRequestTv.is_not_null())
+        .filter(Expr::cust("email_change_request_tv = token_version"))
+        .filter(users::Column::EmailChangeRequestedAt.between(oldest, newest))
+        .order_by_asc(users::Column::EmailChangeRequestedAt)
+        .limit(SWEEP_BATCH)
+        .all(&ctx.db)
+        .await?;
 
     let mut jobs: Vec<AuthEmailArgs> = verification
         .iter()
@@ -295,6 +381,16 @@ pub async fn sweep_unsent(ctx: &AppContext) -> Result<SweepReport, AppError> {
         user_id: u.id,
         kind: AuthEmailKind::PasswordReset,
         generation: u.password_reset_generation,
+    }));
+    jobs.extend(email_change_confirm.iter().map(|u| AuthEmailArgs {
+        user_id: u.id,
+        kind: AuthEmailKind::EmailChangeConfirm,
+        generation: u.email_change_generation,
+    }));
+    jobs.extend(email_change_notice.iter().map(|u| AuthEmailArgs {
+        user_id: u.id,
+        kind: AuthEmailKind::EmailChangeNotice,
+        generation: u.email_change_generation,
     }));
 
     let mut report = SweepReport {

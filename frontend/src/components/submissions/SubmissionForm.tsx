@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { TextInput, TextareaField } from '../ui/FormFields';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
@@ -17,6 +18,7 @@ export interface SubmissionFormInitialValues {
   tagsRaw: string;
   estimated_duration_minutes: string;
   notes_to_admin: string;
+  speaker_share_slides: boolean;
 }
 
 /** v1.7 attendee fallback options of the form (D5, D16). */
@@ -59,6 +61,9 @@ export function SubmissionForm({
   const [tagsRaw, setTagsRaw] = useState(initialValues?.tagsRaw ?? '');
   const [durationStr, setDurationStr] = useState(initialValues?.estimated_duration_minutes ?? '');
   const [notesToAdmin, setNotesToAdmin] = useState(initialValues?.notes_to_admin ?? '');
+  const [speakerShareSlides, setSpeakerShareSlides] = useState(
+    Boolean(initialValues?.speaker_share_slides),
+  );
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   // Unchecked by default; checked only when the stored intent is already `requested`.
   const [fallbackRequested, setFallbackRequested] = useState(fallback?.alreadyRequested ?? false);
@@ -118,6 +123,7 @@ export function SubmissionForm({
       tags: parsedTags.tags,
       estimated_duration_minutes: durationNum,
       notes_to_admin: notesToAdmin.trim() || null,
+      speaker_share_slides: speakerShareSlides,
       ...(fallback
         ? {
             attendee_fallback_requested: fallbackRequested,
@@ -142,14 +148,15 @@ export function SubmissionForm({
         hint="Tối thiểu 3 ký tự, tối đa 200 ký tự."
       />
 
-      <TextareaField
+      <MarkdownEditorField
         id="topic_description"
         label="Mô tả nội dung bài chia sẻ"
         placeholder="Tóm tắt các ý chính, đối tượng hướng đến và giá trị người tham dự nhận được..."
+        maxLength={5000}
         value={topicDescription}
-        onChange={(e) => setTopicDescription(e.target.value)}
+        onChange={setTopicDescription}
         error={mergedErrors.topic_description}
-        hint="Hiển thị công khai trên chương trình sự kiện sau khi được duyệt."
+        hint="Hỗ trợ Markdown cơ bản (**in đậm**, *in nghiêng*, danh sách, liên kết https://) — không hỗ trợ HTML hoặc chèn ảnh. Hiển thị công khai trên chương trình sự kiện sau khi được duyệt."
       />
 
       <TextareaField
@@ -197,6 +204,27 @@ export function SubmissionForm({
         hint="Thông tin nội bộ, chỉ Admin xét duyệt xem được và không công khai."
       />
 
+      <fieldset className="form-stack card card-compact" aria-describedby="share-slides-help">
+        <legend className="font-semibold">Chia sẻ tài liệu trình bày (tùy chọn)</legend>
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            id="speaker_share_slides"
+            checked={speakerShareSlides}
+            disabled={submitting}
+            onChange={(e) => setSpeakerShareSlides(e.target.checked)}
+          />
+          <span>
+            Cho phép chia sẻ tệp slide với người tham dự đã xác nhận sau khi sự kiện bắt đầu (cần
+            Quản trị viên duyệt tệp)
+          </span>
+        </label>
+        <p id="share-slides-help" className="text-xs text-subtle m-0">
+          Mặc định tài liệu luôn riêng tư. Slide chỉ mở tải xuống cho người tham dự đã xác nhận khi
+          cả diễn giả và Quản trị viên cùng đồng ý trên tệp đang hoạt động.
+        </p>
+      </fieldset>
+
       {fallback ? (
         <fieldset className="form-stack card card-compact" aria-describedby="fallback-help">
           <legend className="font-semibold">Dự phòng tham dự (tùy chọn)</legend>
@@ -218,7 +246,7 @@ export function SubmissionForm({
               tham dự.
             </span>
           </label>
-          <p id="fallback-help" className="text-xs text-subtle" style={{ margin: 0 }}>
+          <p id="fallback-help" className="text-xs text-subtle m-0">
             {fallbackLocked
               ? 'Đã quá hạn đăng ký tham dự nên không thể bật đăng ký dự phòng.'
               : 'Đây chỉ là nguyện vọng dự phòng: không tạo đơn tham dự và không giữ chỗ khi đơn trình bày đang chờ duyệt. Nếu đơn trình bày bị từ chối, hệ thống tạo đơn tham dự chờ Admin xét duyệt (hoặc đưa bạn vào danh sách chờ nếu sự kiện đã đủ chỗ). Nếu đơn trình bày được duyệt, dự phòng không được dùng.'}

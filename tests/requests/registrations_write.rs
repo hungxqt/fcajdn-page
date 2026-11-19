@@ -985,7 +985,7 @@ async fn cancel_on_a_cancelled_or_completed_event_reports_the_reason() {
             execute(&ctx, &registration_insert_sql(e.id, uid, &[]), vec![]).await;
             execute(
                 &ctx,
-                "UPDATE events SET registered_count = 1 WHERE id = $1",
+                "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
                 vec![e.id.into()],
             )
             .await;

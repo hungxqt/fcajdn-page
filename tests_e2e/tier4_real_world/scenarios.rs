@@ -70,14 +70,19 @@ async fn test_s01_complete_speaker_journey() {
             .unwrap()
             .to_string();
 
-        // 3. Speaker initiates slide deck upload
+        // 3. Speaker initiates slide deck upload, PUTs valid PDF bytes to presigned MinIO URL,
+        //    and calls /complete so ETag + size_bytes are stored for V26 integrity verification.
+        let mut pdf_bytes =
+            b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+                .to_vec();
+        pdf_bytes.resize(10240, b' ');
         let upload_res = speaker_client
             .post(
                 &format!("/api/v1/me/speaker-submissions/{sub_id}/files"),
                 &json!({
                     "filename": "concurrency_deck.pdf",
                     "content_type": "application/pdf",
-                    "size_bytes": 10240
+                    "size_bytes": pdf_bytes.len()
                 }),
             )
             .await;
@@ -87,13 +92,29 @@ async fn test_s01_complete_speaker_journey() {
         assert_eq!(upload_json["file"]["status"], "pending");
         assert_eq!(upload_json["upload"]["method"], "PUT");
 
-        // Simulate slide upload completion to 'active' status in database
-        let complete_stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE speaker_submission_files SET status = 'active', size_bytes = 10240, completed_at = NOW() WHERE pid = $1",
-            vec![Uuid::parse_str(&file_id).unwrap().into()],
-        );
-        ctx.db.execute_raw(complete_stmt).await.expect("mark slide active");
+        let upload_url = upload_json["upload"]["url"].as_str().expect("upload.url");
+        let http = reqwest::Client::new();
+        let mut put_req = http.put(upload_url);
+        if let Some(headers) = upload_json["upload"]["headers"].as_object() {
+            for (name, val) in headers {
+                put_req = put_req.header(name.as_str(), val.as_str().expect("header value"));
+            }
+        }
+        let put_res = put_req
+            .body(pdf_bytes)
+            .send()
+            .await
+            .expect("HTTP PUT slide to MinIO");
+        assert_eq!(put_res.status().as_u16(), 200, "MinIO PUT failed");
+
+        let complete_res = speaker_client
+            .post(
+                &format!("/api/v1/me/speaker-submissions/{sub_id}/files/{file_id}/complete"),
+                &json!({}),
+            )
+            .await;
+        assert_status_code(&complete_res, 200);
+        assert_eq!(parse_json::<Value>(&complete_res)["status"], "active");
 
         // 4. Admin reviews and approves the proposal
         let admin_client = TestClient::new(&server, Some(&admin.token));
@@ -102,7 +123,10 @@ async fn test_s01_complete_speaker_journey() {
             .await;
         assert_status_code(&review_view, 200);
         let view_json: Value = parse_json(&review_view);
-        assert_eq!(view_json["notes_to_admin"], "I require a podium microphone.");
+        assert_eq!(
+            view_json["notes_to_admin"],
+            "I require a podium microphone."
+        );
 
         let approve_res = admin_client
             .post(
@@ -113,13 +137,24 @@ async fn test_s01_complete_speaker_journey() {
         assert_status_code(&approve_res, 200);
 
         // 5. Public event program listing
-        let prog_res = send_get(&server, &format!("/api/v1/events/{event_pid}/program"), None).await;
+        let prog_res = send_get(
+            &server,
+            &format!("/api/v1/events/{event_pid}/program"),
+            None,
+        )
+        .await;
         assert_status_code(&prog_res, 200);
         let prog_json: Value = parse_json(&prog_res);
         let items = prog_json["data"].as_array().expect("program items array");
         assert_eq!(items.len(), 1);
-        assert_eq!(items[0]["topic_title"], "Advanced Concurrency Patterns in Rust");
-        assert_eq!(items[0]["speaker"]["bio"], "Staff Systems Engineer at RustCorp");
+        assert_eq!(
+            items[0]["topic_title"],
+            "Advanced Concurrency Patterns in Rust"
+        );
+        assert_eq!(
+            items[0]["speaker"]["bio"],
+            "Staff Systems Engineer at RustCorp"
+        );
         let prog_text = prog_res.text();
         assert!(!prog_text.contains("podium microphone"));
         assert!(!prog_text.contains("Excellent technical topic"));
@@ -132,7 +167,10 @@ async fn test_s01_complete_speaker_journey() {
             .await;
         assert_status_code(&speaker_download, 200);
         let dl_json: Value = parse_json(&speaker_download);
-        assert!(dl_json["download_url"].as_str().unwrap().starts_with("http"));
+        assert!(dl_json["download_url"]
+            .as_str()
+            .unwrap()
+            .starts_with("http"));
 
         let admin_download = admin_client
             .get(&format!(
@@ -1119,7 +1157,10 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             .iter()
             .map(|id| format!("/api/v1/admin/registrations/{id}/approve"))
             .collect();
-        let empty = json!({});
+        let empty = json!({
+            "override_priority": true,
+            "override_reason": "Concurrent capacity race simulation"
+        });
         let (
             a0,
             a1,
@@ -1384,11 +1425,12 @@ async fn test_s15_attendee_application_review_privacy_and_expiration() {
             200,
         );
 
-        // 2. Three regular users apply -> pending, rejected (with private note), registered
-        let pending_id = apply_pending(&server, &event_pid, &pending_user.token).await;
-        let rejected_id = apply_pending(&server, &event_pid, &rejected_user.token).await;
+        // 2. Three regular users apply -> approved (first in queue, respecting FIFO priority),
+        // pending, and rejected (with private note).
         let _approved_id =
             apply_and_approve(&server, &event_pid, &approved_user.token, &admin_a.token).await;
+        let pending_id = apply_pending(&server, &event_pid, &pending_user.token).await;
+        let rejected_id = apply_pending(&server, &event_pid, &rejected_user.token).await;
 
         assert_status_code(
             &crate::common::reject_registration(

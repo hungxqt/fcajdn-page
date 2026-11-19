@@ -21,6 +21,7 @@ pub enum Role {
 pub enum AccountStatus {
     Active,
     Suspended,
+    Deactivated,
 }
 
 impl Role {
@@ -39,6 +40,7 @@ impl AccountStatus {
         match self {
             Self::Active => "active",
             Self::Suspended => "suspended",
+            Self::Deactivated => "deactivated",
         }
     }
 }
@@ -64,6 +66,7 @@ impl FromStr for AccountStatus {
         match s {
             "active" => Ok(Self::Active),
             "suspended" => Ok(Self::Suspended),
+            "deactivated" => Ok(Self::Deactivated),
             other => Err(AppError::Internal(format!(
                 "unknown account status in database: {other}"
             ))),
@@ -105,7 +108,11 @@ mod tests {
 
     #[test]
     fn status_round_trips_through_strings() {
-        for status in [AccountStatus::Active, AccountStatus::Suspended] {
+        for status in [
+            AccountStatus::Active,
+            AccountStatus::Suspended,
+            AccountStatus::Deactivated,
+        ] {
             assert_eq!(status.as_str().parse::<AccountStatus>().unwrap(), status);
         }
         assert!(matches!(
@@ -120,6 +127,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&AccountStatus::Suspended).unwrap(),
             "\"suspended\""
+        );
+        assert_eq!(
+            serde_json::to_string(&AccountStatus::Deactivated).unwrap(),
+            "\"deactivated\""
         );
     }
 

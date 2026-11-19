@@ -3,11 +3,43 @@
 
 use std::str::FromStr;
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_clone_title_from() {
+        assert_eq!(
+            Model::default_clone_title_from("FCAJ Sharing #12"),
+            "FCAJ Sharing #12 (Bản sao)"
+        );
+        // 190 chars + 10 = 200
+        let long_title = "a".repeat(190);
+        assert_eq!(
+            Model::default_clone_title_from(&long_title),
+            format!("{long_title} (Bản sao)")
+        );
+        // 191 chars should be truncated
+        let too_long_title = "a".repeat(191);
+        assert_eq!(
+            Model::default_clone_title_from(&too_long_title),
+            format!("{} (Bản sao)", "a".repeat(190))
+        );
+        // Vietnamese multi-byte
+        let vietnamese = "Sự kiện đặc biệt đệ nhất";
+        assert_eq!(
+            Model::default_clone_title_from(vietnamese),
+            format!("{vietnamese} (Bản sao)")
+        );
+    }
+}
+
 use chrono::{DateTime, Duration, Utc};
 use loco_rs::{model::query::PageResponse, prelude::*};
 use sea_orm::{
     sea_query::{Expr, NullOrdering},
-    DatabaseTransaction, Order, QuerySelect,
+    DatabaseTransaction, DbBackend, FromQueryResult, Order, QuerySelect, Statement,
+    TransactionSession, TransactionTrait, Value,
 };
 use serde_json::json;
 use uuid::Uuid;
@@ -15,11 +47,37 @@ use uuid::Uuid;
 pub use super::_entities::events::{self, ActiveModel, Column, Entity, Model};
 use crate::{
     errors::AppError,
-    extractors::listing::{ilike_pattern, invalid_sort, PageParams},
+    extractors::listing::{invalid_sort, PageParams},
     services::fetch_page,
 };
 
 pub const MAX_OVERLAP_DAYS: i64 = 62;
+pub const CAPACITY_MIN: i32 = 1;
+pub const CAPACITY_MAX: i32 = 100_000;
+
+/// Reconciliation counts for §19.3.10 two-ledger capacity, targeted extra-slot, and approval
+/// priority audit invariants (v1.10). Every count must be `0` on a healthy database.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct V110CapacityReconciliationReport {
+    pub unified_capacity_counter_drift_events: i64,
+    pub extra_slot_counter_drift_events: i64,
+    pub inconsistent_extra_slot_binding_rows: i64,
+    pub dangling_allocated_extra_slots_on_closed_events: i64,
+    pub priority_override_audit_mismatch_rows: i64,
+    pub premature_tickets_on_unconfirmed_rows: i64,
+}
+
+impl V110CapacityReconciliationReport {
+    #[must_use]
+    pub const fn is_clean(&self) -> bool {
+        self.unified_capacity_counter_drift_events == 0
+            && self.extra_slot_counter_drift_events == 0
+            && self.inconsistent_extra_slot_binding_rows == 0
+            && self.dangling_allocated_extra_slots_on_closed_events == 0
+            && self.priority_override_audit_mismatch_rows == 0
+            && self.premature_tickets_on_unconfirmed_rows == 0
+    }
+}
 
 const PUBLIC_STATUSES: [&str; 3] = [
     EventStatus::Published.as_str(),
@@ -34,6 +92,13 @@ pub enum ListScope {
     Public,
     /// `GET /admin/events`: every status, no defaults.
     Own,
+}
+
+#[derive(Debug, Clone)]
+pub struct CloneEventInput {
+    pub title: Option<String>,
+    pub starts_at: DateTime<Utc>,
+    pub ends_at: Option<DateTime<Utc>>,
 }
 
 /// Requested status selection on an event listing query.
@@ -119,6 +184,7 @@ pub struct EventFilter {
     pub location_type: Option<LocationType>,
     /// Raw search text (2-100 chars); escaped when the query is built.
     pub q: Option<String>,
+    pub folded_pattern: Option<String>,
     pub sort: EventSort,
 }
 
@@ -236,13 +302,22 @@ impl EventFilter {
                 })
             })
             .transpose()?;
+
+        let (q, folded_pattern) = if let Some(q) = raw.q {
+            let (folded, _) = crate::extractors::listing::parse_vn_search_patterns(&q)?;
+            (Some(q), Some(folded))
+        } else {
+            (None, None)
+        };
+
         Ok(Self {
             status,
             date_mode,
             from,
             to,
             location_type,
-            q: raw.q,
+            q,
+            folded_pattern,
             sort: EventSort::parse(raw.sort.as_deref())?,
         })
     }
@@ -335,6 +410,128 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
+    pub const CLONE_TITLE_SUFFIX: &'static str = " (Bản sao)";
+
+    pub fn default_clone_title_from(source_title: &str) -> String {
+        let cleaned = crate::extractors::valid_json::clean_single_line(source_title)
+            .unwrap_or_else(|_| source_title.trim().to_string());
+        let suffix_chars = Self::CLONE_TITLE_SUFFIX.chars().count(); // 10
+        let max_base_chars =
+            (crate::controllers::events::TITLE_MAX as usize).saturating_sub(suffix_chars); // 190
+        let base: String = cleaned
+            .chars()
+            .take(max_base_chars)
+            .collect::<String>()
+            .trim_end()
+            .to_string();
+        if base.is_empty() {
+            "Bản sao sự kiện".to_string()
+        } else {
+            format!("{base}{}", Self::CLONE_TITLE_SUFFIX)
+        }
+    }
+
+    pub fn default_clone_title(&self) -> String {
+        Self::default_clone_title_from(&self.title)
+    }
+
+    pub fn build_cloned_draft(
+        &self,
+        actor_id: i64,
+        input: CloneEventInput,
+        now: DateTime<Utc>,
+    ) -> Result<ActiveModel, AppError> {
+        if input.starts_at <= now {
+            return Err(AppError::validation(
+                "starts_at",
+                "starts_in_past",
+                "Thời gian bắt đầu phải ở tương lai.",
+            ));
+        }
+
+        let source_start = self.starts_at.to_utc();
+        let source_end = self.ends_at.to_utc();
+        let source_duration = source_end.signed_duration_since(source_start);
+        if source_duration <= chrono::Duration::zero() {
+            return Err(AppError::Internal("invalid_duration".to_string()));
+        }
+
+        let new_ends_at = if let Some(custom_ends_at) = input.ends_at {
+            if custom_ends_at <= input.starts_at {
+                return Err(AppError::validation(
+                    "ends_at",
+                    "after_starts_at",
+                    "Thời gian kết thúc phải sau thời gian bắt đầu.",
+                ));
+            }
+            custom_ends_at
+        } else {
+            input
+                .starts_at
+                .checked_add_signed(source_duration)
+                .ok_or_else(|| {
+                    AppError::validation("ends_at", "timestamp_overflow", "Lỗi tràn thời gian.")
+                })?
+        };
+
+        let mut am = ActiveModel {
+            title: Set(input.title.unwrap_or_else(|| self.default_clone_title())),
+            description: Set(self.description.clone()),
+            starts_at: Set(input.starts_at.into()),
+            ends_at: Set(new_ends_at.into()),
+            timezone: Set(self.timezone.clone()),
+            location_type: Set(self.location_type.clone()),
+            venue_name: Set(self.venue_name.clone()),
+            venue_address: Set(self.venue_address.clone()),
+            online_url: Set(self.online_url.clone()),
+            capacity: Set(self.capacity),
+            registered_count: Set(0),
+            general_registered_count: Set(0),
+            extra_registered_count: Set(0),
+            allocated_extra_count: Set(0),
+            speaker_applications_enabled: Set(self.speaker_applications_enabled),
+            max_speakers: Set(self.max_speakers),
+            approved_speaker_count: Set(0),
+            schedule_revision: Set(0),
+            banner_version: Set(0),
+            created_by: Set(actor_id),
+            status: Set("draft".to_string()),
+            ..Default::default()
+        };
+
+        let shift_deadline = |source_dl: Option<chrono::DateTime<chrono::FixedOffset>>| -> Result<Option<DateTime<Utc>>, AppError> {
+            source_dl
+                .map(|source_dl| {
+                    let source_dl_utc = source_dl.to_utc();
+                    let offset = source_start.signed_duration_since(source_dl_utc);
+                    input.starts_at.checked_sub_signed(offset).ok_or_else(|| {
+                        AppError::validation(
+                            "starts_at",
+                            "timestamp_overflow",
+                            "Lỗi tràn thời gian.",
+                        )
+                    })
+                })
+                .transpose()
+        };
+
+        if let Some(reg) = shift_deadline(self.registration_closes_at)? {
+            am.registration_closes_at = Set(Some(reg.min(input.starts_at).into()));
+        }
+        if let Some(cancel) = shift_deadline(self.cancellation_deadline)? {
+            am.cancellation_deadline = Set(Some(cancel.min(input.starts_at).into()));
+        }
+        if let Some(spk) = shift_deadline(self.speaker_application_closes_at)? {
+            am.speaker_application_closes_at = Set(Some(spk.min(input.starts_at).into()));
+        }
+        if let Some(mat) = shift_deadline(self.speaker_materials_closes_at)? {
+            am.speaker_materials_closes_at =
+                Set(Some(mat.min(input.starts_at).min(new_ends_at).into()));
+        }
+
+        Ok(am)
+    }
+
     /// The event's status as an enum.
     ///
     /// # Errors
@@ -441,19 +638,239 @@ impl Model {
             .map_err(Into::into)
     }
 
-    /// Mark every published event that has ended as completed (design 10.1). One statement,
-    /// idempotent; returns the number of events completed.
+    /// Whether the event is still in its pre-start live window (`status IN ('draft', 'published')`
+    /// and `now < starts_at`, design `FR-FAIR-03`).
+    #[must_use]
+    pub fn is_live_window(&self, now: DateTime<Utc>) -> bool {
+        matches!(self.status.as_str(), "draft" | "published") && now < self.starts_at.to_utc()
+    }
+
+    /// Whether the event is `published` and has not yet reached `starts_at` (`FR-FAIR-06`).
+    #[must_use]
+    pub fn is_live_published(&self, now: DateTime<Utc>) -> bool {
+        self.status == "published" && now < self.starts_at.to_utc()
+    }
+
+    /// Whether the event's pre-start participation window has expired or closed (`API-85`).
+    #[must_use]
+    pub fn is_expired_at(&self, now: DateTime<Utc>) -> bool {
+        !self.is_live_window(now)
+    }
+
+    /// Normal/base attendee capacity (`events.capacity`).
+    #[must_use]
+    pub const fn base_capacity(&self) -> i32 {
+        self.capacity
+    }
+
+    /// Remaining public/general seats (`max(0, capacity - general_registered_count)`).
+    #[must_use]
+    pub fn general_seats_remaining(&self) -> i32 {
+        (self.capacity - self.general_registered_count).max(0)
+    }
+
+    /// Active unconsumed targeted extra slots (`0` once `now >= starts_at` or `completed`/`cancelled`
+    /// so past events never inflate `effective_capacity`, design `FR-FAIR-03`, `8.24.2`).
+    #[must_use]
+    pub fn active_allocated_extra_count_at(&self, now: DateTime<Utc>) -> i32 {
+        if self.is_live_window(now) {
+            self.allocated_extra_count
+        } else {
+            0
+        }
+    }
+
+    /// Active targeted extra capacity (`active_allocated_extra_count + extra_registered_count`).
+    #[must_use]
+    pub fn active_extra_capacity_at(&self, now: DateTime<Utc>) -> i32 {
+        self.active_allocated_extra_count_at(now)
+            .saturating_add(self.extra_registered_count)
+    }
+
+    /// Total effective event capacity (`base_capacity + active_extra_capacity`).
+    /// On started, `completed`, or `cancelled` events, equals `capacity + extra_registered_count`.
+    #[must_use]
+    pub fn effective_capacity_at(&self, now: DateTime<Utc>) -> i32 {
+        self.capacity
+            .saturating_add(self.active_extra_capacity_at(now))
+    }
+
+    /// Effective physical venue ceiling (`min(global_max, coalesce(venue_capacity_limit, global_max))`).
+    #[must_use]
+    pub fn effective_venue_limit(&self, global_max: i32) -> i32 {
+        self.venue_capacity_limit
+            .map_or(global_max, |limit| limit.min(global_max))
+    }
+
+    /// Open general review slots for `auto_fifo` and `API-68` (`0` unless `published && now < starts_at`).
+    #[must_use]
+    pub fn open_general_review_slots_at(
+        &self,
+        now: DateTime<Utc>,
+        eligible_general_pending_count: i64,
+    ) -> i64 {
+        if self.is_live_published(now) {
+            (i64::from(self.general_seats_remaining()) - eligible_general_pending_count).max(0)
+        } else {
+            0
+        }
+    }
+
+    /// Number of general `pending` applications staged beyond remaining general seats (`FR-CAP-03`).
+    #[must_use]
+    pub fn over_staged_general_pending_count(&self, eligible_general_pending_count: i64) -> i64 {
+        (eligible_general_pending_count - i64::from(self.general_seats_remaining())).max(0)
+    }
+
+    /// Mark every published event whose `ends_at <= now()` as `completed` and atomically expire
+    /// any lingering `'allocated'` targeted extra-slot allocations in ascending `id` order
+    /// (design `5.13.2`, `FR-XSLOT-07.5`).
+    ///
+    /// Lock order: `(1) events (id ASC FOR UPDATE SKIP LOCKED) -> (4) event_extra_slot_allocations (id ASC FOR UPDATE)`.
     ///
     /// # Errors
     ///
     /// A DB error.
-    pub async fn complete_past<C: ConnectionTrait>(db: &C) -> ModelResult<u64> {
-        let result = db
-            .execute_unprepared(
-                "UPDATE events SET status = 'completed', completed_at = now(), updated_at = now()                  WHERE status = 'published' AND ends_at < now()",
-            )
+    pub async fn complete_past<C: ConnectionTrait + TransactionTrait>(db: &C) -> ModelResult<u64> {
+        let tx = db.begin().await?;
+        tx.execute_unprepared("SET LOCAL lock_timeout = '3s'")
             .await?;
+
+        let rows = tx
+            .query_all_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT id FROM events
+                  WHERE status = 'published' AND ends_at <= now()
+                  ORDER BY id ASC
+                  FOR UPDATE SKIP LOCKED",
+            ))
+            .await?;
+        let event_ids: Vec<i64> = rows
+            .iter()
+            .map(|r| r.try_get::<i64>("", "id"))
+            .collect::<Result<Vec<_>, DbErr>>()?;
+
+        if event_ids.is_empty() {
+            tx.commit().await?;
+            return Ok(0);
+        }
+
+        super::event_extra_slot_allocations::Model::expire_allocated_for_events_in_tx(
+            &tx, &event_ids,
+        )
+        .await?;
+
+        let result = tx
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE events
+                    SET status = 'completed',
+                        completed_at = now(),
+                        allocated_extra_count = 0,
+                        updated_at = now()
+                  WHERE id = ANY($1::bigint[])
+                    AND status = 'published'",
+                vec![Value::from(event_ids)],
+            ))
+            .await?;
+
+        tx.commit().await?;
         Ok(result.rows_affected())
+    }
+
+    /// Run all six §19.3.10 two-ledger capacity, extra-slot, priority-audit, and ticket gating
+    /// reconciliation checks across all events (including past/`completed`/`cancelled`).
+    /// Safely returns all-zeros if `m20261901` has not yet been applied.
+    ///
+    /// # Errors
+    /// A DB error.
+    pub async fn reconcile_v110_invariants<C: ConnectionTrait>(
+        db: &C,
+    ) -> ModelResult<V110CapacityReconciliationReport> {
+        #[derive(Debug, FromQueryResult)]
+        struct ExistsRow {
+            exists: bool,
+        }
+        #[derive(Debug, FromQueryResult)]
+        struct V110Row {
+            unified_capacity_counter_drift_events: i64,
+            extra_slot_counter_drift_events: i64,
+            inconsistent_extra_slot_binding_rows: i64,
+            dangling_allocated_extra_slots_on_closed_events: i64,
+            priority_override_audit_mismatch_rows: i64,
+            premature_tickets_on_unconfirmed_rows: i64,
+        }
+
+        let exists = ExistsRow::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('event_extra_slot_allocations') IS NOT NULL AS exists",
+        ))
+        .one(db)
+        .await?
+        .is_some_and(|r| r.exists);
+
+        if !exists {
+            return Ok(V110CapacityReconciliationReport::default());
+        }
+
+        let row = V110Row::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT
+               (SELECT COUNT(*) FROM (
+                  SELECT e.id
+                    FROM events e
+                    LEFT JOIN event_participations p
+                      ON p.event_id = e.id AND p.participation_type = 'attendee' AND p.status = 'registered'
+                   GROUP BY e.id
+                  HAVING e.general_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'general')
+                      OR e.extra_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'targeted_extra')
+                      OR e.registered_count <> e.general_registered_count + e.extra_registered_count
+                      OR e.general_registered_count > e.capacity
+               ) AS drift_unified) AS unified_capacity_counter_drift_events,
+               (SELECT COUNT(*) FROM (
+                  SELECT e.id
+                    FROM events e
+                    LEFT JOIN event_extra_slot_allocations esa ON esa.event_id = e.id
+                   GROUP BY e.id
+                  HAVING e.allocated_extra_count <> COUNT(esa.id) FILTER (WHERE esa.status = 'allocated')
+                      OR e.extra_registered_count <> COUNT(esa.id) FILTER (WHERE esa.status = 'consumed')
+               ) AS drift_extra) AS extra_slot_counter_drift_events,
+               (SELECT COUNT(*)
+                  FROM event_extra_slot_allocations esa
+                  JOIN event_participations ep ON ep.id = esa.participation_id
+                 WHERE esa.event_id <> ep.event_id
+                    OR esa.beneficiary_user_id <> ep.user_id
+                    OR ep.participation_type <> 'attendee'
+                    OR (esa.status = 'allocated' AND ep.status <> 'pending')
+                    OR (esa.status = 'consumed' AND (ep.status <> 'registered' OR ep.capacity_source <> 'targeted_extra'))
+                    OR (esa.status = 'released_cancelled' AND ep.capacity_source <> 'targeted_extra')) AS inconsistent_extra_slot_binding_rows,
+               (SELECT COUNT(*)
+                  FROM event_extra_slot_allocations esa
+                  JOIN events e ON e.id = esa.event_id
+                 WHERE e.status IN ('cancelled', 'completed')
+                   AND esa.status = 'allocated') AS dangling_allocated_extra_slots_on_closed_events,
+               (SELECT COUNT(*)
+                  FROM attendee_applications aa
+                  FULL OUTER JOIN attendee_approval_priority_audits apa ON apa.selected_application_id = aa.id
+                 WHERE COALESCE(aa.approval_priority_overridden, false) <> (apa.id IS NOT NULL)) AS priority_override_audit_mismatch_rows,
+               (SELECT COUNT(*)
+                  FROM event_tickets et
+                  JOIN event_participations ep ON ep.id = et.participation_id
+                 WHERE ep.status IN ('waitlisted', 'pending')) AS premature_tickets_on_unconfirmed_rows",
+        ))
+        .one(db)
+        .await?
+        .ok_or_else(|| ModelError::Message("v1.10 capacity reconciliation query returned no row".into()))?;
+
+        Ok(V110CapacityReconciliationReport {
+            unified_capacity_counter_drift_events: row.unified_capacity_counter_drift_events,
+            extra_slot_counter_drift_events: row.extra_slot_counter_drift_events,
+            inconsistent_extra_slot_binding_rows: row.inconsistent_extra_slot_binding_rows,
+            dangling_allocated_extra_slots_on_closed_events: row
+                .dangling_allocated_extra_slots_on_closed_events,
+            priority_override_audit_mismatch_rows: row.priority_override_audit_mismatch_rows,
+            premature_tickets_on_unconfirmed_rows: row.premature_tickets_on_unconfirmed_rows,
+        })
     }
 
     /// Fetch one page of events matching `scope` and `filter`.
@@ -514,10 +931,31 @@ impl Model {
         if let Some(kind) = filter.location_type {
             select = select.filter(Column::LocationType.eq(kind.as_str()));
         }
-        if let Some(q) = filter.q.as_deref() {
+        if let Some(folded_pattern) = filter.folded_pattern.as_deref() {
             select = select.filter(Expr::cust_with_values(
-                r#""events"."title" ILIKE $1 ESCAPE chr(92)"#,
-                [ilike_pattern(q)],
+                r#"(
+                    public.f_vn_fold("events"."title") LIKE $1 ESCAPE chr(92)
+                    OR public.f_vn_fold(COALESCE("events"."venue_name", '')) LIKE $1 ESCAPE chr(92)
+                    OR EXISTS (
+                        SELECT 1
+                        FROM "event_participations" ep
+                        INNER JOIN "speaker_submissions" ss ON ss."participation_id" = ep."id"
+                        INNER JOIN "users" u ON u."id" = ep."user_id"
+                        WHERE ep."event_id" = "events"."id"
+                          AND ep."participation_type" = 'speaker'
+                          AND ep."status" = 'approved'
+                          AND (
+                              public.f_vn_fold(ss."topic_title") LIKE $1 ESCAPE chr(92)
+                              OR public.f_vn_fold(u."name") LIKE $1 ESCAPE chr(92)
+                              OR EXISTS (
+                                  SELECT 1
+                                  FROM unnest(ss."tags") AS tag
+                                  WHERE public.f_vn_fold(tag) LIKE $1 ESCAPE chr(92)
+                              )
+                          )
+                    )
+                )"#,
+                [folded_pattern.to_string()],
             ));
         }
         let select = match filter.sort {
