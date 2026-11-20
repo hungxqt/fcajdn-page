@@ -9,6 +9,12 @@ Read before writing any UI in `frontend/`.
 3. `frontend/src/styles/tokens.css`: CSS variables. Use layer 1 (`--color-*`, `--spacing-*`, `--radius-*`, `--shadow-*`, `--font-*`). Layer 2 aliases (`--bg-*`, `--text-*`, `--space-*`...) exist only for legacy CSS; do not use them in new code.
 4. `design/soul.md`: Never/Always rules.
 
+## Stack and direction
+
+- Target stack: Tailwind v4 + shadcn/ui (Radix). Migrate screen by screen; do not add to legacy `global.css`. Layout and component names: DESIGN.md sections Layout and Components (chosen pattern: Schedule & Action-First).
+- Glass (`backdrop-blur`) only on floating layers: header, bottom nav, sticky bars, popovers, dialog scrim. Always with a solid fallback. Never on cards, tables, forms, QR.
+- Logo: `public/brand/fcaj-danang-logo.svg`.
+
 ## Hard rules
 
 - Monochrome. No brand hue. Red only for errors; error text uses `--color-status-error-text`, never `--color-status-error-ring`.

@@ -176,10 +176,37 @@ Extensions (use only when a screen needs them): 12px caption (`0.05em` uppercase
 ## Layout
 
 - Spacing tokens (px): `1`=6, `2`=8, `3`=10, `4`=12, `5`=14, `6`=20, `7`=24, `8`=40. Extensions: 4, 16, 32, 48, 64 (section gaps and page padding only).
-- Content max width 1280px, page padding 16px (mobile) / 24px (>=768px). Section gap 48-80px.
+- Content max width 1280px (`/me` pages 960px), page padding 16px (mobile) / 24px (>=768px) / 32px (>=1024px). Section gap 40px desktop, 24px mobile (`layout.section-gap`, `layout.section-gap-mobile`). Supersedes the earlier 48-80px.
+- Grid: 12 columns desktop (gutter 16px), 8 tablet (16px), 4 mobile (12px).
 - Card padding `space.7` (24px) desktop, `space.6` (20px) mobile. Element gap 8-12px.
 - Density: compact. Buttons are 36px high (32px in dense admin tables). Minimum touch target 44x44px on touch viewports; extend the hit area with padding if the visual is smaller.
 - Breakpoints: 640, 768, 1024, 1280. Mobile-first; layouts must work at 375px with no horizontal scroll.
+
+### Page patterns (chosen: "Schedule & Action-First")
+
+Source: layout research for FCAJ (`Nghiên Cứu Bố Cục FCAJ.docx`, Phương án B). Routes keep their current paths (`/me/participations`, `/me/registrations`); do not rename them.
+
+| Screen | Desktop (1280 container) | Mobile (375) |
+|---|---|---|
+| App shell | Sticky header 52px: logo left; links Sự kiện, Nộp bài Speaker, FAQ; right: Vé của tôi, avatar/auth. Skip link is the first focusable element | Header 48px (logo mark + avatar) and Bottom Nav 56px (Trang chủ, Sự kiện, Vé QR, Cá nhân). Bottom Nav is hidden on `/events/:id`, `/events/:id/apply` and `/admin/*` |
+| Home | Compact community header (H1, one sentence, 3-4 KPI in Geist Mono), upcoming events feed, open-CFP strip, FAQ accordion, minimal footer | Same order in one column; `UpcomingTicketBanner` shown at top when the user has an approved ticket within 24h |
+| Events list | Tabs (Sắp diễn ra / Mở CFP / Đã diễn ra), search, filters; **date-grouped list**: left 2 cols sticky date marker, right 10 cols `EventRowCard` | Tabs full width, search, horizontally scrolling filter chips, one column |
+| Event detail | 2 columns: left 7 (badges, H1, summary, `AgendaList`, speakers, description, venue), right 5 sticky (`EventActionCard`: time, place, `CapacityMeter`, primary CTA, optional speaker CTA) | Decision-first order; `StickyRegisterBar` (68px) pinned bottom; `scroll-padding-bottom: 84px` |
+| Apply (member) | One short form or drawer, auto-filled from profile, max 3 custom questions | Same, single column |
+| Apply (speaker) | 3-step stepper: talk content, speaker profile, confirm; autosave draft; deadline in GMT+7 | Same, one step per screen |
+| My account | One column, max 960px, 4 tabs; next ticket pinned first | Tabs scroll horizontally; QR 220x220 on solid white, ticket code in mono, "Lưu ảnh vé" within thumb reach |
+| Admin | Sidebar 220px (system level) + per-event sub-nav (Tổng quan, Hàng chờ duyệt, Waitlist, Check-in, Submissions, Email, Feedback); approvals as split workbench: table + sticky inspector panel (keyboard: A approve, W waitlist, R reject, J/K move) | Sidebar becomes drawer; approvals as cards with 3 actions, details in bottom sheet; "Quét QR" shortcut at top |
+
+Rules (must):
+- Primary action is one filled pill per view region. Member registration is always the default; speaker registration is a secondary outline pill shown only while CFP is open.
+- Bulk approve / reject / email always passes through `OutboxConfirmDialog` (recipient count, filter, email template preview).
+- Address and online-meeting links stay hidden (show district or "Online") until the registration is `approved`.
+- Bottom Nav and `StickyRegisterBar` must never overlap: where `StickyRegisterBar` shows, Bottom Nav is hidden.
+- Date and time use Geist Mono with `tabular-nums` and show the timezone (GMT+7) when it is not the user's.
+
+### Logo
+
+File: `frontend/public/brand/fcaj-danang-logo.svg` (AWS + First Cloud AI Journey Đà Nẵng, aspect about 4:1, black on transparent). Use `fill: currentColor`, never recolor to a brand hue. Header: height 32px desktop, height 28px mobile, clear space of 8px. Do not place on glass without checking contrast. Below 480px, show the compact mark if the full lockup would be under 24px tall.
 
 ## Elevation & Depth
 
@@ -192,6 +219,27 @@ Flat. Depth comes from 1px rings, not blur. Shadows are neutral black, never tin
 | `shadow.focus` | `0 0 0 2px #000000` | Focus-visible ring on every interactive element (capture `shadow.3`). Add `outline-offset` or a white gap so it stays visible on dark fills |
 | `shadow.card` | `0 0 0 1px #e5e5e5, 0 1px 2px rgba(0,0,0,.06)` | Cards (extension) |
 | `shadow.overlay` | `0 12px 32px rgba(0,0,0,.12)` | Menus, popovers, dialogs (extension) |
+
+### Glass (functional layers only)
+
+Glass is a **functional** material: it exists only on layers that float above scrolling or underlying content, so the blur has something to show. It is not decoration. The page background stays flat white/gray, with no gradients and no color orbs.
+
+| Layer | Fill | Blur | Edge |
+|---|---|---|---|
+| Header (sticky), Bottom nav, Sticky register bar | `glass.bg` (white 80%) | `blur.lg` 12px | 1px `glass.border` on the content-facing side |
+| Popover, dropdown, select, tooltip, bulk action bar | `glass.bg-strong` (white 90%) | `blur.md` 8px | 1px `glass.border` + `shadow.overlay` |
+| Dialog / sheet backdrop | `glass.scrim` (black 40%) | `blur.sm` 4px | none |
+
+Glass must not be used on: cards, event rows, tables, forms, inputs, buttons, badges, QR codes and tickets (QR needs a solid `#ffffff` quiet zone). Do not stack glass on glass.
+
+Rules (must):
+1. Text on glass must reach 4.5:1 against the **darkest** content that can scroll behind it. Do not rely on average luminance.
+2. Provide a solid fallback: wrap in `@supports not (backdrop-filter: blur(1px))` and use `glass.fallback` (white 95%).
+3. Under `prefers-reduced-transparency: reduce` remove the blur and use `glass.fallback`.
+4. Focus rings (`shadow.focus`) must stay fully visible on glass; never clip them.
+5. Keep blur at or below 12px; avoid animating `backdrop-filter`.
+
+Tailwind mapping: `bg-white/80 backdrop-blur-lg border-black/5` (header, bars), `bg-white/90 backdrop-blur-md` (popovers).
 
 Motion: `motion.duration.instant` = 150ms, `ease-out`, for hover/focus/pressed color and shadow changes. Respect `prefers-reduced-motion`: remove transforms, keep color changes instant.
 
@@ -226,6 +274,23 @@ Every component must ship the states: default, hover, focus-visible, active, dis
 
 Edge cases every component must handle: long names (wrap or truncate, never overflow), empty state (one sentence plus one primary action), loading state (skeleton in `surface.muted`, no layout shift), and error state with a retry action.
 
+### StatusBadge (fixed states)
+
+Status is never conveyed by color alone: every state has text and an icon. Pill, `label.md`, 1px border.
+
+| State | Label (vi) | Treatment |
+|---|---|---|
+| `approved` | Đã duyệt | Solid `action.primary` fill, `text.inverse`, check icon |
+| `pending` | Chờ duyệt | `surface.base`, **dashed** `border.default`, clock icon |
+| `waitlist` | Danh sách chờ | `surface.muted`, solid border, list icon |
+| `checked_in` | Đã check-in | `surface.base`, solid `border.focus` (2px), check-circle icon |
+| `past` | Đã diễn ra | `surface.muted`, `text.muted`, no border |
+| `declined` / `canceled` | Từ chối / Đã hủy | `status.error-surface`, `status.error-text`, `status.error-ring` border, x icon |
+
+### Standard components (names to reuse)
+
+`TopNav`, `MobileBottomNav`, `SkipLink`, `CommunityHeaderBar`, `UpcomingTicketBanner`, `QuickFilterBar`, `DateGroupedEventList`, `EventRowCard`, `EventActionCard`, `CapacityMeter`, `AgendaList`, `SpeakerCard`, `StickyRegisterBar`, `StatusBadge`, `RegistrationDrawer`, `SpeakerWizardStepper`, `TicketCard`, `QRCodePanel`, `AdminSidebar`, `EventSubNav`, `ApprovalSplitWorkbench`, `DataTable`, `ApplicantInspectorPanel`, `BulkActionBar`, `QrScannerView`, `OutboxConfirmDialog`. Build them from shadcn/ui primitives in `frontend/src/components/ui/`; do not create a second component with the same purpose.
+
 ## Do's and Don'ts
 
 **Do**
@@ -237,10 +302,19 @@ Edge cases every component must handle: long names (wrap or truncate, never over
 
 **Don't**
 - Don't add a brand color, gradient or decorative shadow.
+- Don't use glass on content surfaces (cards, tables, forms, QR) or add gradient orbs behind it.
 - Don't use `status.error-ring` for text or as a decorative accent.
 - Don't introduce new radii, spacing or font sizes; request a token instead.
 - Don't use non-descriptive labels ("Click here", "Submit", "OK").
 - Don't hide or remove focus outlines, and don't signal state by color only.
+
+## Implementation Stack
+
+- React 19, Vite, TypeScript, React Router. Styling with **Tailwind CSS (v4) + shadcn/ui on Radix UI**, icons `lucide-react`, tables `@tanstack/react-table`.
+- Tokens are the single source: `tokens.json` compiles to a Tailwind `@theme` block (`ui tokens compile docs/UI_DESIGN/tokens.json --target tailwind`). Components use token-backed utilities, never arbitrary values like `p-[13px]` or `text-[#333]`.
+- shadcn components live in `frontend/src/components/ui/` and are edited to match this file (pill buttons, 6px cards, `shadow.focus` ring). One component per purpose; compose, do not fork.
+- Legacy CSS (`global.css`, custom `.flex`/`.gap-3` utilities) is removed screen by screen. New code must not add to it.
+- Fonts: `@fontsource/geist` (400/500/600) and Geist Mono for numerals and codes.
 
 ## Accessibility Acceptance (WCAG 2.2 AA)
 

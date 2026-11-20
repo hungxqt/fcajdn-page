@@ -1,4 +1,18 @@
 {
+  "blur": {
+    "lg": {
+      "$type": "dimension",
+      "$value": "12px"
+    },
+    "md": {
+      "$type": "dimension",
+      "$value": "8px"
+    },
+    "sm": {
+      "$type": "dimension",
+      "$value": "4px"
+    }
+  },
   "color-action": {
     "primary": {
       "$extensions": {
@@ -44,6 +58,37 @@
     "hairline": {
       "$type": "color",
       "$value": "#e5e5e5"
+    }
+  },
+  "color-glass": {
+    "bg": {
+      "$extensions": {
+        "design-os.role": "background"
+      },
+      "$type": "color",
+      "$value": "rgba(255,255,255,0.80)"
+    },
+    "bg-strong": {
+      "$extensions": {
+        "design-os.role": "background"
+      },
+      "$type": "color",
+      "$value": "rgba(255,255,255,0.90)"
+    },
+    "border": {
+      "$extensions": {
+        "design-os.role": "border"
+      },
+      "$type": "color",
+      "$value": "rgba(0,0,0,0.06)"
+    },
+    "fallback": {
+      "$type": "color",
+      "$value": "rgba(255,255,255,0.95)"
+    },
+    "scrim": {
+      "$type": "color",
+      "$value": "rgba(0,0,0,0.40)"
     }
   },
   "color-status": {
@@ -131,6 +176,48 @@
     "family": {
       "$type": "fontFamily",
       "$value": "Geist"
+    }
+  },
+  "layout": {
+    "bottom-nav-height": {
+      "$type": "dimension",
+      "$value": "56px"
+    },
+    "container-max": {
+      "$type": "dimension",
+      "$value": "1280px"
+    },
+    "gutter": {
+      "$type": "dimension",
+      "$value": "16px"
+    },
+    "header-height": {
+      "$type": "dimension",
+      "$value": "52px"
+    },
+    "header-height-mobile": {
+      "$type": "dimension",
+      "$value": "48px"
+    },
+    "reading-max": {
+      "$type": "dimension",
+      "$value": "960px"
+    },
+    "section-gap": {
+      "$type": "dimension",
+      "$value": "40px"
+    },
+    "section-gap-mobile": {
+      "$type": "dimension",
+      "$value": "24px"
+    },
+    "sidebar-width": {
+      "$type": "dimension",
+      "$value": "220px"
+    },
+    "sticky-bar-height": {
+      "$type": "dimension",
+      "$value": "68px"
     }
   },
   "motion": {
