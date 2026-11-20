@@ -19,7 +19,7 @@ export function AdminSubmissionDetailPage() {
     return <Alert tone="destructive">{loadError || 'Không tìm thấy đề xuất.'}</Alert>;
   }
 
-  const derived = getSubmissionDetailDerived(controller);
+  const derived = getSubmissionDetailDerived(controller, submission);
 
   return (
     <div className="flex flex-col gap-5">

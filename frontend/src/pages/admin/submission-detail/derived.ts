@@ -1,9 +1,19 @@
 import { computeEffectiveSubmissionStatus } from '../../../lib/format';
+import type { AdminSpeakerSubmissionView } from '../../../types/api';
 import type { SubmissionDetailController } from './useSubmissionDetailPage';
 
-export function getSubmissionDetailDerived(c: SubmissionDetailController) {
-  const { submission, user, nowMs, savingSlideApproval, savingSchedule, sessionStartsAt, sessionEndsAt } = c;
-  if (!submission) throw new Error('Submission is required');
+export function getSubmissionDetailDerived(
+  c: SubmissionDetailController,
+  submission: AdminSpeakerSubmissionView,
+) {
+  const {
+    user,
+    nowMs,
+    savingSlideApproval,
+    savingSchedule,
+    sessionStartsAt,
+    sessionEndsAt,
+  } = c;
   const effective = computeEffectiveSubmissionStatus(
     submission.status,
     submission.event.status,

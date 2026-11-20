@@ -6,11 +6,14 @@ import {
   approveBlockedReasonLabel,
 } from '../../../lib/format';
 import { countChars } from '../../../lib/validation';
+import type { AdminRegistrationView } from '../../../types/api';
 import type { RegistrationDetailController } from './useRegistrationDetailPage';
 
-export function getRegistrationDetailDerived(c: RegistrationDetailController) {
-  const { registration, nowMs, user, approveNote, rejectNote } = c;
-  if (!registration) throw new Error('Registration is required');
+export function getRegistrationDetailDerived(
+  c: RegistrationDetailController,
+  registration: AdminRegistrationView,
+) {
+  const { nowMs, user, approveNote, rejectNote } = c;
   const effectiveStatus = computeEffectiveRegistrationStatus(
     registration.status,
     registration.event.status,

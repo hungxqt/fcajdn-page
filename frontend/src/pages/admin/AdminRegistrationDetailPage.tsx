@@ -44,7 +44,7 @@ export function AdminRegistrationDetailPage() {
     return <EmptyState title="Không tìm thấy đơn đăng ký" />;
   }
 
-  const derived = getRegistrationDetailDerived(controller);
+  const derived = getRegistrationDetailDerived(controller, registration);
   return (
     <div className="flex flex-col gap-6">
       <RegistrationOverview controller={controller} derived={derived} />
