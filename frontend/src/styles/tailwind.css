@@ -185,3 +185,12 @@
 .text-sm:not([data-slot]) {
   line-height: revert;
 }
+
+/* Existing markup used these names as semantic hooks before Tailwind. */
+.text-primary:not([data-slot]) {
+  color: inherit;
+}
+
+.inline-flex:not([data-slot]) {
+  display: revert;
+}
