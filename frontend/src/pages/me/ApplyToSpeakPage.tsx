@@ -6,6 +6,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { isProfileIncompleteError, profileRedirectPath } from '../../lib/profile';
 import { formatDateRange } from '../../lib/format';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
@@ -54,6 +55,10 @@ export function ApplyToSpeakPage() {
       );
       navigate(`/me/submissions/${created.id}`, { replace: true });
     } catch (err) {
+      if (isProfileIncompleteError(err)) {
+        navigate(profileRedirectPath(`/events/${encodeURIComponent(eventId)}/apply`));
+        return;
+      }
       setFieldErrors(extractFieldErrors(err));
       setFormError(getFriendlyErrorMessage(err));
     } finally {

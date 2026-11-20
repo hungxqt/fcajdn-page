@@ -12,6 +12,7 @@ import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
 import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
 import { AccountSuspendedPage } from './pages/auth/AccountSuspendedPage';
 import { AccountPage } from './pages/me/AccountPage';
+import { ProfilePage } from './pages/me/ProfilePage';
 import { ApplyToSpeakPage } from './pages/me/ApplyToSpeakPage';
 import { EmailChangeConfirmPage } from './pages/me/EmailChangeConfirmPage';
 import { EmailOwnershipConfirmPage } from './pages/me/EmailOwnershipConfirmPage';
@@ -70,6 +71,14 @@ export function AppRoutes() {
           element={
             <RequireAuth>
               <AccountPage />
+            </RequireAuth>
+          }
+        />
+        <Route
+          path="/me/profile"
+          element={
+            <RequireAuth>
+              <ProfilePage />
             </RequireAuth>
           }
         />
