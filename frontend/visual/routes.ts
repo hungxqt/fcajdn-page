@@ -31,6 +31,8 @@ export const ROUTES: RouteSpec[] = [
   { slug: 'me-registrations', path: '/me/registrations', roles: ['user'] },
   { slug: 'event-apply', path: '/events/{eventInPerson}/apply', roles: ['user'] },
   { slug: 'admin-forbidden', path: '/admin/events', roles: ['user'] },
+  { slug: 'me-ticket', path: '/me/participations/{ticketParticipation}/ticket', roles: ['user'] },
+  { slug: 'me-submission', path: '/me/submissions/{submission}', roles: ['user'] },
   // admin
   { slug: 'admin-events', path: '/admin/events', roles: ['admin'] },
   { slug: 'admin-events-new', path: '/admin/events/new', roles: ['admin'] },
@@ -42,11 +44,12 @@ export const ROUTES: RouteSpec[] = [
   { slug: 'admin-registration-detail', path: '/admin/registrations/{registration}', roles: ['admin'] },
   { slug: 'admin-waitlist', path: '/admin/waitlist', roles: ['admin'] },
   { slug: 'admin-review', path: '/admin/review', roles: ['admin'] },
+  { slug: 'admin-submission-detail', path: '/admin/submissions/{submission}', roles: ['admin'] },
   { slug: 'admin-users', path: '/admin/users', roles: ['admin'] },
   { slug: 'admin-user-detail', path: '/admin/users/{user}', roles: ['admin'] },
   { slug: 'admin-notifications', path: '/admin/notifications', roles: ['admin'] },
   { slug: 'admin-settings', path: '/admin/settings', roles: ['admin'] },
-  { slug: 'admin-health', path: '/admin/health', roles: ['admin'] },
+  { slug: 'admin-health', path: '/admin/health', roles: ['admin'], mask: ['.page-subtitle strong'] },
   { slug: 'admin-audit-logs', path: '/admin/audit-logs', roles: ['admin'] },
 ];
 
@@ -57,9 +60,6 @@ export const SKIPPED: { path: string; reason: string }[] = [
   { path: '/unsubscribe', reason: 'needs a token from an email footer link' },
   { path: '/me/email-change', reason: 'needs a token from the email-change mail' },
   { path: '/me/email-ownership', reason: 'needs a token from the ownership mail' },
-  { path: '/me/participations/:id/ticket', reason: 'seed has no approved registration (dev.user is pending); approving would mutate shared data' },
-  { path: '/me/submissions/:id', reason: 'seed has no speaker submission' },
-  { path: '/admin/submissions/:id', reason: 'seed has no speaker submission' },
   { path: '/ (redirect)', reason: 'redirects to /events, covered there' },
   { path: '/events/:id/apply as guest', reason: 'redirects to /login, covered there' },
 ];
@@ -70,7 +70,5 @@ export const AGE_TEXT_MASKS: RegExp[] = [
   /(Ch\u1edd duy\u1ec7t|Th\u1eddi gian ch\u1edd duy\u1ec7t):/,
 ];
 
-/** Selectors masked on every shot (QR codes and other non-deterministic pixels). */
-export const GLOBAL_MASKS = ['canvas', '[data-visual-mask]', '.qr-code', 'svg[data-qr]',
-  '.page-subtitle strong', // health: "generated_at" timestamp
-];
+/** Selectors masked on every shot. The ticket QR is stable once issued (checked over two runs), so it is not masked. */
+export const GLOBAL_MASKS = ['[data-visual-mask]'];

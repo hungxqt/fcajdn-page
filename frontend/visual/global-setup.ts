@@ -8,7 +8,25 @@ import path from 'node:path';
  * change `last_login_at` or write extra audit rows.
  */
 const API_URL = process.env.API_URL ?? 'http://localhost:5150';
-const PASSWORD = process.env.VISUAL_PASSWORD ?? 'DevPassw0rd!2026';
+const PASSWORD = process.env.VISUAL_PASSWORD;
+
+function assertSafeConfig(): string {
+  if (!PASSWORD) {
+    throw new Error(
+      'VISUAL_PASSWORD is not set. Set it to the password of the local dev.user and dev.admin accounts (see visual/README.md).',
+    );
+  }
+  let host: string;
+  try {
+    host = new URL(API_URL).hostname;
+  } catch {
+    throw new Error(`API_URL is not a valid URL: ${API_URL}`);
+  }
+  if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(host)) {
+    throw new Error(`API_URL must point to a loopback host (localhost, 127.0.0.1, ::1); got "${host}". The harness logs in with dev accounts and must only run against a local backend.`);
+  }
+  return PASSWORD;
+}
 const ACCOUNTS = {
   user: 'dev.user@example.com',
   admin: 'dev.admin@example.com',
@@ -24,7 +42,12 @@ export interface VisualState {
     eventOnline: string;
     eventHybrid: string;
     eventDraft: string | null;
+    /** dev.user's pending registration (admin detail page). */
     registration: string | null;
+    /** dev.user's approved registration = participation id of the ticket page. */
+    ticketParticipation: string | null;
+    /** dev.user's speaker submission (user and admin detail pages). */
+    submission: string | null;
     user: string | null;
   };
 }
@@ -60,9 +83,11 @@ interface Row {
   email?: string;
   location?: { type: string };
   status?: string;
+  event?: { title?: string };
 }
 
 export default async function globalSetup() {
+  assertSafeConfig();
   const cached = readCached();
   const tokens = { user: await token('user', cached), admin: await token('admin', cached) };
   const auth = { authorization: `Bearer ${tokens.admin.accessToken}` };
@@ -75,7 +100,9 @@ export default async function globalSetup() {
   };
   const adminEvents = await api<{ data: Row[] }>('/api/v1/admin/events?page_size=100', { headers: auth });
   const draft = adminEvents.data.find((e) => e.status === 'draft');
-  const regs = await api<{ data: Row[] }>('/api/v1/admin/registrations', { headers: auth });
+  const userAuth = { authorization: `Bearer ${tokens.user.accessToken}` };
+  const myRegs = await api<{ data: Row[] }>('/api/v1/me/registrations?page_size=100', { headers: userAuth });
+  const mySubs = await api<{ data: Row[] }>('/api/v1/me/speaker-submissions?page_size=100', { headers: userAuth });
   const users = await api<{ data: Row[] }>('/api/v1/admin/users', { headers: auth });
 
   const state: VisualState = {
@@ -85,7 +112,9 @@ export default async function globalSetup() {
       eventOnline: byType('online'),
       eventHybrid: byType('hybrid'),
       eventDraft: draft?.id ?? null,
-      registration: regs.data[0]?.id ?? null,
+      registration: myRegs.data.find((r) => r.status === 'pending')?.id ?? null,
+      ticketParticipation: myRegs.data.find((r) => r.status === 'registered')?.id ?? null,
+      submission: mySubs.data[0]?.id ?? null,
       user: users.data.find((u) => u.email === ACCOUNTS.user)?.id ?? null,
     },
   };
