@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, type Page } from '@playwright/test';
 import type { VisualState } from './global-setup';
-import { AGE_TEXT_MASKS, GLOBAL_MASKS, ROUTES, type Role } from './routes';
+import { GLOBAL_MASKS, REDACTIONS, ROUTES, type Redaction, type Role } from './routes';
 
 /** Fixed instant for Date.now()/new Date() in the page: 2026-11-21 10:00 (UTC+7). */
 const FIXED_TIME = new Date('2026-11-21T03:00:00Z');
@@ -52,6 +52,40 @@ async function settle(page: Page) {
   await page.waitForTimeout(250);
 }
 
+/** Rewrites server-computed ages/timestamps to fixed text so the layout is identical on every run. */
+async function redact(page: Page, pathname: string) {
+  await page.evaluate(
+    ([rules, path]: [Redaction[], string]) => {
+      for (const rule of rules) {
+        if (rule.leaf) {
+          const re = new RegExp(rule.leaf.pattern);
+          for (const el of Array.from(document.querySelectorAll('body *'))) {
+            if (el.childElementCount === 0 && re.test(el.textContent ?? '')) {
+              el.textContent = (el.textContent ?? '').replace(re, rule.leaf.replacement);
+            }
+          }
+        }
+        if (rule.row) {
+          const re = new RegExp(rule.row.label);
+          for (const row of Array.from(document.querySelectorAll(rule.row.selector))) {
+            const first = row.firstElementChild;
+            const last = row.lastElementChild;
+            if (first && last && first !== last && re.test(first.textContent ?? '')) {
+              last.textContent = rule.row.replacement;
+            }
+          }
+        }
+        if (rule.fixed && rule.fixed.routes.includes(path)) {
+          for (const el of Array.from(document.querySelectorAll(rule.fixed.selector))) {
+            el.textContent = rule.fixed.replacement;
+          }
+        }
+      }
+    },
+    [REDACTIONS, pathname] as [Redaction[], string],
+  );
+}
+
 for (const role of ['guest', 'user', 'admin'] as Role[]) {
   test.describe(role, () => {
     for (const route of ROUTES.filter((r) => r.roles.includes(role))) {
@@ -66,10 +100,8 @@ for (const role of ['guest', 'user', 'admin'] as Role[]) {
         await page.addStyleTag({ content: FREEZE_CSS });
         await settle(page);
 
-        const masks = [
-          ...[...GLOBAL_MASKS, ...(route.mask ?? [])].map((s) => page.locator(s)),
-          ...AGE_TEXT_MASKS.map((re) => page.getByText(re)),
-        ];
+        await redact(page, new URL(page.url()).pathname);
+        const masks = [...GLOBAL_MASKS, ...(route.mask ?? [])].map((s) => page.locator(s));
         const file = path.join(OUT, info.project.name, `${role}__${route.slug}.png`);
         await page.screenshot({
           path: file,

@@ -49,7 +49,7 @@ export const ROUTES: RouteSpec[] = [
   { slug: 'admin-user-detail', path: '/admin/users/{user}', roles: ['admin'] },
   { slug: 'admin-notifications', path: '/admin/notifications', roles: ['admin'] },
   { slug: 'admin-settings', path: '/admin/settings', roles: ['admin'] },
-  { slug: 'admin-health', path: '/admin/health', roles: ['admin'], mask: ['.page-subtitle strong'] },
+  { slug: 'admin-health', path: '/admin/health', roles: ['admin'] },
   { slug: 'admin-audit-logs', path: '/admin/audit-logs', roles: ['admin'] },
 ];
 
@@ -64,11 +64,33 @@ export const SKIPPED: { path: string; reason: string }[] = [
   { path: '/events/:id/apply as guest', reason: 'redirects to /login, covered there' },
 ];
 
-/** Server-computed ages/timestamps (differ every minute even with a frozen client clock). Masked on every shot by text. */
-export const AGE_TEXT_MASKS: RegExp[] = [
-  /^\d+ (gi\u00e2y|ph\u00fat|gi\u1edd|ng\u00e0y)( \d+ (ph\u00fat|gi\u1edd))?$/,
-  /(Ch\u1edd duy\u1ec7t|Th\u1eddi gian ch\u1edd duy\u1ec7t):/,
+/**
+ * Server-computed ages and timestamps change every minute even with a frozen client clock.
+ * They are rewritten in the DOM to a fixed placeholder (not covered by an overlay, because an
+ * overlay is sized by the text and its size changes with the text). Only the known elements are
+ * touched; anything else, such as the "30 phút" duration badge, is left as rendered.
+ */
+export interface Redaction {
+  /** Elements without child elements whose text matches `pattern`... */
+  leaf?: { pattern: string; replacement: string };
+  /** ...or metric rows: when the first child's text matches `label`, the last child's text becomes `replacement`. */
+  row?: { selector: string; label: string; replacement: string };
+  /** ...or fixed selector: its text becomes `replacement`. Only used with `routes`. */
+  fixed?: { selector: string; replacement: string; routes: string[] };
+}
+
+export const REDACTIONS: Redaction[] = [
+  // admin/registrations/:id header: "Thời gian chờ duyệt: 1 giờ"
+  { leaf: { pattern: '^Th\\u1eddi gian ch\\u1edd duy\\u1ec7t: .+$', replacement: 'Th\u1eddi gian ch\u1edd duy\u1ec7t: 00 ph\u00fat' } },
+  // admin/registrations queue cell: "Chờ duyệt: 1 giờ"
+  { leaf: { pattern: '^Ch\\u1edd duy\\u1ec7t: .+$', replacement: 'Ch\u1edd duy\u1ec7t: 00 ph\u00fat' } },
+  // admin/waitlist: " · Đã chờ 1 giờ"
+  { leaf: { pattern: '\\u0110\\u00e3 ch\\u1edd (V\\u1eeba m\\u1edbi|\\d+ (ph\\u00fat|gi\\u1edd|ng\\u00e0y)( \\d+ gi\\u1edd)?)', replacement: '\u0110\u00e3 ch\u1edd 00 ph\u00fat' } },
+  // admin/events/:id capacity ledger and admin/health: "...lâu nhất / cũ nhất ..." rows
+  { row: { selector: '.capacity-metric-row', label: 'l\\u00e2u nh\\u1ea5t|c\\u0169 nh\\u1ea5t', replacement: '00 ph\u00fat' } },
+  // admin/health: "Kiểm tra gần nhất: <generated_at>"
+  { fixed: { selector: '.page-subtitle strong', replacement: '00/00/0000, 00:00', routes: ['/admin/health'] } },
 ];
 
-/** Selectors masked on every shot. The ticket QR is stable once issued (checked over two runs), so it is not masked. */
+/** Selectors masked with an overlay on every shot (opt-in only). */
 export const GLOBAL_MASKS = ['[data-visual-mask]'];
