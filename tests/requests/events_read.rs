@@ -237,6 +237,8 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                 body["viewer"],
                 serde_json::json!({
                     "participation": null,
+                    "attendee_participation": null,
+                    "speaker_participation": null,
                     "can_manage": false,
                     "can_join_waitlist": false
                 })
@@ -256,6 +258,8 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                 body["viewer"],
                 serde_json::json!({
                     "participation": null,
+                    "attendee_participation": null,
+                    "speaker_participation": null,
                     "can_manage": true,
                     "can_join_waitlist": false
                 })

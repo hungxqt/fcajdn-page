@@ -421,40 +421,6 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
             expected_att
         );
 
-        // Waitlist event (`API-66`): capacity 1 occupied by seat_holder, applicant waitlisted.
-        let wl_event_pid = insert_event(&ctx, admin.id, "published", &[("capacity", "1")]).await;
-        let s_reg = json_body(
-            &request
-                .post(&format!("/api/v1/events/{wl_event_pid}/registrations"))
-                .authorization_bearer(&seat_token)
-                .json(&json!({ "reason": "Seat 1 holder application" }))
-                .await
-                .text(),
-        )["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        request
-            .post(&format!("/api/v1/admin/registrations/{s_reg}/approve"))
-            .authorization_bearer(&admin_token)
-            .await;
-        let wl_resp = request
-            .post(&format!("/api/v1/events/{wl_event_pid}/waitlist"))
-            .authorization_bearer(&app_token)
-            .json(&json!({ "reason": "Waitlist me please!" }))
-            .await;
-        assert_eq!(wl_resp.status_code(), 201);
-
-        let wl_list = request
-            .get("/api/v1/admin/waitlist")
-            .add_query_param("event_id", &wl_event_pid)
-            .authorization_bearer(&admin_token)
-            .await;
-        assert_eq!(
-            json_body(&wl_list.text())["data"][0]["applicant_attendance"],
-            expected_att
-        );
-
         // Public & owner endpoints (`API-14`, `API-15`, `API-18`, `API-19`) never expose attendance summary fields.
         for pub_resp in [
             request.get("/api/v1/events").await,

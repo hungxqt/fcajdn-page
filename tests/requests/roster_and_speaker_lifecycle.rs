@@ -127,15 +127,18 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
                 .status_code(),
             200
         );
-        assert_eq!(
-            request
-                .post(&format!("/api/v1/events/{ev_pid}/waitlist"))
-                .authorization_bearer(&att_wait_tok)
-                .json(&json!({ "reason": "Waitlist spot please" }))
-                .await
-                .status_code(),
-            201
-        );
+        // The waiting list is gone from the API; a legacy `waitlisted` row is seeded by SQL so the
+        // roster still proves it is excluded by default and included with include=all.
+        execute(
+            &ctx,
+            &crate::support::registration_insert_sql(
+                row(&ctx, &ev_pid).await.id,
+                att_wait.id,
+                &[("status", "'waitlisted'")],
+            ),
+            vec![],
+        )
+        .await;
 
         // Access control & validation checks.
         assert_eq!(

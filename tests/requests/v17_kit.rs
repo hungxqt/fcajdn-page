@@ -1,4 +1,5 @@
 //! Shared helpers for the v1.7 request tests (`waitlist.rs`, `speaker_fallback.rs`).
+#![allow(dead_code)]
 
 use event_platform::models::events::Model as EventModel;
 use loco_rs::{app::AppContext, TestServer};

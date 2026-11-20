@@ -272,7 +272,8 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         .await;
         assert_eq!(mine.status, 200);
         assert_eq!(mine.body["registered_at"], r1.body["registered_at"]);
-        assert_eq!(mine.body["application"]["review_note"], "Welcome\naboard!");
+        // The applicant never receives the internal review note (INV-08).
+        assert!(mine.body["application"].get("review_note").is_none());
         assert!(mine.body["application"].get("reviewed_by").is_none());
 
         // Empty body approve on reg2 works; whitespace-only review_note normalizes to None.
@@ -745,11 +746,11 @@ async fn tc_app_21_22_23_capacity_suspension_and_capacity_edits() {
         assert_eq!(approve(&request, Some(&admin_token), &r2, None).await.status, 200);
         assert_eq!(row(&ctx, &event).await.registered_count, 2);
 
-        // Event now full (TC-APP-21): r3 approve blocked with capacity in errors, stays pending.
+        // Event now at its target (TC-APP-21): approving r3 needs an explicit confirmation, stays pending.
         let full = approve(&request, Some(&admin_token), &r3, None).await;
         assert_eq!(full.status, 409);
-        assert_eq!(full.body["error"], "event_full");
-        assert_eq!(full.body["errors"]["capacity"], 2);
+        assert_eq!(full.body["error"], "confirmation_required");
+        assert_eq!(full.body["errors"]["warnings"], json!(["over_target"]));
         assert_eq!(reg_by_pid(&ctx, &r3).await.status, "pending");
 
         // Admin PATCHes capacity below 2 -> 409 capacity_below_registrations; up to 3 -> 200 (TC-APP-23).
@@ -864,20 +865,21 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
         assert_eq!(items[1]["review"]["approve_blocked_reason"], "own_application");
         assert_eq!(items[1]["review"]["can_approve"], false);
         assert_eq!(items[1]["review"]["can_reject"], false);
-        assert_eq!(items[2]["review"]["approve_blocked_reason"], "event_full");
-        assert_eq!(items[2]["review"]["can_approve"], false);
+        // Capacity never blocks approval (it only needs a confirmation): no block reason.
+        assert_eq!(items[2]["review"]["approve_blocked_reason"], Value::Null);
+        assert_eq!(items[2]["review"]["can_approve"], true);
 
-        // For admin2, p_own is NOT own_application (blocked only by priority_ahead while p_ok leads).
+        // For admin2, p_own is NOT own_application; there is no review order any more.
         let d_own_a2 = get(&request, Some(&admin2_token), &format!("{BASE}/{p_own}"), &[]).await;
         assert_eq!(d_own_a2.status, 200);
         assert_eq!(
             d_own_a2.body["review"]["approve_blocked_reason"],
-            "priority_ahead"
+            Value::Null
         );
-        assert_eq!(d_own_a2.body["review"]["can_approve"], false);
+        assert_eq!(d_own_a2.body["review"]["can_approve"], true);
         assert_eq!(
             d_own_a2.body["review"]["can_approve_with_priority_override"],
-            true
+            false
         );
 
         // Filter by event_id and -applied_at + status=registered (shows legacy & approved rows).

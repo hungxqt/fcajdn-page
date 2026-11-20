@@ -1,4 +1,3 @@
-mod admin_capacity_and_extra_slots;
 mod admin_manual_emails;
 mod admin_notifications;
 mod admin_registrations;
@@ -32,8 +31,6 @@ mod speaker_submissions;
 mod submission_files;
 pub(crate) mod v17_kit;
 mod vietnamese_search;
-mod waitlist;
-mod waitlist_fairness;
 
 pub mod tickets;
 

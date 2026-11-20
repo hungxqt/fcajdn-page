@@ -1741,7 +1741,8 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
             .all(&ctx.db)
             .await
             .unwrap();
-        assert_eq!(emails.len(), 4);
+        // received x2 + approved; the rejection enqueues no e-mail (deferred to finalize).
+        assert_eq!(emails.len(), 3);
         let keys: Vec<&str> = emails.iter().map(|e| e.dedupe_key.as_str()).collect();
         assert!(keys
             .iter()
@@ -1752,7 +1753,7 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
         assert!(keys
             .iter()
             .any(|&k| k == format!("attendee_application_reviewed:{}:approved", app1.id)));
-        assert!(keys
+        assert!(!keys
             .iter()
             .any(|&k| k == format!("attendee_application_reviewed:{}:rejected", app2.id)));
         assert!(emails

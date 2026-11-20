@@ -368,6 +368,16 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
         seed_participation(&w, u_canc.id, "attendee", "cancelled").await;
         seed_participation(&w, u_with.id, "speaker", "withdrawn").await;
         seed_participation(&w, u_rej.id, "attendee", "rejected").await;
+        // A rejection not yet e-mailed (masked as pending for the applicant) still gets the
+        // cancellation mail; the waitlisted legacy row does not (T-09).
+        sql(
+            &w.ctx,
+            &format!(
+                "INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at) \n                 SELECT gen_random_uuid(), id, 'attendee', 'masked rejected applicant', now() \n                   FROM event_participations WHERE user_id = {} AND event_id = {}",
+                u_rej.id, w.event_id
+            ),
+        )
+        .await;
 
         // Cancel the event with a private cancellation_reason carrying MARKER.
         sql(
@@ -387,7 +397,11 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
             .expect("event.cancelled outbox");
 
         let created = dispatch(&w.ctx, ob_id).await;
-        assert_eq!(created.len(), 4, "exactly registered, approved, pending, waitlisted");
+        assert_eq!(
+            created.len(),
+            4,
+            "exactly registered, approved, pending and masked-rejected"
+        );
         let ob = outbox_row(&w.ctx, ob_id).await;
         assert_eq!(ob.status, "processed");
         assert_eq!(ob.recipients_created, 4);
@@ -401,7 +415,7 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
         .await;
         assert_eq!(
             recipient_uids,
-            vec![u_reg.id, u_app.id, u_pend.id, u_wait.id]
+            vec![u_reg.id, u_app.id, u_pend.id, u_rej.id]
         );
 
         // Recheck succeeds while events.status == 'cancelled' and never leaks cancellation_reason or online_url.

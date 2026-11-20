@@ -1158,8 +1158,7 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             .map(|id| format!("/api/v1/admin/registrations/{id}/approve"))
             .collect();
         let empty = json!({
-            "override_priority": true,
-            "override_reason": "Concurrent capacity race simulation"
+            "confirm_over_limit": true
         });
         let (
             a0,
@@ -1535,113 +1534,6 @@ async fn count_sql(ctx: &loco_rs::app::AppContext, sql: String) -> i64 {
         .unwrap()
         .try_get::<i64>("", "n")
         .unwrap()
-}
-
-#[tokio::test]
-#[serial]
-async fn test_s16_rejected_speaker_fallback_waitlist_promotion_and_approval() {
-    run_test(|server, ctx| async move {
-        let admin = create_test_user(&ctx, "admin").await;
-        let speaker = create_test_user(&ctx, "user").await;
-        let seat_holder = create_test_user(&ctx, "user").await;
-        let newcomer = create_test_user(&ctx, "user").await;
-
-        // 1. Event with one seat; the speaker opts into the attendee fallback (no attendee row).
-        let params = CreateTestEventParams::default().with_capacity(1);
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
-        let sub = send_post(
-            &server,
-            &format!("/api/v1/events/{event_pid}/speaker-submissions"),
-            &json!({
-                "topic_title": "Postgres outbox in practice",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Nếu không được trình bày tôi vẫn muốn tham dự sự kiện."
-            }),
-            Some(&speaker.token),
-        )
-        .await;
-        assert_status_code(&sub, 201);
-        let sub_id = json_of(&sub)["id"].as_str().unwrap().to_string();
-        assert_eq!(
-            json_of(&sub)["attendee_fallback"]["intent_status"],
-            "requested"
-        );
-
-        // 2. The only seat is confirmed for someone else.
-        let holder_reg =
-            apply_and_approve(&server, &event_pid, &seat_holder.token, &admin.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
-
-        // 3. Admin rejects the proposal → fallback lands on the waiting list (Case B), no seat used.
-        let rej = send_post(
-            &server,
-            &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
-            &json!({ "review_note": "Chương trình đã đủ" }),
-            Some(&admin.token),
-        )
-        .await;
-        assert_status_code(&rej, 200);
-        let fb = json_of(&rej)["attendee_fallback"].clone();
-        assert_eq!(fb["outcome_reason"], "created_waitlisted");
-        let reg = fb["activated_registration_id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
-
-        // 4. A newcomer cannot bypass: event_full with the waitlist hint.
-        let bypass = apply_registration(&server, &event_pid, &newcomer.token).await;
-        assert_status_code(&bypass, 409);
-        assert_error_code(&bypass, "event_full");
-
-        // 5. The holder cancels → the fallback entry is promoted to pending (not a seat).
-        assert_status_code(
-            &cancel_registration(&server, &holder_reg, &seat_holder.token).await,
-            200,
-        );
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
-        let mine = send_get(
-            &server,
-            &format!("/api/v1/me/registrations/{reg}"),
-            Some(&speaker.token),
-        )
-        .await;
-        assert_eq!(json_of(&mine)["status"], "pending");
-        assert_eq!(
-            json_of(&mine)["application"]["source_type"],
-            "speaker_fallback"
-        );
-
-        // 6. Only the admin approval consumes the seat.
-        assert_status_code(
-            &approve_registration(&server, &reg, &admin.token).await,
-            200,
-        );
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
-        let detail = send_get(
-            &server,
-            &format!("/api/v1/me/speaker-submissions/{sub_id}"),
-            Some(&speaker.token),
-        )
-        .await;
-        assert_eq!(
-            json_of(&detail)["attendee_fallback"]["activated_participation_status"],
-            "registered"
-        );
-
-        // 7. Counter invariant.
-        let drift = count_sql(
-            &ctx,
-            "SELECT count(*)::bigint AS n FROM events e WHERE e.registered_count <> \
-             (SELECT count(*) FROM event_participations p WHERE p.event_id = e.id \
-              AND p.participation_type = 'attendee' AND p.status = 'registered') \
-             OR e.registered_count > e.capacity"
-                .to_string(),
-        )
-        .await;
-        assert_eq!(drift, 0);
-    })
-    .await;
 }
 
 // =================================================================================================
