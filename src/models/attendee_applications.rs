@@ -718,4 +718,69 @@ mod tests {
         assert!(age_reg.is_none());
         assert!(!stalled_reg);
     }
+
+    fn notified() -> Option<DateTimeWithTimeZone> {
+        Some(Utc::now().into())
+    }
+
+    #[test]
+    fn unnotified_rejection_is_reported_to_the_applicant_as_pending() {
+        assert!(is_masked_rejection(RegistrationStatus::Rejected, None));
+        assert_eq!(
+            applicant_visible_status(RegistrationStatus::Rejected, None),
+            RegistrationStatus::Pending
+        );
+        assert_eq!(applicant_visible_status_str("rejected", None), "pending");
+    }
+
+    #[test]
+    fn notified_rejection_is_reported_as_rejected() {
+        assert!(!is_masked_rejection(
+            RegistrationStatus::Rejected,
+            notified()
+        ));
+        assert_eq!(
+            applicant_visible_status(RegistrationStatus::Rejected, notified()),
+            RegistrationStatus::Rejected
+        );
+        assert_eq!(
+            applicant_visible_status_str("rejected", notified()),
+            "rejected"
+        );
+    }
+
+    #[test]
+    fn masking_never_touches_other_statuses() {
+        for status in [
+            RegistrationStatus::Pending,
+            RegistrationStatus::Registered,
+            RegistrationStatus::Cancelled,
+            RegistrationStatus::Waitlisted,
+        ] {
+            for n in [None, notified()] {
+                assert!(!is_masked_rejection(status, n));
+                assert_eq!(applicant_visible_status(status, n), status);
+                assert_eq!(
+                    applicant_visible_status_str(status.as_str(), n),
+                    status.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn source_type_allowlist_includes_admin_added() {
+        assert_eq!(SOURCE_TYPE_ADMIN_ADDED, "admin_added");
+        assert_eq!(SOURCE_TYPES, ["direct", "speaker_fallback", "admin_added"]);
+    }
+
+    #[test]
+    fn manual_add_reason_satisfies_the_reason_length_rule() {
+        let len = MANUAL_ADD_REASON.trim().chars().count();
+        assert!(
+            (REASON_MIN_LENGTH..=REASON_MAX_LENGTH).contains(&len),
+            "{len}"
+        );
+        assert_eq!(MANUAL_ADD_REASON, "Thêm thủ công bởi Ban tổ chức");
+    }
 }

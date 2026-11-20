@@ -1447,4 +1447,64 @@ mod tests {
         );
         assert!(LifecycleFilter::parse(Some("future")).is_err());
     }
+
+    fn sorted(statuses: &[&'static str]) -> Vec<&'static str> {
+        let mut v = statuses.to_vec();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn active_status_sets_follow_the_state_machines_per_type() {
+        let attendee: Vec<&str> = RegistrationStatus::ALL
+            .iter()
+            .filter(|s| s.is_active())
+            .map(|s| s.as_str())
+            .collect();
+        let speaker: Vec<&str> = SpeakerParticipationStatus::ALL
+            .iter()
+            .filter(|s| s.is_active())
+            .map(|s| s.as_str())
+            .collect();
+        assert_eq!(sorted(&attendee), sorted(&ACTIVE_ATTENDEE_STATUSES));
+        assert_eq!(sorted(&speaker), sorted(&ACTIVE_SPEAKER_STATUSES));
+        assert_eq!(sorted(&ACTIVE_ATTENDEE_STATUSES), ["pending", "registered"]);
+        assert_eq!(
+            sorted(&ACTIVE_SPEAKER_STATUSES),
+            ["approved", "pending", "revision_requested"]
+        );
+        assert_eq!(
+            active_statuses_for(ParticipationType::Attendee),
+            &ACTIVE_ATTENDEE_STATUSES[..]
+        );
+        assert_eq!(
+            active_statuses_for(ParticipationType::Speaker),
+            &ACTIVE_SPEAKER_STATUSES[..]
+        );
+    }
+
+    #[test]
+    fn terminal_statuses_are_not_active() {
+        for s in ["rejected", "cancelled", "waitlisted"] {
+            assert!(!s.parse::<RegistrationStatus>().unwrap().is_active(), "{s}");
+        }
+        for s in ["rejected", "withdrawn", "revoked"] {
+            assert!(
+                !s.parse::<SpeakerParticipationStatus>().unwrap().is_active(),
+                "{s}"
+            );
+        }
+    }
+
+    #[test]
+    fn cancelled_by_round_trips_and_rejects_unknown() {
+        for c in CancelledBy::ALL {
+            assert_eq!(c.as_str().parse::<CancelledBy>().unwrap(), c);
+        }
+        assert_eq!(
+            CancelledBy::ALL.map(CancelledBy::as_str),
+            ["user", "admin", "system"]
+        );
+        assert!("operator".parse::<CancelledBy>().is_err());
+    }
 }

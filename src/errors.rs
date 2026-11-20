@@ -2052,6 +2052,18 @@ mod tests {
                 | "ck_events_extra_registered_nonneg"
                 | "ck_events_allocated_extra_nonneg"
                 | "ck_event_participations_capacity_source"
+                | "ck_events_approved_speaker_count_nonneg"
+                | "ck_events_finalized_pair"
+                | "ck_event_participations_cancelled_from_status"
+                | "ck_event_participations_cancelled_by"
+                | "ck_event_participations_cancel_log_status"
+                | "ck_attendee_applications_source_type"
+                | "ck_attendee_applications_source_pair"
+                | "ck_outbox_events_type"
+                | "ck_outbox_events_fanout_bound"
+                | "ck_email_notifications_type"
+                | "ck_admin_audit_logs_action"
+                | "ck_admin_audit_logs_action_target_pair"
                 | "ck_extra_slot_status"
                 | "ck_extra_slot_lifecycle_timestamps"
                 | "ck_extra_slot_self_grant_forbidden" => StatusCode::INTERNAL_SERVER_ERROR,
@@ -2072,6 +2084,17 @@ mod tests {
                 | "ck_extra_slot_revoke_metadata"
                 | "ck_event_capacity_audits_reason"
                 | "ck_approval_priority_audits_reason"
+                | "ck_events_venue_capacity_limit"
+                | "ck_events_venue_capacity_limit_range"
+                | "ck_events_registration_window"
+                | "ck_events_speaker_deadline_order"
+                | "ck_events_selection_criteria_note"
+                | "ck_speaker_submissions_private_notes"
+                | "ck_event_participations_cancel_reason"
+                | "ck_users_occupation_status"
+                | "ck_users_cloud_experience_band"
+                | "ck_users_linkedin_url"
+                | "ck_users_facebook_url"
                 | "ck_aa_approval_override_consistency" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
@@ -2091,19 +2114,69 @@ mod tests {
             find("23505", "uq_speaker_applications_one_pending"),
             Some(AppError::ApplicationAlreadyPending)
         ));
+        // Dead entries: their constraints no longer exist, so they must not be mapped.
+        for (state, name) in [
+            ("23505", "uq_event_registrations_event_user"),
+            ("23514", "ck_events_registered_count_range"),
+            ("23505", "uq_event_participations_active"),
+            ("23514", "ck_events_general_registered_range"),
+            ("23514", "ck_events_approved_speaker_count_range"),
+        ] {
+            assert!(find(state, name).is_none(), "{name} is dead");
+        }
+        // Curated registration (Phase 1): one active row per type.
         assert!(matches!(
-            find("23505", "uq_event_registrations_event_user"),
-            Some(AppError::AlreadyRegistered {
+            find("23505", "uq_ep_active_attendee_per_event_user"),
+            Some(AppError::AlreadyApplied {
                 registration_id: None
             })
         ));
         assert!(matches!(
-            find("23514", "ck_events_registered_count_range"),
-            Some(AppError::EventFull {
-                capacity: None,
-                waitlist_available: None
+            find("23505", "uq_ep_active_speaker_per_event_user"),
+            Some(AppError::ParticipationConflict {
+                participation_type: Some("speaker"),
+                registration_id: None,
+                submission_id: None
             })
         ));
+        for name in [
+            "ck_events_venue_capacity_limit",
+            "ck_events_venue_capacity_limit_range",
+            "ck_events_registration_window",
+            "ck_events_speaker_deadline_order",
+            "ck_events_selection_criteria_note",
+            "ck_speaker_submissions_private_notes",
+            "ck_event_participations_cancel_reason",
+            "ck_users_occupation_status",
+            "ck_users_cloud_experience_band",
+            "ck_users_linkedin_url",
+            "ck_users_facebook_url",
+        ] {
+            assert!(
+                matches!(find("23514", name), Some(AppError::ValidationFailed(_))),
+                "{name}"
+            );
+        }
+        for name in [
+            "ck_events_approved_speaker_count_nonneg",
+            "ck_events_finalized_pair",
+            "ck_event_participations_capacity_source",
+            "ck_event_participations_cancelled_from_status",
+            "ck_event_participations_cancelled_by",
+            "ck_event_participations_cancel_log_status",
+            "ck_attendee_applications_source_type",
+            "ck_attendee_applications_source_pair",
+            "ck_outbox_events_type",
+            "ck_outbox_events_fanout_bound",
+            "ck_email_notifications_type",
+            "ck_admin_audit_logs_action",
+            "ck_admin_audit_logs_action_target_pair",
+        ] {
+            assert!(
+                matches!(find("23514", name), Some(AppError::Internal(_))),
+                "{name}"
+            );
+        }
         for name in [
             "uq_attendee_applications_source_submission",
             "uq_speaker_submission_fallbacks_submission",
@@ -2134,8 +2207,8 @@ mod tests {
             Some(AppError::ValidationFailed(_))
         ));
         // A known name under the wrong SQLSTATE does not match.
-        assert!(find("23514", "uq_event_registrations_event_user").is_none());
-        assert!(find("23505", "ck_events_registered_count_range").is_none());
+        assert!(find("23514", "uq_ep_active_attendee_per_event_user").is_none());
+        assert!(find("23505", "ck_events_venue_capacity_limit").is_none());
         assert!(find("23505", "fk_attendee_applications_participation").is_none());
     }
 

@@ -452,12 +452,85 @@ mod tests {
                 reset_change: Some((true, false)),
                 event_change: None,
             },
+            AuditPayload::EventFinalized {
+                reject_all_pending: true,
+                rejected_count: 4,
+                notified_count: 7,
+            },
+            AuditPayload::AttendeeManuallyAdded {
+                event_pid,
+                applicant_user_id: user_pid,
+                approved_existing_pending: false,
+                confirmed_over_limit: true,
+            },
+            AuditPayload::AttendeeRevoked {
+                event_pid,
+                applicant_user_id: user_pid,
+            },
         ];
 
         assert_eq!(payloads.len(), AuditAction::ALL.len());
         for p in payloads {
             let meta = p.into_metadata();
             validate_metadata_object(&meta).expect("metadata must be zero-PII object");
+        }
+    }
+
+    #[test]
+    fn payload_actions_match_their_declared_action_and_target() {
+        let event_pid = Uuid::new_v4();
+        let user_pid = Uuid::new_v4();
+        let finalized = AuditPayload::EventFinalized {
+            reject_all_pending: false,
+            rejected_count: 0,
+            notified_count: 0,
+        };
+        assert_eq!(finalized.action(), AuditAction::EventFinalized);
+        let added = AuditPayload::AttendeeManuallyAdded {
+            event_pid,
+            applicant_user_id: user_pid,
+            approved_existing_pending: true,
+            confirmed_over_limit: false,
+        };
+        assert_eq!(added.action(), AuditAction::AttendeeManuallyAdded);
+        let revoked = AuditPayload::AttendeeRevoked {
+            event_pid,
+            applicant_user_id: user_pid,
+        };
+        assert_eq!(revoked.action(), AuditAction::AttendeeRevoked);
+    }
+
+    #[test]
+    fn from_str_accepts_the_new_actions_with_their_target_types() {
+        for (raw, target) in [
+            ("event.finalized", AuditTargetType::Event),
+            ("attendee.manually_added", AuditTargetType::Registration),
+            ("attendee.revoked", AuditTargetType::Registration),
+        ] {
+            let action = AuditAction::from_str(raw).expect(raw);
+            assert_eq!(action.as_str(), raw);
+            assert_eq!(action.target_type(), target, "{raw}");
+        }
+    }
+
+    #[test]
+    fn from_str_tolerates_legacy_actions_kept_by_the_append_only_table() {
+        // `admin_audit_logs` is append-only: rows written by code that Phase 2 deletes must
+        // still parse (the audit viewer filters and renders them).
+        let legacy = AuditAction::from_str("waitlist.promoted").expect("legacy action");
+        assert_eq!(legacy.target_type(), AuditTargetType::Registration);
+        assert!(legacy.is_legacy());
+        assert!(!AuditAction::EventFinalized.is_legacy());
+        assert!(AuditAction::from_str("waitlist.cleared").is_err());
+    }
+
+    #[test]
+    fn every_listed_action_round_trips() {
+        assert_eq!(AuditAction::ALL.len(), 12);
+        for raw in AuditAction::ALL {
+            let action = AuditAction::from_str(raw).expect(raw);
+            assert_eq!(action.as_str(), raw);
+            assert!(AuditTargetType::ALL.contains(&action.target_type().as_str()));
         }
     }
 
