@@ -4,9 +4,9 @@ use crate::{
         AttendeeApplicationReviewedMail, EventAnnouncementMail, EventCancelledMail,
         EventNotificationMailer, EventPublishedMail, EventReminderMail, EventScheduleChangedMail,
         ExtraSlotAllocatedMail, OutboundEmail, SpeakerFallbackUnavailableMail,
-        SpeakerSubmissionReceivedMail,
-        SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
-        SpeakerSubmissionRevokedMail, WaitlistJoinedMail, WaitlistPromotedMail,
+        SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+        SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail, WaitlistJoinedMail,
+        WaitlistPromotedMail,
     },
     models::{
         attendee_applications::{self as attendee_app_model, SOURCE_TYPE_SPEAKER_FALLBACK},
