@@ -164,10 +164,10 @@ SELECT
      JOIN event_participations p ON p.id = a.participation_id
     WHERE a.reviewed_by = p.user_id) AS attendee_self_review,
   (SELECT COUNT(*) FROM (
-     SELECT event_id, user_id
+     SELECT event_id, user_id, participation_type
        FROM event_participations
       WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
-      GROUP BY event_id, user_id
+      GROUP BY event_id, user_id, participation_type
      HAVING count(*) > 1
    ) AS dupes) AS active_participation_duplicates;
 
@@ -437,7 +437,6 @@ SELECT
      HAVING e.general_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'general')
          OR e.extra_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'targeted_extra')
          OR e.registered_count <> e.general_registered_count + e.extra_registered_count
-         OR e.general_registered_count > e.capacity
   ) AS drift_unified) AS unified_capacity_counter_drift_events,
   (SELECT COUNT(*) FROM (
      SELECT e.id

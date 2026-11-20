@@ -289,8 +289,7 @@ export function AdminRegistrationsQueuePage() {
         {
           method: 'POST',
           body: {
-            override_priority: true,
-            override_reason: cleanReason,
+            confirm_over_limit: true,
             ...(cleanNote ? { review_note: cleanNote } : {}),
           },
         },

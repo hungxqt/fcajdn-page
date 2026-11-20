@@ -2,7 +2,7 @@
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
-use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect};
+use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect};
 
 use crate::{
     authz::{policies, AccountStatus, Actor},
@@ -129,11 +129,15 @@ pub async fn submit_proposal(
         .ok_or(AppError::Unauthorized)?;
     applicant.ensure_profile_complete()?;
 
-    // 2. Check active participation under event row lock
+    // 2. Check active participation under event row lock. A person can now hold one active row per
+    // type (`INV-03`), so look at the speaker row first and then the attendee row; Task 6 removes
+    // the attendee guard.
     let active_part = event_participations::Entity::find()
         .filter(event_participations::Column::EventId.eq(event.id))
         .filter(event_participations::Column::UserId.eq(actor.id))
         .filter(event_participations::Column::Status.is_in(ACTIVE_STATUSES))
+        .order_by_desc(event_participations::Column::ParticipationType)
+        .order_by_asc(event_participations::Column::Id)
         .lock_exclusive()
         .one(&tx)
         .await?;

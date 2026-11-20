@@ -405,9 +405,9 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
             200
         );
         let wait_res = request
-            .post(&format!("/api/v1/events/{ev1_pid}/waitlist"))
+            .post(&format!("/api/v1/events/{ev1_pid}/registrations"))
             .authorization_bearer(&waiter2_tok)
-            .json(&json!({ "reason": "Waitlist backup for Rust meetup" }))
+            .json(&json!({ "reason": "Second applicant for Rust meetup" }))
             .await;
         assert_eq!(wait_res.status_code(), 201, "{}", wait_res.text());
 
@@ -540,7 +540,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
         assert_eq!(av.status, "retired");
         assert!(av.retired_at.is_some());
 
-        // Event 1: Alice cancelled, registered_count decremented, Waiter2 promoted out of waitlisted -> pending.
+        // Event 1: Alice cancelled, registered_count decremented, Waiter2 stays pending (nobody is auto-promoted).
         let ev1_after = row(&ctx, &ev1_pid).await;
         assert_eq!(ev1_after.registered_count, 0);
         let alice_ev1_part = event_participations::Entity::find()
@@ -566,7 +566,7 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
             .await
             .unwrap()
             .unwrap();
-        assert!(waiter2_app.promoted_at.is_some());
+        assert!(waiter2_app.promoted_at.is_none());
 
         // Event 2 & Event 3: Alice speaker participations withdrawn, fallback cancelled, speaker count decremented.
         let alice_ev2_part = event_participations::Entity::find()
@@ -632,23 +632,6 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
                 && u["status"] == "deactivated"
                 && u["deactivated_at"].as_str().is_some()),
             "{udata:?}"
-        );
-
-        let waitlist_q = request
-            .get("/api/v1/admin/waitlist?applicant_status=deactivated")
-            .authorization_bearer(&admin2_tok)
-            .await;
-        assert_eq!(waitlist_q.status_code(), 200, "{}", waitlist_q.text());
-        let wdata = json_body(&waitlist_q.text())["data"]
-            .as_array()
-            .unwrap()
-            .clone();
-        assert!(
-            wdata
-                .iter()
-                .any(|w| w["applicant"]["id"] == alice.pid.to_string()
-                    || w["user"]["id"] == alice.pid.to_string()),
-            "{wdata:?}"
         );
 
         for (method, path, payload) in [

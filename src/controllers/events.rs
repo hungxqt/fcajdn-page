@@ -23,7 +23,7 @@ use crate::{
     models::{event_banners, events::Model},
     services::{
         events::{self, EventFilter, ListScope, RawEventFilter},
-        submission_files, waitlist,
+        submission_files,
     },
     views::{
         common::{rfc3339, ListResponse},
@@ -85,14 +85,11 @@ pub async fn summary_list(
     ctx: &AppContext,
     page: loco_rs::model::query::PageResponse<Model>,
 ) -> std::result::Result<ListResponse<EventSummaryView>, AppError> {
-    let refs: Vec<&Model> = page.page.iter().collect();
     let event_ids: Vec<i64> = page.page.iter().map(|e| e.id).collect();
-    let available = waitlist::waitlist_available_for_events(&ctx.db, &refs).await?;
     let banners = event_banners::Model::find_active_for_events(&ctx.db, &event_ids).await?;
     Ok(ListResponse::from_page(page, |event| {
-        let flag = available.get(&event.id).copied().unwrap_or(false);
         let banner = banners.get(&event.id);
-        EventSummaryView::new(&event, flag).with_banner(banner)
+        EventSummaryView::new(&event, false).with_banner(banner)
     }))
 }
 
@@ -129,7 +126,7 @@ async fn show(
         EventView::new(
             &found.event,
             found.viewer_is_admin,
-            found.viewer_participation,
+            found.viewer_participations,
             found.is_guest,
             found.waitlist_available,
             found.can_join_waitlist,

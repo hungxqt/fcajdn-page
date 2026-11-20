@@ -76,6 +76,33 @@ pub fn applicant_visible_status_str(
     }
 }
 
+/// SQL form of [`applicant_visible_status`] for a query that joins `attendee_applications`
+/// (left join on the participation) to `event_participations`: rows whose applicant-visible
+/// status is `status`. A `rejected` row is masked as `pending` while its application has
+/// `rejection_notified_at IS NULL`.
+#[must_use]
+pub fn applicant_visible_status_condition(status: RegistrationStatus) -> sea_orm::Condition {
+    use super::_entities::event_participations as ep;
+    use sea_orm::{ColumnTrait, Condition};
+
+    let rejected = ep::Column::Status.eq(RegistrationStatus::Rejected.as_str());
+    let masked = Condition::all()
+        .add(rejected.clone())
+        .add(Column::Id.is_not_null())
+        .add(Column::RejectionNotifiedAt.is_null());
+    match status {
+        RegistrationStatus::Pending => Condition::any()
+            .add(ep::Column::Status.eq(RegistrationStatus::Pending.as_str()))
+            .add(masked),
+        RegistrationStatus::Rejected => Condition::all().add(rejected).add(
+            Condition::any()
+                .add(Column::Id.is_null())
+                .add(Column::RejectionNotifiedAt.is_not_null()),
+        ),
+        other => Condition::all().add(ep::Column::Status.eq(other.as_str())),
+    }
+}
+
 /// `attendee_applications.promotion_mode` (`ck_aa_promotion_mode`, v1.10).
 pub const PROMOTION_MODE_AUTO_FIFO: &str = "auto_fifo";
 pub const PROMOTION_MODE_ADMIN_FIFO: &str = "admin_fifo";
@@ -358,12 +385,12 @@ impl Model {
             let dup = DupRow::find_by_statement(Statement::from_string(
                 DbBackend::Postgres,
                 "SELECT COUNT(*) AS active_participation_duplicates FROM (
-                   SELECT event_id, user_id
+                   SELECT event_id, user_id, participation_type
                      FROM event_participations
                     WHERE status IN (
                        'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
                    )
-                    GROUP BY event_id, user_id
+                    GROUP BY event_id, user_id, participation_type
                    HAVING count(*) > 1
                  ) AS dupes",
             ))
@@ -394,12 +421,12 @@ impl Model {
                   JOIN event_participations p ON p.id = a.participation_id
                  WHERE a.reviewed_by = p.user_id) AS attendee_self_review,
                (SELECT COUNT(*) FROM (
-                  SELECT event_id, user_id
+                  SELECT event_id, user_id, participation_type
                     FROM event_participations
                    WHERE status IN (
                        'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
                    )
-                   GROUP BY event_id, user_id
+                   GROUP BY event_id, user_id, participation_type
                   HAVING count(*) > 1
                 ) AS dupes) AS active_participation_duplicates",
         ))
@@ -637,6 +664,21 @@ pub struct ApprovalPriorityFields {
 }
 
 impl ActiveModel {
+    /// Stamp `rejection_notified_at` so no rejection e-mail is ever sent for this application
+    /// (the applicant withdrew a masked rejection, or an Admin re-admitted them; `T-07`, `BR-09`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn mark_rejection_notified<C: ConnectionTrait>(
+        mut self,
+        db: &C,
+        now: DateTimeWithTimeZone,
+    ) -> ModelResult<Model> {
+        self.rejection_notified_at = sea_orm::ActiveValue::Set(Some(now));
+        self.updated_at = sea_orm::ActiveValue::Set(now);
+        Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
+    }
+
     /// Persist admin reviewer metadata (`reviewed_by`, `reviewed_at`, `review_note`, `updated_at`)
     /// on an `attendee_applications` row (`API-50`, `API-51`).
     ///

@@ -19,17 +19,15 @@ use crate::{
     errors::AppError,
     extractors::listing::{invalid_sort, parse_vn_search_patterns, PageParams},
     models::{
-        _entities::{event_participations, events, user_avatars, users},
+        _entities::{event_participations, user_avatars, users},
         account_verification_audits,
         admin_audit_logs::{self, AuditPayload},
         event_check_ins::{
             self, UserAttendanceHistoryRow, UserAttendanceOutcomeFilter, UserAttendanceSummary,
         },
-        event_participations::{ParticipationType, RegistrationStatus},
-        events::EventStatus,
         user_avatars as user_avatars_model,
     },
-    services::{begin_locking_tx, fetch_page, identity, outbox, waitlist},
+    services::{begin_locking_tx, fetch_page, identity},
     views::admin::VerificationAuditView,
 };
 
@@ -444,83 +442,6 @@ async fn lock_actor_and_target_for_update(
     Ok((fresh_actor, target))
 }
 
-/// Post-commit `tx2` waitlist reconciliation (`5.13.3`, `FR-FAIR-07.1`):
-/// Runs strictly AFTER `tx1` (`users FOR UPDATE`) has committed so the global lock DAG
-/// `events -> ... -> users` is never inverted.
-///
-/// - After `suspend` (`API-45`): finds live `published` events (`starts_at > now()`) where the
-///   suspended user held an `attendee/pending` row (freeing a general review slot).
-/// - After `reactivate` (`API-46`): finds live `published` events (`starts_at > now()`) where the
-///   reactivated user holds an `attendee/waitlisted` row (re-entering `W_elig`).
-async fn reconcile_user_waitlists_after_commit(
-    ctx: &AppContext,
-    user_id: i64,
-    participation_status: RegistrationStatus,
-) {
-    let event_ids_res: Result<Vec<i64>, sea_orm::DbErr> = event_participations::Entity::find()
-        .select_only()
-        .column(event_participations::Column::EventId)
-        .distinct()
-        .inner_join(events::Entity)
-        .filter(event_participations::Column::UserId.eq(user_id))
-        .filter(
-            event_participations::Column::ParticipationType
-                .eq(ParticipationType::Attendee.as_str()),
-        )
-        .filter(event_participations::Column::Status.eq(participation_status.as_str()))
-        .filter(events::Column::Status.eq(EventStatus::Published.as_str()))
-        .filter(Expr::cust(r#""events"."starts_at" > now()"#))
-        .order_by_asc(event_participations::Column::EventId)
-        .into_tuple::<i64>()
-        .all(&ctx.db)
-        .await;
-
-    let event_ids = match event_ids_res {
-        Ok(ids) => ids,
-        Err(err) => {
-            tracing::warn!(
-                user_id,
-                error = %err,
-                "post-commit waitlist reconciliation query failed; reconcile_waitlist task will recover"
-            );
-            return;
-        }
-    };
-
-    for event_id in event_ids {
-        let step: Result<Vec<i64>, AppError> = async {
-            let tx2 = begin_locking_tx(&ctx.db).await?;
-            let Some(event) = events::Entity::find_by_id(event_id)
-                .lock_exclusive()
-                .one(&tx2)
-                .await?
-            else {
-                return Ok(Vec::new());
-            };
-            let promoted_ids = waitlist::auto_promote_fifo_in_tx(&tx2, &event).await?;
-            tx2.commit().await?;
-            Ok(promoted_ids)
-        }
-        .await;
-
-        match step {
-            Ok(outbox_ids) => {
-                for id in outbox_ids {
-                    outbox::enqueue_after_commit(ctx, id).await;
-                }
-            }
-            Err(err) => {
-                tracing::warn!(
-                    event_id,
-                    user_id,
-                    error_code = err.code(),
-                    "post-commit tx2 waitlist reconciliation deferred; reconcile_waitlist task will recover"
-                );
-            }
-        }
-    }
-}
-
 /// Suspend an account (7.9) and return `(user, active_avatar)` for `AdminUserView`.
 /// Already suspended: returned unchanged, no second `token_version` bump.
 ///
@@ -571,7 +492,6 @@ pub async fn suspend_with_avatar(
         reason_len = reason.chars().count(),
         "user_suspended"
     );
-    reconcile_user_waitlists_after_commit(ctx, updated.id, RegistrationStatus::Pending).await;
     Ok((updated, avatar))
 }
 
@@ -652,7 +572,6 @@ pub async fn reactivate_with_reason_and_avatar(
     let avatar = user_avatars_model::Model::find_active_for_user(&tx, updated.id).await?;
     tx.commit().await?;
     tracing::info!(actor_pid = %fresh_actor.pid, target_pid = %updated.pid, "user_reactivated");
-    reconcile_user_waitlists_after_commit(ctx, updated.id, RegistrationStatus::Waitlisted).await;
     Ok((updated, avatar))
 }
 

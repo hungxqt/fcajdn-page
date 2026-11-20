@@ -19,11 +19,11 @@ use crate::{
     errors::AppError,
     extractors::{
         current_user::RequireAdmin,
-        listing::{lenient_u64, PageParams},
+        listing::PageParams,
         valid_json::{
-            double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_opt,
-            multi_line_present, present, single_line, single_line_nonempty_opt, single_line_opt,
-            single_line_present, OptionalValidJson, ValidJson, ValidQuery,
+            double_option, https_required, multi_line, multi_line_nonempty_opt, multi_line_present,
+            present, single_line, single_line_nonempty_opt, single_line_opt, single_line_present,
+            ValidJson, ValidQuery,
         },
     },
     models::{
@@ -34,30 +34,19 @@ use crate::{
     services::{
         events::{self, EventPatch, ListScope, LocationInput, NewEvent},
         registrations::{self, AttendeeFilter},
-        waitlist::{self, GrantExtraSlotsInput},
     },
     settings::AppSettings,
     views::{
         common::ListResponse,
-        events::{AdminEventCapacityView, AdminEventSummaryView, AdminEventView},
-        extra_slots::{ExtraSlotAllocationView, GrantExtraSlotsResponseView},
+        events::{AdminEventSummaryView, AdminEventView},
         registrations::{AttendeeView, AttendeesListResponse},
         tickets::with_no_store,
-        waitlist::PromoteNextView,
     },
 };
 
 pub const DESCRIPTION_MAX: u64 = 20_000;
 pub const CAPACITY_MIN: i64 = 1;
 pub const CAPACITY_MAX: i64 = 100_000;
-
-const fn default_page() -> u64 {
-    1
-}
-
-const fn default_extra_slots_page_size() -> u64 {
-    20
-}
 
 fn timezone_rule(tz: &str) -> std::result::Result<(), ValidationError> {
     if tz.len() <= 64 && chrono_tz::Tz::from_str(tz).is_ok() {
@@ -254,49 +243,6 @@ pub struct CloneEventParams {
     pub ends_at: Option<DateTime<FixedOffset>>,
 }
 
-/// Body of `PATCH /api/v1/admin/events/{event_id}/capacity` (`API-84`, design `8.24.2`).
-#[derive(Debug, Deserialize, Validate)]
-#[serde(deny_unknown_fields)]
-pub struct AdjustEventCapacityParams {
-    pub capacity: i64,
-    #[serde(default, deserialize_with = "double_option")]
-    pub venue_capacity_limit: Option<Option<i64>>,
-    #[serde(deserialize_with = "multi_line")]
-    pub reason: String,
-}
-
-/// Body of `POST /api/v1/admin/events/{event_id}/extra-slots` (`API-86`, design `8.24.4`).
-#[derive(Debug, Deserialize, Validate)]
-#[serde(deny_unknown_fields)]
-pub struct GrantExtraSlotsParams {
-    pub registration_ids: Vec<String>,
-    #[serde(deserialize_with = "multi_line")]
-    pub grant_reason: String,
-    #[serde(default)]
-    pub override_fifo: bool,
-    #[serde(default, deserialize_with = "multi_line_opt")]
-    pub fifo_override_reason: Option<String>,
-}
-
-/// Query of `GET /api/v1/admin/events/{event_id}/extra-slots` (`API-87`, design `8.24.4`).
-#[derive(Debug, Deserialize, Validate)]
-pub struct ExtraSlotsQuery {
-    pub status: Option<String>,
-    #[serde(default = "default_page", deserialize_with = "lenient_u64")]
-    #[validate(range(
-        min = 1,
-        max = 1_000_000,
-        message = "page must be between 1 and 1000000."
-    ))]
-    pub page: u64,
-    #[serde(
-        default = "default_extra_slots_page_size",
-        deserialize_with = "lenient_u64"
-    )]
-    #[validate(range(min = 1, max = 100, message = "page_size must be between 1 and 100."))]
-    pub page_size: u64,
-}
-
 fn utc(t: DateTime<FixedOffset>) -> DateTime<Utc> {
     t.to_utc()
 }
@@ -325,26 +271,6 @@ fn parse_venue_limit_i32(
         active_extra_capacity: None,
         effective_capacity: requested_capacity,
         venue_capacity_limit: None,
-        global_max_venue_capacity: Some(global_max),
-    })
-}
-
-fn parse_adjust_capacity_i32(ctx: &AppContext, raw: i64) -> std::result::Result<i32, AppError> {
-    if raw < 1 {
-        return Err(AppError::validation(
-            "capacity",
-            "range",
-            "Sức chứa phải từ 1 trở lên.",
-        ));
-    }
-    let global_max = AppSettings::get(ctx)
-        .map(|s| s.waitlist.max_venue_capacity)
-        .unwrap_or(100_000);
-    i32::try_from(raw).map_err(|_| AppError::CapacityExceedsVenueLimit {
-        requested_capacity: None,
-        active_extra_capacity: None,
-        effective_capacity: None,
-        venue_capacity_limit: Some(global_max),
         global_max_venue_capacity: Some(global_max),
     })
 }
@@ -575,123 +501,6 @@ async fn cancel(
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
-/// Body of `POST /admin/events/{event_id}/waitlist/promote-next` (API-68, design 8.24.3); `{}` is allowed.
-#[derive(Debug, Default, Deserialize, Validate)]
-#[serde(deny_unknown_fields)]
-pub struct PromoteNextParams {
-    #[serde(default)]
-    pub count: Option<i64>,
-    #[serde(default)]
-    pub confirm_over_capacity: bool,
-}
-
-/// `POST /api/v1/admin/events/{event_id}/waitlist/promote-next` (API-68). Promotes waiting-list
-/// entries to `pending` (awaiting review, not a seat).
-#[debug_handler]
-async fn promote_next(
-    State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
-    Path(event_id): Path<String>,
-    OptionalValidJson(params): OptionalValidJson<PromoteNextParams>,
-) -> Result<Response> {
-    let outcome = waitlist::promote_next(
-        &ctx,
-        &admin.actor,
-        &event_id,
-        params.count,
-        params.confirm_over_capacity,
-    )
-    .await?;
-    format::json(PromoteNextView::from_outcome(&outcome))
-}
-
-/// `PATCH /api/v1/admin/events/{event_id}/capacity` (`API-84`).
-#[debug_handler]
-async fn adjust_capacity(
-    State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
-    Path(event_id): Path<String>,
-    ValidJson(params): ValidJson<AdjustEventCapacityParams>,
-) -> Result<Response> {
-    let capacity = parse_adjust_capacity_i32(&ctx, params.capacity)?;
-    let venue_capacity_limit = match params.venue_capacity_limit {
-        Some(Some(v)) => Some(Some(parse_venue_limit_i32(&ctx, v, Some(capacity))?)),
-        Some(None) => Some(None),
-        None => None,
-    };
-    let breakdown = events::adjust_capacity(
-        &ctx,
-        &admin.actor,
-        &event_id,
-        capacity,
-        venue_capacity_limit,
-        &params.reason,
-    )
-    .await?;
-    format::json(AdminEventCapacityView::from_breakdown(&breakdown))
-}
-
-/// `GET /api/v1/admin/events/{event_id}/capacity` (`API-85`).
-#[debug_handler]
-async fn show_capacity(
-    State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
-    Path(event_id): Path<String>,
-) -> Result<Response> {
-    let breakdown = events::get_capacity_breakdown(&ctx, &admin.actor, &event_id).await?;
-    format::json(AdminEventCapacityView::from_breakdown(&breakdown))
-}
-
-/// `POST /api/v1/admin/events/{event_id}/extra-slots` (`API-86`).
-#[debug_handler]
-async fn grant_extra_slots(
-    State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
-    Path(event_id): Path<String>,
-    ValidJson(params): ValidJson<GrantExtraSlotsParams>,
-) -> Result<Response> {
-    let outcome = waitlist::grant_extra_slots(
-        &ctx,
-        &admin.actor,
-        &event_id,
-        GrantExtraSlotsInput {
-            registration_ids: &params.registration_ids,
-            grant_reason: &params.grant_reason,
-            override_fifo: params.override_fifo,
-            fifo_override_reason: params.fifo_override_reason.as_deref(),
-        },
-    )
-    .await?;
-    format::render()
-        .status(201)
-        .json(GrantExtraSlotsResponseView::from_outcome(&outcome))
-}
-
-/// `GET /api/v1/admin/events/{event_id}/extra-slots` (`API-87`).
-#[debug_handler]
-async fn list_extra_slots(
-    State(ctx): State<AppContext>,
-    RequireAdmin(admin): RequireAdmin,
-    Path(event_id): Path<String>,
-    ValidQuery(query): ValidQuery<ExtraSlotsQuery>,
-) -> Result<Response> {
-    let page = PageParams {
-        page: query.page,
-        page_size: query.page_size,
-    };
-    let rows = waitlist::list_extra_slots(
-        &ctx,
-        &admin.actor,
-        &event_id,
-        query.status.as_deref(),
-        &page,
-    )
-    .await?;
-    format::json(ListResponse::from_page(rows, |row| {
-        ExtraSlotAllocationView::from_record(&row)
-    }))
-}
-
 /// `GET /api/v1/admin/events/{event_id}/registrations` (API-36).
 #[debug_handler]
 async fn attendees(
@@ -828,31 +637,11 @@ pub fn routes() -> Routes {
             post(clone_event).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
-            "/{event_id}/capacity",
-            get(show_capacity).layer(axum::middleware::map_response(with_no_store)),
-        )
-        .add(
-            "/{event_id}/capacity",
-            patch(adjust_capacity).layer(axum::middleware::map_response(with_no_store)),
-        )
-        .add(
-            "/{event_id}/extra-slots",
-            get(list_extra_slots).layer(axum::middleware::map_response(with_no_store)),
-        )
-        .add(
-            "/{event_id}/extra-slots",
-            post(grant_extra_slots).layer(axum::middleware::map_response(with_no_store)),
-        )
-        .add(
             "/{event_id}/registrations",
             get(attendees).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/roster.csv",
             get(roster_csv).layer(axum::middleware::map_response(with_no_store)),
-        )
-        .add(
-            "/{event_id}/waitlist/promote-next",
-            post(promote_next).layer(axum::middleware::map_response(with_no_store)),
         )
 }

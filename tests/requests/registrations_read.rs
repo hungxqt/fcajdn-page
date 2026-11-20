@@ -855,6 +855,15 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "submission_id": null,
                     "waitlist_position": null
                 },
+                "attendee_participation": {
+                    "type": "attendee",
+                    "status": "registered",
+                    "effective_status": "registered",
+                    "registration_id": reg,
+                    "submission_id": null,
+                    "waitlist_position": null
+                },
+                "speaker_participation": null,
                 "can_manage": false,
                 "can_join_waitlist": false
             })
@@ -864,6 +873,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             body["viewer"],
             serde_json::json!({
                 "participation": null,
+                "attendee_participation": null,
+                "speaker_participation": null,
                 "can_manage": false,
                 "can_join_waitlist": false
             })
@@ -873,6 +884,8 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
             body["viewer"],
             serde_json::json!({
                 "participation": null,
+                "attendee_participation": null,
+                "speaker_participation": null,
                 "can_manage": false,
                 "can_join_waitlist": false
             })
@@ -938,9 +951,9 @@ async fn tc_az_08_registered_viewer_sees_the_online_url_and_lists_never_do() {
         assert!(pend_body["location"]["online_url"].is_null());
         assert!(!pend_body.to_string().contains("meet.example.com"));
 
-        // Rejected user has viewer.participation = null and NEVER online_url.
+        // A rejected user (rejection already notified) sees `rejected` and NEVER online_url.
         let (_, rej_body) = get(&request, Some(&t_rejected), &path, &[]).await;
-        assert!(rej_body["viewer"]["participation"].is_null());
+        assert_eq!(rej_body["viewer"]["participation"]["status"], "rejected");
         assert!(rej_body["location"]["online_url"].is_null());
 
         for token in [&t_cancelled, &t_none] {
@@ -1112,9 +1125,8 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         assert_eq!(r_rej.status_code(), 201);
         let r_rej_id = json_body(&r_rej.text())["id"].as_str().unwrap().to_string();
         let rej_resp = request
-            .post(&format!("/api/v1/admin/registrations/{r_rej_id}/reject"))
-            .authorization_bearer(&admin_token)
-            .json(&serde_json::json!({ "review_note": "Add more context please." }))
+            .post(&format!("/api/v1/me/registrations/{r_rej_id}/cancel"))
+            .authorization_bearer(&u1_token)
             .await;
         assert_eq!(rej_resp.status_code(), 200);
 
@@ -1139,11 +1151,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         let app_resp = request
             .post(&format!("/api/v1/admin/registrations/{r_u2_id}/approve"))
             .authorization_bearer(&admin_token)
-            .json(&serde_json::json!({
-                "review_note": "Approved for E2.",
-                "override_priority": true,
-                "override_reason": "test: approve u2 before u1 second application"
-            }))
+            .json(&serde_json::json!({ "review_note": "Approved for E2." }))
             .await;
         assert_eq!(app_resp.status_code(), 200);
 
@@ -1161,13 +1169,10 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
             body["data"][0]["application"]["reason"],
             "Second try with detailed motivation."
         );
-        // Rejected has application.review_note and null registered_at.
-        assert_eq!(body["data"][1]["status"], "rejected");
+        // The withdrawn first try is cancelled with a null registered_at and no review note.
+        assert_eq!(body["data"][1]["status"], "cancelled");
         assert!(body["data"][1]["registered_at"].is_null());
-        assert_eq!(
-            body["data"][1]["application"]["review_note"],
-            "Add more context please."
-        );
+        assert!(body["data"][1]["application"].get("review_note").is_none());
         // Legacy E1 row has application = null and non-null registered_at.
         assert_eq!(body["data"][2]["status"], "registered");
         assert!(body["data"][2]["application"].is_null());
@@ -1200,8 +1205,8 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
                 "pending": 1,
                 "registered": 1,
                 "checked_in": 0,
-                "rejected": 1,
-                "cancelled": 0,
+                "rejected": 0,
+                "cancelled": 1,
                 "capacity": 10,
                 "seats_remaining": 9,
                 "base_capacity": 10,
@@ -1227,14 +1232,10 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
             &request,
             Some(&admin_token),
             &path_e2,
-            &[("status", "rejected")],
+            &[("status", "cancelled")],
         )
         .await;
         assert_eq!(ids(&rej_tab), [r_rej_id]);
-        assert_eq!(
-            rej_tab["data"][0]["application"]["review_note"],
-            "Add more context please."
-        );
 
         let (_, pend_tab) = get(
             &request,

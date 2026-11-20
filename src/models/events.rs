@@ -923,6 +923,18 @@ impl Model {
         self.status.parse()
     }
 
+    /// The counters a soft-limit warning needs (`over_target`, `over_room`, `over_speaker_limit`).
+    #[must_use]
+    pub const fn capacity_counts(&self) -> CapacityCounts {
+        CapacityCounts {
+            capacity: self.capacity,
+            registered_count: self.registered_count,
+            venue_capacity_limit: self.venue_capacity_limit,
+            approved_speaker_count: self.approved_speaker_count,
+            max_speakers: self.max_speakers,
+        }
+    }
+
     /// The event's location type as an enum.
     ///
     /// # Errors
@@ -1383,7 +1395,6 @@ impl Model {
                   HAVING e.general_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'general')
                       OR e.extra_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'targeted_extra')
                       OR e.registered_count <> e.general_registered_count + e.extra_registered_count
-                      OR e.general_registered_count > e.capacity
                ) AS drift_unified) AS unified_capacity_counter_drift_events,
                (SELECT COUNT(*) FROM (
                   SELECT e.id

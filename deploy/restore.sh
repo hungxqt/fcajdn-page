@@ -205,10 +205,10 @@ SELECT
      (SELECT COUNT(*) FROM outbox_events WHERE status = 'processing' AND lease_expires_at < now() - interval '10 minutes')
      + (SELECT COUNT(*) FROM email_notifications WHERE status = 'sending' AND lease_expires_at < now() - interval '10 minutes')),
   (SELECT COUNT(*) FROM (
-     SELECT event_id, user_id
+     SELECT event_id, user_id, participation_type
        FROM event_participations
       WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
-      GROUP BY event_id, user_id
+      GROUP BY event_id, user_id, participation_type
      HAVING count(*) > 1
    ) AS dupes),
   (SELECT to_regclass('attendee_applications') IS NOT NULL),

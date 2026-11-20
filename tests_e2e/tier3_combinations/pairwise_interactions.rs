@@ -844,7 +844,7 @@ async fn test_p13_f10_f11_attendee_registration_blocks_subsequent_speaker_applic
 
 #[tokio::test]
 #[serial]
-async fn test_p14_f11_f12_pending_speaker_proposal_blocks_attendee_registration() {
+async fn test_p14_f11_f12_pending_speaker_proposal_is_independent_of_attendee_registration() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -866,10 +866,8 @@ async fn test_p14_f11_f12_pending_speaker_proposal_blocks_attendee_registration(
             .unwrap()
             .to_string();
 
-        // 2. User attempts attendee application -> 409 participation_conflict
-        let reg_fail = apply_registration(&server, &event_pid, &user.token).await;
-        assert_status_code(&reg_fail, 409);
-        assert_error_code(&reg_fail, "participation_conflict");
+        // 2. A pending proposal does not block an attendee application (independent rows)
+        let _reg_pending = apply_pending(&server, &event_pid, &user.token).await;
 
         // 3. User withdraws proposal -> 200
         let withdraw_res = user_client
@@ -880,8 +878,10 @@ async fn test_p14_f11_f12_pending_speaker_proposal_blocks_attendee_registration(
             .await;
         assert_status_code(&withdraw_res, 200);
 
-        // 4. User can now apply as attendee -> 201 pending
-        let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        // 4. The attendee application is unaffected by the withdrawal
+        let dup = apply_registration(&server, &event_pid, &user.token).await;
+        assert_status_code(&dup, 409);
+        assert_error_code(&dup, "already_applied");
     })
     .await;
 }

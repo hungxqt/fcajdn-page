@@ -28,7 +28,7 @@ use crate::{
         waitlist,
     },
     settings::AppSettings,
-    views::events::ViewerParticipationView,
+    views::events::{ViewerParticipationView, ViewerParticipations},
 };
 
 use super::parse_pid;
@@ -163,7 +163,7 @@ pub async fn get_capacity_breakdown(
 pub struct EventWithContext {
     pub event: Model,
     pub viewer_is_admin: bool,
-    pub viewer_participation: Option<ViewerParticipationView>,
+    pub viewer_participations: ViewerParticipations,
     pub is_guest: bool,
     pub pending_application_count: Option<i64>,
     /// `registration_window.waitlist_available` (v1.7, D9).
@@ -289,9 +289,6 @@ pub async fn list_admin_with_pending_counts(
         settings.waitlist.pending_review_threshold_hours,
     )
     .await?;
-    let waitlisted = waitlist::waitlisted_counts_for_events(&ctx.db, &event_ids).await?;
-    let event_refs: Vec<&Model> = fetched.page.iter().collect();
-    let available = waitlist::waitlist_available_for_events(&ctx.db, &event_refs).await?;
     let rows = fetched
         .page
         .into_iter()
@@ -299,8 +296,9 @@ pub async fn list_admin_with_pending_counts(
             let pending_application_count = counts.get(&event.id).copied().unwrap_or(0);
             AdminEventRow {
                 pending_application_count,
-                waitlisted_count: waitlisted.get(&event.id).copied().unwrap_or(0),
-                waitlist_available: available.get(&event.id).copied().unwrap_or(false),
+                // No waiting list in the curated model (legacy keys stay until Phase 2).
+                waitlisted_count: 0,
+                waitlist_available: false,
                 eligible_general_pending_count: eligible_general
                     .get(&event.id)
                     .copied()
@@ -339,20 +337,71 @@ pub async fn pending_application_count_for_admin(
 /// # Errors
 /// `forbidden` for a non-admin, database errors.
 pub async fn waitlist_figures_for_admin(
-    ctx: &AppContext,
+    _ctx: &AppContext,
     actor: &Actor,
     event: &Model,
 ) -> Result<(i64, bool), AppError> {
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
-    let waitlisted = waitlist::waitlisted_counts_for_events(&ctx.db, &[event.id])
+    let _ = event;
+    Ok((0, false))
+}
+
+/// The viewer's attendee side (applicant-visible status, so a rejection that has not been e-mailed
+/// is reported as `pending`, `INV-08`) and speaker side for one event (`INV-03`).
+async fn viewer_participations_of<C: ConnectionTrait>(
+    db: &C,
+    event: &Model,
+    user_id: i64,
+) -> Result<ViewerParticipations, AppError> {
+    use crate::models::_entities::speaker_submissions;
+    let event_status = event.status_enum()?;
+    let now = Utc::now();
+    let attendee = ParticipationModel::find_viewer_attendee(db, event.id, user_id)
         .await?
-        .get(&event.id)
-        .copied()
-        .unwrap_or(0);
-    let available = waitlist::waitlist_available(&ctx.db, event).await?;
-    Ok((waitlisted, available))
+        .map(|(p, visible)| ViewerParticipationView {
+            kind: "attendee".to_string(),
+            status: visible.as_str().to_string(),
+            effective_status:
+                crate::models::event_participations::effective_status_for_participation_at(
+                    "attendee",
+                    visible.as_str(),
+                    event_status,
+                    event.starts_at,
+                    now,
+                )
+                .to_string(),
+            registration_id: Some(p.pid),
+            submission_id: None,
+            waitlist_position: None,
+        });
+    let speaker = match ParticipationModel::find_active_speaker(db, event.id, user_id).await? {
+        Some(p) => {
+            let sub = speaker_submissions::Entity::find()
+                .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
+                .one(db)
+                .await?;
+            Some(ViewerParticipationView {
+                kind: "speaker".to_string(),
+                effective_status:
+                    crate::models::event_participations::effective_status_for_participation_at(
+                        "speaker",
+                        &p.status,
+                        event_status,
+                        event.starts_at,
+                        now,
+                    )
+                    .to_string(),
+                status: p.status,
+                registration_id: None,
+                submission_id: sub.map(|s| s.pid),
+                waitlist_position: None,
+            })
+        }
+        None => None,
+    };
+    Ok(ViewerParticipations { attendee, speaker })
 }
 
 /// `GET /events/{id}` (#25). A draft the viewer cannot manage is `404`.
@@ -376,63 +425,10 @@ pub async fn get_for_viewer(
         return Err(AppError::NotFound);
     }
 
-    let viewer_participation = if let Some(actor) = viewer {
-        use crate::models::_entities::{event_participations, speaker_submissions};
-        let p_opt = event_participations::Entity::find()
-            .filter(event_participations::Column::EventId.eq(event.id))
-            .filter(event_participations::Column::UserId.eq(actor.id))
-            .filter(
-                event_participations::Column::Status
-                    .is_in(crate::models::event_participations::ACTIVE_STATUSES),
-            )
-            .one(&ctx.db)
-            .await?;
-
-        if let Some(p) = p_opt {
-            let effective_status =
-                crate::models::event_participations::effective_status_for_participation_at(
-                    &p.participation_type,
-                    &p.status,
-                    event.status_enum()?,
-                    event.starts_at,
-                    Utc::now(),
-                )
-                .to_string();
-            if p.participation_type == "attendee" {
-                let waitlist_position = if actor.status == AccountStatus::Active {
-                    waitlist::waitlist_position_for_event(&ctx.db, &p, &event).await?
-                } else {
-                    None
-                };
-                Some(ViewerParticipationView {
-                    kind: "attendee".to_string(),
-                    status: p.status,
-                    effective_status,
-                    registration_id: Some(p.pid),
-                    submission_id: None,
-                    waitlist_position,
-                })
-            } else if p.participation_type == "speaker" {
-                let sub = speaker_submissions::Entity::find()
-                    .filter(speaker_submissions::Column::ParticipationId.eq(p.id))
-                    .one(&ctx.db)
-                    .await?;
-                Some(ViewerParticipationView {
-                    kind: "speaker".to_string(),
-                    status: p.status,
-                    effective_status,
-                    registration_id: None,
-                    submission_id: sub.map(|s| s.pid),
-                    waitlist_position: None,
-                })
-            } else {
-                None
-            }
-        } else {
-            None
-        }
+    let viewer_participations = if let Some(actor) = viewer {
+        viewer_participations_of(&ctx.db, &event, actor.id).await?
     } else {
-        None
+        ViewerParticipations::default()
     };
 
     let pending_application_count = if viewer_is_admin {
@@ -441,15 +437,15 @@ pub async fn get_for_viewer(
         None
     };
 
-    let waitlist_available = waitlist::waitlist_available(&ctx.db, &event).await?;
-    let can_join_waitlist = waitlist_available
-        && viewer_participation.is_none()
-        && viewer.is_some_and(|a| policies::can_join_waitlist(a.status));
+    // There is no waiting list in the curated model (`INV-06`); the legacy flags stay `false`
+    // until the public payload is rebuilt.
+    let waitlist_available = false;
+    let can_join_waitlist = false;
 
     Ok(EventWithContext {
         event,
         viewer_is_admin,
-        viewer_participation,
+        viewer_participations,
         is_guest,
         pending_application_count,
         waitlist_available,
@@ -529,21 +525,13 @@ pub async fn public_program(
         SubmissionFileModel::find_active_map_for_submissions(&ctx.db, &sub_ids).await?;
 
     let viewer_part = if let Some(actor) = viewer {
-        event_participations::Entity::find()
-            .filter(event_participations::Column::EventId.eq(event.id))
-            .filter(event_participations::Column::UserId.eq(actor.id))
-            .filter(
-                event_participations::Column::Status
-                    .is_in(crate::models::event_participations::ACTIVE_STATUSES),
-            )
-            .one(&ctx.db)
-            .await?
+        event_participations::Model::find_viewer_admission_pair(&ctx.db, event.id, actor.id).await?
     } else {
         None
     };
     let viewer_part_pair = viewer_part
         .as_ref()
-        .map(|p| (p.participation_type.as_str(), p.status.as_str()));
+        .map(|(kind, status)| (kind.as_str(), status.as_str()));
 
     let part_ids: Vec<i64> = fetched.page.iter().map(|s| s.participation_id).collect();
     let participations = event_participations::Entity::find()
@@ -657,22 +645,13 @@ pub async fn export_calendar_ics(
             let viewer_part = if is_admin {
                 None
             } else {
-                use crate::models::_entities::event_participations;
-                event_participations::Entity::find()
-                    .filter(event_participations::Column::EventId.eq(event.id))
-                    .filter(event_participations::Column::UserId.eq(actor.id))
-                    .filter(
-                        event_participations::Column::Status
-                            .is_in(crate::models::event_participations::ACTIVE_STATUSES),
-                    )
-                    .one(&ctx.db)
-                    .await?
+                ParticipationModel::find_viewer_admission_pair(&ctx.db, event.id, actor.id).await?
             };
             policies::can_view_online_url(
                 is_admin,
                 viewer_part
                     .as_ref()
-                    .map(|p| (p.participation_type.as_str(), p.status.as_str())),
+                    .map(|(kind, status)| (kind.as_str(), status.as_str())),
             )
         }
     } else {

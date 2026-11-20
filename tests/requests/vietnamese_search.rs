@@ -301,22 +301,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 .status_code(),
             200
         );
-        let wait_hung = request
-            .post(&format!("/api/v1/events/{ev_wait_pid}/waitlist"))
-            .authorization_bearer(&spk_approved_tok)
-            .json(&json!({ "reason": "Also joining waitlist" }))
-            .await;
-        assert_eq!(wait_hung.status_code(), 201, "{}", wait_hung.text());
-
-        for wq in ["van hung", "hoi thao"] {
-            let wr = request
-                .get(&format!("/api/v1/admin/waitlist?q={}", pct_encode(wq)))
-                .authorization_bearer(&admin_tok)
-                .await;
-            assert_eq!(wr.status_code(), 200);
-            let wdata = json_body(&wr.text())["data"].as_array().unwrap().clone();
-            assert_eq!(wdata.len(), 1, "wq={wq}: {wdata:?}");
-        }
+        // (The admin waiting-list search was retired with the waiting list.)
 
         // 6. Event attendees search filters data by `q` while preserving unfiltered `summary`.
         let att_reg_res = request

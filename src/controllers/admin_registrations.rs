@@ -60,10 +60,10 @@ fn parse_bool_query(
 pub struct ApproveRegistrationParams {
     #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
     pub review_note: Option<String>,
+    /// Repeat the call with `true` after a `409 confirmation_required` to approve over the target
+    /// `N` or the room limit.
     #[serde(default)]
-    pub override_priority: bool,
-    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
-    pub override_reason: Option<String>,
+    pub confirm_over_limit: bool,
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -122,13 +122,12 @@ async fn approve(
     Path(registration_id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<ApproveRegistrationParams>,
 ) -> Result<Response> {
-    registrations::approve_v110(
+    registrations::approve_confirmed(
         &ctx,
         &admin.actor,
         &registration_id,
         params.review_note,
-        params.override_priority,
-        params.override_reason,
+        params.confirm_over_limit,
     )
     .await?;
     let row = registrations::admin_get_application(&ctx, &admin.actor, &registration_id).await?;

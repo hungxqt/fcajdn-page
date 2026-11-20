@@ -188,7 +188,7 @@ async fn test_s01_complete_speaker_journey() {
 
 #[tokio::test]
 #[serial]
-async fn test_s02_attendee_journey_with_capacity_exclusivity() {
+async fn test_s02_attendee_journey_with_capacity_target_warnings() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user_a = create_test_user(&ctx, "user").await;
@@ -217,28 +217,26 @@ async fn test_s02_attendee_journey_with_capacity_exclusivity() {
         );
         assert_eq!(registered_count(&server, &event_pid).await, 2);
 
-        // 4. Approving C fails with 409 event_full; User D's new application also fails 409 event_full
+        // 4. Approving C beyond the target needs confirmation; User D can still apply (pending)
         let app_c_fail = approve_registration(&server, &reg_c_id, &admin.token).await;
         assert_status_code(&app_c_fail, 409);
-        assert_error_code(&app_c_fail, "event_full");
+        assert_error_code(&app_c_fail, "confirmation_required");
 
-        let reg_d_fail = apply_registration(&server, &event_pid, &user_d.token).await;
-        assert_status_code(&reg_d_fail, 409);
-        assert_error_code(&reg_d_fail, "event_full");
+        let reg_d_id = apply_pending(&server, &event_pid, &user_d.token).await;
 
-        // 5. User A cancels confirmed registration -> capacity becomes 1/2
+        // 5. User A cancels confirmed registration -> count becomes 1/2, nobody is promoted
         let cancel_a = cancel_registration(&server, &reg_a_id, &user_a.token).await;
         assert_status_code(&cancel_a, 200);
         assert_eq!(registered_count(&server, &event_pid).await, 1);
 
-        // 6. Admin can now approve C's waiting pending application -> 200 registered (capacity 2/2)
+        // 6. Admin approves C without confirmation now that a seat is free -> 200 (2/2)
         let app_c_ok = approve_registration(&server, &reg_c_id, &admin.token).await;
         assert_status_code(&app_c_ok, 200);
 
-        // 7. User D still gets 409 event_full
-        let reg_d_fail2 = apply_registration(&server, &event_pid, &user_d.token).await;
-        assert_status_code(&reg_d_fail2, 409);
-        assert_error_code(&reg_d_fail2, "event_full");
+        // 7. Approving D is over the target again -> confirmation_required
+        let app_d = approve_registration(&server, &reg_d_id, &admin.token).await;
+        assert_status_code(&app_d, 409);
+        assert_error_code(&app_d, "confirmation_required");
 
         // Verify final registered_count is exactly 2
         assert_eq!(registered_count(&server, &event_pid).await, 2);
@@ -252,7 +250,7 @@ async fn test_s02_attendee_journey_with_capacity_exclusivity() {
 
 #[tokio::test]
 #[serial]
-async fn test_s03_participation_exclusivity_and_type_switching() {
+async fn test_s03_attendee_and_speaker_rows_are_independent() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -291,10 +289,8 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
             .unwrap()
             .to_string();
 
-        // 5. User attempts to re-apply as attendee while proposal is pending -> 409 participation_conflict
-        let reg_conflict = apply_registration(&server, &event_pid, &user.token).await;
-        assert_status_code(&reg_conflict, 409);
-        assert_error_code(&reg_conflict, "participation_conflict");
+        // 5. A pending proposal does not block a new attendee application (independent rows)
+        let new_reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // 6. User withdraws proposal -> 200
         let withdraw_res = user_client
@@ -305,9 +301,11 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
             .await;
         assert_status_code(&withdraw_res, 200);
 
-        // 7. User can now re-apply as attendee -> 201 pending with new id
-        let new_reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        // 7. The attendee application is unaffected by the withdrawal (new id, still pending)
         assert_ne!(new_reg_id, reg_id);
+        let dup = apply_registration(&server, &event_pid, &user.token).await;
+        assert_status_code(&dup, 409);
+        assert_error_code(&dup, "already_applied");
     })
     .await;
 }
@@ -1157,10 +1155,8 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             .iter()
             .map(|id| format!("/api/v1/admin/registrations/{id}/approve"))
             .collect();
-        let empty = json!({
-            "override_priority": true,
-            "override_reason": "Concurrent capacity race simulation"
-        });
+        // No confirmation: only approvals within the target of 5 may succeed.
+        let empty = json!({});
         let (
             a0,
             a1,
@@ -1278,19 +1274,19 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             if code == 200 {
                 success_count += 1;
             } else if code == 409 {
-                assert_error_code(&res, "event_full");
+                assert_error_code(&res, "confirmation_required");
                 conflict_count += 1;
             }
         }
 
-        // 5. Assert exactly 5 approvals succeeded and 15 received 409 event_full
+        // 5. Assert exactly 5 approvals succeeded and 15 received 409 confirmation_required
         assert_eq!(
             success_count, 5,
             "Exactly 5 concurrent approvals must succeed for capacity 5"
         );
         assert_eq!(
             conflict_count, 15,
-            "Exactly 15 concurrent approvals must receive 409 event_full"
+            "Exactly 15 concurrent approvals must receive 409 confirmation_required"
         );
 
         // 6. Verify database row lock ensured 5 registered and 15 pending rows in event_participations
@@ -1535,113 +1531,6 @@ async fn count_sql(ctx: &loco_rs::app::AppContext, sql: String) -> i64 {
         .unwrap()
         .try_get::<i64>("", "n")
         .unwrap()
-}
-
-#[tokio::test]
-#[serial]
-async fn test_s16_rejected_speaker_fallback_waitlist_promotion_and_approval() {
-    run_test(|server, ctx| async move {
-        let admin = create_test_user(&ctx, "admin").await;
-        let speaker = create_test_user(&ctx, "user").await;
-        let seat_holder = create_test_user(&ctx, "user").await;
-        let newcomer = create_test_user(&ctx, "user").await;
-
-        // 1. Event with one seat; the speaker opts into the attendee fallback (no attendee row).
-        let params = CreateTestEventParams::default().with_capacity(1);
-        let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;
-        let sub = send_post(
-            &server,
-            &format!("/api/v1/events/{event_pid}/speaker-submissions"),
-            &json!({
-                "topic_title": "Postgres outbox in practice",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Nếu không được trình bày tôi vẫn muốn tham dự sự kiện."
-            }),
-            Some(&speaker.token),
-        )
-        .await;
-        assert_status_code(&sub, 201);
-        let sub_id = json_of(&sub)["id"].as_str().unwrap().to_string();
-        assert_eq!(
-            json_of(&sub)["attendee_fallback"]["intent_status"],
-            "requested"
-        );
-
-        // 2. The only seat is confirmed for someone else.
-        let holder_reg =
-            apply_and_approve(&server, &event_pid, &seat_holder.token, &admin.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
-
-        // 3. Admin rejects the proposal → fallback lands on the waiting list (Case B), no seat used.
-        let rej = send_post(
-            &server,
-            &format!("/api/v1/admin/speaker-submissions/{sub_id}/reject"),
-            &json!({ "review_note": "Chương trình đã đủ" }),
-            Some(&admin.token),
-        )
-        .await;
-        assert_status_code(&rej, 200);
-        let fb = json_of(&rej)["attendee_fallback"].clone();
-        assert_eq!(fb["outcome_reason"], "created_waitlisted");
-        let reg = fb["activated_registration_id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
-
-        // 4. A newcomer cannot bypass: event_full with the waitlist hint.
-        let bypass = apply_registration(&server, &event_pid, &newcomer.token).await;
-        assert_status_code(&bypass, 409);
-        assert_error_code(&bypass, "event_full");
-
-        // 5. The holder cancels → the fallback entry is promoted to pending (not a seat).
-        assert_status_code(
-            &cancel_registration(&server, &holder_reg, &seat_holder.token).await,
-            200,
-        );
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
-        let mine = send_get(
-            &server,
-            &format!("/api/v1/me/registrations/{reg}"),
-            Some(&speaker.token),
-        )
-        .await;
-        assert_eq!(json_of(&mine)["status"], "pending");
-        assert_eq!(
-            json_of(&mine)["application"]["source_type"],
-            "speaker_fallback"
-        );
-
-        // 6. Only the admin approval consumes the seat.
-        assert_status_code(
-            &approve_registration(&server, &reg, &admin.token).await,
-            200,
-        );
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
-        let detail = send_get(
-            &server,
-            &format!("/api/v1/me/speaker-submissions/{sub_id}"),
-            Some(&speaker.token),
-        )
-        .await;
-        assert_eq!(
-            json_of(&detail)["attendee_fallback"]["activated_participation_status"],
-            "registered"
-        );
-
-        // 7. Counter invariant.
-        let drift = count_sql(
-            &ctx,
-            "SELECT count(*)::bigint AS n FROM events e WHERE e.registered_count <> \
-             (SELECT count(*) FROM event_participations p WHERE p.event_id = e.id \
-              AND p.participation_type = 'attendee' AND p.status = 'registered') \
-             OR e.registered_count > e.capacity"
-                .to_string(),
-        )
-        .await;
-        assert_eq!(drift, 0);
-    })
-    .await;
 }
 
 // =================================================================================================

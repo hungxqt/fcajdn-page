@@ -24,7 +24,7 @@ use event_platform::{
 use sea_orm::{ConnectionTrait, EntityTrait};
 use serial_test::serial;
 
-use super::waitlist_service::{exec, scalar, world, World, VALID_REASON};
+use super::support_world::{exec, scalar, world, World, VALID_REASON};
 
 const FALLBACK_REASON: &str = "Nếu đề xuất bị từ chối, tôi vẫn muốn tham dự để học hỏi.";
 const SPEAKER_EVENT: &[(&str, &str)] = &[("speaker_applications_enabled", "true")];

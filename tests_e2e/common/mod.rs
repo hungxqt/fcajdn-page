@@ -508,6 +508,22 @@ pub async fn reject_registration(
 }
 
 /// Applies (asserting `201 pending`) and returns the registration id.
+/// Approves a pending application past the `N` target or room limit (API-50 with
+/// `confirm_over_limit`).
+pub async fn approve_registration_confirmed(
+    server: &TestServer,
+    registration_id: &str,
+    admin_token: &str,
+) -> TestResponse {
+    send_post(
+        server,
+        &format!("/api/v1/admin/registrations/{registration_id}/approve"),
+        &json!({ "confirm_over_limit": true }),
+        Some(admin_token),
+    )
+    .await
+}
+
 pub async fn apply_pending(server: &TestServer, event_pid: &str, token: &str) -> String {
     let res = apply_registration(server, event_pid, token).await;
     assert_status_code(&res, 201);

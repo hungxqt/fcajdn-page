@@ -198,8 +198,7 @@ export function AdminRegistrationDetailPage() {
         {
           method: 'POST',
           body: {
-            override_priority: true,
-            override_reason: cleanOverride,
+            confirm_over_limit: true,
             ...(trimmedNote ? { review_note: trimmedNote } : {}),
           },
         },

@@ -772,6 +772,95 @@ impl Model {
             .await?)
     }
 
+    /// The active speaker row of `(event_id, user_id)`, if any. At most one exists
+    /// (`uq_ep_active_speaker_per_event_user`), so `.one()` is exact here.
+    pub async fn find_active_speaker<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Speaker.as_str()))
+            .filter(Column::Status.is_in(ACTIVE_SPEAKER_STATUSES))
+            .one(db)
+            .await?)
+    }
+
+    /// The attendee row a viewer sees for `(event_id, user_id)`, with its applicant-visible status
+    /// (`INV-08`): `registered`, else `pending` (a rejection not yet e-mailed is masked as
+    /// `pending`), else a notified `rejected` row. A `cancelled` history is invisible.
+    pub async fn find_viewer_attendee<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<(Self, RegistrationStatus)>> {
+        let rows = Entity::find()
+            .filter(Column::EventId.eq(event_id))
+            .filter(Column::UserId.eq(user_id))
+            .filter(Column::ParticipationType.eq(ParticipationType::Attendee.as_str()))
+            .filter(Column::Status.is_in([
+                RegistrationStatus::Registered.as_str(),
+                RegistrationStatus::Pending.as_str(),
+                RegistrationStatus::Rejected.as_str(),
+            ]))
+            .all(db)
+            .await?;
+        let ids: Vec<i64> = rows.iter().map(|r| r.id).collect();
+        let apps =
+            super::attendee_applications::Model::find_map_by_participation_ids(db, &ids).await?;
+        let mut best: Option<(Self, RegistrationStatus)> = None;
+        for row in rows {
+            let Ok(stored) = RegistrationStatus::from_str(&row.status) else {
+                continue;
+            };
+            let notified = apps.get(&row.id).and_then(|a| a.rejection_notified_at);
+            let visible = if apps.contains_key(&row.id) {
+                super::attendee_applications::applicant_visible_status(stored, notified)
+            } else {
+                stored
+            };
+            let rank = |s: RegistrationStatus| match s {
+                RegistrationStatus::Registered => 0,
+                RegistrationStatus::Pending => 1,
+                _ => 2,
+            };
+            let better = best
+                .as_ref()
+                .is_none_or(|(cur, cur_vis)| (rank(visible), -row.id) < (rank(*cur_vis), -cur.id));
+            if better {
+                best = Some((row, visible));
+            }
+        }
+        Ok(best)
+    }
+
+    /// The `(participation_type, status)` pair that decides admission-based policies (online URL,
+    /// shared-slide download) for a viewer who may hold an attendee and a speaker row at once:
+    /// an admitting row first (`speaker/approved`, then `attendee/registered`), otherwise the
+    /// attendee side (`pending`, masked rejections included), otherwise the active speaker row.
+    pub async fn find_viewer_admission_pair<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        user_id: i64,
+    ) -> ModelResult<Option<(String, String)>> {
+        let speaker = Self::find_active_speaker(db, event_id, user_id).await?;
+        let attendee = Self::find_viewer_attendee(db, event_id, user_id)
+            .await?
+            .filter(|(_, visible)| *visible != RegistrationStatus::Rejected);
+        if let Some(s) = speaker.as_ref().filter(|s| s.status == "approved") {
+            return Ok(Some((s.participation_type.clone(), s.status.clone())));
+        }
+        if let Some((a, visible)) = attendee {
+            return Ok(Some((
+                a.participation_type.clone(),
+                visible.as_str().to_string(),
+            )));
+        }
+        Ok(speaker.map(|s| (s.participation_type, s.status)))
+    }
+
     /// Find attendee participation by public id if owned by `user_id`.
     pub async fn find_own_attendee_by_pid<C: ConnectionTrait>(
         db: &C,
@@ -1116,6 +1205,57 @@ impl Model {
                 "expected 1 participation transition ({} -> {}) for id {participation_id}, affected {}",
                 from_status.as_str(),
                 to_status.as_str(),
+                result.rows_affected
+            )));
+        }
+        Entity::find_by_id(participation_id)
+            .one(tx)
+            .await?
+            .ok_or_else(|| AppError::Internal("updated participation missing".into()))
+    }
+
+    /// Guarded `from_status -> cancelled` attendee transition that writes the cancel log
+    /// (`cancelled_at`, `cancelled_from_status`, `cancelled_by`, `cancel_reason`; plan 2.7).
+    ///
+    /// `logged_from_status` is `None` when the applicant-visible state was not a real approval
+    /// state (a masked rejection), so the row can never be counted by tracking.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if zero rows matched `from_status`, or a DB error.
+    pub async fn guarded_cancel_attendee(
+        tx: &DatabaseTransaction,
+        participation_id: i64,
+        from_status: RegistrationStatus,
+        logged_from_status: Option<RegistrationStatus>,
+        cancelled_by: CancelledBy,
+        cancel_reason: Option<String>,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Self, AppError> {
+        let now_fixed = now.fixed_offset();
+        let result = Entity::update_many()
+            .col_expr(
+                Column::Status,
+                Expr::value(RegistrationStatus::Cancelled.as_str()),
+            )
+            .col_expr(Column::CancelledAt, Expr::value(Some(now_fixed)))
+            .col_expr(
+                Column::CancelledFromStatus,
+                Expr::value(logged_from_status.map(|s| s.as_str().to_string())),
+            )
+            .col_expr(
+                Column::CancelledBy,
+                Expr::value(Some(cancelled_by.as_str().to_string())),
+            )
+            .col_expr(Column::CancelReason, Expr::value(cancel_reason))
+            .col_expr(Column::UpdatedAt, Expr::value(now_fixed))
+            .filter(Column::Id.eq(participation_id))
+            .filter(Column::Status.eq(from_status.as_str()))
+            .exec(tx)
+            .await?;
+        if result.rows_affected != 1 {
+            return Err(AppError::Internal(format!(
+                "expected 1 participation cancellation ({} -> cancelled) for id {participation_id}, affected {}",
+                from_status.as_str(),
                 result.rows_affected
             )));
         }
