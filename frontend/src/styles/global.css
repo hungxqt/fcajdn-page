@@ -1359,15 +1359,6 @@ textarea {
   border: 1px solid var(--border-hairline);
 }
 
-.event-card-with-banner {
-  padding: 0;
-  overflow: hidden;
-}
-
-.event-card-body {
-  padding: var(--space-5);
-}
-
 .event-hero-with-banner {
   padding: 0;
   overflow: hidden;

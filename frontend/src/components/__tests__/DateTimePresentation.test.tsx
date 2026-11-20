@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { EventCard } from '../events/EventCard';
+import { EventRowCard } from '../events/EventRowCard';
 import { AdminEventFormPage } from '../../pages/admin/AdminEventFormPage';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
@@ -27,8 +27,8 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); clearSession(); });
 
 describe('shared date/time rendering', () => {
   it('shows a Vietnam-time range in an event card and preserves meaningful badges', () => {
-    const { container } = render(<MemoryRouter><EventCard event={event} to="/events/clock-event" /></MemoryRouter>);
-    expect(screen.getByText('20/12/2026, 09:00 – 11:00')).toBeInTheDocument();
+    const { container } = render(<MemoryRouter><ul><EventRowCard event={event} /></ul></MemoryRouter>);
+    expect(screen.getByText('09:00–11:00 GMT+7')).toBeInTheDocument();
     expect(screen.getByText('Bản nháp')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
   });
@@ -48,8 +48,8 @@ describe('shared date/time rendering', () => {
         return new Response('{}', { status: 404 });
       });
 
-      const card = render(<MemoryRouter><EventCard event={stored} to="/events/clock-event" /></MemoryRouter>);
-      expect(card.container.textContent).toContain('20/12/2026, 09:00 – 11:00');
+      const card = render(<MemoryRouter><ul><EventRowCard event={stored} /></ul></MemoryRouter>);
+      expect(card.container.textContent).toContain('09:00–11:00 GMT+7');
       expect(card.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
       card.unmount();
 

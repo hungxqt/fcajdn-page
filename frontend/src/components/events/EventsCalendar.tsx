@@ -41,6 +41,7 @@ export interface EventsCalendarProps {
   month: string;
   period: CalendarPeriod;
   filters: CalendarFilters;
+  cfpOnly?: boolean;
   onMonthChange: (month: string) => void;
   onResetFilters?: () => void;
 }
@@ -98,6 +99,7 @@ export function EventsCalendar({
   month,
   period,
   filters,
+  cfpOnly = false,
   onMonthChange,
   onResetFilters,
 }: EventsCalendarProps) {
@@ -291,6 +293,7 @@ export function EventsCalendar({
     const projected: ReturnType<typeof toCalendarEvent>[] = [];
 
     for (const ev of loadedEvents) {
+      if (cfpOnly && !ev.speaker_application_window.is_open) continue;
       if (!matchesCalendarPeriod(ev, period, nowMs)) continue;
       const phase = getEventPhase(ev, nowMs);
       metaMap.set(ev.id, { event: ev, phase });
@@ -298,7 +301,7 @@ export function EventsCalendar({
     }
 
     return { calendarEvents: projected, eventMetaById: metaMap };
-  }, [effectiveStatus, loadedEvents, period, nowMs]);
+  }, [effectiveStatus, loadedEvents, period, nowMs, cfpOnly]);
 
   const scrollAgendaToTodayIfNeeded = useCallback(() => {
     if (!pendingScrollTodayRef.current || activeView !== 'listMonth' || effectiveStatus !== 'loaded') {
