@@ -4,7 +4,7 @@ import { QRCodeCanvas, QRCodeSVG } from 'qrcode.react';
 export const QRCodePanel = forwardRef<HTMLCanvasElement, { value: string; ticketId: string }>(
   function QRCodePanel({ value, ticketId }, ref) {
     return (
-      <div className="ui-flex size-55 shrink-0 ui-items-center [justify-content:center] rounded-md border border-solid border-border-default bg-surface-base p-ext-16 shadow-ring">
+      <div className="ui-flex size-[220px] min-h-[220px] min-w-[220px] ui-items-center [justify-content:center] rounded-md border border-solid border-border-default bg-surface-base p-ext-16 shadow-ring">
         <QRCodeSVG
           value={value}
           size={188}

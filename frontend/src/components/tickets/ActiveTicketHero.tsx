@@ -126,7 +126,7 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
             {eligible ? (
               <QRCodePanel ref={qrRef} value={ticket.qr_payload} ticketId={ticket.ticket_id} />
             ) : (
-              <div className="ui-flex size-55 ui-items-center [justify-content:center] rounded-md border border-solid border-status-error-ring bg-status-error-surface p-ext-16 text-center text-sm text-status-error-text">
+              <div className="ui-flex size-[220px] min-h-[220px] min-w-[220px] ui-items-center [justify-content:center] rounded-md border border-solid border-status-error-ring bg-status-error-surface p-ext-16 text-center text-sm text-status-error-text">
                 {ticketBlockedReasonLabel(ticket.blocked_reason)}
               </div>
             )}

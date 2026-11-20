@@ -83,7 +83,7 @@ export function MeOverview() {
       {loading ? (
         <div className="grid ui-gap-6" role="status" aria-label="Đang tải vé">
           <div className="h-ext-64 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
-          <div className="h-55 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
+          <div className="h-[220px] animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
         </div>
       ) : error ? (
         <Alert tone="destructive" action={<Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="size-ext-16" aria-hidden="true" /> Thử lại</Button>}>
