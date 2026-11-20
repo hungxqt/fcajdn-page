@@ -22,7 +22,7 @@ use crate::{
         event_extra_slot_allocations, event_feedbacks, event_participations, event_tickets, events,
         notification_preferences, outbox_events, speaker_applications, speaker_profiles,
         speaker_session_feedbacks, speaker_submission_fallbacks, speaker_submission_files,
-        speaker_submissions, user_avatars, users,
+        speaker_submissions, user_avatars, user_recovery_codes, user_totp_credentials, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -204,6 +204,8 @@ impl Hooks for App {
         truncate_table(&ctx.db, account_verification_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policies::Entity).await?;
+        truncate_table(&ctx.db, user_recovery_codes::Entity).await?;
+        truncate_table(&ctx.db, user_totp_credentials::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;
         Ok(())
     }

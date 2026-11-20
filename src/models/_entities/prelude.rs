@@ -24,4 +24,6 @@ pub use super::speaker_submission_fallbacks::Entity as SpeakerSubmissionFallback
 pub use super::speaker_submission_files::Entity as SpeakerSubmissionFiles;
 pub use super::speaker_submissions::Entity as SpeakerSubmissions;
 pub use super::user_avatars::Entity as UserAvatars;
+pub use super::user_recovery_codes::Entity as UserRecoveryCodes;
+pub use super::user_totp_credentials::Entity as UserTotpCredentials;
 pub use super::users::Entity as Users;

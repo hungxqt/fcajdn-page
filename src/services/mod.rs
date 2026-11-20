@@ -23,6 +23,7 @@ pub mod registrations;
 pub mod speaker_submissions;
 pub mod submission_files;
 pub mod tokens;
+pub mod totp_mfa;
 pub mod unsubscribe_tokens;
 pub mod waitlist;
 

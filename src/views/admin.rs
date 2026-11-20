@@ -288,6 +288,7 @@ impl EmailOwnershipPolicyAuditView {
 pub struct AdminEmailOwnershipSettingsView {
     pub require_email_ownership_for_password_reset: bool,
     pub require_email_ownership_for_event_emails: bool,
+    pub require_mfa_for_admins: bool,
     pub updated_at: Option<String>,
     pub updated_by_user_id: Option<Uuid>,
     pub recent_audits: Vec<EmailOwnershipPolicyAuditView>,
@@ -301,6 +302,7 @@ impl AdminEmailOwnershipSettingsView {
                 .require_email_ownership_for_password_reset,
             require_email_ownership_for_event_emails: snapshot
                 .require_email_ownership_for_event_emails,
+            require_mfa_for_admins: snapshot.require_mfa_for_admins,
             updated_at: snapshot.updated_at.map(rfc3339),
             updated_by_user_id: snapshot.updated_by_user_id,
             recent_audits: snapshot

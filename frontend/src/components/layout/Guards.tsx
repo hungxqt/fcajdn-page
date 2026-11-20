@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { getMyEmailOwnershipPolicy } from '../../lib/api';
 import { LoadingState } from '../ui/Feedback';
 import { Card } from '../ui/Card';
 import { Alert } from '../ui/Alert';
@@ -26,8 +27,31 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 }
 
 export function RequireAdmin({ children }: { children: ReactNode }) {
-  const { user, loading, isAdmin, suspendedReason } = useAuth();
+  const { user, loading, isAdmin, suspendedReason, adminMfaEnrollmentRequired } = useAuth();
   const location = useLocation();
+  const [mfaPolicyUserId, setMfaPolicyUserId] = useState<string | null>(null);
+
+  const needsEnrollmentCheck = Boolean(!loading && user && isAdmin && !user.mfa_enabled);
+  const policyRequiresAdminMfa = Boolean(user && mfaPolicyUserId === user.id);
+
+  useEffect(() => {
+    if (!needsEnrollmentCheck || !user) {
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    getMyEmailOwnershipPolicy(controller.signal)
+      .then((policy) => {
+        if (active && policy.require_mfa_for_admins) {
+          setMfaPolicyUserId(user.id);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [needsEnrollmentCheck, user]);
 
   if (loading) {
     return <LoadingState label="Đang kiểm tra quyền truy cập..." />;
@@ -51,6 +75,23 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
         <div className="mt-4">
           <Link to="/events" className="btn btn-primary">
             Quay lại trang Sự kiện
+          </Link>
+        </div>
+      </Card>
+    );
+  }
+
+  if (!user.mfa_enabled && (adminMfaEnrollmentRequired || policyRequiresAdminMfa)) {
+    return (
+      <Card>
+        <Alert tone="warning" title="Bắt buộc bật xác thực hai yếu tố (2FA)">
+          Hệ thống đang áp dụng chính sách bắt buộc Quản trị viên kích hoạt xác thực hai yếu tố
+          (2FA) trước khi truy cập các trang quản trị. Vui lòng thiết lập ứng dụng xác thực trong
+          phần cài đặt tài khoản cá nhân.
+        </Alert>
+        <div className="mt-4">
+          <Link to="/me#mfa-security" className="btn btn-primary">
+            Thiết lập 2FA ngay
           </Link>
         </div>
       </Card>

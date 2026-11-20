@@ -35,6 +35,7 @@ mod m20261804_000001_add_event_check_ins_user_index;
 mod m20261805_000001_add_post_event_feedback;
 mod m20261901_000001_unified_capacity_priority_and_extra_slots;
 mod m20261902_000001_extra_slot_and_stalled_alert_notifications;
+mod m20261905_000001_add_user_totp_mfa;
 
 pub struct Migrator;
 
@@ -75,6 +76,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261118_150000_add_etag_to_speaker_submission_files::Migration),
             Box::new(m20261119_000001_add_email_change_and_account_deactivation::Migration),
             Box::new(m20261119_000001_speaker_revocation_and_revision_controls::Migration),
+            Box::new(m20261905_000001_add_user_totp_mfa::Migration),
             // inject-above (do not remove this comment)
         ]
     }

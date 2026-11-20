@@ -285,6 +285,41 @@ impl Model {
             .await?)
     }
 
+    /// Look up a user by their hashed MFA login challenge token.
+    ///
+    /// # Errors
+    /// Returns a database error if the query fails.
+    pub async fn find_by_mfa_challenge_hash(
+        db: &impl sea_orm::ConnectionTrait,
+        hash: &str,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find()
+            .filter(users::Column::MfaChallengeTokenHash.eq(hash))
+            .one(db)
+            .await?)
+    }
+
+    /// Lock a user row `FOR UPDATE` by their hashed MFA login challenge token.
+    ///
+    /// # Errors
+    /// Returns a database error if the query fails.
+    pub async fn find_by_mfa_challenge_hash_for_update(
+        tx: &DatabaseTransaction,
+        hash: &str,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find()
+            .filter(users::Column::MfaChallengeTokenHash.eq(hash))
+            .lock_exclusive()
+            .one(tx)
+            .await?)
+    }
+
+    /// Clear both fields of the active MFA challenge pair to satisfy `ck_users_mfa_challenge_pair`.
+    pub fn clear_mfa_challenge(am: &mut ActiveModel) {
+        am.mfa_challenge_token_hash = sea_orm::ActiveValue::Set(None);
+        am.mfa_challenge_expires_at = sea_orm::ActiveValue::Set(None);
+    }
+
     /// Lock every active `Admin` row plus `self_id` in ascending `id` order `FOR UPDATE` (`V52`).
     ///
     /// # Errors

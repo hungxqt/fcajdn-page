@@ -675,6 +675,7 @@ async fn v16_password_reset_worker_and_sweep_follow_policy_and_keep_unverified_b
         PolicyPatch {
             require_email_ownership_for_password_reset: Some(false),
             require_email_ownership_for_event_emails: None,
+            require_mfa_for_admins: None,
         },
     )
     .await
@@ -734,6 +735,7 @@ async fn v16_password_reset_worker_and_sweep_follow_policy_and_keep_unverified_b
         PolicyPatch {
             require_email_ownership_for_password_reset: Some(true),
             require_email_ownership_for_event_emails: None,
+            require_mfa_for_admins: None,
         },
     )
     .await

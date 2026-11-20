@@ -28,6 +28,7 @@ mod security_fixes;
 mod speaker_fallback;
 mod speaker_submissions;
 mod submission_files;
+mod totp_mfa;
 pub(crate) mod v17_kit;
 mod vietnamese_search;
 mod waitlist;

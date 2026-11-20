@@ -322,6 +322,10 @@ mod tests {
                 "UNSUBSCRIBE_TOKEN_SECRET",
                 "test-only-fake-unsubscribe-secret-0123456789",
             ),
+            (
+                "MFA_ENCRYPTION_KEY",
+                "cHJvZC10ZXN0LW9ubHktbWZhLWFlczI1NmdjbS1rZXk=",
+            ),
             ("HOST", "https://events.example.com"),
             ("FRONTEND_URL", "https://events.example.com"),
             ("MAILER_HOST", "email-smtp.ap-southeast-1.amazonaws.com"),
@@ -394,6 +398,10 @@ mod tests {
             (
                 "UNSUBSCRIBE_TOKEN_SECRET",
                 "test-only-fake-unsubscribe-secret-0123456789",
+            ),
+            (
+                "MFA_ENCRYPTION_KEY",
+                "cHJvZC10ZXN0LW9ubHktbWZhLWFlczI1NmdjbS1rZXk=",
             ),
             ("HOST", "https://events.example.com"),
             ("FRONTEND_URL", "https://events.example.com"),

@@ -26,6 +26,8 @@ import type {
   SendTestEmailPayload,
   SendTestEmailView,
   SpeakerSubmissionView,
+  TotpEnableResponse,
+  TotpSetupResponse,
   UserView,
 } from '../types/api';
 
@@ -58,9 +60,15 @@ export class ApiError extends Error {
 
 type UnauthorizedHandler = () => void;
 let unauthorizedHandler: UnauthorizedHandler | null = null;
+type AdminMfaRequiredHandler = () => void;
+let adminMfaRequiredHandler: AdminMfaRequiredHandler | null = null;
 
 export function setUnauthorizedHandler(handler: UnauthorizedHandler | null): void {
   unauthorizedHandler = handler;
+}
+
+export function setAdminMfaRequiredHandler(handler: AdminMfaRequiredHandler | null): void {
+  adminMfaRequiredHandler = handler;
 }
 
 export function notifyUnauthorized(): void {
@@ -108,6 +116,14 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     return true;
   }
   if (method === 'POST' && cleanPath.startsWith('/api/v1/admin/emails/')) {
+    return true;
+  }
+  if (
+    method === 'POST' &&
+    (cleanPath === '/api/v1/auth/login' ||
+      cleanPath === '/api/v1/auth/login/mfa' ||
+      cleanPath.startsWith('/api/v1/me/mfa/'))
+  ) {
     return true;
   }
   return false;
@@ -249,10 +265,18 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
     const code = body?.error || `http_${res.status}`;
     const description = body?.description || `Yêu cầu thất bại (${res.status})`;
 
-    if (res.status === 401 && !options.skipAuthRedirect && code !== 'invalid_credentials') {
+    if (
+      res.status === 401 &&
+      !options.skipAuthRedirect &&
+      code !== 'invalid_credentials' &&
+      code !== 'invalid_mfa_code'
+    ) {
       clearSession();
       clearAvatarCache();
       unauthorizedHandler?.();
+    }
+    if (res.status === 403 && code === 'admin_mfa_enrollment_required') {
+      adminMfaRequiredHandler?.();
     }
 
     throw new ApiError({
@@ -1020,4 +1044,29 @@ export function resendAdminEmailNotification(
       method: 'POST',
     },
   );
+}
+
+export function setupTotpMfa(currentPassword: string): Promise<TotpSetupResponse> {
+  return apiFetch<TotpSetupResponse>('/api/v1/me/mfa/totp/setup', {
+    method: 'POST',
+    body: { current_password: currentPassword },
+  });
+}
+
+export function enableTotpMfa(code: string): Promise<TotpEnableResponse> {
+  return apiFetch<TotpEnableResponse>('/api/v1/me/mfa/totp/enable', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export function disableTotpMfa(payload: {
+  current_password: string;
+  code?: string | null;
+  recovery_code?: string | null;
+}): Promise<LoginResponse> {
+  return apiFetch<LoginResponse>('/api/v1/me/mfa/totp/disable', {
+    method: 'POST',
+    body: payload,
+  });
 }

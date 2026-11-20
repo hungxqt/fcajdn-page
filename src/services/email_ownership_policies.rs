@@ -21,6 +21,7 @@ use crate::{
         email_ownership_policy_audits::{
             self, NewPolicyAudit, PolicyAuditWithActor, SettingKey, RECENT_AUDITS_LIMIT,
         },
+        user_totp_credentials::{self, TotpStatus},
     },
     services::begin_locking_tx,
 };
@@ -30,6 +31,7 @@ use crate::{
 pub struct AdminPolicySnapshot {
     pub require_email_ownership_for_password_reset: bool,
     pub require_email_ownership_for_event_emails: bool,
+    pub require_mfa_for_admins: bool,
     pub updated_at: Option<DateTimeWithTimeZone>,
     pub updated_by_user_id: Option<Uuid>,
     pub recent_audits: Vec<PolicyAuditWithActor>,
@@ -40,6 +42,7 @@ pub struct AdminPolicySnapshot {
 pub struct PolicyPatch {
     pub require_email_ownership_for_password_reset: Option<bool>,
     pub require_email_ownership_for_event_emails: Option<bool>,
+    pub require_mfa_for_admins: Option<bool>,
 }
 
 async fn db_now(tx: &DatabaseTransaction) -> Result<DateTimeWithTimeZone, AppError> {
@@ -67,6 +70,20 @@ pub async fn load_effective_policy<C: ConnectionTrait>(
     email_ownership_policies::Model::load_effective(db).await
 }
 
+/// Load the effective policy under a `FOR SHARE` row lock inside `tx` (`V52` lock order).
+///
+/// # Errors
+/// Propagates any database error.
+pub async fn load_effective_for_share(
+    tx: &DatabaseTransaction,
+) -> Result<EmailOwnershipPolicy, DbErr> {
+    Ok(email_ownership_policies::Entity::find_by_id(1i16)
+        .lock_shared()
+        .one(tx)
+        .await?
+        .map_or_else(EmailOwnershipPolicy::default, |row| row.as_policy()))
+}
+
 async fn build_admin_snapshot<C: ConnectionTrait>(db: &C) -> Result<AdminPolicySnapshot, AppError> {
     let row = email_ownership_policies::Model::find_singleton(db).await?;
     let recent_audits =
@@ -77,6 +94,7 @@ async fn build_admin_snapshot<C: ConnectionTrait>(db: &C) -> Result<AdminPolicyS
         return Ok(AdminPolicySnapshot {
             require_email_ownership_for_password_reset: true,
             require_email_ownership_for_event_emails: true,
+            require_mfa_for_admins: false,
             updated_at: None,
             updated_by_user_id: None,
             recent_audits,
@@ -99,6 +117,7 @@ async fn build_admin_snapshot<C: ConnectionTrait>(db: &C) -> Result<AdminPolicyS
     Ok(AdminPolicySnapshot {
         require_email_ownership_for_password_reset: row.require_email_ownership_for_password_reset,
         require_email_ownership_for_event_emails: row.require_email_ownership_for_event_emails,
+        require_mfa_for_admins: row.require_mfa_for_admins,
         updated_at: row.updated_at,
         updated_by_user_id,
         recent_audits,
@@ -160,6 +179,7 @@ pub async fn update_admin_settings_in_tx(
 ) -> Result<AdminPolicySnapshot, AppError> {
     if patch.require_email_ownership_for_password_reset.is_none()
         && patch.require_email_ownership_for_event_emails.is_none()
+        && patch.require_mfa_for_admins.is_none()
     {
         return Err(AppError::validation(
             "body",
@@ -184,24 +204,40 @@ pub async fn update_admin_settings_in_tx(
     let fresh_actor = actor_row.to_actor()?;
     require_verified_active_admin(&fresh_actor, actor_row.email_verified_at.is_some())?;
 
+    if patch.require_mfa_for_admins == Some(true) {
+        let cred = user_totp_credentials::Model::find_for_user_for_share(tx, actor_row.id).await?;
+        let has_active_mfa = actor_row.mfa_enabled_at.is_some()
+            && cred
+                .as_ref()
+                .and_then(user_totp_credentials::Model::parsed_status)
+                == Some(TotpStatus::Active);
+        if !has_active_mfa {
+            return Err(AppError::CallerMfaRequiredFirst);
+        }
+    }
+
     let row = email_ownership_policies::Model::ensure_and_lock_in_tx(tx).await?;
     let old_reset = row.require_email_ownership_for_password_reset;
     let old_event = row.require_email_ownership_for_event_emails;
+    let old_mfa = row.require_mfa_for_admins;
     let new_reset = patch
         .require_email_ownership_for_password_reset
         .unwrap_or(old_reset);
     let new_event = patch
         .require_email_ownership_for_event_emails
         .unwrap_or(old_event);
+    let new_mfa = patch.require_mfa_for_admins.unwrap_or(old_mfa);
 
     let reset_changed = old_reset != new_reset;
     let event_changed = old_event != new_event;
+    let mfa_changed = old_mfa != new_mfa;
 
-    if reset_changed || event_changed {
+    if reset_changed || event_changed || mfa_changed {
         let changed_at = db_now(tx).await?;
         let mut am = row.into_active_model();
         am.require_email_ownership_for_password_reset = Set(new_reset);
         am.require_email_ownership_for_event_emails = Set(new_event);
+        am.require_mfa_for_admins = Set(new_mfa);
         am.updated_by_user_id = Set(Some(fresh_actor.id));
         am.updated_at = Set(Some(changed_at));
         am.update(tx).await?;
@@ -232,6 +268,19 @@ pub async fn update_admin_settings_in_tx(
             )
             .await?;
         }
+        if mfa_changed {
+            email_ownership_policy_audits::Model::record_in_tx(
+                tx,
+                NewPolicyAudit {
+                    actor_user_id: fresh_actor.id,
+                    setting_key: SettingKey::RequireMfaForAdmins,
+                    old_value: old_mfa,
+                    new_value: new_mfa,
+                    created_at: changed_at,
+                },
+            )
+            .await?;
+        }
         admin_audit_logs::Model::record_in_tx(
             tx,
             fresh_actor.id,
@@ -239,6 +288,7 @@ pub async fn update_admin_settings_in_tx(
             AuditPayload::PolicyEmailOwnershipUpdated {
                 reset_change: reset_changed.then_some((old_reset, new_reset)),
                 event_change: event_changed.then_some((old_event, new_event)),
+                mfa_change: mfa_changed.then_some((old_mfa, new_mfa)),
             },
         )
         .await?;
@@ -259,6 +309,7 @@ pub async fn update_admin_settings(
 ) -> Result<AdminPolicySnapshot, AppError> {
     if patch.require_email_ownership_for_password_reset.is_none()
         && patch.require_email_ownership_for_event_emails.is_none()
+        && patch.require_mfa_for_admins.is_none()
     {
         return Err(AppError::validation(
             "body",
@@ -266,8 +317,10 @@ pub async fn update_admin_settings(
             "Cần cung cấp ít nhất một thiết lập để cập nhật.",
         ));
     }
-    if actor.status == AccountStatus::Suspended {
-        return Err(AppError::AccountSuspended);
+    match actor.status {
+        AccountStatus::Deactivated => return Err(AppError::AccountDeactivated),
+        AccountStatus::Suspended => return Err(AppError::AccountSuspended),
+        AccountStatus::Active => {}
     }
     if actor.role != Role::Admin {
         return Err(AppError::Forbidden);
@@ -281,6 +334,7 @@ pub async fn update_admin_settings(
         actor_pid = %actor.pid,
         require_email_ownership_for_password_reset = snapshot.require_email_ownership_for_password_reset,
         require_email_ownership_for_event_emails = snapshot.require_email_ownership_for_event_emails,
+        require_mfa_for_admins = snapshot.require_mfa_for_admins,
         "email_ownership_policies_updated"
     );
     Ok(snapshot)

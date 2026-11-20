@@ -188,6 +188,21 @@ const ERROR_MESSAGES: Record<string, string> = {
   test_recipient_restricted:
     'Môi trường hiện tại chỉ cho phép gửi email thử nghiệm đến địa chỉ của Quản trị viên đang hoạt động.',
   user_not_active: 'Tài khoản người nhận hiện không ở trạng thái hoạt động.',
+  invalid_mfa_code: 'Mã xác thực hai yếu tố hoặc mã khôi phục không đúng.',
+  admin_mfa_enrollment_required:
+    'Hệ thống yêu cầu Quản trị viên bật xác thực hai yếu tố (2FA) trước khi truy cập khu vực quản trị.',
+  mfa_already_enabled: 'Xác thực hai yếu tố (2FA) đã được bật trên tài khoản này.',
+  mfa_not_enabled: 'Tài khoản hiện chưa bật xác thực hai yếu tố (2FA).',
+  mfa_setup_required: 'Chưa có phiên thiết lập 2FA đang chờ xác nhận. Vui lòng tạo mã QR mới.',
+  mfa_setup_expired: 'Phiên thiết lập 2FA đã hết hạn. Vui lòng tạo mã QR mới.',
+  caller_mfa_required_first:
+    'Bạn cần bật xác thực hai yếu tố (2FA) cho tài khoản của chính mình trước khi bắt buộc chính sách này cho Quản trị viên.',
+  last_mfa_admin_protected:
+    'Không thể tắt 2FA hoặc hạ quyền của Quản trị viên cuối cùng đang bật 2FA khi chính sách bắt buộc 2FA cho Admin đang bật.',
+  invalid_totp_code: 'Mã xác thực phải gồm đúng 6 chữ số.',
+  invalid_recovery_code: 'Mã khôi phục không hợp lệ.',
+  mfa_factor_required: 'Vui lòng nhập mã xác thực 6 chữ số hoặc một mã khôi phục.',
+  invalid_mfa_challenge_token: 'Phiên xác thực hai yếu tố không hợp lệ hoặc đã hết hạn.',
   already_verified: 'Tài khoản này đã xác nhận email trước đó.',
   user_email_not_verified:
     'Người nhận chưa xác nhận địa chỉ email nên chưa đủ điều kiện nhận loại email này.',

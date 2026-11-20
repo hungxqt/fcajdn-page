@@ -62,6 +62,23 @@ pub struct MailSettings {
     pub domain: String,
 }
 
+pub const MFA_KEY_BYTES: usize = 32;
+pub const DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER: &str = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=";
+pub const TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER: &str =
+    "ZmVkY2JhOTg3NjU0MzIxMGZlZGNiYTk4NzY1NDMyMTA=";
+
+fn default_mfa_issuer() -> String {
+    "EventHub".to_string()
+}
+
+const fn default_mfa_challenge_ttl_seconds() -> i64 {
+    300
+}
+
+const fn default_mfa_setup_ttl_minutes() -> i64 {
+    30
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct AuthSettings {
     pub login_max_failed_attempts: i32,
@@ -71,6 +88,84 @@ pub struct AuthSettings {
     /// Compared with `*_requested_at`, not `*_sent_at`.
     pub email_resend_cooldown_seconds: i64,
     pub auth_request_max_age_minutes: i64,
+    /// Base64-encoded 32-byte (256-bit) AES-256-GCM key for encrypting TOTP secrets at rest.
+    #[serde(default)]
+    pub mfa_encryption_key: Secret,
+    /// Issuer label in `otpauth://` URIs (1..=64 printable ASCII chars without `:`).
+    #[serde(default = "default_mfa_issuer")]
+    pub mfa_issuer: String,
+    /// Step-2 login challenge TTL in seconds (60..=900, default 300).
+    #[serde(default = "default_mfa_challenge_ttl_seconds")]
+    pub mfa_challenge_ttl_seconds: i64,
+    /// Pending TOTP setup secret TTL in minutes before confirmation is refused (5..=120, default 30).
+    #[serde(default = "default_mfa_setup_ttl_minutes")]
+    pub mfa_setup_ttl_minutes: i64,
+}
+
+impl AuthSettings {
+    /// Decode `mfa_encryption_key` from standard base64 into an exact 32-byte key.
+    ///
+    /// # Errors
+    /// Returns a message naming `settings.auth.mfa_encryption_key` without leaking key material.
+    pub fn mfa_encryption_key_bytes(&self) -> std::result::Result<[u8; MFA_KEY_BYTES], String> {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        let mut decoded = STANDARD
+            .decode(self.mfa_encryption_key.expose().trim())
+            .map_err(|_| {
+                "settings.auth.mfa_encryption_key must be valid base64 decoding to 32 bytes"
+                    .to_string()
+            })?;
+        if decoded.len() != MFA_KEY_BYTES {
+            wipe_bytes(&mut decoded);
+            return Err(
+                "settings.auth.mfa_encryption_key must be valid base64 decoding to 32 bytes"
+                    .to_string(),
+            );
+        }
+        let mut out = [0u8; MFA_KEY_BYTES];
+        out.copy_from_slice(&decoded);
+        wipe_bytes(&mut decoded);
+        Ok(out)
+    }
+
+    /// Validate auth & MFA settings ranges and key format.
+    ///
+    /// # Errors
+    /// Returns a message naming `settings.auth.<key>` for the offending field.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let mut key = self.mfa_encryption_key_bytes()?;
+        wipe_bytes(&mut key);
+        let issuer = self.mfa_issuer.trim();
+        if issuer.is_empty()
+            || issuer.len() > 64
+            || !issuer.chars().all(|c| (' '..='~').contains(&c) && c != ':')
+        {
+            return Err(
+                "settings.auth.mfa_issuer must be 1..=64 printable ASCII characters without ':'"
+                    .to_string(),
+            );
+        }
+        if !(60..=900).contains(&self.mfa_challenge_ttl_seconds) {
+            return Err(
+                "settings.auth.mfa_challenge_ttl_seconds must be between 60 and 900".to_string(),
+            );
+        }
+        if !(5..=120).contains(&self.mfa_setup_ttl_minutes) {
+            return Err(
+                "settings.auth.mfa_setup_ttl_minutes must be between 5 and 120".to_string(),
+            );
+        }
+        Ok(())
+    }
+}
+
+fn wipe_bytes(buf: &mut [u8]) {
+    for b in buf {
+        // SAFETY: `b` is a valid, aligned, mutable reference within `buf`.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -131,6 +226,10 @@ impl AppSettings {
     pub fn from_config(config: &Config) -> Result<Self> {
         let settings = config
             .settings::<Self>()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .auth
+            .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .notifications
@@ -218,5 +317,62 @@ mod tests {
         assert_eq!(s.waitlist.max_venue_capacity, 100_000);
         assert_eq!(s.feedback.window_days, 30);
         assert!(!s.admin_manual_email.test_allow_any_recipient);
+        assert_eq!(s.auth.mfa_issuer, "EventHub");
+        assert_eq!(s.auth.mfa_challenge_ttl_seconds, 300);
+        assert_eq!(s.auth.mfa_setup_ttl_minutes, 30);
+    }
+
+    #[test]
+    fn auth_settings_validate_mfa_fields() {
+        let mut s: AppSettings = serde_json::from_value(full()).unwrap();
+        assert!(s
+            .auth
+            .validate()
+            .unwrap_err()
+            .contains("settings.auth.mfa_encryption_key"));
+
+        s.auth.mfa_encryption_key = Secret::new("not-valid-base64!!!");
+        assert!(s
+            .auth
+            .validate()
+            .unwrap_err()
+            .contains("settings.auth.mfa_encryption_key"));
+
+        s.auth.mfa_encryption_key = Secret::new("c2hvcnQ=");
+        assert!(s
+            .auth
+            .validate()
+            .unwrap_err()
+            .contains("settings.auth.mfa_encryption_key"));
+
+        s.auth.mfa_encryption_key = Secret::new(TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER);
+        assert!(s.auth.validate().is_ok());
+        assert_eq!(
+            s.auth.mfa_encryption_key_bytes().unwrap(),
+            *b"fedcba9876543210fedcba9876543210"
+        );
+
+        s.auth.mfa_issuer = "Bad:Issuer".to_string();
+        assert!(s
+            .auth
+            .validate()
+            .unwrap_err()
+            .contains("settings.auth.mfa_issuer"));
+        s.auth.mfa_issuer = "EventHub".to_string();
+
+        s.auth.mfa_challenge_ttl_seconds = 59;
+        assert!(s
+            .auth
+            .validate()
+            .unwrap_err()
+            .contains("settings.auth.mfa_challenge_ttl_seconds"));
+        s.auth.mfa_challenge_ttl_seconds = 300;
+
+        s.auth.mfa_setup_ttl_minutes = 121;
+        assert!(s
+            .auth
+            .validate()
+            .unwrap_err()
+            .contains("settings.auth.mfa_setup_ttl_minutes"));
     }
 }

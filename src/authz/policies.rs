@@ -35,6 +35,26 @@ pub fn can_demote_active_admin(
         && active_admin_count <= 1)
 }
 
+/// Last-active-MFA-admin protection (`V52`, `API-49`):
+/// when `require_mfa_for_admins` is active, demoting an active MFA-enabled `Admin` to `User`
+/// requires at least one other active MFA-enabled `Admin` (`active_mfa_admin_count > 1`).
+#[must_use]
+pub fn can_demote_active_mfa_admin(
+    require_mfa_for_admins: bool,
+    target_role: Role,
+    target_status: AccountStatus,
+    target_has_mfa: bool,
+    new_role: Role,
+    active_mfa_admin_count: usize,
+) -> bool {
+    !(require_mfa_for_admins
+        && target_role == Role::Admin
+        && target_status == AccountStatus::Active
+        && target_has_mfa
+        && new_role == Role::User
+        && active_mfa_admin_count <= 1)
+}
+
 /// Last-active-admin protection for self-service deactivation (`API-90`, `V52`):
 /// an active `Admin` may close their own account only when at least one other active
 /// `Admin` exists (`active_admin_count > 1`). Inactive admins and ordinary users are not blocked.
@@ -480,6 +500,27 @@ mod tests {
                             !is_demoting_last_active_admin,
                             "target_role={target_role:?} status={target_status:?} new_role={new_role:?} count={count}"
                         );
+                        for require_mfa in [false, true] {
+                            for target_has_mfa in [false, true] {
+                                let is_last_mfa_blocked = require_mfa
+                                    && target_role == Role::Admin
+                                    && target_status == AccountStatus::Active
+                                    && target_has_mfa
+                                    && new_role == Role::User
+                                    && count <= 1;
+                                assert_eq!(
+                                    can_demote_active_mfa_admin(
+                                        require_mfa,
+                                        target_role,
+                                        target_status,
+                                        target_has_mfa,
+                                        new_role,
+                                        count
+                                    ),
+                                    !is_last_mfa_blocked
+                                );
+                            }
+                        }
                     }
                 }
             }

@@ -139,6 +139,7 @@ impl AvatarUploadStatusView {
 pub struct EmailOwnershipPolicyView {
     pub require_email_ownership_for_password_reset: bool,
     pub require_email_ownership_for_event_emails: bool,
+    pub require_mfa_for_admins: bool,
 }
 
 impl EmailOwnershipPolicyView {
@@ -149,6 +150,7 @@ impl EmailOwnershipPolicyView {
                 .require_email_ownership_for_password_reset,
             require_email_ownership_for_event_emails: policy
                 .require_email_ownership_for_event_emails,
+            require_mfa_for_admins: policy.require_mfa_for_admins,
         }
     }
 }
@@ -197,6 +199,10 @@ pub struct UserView {
     /// Decimal string representation of `users.avatar_version` to avoid JS precision loss.
     pub avatar_version: String,
     pub avatar: Option<AvatarView>,
+    pub mfa_enabled: bool,
+    pub mfa_enabled_at: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mfa_recovery_codes_remaining: Option<u32>,
 }
 
 /// Response of `POST /api/v1/me/email-change` (`API-87`).
@@ -240,7 +246,18 @@ impl UserView {
             ),
             avatar_version: user.avatar_version.to_string(),
             avatar: avatar.and_then(|a| AvatarView::from_model(user.pid, a)),
+            mfa_enabled: user.mfa_enabled_at.is_some(),
+            mfa_enabled_at: user.mfa_enabled_at.map(rfc3339),
+            mfa_recovery_codes_remaining: None,
         }
+    }
+
+    /// Attach the remaining unused single-use recovery code count (populated on `API-08`,
+    /// `API-107`, and `API-109`).
+    #[must_use]
+    pub const fn with_mfa_recovery_codes_remaining(mut self, remaining: u32) -> Self {
+        self.mfa_recovery_codes_remaining = Some(remaining);
+        self
     }
 
     /// Build a `UserView` with an optional active avatar attached.

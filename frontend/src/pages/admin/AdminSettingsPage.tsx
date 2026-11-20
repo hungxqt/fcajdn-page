@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { ShieldAlert, ShieldCheck } from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
@@ -22,6 +23,7 @@ const SETTING_LABELS: Record<EmailOwnershipPolicyKey, string> = {
     'Yêu cầu xác minh email khi khôi phục mật khẩu',
   require_email_ownership_for_event_emails:
     'Yêu cầu xác minh email để nhận thông báo sự kiện',
+  require_mfa_for_admins: 'Bắt buộc xác thực hai yếu tố (2FA) cho Quản trị viên',
 };
 
 function formatToggleTransition(oldValue: boolean, newValue: boolean): string {
@@ -35,6 +37,7 @@ export function AdminSettingsPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [savingKey, setSavingKey] = useState<EmailOwnershipPolicyKey | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [callerMfaRequired, setCallerMfaRequired] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
 
   const reqSeqRef = useRef(0);
@@ -108,6 +111,7 @@ export function AdminSettingsPage() {
     inFlightRef.current = true;
     setSavingKey(key);
     setSaveError(null);
+    setCallerMfaRequired(false);
     setSaveSuccess(null);
 
     const nextValue = !settings[key];
@@ -119,7 +123,11 @@ export function AdminSettingsPage() {
         `Đã cập nhật "${SETTING_LABELS[key]}" thành ${updated[key] ? 'Đang bật' : 'Đang tắt'}.`,
       );
     } catch (err) {
-      setSaveError(getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.code === 'caller_mfa_required_first') {
+        setCallerMfaRequired(true);
+      } else {
+        setSaveError(getFriendlyErrorMessage(err));
+      }
       if (err instanceof ApiError && err.status === 403) {
         await refreshUser().catch(() => {});
       }
@@ -159,8 +167,10 @@ export function AdminSettingsPage() {
 
   const resetRequired = settings.require_email_ownership_for_password_reset;
   const eventEmailsRequired = settings.require_email_ownership_for_event_emails;
+  const adminMfaRequired = Boolean(settings.require_mfa_for_admins);
   const isSavingReset = savingKey === 'require_email_ownership_for_password_reset';
   const isSavingEventEmails = savingKey === 'require_email_ownership_for_event_emails';
+  const isSavingAdminMfa = savingKey === 'require_mfa_for_admins';
 
   return (
     <div className="flex flex-col gap-5">
@@ -179,6 +189,19 @@ export function AdminSettingsPage() {
         ) : null}
       </div>
 
+      {callerMfaRequired ? (
+        <Alert tone="warning" title="Cần kích hoạt 2FA cho tài khoản của bạn trước">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span>
+              Bạn cần bật xác thực hai yếu tố (2FA) cho tài khoản Quản trị viên của chính mình
+              trước khi bắt buộc chính sách này cho toàn bộ Quản trị viên.
+            </span>
+            <Link to="/me#mfa-security" className="btn btn-secondary btn-sm">
+              Thiết lập 2FA ngay
+            </Link>
+          </div>
+        </Alert>
+      ) : null}
       {saveError ? (
         <Alert tone="destructive" title="Không thể lưu cài đặt">
           {saveError}
@@ -303,6 +326,45 @@ export function AdminSettingsPage() {
             aria-busy={isSavingEventEmails || undefined}
             disabled={savingKey !== null}
             onClick={() => void handleToggle('require_email_ownership_for_event_emails')}
+          >
+            <span className="switch-thumb" aria-hidden="true" />
+          </button>
+        </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="setting-admin-mfa-label" className="section-title m-0">
+                {SETTING_LABELS.require_mfa_for_admins}
+              </h2>
+              <Badge tone={adminMfaRequired ? 'ink' : 'neutral'}>
+                {adminMfaRequired ? (
+                  <ShieldCheck size={13} aria-hidden="true" />
+                ) : (
+                  <ShieldAlert size={13} aria-hidden="true" />
+                )}
+                {adminMfaRequired ? 'Đang bật' : 'Đang tắt'}
+              </Badge>
+            </div>
+            <p id="setting-admin-mfa-desc" className="text-sm text-muted mt-2 mb-0">
+              Khi bật, mọi tài khoản Quản trị viên phải kích hoạt xác thực hai yếu tố (2FA / TOTP)
+              trước khi truy cập khu vực quản trị. Quản trị viên cuối cùng đang bật 2FA không thể tự
+              tắt 2FA hoặc bị hạ quyền.
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            className="switch-control"
+            aria-checked={adminMfaRequired}
+            aria-labelledby="setting-admin-mfa-label"
+            aria-describedby="setting-admin-mfa-desc"
+            aria-busy={isSavingAdminMfa || undefined}
+            disabled={savingKey !== null}
+            onClick={() => void handleToggle('require_mfa_for_admins')}
           >
             <span className="switch-thumb" aria-hidden="true" />
           </button>

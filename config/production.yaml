@@ -2,8 +2,8 @@
 #
 # Anything that is a secret or an address takes no default: `get_env(name="X")`
 # without `default` fails at boot when X is unset. Required variables:
-#   DATABASE_URL, QUEUE_URL, JWT_SECRET, UNSUBSCRIBE_TOKEN_SECRET, HOST, FRONTEND_URL,
-#   MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN,
+#   DATABASE_URL, QUEUE_URL, JWT_SECRET, UNSUBSCRIBE_TOKEN_SECRET, MFA_ENCRYPTION_KEY,
+#   HOST, FRONTEND_URL, MAILER_HOST, MAILER_USER, MAILER_PASSWORD, MAIL_FROM, MAIL_DOMAIN,
 #   STORAGE_BUCKET, STORAGE_REGION, STORAGE_ACCESS_KEY_ID, STORAGE_SECRET_ACCESS_KEY,
 #   STORAGE_PUBLIC_ORIGIN
 # Run with LOCO_ENV=production.
@@ -177,6 +177,10 @@ settings:
     password_reset_ttl_minutes: 30
     email_resend_cooldown_seconds: 60
     auth_request_max_age_minutes: 60
+    mfa_encryption_key: <%= get_env(name="MFA_ENCRYPTION_KEY") %>
+    mfa_issuer: "EventHub"
+    mfa_challenge_ttl_seconds: 300
+    mfa_setup_ttl_minutes: 30
   auth_email:
     max_retries: 3
     retry_backoff_seconds: 30

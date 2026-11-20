@@ -12,7 +12,7 @@ use loco_rs::{app::AppContext, controller::extractor::auth::JWTWithUser, Error};
 use crate::{
     authz::{AccountStatus, Actor, Role},
     errors::AppError,
-    models::users,
+    models::{email_ownership_policies, users},
 };
 
 /// An authenticated, active user whose token has not been revoked.
@@ -82,6 +82,13 @@ where
         let current = CurrentUser::from_request_parts(parts, state).await?;
         if current.actor.role != Role::Admin {
             return Err(AppError::Forbidden.into());
+        }
+        let ctx = AppContext::from_ref(state);
+        let policy = email_ownership_policies::Model::load_effective(&ctx.db)
+            .await
+            .map_err(|e| Error::from(AppError::from(e)))?;
+        if policy.require_mfa_for_admins && current.user.mfa_enabled_at.is_none() {
+            return Err(AppError::AdminMfaEnrollmentRequired.into());
         }
         Ok(Self(current))
     }

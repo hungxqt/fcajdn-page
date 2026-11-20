@@ -530,6 +530,8 @@ async fn login_returns_token_and_public_user_view() {
                 "email_ownership",
                 "email_verified",
                 "id",
+                "mfa_enabled",
+                "mfa_enabled_at",
                 "name",
                 "pending_email_change",
                 "role",

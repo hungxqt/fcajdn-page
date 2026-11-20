@@ -39,6 +39,7 @@ x-app-env: &app-env
   LOG_LEVEL: ${LOG_LEVEL:-info}
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
   UNSUBSCRIBE_TOKEN_SECRET: ${UNSUBSCRIBE_TOKEN_SECRET:?set UNSUBSCRIBE_TOKEN_SECRET}
+  MFA_ENCRYPTION_KEY: ${MFA_ENCRYPTION_KEY:?set MFA_ENCRYPTION_KEY}
   # DATABASE_URL: least-privilege DML role. QUEUE_URL: the queue owner. TLS defaults to `require`.
   DATABASE_URL: postgres://app_runtime:${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}
   QUEUE_URL: postgres://app_queue:${APP_QUEUE_PASSWORD:?set APP_QUEUE_PASSWORD}@${DB_HOST:-postgres}:${DB_PORT:-5432}/${POSTGRES_DB:-event_platform}?sslmode=${DB_SSLMODE:-require}

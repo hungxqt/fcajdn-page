@@ -35,6 +35,7 @@ async fn singleton_missing_defaults_to_true_true_and_db_error_fails_closed() {
         EmailOwnershipPolicy {
             require_email_ownership_for_password_reset: true,
             require_email_ownership_for_event_emails: true,
+            require_mfa_for_admins: false,
         }
     );
 
