@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
-import { Checkbox } from '../../components/ui/Checkbox';
+import { Input } from '../../components/ui/Input';
 import { Label } from '../../components/ui/Label';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
@@ -126,10 +126,12 @@ export function RegisterPage() {
           />
 
           <div className="flex! items-center! gap-2!">
-            <Checkbox
+            <Input
               id="reg-subscribe"
+              type="checkbox"
+              className="size-7! w-auto! p-0!"
               checked={subscribe}
-              onCheckedChange={(checked) => setSubscribe(checked === true)}
+              onChange={(event) => setSubscribe(event.target.checked)}
             />
             <Label htmlFor="reg-subscribe">
               Nhận email thông báo khi có sự kiện mới được công bố

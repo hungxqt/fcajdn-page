@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { TextInput, TextareaField } from '../ui/FormFields';
-import { Checkbox } from '../ui/Checkbox';
+import { Input } from '../ui/Input';
 import { Label } from '../ui/Label';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
@@ -209,11 +209,13 @@ export function SubmissionForm({
       <fieldset className="form-stack card card-compact" aria-describedby="share-slides-help">
         <legend className="font-semibold">Chia sẻ tài liệu trình bày (tùy chọn)</legend>
         <div className="flex! items-start! gap-2!">
-          <Checkbox
+          <Input
+            type="checkbox"
             id="speaker_share_slides"
+            className="size-7! w-auto! p-0!"
             checked={speakerShareSlides}
             disabled={submitting}
-            onCheckedChange={(checked) => setSpeakerShareSlides(checked === true)}
+            onChange={(event) => setSpeakerShareSlides(event.target.checked)}
           />
           <Label htmlFor="speaker_share_slides">
             Cho phép chia sẻ tệp slide với người tham dự đã xác nhận sau khi sự kiện bắt đầu (cần
@@ -230,12 +232,14 @@ export function SubmissionForm({
         <fieldset className="form-stack card card-compact" aria-describedby="fallback-help">
           <legend className="font-semibold">Dự phòng tham dự (tùy chọn)</legend>
           <div className="flex! items-start! gap-2!">
-            <Checkbox
+            <Input
+              type="checkbox"
               id="attendee_fallback_requested"
+              className="size-7! w-auto! p-0!"
               checked={fallbackRequested}
               disabled={fallbackLocked || submitting}
-              onCheckedChange={(checked) => {
-                const requested = checked === true;
+              onChange={(event) => {
+                const requested = event.target.checked;
                 setFallbackRequested(requested);
                 if (!requested) {
                   setLocalErrors(withoutFallbackError);

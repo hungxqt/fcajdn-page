@@ -56,10 +56,10 @@ const badgeVariants = cva(
   {
     variants: {
       tone: {
-        neutral: 'border-border-hairline bg-surface-muted text-text-default',
-        ink: 'border-action-primary bg-action-primary text-text-inverse',
-        outline: 'border-border-default bg-surface-base text-text-default',
-        destructive: 'border-status-error-ring bg-status-error-surface text-status-error-text',
+        neutral: 'border-border-hairline! bg-surface-muted! text-text-default!',
+        ink: 'border-action-primary! bg-action-primary! text-text-inverse!',
+        outline: 'border-border-default! bg-surface-base! text-text-default!',
+        destructive: 'border-status-error-ring! bg-status-error-surface! text-status-error-text!',
       },
     },
     defaultVariants: {
@@ -75,7 +75,8 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement>, VariantProp
 
 export function Badge({ children, tone = 'neutral', className, ...rest }: BadgeProps) {
   return (
-    <span className={cn(badgeVariants({ tone }), className)} data-slot="badge" {...rest}>
+    <span
+      className={cn(badgeVariants({ tone }), 'badge', `badge-${tone}`, className)} data-slot="badge" {...rest}>
       {children}
     </span>
   );
