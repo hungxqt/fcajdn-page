@@ -487,7 +487,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
     // Self-rating session is blocked in UI
     expect(
-      screen.getByText(/Bạn là diễn giả của phiên trình bày này nên không thể tự đánh giá/i),
+      await screen.findByText(/Bạn là diễn giả của phiên trình bày này nên không thể tự đánh giá/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
@@ -538,7 +538,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
       { rating: 4, comment: 'Giải thích FOR SHARE rất rõ ràng.' },
     ]);
     expect(await screen.findByRole('button', { name: 'Cập nhật đánh giá phiên' })).toBeInTheDocument();
-    expect(activeRender.container.querySelector('main')).toHaveStyle({ paddingBottom: 'calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16))' });
+    expect(activeRender.container.querySelector('[data-slot="event-detail-page"]')).toHaveStyle({ paddingBottom: 'calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16))' });
     activeRender.unmount();
 
     // 2d. Read-only mode when can_submit === false (after 30-day window closes)
@@ -558,7 +558,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     expect(screen.getByText('Nội dung thực chiến rất chất lượng!')).toBeInTheDocument();
     expect(screen.getByText('Giải thích FOR SHARE rất rõ ràng.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Cập nhật đánh giá/i })).not.toBeInTheDocument();
-    expect(readOnlyRender.container.querySelector('main')).toHaveStyle({ paddingBottom: 'calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16))' });
+    expect(readOnlyRender.container.querySelector('[data-slot="event-detail-page"]')).toHaveStyle({ paddingBottom: 'calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16))' });
   }, 10000);
 
   it('renders SpeakerFeedbackSummaryCard (API-81) on MySubmissionDetailPage with CSP-safe <progress> bars, empty/threshold states, and strictly anonymized comments', async () => {

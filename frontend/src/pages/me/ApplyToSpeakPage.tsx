@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Alert } from '../../components/ui/Alert';
-import { Button, buttonVariants } from '../../components/ui/Button';
+import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SpeakerWizardStepper } from '../../components/events/SpeakerWizardStepper';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { cn } from '../../lib/utils';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 export function ApplyToSpeakPage() {
@@ -55,7 +54,7 @@ export function ApplyToSpeakPage() {
     return (
       <Card className="mx-auto max-w-reading-max">
         <Alert tone="destructive">{loadError || 'Không tìm thấy sự kiện.'}</Alert>
-        <Link to="/events" className={cn(buttonVariants({ variant: 'primary' }), 'mt-5')}>Quay lại Sự kiện</Link>
+        <Button asChild className="ui-mt-6 text-text-inverse!"><Link to="/events">Quay lại Sự kiện</Link></Button>
       </Card>
     );
   }
@@ -66,20 +65,20 @@ export function ApplyToSpeakPage() {
   const quotaFull = event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
 
   return (
-    <main className="mx-auto grid w-full max-w-container-max grid-cols-4 gap-ext-16 px-ext-16 pb-ext-64 pt-7 md:grid-cols-8 md:px-7 lg:grid-cols-12 lg:px-ext-32">
-      <div className="col-span-4 flex flex-col gap-6 md:col-span-6 md:col-start-2 lg:col-span-6 lg:col-start-4">
+    <div data-slot="speaker-apply-page" className="mx-auto grid w-full max-w-container-max grid-cols-4 gap-ext-16 px-ext-16 pb-ext-64 pt-7 md:grid-cols-8 md:px-7 lg:grid-cols-12 lg:px-ext-32">
+      <div className="col-span-4 ui-flex ui-flex-col ui-gap-6 md:col-span-6 md:col-start-2 lg:col-span-6 lg:col-start-4">
         <header>
-          <Link to={`/events/${event.id}`} className="inline-flex min-h-8 items-center rounded-sm text-sm text-text-muted underline underline-offset-4 focus-visible:shadow-focus">Quay lại chi tiết sự kiện</Link>
-          <h1 className="mt-4 mb-0 text-[length:var(--typography-heading-lg-font-size)] font-semibold leading-heading-lg tracking-heading-lg text-text-strong sm:text-[length:var(--typography-display-lg-font-size)] sm:leading-display-lg sm:tracking-display-lg">Gửi đề xuất diễn giả</h1>
-          <p className="mt-3 mb-0 break-words text-text-muted">{event.title}</p>
+          <Link to={`/events/${event.id}`} className="ui-flex min-h-8 ui-items-center rounded-sm text-sm text-text-muted underline underline-offset-4 focus-visible:shadow-focus">Quay lại chi tiết sự kiện</Link>
+          <h1 className="ui-mt-4 mb-0! text-[length:var(--typography-heading-lg-font-size)] font-semibold leading-heading-lg tracking-heading-lg text-text-strong sm:text-[length:var(--typography-display-lg-font-size)] sm:leading-display-lg sm:tracking-display-lg">Gửi đề xuất diễn giả</h1>
+          <p className="ui-mt-4 mb-0! break-words text-text-muted">{event.title}</p>
         </header>
 
         {activeAttendee ? (
-          <Card><Alert tone="warning" title="Không thể nộp đề xuất diễn giả lúc này">Bạn đang có đơn đăng ký tham dự chờ duyệt cho sự kiện này. Hãy quản lý đơn hiện tại trước khi đổi vai trò.</Alert><Link to="/me/participations" className={cn(buttonVariants({ variant: 'primary' }), 'mt-5')}>Mở tham gia của tôi</Link></Card>
+          <Card><Alert tone="warning" title="Không thể nộp đề xuất diễn giả lúc này">Bạn đang có đơn đăng ký tham dự chờ duyệt cho sự kiện này. Hãy quản lý đơn hiện tại trước khi đổi vai trò.</Alert><Button asChild className="ui-mt-6 text-text-inverse!"><Link to="/me/participations">Mở tham gia của tôi</Link></Button></Card>
         ) : activeSpeaker && participation?.submission_id ? (
-          <Card><Alert tone="info" title="Bạn đã có đề xuất cho sự kiện này">Mở bài nộp hiện tại để xem trạng thái hoặc chỉnh sửa.</Alert><Link to={`/me/submissions/${participation.submission_id}`} className={cn(buttonVariants({ variant: 'primary' }), 'mt-5')}>Mở bài nộp</Link></Card>
+          <Card><Alert tone="info" title="Bạn đã có đề xuất cho sự kiện này">Mở bài nộp hiện tại để xem trạng thái hoặc chỉnh sửa.</Alert><Button asChild className="ui-mt-6 text-text-inverse!"><Link to={`/me/submissions/${participation.submission_id}`}>Mở bài nộp</Link></Button></Card>
         ) : quotaFull ? (
-          <Card><Alert tone="destructive">Sự kiện đã đủ số lượng diễn giả tối đa.</Alert><Button className="mt-5" onClick={() => navigate(`/events/${event.id}`)}>Quay lại sự kiện</Button></Card>
+          <Card><Alert tone="destructive">Sự kiện đã đủ số lượng diễn giả tối đa.</Alert><Button className="ui-mt-6" onClick={() => navigate(`/events/${event.id}`)}>Quay lại sự kiện</Button></Card>
         ) : (
           <Card className="p-6!">
             <SpeakerWizardStepper
@@ -97,6 +96,6 @@ export function ApplyToSpeakPage() {
           </Card>
         )}
       </div>
-    </main>
+    </div>
   );
 }

@@ -1,10 +1,9 @@
 import { Link } from 'react-router-dom';
 import { Calendar, Mic, Ticket } from 'lucide-react';
 import { Alert } from '../ui/Alert';
-import { Button, buttonVariants } from '../ui/Button';
+import { Button } from '../ui/Button';
 import { Badge } from '../ui/Card';
 import { EventActionCard } from './EventActionCard';
-import { cn } from '../../lib/utils';
 import {
   EXTRA_SLOT_PENDING_NOTICE,
   registrationStatusBadgeTone,
@@ -55,55 +54,51 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
   } = props;
 
   const disabledAction = (label: string, reason: string) => (
-    <div className="flex flex-col gap-2">
+    <div className="ui-flex ui-flex-col ui-gap-2">
       <Button disabled aria-disabled="true">{label}</Button>
-      <p className="m-0 text-sm text-text-muted">{reason}</p>
+      <p className="ui-m-0 text-sm text-text-muted">{reason}</p>
     </div>
   );
 
   const renderActions = () => {
     if (!user) {
       return isPublished ? (
-        <div className="flex flex-col gap-2">
-          <Link
-            to="/login"
-            state={{ from: locationPathWithSearch }}
-            className={cn(buttonVariants({ variant: 'primary' }), 'min-h-11')}
-          >
-            Đăng nhập để đăng ký
-          </Link>
-          <p className="m-0 text-sm text-text-muted">Bạn cần đăng nhập trước khi đăng ký.</p>
+        <div className="ui-flex ui-flex-col ui-gap-2">
+          <Button asChild className="text-text-inverse!">
+            <Link to="/login" state={{ from: locationPathWithSearch }}>
+              Đăng nhập để đăng ký
+            </Link>
+          </Button>
+          <p className="ui-m-0 text-sm text-text-muted">Bạn cần đăng nhập trước khi đăng ký.</p>
         </div>
       ) : disabledAction('Đã đóng', 'Sự kiện hiện không mở đăng ký.');
     }
 
     if (hasConfirmedAttendee) {
       return (
-        <div className="flex flex-col gap-3">
+        <div className="ui-flex ui-flex-col ui-gap-3">
           <Badge tone={registrationStatusBadgeTone(confirmedEffectiveStatus)}>
             <Ticket className="size-3" aria-hidden="true" />
             {registrationStatusLabel(confirmedEffectiveStatus, 'registered')}
           </Badge>
-          <Link to="/me/participations" className={cn(buttonVariants({ variant: 'primary' }), 'min-h-11')}>
-            Mở vé QR
-          </Link>
+          <Button asChild className="text-text-inverse!"><Link to="/me/participations">Mở vé QR</Link></Button>
           {isPublished && !cancelWindowClosed ? (
             <Button variant="destructive-outline" onClick={onOpenCancelConfirm}>Hủy đăng ký tham dự</Button>
-          ) : <p className="m-0 text-sm text-text-muted">Đã quá hạn hủy đăng ký.</p>}
+          ) : <p className="ui-m-0 text-sm text-text-muted">Đã quá hạn hủy đăng ký.</p>}
         </div>
       );
     }
 
     if (hasWaitlisted) {
       return (
-        <div className="flex flex-col gap-3">
+        <div className="ui-flex ui-flex-col ui-gap-3">
           <Badge tone={registrationStatusBadgeTone(waitlistEffectiveStatus)}>
             {registrationStatusLabel(waitlistEffectiveStatus, 'waitlisted')}
           </Badge>
-          <p className="m-0 text-sm font-medium text-text-strong" role="status">
+          <p className="ui-m-0 text-sm font-medium text-text-strong" role="status">
             Bạn đang ở vị trí {participation?.waitlist_position ?? '—'} trong danh sách chờ
           </p>
-          <p className="m-0 text-sm text-text-muted">{WAITLIST_NOTICE}</p>
+          <p className="ui-m-0 text-sm text-text-muted">{WAITLIST_NOTICE}</p>
           {isPublished && !withdrawWindowClosed && waitlistEffectiveStatus === 'waitlisted' ? (
             <Button variant="outline" onClick={onOpenCancelConfirm}>Rời danh sách chờ</Button>
           ) : null}
@@ -113,7 +108,7 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
 
     if (hasPendingAttendee) {
       return (
-        <div className="flex flex-col gap-3">
+        <div className="ui-flex ui-flex-col ui-gap-3">
           <Badge tone={registrationStatusBadgeTone(pendingEffectiveStatus)}>
             {registrationStatusLabel(pendingEffectiveStatus, 'pending')}
           </Badge>
@@ -144,12 +139,10 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
               ? 'Xem phản hồi'
               : submissionStatusLabel(participation.status);
       return (
-        <div className="flex flex-col gap-3">
+        <div className="ui-flex ui-flex-col ui-gap-3">
           <Badge tone={submissionStatusBadgeTone(participation.status)}><Mic className="size-3" aria-hidden="true" />Diễn giả: {submissionStatusLabel(participation.status)}</Badge>
           {participation.submission_id ? (
-            <Link to={`/me/submissions/${participation.submission_id}`} className={cn(buttonVariants({ variant: 'primary' }), 'min-h-11')}>
-              {speakerLabel}
-            </Link>
+            <Button asChild className="text-text-inverse!"><Link to={`/me/submissions/${participation.submission_id}`}>{speakerLabel}</Link></Button>
           ) : disabledAction(speakerLabel, 'Không tìm thấy mã bài nộp để mở chi tiết.')}
         </div>
       );
@@ -163,7 +156,7 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
     }
 
     return (
-      <div className="flex flex-col gap-3">
+      <div className="ui-flex ui-flex-col ui-gap-3">
         {lastClosedReg ? (
           <Alert tone={lastClosedReg.status === 'rejected' ? 'destructive' : 'info'}>
             {lastClosedReg.status === 'rejected' ? 'Đơn trước đây đã bị từ chối. Bạn có thể nộp đơn mới.' : 'Bạn đã hủy đơn trước đó.'}
@@ -179,13 +172,11 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
           </Button>
         ) : disabledAction(event.seats_remaining <= 0 ? 'Đã đóng' : 'Đã đóng đăng ký', event.seats_remaining <= 0 ? 'Sự kiện đã đủ chỗ.' : 'Cổng đăng ký đã đóng.')}
         {canSpeak ? (
-          <Link to={`/events/${event.id}/apply`} className={cn(buttonVariants({ variant: 'outline' }), 'min-h-11')}>
-            Nộp bài Speaker
-          </Link>
+          <Button asChild variant="outline"><Link to={`/events/${event.id}/apply`}>Nộp bài Speaker</Link></Button>
         ) : event.speaker_application_window.enabled ? (
-          <div className="flex flex-col gap-2">
+          <div className="ui-flex ui-flex-col ui-gap-2">
             <Button variant="outline" disabled aria-disabled="true">{speakerQuotaFull ? 'Đã đủ diễn giả' : 'Đã đóng nhận bài'}</Button>
-            <p className="m-0 text-sm text-text-muted">Đợt nhận đề xuất đã đóng.</p>
+            <p className="ui-m-0 text-sm text-text-muted">Đợt nhận đề xuất đã đóng.</p>
           </div>
         ) : null}
         {canAttend && canSpeak ? (

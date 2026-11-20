@@ -55,8 +55,8 @@ export function RegistrationApplicationModal({
         </>
       }
     >
-      <form id="registration-apply-form" className="flex flex-col gap-5" onSubmit={handleSubmit} noValidate>
-        <p className="m-0 text-text-muted">Sự kiện: <strong className="text-text-strong">{eventTitle}</strong></p>
+      <form id="registration-apply-form" className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
+        <p className="ui-m-0 text-text-muted">Sự kiện: <strong className="text-text-strong">{eventTitle}</strong></p>
         {notice ? <Alert tone="warning">{notice}</Alert> : null}
         {mode === 'waitlist' ? <Alert tone="info">{WAITLIST_NOTICE}</Alert> : null}
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}

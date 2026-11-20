@@ -96,7 +96,7 @@ export function EventBannerImage({
     if (!showPlaceholder) return null;
     return (
       <div className={frameClass}>
-        <div className="flex aspect-video w-full items-center justify-center text-sm text-text-muted">{placeholderLabel}</div>
+        <div data-slot="event-banner-placeholder" className="ui-flex aspect-video w-full ui-items-center justify-center! text-sm text-text-muted">{placeholderLabel}</div>
       </div>
     );
   }
@@ -114,7 +114,7 @@ export function EventBannerImage({
         : 'Đang tải ảnh bìa sự kiện...';
     return (
       <div className={frameClass}>
-        <div className="flex aspect-video w-full items-center justify-center text-sm text-text-muted">{label}</div>
+        <div data-slot="event-banner-placeholder" className="ui-flex aspect-video w-full ui-items-center justify-center! text-sm text-text-muted">{label}</div>
       </div>
     );
   }
@@ -122,7 +122,7 @@ export function EventBannerImage({
   if (failedImgSrc === resolvedSrc) {
     return (
       <div className={frameClass}>
-        <div className="flex aspect-video w-full items-center justify-center text-sm text-text-muted">Ảnh bìa sự kiện hiện không khả dụng</div>
+        <div data-slot="event-banner-placeholder" className="ui-flex aspect-video w-full ui-items-center justify-center! text-sm text-text-muted">Ảnh bìa sự kiện hiện không khả dụng</div>
       </div>
     );
   }

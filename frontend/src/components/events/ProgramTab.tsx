@@ -20,7 +20,7 @@ export function ProgramTab({
   onRetry?: () => void;
 }) {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="ui-flex ui-flex-col ui-gap-4">
       <AgendaList
         eventId={eventId ?? ''}
         program={program}

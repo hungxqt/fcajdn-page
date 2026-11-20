@@ -43,34 +43,34 @@ interface EventActionCardProps {
 
 export function EventActionCard({ event, children }: EventActionCardProps) {
   return (
-    <Card className="flex flex-col gap-6 p-6!" data-slot="event-action-card">
-      <h2 className="m-0 text-xl font-semibold tracking-heading-md text-text-strong">
+    <Card className="ui-flex ui-flex-col ui-gap-6 p-6!" data-slot="event-action-card">
+      <h2 className="ui-m-0 text-xl font-semibold tracking-heading-md text-text-strong">
         Tham gia sự kiện
       </h2>
 
-      <dl className="m-0 flex flex-col gap-4 text-sm">
-        <div className="grid grid-cols-[24px_1fr] gap-3">
-          <CalendarDays className="mt-1 size-ext-16" aria-hidden="true" />
+      <dl className="ui-m-0 ui-flex ui-flex-col ui-gap-4 text-sm">
+        <div className="grid grid-cols-[24px_1fr] ui-gap-3">
+          <CalendarDays className="ui-mt-2 size-ext-16" aria-hidden="true" />
           <div>
             <dt className="font-medium text-text-strong">Bắt đầu</dt>
-            <dd className="m-0 font-mono tabular-nums text-text-muted">{formatDateTime(event.starts_at)} GMT+7</dd>
+            <dd className="ui-m-0 font-mono tabular-nums text-text-muted">{formatDateTime(event.starts_at)} GMT+7</dd>
           </div>
         </div>
-        <div className="grid grid-cols-[24px_1fr] gap-3">
-          <Clock3 className="mt-1 size-ext-16" aria-hidden="true" />
+        <div className="grid grid-cols-[24px_1fr] ui-gap-3">
+          <Clock3 className="ui-mt-2 size-ext-16" aria-hidden="true" />
           <div>
             <dt className="font-medium text-text-strong">Kết thúc</dt>
-            <dd className="m-0 font-mono tabular-nums text-text-muted">{formatDateTime(event.ends_at)} GMT+7</dd>
+            <dd className="ui-m-0 font-mono tabular-nums text-text-muted">{formatDateTime(event.ends_at)} GMT+7</dd>
           </div>
         </div>
-        <div className="grid grid-cols-[24px_1fr] gap-3">
-          <MapPin className="mt-1 size-ext-16" aria-hidden="true" />
+        <div className="grid grid-cols-[24px_1fr] ui-gap-3">
+          <MapPin className="ui-mt-2 size-ext-16" aria-hidden="true" />
           <div>
             <dt className="font-medium text-text-strong">Địa điểm</dt>
-            <dd className="m-0 break-words text-text-muted">{eventLocationLabelForViewer(event)}</dd>
+            <dd className="ui-m-0 break-words text-text-muted">{eventLocationLabelForViewer(event)}</dd>
             {event.location.online_url && canViewOnlineUrl(event) ? (
               <a
-                className="mt-2 inline-flex min-h-8 items-center rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"
+                className="ui-mt-2 ui-flex min-h-8 ui-items-center rounded-sm font-medium underline underline-offset-4 focus-visible:shadow-focus"
                 href={event.location.online_url}
                 target="_blank"
                 rel="noreferrer"
@@ -85,17 +85,17 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
       {event.status === 'published' ? (
         <CapacityMeter capacity={event.capacity} seatsRemaining={event.seats_remaining} />
       ) : (
-        <p className="m-0 rounded-md bg-surface-muted p-4 text-sm font-medium text-text-muted" role="status">
+        <p className="ui-m-0 rounded-md bg-surface-muted p-4 text-sm font-medium text-text-muted" role="status">
           {event.status === 'cancelled' ? 'Sự kiện đã hủy, không nhận đăng ký.' : 'Sự kiện đã kết thúc, không nhận đăng ký.'}
         </p>
       )}
       {(event.registration_closes_at || event.cancellation_deadline) ? (
-        <dl className="m-0 flex flex-col gap-2 border-t border-border-hairline pt-4 text-sm">
-          {event.registration_closes_at ? <div className="flex justify-between gap-3"><dt className="text-text-muted">Hạn đăng ký</dt><dd className="m-0 font-mono tabular-nums">{formatEventDateTime(event.registration_closes_at)}</dd></div> : null}
-          {event.cancellation_deadline ? <div className="flex justify-between gap-3"><dt className="text-text-muted">Hạn hủy</dt><dd className="m-0 font-mono tabular-nums">{formatEventDateTime(event.cancellation_deadline)}</dd></div> : null}
+        <dl className="ui-m-0 ui-flex ui-flex-col ui-gap-2 border-t border-border-hairline pt-4 text-sm">
+          {event.registration_closes_at ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Hạn đăng ký</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.registration_closes_at)}</dd></div> : null}
+          {event.cancellation_deadline ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Hạn hủy</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.cancellation_deadline)}</dd></div> : null}
         </dl>
       ) : null}
-      <div className="hidden! flex-col gap-3 border-t border-border-hairline pt-6 md:flex!">{children}</div>
+      <div className="hidden! ui-flex-col ui-gap-3 border-t border-border-hairline pt-6 md:flex!">{children}</div>
     </Card>
   );
 }

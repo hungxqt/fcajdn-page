@@ -45,7 +45,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
 
   if (loading && !program) {
     return (
-      <div className="flex flex-col gap-4" aria-label="Đang tải chương trình">
+      <div className="ui-flex ui-flex-col ui-gap-4" aria-label="Đang tải chương trình">
         {[0, 1].map((item) => (
           <div key={item} className="h-32 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
         ))}
@@ -56,7 +56,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
   if (error) {
     return (
       <Alert tone="destructive">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
           <span>{error}</span>
           <Button variant="outline" size="sm" onClick={onRetry}>Tải lại</Button>
         </div>
@@ -65,20 +65,20 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
   }
 
   if (!program || program.data.length === 0) {
-    return <p className="m-0 text-text-muted">Chương trình sẽ được cập nhật.</p>;
+    return <p className="ui-m-0 text-text-muted">Chương trình sẽ được cập nhật.</p>;
   }
 
   return (
-    <ol className="m-0 flex list-none flex-col gap-4 p-0" data-slot="agenda-list">
+    <ol className="ui-m-0 ui-flex list-none ui-flex-col ui-gap-4 p-0" data-slot="agenda-list">
       {program.data.map((item) => {
         const time = item.session_starts_at && item.session_ends_at
           ? formatSessionTimeSlot(item.session_starts_at, item.session_ends_at, true)
           : 'Chưa xếp khung giờ';
         return (
           <li key={item.submission_id}>
-            <Card className="flex flex-col gap-4">
-              <div className="flex flex-wrap items-center gap-2 text-sm text-text-muted">
-                <span className="inline-flex items-center gap-2 font-mono tabular-nums">
+            <Card className="ui-flex ui-flex-col ui-gap-4">
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 text-sm text-text-muted">
+                <span className="ui-flex ui-items-center ui-gap-2 font-mono tabular-nums">
                   <Clock3 className="size-ext-16" aria-hidden="true" />{time}
                 </span>
                 {item.session_room ? (
@@ -89,12 +89,12 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
                 ) : null}
               </div>
               <div>
-                <h3 className="m-0 break-words text-xl font-semibold tracking-heading-md text-text-strong">{item.topic_title}</h3>
-                <p className="mt-2 mb-0 text-sm font-medium text-text-default">{item.speaker.name}</p>
+                <h3 className="ui-m-0 break-words text-xl font-semibold tracking-heading-md text-text-strong">{item.topic_title}</h3>
+                <p className="ui-mt-2 mb-0! text-sm font-medium text-text-default">{item.speaker.name}</p>
               </div>
               {item.topic_description ? <SafeMarkdown content={item.topic_description} /> : null}
               {item.tags.length ? (
-                <div className="flex flex-wrap gap-2">{item.tags.map((tag) => <Badge key={tag}>#{tag}</Badge>)}</div>
+                <div className="ui-flex ui-flex-wrap ui-gap-2">{item.tags.map((tag) => <Badge key={tag}>#{tag}</Badge>)}</div>
               ) : null}
               {item.shared_slide ? (
                 item.shared_slide.can_download ? (
@@ -108,7 +108,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
                     <Download className="size-ext-16" aria-hidden="true" />
                     Tải tài liệu ({item.shared_slide.file_kind.toUpperCase()} · {formatFileSize(item.shared_slide.size_bytes)})
                   </Button>
-                ) : <p className="m-0 text-sm text-text-muted">Tài liệu trình bày dành cho người tham dự đã xác nhận</p>
+                ) : <p className="ui-m-0 text-sm text-text-muted">Tài liệu trình bày dành cho người tham dự đã xác nhận</p>
               ) : null}
               {slideErrors[item.submission_id] ? <Alert tone="destructive">{slideErrors[item.submission_id]}</Alert> : null}
             </Card>

@@ -10,8 +10,8 @@ export function CapacityMeter({ capacity, seatsRemaining }: CapacityMeterProps) 
   const percent = safeCapacity > 0 ? (occupied / safeCapacity) * 100 : 0;
 
   return (
-    <div className="flex flex-col gap-2" data-slot="capacity-meter">
-      <div className="flex items-center justify-between gap-4 text-sm text-text-muted">
+    <div className="ui-flex ui-flex-col ui-gap-2" data-slot="capacity-meter">
+      <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 text-sm text-text-muted">
         <span>Sức chứa</span>
         <strong className="font-mono tabular-nums text-text-strong">
           Còn {safeRemaining}/{safeCapacity} chỗ
