@@ -34,6 +34,8 @@ import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
 import { AdminHealthPage } from './pages/admin/AdminHealthPage';
 import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+import { Toaster } from './components/ui/shadcn/sonner';
+import { TooltipProvider } from './components/ui/shadcn/tooltip';
 
 export function AppRoutes() {
   return (
@@ -275,8 +277,11 @@ export function AppRoutes() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppRoutes />
-    </AuthProvider>
+    <TooltipProvider>
+      <AuthProvider>
+        <AppRoutes />
+        <Toaster position="bottom-right" />
+      </AuthProvider>
+    </TooltipProvider>
   );
 }

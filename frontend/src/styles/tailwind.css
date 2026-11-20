@@ -194,3 +194,95 @@
 .inline-flex:not([data-slot]) {
   display: revert;
 }
+
+/* Phase 2 primitives use scoped helpers so unlayered legacy utilities cannot win. */
+.ui-flex { display: flex; }
+.ui-flex-col { display: flex; flex-direction: column; }
+.ui-flex-wrap { flex-wrap: wrap; }
+.ui-flex-1 { flex: 1 1 0%; }
+.ui-items-center { align-items: center; }
+.ui-items-start { align-items: flex-start; }
+.ui-justify-between { justify-content: space-between; }
+.ui-justify-end { justify-content: flex-end; }
+.ui-gap-1 { gap: var(--spacing-1); }
+.ui-gap-2 { gap: var(--spacing-2); }
+.ui-gap-3 { gap: var(--spacing-3); }
+.ui-gap-4 { gap: var(--spacing-4); }
+.ui-gap-6 { gap: var(--spacing-6); }
+.ui-mt-2 { margin-top: var(--spacing-2); }
+.ui-mt-4 { margin-top: var(--spacing-4); }
+.ui-mt-6 { margin-top: var(--spacing-6); }
+.ui-mb-4 { margin-bottom: var(--spacing-4); }
+.ui-m-0 { margin: 0; }
+.ui-w-full { width: 100%; }
+.ui-text-sm { font-size: var(--typography-body-sm-font-size); line-height: var(--typography-body-sm-line-height); }
+.ui-text-xs { font-size: var(--typography-caption-font-size); line-height: var(--typography-caption-line-height); }
+.ui-font-medium { font-weight: var(--typography-label-md-font-weight); }
+.ui-font-semibold { font-weight: var(--typography-heading-md-font-weight); }
+
+/* Functional glass materials. Keep these off content surfaces. */
+.glass {
+  background-color: var(--color-glass-bg);
+  border-color: var(--color-glass-border);
+  backdrop-filter: blur(var(--blur-lg));
+  transition-duration: var(--motion-instant);
+  transition-property: background-color, border-color, box-shadow;
+  transition-timing-function: ease-out;
+}
+
+.glass-strong,
+[data-slot="select-content"] {
+  background-color: var(--color-glass-bg-strong);
+  border-color: var(--color-glass-border);
+  backdrop-filter: blur(var(--blur-md));
+  transition-duration: var(--motion-instant);
+  transition-property: background-color, border-color, box-shadow;
+  transition-timing-function: ease-out;
+}
+
+.glass-scrim {
+  background-color: var(--color-glass-scrim);
+  backdrop-filter: blur(var(--blur-sm));
+  transition-duration: var(--motion-instant);
+  transition-property: opacity;
+  transition-timing-function: ease-out;
+}
+
+@supports not (backdrop-filter: blur(1px)) {
+  .glass,
+  .glass-strong,
+  [data-slot="select-content"] {
+    background-color: var(--color-glass-fallback);
+  }
+
+  .glass,
+  .glass-strong,
+  .glass-scrim,
+  [data-slot="select-content"] {
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass,
+  .glass-strong,
+  [data-slot="select-content"] {
+    background-color: var(--color-glass-fallback);
+  }
+
+  .glass,
+  .glass-strong,
+  .glass-scrim,
+  [data-slot="select-content"] {
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glass,
+  .glass-strong,
+  .glass-scrim,
+  [data-slot="select-content"] {
+    transition: none;
+  }
+}
