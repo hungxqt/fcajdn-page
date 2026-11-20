@@ -1,5 +1,9 @@
 //! Endpoints #11 to #13 and the signup opt-in (design 8.4, 7.2, 10.6, TC-AUTH-05).
 
+use axum::{
+    body::Bytes,
+    http::{header, Method},
+};
 use event_platform::{
     app::App,
     models::_entities::{notification_preferences, users},
@@ -12,10 +16,11 @@ use serde_json::{json, Value};
 use serial_test::serial;
 use uuid::Uuid;
 
-use crate::support::{by_email, create_user, execute, login, TEST_PASSWORD};
+use crate::support::{by_email, create_user, execute, log_capture, login, TEST_PASSWORD};
 
 const PREFS: &str = "/api/v1/me/notification-preferences";
 const UNSUBSCRIBE: &str = "/api/v1/notification-preferences/unsubscribe";
+const UNSUBSCRIBE_ONE_CLICK: &str = "/api/v1/notification-preferences/unsubscribe-one-click";
 const REGISTER: &str = "/api/v1/auth/register";
 
 fn json_body(text: &str) -> Value {
@@ -523,6 +528,284 @@ async fn a_token_only_unsubscribes_its_own_user() {
         assert_eq!(status, 200);
         assert!(!rows(&ctx, a.id).await[0].email_enabled);
         assert!(rows(&ctx, b.id).await[0].email_enabled);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn api112_one_click_form_urlencoded_and_charset_opt_out_idempotency_and_headers() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "oc-form@example.com", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "INSERT INTO notification_preferences (user_id, notification_type, email_enabled, consented_at) \
+             VALUES ($1, 'event_published', true, now() - interval '1 day')",
+            vec![user.id.into()],
+        )
+        .await;
+        let before = rows(&ctx, user.id).await.pop().unwrap();
+        let token = unsubscribe_tokens::issue(&secret(&ctx), user.pid, "event_published");
+
+        // API-13 also emits Cache-Control: no-store.
+        let r13 = request
+            .post(UNSUBSCRIBE)
+            .json(&json!({"token": token}))
+            .await;
+        assert_eq!(r13.status_code(), 200);
+        assert_eq!(
+            r13.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+
+        // Re-enable to exercise API-112 cleanly.
+        execute(
+            &ctx,
+            "UPDATE notification_preferences SET email_enabled = true WHERE user_id = $1",
+            vec![user.id.into()],
+        )
+        .await;
+
+        let url = format!("{UNSUBSCRIBE_ONE_CLICK}?token={token}");
+        let r1 = request
+            .post(&url)
+            .content_type("application/x-www-form-urlencoded; charset=utf-8")
+            .bytes(Bytes::from_static(b"list-unsubscribe=One-Click&extra=ignored"))
+            .await;
+        assert_eq!(r1.status_code(), 200, "{}", r1.text());
+        assert_eq!(
+            r1.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert_eq!(
+            json_body(&r1.text()),
+            json!({
+                "type": "event_published",
+                "email_enabled": false
+            })
+        );
+
+        let after_first = rows(&ctx, user.id).await.pop().unwrap();
+        assert!(!after_first.email_enabled);
+        assert_eq!(after_first.consented_at, before.consented_at);
+
+        // Idempotent repeat POST keeps email_enabled = false and consented_at unchanged.
+        let r2 = request
+            .post(&url)
+            .content_type("application/x-www-form-urlencoded")
+            .bytes(Bytes::from_static(b"List-Unsubscribe=One-Click"))
+            .await;
+        assert_eq!(r2.status_code(), 200, "{}", r2.text());
+        assert_eq!(
+            r2.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let after_second = rows(&ctx, user.id).await.pop().unwrap();
+        assert!(!after_second.email_enabled);
+        assert_eq!(after_second.consented_at, before.consented_at);
+    })
+    .await;
+}
+
+fn multipart_body(boundary: &str, parts: &[(&str, &str)]) -> Vec<u8> {
+    let mut out = String::new();
+    for (name, value) in parts {
+        out.push_str(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        ));
+    }
+    out.push_str(&format!("--{boundary}--\r\n"));
+    out.into_bytes()
+}
+
+#[tokio::test]
+#[serial]
+async fn api112_one_click_multipart_accepts_up_to_8_parts_and_rejects_more() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "oc-mp@example.com", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "INSERT INTO notification_preferences (user_id, notification_type, email_enabled, consented_at) \
+             VALUES ($1, 'event_published', true, now())",
+            vec![user.id.into()],
+        )
+        .await;
+        let token = unsubscribe_tokens::issue(&secret(&ctx), user.pid, "event_published");
+        let url = format!("{UNSUBSCRIBE_ONE_CLICK}?token={token}");
+        let boundary = "TESTBOUNDARY123";
+        let ct = format!("multipart/form-data; boundary={boundary}");
+
+        // 9 parts must be rejected with 400 invalid_request without mutating DB.
+        let mut too_many = vec![("List-Unsubscribe", "One-Click")];
+        for _ in 0..8 {
+            too_many.push(("extra", "v"));
+        }
+        let r_many = request
+            .post(&url)
+            .content_type(&ct)
+            .bytes(Bytes::from(multipart_body(boundary, &too_many)))
+            .await;
+        assert_eq!(r_many.status_code(), 400, "{}", r_many.text());
+        assert_eq!(json_body(&r_many.text())["error"], "invalid_request");
+        assert!(rows(&ctx, user.id).await[0].email_enabled);
+
+        // 2 parts (<= 8) succeeds.
+        let ok_body = multipart_body(
+            boundary,
+            &[("List-Unsubscribe", "One-Click"), ("other", "x")],
+        );
+        let r_ok = request
+            .post(&url)
+            .content_type(&ct)
+            .bytes(Bytes::from(ok_body))
+            .await;
+        assert_eq!(r_ok.status_code(), 200, "{}", r_ok.text());
+        assert_eq!(
+            r_ok.headers()
+                .get(header::CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert!(!rows(&ctx, user.id).await[0].email_enabled);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn api112_one_click_rejects_get_head_oversized_and_invalid_bodies_without_mutating() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "oc-rej@example.com", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "INSERT INTO notification_preferences (user_id, notification_type, email_enabled, consented_at) \
+             VALUES ($1, 'event_published', true, now())",
+            vec![user.id.into()],
+        )
+        .await;
+        let token = unsubscribe_tokens::issue(&secret(&ctx), user.pid, "event_published");
+        let url = format!("{UNSUBSCRIBE_ONE_CLICK}?token={token}");
+
+        // GET and HEAD return 405 Method Not Allowed (scanners / pre-fetchers never opt out users).
+        let r_get = request.get(&url).await;
+        assert_eq!(r_get.status_code(), 405);
+        let r_head = request.method(Method::HEAD, &url).await;
+        assert_eq!(r_head.status_code(), 405);
+
+        // > 8192 bytes returns 413 payload_too_large.
+        let mut oversized = b"List-Unsubscribe=One-Click&pad=".to_vec();
+        oversized.resize(8193, b'a');
+        let r_big = request
+            .post(&url)
+            .content_type("application/x-www-form-urlencoded")
+            .bytes(Bytes::from(oversized))
+            .await;
+        assert_eq!(r_big.status_code(), 413, "{}", r_big.text());
+        assert_eq!(json_body(&r_big.text())["error"], "payload_too_large");
+
+        // Bad Content-Types / malformed or wrong bodies return 400 invalid_request.
+        let r_json = request
+            .post(&url)
+            .json(&json!({"List-Unsubscribe": "One-Click"}))
+            .await;
+        assert_eq!(r_json.status_code(), 400);
+        assert_eq!(json_body(&r_json.text())["error"], "invalid_request");
+
+        for body in [
+            b"".as_slice(),
+            b"foo=bar",
+            b"List-Unsubscribe=one-click",
+            b"List-Unsubscribe=Two-Click",
+        ] {
+            let r_bad = request
+                .post(&url)
+                .content_type("application/x-www-form-urlencoded")
+                .bytes(Bytes::copy_from_slice(body))
+                .await;
+            assert_eq!(r_bad.status_code(), 400, "{:?}: {}", body, r_bad.text());
+            assert_eq!(json_body(&r_bad.text())["error"], "invalid_request");
+        }
+
+        // Missing ?token= query returns 400 invalid_request.
+        let r_no_tok = request
+            .post(UNSUBSCRIBE_ONE_CLICK)
+            .content_type("application/x-www-form-urlencoded")
+            .bytes(Bytes::from_static(b"List-Unsubscribe=One-Click"))
+            .await;
+        assert_eq!(r_no_tok.status_code(), 400);
+        assert_eq!(json_body(&r_no_tok.text())["error"], "invalid_request");
+
+        assert!(
+            rows(&ctx, user.id).await[0].email_enabled,
+            "rejected one-click probes must not opt the user out"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn api112_one_click_rejects_invalid_tokens_and_leaks_zero_tokens_in_logs_or_nginx() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "oc-tok@example.com", TEST_PASSWORD, true).await;
+        execute(
+            &ctx,
+            "INSERT INTO notification_preferences (user_id, notification_type, email_enabled, consented_at) \
+             VALUES ($1, 'event_published', true, now())",
+            vec![user.id.into()],
+        )
+        .await;
+
+        let valid = unsubscribe_tokens::issue(&secret(&ctx), user.pid, "event_published");
+        let unknown_user = unsubscribe_tokens::issue(&secret(&ctx), Uuid::new_v4(), "event_published");
+        let tampered = format!("{valid}x");
+        let oversized = "a".repeat(600);
+
+        for (label, tok) in [
+            ("unknown_user", unknown_user),
+            ("tampered", tampered),
+            ("oversized", oversized),
+            ("empty", String::new()),
+        ] {
+            let r = request
+                .post(&format!("{UNSUBSCRIBE_ONE_CLICK}?token={tok}"))
+                .content_type("application/x-www-form-urlencoded")
+                .bytes(Bytes::from_static(b"List-Unsubscribe=One-Click"))
+                .await;
+            assert_eq!(r.status_code(), 400, "{label}: {}", r.text());
+            assert_eq!(json_body(&r.text())["error"], "invalid_token", "{label}");
+        }
+        assert!(rows(&ctx, user.id).await[0].email_enabled);
+
+        // TRACE logging never records the ?token= credential.
+        log_capture::start();
+        let r_ok = request
+            .post(&format!("{UNSUBSCRIBE_ONE_CLICK}?token={valid}"))
+            .content_type("application/x-www-form-urlencoded")
+            .bytes(Bytes::from_static(b"List-Unsubscribe=One-Click"))
+            .await;
+        let logs = log_capture::stop();
+        assert_eq!(r_ok.status_code(), 200);
+        assert!(
+            !logs.contains(&valid),
+            "TRACE logs leaked one-click unsubscribe token"
+        );
+
+        // Static security regression: nginx access logs use $uri, never $request_uri or $args.
+        let nginx_tpl = include_str!("../../deploy/nginx/nginx.conf.template");
+        for line in nginx_tpl
+            .lines()
+            .filter(|l| l.trim_start().starts_with("log_format") || l.contains("$uri"))
+        {
+            assert!(!line.contains("$request_uri"), "{line}");
+            assert!(!line.contains("$args"), "{line}");
+        }
     })
     .await;
 }

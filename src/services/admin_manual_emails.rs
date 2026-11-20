@@ -643,7 +643,7 @@ pub async fn send_test_email_with_options(
 
     if let Ok(limiter) = RateLimiter::get(ctx) {
         let wait = Duration::from_secs(settings.notifications.rate_limit_max_wait_seconds);
-        if !limiter.acquire_within(wait).await {
+        if !limiter.acquire_within(&ctx.db, wait).await? {
             return Err(AppError::TooManyRequests {
                 retry_after_seconds: 1,
             });

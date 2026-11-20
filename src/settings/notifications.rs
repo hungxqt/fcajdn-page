@@ -36,6 +36,7 @@ pub struct NotificationSettings {
     pub requeue_after_seconds: u64,
     pub sweep_batch_size: i64,
     pub max_sends_per_second: u32,
+    pub smtp_burst: u32,
     pub outbox_retention_days: i64,
     pub email_retention_days: i64,
     pub reminder_lead_hours: i32,
@@ -64,6 +65,7 @@ impl Default for NotificationSettings {
             requeue_after_seconds: 300,
             sweep_batch_size: 500,
             max_sends_per_second: 10,
+            smtp_burst: 1,
             outbox_retention_days: 30,
             email_retention_days: 180,
             reminder_lead_hours: 24,
@@ -113,6 +115,9 @@ impl NotificationSettings {
         )?;
         positive("send_timeout_seconds", self.send_timeout_seconds > 0)?;
         positive("max_sends_per_second", self.max_sends_per_second > 0)?;
+        if !(1..=100).contains(&self.smtp_burst) {
+            return Err("settings.notifications.smtp_burst must be between 1 and 100".to_string());
+        }
         positive("outbox_retention_days", self.outbox_retention_days > 0)?;
         positive("email_retention_days", self.email_retention_days > 0)?;
         if self.outbox_retry_max_seconds < self.outbox_retry_base_seconds {
@@ -300,5 +305,28 @@ mod tests {
             .validate()
             .unwrap_err()
             .contains("reminder_min_lead_minutes"));
+
+        for bad_burst in [0, 101] {
+            let mut n = NotificationSettings {
+                unsubscribe_token_secret: Secret::new("a-test-secret-of-sufficient-length"),
+                ..NotificationSettings::default()
+            };
+            n.smtp_burst = bad_burst;
+            assert!(
+                n.validate().unwrap_err().contains("smtp_burst"),
+                "smtp_burst={bad_burst} must be rejected"
+            );
+        }
+        for ok_burst in [1, 100] {
+            let mut n = NotificationSettings {
+                unsubscribe_token_secret: Secret::new("a-test-secret-of-sufficient-length"),
+                ..NotificationSettings::default()
+            };
+            n.smtp_burst = ok_burst;
+            assert!(
+                n.validate().is_ok(),
+                "smtp_burst={ok_burst} must be accepted"
+            );
+        }
     }
 }

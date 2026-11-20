@@ -155,9 +155,18 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
     let worker_block = compose
         .split("\n  worker:\n")
         .nth(1)
-        .and_then(|s| s.split("\n  proxy:\n").next())
+        .and_then(|s| s.split("\n  scheduler:\n").next())
         .expect("find worker service block in docker-compose.prod.yml");
-    for (svc, block) in [("api", api_block), ("worker", worker_block)] {
+    let scheduler_block = compose
+        .split("\n  scheduler:\n")
+        .nth(1)
+        .and_then(|s| s.split("\n  proxy:\n").next())
+        .expect("find scheduler service block in docker-compose.prod.yml");
+    for (svc, block) in [
+        ("api", api_block),
+        ("worker", worker_block),
+        ("scheduler", scheduler_block),
+    ] {
         assert!(
             block.contains("<<: *app-env"),
             "{svc} service must inherit shared *app-env anchor"
@@ -171,6 +180,22 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
             "{svc} service must not override shared *app-env DATABASE_URL/QUEUE_URL"
         );
     }
+    assert!(
+        worker_block.contains(r#"command: ["start", "--worker", "--no-banner"]"#),
+        "worker service must run worker mode: {worker_block}"
+    );
+    assert!(
+        scheduler_block.contains(r#"command: ["scheduler"]"#),
+        "scheduler service must run dedicated scheduler mode: {scheduler_block}"
+    );
+    assert!(
+        !scheduler_block.contains("--no-banner"),
+        "loco scheduler CLI does not accept --no-banner: {scheduler_block}"
+    );
+    assert!(
+        scheduler_block.contains("replicas: 1"),
+        "scheduler service must remain a single replica: {scheduler_block}"
+    );
     assert!(
         compose.contains("APP_OWNER_PASSWORD"),
         "expected privileged DB commands to reference APP_OWNER_PASSWORD"
@@ -224,6 +249,7 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "event_capacity_audits",
         "attendee_approval_priority_audits",
         "event_extra_slot_allocations",
+        "smtp_rate_limits",
     ] {
         assert!(
             harden_sql.contains(table),
@@ -527,6 +553,24 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             &runtime_db,
             "DELETE FROM public.seaql_migrations WHERE version = 'none'",
             "app_runtime mutating seaql_migrations",
+        )
+        .await;
+        // ADR-009: app_runtime can upsert smtp_rate_limits via try_acquire_permit, never DELETE.
+        assert!(
+            event_platform::models::smtp_rate_limits::Model::try_acquire_permit(
+                &runtime_db,
+                5.0,
+                1.0,
+                std::time::Duration::ZERO,
+            )
+            .await
+            .expect("app_runtime must be able to acquire smtp_rate_limits permit")
+            .is_some()
+        );
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.smtp_rate_limits WHERE id = 1",
+            "app_runtime deleting from smtp_rate_limits",
         )
         .await;
         assert_permission_denied(

@@ -17,6 +17,7 @@ pub mod event_tickets;
 pub mod events;
 pub mod notification_preferences;
 pub mod outbox_events;
+pub mod smtp_rate_limits;
 pub mod speaker_applications;
 pub mod speaker_profiles;
 pub mod speaker_session_feedbacks;

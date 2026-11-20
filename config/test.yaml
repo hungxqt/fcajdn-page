@@ -95,6 +95,7 @@ settings:
     requeue_after_seconds: 300        # sweep skips rows enqueued more recently than this
     sweep_batch_size: 500
     max_sends_per_second: 1000
+    smtp_burst: 1
     outbox_retention_days: 30
     email_retention_days: 180
     reminder_lead_hours: 24

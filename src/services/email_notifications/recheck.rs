@@ -3,7 +3,7 @@ use crate::{
         AdminStalledPendingAlertMail, AttendeeApplicationReceivedMail,
         AttendeeApplicationReviewedMail, EventCancelledMail, EventNotificationMailer,
         EventPublishedMail, EventReminderMail, EventScheduleChangedMail, ExtraSlotAllocatedMail,
-        SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
+        OutboundEmail, SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
         SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
         SpeakerSubmissionRevokedMail, WaitlistJoinedMail, WaitlistPromotedMail,
     },
@@ -22,7 +22,6 @@ use crate::{
     },
     settings::AppSettings,
 };
-use loco_rs::mailer::Email;
 use sea_orm::{ConnectionTrait, DbErr};
 use uuid::Uuid;
 
@@ -30,7 +29,7 @@ use uuid::Uuid;
 #[derive(Debug)]
 pub enum Prepared {
     /// Everything still holds: the mail to send (never log or store it).
-    Ready(Box<Email>),
+    Ready(Box<OutboundEmail>),
     /// The recipient is no longer eligible.
     Skip(&'static str),
     /// Retrying cannot help (`render_error`).
@@ -375,483 +374,514 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         return Ok(Prepared::Permanent("render_error"));
     };
 
-    let built = match notif_type {
-        EmailNotificationType::EventPublished => {
-            if !r.try_get::<bool>("", "pref_enabled")? {
-                return Ok(Prepared::Skip(SKIP_OPTED_OUT));
-            }
-            let (Some(event_pid), Some(starts_at), Some(timezone), Some(location)) = (
-                r.try_get::<Option<Uuid>>("", "event_pid")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-                r.try_get::<Option<String>>("", "event_timezone")?,
-                r.try_get::<Option<String>>("", "event_location_type")?,
-            ) else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
-            notification_type_str
-                .parse::<crate::models::notification_preferences::NotificationType>()
-                .and_then(|t| {
-                    EventNotificationMailer::build_event_published(
-                        settings,
-                        &EventPublishedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            notification_type: t.as_str(),
-                            user_pid,
-                            email_pid: claimed.pid,
-                            event_pid,
-                            event_title: &event_title,
-                            starts_at,
-                            timezone: &timezone,
-                            location_type: &location,
-                            venue_name: venue_name.as_deref(),
-                        },
-                    )
-                })
+    let built = if notif_type == EmailNotificationType::EventPublished {
+        if !r.try_get::<bool>("", "pref_enabled")? {
+            return Ok(Prepared::Skip(SKIP_OPTED_OUT));
         }
-        EmailNotificationType::AttendeeApplicationReceived
-        | EmailNotificationType::AttendeeApplicationReviewed
-        | EmailNotificationType::WaitlistJoined
-        | EmailNotificationType::WaitlistPromoted => {
-            let dedupe_key: String = r.try_get("", "dedupe_key")?;
-            let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
-            let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
-            let Some((application_id, decision_opt)) = resolve_application_target(
-                claimed.id,
-                notif_type,
-                &dedupe_key,
-                outbox_aggregate_id,
-                outbox_decision.as_deref(),
-            ) else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-
-            let expected_status = match (notif_type, decision_opt) {
-                (EmailNotificationType::AttendeeApplicationReceived, None) => "pending",
-                (EmailNotificationType::AttendeeApplicationReviewed, Some(dec)) => {
-                    dec.expected_participation_status()
-                }
-                (EmailNotificationType::WaitlistJoined, None) => "waitlisted",
-                (EmailNotificationType::WaitlistPromoted, None) => "pending",
-                _ => return Ok(Prepared::Permanent("render_error")),
-            };
-
-            let source_type = match check_application_status(
-                db,
-                claimed.id,
-                application_id,
-                row_user_id,
-                row_event_id,
-                expected_status,
-                notif_type == EmailNotificationType::WaitlistPromoted,
-            )
-            .await?
-            {
-                Ok(source_type) => source_type,
-                Err(skip_or_perm) => return Ok(skip_or_perm),
-            };
-            let fallback_source = source_type == SOURCE_TYPE_SPEAKER_FALLBACK;
-
-            match (notif_type, decision_opt) {
-                (EmailNotificationType::AttendeeApplicationReceived, None) => {
-                    EventNotificationMailer::build_attendee_application_received(
-                        settings,
-                        &AttendeeApplicationReceivedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            fallback_source,
-                        },
-                    )
-                }
-                (EmailNotificationType::WaitlistJoined, None) => {
-                    EventNotificationMailer::build_waitlist_joined(
-                        settings,
-                        &WaitlistJoinedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            fallback_source,
-                        },
-                    )
-                }
-                (EmailNotificationType::WaitlistPromoted, None) => {
-                    EventNotificationMailer::build_waitlist_promoted(
-                        settings,
-                        &WaitlistPromotedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                        },
-                    )
-                }
-                (EmailNotificationType::AttendeeApplicationReviewed, Some(decision)) => {
-                    EventNotificationMailer::build_attendee_application_reviewed(
-                        settings,
-                        &AttendeeApplicationReviewedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            decision,
-                        },
-                    )
-                }
-                _ => return Ok(Prepared::Permanent("render_error")),
+        let (Some(event_pid), Some(starts_at), Some(timezone), Some(location)) = (
+            r.try_get::<Option<Uuid>>("", "event_pid")?,
+            r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
+            r.try_get::<Option<String>>("", "event_timezone")?,
+            r.try_get::<Option<String>>("", "event_location_type")?,
+        ) else {
+            return Ok(Prepared::Permanent("render_error"));
+        };
+        let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+        notification_type_str
+            .parse::<crate::models::notification_preferences::NotificationType>()
+            .and_then(|t| {
+                EventNotificationMailer::build_event_published_outbound(
+                    settings,
+                    &EventPublishedMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        notification_type: t.as_str(),
+                        user_pid,
+                        email_pid: claimed.pid,
+                        event_pid,
+                        event_title: &event_title,
+                        starts_at,
+                        timezone: &timezone,
+                        location_type: &location,
+                        venue_name: venue_name.as_deref(),
+                    },
+                )
+            })
+    } else {
+        match notif_type {
+            EmailNotificationType::EventPublished => {
+                Err(crate::errors::AppError::Internal("unreachable".into()))
             }
-        }
-        EmailNotificationType::SpeakerFallbackUnavailable => {
-            let dedupe_key: String = r.try_get("", "dedupe_key")?;
-            let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
-            let Some(fallback_id) = parse_waitlist_dedupe_key(&notification_type_str, &dedupe_key)
-                .or(outbox_aggregate_id)
-            else {
-                tracing::error!(
-                    email_notification_id = claimed.id,
-                    error_code = "render_error",
-                    "fallback email missing fallback_id in dedupe_key and outbox_events"
-                );
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let target =
-                match check_fallback_status(db, claimed.id, fallback_id, row_user_id, row_event_id)
-                    .await?
+            EmailNotificationType::AttendeeApplicationReceived
+            | EmailNotificationType::AttendeeApplicationReviewed
+            | EmailNotificationType::WaitlistJoined
+            | EmailNotificationType::WaitlistPromoted => {
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
+                let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
+                let Some((application_id, decision_opt)) = resolve_application_target(
+                    claimed.id,
+                    notif_type,
+                    &dedupe_key,
+                    outbox_aggregate_id,
+                    outbox_decision.as_deref(),
+                ) else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+
+                let expected_status = match (notif_type, decision_opt) {
+                    (EmailNotificationType::AttendeeApplicationReceived, None) => "pending",
+                    (EmailNotificationType::AttendeeApplicationReviewed, Some(dec)) => {
+                        dec.expected_participation_status()
+                    }
+                    (EmailNotificationType::WaitlistJoined, None) => "waitlisted",
+                    (EmailNotificationType::WaitlistPromoted, None) => "pending",
+                    _ => return Ok(Prepared::Permanent("render_error")),
+                };
+
+                let source_type = match check_application_status(
+                    db,
+                    claimed.id,
+                    application_id,
+                    row_user_id,
+                    row_event_id,
+                    expected_status,
+                    notif_type == EmailNotificationType::WaitlistPromoted,
+                )
+                .await?
+                {
+                    Ok(source_type) => source_type,
+                    Err(skip_or_perm) => return Ok(skip_or_perm),
+                };
+                let fallback_source = source_type == SOURCE_TYPE_SPEAKER_FALLBACK;
+
+                match (notif_type, decision_opt) {
+                    (EmailNotificationType::AttendeeApplicationReceived, None) => {
+                        EventNotificationMailer::build_attendee_application_received(
+                            settings,
+                            &AttendeeApplicationReceivedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                                fallback_source,
+                            },
+                        )
+                    }
+                    (EmailNotificationType::WaitlistJoined, None) => {
+                        EventNotificationMailer::build_waitlist_joined(
+                            settings,
+                            &WaitlistJoinedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                                fallback_source,
+                            },
+                        )
+                    }
+                    (EmailNotificationType::WaitlistPromoted, None) => {
+                        EventNotificationMailer::build_waitlist_promoted(
+                            settings,
+                            &WaitlistPromotedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                            },
+                        )
+                    }
+                    (EmailNotificationType::AttendeeApplicationReviewed, Some(decision)) => {
+                        EventNotificationMailer::build_attendee_application_reviewed(
+                            settings,
+                            &AttendeeApplicationReviewedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                                decision,
+                            },
+                        )
+                    }
+                    _ => return Ok(Prepared::Permanent("render_error")),
+                }
+            }
+            EmailNotificationType::SpeakerFallbackUnavailable => {
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
+                let Some(fallback_id) =
+                    parse_waitlist_dedupe_key(&notification_type_str, &dedupe_key)
+                        .or(outbox_aggregate_id)
+                else {
+                    tracing::error!(
+                        email_notification_id = claimed.id,
+                        error_code = "render_error",
+                        "fallback email missing fallback_id in dedupe_key and outbox_events"
+                    );
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let target = match check_fallback_status(
+                    db,
+                    claimed.id,
+                    fallback_id,
+                    row_user_id,
+                    row_event_id,
+                )
+                .await?
                 {
                     Ok(target) => target,
                     Err(skip_or_perm) => return Ok(skip_or_perm),
                 };
-            EventNotificationMailer::build_speaker_fallback_unavailable(
-                settings,
-                &SpeakerFallbackUnavailableMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_title: &event_title,
-                    outcome_reason: &target.outcome_reason,
-                    submission_pid: target.submission_pid,
-                },
-            )
-        }
-        EmailNotificationType::SpeakerSubmissionReceived
-        | EmailNotificationType::SpeakerSubmissionReviewed
-        | EmailNotificationType::SpeakerSubmissionRevoked
-        | EmailNotificationType::SpeakerSubmissionRevisionRequested => {
-            let dedupe_key: String = r.try_get("", "dedupe_key")?;
-            let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
-            let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
-            let Some((submission_id, decision_opt)) = resolve_submission_target(
-                claimed.id,
-                notif_type,
-                &dedupe_key,
-                outbox_aggregate_id,
-                outbox_decision.as_deref(),
-            ) else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let expected_status = match (notif_type, decision_opt) {
-                (EmailNotificationType::SpeakerSubmissionReceived, None) => "pending",
-                (EmailNotificationType::SpeakerSubmissionReviewed, Some(dec)) => {
-                    dec.expected_participation_status()
+                EventNotificationMailer::build_speaker_fallback_unavailable(
+                    settings,
+                    &SpeakerFallbackUnavailableMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_title: &event_title,
+                        outcome_reason: &target.outcome_reason,
+                        submission_pid: target.submission_pid,
+                    },
+                )
+            }
+            EmailNotificationType::SpeakerSubmissionReceived
+            | EmailNotificationType::SpeakerSubmissionReviewed
+            | EmailNotificationType::SpeakerSubmissionRevoked
+            | EmailNotificationType::SpeakerSubmissionRevisionRequested => {
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
+                let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
+                let Some((submission_id, decision_opt)) = resolve_submission_target(
+                    claimed.id,
+                    notif_type,
+                    &dedupe_key,
+                    outbox_aggregate_id,
+                    outbox_decision.as_deref(),
+                ) else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let expected_status = match (notif_type, decision_opt) {
+                    (EmailNotificationType::SpeakerSubmissionReceived, None) => "pending",
+                    (EmailNotificationType::SpeakerSubmissionReviewed, Some(dec)) => {
+                        dec.expected_participation_status()
+                    }
+                    (EmailNotificationType::SpeakerSubmissionRevoked, None) => "revoked",
+                    (EmailNotificationType::SpeakerSubmissionRevisionRequested, None) => {
+                        "revision_requested"
+                    }
+                    _ => return Ok(Prepared::Permanent("render_error")),
+                };
+                let target = match check_submission_status(
+                    db,
+                    claimed.id,
+                    submission_id,
+                    row_user_id,
+                    row_event_id,
+                    expected_status,
+                )
+                .await?
+                {
+                    Ok(target) => target,
+                    Err(skip_or_perm) => return Ok(skip_or_perm),
+                };
+                match (notif_type, decision_opt) {
+                    (EmailNotificationType::SpeakerSubmissionReceived, None) => {
+                        EventNotificationMailer::build_speaker_submission_received(
+                            settings,
+                            &SpeakerSubmissionReceivedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                                topic_title: &target.topic_title,
+                                submission_pid: target.submission_pid,
+                            },
+                        )
+                    }
+                    (EmailNotificationType::SpeakerSubmissionReviewed, Some(decision)) => {
+                        let Some(timezone) = r.try_get::<Option<String>>("", "event_timezone")?
+                        else {
+                            return Ok(Prepared::Permanent("render_error"));
+                        };
+                        let materials_closes_at: Option<sea_orm::prelude::DateTimeWithTimeZone> =
+                            r.try_get("", "event_materials_closes_at")?;
+                        EventNotificationMailer::build_speaker_submission_reviewed(
+                            settings,
+                            &SpeakerSubmissionReviewedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                                topic_title: &target.topic_title,
+                                decision,
+                                materials_closes_at,
+                                timezone: &timezone,
+                                submission_pid: target.submission_pid,
+                            },
+                        )
+                    }
+                    (EmailNotificationType::SpeakerSubmissionRevoked, None) => {
+                        EventNotificationMailer::build_speaker_submission_revoked(
+                            settings,
+                            &SpeakerSubmissionRevokedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                                topic_title: &target.topic_title,
+                                submission_pid: target.submission_pid,
+                            },
+                        )
+                    }
+                    (EmailNotificationType::SpeakerSubmissionRevisionRequested, None) => {
+                        EventNotificationMailer::build_speaker_submission_revision_requested(
+                            settings,
+                            &SpeakerSubmissionRevisionRequestedMail {
+                                to: &user_email,
+                                recipient_name: &user_name,
+                                email_pid: claimed.pid,
+                                event_title: &event_title,
+                                topic_title: &target.topic_title,
+                                submission_pid: target.submission_pid,
+                            },
+                        )
+                    }
+                    _ => return Ok(Prepared::Permanent("render_error")),
                 }
-                (EmailNotificationType::SpeakerSubmissionRevoked, None) => "revoked",
-                (EmailNotificationType::SpeakerSubmissionRevisionRequested, None) => {
-                    "revision_requested"
+            }
+            EmailNotificationType::EventCancelled => {
+                let (Some(event_pid), Some(starts_at), Some(timezone)) = (
+                    r.try_get::<Option<Uuid>>("", "event_pid")?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_starts_at",
+                    )?,
+                    r.try_get::<Option<String>>("", "event_timezone")?,
+                ) else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                EventNotificationMailer::build_event_cancelled(
+                    settings,
+                    &EventCancelledMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_pid,
+                        event_title: &event_title,
+                        starts_at,
+                        timezone: &timezone,
+                    },
+                )
+            }
+            EmailNotificationType::EventScheduleChanged => {
+                if event_already_started {
+                    return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
                 }
-                _ => return Ok(Prepared::Permanent("render_error")),
-            };
-            let target = match check_submission_status(
-                db,
-                claimed.id,
-                submission_id,
-                row_user_id,
-                row_event_id,
-                expected_status,
-            )
-            .await?
-            {
-                Ok(target) => target,
-                Err(skip_or_perm) => return Ok(skip_or_perm),
-            };
-            match (notif_type, decision_opt) {
-                (EmailNotificationType::SpeakerSubmissionReceived, None) => {
-                    EventNotificationMailer::build_speaker_submission_received(
-                        settings,
-                        &SpeakerSubmissionReceivedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            topic_title: &target.topic_title,
-                            submission_pid: target.submission_pid,
-                        },
-                    )
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                let outbox_rev: Option<i32> = r.try_get("", "outbox_schedule_revision")?;
+                let expected_rev = parse_event_schedule_changed_dedupe_key(&dedupe_key)
+                    .map(|(_, rev, _)| rev)
+                    .or(outbox_rev);
+                let event_schedule_revision: Option<i32> =
+                    r.try_get("", "event_schedule_revision")?;
+                if expected_rev.is_none() || expected_rev != event_schedule_revision {
+                    return Ok(Prepared::Skip(SKIP_SUPERSEDED_SCHEDULE_REVISION));
                 }
-                (EmailNotificationType::SpeakerSubmissionReviewed, Some(decision)) => {
-                    let Some(timezone) = r.try_get::<Option<String>>("", "event_timezone")? else {
-                        return Ok(Prepared::Permanent("render_error"));
-                    };
-                    let materials_closes_at: Option<sea_orm::prelude::DateTimeWithTimeZone> =
-                        r.try_get("", "event_materials_closes_at")?;
-                    EventNotificationMailer::build_speaker_submission_reviewed(
-                        settings,
-                        &SpeakerSubmissionReviewedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            topic_title: &target.topic_title,
-                            decision,
-                            materials_closes_at,
-                            timezone: &timezone,
-                            submission_pid: target.submission_pid,
-                        },
-                    )
+                let Some(event_id) = row_event_id else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                if !has_confirmed_participation(db, event_id, row_user_id).await? {
+                    return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
                 }
-                (EmailNotificationType::SpeakerSubmissionRevoked, None) => {
-                    EventNotificationMailer::build_speaker_submission_revoked(
-                        settings,
-                        &SpeakerSubmissionRevokedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            topic_title: &target.topic_title,
-                            submission_pid: target.submission_pid,
-                        },
-                    )
+                let (
+                    Some(event_pid),
+                    Some(starts_at),
+                    Some(ends_at),
+                    Some(timezone),
+                    Some(location_type),
+                ) = (
+                    r.try_get::<Option<Uuid>>("", "event_pid")?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_starts_at",
+                    )?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_ends_at",
+                    )?,
+                    r.try_get::<Option<String>>("", "event_timezone")?,
+                    r.try_get::<Option<String>>("", "event_location_type")?,
+                )
+                else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+                let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+                EventNotificationMailer::build_event_schedule_changed(
+                    settings,
+                    &EventScheduleChangedMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_pid,
+                        event_title: &event_title,
+                        starts_at,
+                        ends_at,
+                        timezone: &timezone,
+                        location_type: &location_type,
+                        venue_name: venue_name.as_deref(),
+                        venue_address: venue_address.as_deref(),
+                    },
+                )
+            }
+            EmailNotificationType::EventReminder24h => {
+                if event_already_started {
+                    return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
                 }
-                (EmailNotificationType::SpeakerSubmissionRevisionRequested, None) => {
-                    EventNotificationMailer::build_speaker_submission_revision_requested(
-                        settings,
-                        &SpeakerSubmissionRevisionRequestedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            topic_title: &target.topic_title,
-                            submission_pid: target.submission_pid,
-                        },
-                    )
+                let Some(event_id) = row_event_id else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                if !has_confirmed_participation(db, event_id, row_user_id).await? {
+                    return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
                 }
-                _ => return Ok(Prepared::Permanent("render_error")),
+                let (
+                    Some(event_pid),
+                    Some(starts_at),
+                    Some(ends_at),
+                    Some(timezone),
+                    Some(location_type),
+                ) = (
+                    r.try_get::<Option<Uuid>>("", "event_pid")?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_starts_at",
+                    )?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_ends_at",
+                    )?,
+                    r.try_get::<Option<String>>("", "event_timezone")?,
+                    r.try_get::<Option<String>>("", "event_location_type")?,
+                )
+                else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+                let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+                EventNotificationMailer::build_event_reminder_24h(
+                    settings,
+                    &EventReminderMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_pid,
+                        event_title: &event_title,
+                        starts_at,
+                        ends_at,
+                        timezone: &timezone,
+                        location_type: &location_type,
+                        venue_name: venue_name.as_deref(),
+                        venue_address: venue_address.as_deref(),
+                    },
+                )
+            }
+            EmailNotificationType::ExtraSlotAllocated => {
+                if event_already_started {
+                    return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
+                }
+                let dedupe_key: String = r.try_get("", "dedupe_key")?;
+                let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
+                let Some(allocation_id) =
+                    parse_extra_slot_allocated_dedupe_key(&dedupe_key).or(outbox_aggregate_id)
+                else {
+                    tracing::error!(
+                        email_notification_id = claimed.id,
+                        error_code = "render_error",
+                        "extra slot email missing allocation_id in dedupe_key"
+                    );
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                match check_extra_slot_allocation_status(
+                    db,
+                    claimed.id,
+                    allocation_id,
+                    row_user_id,
+                    row_event_id,
+                )
+                .await?
+                {
+                    Ok(()) => {}
+                    Err(skip_or_perm) => return Ok(skip_or_perm),
+                }
+                EventNotificationMailer::build_extra_slot_allocated(
+                    settings,
+                    &ExtraSlotAllocatedMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_title: &event_title,
+                    },
+                )
+            }
+            EmailNotificationType::AdminStalledPendingAlert => {
+                if user_role != "admin" {
+                    return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
+                }
+                if event_already_started {
+                    return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
+                }
+                let (Some(event_id), Some(event_pid), Some(starts_at), Some(timezone)) = (
+                    row_event_id,
+                    r.try_get::<Option<Uuid>>("", "event_pid")?,
+                    r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>(
+                        "",
+                        "event_starts_at",
+                    )?,
+                    r.try_get::<Option<String>>("", "event_timezone")?,
+                ) else {
+                    return Ok(Prepared::Permanent("render_error"));
+                };
+                let stats_map = attendee_app_model::Model::stalled_pending_stats_by_event_ids(
+                    db,
+                    &[event_id],
+                    settings.waitlist.pending_review_threshold_hours,
+                )
+                .await
+                .map_err(|err| DbErr::Custom(err.to_string()))?;
+                let Some(stats) = stats_map.get(&event_id) else {
+                    return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
+                };
+                if stats.stalled_pending_count <= 0 {
+                    return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
+                }
+                let oldest_pending_hours =
+                    (stats.oldest_pending_age_seconds.unwrap_or(0) / 3600).max(1);
+                EventNotificationMailer::build_admin_stalled_pending_alert(
+                    settings,
+                    &AdminStalledPendingAlertMail {
+                        to: &user_email,
+                        recipient_name: &user_name,
+                        email_pid: claimed.pid,
+                        event_pid,
+                        event_title: &event_title,
+                        starts_at,
+                        timezone: &timezone,
+                        stalled_pending_count: stats.stalled_pending_count,
+                        oldest_pending_hours,
+                    },
+                )
             }
         }
-        EmailNotificationType::EventCancelled => {
-            let (Some(event_pid), Some(starts_at), Some(timezone)) = (
-                r.try_get::<Option<Uuid>>("", "event_pid")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-                r.try_get::<Option<String>>("", "event_timezone")?,
-            ) else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            EventNotificationMailer::build_event_cancelled(
-                settings,
-                &EventCancelledMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_pid,
-                    event_title: &event_title,
-                    starts_at,
-                    timezone: &timezone,
-                },
-            )
-        }
-        EmailNotificationType::EventScheduleChanged => {
-            if event_already_started {
-                return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
-            }
-            let dedupe_key: String = r.try_get("", "dedupe_key")?;
-            let outbox_rev: Option<i32> = r.try_get("", "outbox_schedule_revision")?;
-            let expected_rev = parse_event_schedule_changed_dedupe_key(&dedupe_key)
-                .map(|(_, rev, _)| rev)
-                .or(outbox_rev);
-            let event_schedule_revision: Option<i32> = r.try_get("", "event_schedule_revision")?;
-            if expected_rev.is_none() || expected_rev != event_schedule_revision {
-                return Ok(Prepared::Skip(SKIP_SUPERSEDED_SCHEDULE_REVISION));
-            }
-            let Some(event_id) = row_event_id else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            if !has_confirmed_participation(db, event_id, row_user_id).await? {
-                return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
-            }
-            let (
-                Some(event_pid),
-                Some(starts_at),
-                Some(ends_at),
-                Some(timezone),
-                Some(location_type),
-            ) = (
-                r.try_get::<Option<Uuid>>("", "event_pid")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_ends_at")?,
-                r.try_get::<Option<String>>("", "event_timezone")?,
-                r.try_get::<Option<String>>("", "event_location_type")?,
-            )
-            else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
-            let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
-            EventNotificationMailer::build_event_schedule_changed(
-                settings,
-                &EventScheduleChangedMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_pid,
-                    event_title: &event_title,
-                    starts_at,
-                    ends_at,
-                    timezone: &timezone,
-                    location_type: &location_type,
-                    venue_name: venue_name.as_deref(),
-                    venue_address: venue_address.as_deref(),
-                },
-            )
-        }
-        EmailNotificationType::EventReminder24h => {
-            if event_already_started {
-                return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
-            }
-            let Some(event_id) = row_event_id else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            if !has_confirmed_participation(db, event_id, row_user_id).await? {
-                return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
-            }
-            let (
-                Some(event_pid),
-                Some(starts_at),
-                Some(ends_at),
-                Some(timezone),
-                Some(location_type),
-            ) = (
-                r.try_get::<Option<Uuid>>("", "event_pid")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_ends_at")?,
-                r.try_get::<Option<String>>("", "event_timezone")?,
-                r.try_get::<Option<String>>("", "event_location_type")?,
-            )
-            else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
-            let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
-            EventNotificationMailer::build_event_reminder_24h(
-                settings,
-                &EventReminderMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_pid,
-                    event_title: &event_title,
-                    starts_at,
-                    ends_at,
-                    timezone: &timezone,
-                    location_type: &location_type,
-                    venue_name: venue_name.as_deref(),
-                    venue_address: venue_address.as_deref(),
-                },
-            )
-        }
-        EmailNotificationType::ExtraSlotAllocated => {
-            if event_already_started {
-                return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
-            }
-            let dedupe_key: String = r.try_get("", "dedupe_key")?;
-            let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
-            let Some(allocation_id) =
-                parse_extra_slot_allocated_dedupe_key(&dedupe_key).or(outbox_aggregate_id)
-            else {
-                tracing::error!(
-                    email_notification_id = claimed.id,
-                    error_code = "render_error",
-                    "extra slot email missing allocation_id in dedupe_key"
-                );
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            match check_extra_slot_allocation_status(
-                db,
-                claimed.id,
-                allocation_id,
-                row_user_id,
-                row_event_id,
-            )
-            .await?
-            {
-                Ok(()) => {}
-                Err(skip_or_perm) => return Ok(skip_or_perm),
-            }
-            EventNotificationMailer::build_extra_slot_allocated(
-                settings,
-                &ExtraSlotAllocatedMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_title: &event_title,
-                },
-            )
-        }
-        EmailNotificationType::AdminStalledPendingAlert => {
-            if user_role != "admin" {
-                return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
-            }
-            if event_already_started {
-                return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
-            }
-            let (Some(event_id), Some(event_pid), Some(starts_at), Some(timezone)) = (
-                row_event_id,
-                r.try_get::<Option<Uuid>>("", "event_pid")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-                r.try_get::<Option<String>>("", "event_timezone")?,
-            ) else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let stats_map = attendee_app_model::Model::stalled_pending_stats_by_event_ids(
-                db,
-                &[event_id],
-                settings.waitlist.pending_review_threshold_hours,
-            )
-            .await
-            .map_err(|err| DbErr::Custom(err.to_string()))?;
-            let Some(stats) = stats_map.get(&event_id) else {
-                return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
-            };
-            if stats.stalled_pending_count <= 0 {
-                return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
-            }
-            let oldest_pending_hours =
-                (stats.oldest_pending_age_seconds.unwrap_or(0) / 3600).max(1);
-            EventNotificationMailer::build_admin_stalled_pending_alert(
-                settings,
-                &AdminStalledPendingAlertMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_pid,
-                    event_title: &event_title,
-                    starts_at,
-                    timezone: &timezone,
-                    stalled_pending_count: stats.stalled_pending_count,
-                    oldest_pending_hours,
-                },
-            )
-        }
+        .map(OutboundEmail::plain)
     };
     match built {
-        Ok(mut email) => {
+        Ok(mut outbound) => {
             if let (Some(stored), Some(headers)) =
-                (claimed.message_id.as_ref(), email.headers.as_mut())
+                (claimed.message_id.as_ref(), outbound.email.headers.as_mut())
             {
                 headers.message_id = Some(stored.clone());
             }
-            Ok(Prepared::Ready(Box::new(email)))
+            Ok(Prepared::Ready(Box::new(outbound)))
         }
         Err(err) => {
             tracing::error!(

@@ -737,10 +737,13 @@ async fn no_send_permit_defers_the_row_without_claiming_it() {
             s.rate_limit_max_wait_seconds = 0;
             s.rate_limit_defer_seconds = 45;
         });
-        let limiter = Arc::new(RateLimiter::new(1));
+        let limiter = Arc::new(RateLimiter::new(1, 1));
         env.ctx.shared_store.insert(limiter.clone());
         assert!(
-            limiter.acquire_within(Duration::ZERO).await,
+            limiter
+                .acquire_within(&env.ctx.db, Duration::ZERO)
+                .await
+                .unwrap(),
             "take the only permit"
         );
         let r = rcpt(&env, "defer", &[]).await;
@@ -759,9 +762,12 @@ async fn no_send_permit_defers_the_row_without_claiming_it() {
         assert!(has_outcome(&run_line(&logs, r.id), "deferred"), "{logs}");
 
         // A due-again row is processed normally once a permit exists.
+        event_platform::models::smtp_rate_limits::Model::reset_singleton(&env.ctx.db, 1.0)
+            .await
+            .unwrap();
         env.ctx
             .shared_store
-            .insert(Arc::new(RateLimiter::new(1000)));
+            .insert(Arc::new(RateLimiter::new(1000, 1)));
         make_due(&env.ctx, r.id).await;
         run_worker(&env.ctx, r.id).await;
         let sent = email(&env.ctx, r.id).await;
@@ -972,7 +978,9 @@ async fn tc_email_lease_01_waiting_for_a_permit_never_burns_a_lease() {
             s.rate_limit_max_wait_seconds = 1;
             s.email_claim_lease_seconds = 3;
         });
-        env.ctx.shared_store.insert(Arc::new(RateLimiter::new(1)));
+        env.ctx
+            .shared_store
+            .insert(Arc::new(RateLimiter::new(1, 1)));
         bulk_users(&env.ctx, "lz", 1, 20, "'ok'").await;
         sql(
             &env.ctx,
@@ -2658,6 +2666,176 @@ async fn v16_recheck_sends_when_policy_off_enforces_on_toggle_no_replay_and_fail
             "recheck_and_render must fail closed when policy table errors"
         );
         tx.rollback().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn event_published_emits_rfc_8058_headers_and_transactional_omits_them() {
+    within(async {
+        let env = env(vec![Reply::Transient451, Reply::Accept250]).await;
+        let marketing = rcpt(&env, "rfc8058-mkt", &[]).await;
+
+        // 1. Marketing event_published mail retries once (451 -> 250), keeping identical Message-ID
+        // and RFC 8058 List-Unsubscribe + List-Unsubscribe-Post headers on the wire.
+        run_worker(&env.ctx, marketing.id).await;
+        make_due(&env.ctx, marketing.id).await;
+        run_worker(&env.ctx, marketing.id).await;
+
+        let sent_row = email(&env.ctx, marketing.id).await;
+        assert_eq!(sent_row.status, "sent");
+
+        let msgs = env.smtp.messages();
+        assert_eq!(msgs.len(), 2);
+        let first_mid = message_id_of(&msgs[0]);
+        assert_eq!(message_id_of(&msgs[1]), first_mid);
+
+        let list_unsub = msgs[1]
+            .header("List-Unsubscribe")
+            .expect("List-Unsubscribe header");
+        let list_unsub_post = msgs[1]
+            .header("List-Unsubscribe-Post")
+            .expect("List-Unsubscribe-Post header");
+        assert_eq!(list_unsub_post, "List-Unsubscribe=One-Click");
+        let uri = list_unsub
+            .strip_prefix('<')
+            .and_then(|s| s.strip_suffix('>'))
+            .expect("angle-bracketed List-Unsubscribe URI");
+        assert!(
+            uri.contains("/api/v1/notification-preferences/unsubscribe-one-click?token="),
+            "{uri}"
+        );
+        let header_token = uri.split("token=").nth(1).expect("token");
+        let body_re = Regex::new(r"token=([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)").expect("regex");
+        let decoded_body = msgs[1].decoded_text();
+        let body_token = &body_re
+            .captures(&decoded_body)
+            .expect("unsubscribe token in body")[1];
+        assert_eq!(header_token, body_token);
+
+        // Hit the real API-112 endpoint using the extracted path+query.
+        let path_and_query = format!(
+            "/api/v1/notification-preferences/unsubscribe-one-click?token={header_token}"
+        );
+        let server = crate::support::app_server(&env._boot);
+        let resp = server
+            .post(&path_and_query)
+            .content_type("application/x-www-form-urlencoded")
+            .bytes(axum::body::Bytes::from_static(
+                b"List-Unsubscribe=One-Click",
+            ))
+            .await;
+        assert_eq!(resp.status_code(), 200, "{}", resp.text());
+        assert_eq!(
+            int(
+                &env.ctx,
+                &format!(
+                    "SELECT count(*) FROM notification_preferences \
+                     WHERE user_id = {} AND notification_type = 'event_published' AND email_enabled = false",
+                    marketing.user_id
+                ),
+            )
+            .await,
+            1
+        );
+
+        // 2. Transactional email never carries List-Unsubscribe headers.
+        let tx_user = create_user(&env.ctx, "rfc8058-tx@rcpt.test", TEST_PASSWORD, true).await;
+        let ev_pid = uuid::Uuid::new_v4();
+        let tx_outbound = event_platform::mailers::event_notifications::OutboundEmail::plain(
+            event_platform::mailers::event_notifications::EventNotificationMailer::build_event_cancelled(
+                &settings_of(&env.ctx),
+                &event_platform::mailers::event_notifications::EventCancelledMail {
+                    to: &tx_user.email,
+                    recipient_name: "Tx User",
+                    email_pid: Uuid::new_v4(),
+                    event_title: "Rust Cancelled",
+                    starts_at: chrono::Utc::now().fixed_offset(),
+                    timezone: "Asia/Ho_Chi_Minh",
+                    event_pid: ev_pid,
+                },
+            )
+            .unwrap(),
+        );
+        event_platform::mailers::event_notifications::EventNotificationMailer::deliver_outbound(
+            &env.ctx,
+            &tx_outbound,
+        )
+        .await
+        .unwrap();
+        let msgs_after_tx = env.smtp.messages();
+        assert_eq!(msgs_after_tx.len(), 3);
+        assert!(msgs_after_tx[2].header("List-Unsubscribe").is_none());
+        assert!(msgs_after_tx[2].header("List-Unsubscribe-Post").is_none());
+
+        // 3. StubTransport fallback still records deliveries for stub-based tests.
+        let stub_ctx = env._boot.app_context.clone();
+        let before_stub = stub_ctx.mailer.as_ref().unwrap().deliveries().count;
+        let mkt_outbound = event_platform::mailers::event_notifications::EventNotificationMailer::build_event_published_outbound(
+            &settings_of(&stub_ctx),
+            &event_platform::mailers::event_notifications::EventPublishedMail {
+                to: &tx_user.email,
+                recipient_name: "Tx User",
+                notification_type: "event_published",
+                user_pid: tx_user.pid,
+                email_pid: Uuid::new_v4(),
+                event_pid: ev_pid,
+                event_title: "Rust Stub Check",
+                starts_at: chrono::Utc::now().fixed_offset(),
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "online",
+                venue_name: None,
+            },
+        )
+        .unwrap();
+        event_platform::mailers::event_notifications::EventNotificationMailer::deliver_outbound(
+            &stub_ctx,
+            &mkt_outbound,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            stub_ctx.mailer.as_ref().unwrap().deliveries().count,
+            before_stub + 1
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn send_email_worker_rate_limit_db_error_propagates_without_claiming() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let row_target = rcpt(&env, "rl-dberr", &[]).await;
+
+        sql(
+            &env.ctx,
+            "ALTER TABLE smtp_rate_limits RENAME TO smtp_rate_limits_hidden",
+        )
+        .await;
+        let perform_result = SendEmailNotificationWorker::build(&env.ctx)
+            .perform(SendEmailArgs {
+                email_notification_id: row_target.id,
+            })
+            .await;
+        sql(
+            &env.ctx,
+            "ALTER TABLE smtp_rate_limits_hidden RENAME TO smtp_rate_limits",
+        )
+        .await;
+
+        let err = perform_result.expect_err("rate limit DB failure must return Err for Loco retry");
+        assert!(
+            err.to_string().starts_with("email_rate_limit_failed:"),
+            "unexpected error: {err}"
+        );
+        let after = email(&env.ctx, row_target.id).await;
+        assert_eq!(after.status, "pending");
+        assert_eq!(after.attempts, 0);
+        assert!(after.lease_token.is_none());
+        assert!(env.smtp.messages().is_empty());
     })
     .await;
 }

@@ -689,14 +689,14 @@ async fn boot_shares_the_rate_limiter_and_validated_settings() {
     let ctx = &boot.app_context;
     let limiter = event_platform::services::rate_limiter::RateLimiter::get(ctx)
         .expect("after_context stores the limiter");
-    assert!(
-        limiter
-            .acquire_within(std::time::Duration::from_secs(1))
-            .await
-    );
+    assert!(limiter
+        .acquire_within(&ctx.db, std::time::Duration::from_secs(1))
+        .await
+        .expect("rate limit permit"));
     let settings = event_platform::settings::AppSettings::get(ctx).unwrap();
     settings.notifications.validate().unwrap();
     assert_eq!(settings.notifications.max_sends_per_second, 1000);
+    assert_eq!(settings.notifications.smtp_burst, 1);
     assert_eq!(settings.notifications.send_timeout_seconds, 2);
 }
 

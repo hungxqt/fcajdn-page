@@ -469,7 +469,7 @@ stop_line="$(grep -n '^compose:stop:-t ' "$mock_log" | head -n1 | cut -d: -f1)"
 migrate_line="$(grep -n '^STEP_MIGRATE$' "$mock_log" | head -n1 | cut -d: -f1)"
 grants_line="$(grep -n '^STEP_DB_GRANTS$' "$mock_log" | head -n1 | cut -d: -f1)"
 doctor_line="$(grep -n '^STEP_DOCTOR$' "$mock_log" | head -n1 | cut -d: -f1)"
-worker_line="$(grep -n '^compose:up:.* worker$' "$mock_log" | head -n1 | cut -d: -f1)"
+worker_line="$(grep -nE '^compose:up:.* worker( scheduler)?$' "$mock_log" | head -n1 | cut -d: -f1)"
 api_line="$(grep -n '^compose:up:.* api$' "$mock_log" | head -n1 | cut -d: -f1)"
 proxy_line="$(grep -n '^compose:up:.* proxy$' "$mock_log" | head -n1 | cut -d: -f1)"
 

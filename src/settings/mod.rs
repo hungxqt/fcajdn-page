@@ -205,6 +205,7 @@ mod tests {
         assert_eq!(s.auth.login_max_failed_attempts, 5);
         assert_eq!(s.auth_email.priority, 100);
         assert_eq!(s.notifications.send_timeout_seconds, 30);
+        assert_eq!(s.notifications.smtp_burst, 1);
         assert_eq!(s.notifications.outbox_retention_days, 30);
         assert_eq!(s.notifications.email_retention_days, 180);
         assert_eq!(s.notifications.reminder_lead_hours, 24);

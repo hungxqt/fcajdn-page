@@ -1417,6 +1417,7 @@ dependencies = [
  "image",
  "include_dir",
  "insta",
+ "lettre",
  "loco-rs",
  "mailparse",
  "migration",

@@ -31,7 +31,7 @@ use crate::support::{
 
 /// Replace the context's mailer with an SMTP sender pointing at `host:port`.
 pub fn with_smtp(ctx: &AppContext, host: &str, port: u16) -> AppContext {
-    let sender = EmailSender::smtp(&SmtpMailer {
+    let smtp = SmtpMailer {
         enable: true,
         host: host.to_string(),
         port,
@@ -39,9 +39,14 @@ pub fn with_smtp(ctx: &AppContext, host: &str, port: u16) -> AppContext {
         tls: Some(MailerTls::None),
         auth: None,
         hello_name: None,
-    })
-    .expect("smtp sender");
-    ctx.clone().into_builder().mailer(sender).build()
+    };
+    let sender = EmailSender::smtp(&smtp).expect("smtp sender");
+    let mut built = ctx.clone().into_builder().mailer(sender).build();
+    built.config.mailer = Some(loco_rs::config::Mailer {
+        stub: false,
+        smtp: Some(smtp),
+    });
+    built
 }
 
 /// Put the user in the state "a request of `kind` with `generation` was accepted
@@ -748,4 +753,175 @@ async fn v16_password_reset_worker_and_sweep_follow_policy_and_keep_unverified_b
         }
     }
     assert!(reload(ctx, manual2.id).await.reset_token.is_none());
+}
+
+#[tokio::test]
+#[serial]
+async fn auth_email_worker_rate_limit_gating_and_shared_budget_with_notifications() {
+    use event_platform::{
+        models::smtp_rate_limits::Model as SmtpRateLimit,
+        services::{rate_limiter::RateLimiter, unsubscribe_tokens},
+        settings::AppSettings,
+        workers::send_email_notification::{SendEmailArgs, SendEmailNotificationWorker},
+    };
+    use sea_orm::ConnectionTrait;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Accept250]).await;
+    let ctx = with_smtp(&boot.app_context, "127.0.0.1", smtp.port());
+
+    // 1. Exhausted smtp_rate_limits + max_wait=0 returns retry error without stamping sent_at or issuing token.
+    SmtpRateLimit::reset_singleton(&ctx.db, 1.0).await.unwrap();
+    let mut s_zero = (*AppSettings::get(&ctx).unwrap()).clone();
+    s_zero.notifications.max_sends_per_second = 1;
+    s_zero.notifications.smtp_burst = 1;
+    s_zero.notifications.rate_limit_max_wait_seconds = 0;
+    ctx.shared_store.insert(std::sync::Arc::new(s_zero));
+    let limiter = std::sync::Arc::new(RateLimiter::new(1, 1));
+    ctx.shared_store.insert(limiter.clone());
+    assert!(limiter
+        .acquire_within(&ctx.db, Duration::ZERO)
+        .await
+        .unwrap());
+
+    let user = create_user(&ctx, "auth-rl-1@example.test", TEST_PASSWORD, false).await;
+    let opened = open_request(&ctx, &user, AuthEmailKind::Verification, 1, 0).await;
+
+    let err = AuthEmailWorker::build(&ctx)
+        .perform(args(&opened, AuthEmailKind::Verification, 1))
+        .await
+        .expect_err("rate limited auth job must retry");
+    assert!(
+        err.to_string().contains("auth_email_retry:rate_limited"),
+        "{err}"
+    );
+    assert!(
+        smtp.messages().is_empty(),
+        "0 SMTP messages sent when deferred"
+    );
+    let reloaded = reload(&ctx, user.id).await;
+    assert!(reloaded.email_verification_sent_at.is_none());
+    assert!(reloaded.email_verification_token.is_none());
+
+    // 2. Stale/superseded job exits Ok(()) BEFORE touching smtp_rate_limits (0 permits consumed).
+    SmtpRateLimit::reset_singleton(&ctx.db, 1.0).await.unwrap();
+    AuthEmailWorker::build(&ctx)
+        .perform(args(&opened, AuthEmailKind::Verification, 99))
+        .await
+        .expect("stale job exits Ok");
+    let row = ctx
+        .db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            "SELECT tokens FROM smtp_rate_limits WHERE id = 1",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    let tokens_after_stale: f64 = row.try_get("", "tokens").unwrap();
+    assert!(
+        tokens_after_stale >= 0.99,
+        "stale job consumed a permit: {tokens_after_stale}"
+    );
+
+    // 3. Real auth verification email contains zero List-Unsubscribe* headers.
+    AuthEmailWorker::build(&ctx)
+        .perform(args(&opened, AuthEmailKind::Verification, 1))
+        .await
+        .expect("permit available now");
+    assert_eq!(smtp.messages().len(), 1);
+    assert!(smtp.messages()[0].header("List-Unsubscribe").is_none());
+    assert!(smtp.messages()[0].header("List-Unsubscribe-Post").is_none());
+
+    // 4. AuthEmailWorker + SendEmailNotificationWorker share ONE global smtp_rate_limits budget.
+    SmtpRateLimit::reset_singleton(&ctx.db, 1.0).await.unwrap();
+    let mut s_shared = (*AppSettings::get(&ctx).unwrap()).clone();
+    s_shared.notifications.max_sends_per_second = 10; // 100ms spacing
+    s_shared.notifications.smtp_burst = 1;
+    s_shared.notifications.rate_limit_max_wait_seconds = 5;
+    let secret = s_shared.notifications.unsubscribe_token_secret.clone();
+    let _ = unsubscribe_tokens::issue(secret.expose(), user.pid, "event_published");
+    ctx.shared_store.insert(std::sync::Arc::new(s_shared));
+    ctx.shared_store
+        .insert(std::sync::Arc::new(RateLimiter::new(10, 1)));
+
+    let creator = create_user(&ctx, "auth-rl-org@example.test", TEST_PASSWORD, true).await;
+    let ev_pid = crate::support::insert_event(&ctx, creator.id, "published", &[]).await;
+    let ev_id = crate::support::row(&ctx, &ev_pid).await.id;
+
+    let mut notif_ids = Vec::new();
+    for i in 0..3 {
+        let addr = format!("shared-noti-{i}@example.test");
+        let u = create_user(&ctx, &addr, TEST_PASSWORD, true).await;
+        crate::support::execute(
+            &ctx,
+            &crate::support::preference_insert_sql(u.id, &[]),
+            vec![],
+        )
+        .await;
+        let id_row = ctx
+            .db
+            .query_one_raw(sea_orm::Statement::from_string(
+                sea_orm::DbBackend::Postgres,
+                format!(
+                    "{} RETURNING id",
+                    crate::support::email_notification_insert_sql(
+                        u.id,
+                        &[
+                            ("event_id", &ev_id.to_string()),
+                            ("recipient_email", &format!("'{addr}'")),
+                        ]
+                    )
+                ),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        notif_ids.push(id_row.try_get::<i64>("", "id").unwrap());
+    }
+
+    let mut auth_users = Vec::new();
+    for i in 0..3 {
+        let u = create_user(
+            &ctx,
+            &format!("shared-auth-{i}@example.test"),
+            TEST_PASSWORD,
+            false,
+        )
+        .await;
+        auth_users.push(open_request(&ctx, &u, AuthEmailKind::Verification, 1, 0).await);
+    }
+
+    let start = Instant::now();
+    let mut handles = Vec::new();
+    for id in notif_ids {
+        let c = ctx.clone();
+        handles.push(tokio::spawn(async move {
+            SendEmailNotificationWorker::build(&c)
+                .perform(SendEmailArgs {
+                    email_notification_id: id,
+                })
+                .await
+                .unwrap();
+        }));
+    }
+    for u in auth_users {
+        let c = ctx.clone();
+        handles.push(tokio::spawn(async move {
+            AuthEmailWorker::build(&c)
+                .perform(args(&u, AuthEmailKind::Verification, 1))
+                .await
+                .unwrap();
+        }));
+    }
+    for h in handles {
+        h.await.unwrap();
+    }
+    let elapsed = start.elapsed();
+    // 6 emails at 10/s with 1 free = 5 * 100ms = 500ms ideal.
+    assert!(
+        elapsed >= Duration::from_millis(420),
+        "auth + notification workers exceeded shared rate budget: {elapsed:?}"
+    );
+    assert_eq!(smtp.messages().len(), 7);
 }
