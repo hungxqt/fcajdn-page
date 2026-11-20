@@ -4,7 +4,7 @@ import { Dialog as DialogPrimitive } from 'radix-ui';
 import { cn } from '@/lib/utils';
 
 const panelClass =
-  'fixed left-1/2 top-1/2 z-50 box-border grid ui-w-full max-w-lg -translate-x-1/2 -translate-y-1/2 ui-gap-4 max-h-screen overflow-y-auto overscroll-contain rounded-md border border-solid border-border-hairline bg-surface-base p-6 font-sans ui-text-sm text-text-default shadow-overlay outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none motion-reduce:transition-none';
+  'fixed left-1/2 top-1/2 z-50 box-border grid w-11/12 max-w-lg -translate-x-1/2 -translate-y-1/2 ui-gap-4 max-h-screen overflow-y-auto overscroll-contain rounded-md border border-solid border-border-hairline bg-surface-base p-6 font-sans ui-text-sm text-text-default shadow-overlay outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none motion-reduce:transition-none';
 
 function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
