@@ -16,7 +16,7 @@ function SheetPortal(props: React.ComponentProps<typeof SheetPrimitive.Portal>) 
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
 }
 function SheetOverlay({ className, ...props }: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
-  return <SheetPrimitive.Overlay className={cn('glass-scrim fixed inset-0 z-50', className)} data-slot="sheet-overlay" {...props} />;
+  return <SheetPrimitive.Overlay className={cn('fixed inset-0 z-50 bg-glass-scrim', className)} data-slot="sheet-overlay" {...props} />;
 }
 function SheetContent({ className, children, side = 'right', ...props }: React.ComponentProps<typeof SheetPrimitive.Content> & { side?: 'top' | 'right' | 'bottom' | 'left' }) {
   return (

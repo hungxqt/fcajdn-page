@@ -212,6 +212,17 @@
   }
 }
 
+/* Primitive internals opt out of the temporary legacy focus/display bridge. */
+[data-slot="sheet-content"] > button,
+[data-slot="dropdown-menu-checkbox-item"] > span,
+[data-slot="dropdown-menu-radio-item"] > span {
+  display: inline-flex;
+}
+
+[data-slot="sheet-content"] > button:focus-visible {
+  outline: none;
+}
+
 /* Phase 2 primitives use scoped helpers so unlayered legacy utilities cannot win. */
 .ui-flex { display: flex; }
 .ui-flex-col { display: flex; flex-direction: column; }
