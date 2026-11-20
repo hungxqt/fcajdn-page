@@ -189,13 +189,13 @@ Source: layout research for FCAJ (`Nghiên Cứu Bố Cục FCAJ.docx`, Phương
 | Screen | Desktop (1280 container) | Mobile (375) |
 |---|---|---|
 | App shell | Sticky header 52px: logo left; links Sự kiện, Nộp bài Speaker, FAQ; right: Vé của tôi, avatar/auth. Skip link is the first focusable element | Header 48px (logo mark + avatar) and Bottom Nav 56px (Trang chủ, Sự kiện, Vé QR, Cá nhân). Bottom Nav is hidden on `/events/:id`, `/events/:id/apply` and `/admin/*` |
-| Home | Compact community header (H1, one sentence, 3-4 KPI in Geist Mono), upcoming events feed, open-CFP strip, FAQ accordion, minimal footer | Same order in one column; `UpcomingTicketBanner` shown at top when the user has an approved ticket within 24h |
+| Home | Compact community header (H1, one sentence, 3-4 KPI in Geist Mono), upcoming events feed, open-CFP strip, FAQ accordion, minimal footer | Same order in one column; `UpcomingTicketBanner` shown at top when the user has an approved ticket within 72h |
 | Events list | Tabs (Sắp diễn ra / Mở CFP / Đã diễn ra), search, filters; **date-grouped list**: left 2 cols sticky date marker, right 10 cols `EventRowCard` | Tabs full width, search, horizontally scrolling filter chips, one column |
 | Event detail | 2 columns: left 7 (badges, H1, summary, `AgendaList`, speakers, description, venue), right 5 sticky (`EventActionCard`: time, place, `CapacityMeter`, primary CTA, optional speaker CTA) | Decision-first order; `StickyRegisterBar` (68px) pinned bottom; `scroll-padding-bottom: 84px` |
 | Apply (member) | One short form or drawer, auto-filled from profile, max 3 custom questions | Same, single column |
 | Apply (speaker) | 3-step stepper: talk content, speaker profile, confirm; autosave draft; deadline in GMT+7 | Same, one step per screen |
 | My account | One column, max 960px, 4 tabs; next ticket pinned first | Tabs scroll horizontally; QR 220x220 on solid white, ticket code in mono, "Lưu ảnh vé" within thumb reach |
-| Admin | Sidebar 220px (system level) + per-event sub-nav (Tổng quan, Hàng chờ duyệt, Waitlist, Check-in, Submissions, Email, Feedback); approvals as split workbench: table + sticky inspector panel (keyboard: A approve, W waitlist, R reject, J/K move) | Sidebar becomes drawer; approvals as cards with 3 actions, details in bottom sheet; "Quét QR" shortcut at top |
+| Admin | Sidebar 220px (system level) + per-event sub-nav (Tổng quan, Hàng chờ duyệt, Waitlist, Check-in, Submissions, Email); approvals as split workbench: table + sticky inspector panel (keyboard: A approve, W waitlist, R reject, J/K move) | Sidebar becomes drawer; approvals as cards with 3 actions, details in bottom sheet; "Quét QR" shortcut at top |
 
 Rules (must):
 - Primary action is one filled pill per view region. Member registration is always the default; speaker registration is a secondary outline pill shown only while CFP is open.
@@ -206,7 +206,7 @@ Rules (must):
 
 ### Logo
 
-File: `frontend/public/brand/fcaj-danang-logo.svg` (AWS + First Cloud AI Journey Đà Nẵng, aspect about 4:1, black on transparent). Use `fill: currentColor`, never recolor to a brand hue. Header: height 32px desktop, height 28px mobile, clear space of 8px. Do not place on glass without checking contrast. Below 480px, show the compact mark if the full lockup would be under 24px tall.
+File: `frontend/public/brand/fcaj-danang-logo.svg` (AWS + First Cloud AI Journey Đà Nẵng, aspect about 4:1, black on transparent). Use `fill: currentColor`, never recolor to a brand hue. Header: height 32px desktop, height 28px mobile, clear space of 8px. Use the full lockup at every width; no compact mark exists.
 
 ## Elevation & Depth
 
@@ -267,7 +267,7 @@ Every component must ship the states: default, hover, focus-visible, active, dis
 | Input / select / textarea | White fill, `shadow.ring`, `rounded.md`, `body.sm`, placeholder `text.subtle`. Focus: `shadow.focus`. Error: `shadow.ring-error` plus a visible message in `status.error-text` linked with `aria-describedby`. Label always visible above the field |
 | Card | `surface.base`, `shadow.card`, `rounded.md`, padding `space.7`. Clickable cards are one link/button with a single focus ring on the whole card |
 | Badge | Pill, `label.md` at 12-14px, `surface.muted` fill, `text.default`. Status never conveyed by color alone: include text |
-| Navigation | Header 64px, `surface.base`, bottom hairline. Current page uses `aria-current="page"` and `text.strong` weight 600. Collapses to a menu button under 768px |
+| Navigation | Header 52px (48px below 768px), `surface.base`, bottom hairline. Current page uses `aria-current="page"` and `text.strong` weight 600. Collapses to a menu button under 768px |
 | Table / list | Hairline row dividers, 44px min row height, hover `surface.muted`. Long text truncates with ellipsis and exposes full text via `title` or expandable row; horizontal scroll inside the container, never the page |
 | Alert | `status.error-surface` fill, `status.error-text` text, `rounded.md`, `role="alert"` for errors |
 | Dialog | `surface.base`, `shadow.overlay`, `rounded.md`, focus trapped, `Esc` closes, focus returns to the trigger |
@@ -342,4 +342,8 @@ Testable pass/fail checks for every screen:
 3. Define anatomy, variants and the seven states.
 4. Add accessibility acceptance criteria.
 5. Verify with `ui gate <page.html> --tokens docs/UI_DESIGN/tokens.json` and `ui ds a11y`.
+
+## Change log
+
+- **2026-11-21:** Synced the binding screen resolutions: `UpcomingTicketBanner` uses 72h; the header is 52px desktop and 48px mobile; the full logo remains at 28px on mobile because no compact mark exists; `EventSubNav` omits Feedback because there is no route.
 

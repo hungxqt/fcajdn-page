@@ -459,7 +459,9 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
     const inst4 = scannerMocks.instances[3];
 
-    fireEvent.click(screen.getByRole('button', { name: /Đăng xuất/i }));
+    const accountMenu = screen.getByRole('button', { name: 'Mở menu tài khoản' });
+    fireEvent.pointerDown(accountMenu, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Đăng xuất/i }));
     await waitFor(() => {
       expect(inst4.destroy).toHaveBeenCalledTimes(1);
     });

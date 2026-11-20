@@ -58,10 +58,10 @@ describe('Role guards & slide uploader security', () => {
       </MemoryRouter>,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText('Quản trị')).toBeInTheDocument();
-    });
-    expect(screen.getByText('Tham gia của tôi')).toBeInTheDocument();
+    const accountMenu = await screen.findByRole('button', { name: 'Mở menu tài khoản' });
+    fireEvent.pointerDown(accountMenu, { button: 0, ctrlKey: false });
+    expect(await screen.findByText('Quản trị')).toBeInTheDocument();
+    expect(screen.getByText('Vé của tôi')).toBeInTheDocument();
     expect(screen.queryByText(/Sự kiện của tôi/i)).not.toBeInTheDocument();
   });
 

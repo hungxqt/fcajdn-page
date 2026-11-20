@@ -318,3 +318,39 @@
     transition: none;
   }
 }
+
+/* Phase 3 shell details composed only from design-system tokens. */
+.shell-brand-link {
+  max-inline-size: calc(100vw - var(--spacing-ext-64) - var(--spacing-ext-48));
+}
+
+.shell-brand-logo {
+  block-size: calc(var(--spacing-7) + var(--spacing-0-5));
+  inline-size: auto;
+}
+
+.shell-skip-link {
+  transform: translateY(calc(-100% - var(--spacing-4)));
+}
+
+.shell-skip-link:focus-visible {
+  transform: translateY(0);
+}
+
+.shell-main-with-bottom-nav {
+  padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
+}
+
+html:has([data-bottom-nav-visible="true"]) {
+  scroll-padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
+}
+
+@media (min-width: 768px) {
+  .shell-brand-logo {
+    block-size: var(--spacing-ext-32);
+  }
+
+  .shell-main-with-bottom-nav {
+    padding-block-end: var(--spacing-8);
+  }
+}
