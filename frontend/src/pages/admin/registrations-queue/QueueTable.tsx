@@ -1,279 +1,87 @@
-import { Link } from 'react-router-dom';
-import { PlusCircle } from 'lucide-react';
-import { Alert } from '../../../components/ui/Alert';
+import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy';
+import type { RowSelectionState, SortingState } from '@tanstack/react-table';
+import { ChevronRight, PlusCircle } from 'lucide-react';
+import { useCallback, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { ApplicantAttendanceBadge } from '../../../components/admin/ApplicantAttendanceBadge';
+import { DataTable } from '../../../components/admin/data-table/DataTable';
+import { ApplicantInspectorPanel } from '../../../components/admin/workbench/ApplicantInspectorPanel';
+import { ApprovalSplitWorkbench } from '../../../components/admin/workbench/ApprovalSplitWorkbench';
+import { BulkActionBar } from '../../../components/admin/workbench/BulkActionBar';
+import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
-import { Badge } from '../../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../../components/ui/Feedback';
-import { Pagination } from '../../../components/ui/Pagination';
-import { approveBlockedReasonLabel, computeEffectiveRegistrationStatus, formatEventDateTime,
-  formatPendingAge, promotionModeLabel, queueCategoryLabel, registrationStatusBadgeTone,
-  registrationStatusLabel } from '../../../lib/format';
+import { StatusBadge } from '../../../components/ui/status-badge';
+import { approveBlockedReasonLabel, formatEventDateTime, formatPendingAge, promotionModeLabel, queueCategoryLabel } from '../../../lib/format';
+import type { AdminRegistrationView } from '../../../types/api';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
 
 export function QueueTable({ model }: { model: AdminRegistrationsQueueModel }) {
-  const { user, status, result, loading, loadError, approvingId, nowMs, load, updateParam,
-    openPriorityOverrideModal, handleQuickApprove, openGrantExtraModal } = model;
-  return (
-<>
-      {loading && !result ? (
-        <LoadingState label="Đang tải hàng chờ duyệt tham dự..." />
-      ) : loadError ? (
-        <Alert
-          tone="destructive"
-          title="Không tải được hàng chờ duyệt"
-          action={
-            <Button size="sm" variant="secondary" onClick={load}>
-              Thử lại
-            </Button>
-          }
-        >
-          {loadError}
-        </Alert>
-      ) : !result || result.data.length === 0 ? (
-        <EmptyState
-          title={
-            status === 'pending'
-              ? 'Không có đơn đăng ký chờ duyệt'
-              : 'Không có đơn đăng ký nào trong mục này'
-          }
-          description="Khi có người dùng nộp đơn hoặc bộ lọc thay đổi, danh sách sẽ hiển thị tại đây."
-        />
-      ) : (
-        <>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Người nộp &amp; Ưu tiên</th>
-                  <th scope="col">Sự kiện &amp; Sức chứa</th>
-                  <th scope="col">Lý do tham gia</th>
-                  <th scope="col">Thời gian &amp; Tuổi đơn</th>
-                  <th scope="col">Trạng thái</th>
-                  <th scope="col">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.data.map((item) => {
-                  const effectiveStatus = computeEffectiveRegistrationStatus(
-                    item.status,
-                    item.event.status,
-                    item.event.starts_at,
-                    item.effective_status,
-                    nowMs,
-                  );
-                  const eventStartsMs = new Date(item.event.starts_at).getTime();
-                  const isPastOrInactiveEvent =
-                    effectiveStatus === 'application_expired' ||
-                    effectiveStatus === 'waitlist_expired' ||
-                    effectiveStatus === 'event_completed' ||
-                    effectiveStatus === 'event_cancelled' ||
-                    item.event.status !== 'published' ||
-                    (Number.isFinite(eventStartsMs) && eventStartsMs <= nowMs);
+  const navigate = useNavigate();
+  const { status, sort, result, loading, loadError, approvingId, load, updateParam, openPriorityOverrideModal, handleQuickApprove, openGrantExtraModal } = model;
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [selection, setSelection] = useState<RowSelectionState>({});
+  const rows = result?.data ?? [];
+  const active = rows.find((item) => item.id === activeId) ?? null;
+  const activeIndex = active ? rows.findIndex((item) => item.id === active.id) : -1;
 
-                  // Past/started/completed/cancelled events NEVER show stalled warnings
-                  const isStalledLive = Boolean(
-                    item.is_stalled && item.status === 'pending' && !isPastOrInactiveEvent,
-                  );
-                  const livePendingAge =
-                    !isPastOrInactiveEvent && item.status === 'pending'
-                      ? formatPendingAge(item.pending_age_seconds)
-                      : null;
+  const openRow = (item: AdminRegistrationView) => { setActiveId(item.id); if (window.innerWidth < 1024) setDrawerOpen(true); };
+  const actionFor = useCallback((item: AdminRegistrationView) => {
+    if (item.review.can_approve) return () => void handleQuickApprove(item);
+    if (item.review.can_approve_with_priority_override) return () => openPriorityOverrideModal(item);
+    return undefined;
+  }, [handleQuickApprove, openPriorityOverrideModal]);
 
-                  const resolvedCategory =
-                    item.queue_category ??
-                    (item.extra_slot || item.capacity_source === 'targeted_extra'
-                      ? 'targeted_extra'
-                      : item.application?.waitlisted_at
-                        ? 'promoted_waitlist'
-                        : 'direct_pending');
-                  const promoModeText = promotionModeLabel(item.application?.promotion_mode);
+  const columns = useMemo<ColumnDef<AdminRegistrationView>[]>(() => [
+    { accessorKey: 'applicant.name', header: 'Ứng viên', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong className="text-text-strong">{row.original.applicant.name}</strong><div className="break-all text-xs text-text-muted">{row.original.applicant.email}</div><div className="ui-mt-2"><ApplicantAttendanceBadge applicantId={row.original.applicant.id} attendance={row.original.applicant_attendance} /></div></div> },
+    { accessorKey: 'event.title', header: 'Sự kiện', enableSorting: false, cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong>{row.original.event.title}</strong><div className="ui-mt-2 font-mono text-xs text-text-muted tabular-nums">{row.original.event.registered_count}/{row.original.event.capacity} đã duyệt · còn {row.original.event.seats_remaining} chỗ</div></div> },
+    { accessorKey: 'priority_rank', header: 'Ưu tiên', cell: ({ row }) => <div className="whitespace-normal"><span className="font-mono text-sm tabular-nums">{typeof row.original.priority_rank === 'number' ? `Hạng #${row.original.priority_rank}` : '—'}</span><div className="ui-mt-2 text-xs text-text-muted">{queueCategoryLabel(row.original.queue_category ?? 'direct_pending')}{row.original.queue_category === 'promoted_waitlist' && row.original.application?.original_waitlist_position ? ` (#${row.original.application.original_waitlist_position})` : ''}</div>{row.original.application?.promotion_mode ? <div className="ui-mt-2 text-xs text-text-muted">{promotionModeLabel(row.original.application.promotion_mode)}</div> : null}{row.original.is_stalled ? <div className="ui-mt-2 text-xs font-medium text-status-error-text">Quá hạn xét duyệt</div> : null}{!row.original.review.can_approve && approveBlockedReasonLabel(row.original.review.approve_blocked_reason) ? <div className="ui-mt-2 max-w-64 text-xs text-text-muted">{approveBlockedReasonLabel(row.original.review.approve_blocked_reason)}</div> : null}</div> },
+    { accessorKey: 'applied_at', header: 'Ngày nộp', cell: ({ row }) => <div className="font-mono text-xs text-text-muted tabular-nums">{formatEventDateTime(row.original.applied_at)}{row.original.pending_age_seconds != null ? <div>{formatPendingAge(row.original.pending_age_seconds)}</div> : null}</div> },
+    { accessorKey: 'status', header: 'Trạng thái', enableSorting: false, cell: ({ row }) => <StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} /> },
+    { id: 'actions', header: 'Thao tác', enableSorting: false, cell: ({ row }) => <div className="ui-flex ui-items-center ui-gap-2" onClick={(event) => event.stopPropagation()}>{row.original.status === 'pending' && row.original.event.status === 'published' ? <Button size="sm" aria-label={row.original.review.can_approve ? 'Duyệt nhanh' : row.original.review.can_approve_with_priority_override ? 'Duyệt vượt thứ tự' : 'Duyệt nhanh'} disabled={!actionFor(row.original) || approvingId !== null} loading={approvingId === row.original.id} onClick={actionFor(row.original)}>{row.original.review.can_approve ? 'Duyệt' : row.original.review.can_approve_with_priority_override ? 'Duyệt vượt thứ tự' : 'Duyệt'}</Button> : null}<Button size="sm" variant="secondary" disabled={row.original.status !== 'pending' || row.original.applicant.status !== 'active' || model.user?.id === row.original.applicant.id || row.original.extra_slot?.effective_status === 'allocated'} onClick={() => openGrantExtraModal(row.original)}><PlusCircle className="size-ext-16" aria-hidden="true" /> Cấp suất bổ sung</Button><Button size="sm" variant="outline" onClick={() => navigate(`/admin/registrations/${row.original.id}`)}>Xử lý</Button></div> },
+  ], [actionFor, approvingId, model.user?.id, navigate, openGrantExtraModal]);
 
-                  const blockedMsg = approveBlockedReasonLabel(item.review.approve_blocked_reason);
-                  const rawReason = item.application?.reason?.trim();
-                  const reasonChars = rawReason ? Array.from(rawReason) : [];
-                  const reasonPreview =
-                    reasonChars.length > 100
-                      ? `${reasonChars.slice(0, 100).join('')}…`
-                      : rawReason;
+  const inspector = active ? <ApplicantInspectorPanel
+    title={active.applicant.name}
+    subtitle={active.applicant.email}
+    warning={approveBlockedReasonLabel(active.review.approve_blocked_reason) ?? undefined}
+    fields={[
+      { label: 'Sự kiện', value: active.event.title },
+      { label: 'Nguồn hồ sơ', value: queueCategoryLabel(active.queue_category ?? 'direct_pending') },
+      { label: 'Lý do tham gia', value: active.application?.reason?.trim() || 'Đăng ký trực tiếp (phiên bản trước)' },
+      { label: 'Ngày nộp', value: formatEventDateTime(active.applied_at), mono: true },
+      { label: 'Sức chứa', value: `${active.event.registered_count}/${active.event.capacity} đã duyệt · còn ${active.event.seats_remaining} chỗ`, mono: true },
+      { label: 'Lịch sử tham dự', value: active.applicant_attendance ? `${active.applicant_attendance.checked_in_count} check-in · ${active.applicant_attendance.no_show_count} vắng mặt` : 'Chưa có dữ liệu' },
+    ]}
+    actions={<>{actionFor(active) ? <Button size="sm" loading={approvingId === active.id} disabled={approvingId !== null} onClick={actionFor(active)}>{active.review.can_approve ? 'Duyệt' : 'Duyệt vượt thứ tự'}</Button> : null}<Button size="sm" variant="secondary" onClick={() => openGrantExtraModal(active)}><PlusCircle className="size-ext-16" aria-hidden="true" /> Cấp suất bổ sung</Button><Button size="sm" variant="destructive-outline" onClick={() => navigate(`/admin/registrations/${active.id}`)}>Từ chối</Button></>}
+    detailHref={`/admin/registrations/${active.id}`}
+  /> : null;
 
-                  const isPendingRow = item.status === 'pending';
-                  const canApproveWithOverride = Boolean(
-                    isPendingRow &&
-                      !isPastOrInactiveEvent &&
-                      !item.review.can_approve &&
-                      item.review.can_approve_with_priority_override,
-                  );
-                  const hasActiveExtraAllocation =
-                    item.extra_slot?.effective_status === 'allocated' ||
-                    item.extra_slot?.status === 'allocated' ||
-                    resolvedCategory === 'targeted_extra';
-                  const canGrantExtraRow = Boolean(
-                    isPendingRow &&
-                      !isPastOrInactiveEvent &&
-                      item.applicant.status === 'active' &&
-                      user?.id !== item.applicant.id &&
-                      !hasActiveExtraAllocation,
-                  );
+  if (loading && !result) return <LoadingState label="Đang tải hàng chờ duyệt tham dự..." />;
+  if (loadError) return <Alert tone="destructive" title="Không tải được hàng chờ duyệt" action={<Button size="sm" variant="secondary" onClick={load}>Thử lại</Button>}>{loadError}</Alert>;
+  if (!result || rows.length === 0) return <EmptyState title={status === 'pending' ? 'Không có đơn đăng ký chờ duyệt' : 'Không có đơn đăng ký nào trong mục này'} description="Khi có người dùng nộp đơn hoặc bộ lọc thay đổi, danh sách sẽ hiển thị tại đây." />;
 
-                  const pastRowExplanation = isPendingRow
-                    ? effectiveStatus === 'application_expired'
-                      ? 'Sự kiện đã bắt đầu — không thể duyệt hoặc cấp suất bổ sung (có thể Từ chối ở trang chi tiết).'
-                      : effectiveStatus === 'event_completed'
-                        ? 'Sự kiện đã kết thúc — không thể duyệt hoặc từ chối.'
-                        : effectiveStatus === 'event_cancelled'
-                          ? 'Sự kiện đã hủy — đơn không còn hiệu lực xử lý.'
-                          : null
-                    : null;
-
-                  return (
-                    <tr key={item.id}>
-                      <td>
-                        <div className="font-medium">{item.applicant.name}</div>
-                        <div className="text-xs text-muted">{item.applicant.email}</div>
-                        <div className="mt-1 pill-balance-row">
-                          {!isPastOrInactiveEvent &&
-                          isPendingRow &&
-                          typeof item.priority_rank === 'number' ? (
-                            <Badge tone="ink" className="tabular-nums">
-                              Hạng #{item.priority_rank}
-                            </Badge>
-                          ) : null}
-                          <Badge
-                            tone={resolvedCategory === 'targeted_extra' ? 'ink' : 'outline'}
-                          >
-                            {queueCategoryLabel(resolvedCategory)}
-                            {resolvedCategory === 'promoted_waitlist' &&
-                            item.application?.original_waitlist_position
-                              ? ` (#${item.application.original_waitlist_position})`
-                              : ''}
-                          </Badge>
-                          {resolvedCategory === 'promoted_waitlist' && promoModeText ? (
-                            <Badge tone="neutral">{promoModeText}</Badge>
-                          ) : null}
-                          {item.application?.source_type === 'speaker_fallback' ? (
-                            <Badge tone="outline">Dự phòng diễn giả</Badge>
-                          ) : null}
-                          {item.application?.approval_priority_overridden ? (
-                            <Badge tone="outline">Đã override ưu tiên</Badge>
-                          ) : null}
-                          <ApplicantAttendanceBadge
-                            applicantId={item.applicant.id}
-                            attendance={item.applicant_attendance}
-                          />
-                          {item.applicant.status !== 'active' ? (
-                            <Badge tone="destructive">
-                              {item.applicant.status === 'deactivated'
-                                ? 'Tài khoản đã đóng'
-                                : 'Tài khoản bị khóa'}
-                            </Badge>
-                          ) : null}
-                        </div>
-                      </td>
-                      <td>
-                        <Link
-                          to={`/admin/events/${item.event.id}`}
-                          className="font-medium link-underline"
-                        >
-                          {item.event.title}
-                        </Link>
-                        <div className="text-xs text-muted tabular-nums mt-1">
-                          Đã duyệt: {item.event.registered_count}/{item.event.capacity} · Còn{' '}
-                          {item.event.seats_remaining} chỗ
-                          {(item.event.extra_registered_count ?? 0) > 0
-                            ? ` (+${item.event.extra_registered_count} bổ sung)`
-                            : ''}
-                        </div>
-                      </td>
-                      <td className="text-xs text-muted cell-max-280">
-                        {reasonPreview || 'Đăng ký trực tiếp (phiên bản trước)'}
-                      </td>
-                      <td className="text-xs text-muted tabular-nums">
-                        <div>{formatEventDateTime(item.applied_at)}</div>
-                        {livePendingAge ? (
-                          <div className="mt-1">Chờ duyệt: {livePendingAge}</div>
-                        ) : null}
-                        {isStalledLive ? (
-                          <div className="mt-1">
-                            <Badge tone="destructive">Quá hạn xét duyệt</Badge>
-                          </div>
-                        ) : null}
-                      </td>
-                      <td>
-                        <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
-                          {registrationStatusLabel(effectiveStatus, item.status)}
-                        </Badge>
-                      </td>
-                      <td>
-                        <div className="flex flex-col gap-2 cell-min-150">
-                          <div className="flex flex-wrap items-center gap-2">
-                            {isPendingRow && item.event.status === 'published' ? (
-                              canApproveWithOverride ? (
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={approvingId !== null}
-                                  onClick={() => openPriorityOverrideModal(item)}
-                                >
-                                  Duyệt vượt thứ tự
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  disabled={
-                                    !item.review.can_approve ||
-                                    isPastOrInactiveEvent ||
-                                    approvingId !== null
-                                  }
-                                  loading={approvingId === item.id}
-                                  title={blockedMsg ?? pastRowExplanation ?? undefined}
-                                  onClick={() => handleQuickApprove(item)}
-                                >
-                                  Duyệt nhanh
-                                </Button>
-                              )
-                            ) : null}
-                            {canGrantExtraRow ? (
-                              <Button
-                                size="sm"
-                                variant="secondary"
-                                disabled={approvingId !== null}
-                                onClick={() => openGrantExtraModal(item)}
-                              >
-                                <PlusCircle size={13} aria-hidden="true" />
-                                Cấp suất bổ sung
-                              </Button>
-                            ) : null}
-                            <Link
-                              to={`/admin/registrations/${item.id}`}
-                              className="btn btn-outline btn-sm"
-                            >
-                              Xem &amp; xử lý
-                            </Link>
-                          </div>
-                          {pastRowExplanation ? (
-                            <span className="text-xs text-muted">{pastRowExplanation}</span>
-                          ) : isPendingRow &&
-                            item.event.status === 'published' &&
-                            !item.review.can_approve &&
-                            blockedMsg ? (
-                            <span className="text-xs text-muted">{blockedMsg}</span>
-                          ) : null}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <Pagination
-            meta={result.meta}
-            onPageChange={(nextPage) => updateParam({ page: String(nextPage) })}
-          />
-        </>
-      )}
-</>
-  );
+  const sorting: SortingState = sort.includes('applied_at')
+    ? [{ id: 'applied_at', desc: sort.startsWith('-') }]
+    : sort.includes('pending_since')
+      ? [{ id: 'applied_at', desc: sort.startsWith('-') }]
+      : [{ id: 'priority_rank', desc: false }];
+  return <ApprovalSplitWorkbench
+    hasSelection={Boolean(active)}
+    inspector={inspector}
+    inspectorOpen={drawerOpen}
+    onInspectorOpenChange={setDrawerOpen}
+    announcement={undefined}
+    shortcuts={{
+      approve: active ? actionFor(active) : undefined,
+      reject: active ? () => navigate(`/admin/registrations/${active.id}`) : undefined,
+      next: () => { const next = rows[Math.min(rows.length - 1, activeIndex + 1)]; if (next) setActiveId(next.id); },
+      previous: () => { const previous = rows[Math.max(0, activeIndex - 1)]; if (previous) setActiveId(previous.id); },
+    }}
+    list={<>
+      <DataTable ariaLabel="Hàng chờ duyệt tham dự" caption="Đơn đăng ký theo bộ lọc hiện tại" columns={columns} data={rows} getRowId={(row) => row.id} enableSelection selection={selection} onSelectionChange={setSelection} selectedId={active?.id} onRowOpen={openRow} sorting={sorting} onSortingChange={(next) => { const current = next[0]; if (!current || current.id === 'priority_rank') updateParam({ sort: 'priority' }); else updateParam({ sort: current.desc ? '-applied_at' : 'applied_at' }); }} meta={result.meta} onPageChange={(page) => updateParam({ page: String(page) })} mobileCard={(item, selected) => <article className={`ui-w-full rounded-md border border-solid bg-surface-base p-4 text-left shadow-card ${selected ? 'border-border-focus' : 'border-border-hairline'}`}><button type="button" className="ui-w-full border-0 bg-transparent p-0 text-left outline-hidden focus-visible:shadow-focus" onClick={() => openRow(item)}><div className="ui-flex ui-items-start ui-justify-between ui-gap-3"><div><strong className="text-text-strong">{item.applicant.name}</strong><div className="ui-mt-2 text-sm text-text-muted">{item.event.title}</div></div><ChevronRight className="size-ext-16 shrink-0" aria-hidden="true" /></div><div className="ui-mt-3 ui-flex ui-flex-wrap ui-items-center ui-gap-2"><StatusBadge status={item.status} effectiveStatus={item.effective_status} /><span className="font-mono text-xs text-text-muted">{formatEventDateTime(item.applied_at)}</span></div></button><div className="ui-mt-3 ui-flex ui-flex-wrap ui-gap-2">{item.status === 'pending' && item.event.status === 'published' ? <Button size="lg" aria-label={item.review.can_approve ? 'Duyệt nhanh' : item.review.can_approve_with_priority_override ? 'Duyệt vượt thứ tự' : 'Duyệt nhanh'} disabled={!actionFor(item)} onClick={actionFor(item)}>{item.review.can_approve ? 'Duyệt' : item.review.can_approve_with_priority_override ? 'Duyệt vượt thứ tự' : 'Duyệt'}</Button> : null}<Button size="lg" variant="outline" onClick={() => navigate(`/admin/registrations/${item.id}`)}>Từ chối</Button></div></article>} />
+      <BulkActionBar count={Object.keys(selection).filter((id) => selection[id]).length} onClear={() => setSelection({})} />
+    </>}
+  />;
 }

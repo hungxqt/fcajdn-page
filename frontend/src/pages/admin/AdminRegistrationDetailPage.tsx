@@ -46,7 +46,13 @@ export function AdminRegistrationDetailPage() {
 
   const derived = getRegistrationDetailDerived(controller, registration);
   return (
-    <div className="flex flex-col gap-6">
+    <div className="mx-auto ui-flex ui-w-full max-w-5xl ui-flex-col ui-gap-6">
+      <Button asChild size="sm" variant="outline" className="w-fit">
+        <Link to="/admin/registrations">
+          <ArrowLeft className="size-ext-16" aria-hidden="true" />
+          Quay lại hàng chờ
+        </Link>
+      </Button>
       <RegistrationOverview controller={controller} derived={derived} />
       <RegistrationApplicationDetails controller={controller} derived={derived} />
       <RegistrationReviewPanels controller={controller} derived={derived} />
