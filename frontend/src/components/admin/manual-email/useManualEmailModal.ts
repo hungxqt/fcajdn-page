@@ -12,6 +12,7 @@ import type {
   AdminEventSummaryView,
   AdminUserView,
   EmailPreviewPayload,
+  EmailPreviewView,
   ListResponse,
   LocationType,
   ManualDispatchPayload,
