@@ -5,7 +5,7 @@
  * Preflight is intentionally omitted during the legacy migration. Existing
  * unlayered styles load after this file and keep their current precedence.
  */
-@layer theme, base, components, utilities;
+@layer theme, base, components, utilities, legacy-bridge;
 
 @import "tailwindcss/theme.css" layer(theme);
 @import "tailwindcss/utilities.css" layer(utilities);
@@ -177,22 +177,39 @@
 }
 
 /*
- * Legacy .text-xs/.text-sm set only font-size. Prevent Tailwind's generated
- * line-height from changing those elements until their screens are migrated.
- * data-slot excludes new shadcn primitives from this compatibility bridge.
+ * Temporary bridge for class names already present in legacy markup. Keeping
+ * it in a named final layer makes its migration boundary explicit; data-slot
+ * excludes new shadcn primitives. Delete this layer with legacy utilities.
  */
-.text-xs:not([data-slot]),
-.text-sm:not([data-slot]) {
-  line-height: revert;
-}
+@layer legacy-bridge {
+  .text-xs:not([data-slot]),
+  .text-sm:not([data-slot]) {
+    line-height: revert;
+  }
 
-/* Existing markup used these names as semantic hooks before Tailwind. */
-.text-primary:not([data-slot]) {
-  color: inherit;
-}
+  .text-primary:not([data-slot]) {
+    color: inherit;
+  }
 
-.inline-flex:not([data-slot]) {
-  display: revert;
+  .inline-flex:not([data-slot]) {
+    display: revert;
+  }
+
+  .items-end:not([data-slot]) {
+    align-items: revert;
+  }
+
+  .justify-center:not([data-slot]) {
+    justify-content: revert;
+  }
+
+  .p-3:not([data-slot]) {
+    padding: revert;
+  }
+
+  .cursor-pointer:not([data-slot]) {
+    cursor: revert;
+  }
 }
 
 /* Phase 2 primitives use scoped helpers so unlayered legacy utilities cannot win. */
