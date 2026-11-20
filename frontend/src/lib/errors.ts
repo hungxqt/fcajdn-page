@@ -134,6 +134,12 @@ const ERROR_MESSAGES: Record<string, string> = {
 
   // Post-Event Feedback & Speaker Session Ratings (Feature 5)
   feedback_unavailable: 'Cổng đánh giá hiện chưa khả dụng cho sự kiện này.',
+  announcement_ineligible:
+    'Chỉ người tham dự đã xác nhận hoặc diễn giả đã duyệt mới có thể xem thông báo của sự kiện này.',
+  announcement_unavailable:
+    'Không thể gửi thông báo cho sự kiện ở trạng thái hiện tại.',
+  announcement_rate_limited:
+    'Bạn đã đạt giới hạn gửi thông báo cho sự kiện này. Vui lòng thử lại sau.',
   feedback_window_closed: 'Đã hết thời hạn gửi hoặc chỉnh sửa đánh giá cho sự kiện này.',
   feedback_ineligible:
     'Chỉ người tham dự đã được xác nhận chỗ mới có thể gửi đánh giá cho sự kiện này.',
@@ -366,6 +372,30 @@ function getContextualErrorMessage(err: ApiError): string | null {
         return 'Sự kiện chưa kết thúc nên chưa mở cổng đánh giá.';
       default:
         break;
+    }
+  }
+
+  if (err.code === 'announcement_unavailable' && reason) {
+    switch (reason) {
+      case 'feature_disabled':
+        return 'Tính năng gửi thông báo sự kiện hiện đang tạm tắt.';
+      case 'event_cancelled':
+        return 'Không thể gửi thông báo cho sự kiện đã hủy.';
+      case 'event_not_published':
+        return 'Chỉ có thể gửi thông báo sau khi sự kiện được công bố.';
+      default:
+        break;
+    }
+  }
+
+  if (err.code === 'announcement_rate_limited' && err.errors) {
+    const retryAfter = readErrorNumber(err.errors, 'retry_after_seconds');
+    const limit = readErrorNumber(err.errors, 'limit');
+    if (reason === 'window_cap' && limit !== null && retryAfter !== null) {
+      return `Sự kiện đã đạt tối đa ${limit} thông báo trong 24 giờ. Vui lòng thử lại sau ${retryAfter} giây.`;
+    }
+    if (retryAfter !== null) {
+      return `Bạn vừa gửi thông báo cho sự kiện này. Vui lòng chờ ${retryAfter} giây trước khi gửi tiếp.`;
     }
   }
 

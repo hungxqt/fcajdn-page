@@ -1,20 +1,21 @@
 use crate::{
     mailers::event_notifications::{
         AdminStalledPendingAlertMail, AttendeeApplicationReceivedMail,
-        AttendeeApplicationReviewedMail, EventCancelledMail, EventNotificationMailer,
-        EventPublishedMail, EventReminderMail, EventScheduleChangedMail, ExtraSlotAllocatedMail,
-        SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
+        AttendeeApplicationReviewedMail, EventAnnouncementMail, EventCancelledMail,
+        EventNotificationMailer, EventPublishedMail, EventReminderMail, EventScheduleChangedMail,
+        ExtraSlotAllocatedMail, SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
         SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
         SpeakerSubmissionRevokedMail, WaitlistJoinedMail, WaitlistPromotedMail,
     },
     models::{
         attendee_applications::{self as attendee_app_model, SOURCE_TYPE_SPEAKER_FALLBACK},
         email_notifications::{
-            parse_attendee_application_dedupe_key, parse_event_schedule_changed_dedupe_key,
-            parse_extra_slot_allocated_dedupe_key, parse_speaker_submission_dedupe_key,
-            parse_waitlist_dedupe_key, ApplicationDecision, EmailNotificationType,
-            SpeakerReviewDecision,
+            parse_attendee_application_dedupe_key, parse_event_announcement_dedupe_key,
+            parse_event_schedule_changed_dedupe_key, parse_extra_slot_allocated_dedupe_key,
+            parse_speaker_submission_dedupe_key, parse_waitlist_dedupe_key, ApplicationDecision,
+            EmailNotificationType, SpeakerReviewDecision,
         },
+        event_announcements::AnnouncementAudience,
     },
     services::{
         email_notifications::{stmt, Claimed},
@@ -23,7 +24,7 @@ use crate::{
     settings::AppSettings,
 };
 use loco_rs::mailer::Email;
-use sea_orm::{ConnectionTrait, DbErr};
+use sea_orm::{ConnectionTrait, DbErr, EntityTrait};
 use uuid::Uuid;
 
 /// Result of the recheck and render step.
@@ -98,7 +99,8 @@ fn resolve_application_target(
         | EmailNotificationType::EventScheduleChanged
         | EmailNotificationType::EventReminder24h
         | EmailNotificationType::ExtraSlotAllocated
-        | EmailNotificationType::AdminStalledPendingAlert => None,
+        | EmailNotificationType::AdminStalledPendingAlert
+        | EmailNotificationType::EventAnnouncement => None,
     };
     Some((app_id, decision))
 }
@@ -346,6 +348,11 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         EmailNotificationType::EventCancelled => {
             if event_status.as_deref() != Some("cancelled") {
                 return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
+            }
+        }
+        EmailNotificationType::EventAnnouncement => {
+            if !matches!(event_status.as_deref(), Some("published" | "completed")) {
+                return Ok(Prepared::Skip(SKIP_EVENT_NOT_PUBLISHED));
             }
         }
         _ => {
@@ -843,6 +850,73 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 },
             )
         }
+        EmailNotificationType::EventAnnouncement => {
+            let dedupe_key: String = r.try_get("", "dedupe_key")?;
+            let Some((announcement_id, dedupe_user_id)) =
+                parse_event_announcement_dedupe_key(&dedupe_key)
+            else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            if dedupe_user_id != row_user_id {
+                return Ok(Prepared::Permanent("render_error"));
+            }
+            let Some(event_id) = row_event_id else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            let Some(ann) = crate::models::event_announcements::Entity::find_by_id(announcement_id)
+                .one(db)
+                .await?
+            else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            if ann.event_id != event_id {
+                return Ok(Prepared::Permanent("render_error"));
+            }
+            let audience: AnnouncementAudience = match ann.audience.parse() {
+                Ok(a) => a,
+                Err(()) => return Ok(Prepared::Permanent("render_error")),
+            };
+            if !has_announcement_audience_eligibility(db, event_id, row_user_id, audience).await? {
+                return Ok(Prepared::Skip(SKIP_PARTICIPATION_STATUS_CHANGED));
+            }
+            let (
+                Some(event_pid),
+                Some(starts_at),
+                Some(ends_at),
+                Some(timezone),
+                Some(location_type),
+            ) = (
+                r.try_get::<Option<Uuid>>("", "event_pid")?,
+                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
+                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_ends_at")?,
+                r.try_get::<Option<String>>("", "event_timezone")?,
+                r.try_get::<Option<String>>("", "event_location_type")?,
+            )
+            else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            let venue_name: Option<String> = r.try_get("", "event_venue_name")?;
+            let venue_address: Option<String> = r.try_get("", "event_venue_address")?;
+            EventNotificationMailer::build_event_announcement(
+                settings,
+                &EventAnnouncementMail {
+                    to: &user_email,
+                    recipient_name: &user_name,
+                    email_pid: claimed.pid,
+                    event_pid,
+                    event_title: &event_title,
+                    starts_at,
+                    ends_at,
+                    timezone: &timezone,
+                    location_type: &location_type,
+                    venue_name: venue_name.as_deref(),
+                    venue_address: venue_address.as_deref(),
+                    audience,
+                    announcement_subject: &ann.subject,
+                    body_markdown: &ann.body_markdown,
+                },
+            )
+        }
     };
     match built {
         Ok(mut email) => {
@@ -879,6 +953,32 @@ async fn has_confirmed_participation<C: ConnectionTrait>(
      OR (participation_type = 'speaker' AND status = 'approved'))
  LIMIT 1",
             vec![event_id.into(), user_id.into()],
+        ))
+        .await?;
+    Ok(row.is_some())
+}
+
+pub(crate) async fn has_announcement_audience_eligibility<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    user_id: i64,
+    audience: AnnouncementAudience,
+) -> Result<bool, DbErr> {
+    let row = db
+        .query_one_raw(stmt(
+            r"SELECT 1 FROM event_participations
+ WHERE event_id = $1::bigint
+   AND user_id = $2::bigint
+   AND (
+       ($3 = 'all_confirmed' AND (
+           (participation_type = 'attendee' AND status IN ('registered', 'attended'))
+           OR (participation_type = 'speaker' AND status = 'approved')
+       ))
+       OR ($3 = 'confirmed_attendees' AND participation_type = 'attendee' AND status IN ('registered', 'attended'))
+       OR ($3 = 'approved_speakers' AND participation_type = 'speaker' AND status = 'approved')
+   )
+ LIMIT 1",
+            vec![event_id.into(), user_id.into(), audience.as_str().into()],
         ))
         .await?;
     Ok(row.is_some())

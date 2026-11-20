@@ -39,6 +39,8 @@ pub enum AppError {
     CannotRateOwnSession,
     /// 403 `attendance_required_for_feedback`. Check-in required when `require_check_in_when_tracked` is enabled.
     AttendanceRequiredForFeedback,
+    /// 403 `announcement_ineligible`. Caller is not a confirmed attendee or approved speaker of the event.
+    AnnouncementIneligible,
     /// 404 `not_found`.
     NotFound,
     /// 404 `avatar_unavailable`. Active avatar row exists, but object is missing in storage.
@@ -185,6 +187,8 @@ pub enum AppError {
     FeedbackUnavailable { reason: &'static str },
     /// 409 `feedback_window_closed`. Feedback window `[ends_at, ends_at + window_days)` has closed.
     FeedbackWindowClosed,
+    /// 409 `announcement_unavailable`. `reason` becomes `errors.reason` (`feature_disabled`, `event_cancelled`, `event_not_published`).
+    AnnouncementUnavailable { reason: &'static str },
     /// 409 `approval_priority_violation` (`API-50`, v1.10 `FR-FAIR-02`, `8.24.3`).
     ApprovalPriorityViolation {
         head_registration_id: Uuid,
@@ -259,6 +263,13 @@ pub enum AppError {
     RateLimited { retry_after_seconds: u64 },
     /// 429 `too_many_requests` (`API-99`, `API-100`). Carries `errors.retry_after_seconds`.
     TooManyRequests { retry_after_seconds: u64 },
+    /// 429 `announcement_rate_limited` (`API-102`). Carries `reason`, `limit`, `window_seconds`, `retry_after_seconds`.
+    AnnouncementRateLimited {
+        reason: &'static str,
+        limit: u32,
+        window_seconds: u64,
+        retry_after_seconds: u64,
+    },
     /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
     StoragePermissionDenied(String),
     /// 503 `service_unavailable` after definite post-insert avatar upload retirement.
@@ -286,7 +297,8 @@ impl AppError {
             | Self::CannotReviewOwnSubmission
             | Self::FeedbackIneligible
             | Self::CannotRateOwnSession
-            | Self::AttendanceRequiredForFeedback => StatusCode::FORBIDDEN,
+            | Self::AttendanceRequiredForFeedback
+            | Self::AnnouncementIneligible => StatusCode::FORBIDDEN,
             Self::NotFound | Self::AvatarUnavailable | Self::TicketNotFound => {
                 StatusCode::NOT_FOUND
             }
@@ -344,6 +356,7 @@ impl AppError {
             | Self::SlidesNotAvailable { .. }
             | Self::FeedbackUnavailable { .. }
             | Self::FeedbackWindowClosed
+            | Self::AnnouncementUnavailable { .. }
             | Self::ApprovalPriorityViolation { .. }
             | Self::OverCapacityConfirmationRequired { .. }
             | Self::PendingBacklogLimitReached { .. }
@@ -365,9 +378,9 @@ impl AppError {
             | Self::FallbackNotUnavailable
             | Self::EmailAlreadyInFlight
             | Self::OutboxAlreadyInFlight => StatusCode::CONFLICT,
-            Self::RateLimited { .. } | Self::TooManyRequests { .. } => {
-                StatusCode::TOO_MANY_REQUESTS
-            }
+            Self::RateLimited { .. }
+            | Self::TooManyRequests { .. }
+            | Self::AnnouncementRateLimited { .. } => StatusCode::TOO_MANY_REQUESTS,
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
@@ -392,6 +405,7 @@ impl AppError {
             Self::FeedbackIneligible => "feedback_ineligible",
             Self::CannotRateOwnSession => "cannot_rate_own_session",
             Self::AttendanceRequiredForFeedback => "attendance_required_for_feedback",
+            Self::AnnouncementIneligible => "announcement_ineligible",
             Self::NotFound => "not_found",
             Self::AvatarUnavailable => "avatar_unavailable",
             Self::TicketNotFound => "ticket_not_found",
@@ -452,6 +466,7 @@ impl AppError {
             Self::SlidesNotAvailable { .. } => "slides_not_available",
             Self::FeedbackUnavailable { .. } => "feedback_unavailable",
             Self::FeedbackWindowClosed => "feedback_window_closed",
+            Self::AnnouncementUnavailable { .. } => "announcement_unavailable",
             Self::ApprovalPriorityViolation { .. } => "approval_priority_violation",
             Self::OverCapacityConfirmationRequired { .. } => "over_capacity_confirmation_required",
             Self::PendingBacklogLimitReached { .. } => "pending_backlog_limit_reached",
@@ -475,6 +490,7 @@ impl AppError {
             Self::OutboxAlreadyInFlight => "outbox_already_in_flight",
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
+            Self::AnnouncementRateLimited { .. } => "announcement_rate_limited",
             Self::StoragePermissionDenied(_)
             | Self::ServiceUnavailableUploadRetired { .. }
             | Self::ServiceUnavailable(_) => "service_unavailable",
@@ -509,6 +525,9 @@ impl AppError {
             }
             Self::AttendanceRequiredForFeedback => {
                 "Bạn cần được ghi nhận điểm danh tại sự kiện để gửi đánh giá."
+            }
+            Self::AnnouncementIneligible => {
+                "Chỉ người tham dự đã xác nhận hoặc diễn giả đã duyệt mới có thể xem thông báo của sự kiện này."
             }
             Self::NotFound => "Resource was not found",
             Self::AvatarUnavailable => "Ảnh đại diện hiện không khả dụng.",
@@ -608,6 +627,9 @@ impl AppError {
             Self::FeedbackWindowClosed => {
                 "Đã hết thời hạn gửi hoặc chỉnh sửa đánh giá cho sự kiện này."
             }
+            Self::AnnouncementUnavailable { .. } => {
+                "Không thể gửi thông báo cho sự kiện ở trạng thái hiện tại."
+            }
             Self::ApprovalPriorityViolation { .. } => {
                 "Không thể duyệt vượt thứ tự ưu tiên khi còn ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt."
             }
@@ -670,6 +692,9 @@ impl AppError {
             Self::RateLimited { .. } => "Bạn thao tác quá nhanh. Vui lòng thử lại sau.",
             Self::TooManyRequests { .. } => {
                 "Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại."
+            }
+            Self::AnnouncementRateLimited { .. } => {
+                "Bạn đã đạt giới hạn gửi thông báo cho sự kiện này. Vui lòng thử lại sau."
             }
             Self::ServiceUnavailableUploadRetired { .. } => {
                 "Không lưu được ảnh. Ảnh cũ vẫn giữ nguyên, bạn có thể thử lại ngay."
@@ -900,6 +925,9 @@ impl From<AppError> for loco_rs::Error {
                     } => Some(json!({ "out_of_bounds_count": out_of_bounds_count })),
                     AppError::SlidesNotAvailable { reason } => Some(json!({ "reason": reason })),
                     AppError::FeedbackUnavailable { reason } => Some(json!({ "reason": reason })),
+                    AppError::AnnouncementUnavailable { reason } => {
+                        Some(json!({ "reason": reason }))
+                    }
                     AppError::SubmissionNotPending {
                         status: Some(status),
                     } => Some(json!({ "status": status })),
@@ -1035,6 +1063,17 @@ impl From<AppError> for loco_rs::Error {
                     | AppError::TooManyRequests {
                         retry_after_seconds,
                     } => Some(json!({
+                        "retry_after_seconds": retry_after_seconds,
+                    })),
+                    AppError::AnnouncementRateLimited {
+                        reason,
+                        limit,
+                        window_seconds,
+                        retry_after_seconds,
+                    } => Some(json!({
+                        "reason": reason,
+                        "limit": limit,
+                        "window_seconds": window_seconds,
                         "retry_after_seconds": retry_after_seconds,
                     })),
                     _ => None,
@@ -1801,6 +1840,28 @@ mod tests {
                 AppError::FeedbackWindowClosed,
                 StatusCode::CONFLICT,
                 "feedback_window_closed",
+            ),
+            (
+                AppError::AnnouncementIneligible,
+                StatusCode::FORBIDDEN,
+                "announcement_ineligible",
+            ),
+            (
+                AppError::AnnouncementUnavailable {
+                    reason: "event_cancelled",
+                },
+                StatusCode::CONFLICT,
+                "announcement_unavailable",
+            ),
+            (
+                AppError::AnnouncementRateLimited {
+                    reason: "cooldown",
+                    limit: 3,
+                    window_seconds: 300,
+                    retry_after_seconds: 120,
+                },
+                StatusCode::TOO_MANY_REQUESTS,
+                "announcement_rate_limited",
             ),
             (
                 AppError::ServiceUnavailableUploadRetired {

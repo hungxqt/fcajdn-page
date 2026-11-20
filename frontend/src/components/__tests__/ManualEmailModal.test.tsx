@@ -27,7 +27,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
   });
 
   it('exposes all operational and preview email types including speaker_submission_revision_requested, validates preconditions, dispatches Auth/Single/Audience emails, and runs CSP-safe Preview/Test-send', async () => {
-    expect(MANUAL_EMAIL_CATALOG).toHaveLength(20);
+    expect(MANUAL_EMAIL_CATALOG).toHaveLength(21);
     for (const notifType of EMAIL_NOTIFICATION_TYPES) {
       expect(MANUAL_EMAIL_CATALOG.some((item) => item.value === notifType)).toBe(true);
     }
@@ -245,16 +245,19 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       submission_id: 'sub-rev-42',
     });
 
-    // 3. Switch to Tab 2: Preview & Test Send (all 20 backend ManualEmailKind options)
+    // 3. Switch to Tab 2: Preview & Test Send (all 21 backend ManualEmailKind options)
     fireEvent.click(screen.getByRole('tab', { name: /Xem trước & Gửi thử/i }));
     const previewTypeSelect = screen.getByLabelText(/Mẫu email cần kiểm thử/i) as HTMLSelectElement;
-    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(20);
+    expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(21);
     expect(previewTypeSelect.querySelectorAll('optgroup')).toHaveLength(4);
     expect(
       previewTypeSelect.querySelector('option[value="speaker_submission_revision_requested"]'),
     ).not.toBeNull();
     expect(
       previewTypeSelect.querySelector('option[value="extra_slot_allocated"]'),
+    ).not.toBeNull();
+    expect(
+      previewTypeSelect.querySelector('option[value="event_announcement"]'),
     ).not.toBeNull();
 
     fireEvent.change(previewTypeSelect, { target: { value: 'speaker_submission_reviewed' } });

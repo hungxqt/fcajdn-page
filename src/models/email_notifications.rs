@@ -27,6 +27,7 @@ pub const TYPE_EVENT_SCHEDULE_CHANGED: &str = "event_schedule_changed";
 pub const TYPE_EVENT_REMINDER_24H: &str = "event_reminder_24h";
 pub const TYPE_EXTRA_SLOT_ALLOCATED: &str = "extra_slot_allocated";
 pub const TYPE_ADMIN_STALLED_PENDING_ALERT: &str = "admin_stalled_pending_alert";
+pub const TYPE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +47,11 @@ pub enum EmailNotificationType {
     EventReminder24h,
     ExtraSlotAllocated,
     AdminStalledPendingAlert,
+    EventAnnouncement,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
@@ -65,6 +67,7 @@ impl EmailNotificationType {
         Self::EventReminder24h,
         Self::ExtraSlotAllocated,
         Self::AdminStalledPendingAlert,
+        Self::EventAnnouncement,
     ];
 
     #[must_use]
@@ -85,6 +88,7 @@ impl EmailNotificationType {
             Self::EventReminder24h => TYPE_EVENT_REMINDER_24H,
             Self::ExtraSlotAllocated => TYPE_EXTRA_SLOT_ALLOCATED,
             Self::AdminStalledPendingAlert => TYPE_ADMIN_STALLED_PENDING_ALERT,
+            Self::EventAnnouncement => TYPE_EVENT_ANNOUNCEMENT,
         }
     }
 }
@@ -111,6 +115,7 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_REMINDER_24H => Ok(Self::EventReminder24h),
             TYPE_EXTRA_SLOT_ALLOCATED => Ok(Self::ExtraSlotAllocated),
             TYPE_ADMIN_STALLED_PENDING_ALERT => Ok(Self::AdminStalledPendingAlert),
+            TYPE_EVENT_ANNOUNCEMENT => Ok(Self::EventAnnouncement),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -449,6 +454,26 @@ pub fn parse_event_schedule_changed_dedupe_key(dedupe_key: &str) -> Option<(i64,
     Some((event_id, rev, user_id))
 }
 
+/// `dedupe_key` for an organizer event announcement email:
+/// `event_announcement:<announcement_id>:<user_id>`.
+#[must_use]
+pub fn event_announcement_recipient_dedupe_key(announcement_id: i64, user_id: i64) -> String {
+    format!("{TYPE_EVENT_ANNOUNCEMENT}:{announcement_id}:{user_id}")
+}
+
+/// Parse `(announcement_id, user_id)` from `event_announcement:<announcement_id>:<user_id>`.
+#[must_use]
+pub fn parse_event_announcement_dedupe_key(dedupe_key: &str) -> Option<(i64, i64)> {
+    let rest = dedupe_key.strip_prefix("event_announcement:")?;
+    let mut parts = rest.split(':');
+    let announcement_id = parts.next()?.parse::<i64>().ok()?;
+    let user_id = parts.next()?.parse::<i64>().ok()?;
+    if parts.next().is_some() || announcement_id <= 0 || user_id <= 0 {
+        return None;
+    }
+    Some((announcement_id, user_id))
+}
+
 /// Parse `(event_id, user_id)` from `<notification_type>:<event_id>:<user_id>`.
 #[must_use]
 pub fn parse_event_recipient_dedupe_key(
@@ -677,8 +702,25 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 15);
+        assert_eq!(EmailNotificationType::ALL.len(), 16);
         assert!("newsletter".parse::<EmailNotificationType>().is_err());
+
+        assert_eq!(
+            event_announcement_recipient_dedupe_key(77, 19),
+            "event_announcement:77:19"
+        );
+        assert_eq!(
+            parse_event_announcement_dedupe_key("event_announcement:77:19"),
+            Some((77, 19))
+        );
+        assert_eq!(
+            parse_event_announcement_dedupe_key("event_announcement:0:19"),
+            None
+        );
+        assert_eq!(
+            parse_event_announcement_dedupe_key("event_announcement:77:19:extra"),
+            None
+        );
 
         assert_eq!(
             parse_attendee_application_dedupe_key(

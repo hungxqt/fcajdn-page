@@ -3,7 +3,7 @@
 //! `RequireAdmin` / `CurrentUser`.
 
 use super::{AccountStatus, Actor, Role};
-use crate::models::events::EventStatus;
+use crate::models::{event_announcements::AnnouncementAudience, events::EventStatus};
 
 /// Suspend/reactivate: an admin acting on someone else, never on an admin or on themselves.
 #[must_use]
@@ -397,6 +397,46 @@ pub fn can_submit_session_feedback(
     ) && submission_event_id == event_id
         && submission_status == "approved"
         && actor.id != speaker_user_id
+}
+
+const ALL_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
+    AnnouncementAudience::AllConfirmed,
+    AnnouncementAudience::ConfirmedAttendees,
+    AnnouncementAudience::ApprovedSpeakers,
+];
+const ATTENDEE_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
+    AnnouncementAudience::AllConfirmed,
+    AnnouncementAudience::ConfirmedAttendees,
+];
+const SPEAKER_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
+    AnnouncementAudience::AllConfirmed,
+    AnnouncementAudience::ApprovedSpeakers,
+];
+
+/// Announcement audience segments visible to a caller on `API-104`
+/// (`GET /api/v1/events/{event_id}/announcements`). Returns `None` (`403 announcement_ineligible`)
+/// when the user is inactive, the event is a draft (for non-admins), or the user holds neither
+/// confirmed attendee (`registered`/`attended`) nor approved speaker (`approved`) status.
+#[must_use]
+pub fn viewer_announcement_audiences(
+    actor: &Actor,
+    event_status: EventStatus,
+    viewer_participation: Option<(&str, &str)>,
+) -> Option<&'static [AnnouncementAudience]> {
+    if actor.status != AccountStatus::Active {
+        return None;
+    }
+    if actor.role == Role::Admin {
+        return Some(ALL_ANNOUNCEMENT_AUDIENCES);
+    }
+    if event_status == EventStatus::Draft {
+        return None;
+    }
+    match viewer_participation {
+        Some(("attendee", "registered" | "attended")) => Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES),
+        Some(("speaker", "approved")) => Some(SPEAKER_ANNOUNCEMENT_AUDIENCES),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -1038,6 +1078,56 @@ mod tests {
                         !is_last_active_admin,
                         "role={role:?} status={status:?} count={count}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn viewer_announcement_audiences_truth_table() {
+        let statuses = [
+            ("attendee", "pending"),
+            ("attendee", "waitlisted"),
+            ("attendee", "registered"),
+            ("attendee", "attended"),
+            ("attendee", "rejected"),
+            ("attendee", "cancelled"),
+            ("speaker", "pending"),
+            ("speaker", "revision_requested"),
+            ("speaker", "approved"),
+            ("speaker", "rejected"),
+            ("speaker", "cancelled"),
+            ("speaker", "revoked"),
+        ];
+
+        for role in ROLES {
+            for account_status in STATUSES {
+                let a = actor(7, role, account_status);
+                for ev_status in EVENT_STATUSES {
+                    for part in [None].into_iter().chain(statuses.iter().copied().map(Some)) {
+                        let got = viewer_announcement_audiences(&a, ev_status, part);
+                        let expected = if account_status != AccountStatus::Active {
+                            None
+                        } else if role == Role::Admin {
+                            Some(ALL_ANNOUNCEMENT_AUDIENCES)
+                        } else if ev_status == EventStatus::Draft {
+                            None
+                        } else {
+                            match part {
+                                Some(("attendee", "registered" | "attended")) => {
+                                    Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES)
+                                }
+                                Some(("speaker", "approved")) => {
+                                    Some(SPEAKER_ANNOUNCEMENT_AUDIENCES)
+                                }
+                                _ => None,
+                            }
+                        };
+                        assert_eq!(
+                            got, expected,
+                            "role={role:?} account_status={account_status:?} ev_status={ev_status:?} part={part:?}"
+                        );
+                    }
                 }
             }
         }

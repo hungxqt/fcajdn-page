@@ -1,6 +1,7 @@
 import { clearAvatarCache, isSafeSameOriginApiUrl } from './avatarCache';
 import { clearSession, getAccessToken } from './storage';
 import type {
+  AdminAnnouncementView,
   AdminAuditLogQueryParams,
   AdminAuditLogView,
   AdminEmailOwnershipSettingsPatchPayload,
@@ -12,6 +13,7 @@ import type {
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
   CloneEventPayload,
+  CreateAnnouncementPayload,
   EmailChangeRequestResponse,
   EmailOwnershipConfirmResponse,
   EmailOwnershipPolicyView,
@@ -23,6 +25,7 @@ import type {
   ManualDispatchPayload,
   ManualDispatchResponse,
   MessageResponse,
+  ParticipantAnnouncementView,
   SendTestEmailPayload,
   SendTestEmailView,
   SpeakerSubmissionView,
@@ -108,6 +111,9 @@ function isNonRetryableMutation(method: string, path: string): boolean {
     return true;
   }
   if (method === 'POST' && cleanPath.startsWith('/api/v1/admin/emails/')) {
+    return true;
+  }
+  if (method === 'POST' && /^\/api\/v1\/admin\/events\/[^/]+\/announcements$/.test(cleanPath)) {
     return true;
   }
   return false;
@@ -1018,6 +1024,51 @@ export function resendAdminEmailNotification(
     `/api/v1/admin/email-notifications/${encodeURIComponent(notificationId)}/resend`,
     {
       method: 'POST',
+    },
+  );
+}
+
+// ============================================================================
+// Wave 3: Targeted Organizer Event Announcements & Participant Broadcasts (Finding 15)
+// ============================================================================
+
+export function createAdminEventAnnouncement(
+  eventId: string,
+  payload: CreateAnnouncementPayload,
+): Promise<AdminAnnouncementView> {
+  return apiFetch<AdminAnnouncementView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
+}
+
+export function listAdminEventAnnouncements(
+  eventId: string,
+  params?: { page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<ListResponse<AdminAnnouncementView>> {
+  return apiFetch<ListResponse<AdminAnnouncementView>>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'GET',
+      query: { page: params?.page, page_size: params?.page_size },
+      signal: params?.signal,
+    },
+  );
+}
+
+export function listEventAnnouncements(
+  eventId: string,
+  params?: { page?: number; page_size?: number; signal?: AbortSignal },
+): Promise<ListResponse<ParticipantAnnouncementView>> {
+  return apiFetch<ListResponse<ParticipantAnnouncementView>>(
+    `/api/v1/events/${encodeURIComponent(eventId)}/announcements`,
+    {
+      method: 'GET',
+      query: { page: params?.page, page_size: params?.page_size },
+      signal: params?.signal,
     },
   );
 }

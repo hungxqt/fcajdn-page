@@ -611,6 +611,7 @@ export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
   'event_schedule_changed',
   'event_reminder_24h',
   'admin_stalled_pending_alert',
+  'event_announcement',
 ];
 
 export function emailNotificationTypeLabel(type: EmailNotificationType | string): string {
@@ -645,8 +646,23 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
       return 'Nhắc lịch sự kiện (24h)';
     case 'admin_stalled_pending_alert':
       return 'Cảnh báo đơn chờ duyệt quá hạn (Admin)';
+    case 'event_announcement':
+      return 'Thông báo ban tổ chức';
     default:
       return type;
+  }
+}
+
+export function announcementAudienceLabel(audience: 'all_confirmed' | 'confirmed_attendees' | 'approved_speakers' | string): string {
+  switch (audience) {
+    case 'all_confirmed':
+      return 'Tất cả người tham dự & diễn giả đã duyệt';
+    case 'confirmed_attendees':
+      return 'Chỉ người tham dự đã xác nhận';
+    case 'approved_speakers':
+      return 'Chỉ diễn giả đã duyệt';
+    default:
+      return audience;
   }
 }
 

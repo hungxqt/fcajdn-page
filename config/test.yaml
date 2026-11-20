@@ -155,3 +155,7 @@ settings:
     test_allow_any_recipient: true
     test_max_per_window: 10
     test_window_seconds: 600
+  announcements:
+    enabled: true
+    max_per_event_24h: 3
+    min_interval_seconds: 300

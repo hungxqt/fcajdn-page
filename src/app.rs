@@ -18,11 +18,11 @@ use crate::{
     models::_entities::{
         account_verification_audits, admin_audit_logs, attendee_applications,
         attendee_approval_priority_audits, email_notifications, email_ownership_policies,
-        email_ownership_policy_audits, event_banners, event_capacity_audits, event_check_ins,
-        event_extra_slot_allocations, event_feedbacks, event_participations, event_tickets, events,
-        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
-        speaker_session_feedbacks, speaker_submission_fallbacks, speaker_submission_files,
-        speaker_submissions, user_avatars, users,
+        email_ownership_policy_audits, event_announcements, event_banners, event_capacity_audits,
+        event_check_ins, event_extra_slot_allocations, event_feedbacks, event_participations,
+        event_tickets, events, notification_preferences, outbox_events, speaker_applications,
+        speaker_profiles, speaker_session_feedbacks, speaker_submission_fallbacks,
+        speaker_submission_files, speaker_submissions, user_avatars, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -82,6 +82,8 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::announcements::admin_routes())
+            .add_route(controllers::announcements::event_routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::event_banners::routes(ctx))
@@ -191,6 +193,7 @@ impl Hooks for App {
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;
+        truncate_table(&ctx.db, event_announcements::Entity).await?;
         truncate_table(&ctx.db, email_notifications::Entity).await?;
         truncate_table(&ctx.db, outbox_events::Entity).await?;
         truncate_table(&ctx.db, notification_preferences::Entity).await?;

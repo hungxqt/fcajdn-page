@@ -781,7 +781,8 @@ export type EmailNotificationType =
   | 'event_cancelled'
   | 'event_schedule_changed'
   | 'event_reminder_24h'
-  | 'admin_stalled_pending_alert';
+  | 'admin_stalled_pending_alert'
+  | 'event_announcement';
 
 export interface AdminEmailEventBrief {
   id: string;
@@ -1428,3 +1429,55 @@ export type ManualDispatchResponse =
       event_id: string;
       outbox_status: string;
     };
+
+// ============================================================================
+// Wave 3: Targeted Organizer Event Announcements & Participant Broadcasts (Finding 15)
+// ============================================================================
+
+export type AnnouncementAudience =
+  | 'all_confirmed'
+  | 'confirmed_attendees'
+  | 'approved_speakers';
+
+export interface AnnouncementDeliveryView {
+  total: number;
+  pending: number;
+  sending: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+}
+
+export interface AdminAnnouncementAuthorView {
+  id: string;
+  name: string;
+}
+
+export interface AdminAnnouncementView {
+  id: string;
+  event_id: string;
+  audience: AnnouncementAudience;
+  subject: string;
+  body_markdown: string;
+  email_dispatched: boolean;
+  author: AdminAnnouncementAuthorView;
+  delivery: AnnouncementDeliveryView | null;
+  created_at: string;
+}
+
+export interface ParticipantAnnouncementView {
+  id: string;
+  event_id: string;
+  audience: AnnouncementAudience;
+  subject: string;
+  body_markdown: string;
+  author_name: string;
+  created_at: string;
+}
+
+export interface CreateAnnouncementPayload {
+  audience: AnnouncementAudience;
+  subject: string;
+  body_markdown: string;
+  send_email: boolean;
+}

@@ -166,6 +166,7 @@ mod tests {
             account_verification: Default::default(),
             feedback: Default::default(),
             admin_manual_email: Default::default(),
+            announcements: Default::default(),
         }
     }
 

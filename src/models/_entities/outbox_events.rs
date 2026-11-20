@@ -36,10 +36,18 @@ pub struct Model {
 pub enum Relation {
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
+    #[sea_orm(has_many = "super::event_announcements::Entity")]
+    EventAnnouncements,
 }
 
 impl Related<super::email_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EmailNotifications.def()
+    }
+}
+
+impl Related<super::event_announcements::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventAnnouncements.def()
     }
 }

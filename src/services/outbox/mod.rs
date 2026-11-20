@@ -7,6 +7,7 @@
 //! row means the lease was lost; the caller must stop. Every release (complete, transient,
 //! permanent, sweep close) clears both `lease_token` and `lease_expires_at`.
 
+pub mod announcement_fanout;
 pub mod claim_lease;
 pub mod published_fanout;
 pub mod single_recipient;
@@ -20,15 +21,16 @@ use crate::{
         email_notifications::{ApplicationDecision, SpeakerReviewDecision},
         outbox_events::{
             self as outbox_model, ADMIN_STALLED_PENDING_ALERT, ATTENDEE_APPLICATION_RECEIVED,
-            ATTENDEE_APPLICATION_REVIEWED, EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H,
-            EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE,
-            SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
+            ATTENDEE_APPLICATION_REVIEWED, EVENT_ANNOUNCEMENT, EVENT_CANCELLED, EVENT_PUBLISHED,
+            EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED,
+            SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
             SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED,
             WAITLIST_PROMOTED,
         },
     },
 };
 
+pub use announcement_fanout::*;
 pub use claim_lease::*;
 pub use published_fanout::*;
 pub use single_recipient::*;
@@ -267,6 +269,7 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | SPEAKER_SUBMISSION_REVIEWED
             | SPEAKER_SUBMISSION_REVOKED
             | SPEAKER_SUBMISSION_REVISION_REQUESTED
+            | EVENT_ANNOUNCEMENT
             | EXTRA_SLOT_ALLOCATED
     )
 }

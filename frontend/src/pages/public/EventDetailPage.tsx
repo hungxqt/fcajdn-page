@@ -12,11 +12,13 @@ import { ParticipationModal } from '../../components/events/ParticipationModal';
 import { ProgramTab } from '../../components/events/ProgramTab';
 import { RegistrationApplicationModal } from '../../components/events/RegistrationApplicationModal';
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
+import { EventAnnouncementsTab } from '../../components/announcements/EventAnnouncementsTab';
 import { useAuth } from '../../context/AuthContext';
-import { ApiError, apiFetch } from '../../lib/api';
+import { ApiError, apiFetch, listEventAnnouncements } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
+  announcementAudienceLabel,
   computeEffectiveRegistrationStatus,
   formatEventDateTime,
   WAITLIST_NOTICE,
@@ -24,13 +26,16 @@ import {
 import type {
   EventView,
   ListResponse,
+  ParticipantAnnouncementView,
   PublicProgramItemView,
   RegistrationView,
 } from '../../types/api';
 
-function parseRequestedEventTab(search: string): 'overview' | 'program' | 'feedback' {
+type EventDetailTab = 'overview' | 'program' | 'announcements' | 'feedback';
+
+function parseRequestedEventTab(search: string): EventDetailTab {
   const requested = new URLSearchParams(search).get('tab');
-  if (requested === 'program' || requested === 'feedback') {
+  if (requested === 'program' || requested === 'announcements' || requested === 'feedback') {
     return requested;
   }
   return 'overview';
@@ -48,7 +53,7 @@ export function EventDetailPage() {
 
   const [tabState, setTabState] = useState<{
     search: string;
-    tab: 'overview' | 'program' | 'feedback';
+    tab: EventDetailTab;
   }>(() => ({
     search: location.search,
     tab: parseRequestedEventTab(location.search),
@@ -57,13 +62,19 @@ export function EventDetailPage() {
     tabState.search === location.search
       ? tabState.tab
       : parseRequestedEventTab(location.search);
-  const selectTab = (tab: 'overview' | 'program' | 'feedback') => {
+  const selectTab = (tab: EventDetailTab) => {
     setTabState({ search: location.search, tab });
   };
   const [programPage, setProgramPage] = useState(1);
   const [program, setProgram] = useState<ListResponse<PublicProgramItemView> | null>(null);
   const [programLoading, setProgramLoading] = useState(false);
   const [programError, setProgramError] = useState<string | null>(null);
+
+  const [announcementsPage, setAnnouncementsPage] = useState(1);
+  const [announcementsData, setAnnouncementsData] =
+    useState<ListResponse<ParticipantAnnouncementView> | null>(null);
+  const [announcementsLoading, setAnnouncementsLoading] = useState(false);
+  const [announcementsError, setAnnouncementsError] = useState<string | null>(null);
 
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -163,6 +174,46 @@ export function EventDetailPage() {
     };
   }, [loadEvent]);
 
+  const canAccessAnnouncements =
+    Boolean(user) &&
+    Boolean(event) &&
+    event?.status !== 'draft' &&
+    (Boolean(event?.viewer?.can_manage) ||
+      (event?.viewer?.participation?.type === 'attendee' &&
+        (event.viewer.participation.status === 'registered' ||
+          event.viewer.participation.status === 'attended')) ||
+      (event?.viewer?.participation?.type === 'speaker' &&
+        event.viewer.participation.status === 'approved'));
+
+  const loadAnnouncements = useCallback(
+    async (signal?: AbortSignal) => {
+      await Promise.resolve();
+      if (signal?.aborted) return;
+      if (!eventId || !canAccessAnnouncements) {
+        setAnnouncementsData(null);
+        setAnnouncementsError(null);
+        setAnnouncementsLoading(false);
+        return;
+      }
+      setAnnouncementsLoading(true);
+      setAnnouncementsError(null);
+      try {
+        const res = await listEventAnnouncements(eventId, {
+          page: announcementsPage,
+          page_size: 10,
+          signal,
+        });
+        setAnnouncementsData(res);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setAnnouncementsError(getFriendlyErrorMessage(err));
+      } finally {
+        setAnnouncementsLoading(false);
+      }
+    },
+    [announcementsPage, canAccessAnnouncements, eventId],
+  );
+
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -172,6 +223,16 @@ export function EventDetailPage() {
       active = false;
     };
   }, [loadProgram]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) {
+        void loadAnnouncements(controller.signal);
+      }
+    });
+    return () => controller.abort();
+  }, [loadAnnouncements]);
 
   const handleDownloadIcs = async () => {
     if (!event || downloadingIcsRef.current) return;
@@ -404,7 +465,12 @@ export function EventDetailPage() {
     (event.status === 'published' || event.status === 'completed') &&
     eventEnded;
   const resolvedTab =
-    activeTab === 'feedback' && !canAccessFeedback ? 'overview' : activeTab;
+    (activeTab === 'feedback' && !canAccessFeedback) ||
+    (activeTab === 'announcements' && !canAccessAnnouncements)
+      ? 'overview'
+      : activeTab;
+  const announcementCount = announcementsData?.meta.total_items ?? 0;
+  const latestAnnouncement = announcementsData?.data[0] ?? null;
   const cancelModalMode = hasWaitlisted
     ? 'waitlisted'
     : hasPendingAttendee
@@ -477,6 +543,17 @@ export function EventDetailPage() {
             >
               Chương trình &amp; Diễn giả ({programCount})
             </button>
+            {canAccessAnnouncements ? (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={resolvedTab === 'announcements'}
+                className={`tab-btn ${resolvedTab === 'announcements' ? 'active' : ''}`}
+                onClick={() => selectTab('announcements')}
+              >
+                Thông báo{announcementCount > 0 ? ` (${announcementCount})` : ''}
+              </button>
+            ) : null}
             {canAccessFeedback ? (
               <button
                 type="button"
@@ -496,6 +573,35 @@ export function EventDetailPage() {
                 <h2 className="section-title">Giới thiệu sự kiện</h2>
                 <SafeMarkdown content={event.description} />
               </Card>
+              {canAccessAnnouncements && latestAnnouncement ? (
+                <Card>
+                  <div className="announcement-card-header">
+                    <div>
+                      <h2 className="section-title m-0">Thông báo mới nhất từ ban tổ chức</h2>
+                      <p className="text-sm font-semibold mt-2 mb-0">
+                        {latestAnnouncement.subject}
+                      </p>
+                      <div className="announcement-meta-row mt-1">
+                        <span>{latestAnnouncement.author_name}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatEventDateTime(latestAnnouncement.created_at)}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{announcementAudienceLabel(latestAnnouncement.audience)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      onClick={() => selectTab('announcements')}
+                    >
+                      Xem tất cả thông báo ({announcementCount})
+                    </button>
+                  </div>
+                  <div className="mt-3">
+                    <SafeMarkdown content={latestAnnouncement.body_markdown} />
+                  </div>
+                </Card>
+              ) : null}
               {canAccessFeedback ? (
                 <EventFeedbackPanel
                   eventId={event.id}
@@ -504,6 +610,22 @@ export function EventDetailPage() {
                 />
               ) : null}
             </>
+          ) : resolvedTab === 'announcements' && canAccessAnnouncements ? (
+            <EventAnnouncementsTab
+              items={announcementsData?.data ?? []}
+              meta={
+                announcementsData?.meta ?? {
+                  page: announcementsPage,
+                  page_size: 10,
+                  total_pages: 0,
+                  total_items: 0,
+                }
+              }
+              loading={announcementsLoading}
+              error={announcementsError}
+              onPageChange={setAnnouncementsPage}
+              onRetry={() => void loadAnnouncements()}
+            />
           ) : resolvedTab === 'feedback' && canAccessFeedback ? (
             <EventFeedbackPanel
               eventId={event.id}

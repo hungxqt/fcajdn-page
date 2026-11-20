@@ -1,5 +1,6 @@
 //! Application settings read from the `settings:` block of `config/<env>.yaml` (design 13.4).
 
+mod announcements;
 mod notifications;
 mod participation;
 mod production_guard;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use loco_rs::{app::AppContext, config::Config, Error, Result};
 use serde::Deserialize;
 
+pub use announcements::AnnouncementSettings;
 pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
     MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN, MIN_UNSUBSCRIBE_SECRET_LEN,
@@ -54,6 +56,8 @@ pub struct AppSettings {
     pub feedback: FeedbackSettings,
     #[serde(default)]
     pub admin_manual_email: AdminManualEmailSettings,
+    #[serde(default)]
+    pub announcements: AnnouncementSettings,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -164,6 +168,10 @@ impl AppSettings {
             .admin_manual_email
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .announcements
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
     }
 
@@ -218,5 +226,8 @@ mod tests {
         assert_eq!(s.waitlist.max_venue_capacity, 100_000);
         assert_eq!(s.feedback.window_days, 30);
         assert!(!s.admin_manual_email.test_allow_any_recipient);
+        assert!(s.announcements.enabled);
+        assert_eq!(s.announcements.max_per_event_24h, 3);
+        assert_eq!(s.announcements.min_interval_seconds, 300);
     }
 }

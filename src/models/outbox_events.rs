@@ -42,6 +42,14 @@ pub const SPEAKER_SUBMISSION_REVIEWED: &str = "speaker_submission.reviewed";
 pub const SPEAKER_SUBMISSION_REVOKED: &str = "speaker_submission.revoked";
 /// Event type for speaker submission revision-requested notifications (`ck_outbox_events_type`, Wave 2 F10).
 pub const SPEAKER_SUBMISSION_REVISION_REQUESTED: &str = "speaker_submission.revision_requested";
+pub const EVENT_ANNOUNCEMENT: &str = "event.announcement";
+pub const AGGREGATE_EVENT_ANNOUNCEMENT: &str = "event_announcement";
+
+/// Deduplication key for `event.announcement` outbox rows (`event_announcement:<announcement_id>`).
+#[must_use]
+pub fn event_announcement_dedupe_key(announcement_id: i64) -> String {
+    format!("event_announcement:{announcement_id}")
+}
 /// Event type for targeted extra-slot allocation notifications (`ck_outbox_events_type`, v1.10).
 pub const EXTRA_SLOT_ALLOCATED: &str = "extra_slot.allocated";
 /// Event type for operational stalled-pending admin alerts (`ck_outbox_events_type`, v1.10).
@@ -588,6 +596,7 @@ ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING id",
         vec![
             SPEAKER_SUBMISSION_REVISION_REQUESTED.into(),
+            EVENT_ANNOUNCEMENT.into(),
             AGGREGATE_SPEAKER_SUBMISSION.into(),
             submission_id.into(),
             dedupe_key.into(),
