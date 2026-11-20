@@ -1400,7 +1400,7 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
         drop(parity_db);
         parity_guard.cleanup_now().await;
 
-        // Forward-only invariant: all 20 versions recorded in `seaql_migrations`, none modified or duplicated.
+        // Forward-only invariant: all 37 versions recorded in `seaql_migrations`, none modified or duplicated.
         let expected_versions = [
             "m20220101_000001_users",
             "m20261201_000001_extend_users",
@@ -1435,6 +1435,10 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
             "m20261118_150000_add_etag_to_speaker_submission_files",
             "m20261119_000001_add_email_change_and_account_deactivation",
             "m20261119_000001_speaker_revocation_and_revision_controls",
+            "m20261903_000001_add_event_announcements",
+            "m20261904_000001_add_user_speaker_profile_fields",
+            "m20261905_000001_add_user_totp_mfa",
+            "m20261906_000001_add_smtp_rate_limits",
         ];
         let applied_versions: Vec<String> = query_all(
             &db,

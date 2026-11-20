@@ -137,9 +137,11 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       title: 'Hội thảo Rust Hệ thống mùa 2',
     });
     expect(typeof postedBody?.['starts_at']).toBe('string');
-    expect(screen.getByTestId('current-path')).toHaveTextContent(
-      '/admin/events/ev-clone-99/edit',
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId('current-path')).toHaveTextContent(
+        '/admin/events/ev-clone-99/edit',
+      );
+    });
   });
 
   it('surfaces backend 400 validation errors without closing modal', async () => {
