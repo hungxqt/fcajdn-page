@@ -36,7 +36,7 @@ export function Modal({
     >
       <DialogContent
         aria-describedby={undefined}
-        className={cn(size === 'lg' && 'max-w-3xl')}
+        className={cn(size === 'lg' && 'max-w-modal-lg')}
         onOpenAutoFocus={() => {
           openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
         }}

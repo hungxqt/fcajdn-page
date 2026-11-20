@@ -114,6 +114,8 @@
   --layout-section-gap: 40px;
   --layout-section-gap-mobile: 24px;
   --layout-gutter: 16px;
+  --container-modal: 520px;
+  --container-modal-lg: 760px;
 
   /* Natural Tailwind utility names backed by generated tokens. */
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
@@ -247,6 +249,7 @@
 .ui-mb-4 { margin-bottom: var(--spacing-4); }
 .ui-m-0 { margin: 0; }
 .ui-w-full { width: 100%; }
+.ui-dialog-max-height { max-height: calc(100dvh - 2 * var(--layout-gutter)); }
 .ui-text-sm { font-size: var(--typography-body-sm-font-size); line-height: var(--typography-body-sm-line-height); }
 .ui-text-xs { font-size: var(--typography-caption-font-size); line-height: var(--typography-caption-line-height); }
 .ui-font-medium { font-weight: var(--typography-label-md-font-weight); }
