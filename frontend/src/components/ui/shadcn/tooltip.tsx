@@ -8,7 +8,7 @@ function TooltipTrigger(props: React.ComponentProps<typeof TooltipPrimitive.Trig
 function TooltipContent({ className, sideOffset = 6, ...props }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
   return (
     <TooltipPrimitive.Portal>
-      <TooltipPrimitive.Content sideOffset={sideOffset} className={cn('z-50 box-border max-w-xs rounded-sm border border-solid border-glass-border bg-surface-inverse px-3 py-2 font-sans ui-text-xs text-text-inverse shadow-overlay outline-none data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 motion-reduce:animate-none motion-reduce:transition-none', className)} data-slot="tooltip-content" {...props} />
+      <TooltipPrimitive.Content sideOffset={sideOffset} className={cn('z-50 box-border max-w-xs rounded-sm border border-solid border-glass-border bg-surface-inverse px-3 py-2 font-sans ui-text-xs text-text-inverse shadow-overlay outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 motion-reduce:animate-none motion-reduce:transition-none', className)} data-slot="tooltip-content" {...props} />
     </TooltipPrimitive.Portal>
   );
 }

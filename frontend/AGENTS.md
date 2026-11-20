@@ -33,3 +33,7 @@ ui gate <rendered-page.html> --tokens ../docs/UI_DESIGN/tokens.json
 ```
 
 Design-OS skills: `design-os` (CLI router) and `design-os-designer` (build, check, hand over). Run `ui guide` for the workflow map.
+
+## Deploy notes
+
+- Set `VITE_PUBLIC_ORIGIN` to the public site origin, for example `https://events.example.com`, during the production build. Vite writes absolute `og:image` and `twitter:image` URLs from it. Local and preview builds fall back to `/brand/fcaj-danang-og.png` when the variable is unset.

@@ -150,7 +150,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
       'href',
       '/admin/health',
     );
-    expect(within(sidebar).getByRole('link', { name: /Nhật ký quản trị/i })).toHaveAttribute(
+    expect(within(sidebar).getByRole('link', { name: /Nhật ký kiểm toán/i })).toHaveAttribute(
       'href',
       '/admin/audit-logs',
     );

@@ -129,7 +129,7 @@ export function RegisterPage() {
             <Input
               id="reg-subscribe"
               type="checkbox"
-              className="size-7! w-auto! p-0!"
+              className="size-7 min-w-7 shrink-0 p-0"
               checked={subscribe}
               onChange={(event) => setSubscribe(event.target.checked)}
             />

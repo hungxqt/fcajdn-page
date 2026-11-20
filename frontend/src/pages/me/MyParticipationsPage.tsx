@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Button } from '../../components/ui/Button';
+import { Toggle } from '../../components/ui/Toggle';
 import { Mic, Ticket, History } from 'lucide-react';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { ParticipationHistory } from '../../components/me/ParticipationHistory';
@@ -246,8 +246,9 @@ export function MyParticipationsPage({
       </div>
 
       <div className="ui-flex max-w-full ui-gap-1 overflow-x-auto rounded-md bg-surface-muted p-1" role="tablist" aria-label="Loại hình tham gia">
-        <Button
-          variant={activeTab === 'registrations' ? 'primary' : 'secondary'}
+        <Toggle
+          variant="tab"
+          selected={activeTab === 'registrations'}
           type="button"
           role="tab"
           aria-selected={activeTab === 'registrations'}
@@ -258,9 +259,10 @@ export function MyParticipationsPage({
             <Ticket size={14} />
             Đăng ký tham dự ({regs?.meta.total_items ?? 0})
           </span>
-        </Button>
-        <Button
-          variant={activeTab === 'submissions' ? 'primary' : 'secondary'}
+        </Toggle>
+        <Toggle
+          variant="tab"
+          selected={activeTab === 'submissions'}
           type="button"
           role="tab"
           aria-label={`Bài nộp — Đề xuất diễn giả (${subs?.meta.total_items ?? 0})`}
@@ -272,9 +274,10 @@ export function MyParticipationsPage({
             <Mic size={14} />
             Bài nộp ({subs?.meta.total_items ?? 0})
           </span>
-        </Button>
-        <Button
-          variant={activeTab === 'history' ? 'primary' : 'secondary'}
+        </Toggle>
+        <Toggle
+          variant="tab"
+          selected={activeTab === 'history'}
           type="button"
           role="tab"
           aria-selected={activeTab === 'history'}
@@ -285,7 +288,7 @@ export function MyParticipationsPage({
             <History size={14} />
             Lịch sử
           </span>
-        </Button>
+        </Toggle>
       </div>
 
       {activeTab === 'registrations' ? (

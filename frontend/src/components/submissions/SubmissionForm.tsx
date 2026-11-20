@@ -212,7 +212,7 @@ export function SubmissionForm({
           <Input
             type="checkbox"
             id="speaker_share_slides"
-            className="size-7! w-auto! p-0!"
+            className="size-7 min-w-7 shrink-0 p-0"
             checked={speakerShareSlides}
             disabled={submitting}
             onChange={(event) => setSpeakerShareSlides(event.target.checked)}
@@ -235,7 +235,7 @@ export function SubmissionForm({
             <Input
               type="checkbox"
               id="attendee_fallback_requested"
-              className="size-7! w-auto! p-0!"
+              className="size-7 min-w-7 shrink-0 p-0"
               checked={fallbackRequested}
               disabled={fallbackLocked || submitting}
               onChange={(event) => {
