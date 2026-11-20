@@ -225,6 +225,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
                 "id",
                 "name",
                 "pending_email_change",
+                "profile",
                 "role",
                 "status",
                 "verification",
