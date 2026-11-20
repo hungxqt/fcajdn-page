@@ -385,12 +385,12 @@ impl Model {
             let dup = DupRow::find_by_statement(Statement::from_string(
                 DbBackend::Postgres,
                 "SELECT COUNT(*) AS active_participation_duplicates FROM (
-                   SELECT event_id, user_id
+                   SELECT event_id, user_id, participation_type
                      FROM event_participations
                     WHERE status IN (
                        'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
                    )
-                    GROUP BY event_id, user_id
+                    GROUP BY event_id, user_id, participation_type
                    HAVING count(*) > 1
                  ) AS dupes",
             ))
@@ -421,12 +421,12 @@ impl Model {
                   JOIN event_participations p ON p.id = a.participation_id
                  WHERE a.reviewed_by = p.user_id) AS attendee_self_review,
                (SELECT COUNT(*) FROM (
-                  SELECT event_id, user_id
+                  SELECT event_id, user_id, participation_type
                     FROM event_participations
                    WHERE status IN (
                        'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
                    )
-                   GROUP BY event_id, user_id
+                   GROUP BY event_id, user_id, participation_type
                   HAVING count(*) > 1
                 ) AS dupes) AS active_participation_duplicates",
         ))

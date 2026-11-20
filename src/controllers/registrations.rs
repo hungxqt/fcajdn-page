@@ -14,9 +14,7 @@ use crate::{
     extractors::{
         current_user::CurrentUser,
         listing::PageParams,
-        valid_json::{
-            multi_line, multi_line_nonempty_opt, OptionalValidJson, ValidJson, ValidQuery,
-        },
+        valid_json::{multi_line, multi_line_nonempty_opt, ValidJson, ValidQuery},
     },
     services::registrations::{self, MyRegistrationFilter},
     views::{common::ListResponse, registrations::RegistrationView},
@@ -111,8 +109,10 @@ async fn cancel(
     State(ctx): State<AppContext>,
     current: CurrentUser,
     Path(registration_id): Path<String>,
-    OptionalValidJson(params): OptionalValidJson<CancelRegistrationParams>,
+    body: axum::body::Bytes,
 ) -> Result<Response> {
+    // The body is optional and lenient: anything that is not a JSON object with a `reason` is ignored.
+    let params: CancelRegistrationParams = serde_json::from_slice(&body).unwrap_or_default();
     let (registration, application, event) = registrations::cancel_with_reason(
         &ctx,
         &current.actor,

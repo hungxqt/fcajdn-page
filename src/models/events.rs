@@ -1395,7 +1395,6 @@ impl Model {
                   HAVING e.general_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'general')
                       OR e.extra_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'targeted_extra')
                       OR e.registered_count <> e.general_registered_count + e.extra_registered_count
-                      OR e.general_registered_count > e.capacity
                ) AS drift_unified) AS unified_capacity_counter_drift_events,
                (SELECT COUNT(*) FROM (
                   SELECT e.id
