@@ -188,7 +188,7 @@ async fn test_s01_complete_speaker_journey() {
 
 #[tokio::test]
 #[serial]
-async fn test_s02_attendee_journey_with_capacity_exclusivity() {
+async fn test_s02_attendee_journey_with_capacity_target_warnings() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user_a = create_test_user(&ctx, "user").await;
@@ -217,28 +217,26 @@ async fn test_s02_attendee_journey_with_capacity_exclusivity() {
         );
         assert_eq!(registered_count(&server, &event_pid).await, 2);
 
-        // 4. Approving C fails with 409 event_full; User D's new application also fails 409 event_full
+        // 4. Approving C beyond the target needs confirmation; User D can still apply (pending)
         let app_c_fail = approve_registration(&server, &reg_c_id, &admin.token).await;
         assert_status_code(&app_c_fail, 409);
-        assert_error_code(&app_c_fail, "event_full");
+        assert_error_code(&app_c_fail, "confirmation_required");
 
-        let reg_d_fail = apply_registration(&server, &event_pid, &user_d.token).await;
-        assert_status_code(&reg_d_fail, 409);
-        assert_error_code(&reg_d_fail, "event_full");
+        let reg_d_id = apply_pending(&server, &event_pid, &user_d.token).await;
 
-        // 5. User A cancels confirmed registration -> capacity becomes 1/2
+        // 5. User A cancels confirmed registration -> count becomes 1/2, nobody is promoted
         let cancel_a = cancel_registration(&server, &reg_a_id, &user_a.token).await;
         assert_status_code(&cancel_a, 200);
         assert_eq!(registered_count(&server, &event_pid).await, 1);
 
-        // 6. Admin can now approve C's waiting pending application -> 200 registered (capacity 2/2)
+        // 6. Admin approves C without confirmation now that a seat is free -> 200 (2/2)
         let app_c_ok = approve_registration(&server, &reg_c_id, &admin.token).await;
         assert_status_code(&app_c_ok, 200);
 
-        // 7. User D still gets 409 event_full
-        let reg_d_fail2 = apply_registration(&server, &event_pid, &user_d.token).await;
-        assert_status_code(&reg_d_fail2, 409);
-        assert_error_code(&reg_d_fail2, "event_full");
+        // 7. Approving D is over the target again -> confirmation_required
+        let app_d = approve_registration(&server, &reg_d_id, &admin.token).await;
+        assert_status_code(&app_d, 409);
+        assert_error_code(&app_d, "confirmation_required");
 
         // Verify final registered_count is exactly 2
         assert_eq!(registered_count(&server, &event_pid).await, 2);
@@ -252,7 +250,7 @@ async fn test_s02_attendee_journey_with_capacity_exclusivity() {
 
 #[tokio::test]
 #[serial]
-async fn test_s03_participation_exclusivity_and_type_switching() {
+async fn test_s03_attendee_and_speaker_rows_are_independent() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -291,10 +289,8 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
             .unwrap()
             .to_string();
 
-        // 5. User attempts to re-apply as attendee while proposal is pending -> 409 participation_conflict
-        let reg_conflict = apply_registration(&server, &event_pid, &user.token).await;
-        assert_status_code(&reg_conflict, 409);
-        assert_error_code(&reg_conflict, "participation_conflict");
+        // 5. A pending proposal does not block a new attendee application (independent rows)
+        let new_reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // 6. User withdraws proposal -> 200
         let withdraw_res = user_client
@@ -305,9 +301,11 @@ async fn test_s03_participation_exclusivity_and_type_switching() {
             .await;
         assert_status_code(&withdraw_res, 200);
 
-        // 7. User can now re-apply as attendee -> 201 pending with new id
-        let new_reg_id = apply_pending(&server, &event_pid, &user.token).await;
+        // 7. The attendee application is unaffected by the withdrawal (new id, still pending)
         assert_ne!(new_reg_id, reg_id);
+        let dup = apply_registration(&server, &event_pid, &user.token).await;
+        assert_status_code(&dup, 409);
+        assert_error_code(&dup, "already_applied");
     })
     .await;
 }
@@ -1157,9 +1155,8 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             .iter()
             .map(|id| format!("/api/v1/admin/registrations/{id}/approve"))
             .collect();
-        let empty = json!({
-            "confirm_over_limit": true
-        });
+        // No confirmation: only approvals within the target of 5 may succeed.
+        let empty = json!({});
         let (
             a0,
             a1,
@@ -1277,19 +1274,19 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             if code == 200 {
                 success_count += 1;
             } else if code == 409 {
-                assert_error_code(&res, "event_full");
+                assert_error_code(&res, "confirmation_required");
                 conflict_count += 1;
             }
         }
 
-        // 5. Assert exactly 5 approvals succeeded and 15 received 409 event_full
+        // 5. Assert exactly 5 approvals succeeded and 15 received 409 confirmation_required
         assert_eq!(
             success_count, 5,
             "Exactly 5 concurrent approvals must succeed for capacity 5"
         );
         assert_eq!(
             conflict_count, 15,
-            "Exactly 15 concurrent approvals must receive 409 event_full"
+            "Exactly 15 concurrent approvals must receive 409 confirmation_required"
         );
 
         // 6. Verify database row lock ensured 5 registered and 15 pending rows in event_participations
