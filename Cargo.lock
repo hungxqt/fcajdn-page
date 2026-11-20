@@ -2639,6 +2639,7 @@ version = "0.1.0"
 dependencies = [
  "loco-rs",
  "sea-orm-migration",
+ "tracing",
 ]
 
 [[package]]
