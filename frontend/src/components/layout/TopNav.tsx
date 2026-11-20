@@ -141,7 +141,7 @@ export function TopNav() {
               >
                 Đăng nhập
               </Link>
-              <Link to="/register" className={buttonVariants({ variant: 'primary', size: 'sm' })}>
+              <Link to="/register" data-slot="button" className={buttonVariants({ variant: 'primary', size: 'sm' })}>
                 Tạo tài khoản
               </Link>
             </>
@@ -213,12 +213,12 @@ export function TopNav() {
                 ) : (
                   <div className="mt-4 flex flex-col gap-2 border-0 border-t border-solid border-border-hairline pt-4">
                     <SheetClose asChild>
-                      <Link to="/login" className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')}>
+                      <Link to="/login" data-slot="button" className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')}>
                         Đăng nhập
                       </Link>
                     </SheetClose>
                     <SheetClose asChild>
-                      <Link to="/register" className={cn(buttonVariants({ variant: 'primary' }), 'w-full')}>
+                      <Link to="/register" data-slot="button" className={cn(buttonVariants({ variant: 'primary' }), 'w-full')}>
                         Tạo tài khoản
                       </Link>
                     </SheetClose>
