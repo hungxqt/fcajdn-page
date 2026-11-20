@@ -72,15 +72,25 @@ async fn check_constraints_reject_bad_rows() {
     expect_constraint(
         db,
         &c(&[("registered_count", "-1")]),
-        "ck_events_general_registered_range",
+        "ck_events_general_registered_nonneg",
     )
     .await;
+    // Curated registration: capacity is advisory, registrations above it are not a database error.
+    db.execute_unprepared(&c(&[("capacity", "5"), ("registered_count", "6")]))
+        .await
+        .expect("registered_count above capacity is allowed");
+    // The room limit is required and must cover the public target.
     expect_constraint(
         db,
-        &c(&[("capacity", "5"), ("registered_count", "6")]),
-        "ck_events_general_registered_range",
+        &c(&[("capacity", "20"), ("venue_capacity_limit", "19")]),
+        "ck_events_venue_capacity_limit",
     )
     .await;
+    let err = db
+        .execute_unprepared(&c(&[("venue_capacity_limit", "NULL")]))
+        .await
+        .expect_err("venue_capacity_limit is NOT NULL");
+    assert_eq!(db_sqlstate(&err).as_deref(), Some("23502"), "{err}");
 
     // ck_events_location_fields, branch 1: venue_name is required unless online.
     expect_constraint(
@@ -127,7 +137,8 @@ async fn check_constraints_reject_bad_rows() {
     )
     .await;
 
-    // ck_events_speaker_limit and ck_events_approved_speaker_count_range (v1.3).
+    // ck_events_speaker_limit and ck_events_approved_speaker_count_nonneg (v1.3; the upper bound
+    // against max_speakers is advisory since the curated registration model).
     expect_constraint(db, &c(&[("max_speakers", "0")]), "ck_events_speaker_limit").await;
     expect_constraint(
         db,
@@ -138,15 +149,15 @@ async fn check_constraints_reject_bad_rows() {
     expect_constraint(
         db,
         &c(&[("approved_speaker_count", "-1")]),
-        "ck_events_approved_speaker_count_range",
+        "ck_events_approved_speaker_count_nonneg",
     )
     .await;
-    expect_constraint(
-        db,
-        &c(&[("max_speakers", "2"), ("approved_speaker_count", "3")]),
-        "ck_events_approved_speaker_count_range",
-    )
-    .await;
+    db.execute_unprepared(&c(&[
+        ("max_speakers", "2"),
+        ("approved_speaker_count", "3"),
+    ]))
+    .await
+    .expect("approved_speaker_count above max_speakers is allowed");
 
     // ck_events_status_timestamps, at least one violation per status.
     expect_constraint(
@@ -193,6 +204,8 @@ async fn check_constraints_reject_bad_rows() {
         "ck_events_status_timestamps",
     )
     .await;
+    // The allowed rows inserted above (over-capacity, over-speaker-limit) are cleaned up first.
+    db.execute_unprepared("DELETE FROM events").await.unwrap();
     assert!(events::Entity::find().all(db).await.unwrap().is_empty());
 }
 
@@ -306,6 +319,7 @@ async fn event_hooks_set_pid_and_updated_at() {
         location_type: Set("in_person".to_string()),
         venue_name: Set(Some("V".to_string())),
         capacity: Set(5),
+        venue_capacity_limit: Set(5.into()),
         registered_count: Set(0),
         created_by: Set(user.id),
         status: Set("draft".to_string()),

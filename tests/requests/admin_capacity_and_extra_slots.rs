@@ -271,7 +271,8 @@ async fn tc_cap_01_to_16_normal_capacity_expansion_venue_limits_audits_and_auto_
         )
         .await;
         assert_eq!(clear_limit.status, 200, "{}", clear_limit.body);
-        assert!(clear_limit.body["venue_capacity_limit"].is_null());
+        // NOT NULL since the curated registration migration: clearing the limit stores the global maximum.
+        assert_eq!(clear_limit.body["venue_capacity_limit"], 100_000);
 
         let api32_cap = patch(
             &request,
@@ -337,6 +338,7 @@ async fn tc_cap_01_to_16_normal_capacity_expansion_venue_limits_audits_and_auto_
 #[tokio::test]
 #[serial]
 #[allow(clippy::too_many_lines)]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_xslot_01_to_24_targeted_extra_slots_batch_fifo_revoke_release_and_isolation() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, _, admin_token) = admin(&request, &ctx, "xs-adm@example.com").await;

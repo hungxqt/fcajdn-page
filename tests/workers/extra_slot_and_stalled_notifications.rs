@@ -62,6 +62,7 @@ async fn prepare(ctx: &AppContext, email_id: i64) -> Prepared {
 #[tokio::test]
 #[serial]
 #[allow(clippy::too_many_lines)]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_noti_18_19_extra_slot_allocated_dispatch_wording_privacy_and_recheck_skips() {
     within(async {
         let smtp = FakeSmtp::start("127.0.0.1:0", vec![Reply::Accept250]).await;

@@ -328,7 +328,7 @@ async fn test_p04_f03_f04_speaker_submission_linked_to_participation_unique_acti
         let insert_res = ctx.db.execute_raw(dup_insert).await;
         assert!(
             insert_res.is_err(),
-            "Pair 4: uq_event_participations_active must prevent duplicate active speaker records"
+            "Pair 4: uq_ep_active_speaker_per_event_user must prevent duplicate active speaker records"
         );
         assert!(p_id > 0);
     })
@@ -350,7 +350,7 @@ async fn test_p05_f04_f11_partial_unique_index_enforces_cross_type_exclusivity()
 
         let user_client = TestClient::new(&server, Some(&user.token));
 
-        // Submit attendee application -> status = pending (active in uq_event_participations_active)
+        // Submit attendee application -> status = pending (active in uq_ep_active_attendee_per_event_user)
         let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // Submit speaker proposal -> rejected with 409 participation_conflict
@@ -363,7 +363,7 @@ async fn test_p05_f04_f11_partial_unique_index_enforces_cross_type_exclusivity()
         assert_status_code(&sub_res, 409);
         assert_error_code(&sub_res, "participation_conflict");
 
-        // Direct SQL check: verify uq_event_participations_active rejects inserting an active speaker row
+        // Direct SQL check: the per-type indexes let an active speaker row coexist with the attendee row
         let get_event_id_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "SELECT id FROM events WHERE pid = $1",
@@ -386,8 +386,8 @@ async fn test_p05_f04_f11_partial_unique_index_enforces_cross_type_exclusivity()
         );
         let db_err = ctx.db.execute_raw(dup_speaker).await;
         assert!(
-            db_err.is_err(),
-            "Pair 5: uq_event_participations_active constraint must block cross-type active conflict"
+            db_err.is_ok(),
+            "Pair 5: the database allows one active attendee row and one active speaker row; only the service guard (Task 6) still refuses the cross-type submit: {db_err:?}"
         );
     })
     .await;
