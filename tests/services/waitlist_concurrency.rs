@@ -101,6 +101,7 @@ async fn speaker_with_fallback(w: &World, actor: &Actor, event_pid: &str) -> Str
             attendee_fallback_requested: Some(true),
             attendee_fallback_reason: Some(FALLBACK_REASON.to_string()),
             speaker_share_slides: None,
+            save_as_default_bio: None,
         },
     )
     .await

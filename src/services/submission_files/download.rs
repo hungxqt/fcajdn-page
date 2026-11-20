@@ -17,7 +17,7 @@ use crate::{
     },
     errors::AppError,
     models::{
-        _entities::{event_participations, events},
+        _entities::{event_participations, events, users},
         events::EventStatus,
         speaker_submission_files, speaker_submissions,
     },
@@ -233,6 +233,14 @@ pub async fn presign_shared_program_slide(
         || part.participation_type != "speaker"
         || part.status != "approved"
     {
+        return Err(AppError::NotFound);
+    }
+
+    let speaker = users::Entity::find_by_id(part.user_id)
+        .one(&ctx.db)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    if speaker.account_status()? != AccountStatus::Active {
         return Err(AppError::NotFound);
     }
 

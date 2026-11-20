@@ -25,7 +25,9 @@ import type {
   MessageResponse,
   SendTestEmailPayload,
   SendTestEmailView,
+  SpeakerPortfolioView,
   SpeakerSubmissionView,
+  UpdateMeProfilePayload,
   UserView,
 } from '../types/api';
 
@@ -1019,5 +1021,26 @@ export function resendAdminEmailNotification(
     {
       method: 'POST',
     },
+  );
+}
+
+// ============================================================================
+// Wave 3 Finding 18: Speaker Profile Defaults & Public Portfolio
+// ============================================================================
+
+export function updateMyProfile(payload: UpdateMeProfilePayload): Promise<UserView> {
+  return apiFetch<UserView>('/api/v1/me', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+export function getSpeakerPortfolio(
+  speakerId: string,
+  signal?: AbortSignal,
+): Promise<SpeakerPortfolioView> {
+  return apiFetch<SpeakerPortfolioView>(
+    `/api/v1/speakers/${encodeURIComponent(speakerId)}`,
+    { signal },
   );
 }

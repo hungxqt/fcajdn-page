@@ -358,6 +358,12 @@ impl SpeakerSubmissionView {
     }
 }
 
+fn non_empty_trimmed(raw: Option<&str>) -> Option<String> {
+    raw.map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ApplicantView {
     pub id: Uuid,
@@ -365,6 +371,9 @@ pub struct ApplicantView {
     pub email: String,
     pub headline: Option<String>,
     pub bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
 }
 
 impl ApplicantView {
@@ -374,8 +383,13 @@ impl ApplicantView {
             id: user.pid,
             name: user.name.clone(),
             email: user.email.clone(),
-            headline: profile.map(|p| p.headline.clone()),
-            bio: profile.map(|p| p.bio.clone()),
+            headline: non_empty_trimmed(user.headline.as_deref())
+                .or_else(|| profile.and_then(|p| non_empty_trimmed(Some(&p.headline)))),
+            bio: non_empty_trimmed(user.default_speaker_bio.as_deref())
+                .or_else(|| profile.and_then(|p| non_empty_trimmed(Some(&p.bio)))),
+            github_url: user.github_url.clone(),
+            linkedin_url: user.linkedin_url.clone(),
+            website_url: user.website_url.clone(),
         }
     }
 }
@@ -551,7 +565,13 @@ impl AdminSpeakerSubmissionSummaryView {
 pub struct PublicProgramSpeakerView {
     pub id: Uuid,
     pub name: String,
+    pub headline: Option<String>,
     pub bio: Option<String>,
+    pub avatar_url: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
+    pub has_portfolio: bool,
 }
 
 /// Shared slide metadata exposed on `API-16` once unlocked (`now >= event.starts_at` and two-party

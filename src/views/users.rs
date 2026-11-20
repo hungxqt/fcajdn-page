@@ -197,6 +197,11 @@ pub struct UserView {
     /// Decimal string representation of `users.avatar_version` to avoid JS precision loss.
     pub avatar_version: String,
     pub avatar: Option<AvatarView>,
+    pub headline: Option<String>,
+    pub default_speaker_bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
 }
 
 /// Response of `POST /api/v1/me/email-change` (`API-87`).
@@ -240,6 +245,11 @@ impl UserView {
             ),
             avatar_version: user.avatar_version.to_string(),
             avatar: avatar.and_then(|a| AvatarView::from_model(user.pid, a)),
+            headline: user.headline.clone(),
+            default_speaker_bio: user.default_speaker_bio.clone(),
+            github_url: user.github_url.clone(),
+            linkedin_url: user.linkedin_url.clone(),
+            website_url: user.website_url.clone(),
         }
     }
 

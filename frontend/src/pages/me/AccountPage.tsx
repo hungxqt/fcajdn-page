@@ -4,6 +4,7 @@ import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
+import { SpeakerProfileCard } from '../../components/account/SpeakerProfileCard';
 import { Badge, Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
@@ -287,6 +288,12 @@ export function AccountPage() {
           </div>
         </form>
       </Card>
+
+      <SpeakerProfileCard
+        key={user?.id ?? 'anon'}
+        user={user}
+        onUserUpdated={setUserDirectly}
+      />
 
       <Card id="notifications">
         <h2 className="section-title">Tùy chọn thông báo email</h2>

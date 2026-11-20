@@ -27,7 +27,7 @@ use super::{
 };
 
 /// New proposal input payload.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct NewProposalInput {
     pub topic_title: String,
     pub topic_description: Option<String>,
@@ -40,6 +40,8 @@ pub struct NewProposalInput {
     pub attendee_fallback_reason: Option<String>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing (defaults `false`).
     pub speaker_share_slides: Option<bool>,
+    /// Wave 3 Finding 18: persist non-empty `speaker_bio` onto `users.default_speaker_bio`.
+    pub save_as_default_bio: Option<bool>,
 }
 
 /// Patch proposal input payload.
@@ -181,6 +183,21 @@ pub async fn submit_proposal(
         Some(reason) => Some(FallbackModel::insert_requested(&tx, submission.id, reason).await?),
         None => None,
     };
+
+    if input.save_as_default_bio == Some(true) {
+        if let Some(bio) = submission
+            .speaker_bio
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if let Some(locked_user) = users::Model::find_by_id_for_update(&tx, actor.id).await? {
+                let mut am = locked_user.into_active_model();
+                am.default_speaker_bio = sea_orm::Set(Some(bio.to_string()));
+                sea_orm::ActiveModelTrait::update(am, &tx).await?;
+            }
+        }
+    }
 
     let outbox_id = outbox::insert_speaker_submission_received(&tx, submission.id).await?;
 

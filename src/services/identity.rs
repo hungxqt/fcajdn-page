@@ -785,20 +785,81 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
 ///
 /// # Errors
 /// `Unauthorized` when the user vanished; database failures.
+/// Patchable profile fields on `PATCH /api/v1/me` (`API-09`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ProfilePatch {
+    pub name: Option<String>,
+    pub headline: Option<Option<String>>,
+    pub default_speaker_bio: Option<Option<String>>,
+    pub github_url: Option<Option<String>>,
+    pub linkedin_url: Option<Option<String>>,
+    pub website_url: Option<Option<String>>,
+}
+
+impl ProfilePatch {
+    #[must_use]
+    pub const fn is_noop(&self) -> bool {
+        self.name.is_none()
+            && self.headline.is_none()
+            && self.default_speaker_bio.is_none()
+            && self.github_url.is_none()
+            && self.linkedin_url.is_none()
+            && self.website_url.is_none()
+    }
+}
+
+fn canonicalize_optional_https_url(url: Option<String>) -> Option<String> {
+    url.map(|raw| {
+        if raw.len() >= 8 && raw[..8].eq_ignore_ascii_case("https://") {
+            format!("https://{}", &raw[8..])
+        } else {
+            raw
+        }
+    })
+}
+
 pub async fn update_profile(
     ctx: &AppContext,
     actor: &Actor,
-    name: Option<String>,
+    patch: ProfilePatch,
 ) -> Result<Model, AppError> {
-    let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+    if patch.is_noop() {
+        let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
+            return Err(AppError::Unauthorized);
+        };
+        ensure_active_status(user.account_status()?)?;
+        return Ok(user);
+    }
+
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(user) = Model::find_by_id_for_update(&tx, actor.id).await? else {
         return Err(AppError::Unauthorized);
     };
-    let Some(name) = name else {
-        return Ok(user);
-    };
+    ensure_active_status(user.account_status()?)?;
+
     let mut am = user.into_active_model();
-    am.name = Set(name);
-    Ok(am.update(&ctx.db).await?)
+    if let Some(name) = patch.name {
+        am.name = Set(name);
+    }
+    if let Some(headline) = patch.headline {
+        am.headline = Set(headline);
+    }
+    if let Some(default_speaker_bio) = patch.default_speaker_bio {
+        am.default_speaker_bio = Set(default_speaker_bio);
+    }
+    if let Some(github_url) = patch.github_url {
+        am.github_url = Set(canonicalize_optional_https_url(github_url));
+    }
+    if let Some(linkedin_url) = patch.linkedin_url {
+        am.linkedin_url = Set(canonicalize_optional_https_url(linkedin_url));
+    }
+    if let Some(website_url) = patch.website_url {
+        am.website_url = Set(canonicalize_optional_https_url(website_url));
+    }
+
+    let updated = am.update(&tx).await?;
+    tx.commit().await?;
+    Ok(updated)
 }
 
 /// Give a user the `admin` role. Used only by the `create_admin` task (design 7.9).

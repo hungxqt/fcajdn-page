@@ -119,6 +119,20 @@ export interface UserView {
   avatar_version?: string;
   avatar?: AvatarView | null;
   pending_email_change?: PendingEmailChangeView | null;
+  headline?: string | null;
+  default_speaker_bio?: string | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
+  website_url?: string | null;
+}
+
+export interface UpdateMeProfilePayload {
+  name?: string;
+  headline?: string | null;
+  default_speaker_bio?: string | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
+  website_url?: string | null;
 }
 
 export interface LoginResponse {
@@ -269,7 +283,13 @@ export interface AdminEventView extends EventView, AdminEventCapacitySummaryFiel
 export interface PublicSpeakerView {
   id: string;
   name: string;
+  headline?: string | null;
   bio: string | null;
+  avatar_url?: string | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
+  website_url?: string | null;
+  has_portfolio?: boolean;
 }
 
 export interface PublicSharedSlideView {
@@ -640,6 +660,9 @@ export interface AdminApplicantView {
   email: string;
   headline?: string | null;
   bio?: string | null;
+  github_url?: string | null;
+  linkedin_url?: string | null;
+  website_url?: string | null;
 }
 
 export interface AdminSpeakerSubmissionSummaryView {
@@ -839,6 +862,7 @@ export interface SubmissionPayload {
   speaker_share_slides?: boolean;
   attendee_fallback_requested?: boolean;
   attendee_fallback_reason?: string | null;
+  save_as_default_bio?: boolean;
 }
 
 /** v1.7 / v1.10 API-66 item (flat structure). */
@@ -1428,3 +1452,48 @@ export type ManualDispatchResponse =
       event_id: string;
       outbox_status: string;
     };
+
+// ============================================================================
+// Wave 3 Finding 18: Reusable Speaker Profiles & Public Speaker Portfolio (API-105)
+// ============================================================================
+
+export interface PublicSpeakerProfileView {
+  id: string;
+  name: string;
+  headline: string | null;
+  bio: string | null;
+  avatar_url: string | null;
+  github_url: string | null;
+  linkedin_url: string | null;
+  website_url: string | null;
+}
+
+export interface SpeakerPortfolioEventView {
+  id: string;
+  title: string;
+  status: EventStatus;
+  starts_at: string;
+  ends_at: string;
+  timezone: string;
+  location_type: LocationType;
+  venue_name: string | null;
+}
+
+export interface SpeakerPortfolioTalkView {
+  submission_id: string;
+  event: SpeakerPortfolioEventView;
+  topic_title: string;
+  topic_description: string | null;
+  tags: string[];
+  estimated_duration_minutes: number | null;
+  session_starts_at: string | null;
+  session_ends_at: string | null;
+  session_room: string | null;
+  shared_slide: PublicSharedSlideView | null;
+}
+
+export interface SpeakerPortfolioView {
+  speaker: PublicSpeakerProfileView;
+  talks: SpeakerPortfolioTalkView[];
+  total_talks: number;
+}

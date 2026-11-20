@@ -4,6 +4,7 @@ import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
+import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatDateRange } from '../../lib/format';
@@ -12,6 +13,7 @@ import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../
 export function ApplyToSpeakPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
+  const { user, refreshUser } = useAuth();
 
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -52,6 +54,9 @@ export function ApplyToSpeakPage() {
           body: payload,
         },
       );
+      if (payload.save_as_default_bio) {
+        await refreshUser().catch(() => undefined);
+      }
       navigate(`/me/submissions/${created.id}`, { replace: true });
     } catch (err) {
       setFieldErrors(extractFieldErrors(err));
@@ -155,6 +160,10 @@ export function ApplyToSpeakPage() {
       ) : (
         <Card>
           <SubmissionForm
+            key={user?.id ?? 'anon'}
+            initialValues={{ speaker_bio: user?.default_speaker_bio ?? '' }}
+            showSaveAsDefaultBio
+            defaultBioPrefilled={Boolean(user?.default_speaker_bio)}
             submitLabel="Gửi đề xuất diễn giả"
             fallback={{
               alreadyRequested: false,

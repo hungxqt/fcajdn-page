@@ -220,6 +220,8 @@ const FALLBACK_VALIDATION_MESSAGES: Record<string, string> = {
   required: 'Trường này là bắt buộc.',
   length: 'Độ dài giá trị không nằm trong giới hạn cho phép.',
   contains_nul: 'Nội dung chứa ký tự không hợp lệ.',
+  url: 'Liên kết URL không hợp lệ.',
+  https_required: 'Liên kết phải sử dụng giao thức https://.',
 };
 
 export function readErrorNumber(

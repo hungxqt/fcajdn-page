@@ -1334,6 +1334,41 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23514", "ck_extra_slot_self_grant_forbidden", || {
         AppError::Internal("event_extra_slot_allocations self-grant invariant violated".into())
     }),
+    ("23514", "ck_users_headline_len", || {
+        AppError::validation(
+            "headline",
+            "length",
+            "Tiêu đề giới thiệu phải từ 1 đến 160 ký tự.",
+        )
+    }),
+    ("23514", "ck_users_default_speaker_bio_len", || {
+        AppError::validation(
+            "default_speaker_bio",
+            "length",
+            "Tiểu sử diễn giả mặc định phải từ 1 đến 2000 ký tự.",
+        )
+    }),
+    ("23514", "ck_users_github_url", || {
+        AppError::validation(
+            "github_url",
+            "https_required",
+            "Liên kết GitHub phải dùng https:// và tối đa 512 ký tự.",
+        )
+    }),
+    ("23514", "ck_users_linkedin_url", || {
+        AppError::validation(
+            "linkedin_url",
+            "https_required",
+            "Liên kết LinkedIn phải dùng https:// và tối đa 512 ký tự.",
+        )
+    }),
+    ("23514", "ck_users_website_url", || {
+        AppError::validation(
+            "website_url",
+            "https_required",
+            "Liên kết trang web phải dùng https:// và tối đa 512 ký tự.",
+        )
+    }),
 ];
 
 /// Pool exhaustion, closed or unreachable database: temporary from the client's point of view.
@@ -2072,7 +2107,12 @@ mod tests {
                 | "ck_extra_slot_revoke_metadata"
                 | "ck_event_capacity_audits_reason"
                 | "ck_approval_priority_audits_reason"
-                | "ck_aa_approval_override_consistency" => StatusCode::BAD_REQUEST,
+                | "ck_aa_approval_override_consistency"
+                | "ck_users_headline_len"
+                | "ck_users_default_speaker_bio_len"
+                | "ck_users_github_url"
+                | "ck_users_linkedin_url"
+                | "ck_users_website_url" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
             assert_eq!(build().status(), expected_status, "{name}");

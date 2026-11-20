@@ -65,6 +65,9 @@ pub struct CreateSubmissionParams {
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
+    /// Wave 3 Finding 18: persist `speaker_bio` onto `users.default_speaker_bio` atomically.
+    #[serde(default)]
+    pub save_as_default_bio: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -159,6 +162,7 @@ async fn create(
             attendee_fallback_requested: params.attendee_fallback_requested,
             attendee_fallback_reason: params.attendee_fallback_reason,
             speaker_share_slides: params.speaker_share_slides,
+            save_as_default_bio: params.save_as_default_bio,
         },
     )
     .await?;

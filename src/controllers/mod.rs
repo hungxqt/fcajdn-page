@@ -22,3 +22,5 @@ pub mod tickets;
 pub mod admin_check_ins;
 pub mod admin_feedback;
 pub mod feedback;
+
+pub mod speakers;
