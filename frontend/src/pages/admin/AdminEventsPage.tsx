@@ -11,9 +11,11 @@ import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { eventStatusBadgeTone, eventStatusLabel, formatDateRange } from '../../lib/format';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminEventSummaryView, EventStatus, ListResponse } from '../../types/api';
 
 export function AdminEventsPage() {
+  useDocumentTitle('Quản trị sự kiện');
   const [searchParams, setSearchParams] = useSearchParams();
   const status = (searchParams.get('status') as EventStatus | 'all' | null) || 'all';
   const sort = searchParams.get('sort') || '-starts_at';

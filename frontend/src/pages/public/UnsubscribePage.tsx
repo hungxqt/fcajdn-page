@@ -4,9 +4,11 @@ import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { UnsubscribeResponse } from '../../types/api';
 
 export function UnsubscribePage() {
+  useDocumentTitle('Hủy nhận email thông báo');
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token')?.trim() ?? '';
 

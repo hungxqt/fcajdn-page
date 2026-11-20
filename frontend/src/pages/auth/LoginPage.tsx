@@ -7,6 +7,7 @@ import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 function sanitizeRedirectTarget(raw: unknown): string {
@@ -16,6 +17,7 @@ function sanitizeRedirectTarget(raw: unknown): string {
 }
 
 export function LoginPage() {
+  useDocumentTitle('Đăng nhập');
   const { login, deactivatedReason, clearDeactivatedFlag } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();

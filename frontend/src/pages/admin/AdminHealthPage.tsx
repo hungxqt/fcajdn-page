@@ -8,6 +8,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { getAdminOpsHealth } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminOpsHealthView } from '../../types/api';
 
 interface BreachMeta {
@@ -199,6 +200,7 @@ function formatAgeSeconds(secs: number): string {
 }
 
 export function AdminHealthPage() {
+  useDocumentTitle('Sức khỏe hệ thống');
   const [data, setData] = useState<AdminOpsHealthView | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);

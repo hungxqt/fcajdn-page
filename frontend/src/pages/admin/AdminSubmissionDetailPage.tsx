@@ -38,11 +38,8 @@ import {
   toDatetimeLocalValue,
   toIsoUtcOrNull,
 } from '../../lib/format';
-import {
-  extractPresignedDownloadUrl,
-  getAdminSubmissionFileDownloadUrl,
-  updateAdminSubmissionSchedule,
-} from '../../lib/submissionFilesApi';
+import { extractPresignedDownloadUrl, getAdminSubmissionFileDownloadUrl, updateAdminSubmissionSchedule } from '../../lib/submissionFilesApi';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminSpeakerSubmissionView, EventView } from '../../types/api';
 
 export function AdminSubmissionDetailPage() {
@@ -54,6 +51,10 @@ export function AdminSubmissionDetailPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useDocumentTitle(
+    submission ? `Duyệt diễn giả: ${submission.topic_title}` : 'Chi tiết đề xuất diễn giả',
+  );
 
   const [approveNote, setApproveNote] = useState('');
   const [changesNote, setChangesNote] = useState('');

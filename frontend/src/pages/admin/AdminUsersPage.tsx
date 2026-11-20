@@ -21,6 +21,7 @@ import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminUserDetailView,
   AdminUserView,
@@ -42,6 +43,7 @@ import {
 type UserSortValue = '-created_at' | 'created_at' | 'email';
 
 export function AdminUsersPage() {
+  useDocumentTitle('Quản lý người dùng');
   const { user: currentUser, refreshUser } = useAuth();
   const [qInput, setQInput] = useState('');
   const [qParam, setQParam] = useState('');

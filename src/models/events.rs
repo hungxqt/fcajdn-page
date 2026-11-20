@@ -1151,6 +1151,136 @@ impl Model {
         };
         fetch_page(db, select, page).await
     }
+
+    /// Read-only public SEO projection for `GET /events/{event_id}` (Finding 17 §2.4).
+    /// Strictly selects only public columns (`status IN ('published', 'completed', 'cancelled')`),
+    /// never `online_url`, `cancellation_reason`, `speaker_id`, or `created_by`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_public_for_seo<C: ConnectionTrait>(
+        db: &C,
+        pid: Uuid,
+    ) -> ModelResult<Option<PublicEventSeoRow>> {
+        Ok(
+            PublicEventSeoRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT id, pid, title, description, starts_at, ends_at, timezone,
+                    location_type, venue_name, venue_address, capacity, status, updated_at
+               FROM events
+              WHERE pid = $1
+                AND status IN ('published', 'completed', 'cancelled')",
+                [Value::from(pid)],
+            ))
+            .one(db)
+            .await?,
+        )
+    }
+
+    /// Read-only active cover banner lookup for `GET /events/{event_id}` (Finding 17 §2.4).
+    /// Guards with `to_regclass('public.event_banners') IS NOT NULL` so environments or tests
+    /// without `event_banners` return `Ok(None)` cleanly with zero SQL errors.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_active_banner_for_seo<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+    ) -> ModelResult<Option<ActiveBannerSeoRow>> {
+        #[derive(Debug, FromQueryResult)]
+        struct PresentRow {
+            present: bool,
+        }
+
+        let present = PresentRow::find_by_statement(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT to_regclass('public.event_banners') IS NOT NULL AS present",
+        ))
+        .one(db)
+        .await?
+        .is_some_and(|r| r.present);
+
+        if !present {
+            return Ok(None);
+        }
+
+        Ok(
+            ActiveBannerSeoRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid, width, height, content_type
+               FROM event_banners
+              WHERE event_id = $1
+                AND status = 'active'
+              LIMIT 1",
+                [Value::from(event_id)],
+            ))
+            .one(db)
+            .await?,
+        )
+    }
+
+    /// Bounded, lock-free query for `GET /sitemap.xml` prioritizing `published` events first,
+    /// then recent `completed`/`cancelled` events ordered by `starts_at DESC, id DESC`
+    /// (Finding 17 §2.4). Strictly excludes `draft` events.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn list_public_for_sitemap<C: ConnectionTrait>(
+        db: &C,
+        limit: usize,
+    ) -> ModelResult<Vec<SitemapEventRow>> {
+        let bounded_limit = i64::try_from(limit.clamp(1, 10_000)).unwrap_or(1_000);
+        Ok(
+            SitemapEventRow::find_by_statement(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pid, updated_at
+               FROM events
+              WHERE status IN ('published', 'completed', 'cancelled')
+              ORDER BY CASE WHEN status = 'published' THEN 0 ELSE 1 END ASC,
+                       starts_at DESC,
+                       id DESC
+              LIMIT $1",
+                [Value::from(bounded_limit)],
+            ))
+            .all(db)
+            .await?,
+        )
+    }
+}
+
+/// Read-only public event SEO row (`GET /events/{event_id}`, Finding 17 §2.4).
+/// Excludes `online_url`, `cancellation_reason`, `speaker_id`, and `created_by`.
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct PublicEventSeoRow {
+    pub id: i64,
+    pub pid: Uuid,
+    pub title: String,
+    pub description: String,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: String,
+    pub location_type: String,
+    pub venue_name: Option<String>,
+    pub venue_address: Option<String>,
+    pub capacity: i32,
+    pub status: String,
+    pub updated_at: DateTimeWithTimeZone,
+}
+
+/// Read-only active event cover banner metadata for `OpenGraph` / `JSON-LD` (`Finding 17 §2.4`).
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct ActiveBannerSeoRow {
+    pub pid: Uuid,
+    pub width: i32,
+    pub height: i32,
+    pub content_type: String,
+}
+
+/// Read-only public event row for `GET /sitemap.xml` (`Finding 17 §2.4`).
+#[derive(Debug, Clone, PartialEq, Eq, FromQueryResult)]
+pub struct SitemapEventRow {
+    pub pid: Uuid,
+    pub updated_at: DateTimeWithTimeZone,
 }
 
 impl ActiveModel {

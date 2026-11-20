@@ -20,6 +20,7 @@ pub mod outbox;
 pub mod participation;
 pub mod rate_limiter;
 pub mod registrations;
+pub mod seo;
 pub mod speaker_submissions;
 pub mod submission_files;
 pub mod tokens;

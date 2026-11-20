@@ -21,6 +21,7 @@ import {
   formatEventDateTime,
   WAITLIST_NOTICE,
 } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   EventView,
   ListResponse,
@@ -82,6 +83,21 @@ export function EventDetailPage() {
   const [lastClosedReg, setLastClosedReg] = useState<RegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const loadReqIdRef = useRef(0);
+
+  const matchedEvent =
+    event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
+  const pageTitle = matchedEvent
+    ? matchedEvent.status === 'cancelled'
+      ? `[Đã hủy] ${matchedEvent.title}`
+      : matchedEvent.title
+    : loadError || (!loading && !matchedEvent)
+      ? 'Không tìm thấy sự kiện'
+      : null;
+
+  useDocumentTitle(pageTitle, {
+    preserveInitialServerTitleWhileLoading: true,
+    fallbackTitle: 'Chi tiết sự kiện',
+  });
 
   useEffect(() => {
     return () => {

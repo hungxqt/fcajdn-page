@@ -15,9 +15,11 @@ import {
   emailSkippedReasonLabel,
   formatEventDateTime,
 } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminEmailView, ListResponse } from '../../types/api';
 
 export function AdminNotificationsPage() {
+  useDocumentTitle('Thông báo email');
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get('status') || 'all';
   const notificationType = searchParams.get('notification_type') || '';

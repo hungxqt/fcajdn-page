@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
@@ -16,6 +16,7 @@ import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
 import { saveSession } from '../../lib/storage';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateName, validatePassword } from '../../lib/validation';
 import type {
   EmailOwnershipPolicyView,
@@ -28,6 +29,11 @@ import type {
 export function AccountPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  useDocumentTitle(
+    location.pathname === '/settings/notifications' ? 'Cài đặt thông báo' : 'Tài khoản của tôi',
+  );
 
   const [name, setName] = useState(() => user?.name ?? '');
   const [nameSaving, setNameSaving] = useState(false);

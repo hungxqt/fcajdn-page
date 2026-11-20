@@ -54,6 +54,79 @@ pub struct AppSettings {
     pub feedback: FeedbackSettings,
     #[serde(default)]
     pub admin_manual_email: AdminManualEmailSettings,
+    #[serde(default)]
+    pub seo: SeoSettings,
+}
+
+/// `settings.seo` (Wave 3 Finding 17 §2.2).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(default)]
+pub struct SeoSettings {
+    pub site_name: String,
+    pub default_title: String,
+    pub default_description: String,
+    pub sitemap_max_events: usize,
+}
+
+impl Default for SeoSettings {
+    fn default() -> Self {
+        Self {
+            site_name: "FCAJ Sharing".to_string(),
+            default_title: "FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật".to_string(),
+            default_description: "Khám phá, đăng ký tham dự và gửi đề xuất diễn giả cho các sự kiện chia sẻ kỹ thuật của cộng đồng FCAJ.".to_string(),
+            sitemap_max_events: 1000,
+        }
+    }
+}
+
+impl SeoSettings {
+    /// Validate `settings.seo` constraints (Finding 17 §2.2).
+    ///
+    /// # Errors
+    /// Returns an error naming `settings.seo.<key>` when a constraint is violated.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let site_name = self.site_name.trim();
+        if site_name.is_empty()
+            || site_name.chars().count() > 80
+            || self.site_name.chars().any(|c| c.is_ascii_control())
+        {
+            return Err(
+                "settings.seo.site_name must be non-empty, <= 80 chars, and contain no control characters"
+                    .to_string(),
+            );
+        }
+
+        let default_title = self.default_title.trim();
+        if default_title.is_empty()
+            || default_title.chars().count() > 120
+            || self.default_title.chars().any(|c| c.is_ascii_control())
+        {
+            return Err(
+                "settings.seo.default_title must be non-empty, <= 120 chars, and contain no control characters"
+                    .to_string(),
+            );
+        }
+
+        let default_description = self.default_description.trim();
+        if default_description.is_empty()
+            || default_description.chars().count() > 200
+            || self
+                .default_description
+                .chars()
+                .any(|c| c.is_ascii_control())
+        {
+            return Err(
+                "settings.seo.default_description must be non-empty, <= 200 chars, and contain no control characters"
+                    .to_string(),
+            );
+        }
+
+        if !(1..=10_000).contains(&self.sitemap_max_events) {
+            return Err("settings.seo.sitemap_max_events must be between 1 and 10000".to_string());
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -164,6 +237,10 @@ impl AppSettings {
             .admin_manual_email
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .seo
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
     }
 
@@ -218,5 +295,63 @@ mod tests {
         assert_eq!(s.waitlist.max_venue_capacity, 100_000);
         assert_eq!(s.feedback.window_days, 30);
         assert!(!s.admin_manual_email.test_allow_any_recipient);
+        assert_eq!(s.seo.site_name, "FCAJ Sharing");
+        assert_eq!(s.seo.sitemap_max_events, 1000);
+        assert!(s.seo.validate().is_ok());
+    }
+
+    #[test]
+    fn seo_settings_validate_invariants() {
+        let valid = SeoSettings::default();
+        assert!(valid.validate().is_ok());
+
+        for bad in [
+            SeoSettings {
+                site_name: "   ".to_string(),
+                ..valid.clone()
+            },
+            SeoSettings {
+                site_name: "a".repeat(81),
+                ..valid.clone()
+            },
+            SeoSettings {
+                site_name: "FCAJ\nSharing".to_string(),
+                ..valid.clone()
+            },
+            SeoSettings {
+                default_title: String::new(),
+                ..valid.clone()
+            },
+            SeoSettings {
+                default_title: "t".repeat(121),
+                ..valid.clone()
+            },
+            SeoSettings {
+                default_title: "Title\u{0007}".to_string(),
+                ..valid.clone()
+            },
+            SeoSettings {
+                default_description: " ".to_string(),
+                ..valid.clone()
+            },
+            SeoSettings {
+                default_description: "d".repeat(201),
+                ..valid.clone()
+            },
+            SeoSettings {
+                default_description: "Desc\r\nLine2".to_string(),
+                ..valid.clone()
+            },
+            SeoSettings {
+                sitemap_max_events: 0,
+                ..valid.clone()
+            },
+            SeoSettings {
+                sitemap_max_events: 10_001,
+                ..valid
+            },
+        ] {
+            assert!(bad.validate().is_err(), "expected error for {bad:?}");
+        }
     }
 }

@@ -41,3 +41,5 @@ pub mod event_calendar_ics;
 pub mod feedback;
 pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
+
+pub mod seo;

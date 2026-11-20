@@ -22,6 +22,7 @@ import {
 } from '../../lib/format';
 import { countChars } from '../../lib/validation';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminRegistrationView,
   GrantExtraSlotsResult,
@@ -58,6 +59,7 @@ function normalizeLifecycle(raw: string | null): LifecycleFilter {
  * attendance is NEVER confirmed until Admin approves via API-50.
  */
 export function AdminWaitlistPage() {
+  useDocumentTitle('Quản lý danh sách chờ');
   const user = useSafeAuthUser();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('event_id') || '';

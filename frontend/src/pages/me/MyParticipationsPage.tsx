@@ -16,6 +16,7 @@ import {
 import { apiFetch } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { ListResponse, RegistrationView, SpeakerSubmissionView } from '../../types/api';
 
 export function MyParticipationsPage({
@@ -26,6 +27,10 @@ export function MyParticipationsPage({
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab =
     (searchParams.get('tab') as 'registrations' | 'submissions' | null) || defaultTab;
+
+  useDocumentTitle(
+    activeTab === 'submissions' ? 'Đề xuất diễn giả của tôi' : 'Tham gia của tôi',
+  );
 
   // Attendee registrations filters & state
   const [regStatus, setRegStatus] = useState<RegistrationFilterStatus>('all');

@@ -1,0 +1,565 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import App from './App';
+import {
+  DEFAULT_DOCUMENT_TITLE,
+  resetDocumentTitleTrackerForTest,
+} from './lib/useDocumentTitle';
+import { clearSession, saveSession } from './lib/storage';
+
+const PUBLIC_EVENT = {
+  id: 'ev-pub-1',
+  title: 'Workshop Rust Cơ Bản',
+  description: 'Giới thiệu Rust và hệ sinh thái web.',
+  status: 'published',
+  starts_at: '2027-08-15T02:00:00Z',
+  ends_at: '2027-08-15T06:00:00Z',
+  timezone: 'Asia/Ho_Chi_Minh',
+  location: {
+    type: 'in_person',
+    venue_name: 'Hội trường A',
+    venue_address: 'Đà Nẵng',
+    online_url: null,
+  },
+  capacity: 60,
+  registered_count: 10,
+  seats_remaining: 50,
+  registration_closes_at: null,
+  cancellation_deadline: null,
+  registration_window: {
+    is_open: true,
+    closes_at: null,
+  },
+  speaker_application_window: {
+    enabled: true,
+    closes_at: null,
+    is_open: true,
+    max_speakers: 4,
+    approved_speaker_count: 1,
+  },
+  speaker_materials_closes_at: null,
+  max_speakers: 4,
+  approved_speaker_count: 1,
+  pending_application_count: 0,
+  published_at: '2027-01-10T00:00:00Z',
+  cancelled_at: null,
+  cancellation_reason: null,
+  created_at: '2027-01-01T00:00:00Z',
+  updated_at: '2027-01-05T00:00:00Z',
+  viewer: null,
+};
+
+const CANCELLED_EVENT = {
+  ...PUBLIC_EVENT,
+  id: 'ev-canc-1',
+  title: 'Hội thảo Tạm Hoãn',
+  status: 'cancelled',
+  cancelled_at: '2027-01-12T00:00:00Z',
+};
+
+const ADMIN_EVENT = {
+  ...PUBLIC_EVENT,
+  id: 'ev-admin-1',
+  title: 'Workshop Kiến Trúc Loco',
+};
+
+function paginatedEmpty() {
+  return {
+    data: [],
+    meta: { page: 1, page_size: 12, total_pages: 0, total_items: 0 },
+  };
+}
+
+function jsonResp(body: unknown, status = 200) {
+  return Promise.resolve(
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { 'Content-Type': 'application/json' },
+    }),
+  );
+}
+
+function installFetchMock(role: 'guest' | 'user' | 'admin') {
+  return vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+    const url = typeof input === 'string' ? input : input.toString();
+
+    if (url === '/api/v1/me') {
+      if (role === 'guest') {
+        return jsonResp({ error: 'unauthorized', description: 'Unauthorized' }, 401);
+      }
+      return jsonResp({
+        id: role === 'admin' ? 'admin-1' : 'user-1',
+        email:
+          role === 'admin'
+            ? 'admin-secret-email@example.com'
+            : 'member-secret-email@example.com',
+        name: role === 'admin' ? 'Admin Reviewer' : 'Nguyễn Văn Member',
+        role,
+        status: 'active',
+        email_verified: true,
+        created_at: '2026-01-01T00:00:00Z',
+      });
+    }
+
+    if (url === '/api/v1/events/ev-pub-1') return jsonResp(PUBLIC_EVENT);
+    if (url === '/api/v1/events/ev-canc-1') return jsonResp(CANCELLED_EVENT);
+    if (url === '/api/v1/events/ev-admin-1') return jsonResp(ADMIN_EVENT);
+    if (url === '/api/v1/events/ev-missing') {
+      return jsonResp({ error: 'not_found', description: 'Không tìm thấy' }, 404);
+    }
+    if (url.includes('/program')) return jsonResp(paginatedEmpty());
+
+    if (url === '/api/v1/me/notification-preferences') {
+      return jsonResp({
+        data: [{ type: 'event_published', email_enabled: true }],
+      });
+    }
+    if (url === '/api/v1/me/email-ownership-policy') {
+      return jsonResp({
+        email_ownership_required_for_registrations: false,
+        email_ownership_required_for_speaker_submissions: false,
+        otp_expiry_minutes: 15,
+        max_requests_per_hour: 3,
+      });
+    }
+    if (url === '/api/v1/notification-preferences/unsubscribe') {
+      return jsonResp({ status: 'unsubscribed' });
+    }
+    if (url === '/api/v1/me/participations/part-1/ticket') {
+      return jsonResp({
+        ticket_id: '00129C10BD63E08452AC',
+        qr_payload: 'EH1:00129C10BD63E08452AC',
+        participation_id: 'part-1',
+        participant: { name: 'Nguyễn Văn Member', type: 'attendee' },
+        event: {
+          id: 'ev-pub-1',
+          title: 'Community Rust & React Sharing',
+          starts_at: '2027-08-15T02:00:00Z',
+          ends_at: '2027-08-15T06:00:00Z',
+          timezone: 'Asia/Ho_Chi_Minh',
+        },
+        issued_at: '2027-08-01T00:00:00Z',
+        admission_status: 'eligible',
+        blocked_reason: null,
+        check_in_opens_at: '2027-08-15T00:00:00Z',
+        check_in_closes_at: '2027-08-15T06:00:00Z',
+        checked_in_at: null,
+      });
+    }
+    if (url === '/api/v1/me/speaker-submissions/sub-1') {
+      return jsonResp({
+        id: 'sub-1',
+        event: {
+          id: 'ev-pub-1',
+          title: 'Workshop Rust Cơ Bản',
+          status: 'published',
+          starts_at: '2027-08-15T02:00:00Z',
+        },
+        topic_title: 'Loco Framework Patterns',
+        topic_description: 'Thiết kế API sạch với Loco.',
+        speaker_bio: 'Rust engineer',
+        tags: ['loco'],
+        estimated_duration_minutes: 30,
+        notes_to_admin: null,
+        status: 'pending',
+        review_note: null,
+        reviewed_at: null,
+        file: null,
+        submitted_at: '2027-01-10T00:00:00Z',
+        updated_at: '2027-01-10T00:00:00Z',
+        can_upload_files: true,
+        slide_sharing_consent: false,
+      });
+    }
+
+    if (url === '/api/v1/admin/events/ev-admin-1/capacity') {
+      return jsonResp({
+        event_id: 'ev-admin-1',
+        event_status: 'published',
+        is_expired: false,
+        base_capacity: 60,
+        venue_capacity_limit: null,
+        effective_venue_limit: 60,
+        general_registered_count: 10,
+        general_seats_remaining: 50,
+        eligible_general_pending_count: 0,
+        open_general_review_slots: 50,
+        over_staged_general_pending_count: 0,
+        targeted_pending_count: 0,
+        allocated_extra_count: 0,
+        active_allocated_extra_count: 0,
+        consumed_extra_count: 0,
+        expired_extra_count: 0,
+        released_extra_count: 0,
+        active_extra_capacity: 0,
+        effective_capacity: 60,
+        total_registered_count: 10,
+        total_extra_slots_allocated: 0,
+        seats_remaining: 50,
+        waitlist_count: 0,
+        eligible_waitlist_count: 0,
+        stalled_pending_count: 0,
+        oldest_pending_age_seconds: null,
+        pending_review_threshold_hours: 24,
+        auto_promoted_count: 0,
+        recent_audits: [],
+      });
+    }
+    if (url === '/api/v1/admin/events/ev-admin-1/extra-slots') {
+      return jsonResp({ data: [], items: [] });
+    }
+    if (url === '/api/v1/admin/events/ev-admin-1/notification-summary') {
+      return jsonResp({
+        event_published: { pending: 0, sending: 0, sent: 0, failed: 0 },
+        event_cancelled: { pending: 0, sending: 0, sent: 0, failed: 0 },
+      });
+    }
+    if (url === '/api/v1/admin/registrations/reg-1') {
+      return jsonResp({
+        id: 'reg-1',
+        status: 'pending',
+        effective_status: 'pending',
+        capacity_source: null,
+        applied_at: '2027-01-10T00:00:00Z',
+        registered_at: null,
+        cancelled_at: null,
+        reason: 'Muốn học Rust.',
+        reviewed_at: null,
+        review_note: null,
+        reviewed_by: null,
+        applicant: {
+          id: 'user-2',
+          name: 'Trần Thảo Vy',
+          email: 'vy@example.com',
+          status: 'active',
+        },
+        event: {
+          id: 'ev-pub-1',
+          title: 'Workshop Rust Cơ Bản',
+          status: 'published',
+          starts_at: '2027-08-15T02:00:00Z',
+          capacity: 60,
+          registered_count: 10,
+          seats_remaining: 50,
+        },
+        application: {
+          reason: 'Muốn học Rust.',
+          reviewed_by: null,
+          reviewed_at: null,
+          review_note: null,
+        },
+        review: {
+          can_approve: true,
+          can_reject: true,
+          approve_blocked_reason: null,
+        },
+      });
+    }
+    if (url === '/api/v1/admin/speaker-submissions/sub-admin-1') {
+      return jsonResp({
+        id: 'sub-admin-1',
+        event: {
+          id: 'ev-pub-1',
+          title: 'Workshop Rust Cơ Bản',
+          status: 'published',
+          starts_at: '2027-08-15T02:00:00Z',
+        },
+        applicant: {
+          id: 'user-2',
+          name: 'Other Applicant',
+          email: 'applicant@example.com',
+        },
+        topic_title: 'Loco Framework Patterns',
+        topic_description: 'Building clean APIs.',
+        speaker_bio: 'Backend dev',
+        tags: ['loco'],
+        estimated_duration_minutes: 30,
+        notes_to_admin: null,
+        status: 'pending',
+        reviewed_by: null,
+        reviewed_at: null,
+        review_note: null,
+        file: null,
+        submitted_at: '2027-01-10T00:00:00Z',
+        updated_at: '2027-01-10T00:00:00Z',
+      });
+    }
+    if (url === '/api/v1/admin/users/user-target-1') {
+      return jsonResp({
+        id: 'user-target-1',
+        email: 'target-secret-email@example.com',
+        name: 'Nguyễn Minh Quân',
+        role: 'user',
+        status: 'active',
+        status_reason: null,
+        status_changed_at: null,
+        last_login_at: '2026-11-10T03:00:00Z',
+        email_verified: true,
+        email_verified_at: '2026-06-01T00:00:00Z',
+        verification: { status: 'verified', method: 'email', verified_at: '2026-06-01T00:00:00Z' },
+        email_ownership: { status: 'proven', verified_at: '2026-06-01T00:00:00Z' },
+        created_at: '2026-06-01T00:00:00Z',
+        registration_count: 1,
+        pending_application_count: 0,
+        speaker_submission_count: 0,
+        verification_audit: null,
+        ownership_audit: null,
+      });
+    }
+    if (url === '/api/v1/admin/users/user-target-1/attendance') {
+      return jsonResp({
+        registrations_count: 0,
+        attended_count: 0,
+        no_show_count: 0,
+        history: [],
+      });
+    }
+    if (url === '/api/v1/admin/settings/email-ownership') {
+      return jsonResp({
+        mode: 'off',
+        require_for_registrations: false,
+        require_for_speaker_submissions: false,
+        updated_at: null,
+        updated_by: null,
+        recent_audits: [],
+      });
+    }
+    if (url === '/api/v1/admin/ops/health') {
+      return jsonResp({
+        healthy: true,
+        generated_at: '2026-11-17T16:45:00Z',
+        breaches: [],
+        outbox: {
+          pending: 0,
+          processing: 0,
+          failed: 0,
+          oldest_unfinished_age_secs: 0,
+          expired_leases_5m: 0,
+        },
+        email_notifications: {
+          pending: 0,
+          sending: 0,
+          sent_1h: 0,
+          failed_1h: 0,
+          pending_stale_1h: 0,
+          expired_leases_5m: 0,
+        },
+        queue: {
+          queued: 0,
+          backlog_5m: 0,
+          failed_1h: 0,
+          failed_total: 0,
+          table_missing: false,
+        },
+        invariants: {
+          registration_counter_drift: 0,
+          approved_speaker_count_drift: 0,
+          published_without_outbox: 0,
+          attendee_without_application: 0,
+          attendee_decision_mismatch: 0,
+          attendee_self_review: 0,
+          active_participation_duplicates: 0,
+          waitlisted_with_active_conflict: 0,
+          waitlisted_without_application: 0,
+          orphan_requested_fallbacks: 0,
+          activated_fallback_mismatch: 0,
+          waitlist_promotion_stall: 0,
+          pending_application_count: 0,
+          pending_oldest_age_secs: 0,
+        },
+        storage_cleanup: {
+          submission_files_stale_pending: 0,
+          submission_files_unpurged_1h: 0,
+          submission_files_unpurged_24h: 0,
+          avatars_stale_pending: 0,
+          avatars_retired_unpurged_1h: 0,
+          avatars_retired_unpurged_24h: 0,
+          banners_stale_pending: 0,
+          banners_retired_unpurged_1h: 0,
+          banners_retired_unpurged_24h: 0,
+          oldest_unpurged_age_secs: 0,
+        },
+      });
+    }
+
+    return jsonResp(paginatedEmpty());
+  });
+}
+
+describe('App WCAG 2.4.2 dynamic document.title integration across all live routes', () => {
+  let cspViolations: SecurityPolicyViolationEvent[] = [];
+  const onCspViolation = (e: Event) => {
+    cspViolations.push(e as SecurityPolicyViolationEvent);
+  };
+
+  beforeEach(() => {
+    clearSession();
+    resetDocumentTitleTrackerForTest();
+    document.title = DEFAULT_DOCUMENT_TITLE;
+    cspViolations = [];
+    window.addEventListener('securitypolicyviolation', onCspViolation);
+  });
+
+  afterEach(() => {
+    window.removeEventListener('securitypolicyviolation', onCspViolation);
+    expect(cspViolations).toHaveLength(0);
+    cleanup();
+    clearSession();
+    vi.restoreAllMocks();
+  });
+
+  const publicCases: Array<[string, string]> = [
+    ['/events', 'Khám phá sự kiện — FCAJ Sharing'],
+    ['/events?view=calendar', 'Lịch sự kiện — FCAJ Sharing'],
+    ['/events/ev-pub-1', 'Workshop Rust Cơ Bản — FCAJ Sharing'],
+    ['/events/ev-canc-1', '[Đã hủy] Hội thảo Tạm Hoãn — FCAJ Sharing'],
+    ['/events/ev-missing', 'Không tìm thấy sự kiện — FCAJ Sharing'],
+    ['/login', 'Đăng nhập — FCAJ Sharing'],
+    ['/register', 'Đăng ký tài khoản — FCAJ Sharing'],
+    ['/verify-email', 'Xác nhận email — FCAJ Sharing'],
+    ['/forgot-password', 'Quên mật khẩu — FCAJ Sharing'],
+    ['/reset-password?token=secret-reset-token-123', 'Đặt lại mật khẩu — FCAJ Sharing'],
+    ['/unsubscribe?token=secret-unsub-token-456', 'Hủy nhận email thông báo — FCAJ Sharing'],
+    ['/account-suspended', 'Tài khoản tạm khóa — FCAJ Sharing'],
+    ['/definitely-not-a-route', 'Không tìm thấy trang — FCAJ Sharing'],
+  ];
+
+  it.each(publicCases)('public/auth route %s sets document.title = %s without leaking tokens', async (path, expectedTitle) => {
+    installFetchMock('guest');
+
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toBe(expectedTitle);
+    });
+    expect(document.title).not.toContain('secret-reset-token-123');
+    expect(document.title).not.toContain('secret-unsub-token-456');
+  });
+
+  const memberCases: Array<[string, string]> = [
+    ['/me', 'Tài khoản của tôi — FCAJ Sharing'],
+    ['/settings/notifications', 'Cài đặt thông báo — FCAJ Sharing'],
+    ['/me/email-ownership', 'Xác minh quyền sở hữu hộp thư — FCAJ Sharing'],
+    ['/me/email-change', 'Xác nhận đổi địa chỉ email — FCAJ Sharing'],
+    ['/events/ev-pub-1/apply', 'Đăng ký diễn giả: Workshop Rust Cơ Bản — FCAJ Sharing'],
+    ['/me/participations', 'Tham gia của tôi — FCAJ Sharing'],
+    ['/me/participations?tab=submissions', 'Đề xuất diễn giả của tôi — FCAJ Sharing'],
+    ['/me/participations/part-1/ticket', 'Vé tham dự: Community Rust & React Sharing — FCAJ Sharing'],
+    ['/me/submissions/sub-1', 'Loco Framework Patterns — Đề xuất của tôi — FCAJ Sharing'],
+  ];
+
+  it.each(memberCases)('authenticated member route %s sets document.title = %s without leaking PII/tickets', async (path, expectedTitle) => {
+    saveSession('member-jwt', 3600);
+    installFetchMock('user');
+
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toBe(expectedTitle);
+    });
+    expect(document.title).not.toContain('member-secret-email@example.com');
+    expect(document.title).not.toContain('00129C10BD63E08452AC');
+    expect(document.title).not.toContain('EH1:');
+  });
+
+  const adminCases: Array<[string, string]> = [
+    ['/admin/events', 'Quản trị sự kiện — FCAJ Sharing'],
+    ['/admin/events/new', 'Tạo sự kiện mới — FCAJ Sharing'],
+    ['/admin/events/ev-admin-1', 'Quản trị: Workshop Kiến Trúc Loco — FCAJ Sharing'],
+    ['/admin/events/ev-admin-1/edit', 'Chỉnh sửa: Workshop Kiến Trúc Loco — FCAJ Sharing'],
+    ['/admin/check-in', 'Điểm danh sự kiện (Check-in) — FCAJ Sharing'],
+    ['/admin/registrations', 'Duyệt đăng ký tham dự — FCAJ Sharing'],
+    ['/admin/registrations/reg-1', 'Đơn tham dự: Trần Thảo Vy — FCAJ Sharing'],
+    ['/admin/waitlist', 'Quản lý danh sách chờ — FCAJ Sharing'],
+    ['/admin/review', 'Hàng chờ duyệt diễn giả — FCAJ Sharing'],
+    ['/admin/submissions/sub-admin-1', 'Duyệt diễn giả: Loco Framework Patterns — FCAJ Sharing'],
+    ['/admin/users', 'Quản lý người dùng — FCAJ Sharing'],
+    ['/admin/users/user-target-1', 'Người dùng: Nguyễn Minh Quân — FCAJ Sharing'],
+    ['/admin/notifications', 'Thông báo email — FCAJ Sharing'],
+    ['/admin/settings', 'Cài đặt hệ thống — FCAJ Sharing'],
+    ['/admin/health', 'Sức khỏe hệ thống — FCAJ Sharing'],
+    ['/admin/audit-logs', 'Nhật ký quản trị — FCAJ Sharing'],
+  ];
+
+  it.each(adminCases)('admin route %s sets document.title = %s without leaking PII/emails', async (path, expectedTitle) => {
+    saveSession('admin-jwt', 3600);
+    installFetchMock('admin');
+
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toBe(expectedTitle);
+    });
+    expect(document.title).not.toContain('admin-secret-email@example.com');
+    expect(document.title).not.toContain('target-secret-email@example.com');
+  });
+
+  it('preserves SSR event title while initial EventDetailPage fetch is pending, then updates on SPA navigation', async () => {
+    const serverRenderedTitle = 'Sự kiện Đã Render Từ Server — FCAJ Sharing';
+    document.title = serverRenderedTitle;
+    resetDocumentTitleTrackerForTest();
+
+    let resolveEvent: ((res: Response) => void) | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/events/ev-pub-1') {
+        return new Promise<Response>((res) => {
+          resolveEvent = res;
+        });
+      }
+      if (url.includes('/program')) return jsonResp(paginatedEmpty());
+      return jsonResp(paginatedEmpty());
+    });
+
+    const view = render(
+      <MemoryRouter initialEntries={['/events/ev-pub-1']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(resolveEvent).toBeTypeOf('function');
+    });
+
+    // Cold load must keep the server-provided title while the fetch is still pending.
+    expect(document.title).toBe(serverRenderedTitle);
+
+    await act(async () => {
+      resolveEvent!(
+        new Response(JSON.stringify(PUBLIC_EVENT), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      expect(document.title).toBe('Workshop Rust Cơ Bản — FCAJ Sharing');
+    });
+
+    // Unmount and navigate to another route on the same SPA lifecycle (no resetDocumentTitleTrackerForTest):
+    view.unmount();
+    render(
+      <MemoryRouter initialEntries={['/events']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toBe('Khám phá sự kiện — FCAJ Sharing');
+    });
+  });
+});

@@ -2,6 +2,7 @@ import { Link, useLocation } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 export function AccountSuspendedPage() {
   const { suspendedReason, deactivatedReason, clearSuspendedFlag, clearDeactivatedFlag } =
@@ -16,6 +17,8 @@ export function AccountSuspendedPage() {
   const isDeactivated = Boolean(
     deactivatedReason || navState?.accountDeactivated || navState?.status === 'deactivated',
   );
+
+  useDocumentTitle(isDeactivated ? 'Tài khoản đã được đóng' : 'Tài khoản tạm khóa');
 
   const handleClearFlags = () => {
     clearSuspendedFlag();
