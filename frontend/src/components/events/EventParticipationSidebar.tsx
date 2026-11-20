@@ -209,7 +209,14 @@ export function EventParticipationSidebar({
                 <Ticket size={13} aria-hidden="true" />
                 {registrationStatusLabel(pendingEffectiveStatus, 'pending')}
               </Badge>
-              {pendingEffectiveStatus === 'pending' && participation?.has_targeted_extra_slot ? (
+              {pendingEffectiveStatus === 'pending' &&
+              Boolean(
+                (
+                  participation as
+                    | (ViewerParticipationView & { has_targeted_extra_slot?: boolean })
+                    | null
+                )?.has_targeted_extra_slot,
+              ) ? (
                 <Badge tone="outline">Chờ duyệt suất bổ sung</Badge>
               ) : null}
             </div>
@@ -220,7 +227,11 @@ export function EventParticipationSidebar({
                   ? 'Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.'
                   : pendingEffectiveStatus === 'event_completed'
                     ? 'Sự kiện đã kết thúc khi đơn vẫn đang chờ duyệt.'
-                    : participation?.has_targeted_extra_slot
+                    : (
+                          participation as
+                            | (ViewerParticipationView & { has_targeted_extra_slot?: boolean })
+                            | null
+                        )?.has_targeted_extra_slot
                       ? EXTRA_SLOT_PENDING_NOTICE
                       : 'Đơn đăng ký của bạn đang chờ Admin xét duyệt. Suất tham dự chưa được giữ — chưa phải vé tham dự chính thức.'}
             </p>

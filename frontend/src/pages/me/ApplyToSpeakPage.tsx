@@ -9,7 +9,12 @@ import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatDateRange } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
-import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
+import {
+  isActiveAttendeeParticipationStatus,
+  type EventView,
+  type SpeakerSubmissionView,
+  type SubmissionPayload,
+} from '../../types/api';
 
 export function ApplyToSpeakPage() {
   const { eventId } = useParams<{ eventId: string }>();
@@ -93,9 +98,11 @@ export function ApplyToSpeakPage() {
   const participation = event.viewer?.participation ?? null;
   const activeAttendee =
     participation?.type === 'attendee' &&
-    (participation.status === 'registered' || participation.status === 'pending');
+    isActiveAttendeeParticipationStatus(participation.status);
   const pendingAttendee =
     participation?.type === 'attendee' && participation.status === 'pending';
+  const waitlistedAttendee =
+    participation?.type === 'attendee' && participation.status === 'waitlisted';
   const activeSpeaker =
     participation?.type === 'speaker' &&
     (participation.status === 'pending' || participation.status === 'approved');
@@ -126,11 +133,17 @@ export function ApplyToSpeakPage() {
           <Alert tone="warning" title="Không thể nộp đề xuất diễn giả lúc này">
             {pendingAttendee
               ? 'Bạn đang có đơn đăng ký tham dự chờ duyệt cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng rút đơn đăng ký trước.'
-              : 'Bạn đang giữ vé tham dự cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng hủy vé tham dự trước.'}
+              : waitlistedAttendee
+                ? 'Bạn đang nằm trong danh sách chờ tham dự cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng rời danh sách chờ trước.'
+                : 'Bạn đang giữ vé tham dự cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng hủy vé tham dự trước.'}
           </Alert>
           <div className="flex gap-2 mt-4">
             <Link to={`/events/${event.id}`} className="btn btn-primary">
-              {pendingAttendee ? 'Quay lại sự kiện để rút đơn' : 'Quay lại sự kiện để hủy vé'}
+              {pendingAttendee
+                ? 'Quay lại sự kiện để rút đơn'
+                : waitlistedAttendee
+                  ? 'Quay lại sự kiện để rời danh sách chờ'
+                  : 'Quay lại sự kiện để hủy vé'}
             </Link>
             <Link to="/me/participations" className="btn btn-secondary">
               Tham gia của tôi

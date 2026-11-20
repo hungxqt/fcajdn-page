@@ -28,7 +28,7 @@ pub const BODY_MIN_LEN: usize = 10;
 pub const BODY_MAX_LEN: usize = 10_000;
 
 /// Target audience segment for an organizer announcement.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum AnnouncementAudience {
     AllConfirmed,

@@ -5027,6 +5027,7 @@ dependencies = [
  "chrono",
  "thiserror 2.0.21",
  "ts-rs-macros",
+ "uuid",
 ]
 
 [[package]]

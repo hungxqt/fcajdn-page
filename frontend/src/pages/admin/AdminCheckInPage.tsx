@@ -30,6 +30,7 @@ import {
 } from '../../lib/tickets';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
+  AdminEventSummaryView,
   CheckInCredential,
   CheckInHistoryResponse,
   CheckInResponse,
@@ -92,7 +93,7 @@ export function AdminCheckInPage() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<EventStatus | 'all'>('all');
   const [eventsPage, setEventsPage] = useState(1);
-  const [eventsResult, setEventsResult] = useState<ListResponse<EventSummaryView> | null>(null);
+  const [eventsResult, setEventsResult] = useState<ListResponse<AdminEventSummaryView> | null>(null);
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
 
@@ -151,7 +152,7 @@ export function AdminCheckInPage() {
     setEventsLoading(true);
     setEventsError(null);
 
-    apiFetch<ListResponse<EventSummaryView>>('/api/v1/admin/events', {
+    apiFetch<ListResponse<AdminEventSummaryView>>('/api/v1/admin/events', {
       query: {
         status: statusFilter === 'all' ? undefined : statusFilter,
         sort: '-starts_at',

@@ -16,6 +16,18 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     status: 'active',
     email_verified: true,
     created_at: '2026-11-01T00:00:00Z',
+    email_ownership: { status: 'proven', verified_at: '2026-11-01T00:00:00Z' },
+    verification: { status: 'verified', method: 'email_link', verified_at: '2026-11-01T00:00:00Z' },
+    pending_email_change: null,
+    avatar_version: '0',
+    avatar: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
     ...overrides,
   };
 }
@@ -71,7 +83,6 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     viewer: {
       participation: null,
       can_manage: false,
-      can_register_as_attendee: true,
       can_join_waitlist: true,
     },
     ...overrides,
@@ -211,11 +222,13 @@ describe('EventDetailPage characterization suite', () => {
             participation: {
               type: 'attendee',
               status: 'registered',
+              effective_status: 'registered',
               registration_id: 'reg-1',
               submission_id: null,
               waitlist_position: null,
             },
             can_manage: false,
+            can_join_waitlist: false,
           },
         });
         return new Response(
@@ -231,7 +244,7 @@ describe('EventDetailPage characterization suite', () => {
       }
       if (url === '/api/v1/me/registrations/reg-1/cancel' && method === 'POST') {
         currentEvent = makeEvent({
-          viewer: { participation: null, can_manage: false, can_register_as_attendee: true },
+          viewer: { participation: null, can_manage: false, can_join_waitlist: true },
         });
         return new Response(
           JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: '2026-11-17T09:00:00Z' }),

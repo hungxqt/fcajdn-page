@@ -1,6 +1,7 @@
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use super::users::UserView;
 use crate::services::{
@@ -9,10 +10,11 @@ use crate::services::{
 };
 
 /// Response of login and change-password (design 8.3.4).
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, TS)]
 pub struct LoginResponse {
     pub access_token: String,
     pub token_type: String,
+    #[ts(type = "number")]
     pub expires_in: u64,
     pub user: UserView,
 }
@@ -36,7 +38,7 @@ impl LoginResponse {
 }
 
 /// Discriminated response of `POST /api/v1/auth/login` (`API-04`) supporting two-step TOTP/recovery MFA.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, TS)]
 #[serde(tag = "status")]
 pub enum LoginOutcomeResponse {
     #[serde(rename = "authenticated")]
@@ -44,6 +46,7 @@ pub enum LoginOutcomeResponse {
     #[serde(rename = "mfa_required")]
     MfaRequired {
         mfa_challenge_token: String,
+        #[ts(type = "number")]
         expires_in: u64,
     },
 }
@@ -69,7 +72,7 @@ impl LoginOutcomeResponse {
 /// Response of `POST /api/v1/me/mfa/totp/setup` (`API-108`).
 ///
 /// Custom `Debug` masks `otpauth_uri`, `secret_base32`, and `manual_entry_key`.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, TS)]
 pub struct TotpSetupResponse {
     pub otpauth_uri: String,
     pub secret_base32: String,
@@ -78,6 +81,7 @@ pub struct TotpSetupResponse {
     pub account_name: String,
     pub algorithm: String,
     pub digits: u32,
+    #[ts(type = "number")]
     pub period: i64,
 }
 
@@ -112,10 +116,11 @@ impl fmt::Debug for TotpSetupResponse {
 /// Response of `POST /api/v1/me/mfa/totp/enable` (`API-109`).
 ///
 /// Custom `Debug` masks `access_token` and `recovery_codes`.
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, TS)]
 pub struct TotpEnableResponse {
     pub access_token: String,
     pub token_type: String,
+    #[ts(type = "number")]
     pub expires_in: u64,
     pub user: UserView,
     pub recovery_codes: Vec<String>,
@@ -147,7 +152,7 @@ impl fmt::Debug for TotpEnableResponse {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, TS)]
 pub struct MessageResponse {
     pub message: String,
 }

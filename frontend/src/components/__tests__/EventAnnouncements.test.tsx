@@ -32,6 +32,18 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     status: 'active',
     email_verified: true,
     created_at: '2026-11-01T00:00:00Z',
+    email_ownership: { status: 'proven', verified_at: '2026-11-01T00:00:00Z' },
+    verification: { status: 'verified', method: 'email_link', verified_at: '2026-11-01T00:00:00Z' },
+    pending_email_change: null,
+    avatar_version: '0',
+    avatar: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
     ...overrides,
   };
 }
@@ -55,12 +67,18 @@ function makeEvent(status: EventStatus = 'published', overrides: Partial<EventVi
     registered_count: 42,
     seats_remaining: 78,
     registration_closes_at: '2027-05-09T17:00:00Z',
+    registration_window: {
+      is_open: status === 'published',
+      closes_at: '2027-05-09T17:00:00Z',
+      waitlist_available: false,
+    },
     cancellation_deadline: '2027-05-09T17:00:00Z',
     speaker_application_window: { enabled: true, closes_at: null, is_open: true },
     speaker_materials_closes_at: null,
     max_speakers: 6,
     approved_speaker_count: 2,
-    pending_application_count: 1,
+    banner_version: '0',
+    banner: null,
     published_at: status === 'draft' ? null : '2027-04-01T00:00:00Z',
     cancelled_at: status === 'cancelled' ? '2027-04-15T00:00:00Z' : null,
     cancellation_reason: status === 'cancelled' ? 'Bảo trì hội trường' : null,
@@ -299,6 +317,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     let viewerParticipation: NonNullable<EventView['viewer']>['participation'] = {
       type: 'attendee',
       status: 'registered',
+      effective_status: 'registered',
       registration_id: 'reg-1',
       submission_id: null,
       waitlist_position: null,
@@ -315,6 +334,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
             viewer: {
               participation: viewerParticipation,
               can_manage: false,
+              can_join_waitlist: false,
             },
           }),
         );
@@ -366,6 +386,7 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     viewerParticipation = {
       type: 'attendee',
       status: 'pending',
+      effective_status: 'pending',
       registration_id: 'reg-1',
       submission_id: null,
       waitlist_position: null,

@@ -37,6 +37,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
+    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
@@ -53,7 +54,7 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     cancellation_reason: null,
     created_at: '2026-11-01T00:00:00Z',
     updated_at: '2026-11-17T08:00:00Z',
-    viewer: { participation: null, can_manage: true },
+    viewer: { participation: null, can_manage: true, can_join_waitlist: false },
     ...overrides,
   };
 }
@@ -137,6 +138,18 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       }
       const nextEvent: AdminEventView = {
         ...makeEvent({ banner_version: '3', banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }) }),
+        venue_capacity_limit: null,
+        general_registered_count: 10,
+        extra_registered_count: 0,
+        total_registered_count: 10,
+        allocated_extra_count: 0,
+        active_allocated_extra_count: 0,
+        effective_capacity: 100,
+        eligible_general_pending_count: 0,
+        stalled_pending_count: 0,
+        stale_pending_count: 0,
+        pending_application_count: 0,
+        waitlisted_count: 0,
       };
       return new Response(JSON.stringify(nextEvent), { status: 200 });
     });
@@ -179,9 +192,33 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
   it('handles 412 version conflict with refresh action and deletes banner with If-Match', async () => {
     const refreshedEvent: AdminEventView = {
       ...makeEvent({ banner_version: '5', banner: makeBanner({ id: 'ban-5' }) }),
+      venue_capacity_limit: null,
+      general_registered_count: 10,
+      extra_registered_count: 0,
+      total_registered_count: 10,
+      allocated_extra_count: 0,
+      active_allocated_extra_count: 0,
+      effective_capacity: 100,
+      eligible_general_pending_count: 0,
+      stalled_pending_count: 0,
+      stale_pending_count: 0,
+      pending_application_count: 0,
+      waitlisted_count: 0,
     };
     const deletedEvent: AdminEventView = {
       ...makeEvent({ banner_version: '6', banner: null }),
+      venue_capacity_limit: null,
+      general_registered_count: 10,
+      extra_registered_count: 0,
+      total_registered_count: 10,
+      allocated_extra_count: 0,
+      active_allocated_extra_count: 0,
+      effective_capacity: 100,
+      eligible_general_pending_count: 0,
+      stalled_pending_count: 0,
+      stale_pending_count: 0,
+      pending_application_count: 0,
+      waitlisted_count: 0,
     };
 
     const requests: { url: string; method: string; ifMatch: string | null }[] = [];

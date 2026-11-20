@@ -2,6 +2,7 @@
 
 use loco_rs::{controller::views::pagination::PagerMeta, model::query::PageResponse};
 use serde::Serialize;
+use ts_rs::TS;
 
 /// RFC 3339 in UTC with a `Z` suffix and whole seconds (design 8.1).
 #[must_use]
@@ -10,9 +11,23 @@ pub fn rfc3339(t: chrono::DateTime<chrono::FixedOffset>) -> String {
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+pub struct PageMeta {
+    #[ts(type = "number")]
+    pub page: u64,
+    #[ts(type = "number")]
+    pub page_size: u64,
+    #[ts(type = "number")]
+    pub total_pages: u64,
+    #[ts(type = "number")]
+    pub total_items: u64,
+}
+
+#[derive(Debug, Serialize, TS)]
+#[ts(export)]
 pub struct ListResponse<T> {
     pub data: Vec<T>,
+    #[ts(as = "PageMeta")]
     pub meta: PagerMeta,
 }
 

@@ -5,6 +5,7 @@
 use chrono::Utc;
 use loco_rs::controller::views::pagination::PagerMeta;
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -24,10 +25,11 @@ use crate::{
     },
 };
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegistrationEventBrief {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -47,10 +49,11 @@ impl RegistrationEventBrief {
 }
 
 /// Application details exposed to the owner in `RegistrationView` (design 8.7.1, never includes `reviewed_by`).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct MyRegistrationApplicationView {
     pub reason: String,
     /// `direct` or `speaker_fallback` (v1.7).
+    #[ts(type = "'direct' | 'speaker_fallback'")]
     pub source_type: String,
     /// `pid` of the speaker submission a fallback application originates from (v1.7).
     pub source_speaker_submission_id: Option<Uuid>,
@@ -84,9 +87,10 @@ fn confirmation_timestamp(
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegistrationView {
     pub id: Uuid,
+    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
     pub applied_at: String,
@@ -94,6 +98,7 @@ pub struct RegistrationView {
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
     /// 1-based FIFO position of an own `waitlisted` row (v1.7, D7), otherwise `null`.
+    #[ts(type = "number | null")]
     pub waitlist_position: Option<i64>,
     pub application: Option<MyRegistrationApplicationView>,
     pub event: RegistrationEventBrief,
@@ -166,21 +171,27 @@ impl RegistrationView {
 }
 
 /// Application details exposed to Admins in API-36 and API-50..53 (design 8.6.6, 8.12, 8.24.3).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminApplicationDetailView {
     pub reason: String,
     /// `direct` or `speaker_fallback` (v1.7).
+    #[ts(type = "'direct' | 'speaker_fallback'")]
     pub source_type: String,
     pub source_speaker_submission_id: Option<Uuid>,
     pub waitlisted_at: Option<String>,
     pub promoted_at: Option<String>,
     /// Admin who promoted the entry; `null` for auto-promotion or when never promoted (v1.7).
     pub promoted_by: Option<ReviewerView>,
+    #[ts(
+        type = "'auto_fifo' | 'admin_fifo' | 'admin_override' | 'admin_batch' | 'targeted_extra' | null"
+    )]
     pub promotion_mode: Option<String>,
+    #[ts(type = "number | null")]
     pub original_waitlist_position: Option<i64>,
     pub promotion_override_reason: Option<String>,
     pub approval_priority_overridden: bool,
     pub approval_override_reason: Option<String>,
+    #[ts(type = "number | null")]
     pub approval_priority_rank_at_decision: Option<i64>,
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
@@ -221,24 +232,28 @@ impl AdminApplicationDetailView {
 }
 
 /// `attendee {id, name, email}` of API-36; `email` is `null` unless the viewer may see it.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeeBrief {
     pub id: Uuid,
     pub name: String,
     pub email: Option<String>,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
 }
 
 /// An item of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeeView {
     pub id: Uuid,
+    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
+    #[ts(type = "'general' | 'targeted_extra' | null")]
     pub capacity_source: Option<String>,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub checked_in_at: Option<String>,
+    #[ts(type = "'qr' | 'manual' | null")]
     pub check_in_method: Option<String>,
     pub attendee: AttendeeBrief,
     pub application: Option<AdminApplicationDetailView>,
@@ -298,13 +313,19 @@ impl AttendeeView {
 }
 
 /// Status & capacity summary of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeeSummaryView {
+    #[ts(type = "number")]
     pub waitlisted: i64,
+    #[ts(type = "number")]
     pub pending: i64,
+    #[ts(type = "number")]
     pub registered: i64,
+    #[ts(type = "number")]
     pub checked_in: i64,
+    #[ts(type = "number")]
     pub rejected: i64,
+    #[ts(type = "number")]
     pub cancelled: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
@@ -313,9 +334,12 @@ pub struct AttendeeSummaryView {
     pub extra_registered: i32,
     pub allocated_extra: i32,
     pub active_allocated_extra: i32,
+    #[ts(type = "number")]
     pub expired_extra: i64,
     pub effective_capacity: i32,
+    #[ts(type = "number")]
     pub stalled_pending: i64,
+    #[ts(type = "number")]
     pub stale_pending_count: i64,
 }
 
@@ -344,38 +368,49 @@ impl From<AttendeeSummary> for AttendeeSummaryView {
 }
 
 /// Enveloped response for API-36 (`{ data, meta, summary }`).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AttendeesListResponse {
     pub data: Vec<AttendeeView>,
+    #[ts(as = "crate::views::common::PageMeta")]
     pub meta: PagerMeta,
     pub summary: AttendeeSummaryView,
 }
 
 /// Enveloped response for API-52 (`GET /api/v1/admin/registrations`).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminRegistrationsListResponse {
     pub data: Vec<AdminRegistrationView>,
+    #[ts(as = "crate::views::common::PageMeta")]
     pub meta: PagerMeta,
+    #[ts(type = "number")]
     pub stale_pending_count: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct BatchReviewItemResultView {
     pub id: Uuid,
+    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
+    #[ts(type = "'approved' | 'rejected' | 'already_registered' | 'already_rejected'")]
     pub outcome: String,
     pub ticket_issued: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct BatchReviewRegistrationsView {
     pub event_id: Uuid,
+    #[ts(type = "'approve' | 'reject'")]
     pub decision: String,
+    #[ts(type = "number")]
     pub processed_count: usize,
+    #[ts(type = "number")]
     pub approved_count: usize,
+    #[ts(type = "number")]
     pub rejected_count: usize,
+    #[ts(type = "number")]
     pub already_target_count: usize,
+    #[ts(type = "number")]
     pub waitlist_promoted_count: usize,
     pub items: Vec<BatchReviewItemResultView>,
 }
@@ -406,18 +441,20 @@ impl BatchReviewRegistrationsView {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminApplicantBrief {
     pub id: Uuid,
     pub name: String,
     pub email: String,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminRegistrationEventBrief {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub capacity: i32,
@@ -428,22 +465,33 @@ pub struct AdminRegistrationEventBrief {
     pub total_registered_count: i32,
     pub allocated_extra_count: i32,
     pub active_allocated_extra_count: i32,
+    #[ts(type = "number")]
     pub eligible_general_pending_count: i64,
+    #[ts(type = "number")]
     pub open_general_review_slots: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminReviewHintsView {
     pub can_approve: bool,
     pub can_approve_with_priority_override: bool,
     pub can_reject: bool,
+    #[ts(
+        type = "'own_application' | 'event_full' | 'event_not_open' | 'started' | 'applicant_not_active' | 'not_pending' | 'priority_ahead' | null"
+    )]
     pub approve_blocked_reason: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminRegistrationExtraSlotBrief {
     pub allocation_id: Uuid,
+    #[ts(
+        type = "'allocated' | 'consumed' | 'revoked' | 'released_withdrawn' | 'released_rejected' | 'released_cancelled' | 'voided_event_cancelled' | 'expired'"
+    )]
     pub status: String,
+    #[ts(
+        type = "'allocated' | 'consumed' | 'revoked' | 'released_withdrawn' | 'released_rejected' | 'released_cancelled' | 'voided_event_cancelled' | 'expired'"
+    )]
     pub effective_status: String,
     pub grant_reason: String,
     pub granted_at: String,
@@ -471,17 +519,23 @@ impl AdminRegistrationExtraSlotBrief {
 
 /// Admin attendee registration/application view (`API-50`, `API-51`, `API-52`, `API-53`,
 /// `API-67`, `API-69`, design 8.12, 8.24.3).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminRegistrationView {
     pub id: Uuid,
+    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
+    #[ts(type = "'general' | 'targeted_extra' | null")]
     pub capacity_source: Option<String>,
+    #[ts(type = "'direct_pending' | 'promoted_waitlist' | 'targeted_extra'")]
     pub queue_category: String,
+    #[ts(type = "number | null")]
     pub priority_rank: Option<i64>,
+    #[ts(type = "number")]
     pub ahead_count: i64,
     pub requires_priority_override: bool,
     pub pending_since: Option<String>,
+    #[ts(type = "number | null")]
     pub pending_age_seconds: Option<i64>,
     pub is_stalled: bool,
     pub extra_slot: Option<AdminRegistrationExtraSlotBrief>,

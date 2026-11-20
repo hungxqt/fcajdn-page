@@ -399,7 +399,7 @@ export function AdminEventAttendeesTab({
                         </td>
                       ) : null}
                       <td className="font-medium">{row.attendee.name}</td>
-                      <td>{row.attendee.email}</td>
+                      <td>{row.attendee.email ?? '—'}</td>
                       <td>
                         <div className="flex items-center gap-1 flex-wrap">
                           <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>

@@ -3,6 +3,7 @@
 //! lease fields or tokens.
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -15,7 +16,7 @@ use crate::{
 };
 
 /// One entry of #11 / #12.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PreferenceView {
     #[serde(rename = "type")]
     pub notification_type: String,
@@ -35,7 +36,7 @@ impl PreferenceView {
 }
 
 /// `{"data": [...]}` of #11 and #12.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PreferencesResponse {
     pub data: Vec<PreferenceView>,
 }
@@ -50,7 +51,7 @@ impl PreferencesResponse {
 }
 
 /// Response of #13.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UnsubscribeView {
     #[serde(rename = "type")]
     pub notification_type: String,
@@ -70,19 +71,27 @@ impl UnsubscribeView {
 /// Response of #43: exactly the keys of design 8.8. The outbox fields are `null` for an event
 /// without an outbox row. `fanout_cursor` and `fanout_upper_bound` are internal user-id positions
 /// of the fan-out (the design lists them for the admin view), not references to users.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct NotificationSummaryView {
     pub event_id: Uuid,
     pub outbox_status: Option<String>,
     pub outbox_attempts: Option<i32>,
+    #[ts(type = "number | null")]
     pub fanout_cursor: Option<i64>,
+    #[ts(type = "number | null")]
     pub fanout_upper_bound: Option<i64>,
     pub recipients_created: Option<i32>,
+    #[ts(type = "number")]
     pub total: i64,
+    #[ts(type = "number")]
     pub pending: i64,
+    #[ts(type = "number")]
     pub sending: i64,
+    #[ts(type = "number")]
     pub sent: i64,
+    #[ts(type = "number")]
     pub failed: i64,
+    #[ts(type = "number")]
     pub skipped: i64,
 }
 
@@ -109,16 +118,19 @@ impl NotificationSummaryView {
 }
 
 /// `event {id, title}` of an email row.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailEventView {
     pub id: Uuid,
     pub title: String,
 }
 
 /// One row of #44 and the body of #45.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AdminEmailView {
     pub id: Uuid,
+    #[ts(
+        type = "'event_published' | 'attendee_application_received' | 'attendee_application_reviewed' | 'waitlist_joined' | 'waitlist_promoted' | 'extra_slot_allocated' | 'speaker_fallback_unavailable' | 'speaker_submission_received' | 'speaker_submission_reviewed' | 'speaker_submission_revoked' | 'speaker_submission_revision_requested' | 'event_cancelled' | 'event_schedule_changed' | 'event_reminder_24h' | 'admin_stalled_pending_alert' | 'event_announcement'"
+    )]
     pub notification_type: String,
     pub status: String,
     /// Masked with `mask_email` (`l***@example.com`).

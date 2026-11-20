@@ -9,7 +9,7 @@ use sea_orm::DbErr;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 pub struct BatchStateConflict {
     pub registration_id: Uuid,
     pub status: String,

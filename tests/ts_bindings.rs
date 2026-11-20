@@ -1,0 +1,368 @@
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use event_platform::{
+    errors::BatchStateConflict,
+    models::event_announcements::AnnouncementAudience,
+    views::{
+        admin::{
+            AdminAuditActorView, AdminAuditLogView, AdminAuditTargetView,
+            AdminEmailOwnershipSettingsView, AdminOpsEmailHealthView, AdminOpsHealthView,
+            AdminOpsInvariantsHealthView, AdminOpsOutboxHealthView, AdminOpsQueueHealthView,
+            AdminOpsStorageCleanupHealthView, AdminUserDetailView, AdminUserView,
+            AdminVerifyAccountView, ApplicantAttendanceBriefView, EmailOwnershipPolicyAuditView,
+            UserAttendanceEventBriefView, UserAttendanceHistoryItemView, UserAttendanceSummaryView,
+            VerificationAuditView,
+        },
+        announcements::{
+            AdminAnnouncementView, AnnouncementDeliveryView, ParticipantAnnouncementView,
+        },
+        auth::{
+            LoginOutcomeResponse, LoginResponse, MessageResponse, TotpEnableResponse,
+            TotpSetupResponse,
+        },
+        check_ins::{
+            CheckInActorView, CheckInHistoryItemView, CheckInHistoryResponse,
+            CheckInParticipantView, CheckInReceiptView, CheckInResponseView, CheckInSummaryView,
+        },
+        common::{ListResponse, PageMeta},
+        events::{
+            AdminEventCapacityView, AdminEventSummaryView, AdminEventView, EventBannerView,
+            EventCapacityAuditView, EventSummaryView, EventView, LocationView,
+            RegistrationWindowView, SpeakerApplicationWindowView, ViewerParticipationView,
+            ViewerView,
+        },
+        extra_slots::{
+            ExtraSlotAllocationView, ExtraSlotBeneficiaryView, GrantExtraSlotsResponseView,
+        },
+        feedback::{
+            AdminEventFeedbackSummaryView, AdminFeedbackAttendeeBriefView, AdminFeedbackItemView,
+            AdminFeedbackSubmissionBriefView, AdminOverallFeedbackStatsView,
+            AdminSessionFeedbackStatsView, AnonymizedSpeakerCommentView, FeedbackDistributionView,
+            MyEventFeedbackStateView, OwnEventFeedbackView, OwnSessionFeedbackView,
+            SpeakerOwnFeedbackSummaryView,
+        },
+        notifications::{
+            AdminEmailView, EmailEventView, NotificationSummaryView, PreferenceView,
+            PreferencesResponse, UnsubscribeView,
+        },
+        registrations::{
+            AdminApplicantBrief, AdminApplicationDetailView, AdminRegistrationEventBrief,
+            AdminRegistrationExtraSlotBrief, AdminRegistrationView, AdminRegistrationsListResponse,
+            AdminReviewHintsView, AttendeeBrief, AttendeeSummaryView, AttendeeView,
+            AttendeesListResponse, BatchReviewItemResultView, BatchReviewRegistrationsView,
+            MyRegistrationApplicationView, RegistrationEventBrief, RegistrationView,
+        },
+        speaker_submissions::{
+            AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, ApplicantView,
+            AttendeeFallbackSummaryView, AttendeeFallbackView, DownloadUrlView, InitUploadView,
+            PublicProgramItemView, PublicProgramSpeakerView, ReviewerView, SharedSlideProgramView,
+            SpeakerSubmissionView, SubmissionEventView, SubmissionFileView, UploadTargetView,
+        },
+        speakers::{
+            PublicSpeakerProfileView, SpeakerPortfolioEventView, SpeakerPortfolioTalkView,
+            SpeakerPortfolioView,
+        },
+        tickets::{TicketEventView, TicketParticipantView, TicketView},
+        users::{
+            AccountVerificationView, AvatarUploadStatusView, AvatarView,
+            EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
+            EmailOwnershipView, PendingEmailChangeView, UserView,
+        },
+        waitlist::{PromoteNextView, PromotedEntryView, WaitlistItemView, WaitlistUserView},
+    },
+};
+use ts_rs::{Config, TS};
+
+fn export_dir_from_manifest() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("frontend/src/types/generated")
+}
+
+fn export_type<T: TS + 'static>(cfg: &Config, expected_files: &mut BTreeSet<String>) {
+    T::export_all(cfg).unwrap_or_else(|e| {
+        panic!(
+            "failed to export TS binding for {}: {e}",
+            std::any::type_name::<T>()
+        );
+    });
+    let rel = T::output_path()
+        .unwrap_or_else(|| panic!("{} has no output_path", std::any::type_name::<T>()));
+    let file_name = rel
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or_else(|| panic!("invalid output_path {rel:?}"))
+        .to_string();
+    expected_files.insert(file_name);
+}
+
+#[test]
+fn export_bindings() {
+    let out_dir = export_dir_from_manifest();
+    fs::create_dir_all(&out_dir).expect("create generated TS directory");
+
+    let cfg = Config::from_env();
+    assert_eq!(
+        fs::canonicalize(cfg.out_dir()).expect("canonicalize ts-rs export dir"),
+        fs::canonicalize(&out_dir).expect("canonicalize manifest generated dir"),
+        "TS_RS_EXPORT_DIR must point to frontend/src/types/generated"
+    );
+
+    let mut expected_files = BTreeSet::new();
+
+    // views::common
+    export_type::<PageMeta>(&cfg, &mut expected_files);
+    export_type::<ListResponse<()>>(&cfg, &mut expected_files);
+
+    // views::auth
+    export_type::<LoginResponse>(&cfg, &mut expected_files);
+    export_type::<LoginOutcomeResponse>(&cfg, &mut expected_files);
+    export_type::<TotpSetupResponse>(&cfg, &mut expected_files);
+    export_type::<TotpEnableResponse>(&cfg, &mut expected_files);
+    export_type::<MessageResponse>(&cfg, &mut expected_files);
+
+    // views::users
+    export_type::<AvatarView>(&cfg, &mut expected_files);
+    export_type::<EmailOwnershipView>(&cfg, &mut expected_files);
+    export_type::<EmailOwnershipConfirmResponse>(&cfg, &mut expected_files);
+    export_type::<AccountVerificationView>(&cfg, &mut expected_files);
+    export_type::<AvatarUploadStatusView>(&cfg, &mut expected_files);
+    export_type::<EmailOwnershipPolicyView>(&cfg, &mut expected_files);
+    export_type::<PendingEmailChangeView>(&cfg, &mut expected_files);
+    export_type::<UserView>(&cfg, &mut expected_files);
+    export_type::<EmailChangeRequestResponse>(&cfg, &mut expected_files);
+
+    // views::admin
+    export_type::<UserAttendanceSummaryView>(&cfg, &mut expected_files);
+    export_type::<ApplicantAttendanceBriefView>(&cfg, &mut expected_files);
+    export_type::<UserAttendanceEventBriefView>(&cfg, &mut expected_files);
+    export_type::<UserAttendanceHistoryItemView>(&cfg, &mut expected_files);
+    export_type::<VerificationAuditView>(&cfg, &mut expected_files);
+    export_type::<AdminUserView>(&cfg, &mut expected_files);
+    export_type::<AdminUserDetailView>(&cfg, &mut expected_files);
+    export_type::<AdminVerifyAccountView>(&cfg, &mut expected_files);
+    export_type::<EmailOwnershipPolicyAuditView>(&cfg, &mut expected_files);
+    export_type::<AdminEmailOwnershipSettingsView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsOutboxHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsEmailHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsQueueHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsInvariantsHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsStorageCleanupHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminOpsHealthView>(&cfg, &mut expected_files);
+    export_type::<AdminAuditActorView>(&cfg, &mut expected_files);
+    export_type::<AdminAuditTargetView>(&cfg, &mut expected_files);
+    export_type::<AdminAuditLogView>(&cfg, &mut expected_files);
+
+    // views::events
+    export_type::<EventBannerView>(&cfg, &mut expected_files);
+    export_type::<LocationView>(&cfg, &mut expected_files);
+    export_type::<SpeakerApplicationWindowView>(&cfg, &mut expected_files);
+    export_type::<RegistrationWindowView>(&cfg, &mut expected_files);
+    export_type::<ViewerParticipationView>(&cfg, &mut expected_files);
+    export_type::<ViewerView>(&cfg, &mut expected_files);
+    export_type::<EventView>(&cfg, &mut expected_files);
+    export_type::<EventSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminEventView>(&cfg, &mut expected_files);
+    export_type::<AdminEventSummaryView>(&cfg, &mut expected_files);
+    export_type::<EventCapacityAuditView>(&cfg, &mut expected_files);
+    export_type::<AdminEventCapacityView>(&cfg, &mut expected_files);
+
+    // views::extra_slots
+    export_type::<ExtraSlotBeneficiaryView>(&cfg, &mut expected_files);
+    export_type::<ExtraSlotAllocationView>(&cfg, &mut expected_files);
+    export_type::<GrantExtraSlotsResponseView>(&cfg, &mut expected_files);
+
+    // views::announcements (+ AnnouncementAudience enum)
+    export_type::<AnnouncementAudience>(&cfg, &mut expected_files);
+    export_type::<AnnouncementDeliveryView>(&cfg, &mut expected_files);
+    export_type::<AdminAnnouncementView>(&cfg, &mut expected_files);
+    export_type::<ParticipantAnnouncementView>(&cfg, &mut expected_files);
+
+    // views::speakers
+    export_type::<PublicSpeakerProfileView>(&cfg, &mut expected_files);
+    export_type::<SpeakerPortfolioEventView>(&cfg, &mut expected_files);
+    export_type::<SpeakerPortfolioTalkView>(&cfg, &mut expected_files);
+    export_type::<SpeakerPortfolioView>(&cfg, &mut expected_files);
+
+    // views::notifications
+    export_type::<PreferenceView>(&cfg, &mut expected_files);
+    export_type::<PreferencesResponse>(&cfg, &mut expected_files);
+    export_type::<UnsubscribeView>(&cfg, &mut expected_files);
+    export_type::<NotificationSummaryView>(&cfg, &mut expected_files);
+    export_type::<EmailEventView>(&cfg, &mut expected_files);
+    export_type::<AdminEmailView>(&cfg, &mut expected_files);
+
+    // views::registrations
+    export_type::<RegistrationEventBrief>(&cfg, &mut expected_files);
+    export_type::<MyRegistrationApplicationView>(&cfg, &mut expected_files);
+    export_type::<RegistrationView>(&cfg, &mut expected_files);
+    export_type::<AdminApplicationDetailView>(&cfg, &mut expected_files);
+    export_type::<AttendeeBrief>(&cfg, &mut expected_files);
+    export_type::<AttendeeView>(&cfg, &mut expected_files);
+    export_type::<AttendeeSummaryView>(&cfg, &mut expected_files);
+    export_type::<AttendeesListResponse>(&cfg, &mut expected_files);
+    export_type::<AdminRegistrationsListResponse>(&cfg, &mut expected_files);
+    export_type::<BatchReviewItemResultView>(&cfg, &mut expected_files);
+    export_type::<BatchReviewRegistrationsView>(&cfg, &mut expected_files);
+    export_type::<AdminApplicantBrief>(&cfg, &mut expected_files);
+    export_type::<AdminRegistrationEventBrief>(&cfg, &mut expected_files);
+    export_type::<AdminReviewHintsView>(&cfg, &mut expected_files);
+    export_type::<AdminRegistrationExtraSlotBrief>(&cfg, &mut expected_files);
+    export_type::<AdminRegistrationView>(&cfg, &mut expected_files);
+
+    // views::speaker_submissions
+    export_type::<SubmissionFileView>(&cfg, &mut expected_files);
+    export_type::<UploadTargetView>(&cfg, &mut expected_files);
+    export_type::<InitUploadView>(&cfg, &mut expected_files);
+    export_type::<DownloadUrlView>(&cfg, &mut expected_files);
+    export_type::<SubmissionEventView>(&cfg, &mut expected_files);
+    export_type::<AttendeeFallbackView>(&cfg, &mut expected_files);
+    export_type::<AttendeeFallbackSummaryView>(&cfg, &mut expected_files);
+    export_type::<SpeakerSubmissionView>(&cfg, &mut expected_files);
+    export_type::<ApplicantView>(&cfg, &mut expected_files);
+    export_type::<ReviewerView>(&cfg, &mut expected_files);
+    export_type::<AdminSpeakerSubmissionView>(&cfg, &mut expected_files);
+    export_type::<AdminSpeakerSubmissionSummaryView>(&cfg, &mut expected_files);
+    export_type::<PublicProgramSpeakerView>(&cfg, &mut expected_files);
+    export_type::<SharedSlideProgramView>(&cfg, &mut expected_files);
+    export_type::<PublicProgramItemView>(&cfg, &mut expected_files);
+
+    // views::waitlist
+    export_type::<WaitlistUserView>(&cfg, &mut expected_files);
+    export_type::<WaitlistItemView>(&cfg, &mut expected_files);
+    export_type::<PromotedEntryView>(&cfg, &mut expected_files);
+    export_type::<PromoteNextView>(&cfg, &mut expected_files);
+
+    // views::tickets
+    export_type::<TicketParticipantView>(&cfg, &mut expected_files);
+    export_type::<TicketEventView>(&cfg, &mut expected_files);
+    export_type::<TicketView>(&cfg, &mut expected_files);
+
+    // views::check_ins
+    export_type::<CheckInParticipantView>(&cfg, &mut expected_files);
+    export_type::<CheckInActorView>(&cfg, &mut expected_files);
+    export_type::<CheckInReceiptView>(&cfg, &mut expected_files);
+    export_type::<CheckInResponseView>(&cfg, &mut expected_files);
+    export_type::<CheckInHistoryItemView>(&cfg, &mut expected_files);
+    export_type::<CheckInSummaryView>(&cfg, &mut expected_files);
+    export_type::<CheckInHistoryResponse>(&cfg, &mut expected_files);
+
+    // views::feedback
+    export_type::<FeedbackDistributionView>(&cfg, &mut expected_files);
+    export_type::<OwnEventFeedbackView>(&cfg, &mut expected_files);
+    export_type::<OwnSessionFeedbackView>(&cfg, &mut expected_files);
+    export_type::<MyEventFeedbackStateView>(&cfg, &mut expected_files);
+    export_type::<AnonymizedSpeakerCommentView>(&cfg, &mut expected_files);
+    export_type::<SpeakerOwnFeedbackSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminOverallFeedbackStatsView>(&cfg, &mut expected_files);
+    export_type::<AdminSessionFeedbackStatsView>(&cfg, &mut expected_files);
+    export_type::<AdminEventFeedbackSummaryView>(&cfg, &mut expected_files);
+    export_type::<AdminFeedbackSubmissionBriefView>(&cfg, &mut expected_files);
+    export_type::<AdminFeedbackAttendeeBriefView>(&cfg, &mut expected_files);
+    export_type::<AdminFeedbackItemView>(&cfg, &mut expected_files);
+
+    // errors
+    export_type::<BatchStateConflict>(&cfg, &mut expected_files);
+
+    // Normalize line endings to LF across all generated files and forbid `bigint`
+    let mut actual_files = BTreeSet::new();
+    for entry in fs::read_dir(&out_dir).expect("read generated dir") {
+        let entry = entry.expect("dir entry");
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .expect("utf-8 filename")
+            .to_string();
+        if name == "index.ts" {
+            continue;
+        }
+        assert!(
+            name.ends_with(".ts"),
+            "unexpected non-.ts file in generated dir: {name}"
+        );
+        let raw = fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("failed reading {}: {e}", path.display()));
+        assert!(
+            !raw.contains("bigint"),
+            "generated TypeScript contract {} must not contain `bigint`:\n{raw}",
+            path.display()
+        );
+        let lf = raw.replace("\r\n", "\n");
+        if lf != raw {
+            fs::write(&path, lf.as_bytes())
+                .unwrap_or_else(|e| panic!("failed writing LF {}: {e}", path.display()));
+        }
+        actual_files.insert(name);
+    }
+
+    assert_eq!(
+        actual_files, expected_files,
+        "generated TS files on disk must match exact live Rust view set (remove stale/orphan .ts files)"
+    );
+
+    // Emit deterministic barrel index.ts
+    let mut index_content =
+        String::from("// Auto-generated by tests/ts_bindings.rs — do not edit manually.\n");
+    for file_name in &expected_files {
+        let stem = file_name.trim_end_matches(".ts");
+        index_content.push_str(&format!("export type {{ {stem} }} from './{stem}';\n"));
+    }
+    let index_path = out_dir.join("index.ts");
+    let existing_index = fs::read_to_string(&index_path).ok();
+    if existing_index.as_deref() != Some(index_content.as_str()) {
+        fs::write(&index_path, index_content.as_bytes()).expect("write generated index.ts");
+    }
+
+    // Contract assertions for verified drift fixes & security/privacy boundaries
+    let read_gen = |name: &str| -> String {
+        fs::read_to_string(out_dir.join(name))
+            .unwrap_or_else(|e| panic!("missing generated {name}: {e}"))
+    };
+
+    let admin_email = read_gen("AdminEmailView.ts");
+    assert!(admin_email.contains("event: EmailEventView | null"));
+    assert!(admin_email.contains("last_error_code: string | null"));
+    assert!(admin_email.contains("failed_at: string | null"));
+    assert!(!admin_email.contains("event_id"));
+    assert!(!admin_email.contains("user_id"));
+    assert!(!admin_email.contains("next_retry_at"));
+
+    let notif_summary = read_gen("NotificationSummaryView.ts");
+    assert!(notif_summary.contains("fanout_cursor: number | null"));
+    assert!(notif_summary.contains("fanout_upper_bound: number | null"));
+
+    let admin_ev_summary = read_gen("AdminEventSummaryView.ts");
+    assert!(admin_ev_summary.contains("waitlisted_count: number"));
+    assert!(admin_ev_summary.contains("pending_application_count: number"));
+
+    let admin_ev = read_gen("AdminEventView.ts");
+    assert!(admin_ev.contains("waitlisted_count: number"));
+    assert!(admin_ev.contains("pending_application_count: number"));
+
+    let pub_ev_summary = read_gen("EventSummaryView.ts");
+    assert!(!pub_ev_summary.contains("pending_application_count"));
+    assert!(!pub_ev_summary.contains("waitlisted_count"));
+
+    let pub_ev = read_gen("EventView.ts");
+    assert!(!pub_ev.contains("pending_application_count"));
+    assert!(!pub_ev.contains("waitlisted_count"));
+
+    let admin_sub_summary = read_gen("AdminSpeakerSubmissionSummaryView.ts");
+    assert!(admin_sub_summary.contains("attendee_fallback: AttendeeFallbackSummaryView"));
+
+    let download_url = read_gen("DownloadUrlView.ts");
+    assert!(download_url.contains("url: string"));
+    assert!(download_url.contains("download_url: string"));
+    assert!(download_url.contains("expires_at: string"));
+
+    let attendee_brief = read_gen("AttendeeBrief.ts");
+    assert!(attendee_brief.contains("email: string | null"));
+
+    let _ = out_dir;
+}

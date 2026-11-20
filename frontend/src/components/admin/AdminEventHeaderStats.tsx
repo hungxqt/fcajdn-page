@@ -23,6 +23,7 @@ import {
 } from '../../lib/format';
 import type {
   AdminEventCapacityView,
+  AdminEventView,
   AttendeeSummaryView,
   EventView,
   ExtraSlotAllocationView,
@@ -70,7 +71,7 @@ export function AdminEventHeaderStats({
   onRevokeReasonChange,
   onSubmitRevoke,
 }: {
-  event: EventView;
+  event: EventView | AdminEventView;
   attendeeSummary?: AttendeeSummaryView;
   user: UserView | null;
   nowMs: number;
@@ -128,6 +129,12 @@ export function AdminEventHeaderStats({
   const oldestPendingAgeLabel = formatPendingAge(
     capacityBreakdown?.oldest_pending_age_seconds ?? null,
   );
+  const pendingCount =
+    attendeeSummary?.pending ??
+    ('pending_application_count' in event ? event.pending_application_count : 0);
+  const waitlistedCount =
+    attendeeSummary?.waitlisted ??
+    ('waitlisted_count' in event ? event.waitlisted_count : 0);
 
   return (
     <>
@@ -199,14 +206,22 @@ export function AdminEventHeaderStats({
         <div className="mt-5 stats-auto-grid">
           <div className="stat-card">
             <div className="stat-label">Đơn chờ duyệt</div>
-            <div className="stat-value">
-              {attendeeSummary?.pending ?? event.pending_application_count ?? 0}
-            </div>
+            <div className="stat-value">{pendingCount}</div>
             <Link
               to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
               className="text-xs link-underline mt-1 inline-block"
             >
               Mở hàng chờ duyệt
+            </Link>
+          </div>
+          <div className="stat-card">
+            <div className="stat-label">Danh sách chờ</div>
+            <div className="stat-value">{waitlistedCount}</div>
+            <Link
+              to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
+              className="text-xs link-underline mt-1 inline-block"
+            >
+              Quản lý danh sách chờ
             </Link>
           </div>
           <div className="stat-card">
@@ -478,7 +493,7 @@ export function AdminEventHeaderStats({
                 </thead>
                 <tbody>
                   {extraSlots.data.map((alloc) => {
-                    const allocKey = alloc.id || alloc.allocation_id || alloc.registration_id;
+                    const allocKey = alloc.id || alloc.registration_id;
                     const isSelf = Boolean(user && alloc.beneficiary.id === user.id);
                     const canRevoke =
                       alloc.effective_status === 'allocated' &&

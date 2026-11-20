@@ -20,6 +20,7 @@ import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { countChars } from '../../lib/validation';
 import type {
   AdminEventCapacityView,
+  AdminEventView,
   AdminSpeakerSubmissionSummaryView,
   AttendeeListResponse,
   EventView,
@@ -36,7 +37,7 @@ export function AdminEventDetailPage() {
   const user = useSafeAuthUser();
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const [event, setEvent] = useState<EventView | null>(null);
+  const [event, setEvent] = useState<EventView | AdminEventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -324,7 +325,7 @@ export function AdminEventDetailPage() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/publish`,
         { method: 'POST' },
       );
@@ -351,7 +352,7 @@ export function AdminEventDetailPage() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/cancel`,
         { method: 'POST', body: { reason: cancelReason.trim() } },
       );
@@ -489,7 +490,7 @@ export function AdminEventDetailPage() {
       return;
     }
 
-    const allocId = revokeTarget.id || revokeTarget.allocation_id || '';
+    const allocId = revokeTarget.id;
     setRevoking(true);
     setRevokeError(null);
     try {

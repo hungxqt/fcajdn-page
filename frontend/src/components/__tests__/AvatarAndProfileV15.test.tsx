@@ -47,8 +47,16 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
       method: 'admin_manual',
       verified_at: '2026-11-16T04:00:00Z',
     },
+    pending_email_change: null,
     avatar_version: '0',
     avatar: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
     ...overrides,
   };
 }

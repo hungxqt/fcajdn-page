@@ -15,7 +15,11 @@ import {
   registrationStatusLabel,
   WAITLIST_NOTICE,
 } from '../../lib/format';
-import type { ListResponse, RegistrationView } from '../../types/api';
+import type {
+  ListResponse,
+  MyRegistrationApplicationView,
+  RegistrationView,
+} from '../../types/api';
 
 export type RegistrationFilterStatus =
   | 'all'
@@ -166,8 +170,13 @@ export function RegistrationsTab({
               const fromFallback = reg.application?.source_type === 'speaker_fallback';
               const promoted = Boolean(reg.application?.promoted_at);
               const hasTargetedExtraPending = Boolean(
-                reg.has_targeted_extra_slot ||
-                  reg.application?.promotion_mode === 'targeted_extra',
+                (reg as RegistrationView & { has_targeted_extra_slot?: boolean })
+                  .has_targeted_extra_slot ||
+                  (
+                    reg.application as
+                      | (MyRegistrationApplicationView & { promotion_mode?: string | null })
+                      | null
+                  )?.promotion_mode === 'targeted_extra',
               );
               const canCancelConfirmed =
                 reg.status === 'registered' &&

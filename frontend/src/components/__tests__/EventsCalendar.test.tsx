@@ -268,6 +268,7 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     registered_count: 25,
     seats_remaining: 75,
     registration_closes_at: null,
+    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: {
       enabled: false,
@@ -277,6 +278,8 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     speaker_materials_closes_at: null,
     max_speakers: null,
     approved_speaker_count: 0,
+    banner_version: '0',
+    banner: null,
     published_at: '2026-11-01T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
@@ -376,6 +379,7 @@ describe('EventsCalendar', () => {
       .spyOn(eventCalendarApi, 'fetchCalendarEvents')
       .mockReturnValueOnce(pending);
 
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-20T03:00:00Z'));
     const onMonthChange = vi.fn();
     const { container } = renderCalendar({ onMonthChange });
 
@@ -386,7 +390,6 @@ describe('EventsCalendar', () => {
     expect(onMonthChange).not.toHaveBeenCalled();
 
     // Cancelled event during its scheduled interval must display Đã hủy, not Đang diễn ra.
-    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-20T03:00:00Z'));
     await act(async () => {
       resolveLoad([
         makeEvent({

@@ -42,6 +42,11 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.0
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Verify generated TypeScript API contracts
+        run: |
+          cargo test --test ts_bindings
+          git diff --exit-code -- frontend/src/types/generated
+          test -z "$(git status --porcelain -- frontend/src/types/generated)"
 
   frontend:
     name: Frontend

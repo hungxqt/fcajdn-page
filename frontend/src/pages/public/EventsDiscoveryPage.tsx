@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Calendar as CalendarIcon, LayoutGrid, Search } from 'lucide-react';
 import { EventCard } from '../../components/events/EventCard';
+import { ChunkErrorBoundary } from '../../components/layout/ChunkErrorBoundary';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Alert } from '../../components/ui/Alert';
 import { Pagination } from '../../components/ui/Pagination';
@@ -380,15 +381,17 @@ export function EventsDiscoveryPage() {
       </Card>
 
       {isCalendarMode ? (
-        <Suspense fallback={<LoadingState label="Đang tải chế độ xem lịch..." />}>
-          <EventsCalendar
-            month={urlState.month}
-            period={urlState.period}
-            filters={calendarFilters}
-            onMonthChange={handleMonthChange}
-            onResetFilters={handleResetCalendarFilters}
-          />
-        </Suspense>
+        <ChunkErrorBoundary resetKey={`${location.pathname}${location.search}`}>
+          <Suspense fallback={<LoadingState label="Đang tải chế độ xem lịch..." />}>
+            <EventsCalendar
+              month={urlState.month}
+              period={urlState.period}
+              filters={calendarFilters}
+              onMonthChange={handleMonthChange}
+              onResetFilters={handleResetCalendarFilters}
+            />
+          </Suspense>
+        </ChunkErrorBoundary>
       ) : (
         <>
           {errorMsg ? (

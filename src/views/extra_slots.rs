@@ -2,6 +2,7 @@
 //! Ids are `pid` UUIDs, times are RFC 3339 UTC with a `Z` suffix, absent values are `null`.
 
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -9,27 +10,36 @@ use crate::{
     views::{common::rfc3339, events::AdminEventCapacityView, speaker_submissions::ReviewerView},
 };
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct ExtraSlotBeneficiaryView {
     pub id: Uuid,
     pub name: String,
     pub email: String,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct ExtraSlotAllocationView {
     pub id: Uuid,
     pub event_id: Uuid,
     pub registration_id: Uuid,
     pub beneficiary: ExtraSlotBeneficiaryView,
+    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub participation_status: String,
+    #[ts(
+        type = "'allocated' | 'consumed' | 'revoked' | 'released_withdrawn' | 'released_rejected' | 'released_cancelled' | 'voided_event_cancelled' | 'expired'"
+    )]
     pub status: String,
+    #[ts(
+        type = "'allocated' | 'consumed' | 'revoked' | 'released_withdrawn' | 'released_rejected' | 'released_cancelled' | 'voided_event_cancelled' | 'expired'"
+    )]
     pub effective_status: String,
     pub granted_by: ReviewerView,
     pub grant_reason: String,
     pub fifo_override: bool,
     pub fifo_override_reason: Option<String>,
+    #[ts(type = "number | null")]
     pub original_fifo_position: Option<i64>,
     pub revoked_by: Option<ReviewerView>,
     pub revoked_reason: Option<String>,
@@ -74,10 +84,12 @@ impl ExtraSlotAllocationView {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct GrantExtraSlotsResponseView {
     pub event_id: Uuid,
+    #[ts(type = "number")]
     pub granted_count: usize,
+    #[ts(type = "number")]
     pub promoted_from_waitlist_count: usize,
     pub auto_promoted_general_count: i32,
     pub allocations: Vec<ExtraSlotAllocationView>,

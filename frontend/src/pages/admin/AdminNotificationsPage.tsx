@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { MailPlus, RotateCw } from 'lucide-react';
 import { ManualEmailModal } from '../../components/admin/ManualEmailModal';
 import { Badge, Card } from '../../components/ui/Card';
@@ -165,6 +165,7 @@ export function AdminNotificationsPage() {
                 <tr>
                   <th scope="col">Người nhận</th>
                   <th scope="col">Loại</th>
+                  <th scope="col">Sự kiện</th>
                   <th scope="col">Trạng thái</th>
                   <th scope="col">Số lần thử</th>
                   <th scope="col">Lỗi / Lý do bỏ qua</th>
@@ -181,6 +182,18 @@ export function AdminNotificationsPage() {
                         {emailNotificationTypeLabel(row.notification_type)}
                       </span>
                     </td>
+                    <td className="text-xs cell-max-260">
+                      {row.event ? (
+                        <Link
+                          to={`/admin/events/${encodeURIComponent(row.event.id)}`}
+                          className="link-underline font-medium"
+                        >
+                          {row.event.title}
+                        </Link>
+                      ) : (
+                        <span className="text-subtle">—</span>
+                      )}
+                    </td>
                     <td>
                       <Badge
                         tone={
@@ -196,23 +209,28 @@ export function AdminNotificationsPage() {
                     </td>
                     <td className="tabular-nums">{row.attempts}</td>
                     <td className="text-xs cell-max-260">
-                      {row.skipped_reason ? (
+                      {row.skipped_reason || row.last_error_code || row.last_error ? (
                         <div className="flex flex-col gap-1">
-                          <Badge tone="neutral">
-                            {emailSkippedReasonLabel(row.skipped_reason) ?? row.skipped_reason}
-                          </Badge>
+                          {row.skipped_reason ? (
+                            <Badge tone="neutral">
+                              {emailSkippedReasonLabel(row.skipped_reason) ?? row.skipped_reason}
+                            </Badge>
+                          ) : null}
+                          {row.last_error_code ? (
+                            <Badge tone="outline" className="font-mono">
+                              {row.last_error_code}
+                            </Badge>
+                          ) : null}
                           {row.last_error ? (
                             <span className="text-destructive">{row.last_error}</span>
                           ) : null}
                         </div>
-                      ) : row.last_error ? (
-                        <span className="text-destructive">{row.last_error}</span>
                       ) : (
                         '—'
                       )}
                     </td>
                     <td className="tabular-nums text-xs text-muted">
-                      {formatEventDateTime(row.sent_at || row.created_at)}
+                      {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
                     </td>
                     <td>
                       {row.status === 'failed' ||

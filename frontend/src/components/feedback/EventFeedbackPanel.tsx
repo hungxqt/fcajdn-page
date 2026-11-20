@@ -98,6 +98,7 @@ export function EventFeedbackPanel({
     setSessionDrafts((prev) => {
       const updated: Record<string, SessionDraftState> = { ...prev };
       for (const [subId, fb] of Object.entries(next.session_feedbacks ?? {})) {
+        if (!fb) continue;
         updated[subId] = {
           rating: fb.rating,
           comment: fb.comment ?? '',

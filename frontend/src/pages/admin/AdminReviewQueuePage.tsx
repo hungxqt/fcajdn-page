@@ -9,6 +9,7 @@ import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
   computeEffectiveSubmissionStatus,
+  fallbackStatusLabel,
   formatEventDateTime,
   submissionStatusBadgeTone,
   submissionStatusLabel,
@@ -207,9 +208,21 @@ export function AdminReviewQueuePage() {
                         <div className="text-xs text-subtle">{item.applicant.email}</div>
                       </td>
                       <td>
-                        <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
-                          {submissionStatusLabel(effectiveStatus)}
-                        </Badge>
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
+                            {submissionStatusLabel(effectiveStatus)}
+                          </Badge>
+                          {item.attendee_fallback &&
+                          (item.attendee_fallback.requested ||
+                            item.attendee_fallback.intent_status !== null) ? (
+                            <Badge tone="outline">
+                              {fallbackStatusLabel(
+                                item.attendee_fallback.effective_status ??
+                                  item.attendee_fallback.intent_status,
+                              )}
+                            </Badge>
+                          ) : null}
+                        </div>
                       </td>
                       <td>
                         {item.has_file ? (

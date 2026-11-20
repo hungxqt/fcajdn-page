@@ -3,6 +3,7 @@
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -17,13 +18,14 @@ use crate::{
 
 /// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-84..85`,
 /// Finding 7 §3.1). Never exposes `object_key`, `sha256`, or `uploaded_by`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EventBannerView {
     pub id: Uuid,
     pub url: String,
     pub content_type: String,
     pub width: i32,
     pub height: i32,
+    #[ts(type = "number")]
     pub size_bytes: i64,
     pub updated_at: String,
 }
@@ -48,23 +50,24 @@ impl EventBannerView {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct LocationView {
     #[serde(rename = "type")]
+    #[ts(type = "'in_person' | 'online' | 'hybrid'")]
     pub kind: String,
     pub venue_name: Option<String>,
     pub venue_address: Option<String>,
     pub online_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerApplicationWindowView {
     pub enabled: bool,
     pub closes_at: Option<String>,
     pub is_open: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct RegistrationWindowView {
     pub closes_at: Option<String>,
     pub is_open: bool,
@@ -106,19 +109,24 @@ fn build_speaker_application_window(
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, TS)]
 pub struct ViewerParticipationView {
     #[serde(rename = "type")]
+    #[ts(type = "'attendee' | 'speaker'")]
     pub kind: String,
+    #[ts(
+        type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled' | 'approved' | 'withdrawn' | 'revision_requested' | 'revoked'"
+    )]
     pub status: String,
     pub effective_status: String,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
     /// 1-based FIFO position for the viewer's own `waitlisted` row, otherwise `null` (v1.7).
+    #[ts(type = "number | null")]
     pub waitlist_position: Option<i64>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct ViewerView {
     pub participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
@@ -126,11 +134,12 @@ pub struct ViewerView {
     pub can_join_waitlist: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct EventView {
     pub id: Uuid,
     pub title: String,
     pub description: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -239,10 +248,11 @@ impl EventView {
 
 /// A list item: `EventView` without `description` and `viewer`; `location.online_url` is always
 /// `null` (design 8.6.1), the link only travels in the detail view.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct EventSummaryView {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
@@ -327,7 +337,7 @@ impl EventSummaryView {
 /// `waitlisted_count` (never exposed on public `EventView` per design 8.5.1 & 8.24.1). The
 /// embedded `viewer.can_join_waitlist` is always `false`: the admin views are not a join decision
 /// surface.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminEventView {
     #[serde(flatten)]
     pub event: EventView,
@@ -338,10 +348,15 @@ pub struct AdminEventView {
     pub allocated_extra_count: i32,
     pub active_allocated_extra_count: i32,
     pub effective_capacity: i32,
+    #[ts(type = "number")]
     pub eligible_general_pending_count: i64,
+    #[ts(type = "number")]
     pub stalled_pending_count: i64,
+    #[ts(type = "number")]
     pub stale_pending_count: i64,
+    #[ts(type = "number")]
     pub pending_application_count: i64,
+    #[ts(type = "number")]
     pub waitlisted_count: i64,
 }
 
@@ -402,7 +417,7 @@ impl AdminEventView {
 
 /// Admin list item (`API-30`, design 8.24.2): `EventSummaryView` plus two-ledger capacity figures,
 /// queue health counts, `pending_application_count` and `waitlisted_count`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminEventSummaryView {
     #[serde(flatten)]
     pub event: EventSummaryView,
@@ -413,10 +428,15 @@ pub struct AdminEventSummaryView {
     pub allocated_extra_count: i32,
     pub active_allocated_extra_count: i32,
     pub effective_capacity: i32,
+    #[ts(type = "number")]
     pub eligible_general_pending_count: i64,
+    #[ts(type = "number")]
     pub stalled_pending_count: i64,
+    #[ts(type = "number")]
     pub stale_pending_count: i64,
+    #[ts(type = "number")]
     pub pending_application_count: i64,
+    #[ts(type = "number")]
     pub waitlisted_count: i64,
 }
 
@@ -481,7 +501,7 @@ impl AdminEventSummaryView {
 }
 
 /// One append-only capacity adjustment audit entry (`API-84`, `API-85`, design 8.24.2).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct EventCapacityAuditView {
     pub id: Uuid,
     pub actor: ReviewerView,
@@ -517,9 +537,10 @@ impl EventCapacityAuditView {
 }
 
 /// Full two-ledger capacity & backlog breakdown (`API-84`, `API-85`, `API-86`, design 8.24.2).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct AdminEventCapacityView {
     pub event_id: Uuid,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub event_status: String,
     pub is_expired: bool,
     pub base_capacity: i32,
@@ -527,21 +548,32 @@ pub struct AdminEventCapacityView {
     pub effective_venue_limit: i32,
     pub general_registered_count: i32,
     pub general_seats_remaining: i32,
+    #[ts(type = "number")]
     pub eligible_general_pending_count: i64,
+    #[ts(type = "number")]
     pub open_general_review_slots: i64,
+    #[ts(type = "number")]
     pub over_staged_general_pending_count: i64,
+    #[ts(type = "number")]
     pub targeted_pending_count: i64,
     pub allocated_extra_count: i32,
     pub active_allocated_extra_count: i32,
+    #[ts(type = "number")]
     pub consumed_extra_count: i64,
+    #[ts(type = "number")]
     pub expired_extra_count: i64,
+    #[ts(type = "number")]
     pub released_extra_count: i64,
     pub active_extra_capacity: i32,
     pub effective_capacity: i32,
     pub total_registered_count: i32,
+    #[ts(type = "number")]
     pub eligible_waitlist_count: i64,
+    #[ts(type = "number")]
     pub stalled_pending_count: i64,
+    #[ts(type = "number | null")]
     pub oldest_pending_age_seconds: Option<i64>,
+    #[ts(type = "number")]
     pub pending_review_threshold_hours: i64,
     pub auto_promoted_count: i32,
     pub recent_audits: Vec<EventCapacityAuditView>,

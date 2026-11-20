@@ -196,8 +196,7 @@ export function EventDetailPage() {
     event?.status !== 'draft' &&
     (Boolean(event?.viewer?.can_manage) ||
       (event?.viewer?.participation?.type === 'attendee' &&
-        (event.viewer.participation.status === 'registered' ||
-          event.viewer.participation.status === 'attended')) ||
+        event.viewer.participation.status === 'registered') ||
       (event?.viewer?.participation?.type === 'speaker' &&
         event.viewer.participation.status === 'approved'));
 
@@ -428,8 +427,7 @@ export function EventDetailPage() {
     isPublished &&
     event.seats_remaining > 0 &&
     regWindowOpen &&
-    !waitlistAvailable &&
-    (event.viewer?.can_register_as_attendee ?? true);
+    !waitlistAvailable;
   const canJoinWaitlist =
     isPublished && regWindowOpen && waitlistAvailable && (event.viewer?.can_join_waitlist ?? true);
   const canSpeak = isPublished && event.speaker_application_window.is_open && !speakerQuotaFull;

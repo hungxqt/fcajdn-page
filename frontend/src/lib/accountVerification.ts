@@ -6,19 +6,19 @@ export const VERIFY_ACCOUNT_NOTICE =
   'Admin xác minh tài khoản; không chứng minh sở hữu hộp thư; không duyệt đăng ký sự kiện.';
 
 export function isAccountVerified(
-  user: Pick<AdminUserView, 'email_verified' | 'verification'>,
+  user: Pick<AdminUserView, 'email_verified'> & Partial<Pick<AdminUserView, 'verification'>>,
 ): boolean {
   return user.verification ? user.verification.status === 'verified' : user.email_verified;
 }
 
 export function getVerificationTimestamp(
-  user: Pick<AdminUserView, 'email_verified_at' | 'verification'>,
+  user: Partial<Pick<AdminUserView, 'email_verified_at' | 'verification'>>,
 ): string | null {
   return user.verification?.verified_at ?? user.email_verified_at ?? null;
 }
 
 export function getVerificationMethod(
-  user: Pick<AdminUserView, 'verification'>,
+  user: Partial<Pick<AdminUserView, 'verification'>>,
 ): AccountVerificationMethod | string | null {
   return user.verification?.method ?? null;
 }

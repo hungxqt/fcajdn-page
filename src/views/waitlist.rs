@@ -2,6 +2,7 @@
 //! RFC 3339 UTC, absent values are `null`. `reason` is private and only reaches Admins here.
 
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -10,38 +11,46 @@ use crate::{
 };
 
 /// `user {id, name, email, status}` of an API-66 item.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct WaitlistUserView {
     pub id: Uuid,
     pub name: String,
     pub email: String,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
 }
 
 /// An item of `GET /api/v1/admin/waitlist` (API-66, design 8.21.2, 8.24.3).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct WaitlistItemView {
     pub id: Uuid,
     pub event_id: Uuid,
     pub event_title: String,
     pub event_starts_at: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub event_status: String,
     pub event_capacity: i32,
     pub event_registered_count: i32,
     pub event_total_registered_count: i32,
     pub seats_remaining: i32,
+    #[ts(type = "number")]
     pub active_pending_count: i64,
+    #[ts(type = "number")]
     pub open_general_review_slots: i64,
     pub allocated_extra_count: i32,
+    #[ts(type = "number")]
     pub stalled_pending_count: i64,
     pub user: WaitlistUserView,
     pub applicant_attendance: ApplicantAttendanceBriefView,
+    #[ts(type = "'waitlisted' | 'pending' | 'registered' | 'rejected' | 'cancelled'")]
     pub status: String,
     pub effective_status: String,
     pub reason: String,
+    #[ts(type = "'direct' | 'speaker_fallback'")]
     pub source_type: String,
     pub source_speaker_submission_id: Option<Uuid>,
     pub waitlisted_at: String,
+    #[ts(type = "number | null")]
     pub fifo_position: Option<i64>,
     pub is_eligible_for_auto_promote: bool,
     pub can_promote_fifo: bool,
@@ -93,7 +102,7 @@ impl WaitlistItemView {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct PromotedEntryView {
     pub registration_id: Uuid,
     pub user_id: Uuid,
@@ -101,11 +110,14 @@ pub struct PromotedEntryView {
 }
 
 /// Response of `POST /api/v1/admin/events/{event_id}/waitlist/promote-next` (API-68).
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct PromoteNextView {
     pub event_id: Uuid,
+    #[ts(type = "number")]
     pub requested_count: i64,
+    #[ts(type = "number")]
     pub promoted_count: usize,
+    #[ts(type = "number")]
     pub remaining_eligible_waitlist_count: i64,
     pub promoted: Vec<PromotedEntryView>,
 }

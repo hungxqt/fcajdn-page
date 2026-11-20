@@ -18,7 +18,18 @@ function makeUser(overrides: Partial<UserView> = {}): UserView {
     status: 'active',
     email_verified: true,
     created_at: '2026-11-01T00:00:00Z',
+    email_ownership: { status: 'proven', verified_at: '2026-11-01T00:00:00Z' },
+    verification: { status: 'verified', method: 'email_link', verified_at: '2026-11-01T00:00:00Z' },
     pending_email_change: null,
+    avatar_version: '0',
+    avatar: null,
+    mfa_enabled: false,
+    mfa_enabled_at: null,
+    headline: null,
+    default_speaker_bio: null,
+    github_url: null,
+    linkedin_url: null,
+    website_url: null,
     ...overrides,
   };
 }

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::{
@@ -10,13 +11,14 @@ use crate::{
 };
 
 /// Public metadata for an active user avatar (design 8.13). Never exposes `object_key` or `sha256`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AvatarView {
     pub id: Uuid,
     pub url: String,
     pub content_type: String,
     pub width: i32,
     pub height: i32,
+    #[ts(type = "number")]
     pub size_bytes: i64,
     pub updated_at: String,
 }
@@ -42,8 +44,9 @@ impl AvatarView {
 }
 
 /// Mailbox ownership evidence status (design 7.14, 8.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailOwnershipView {
+    #[ts(type = "'proven' | 'unproven'")]
     pub status: String,
     pub verified_at: Option<String>,
 }
@@ -63,7 +66,7 @@ impl EmailOwnershipView {
 }
 
 /// Response of `POST /api/v1/me/email-ownership/confirm` (API-59, design 8.19).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailOwnershipConfirmResponse {
     pub email_ownership: EmailOwnershipView,
 }
@@ -78,9 +81,11 @@ impl EmailOwnershipConfirmResponse {
 }
 
 /// Account verification gate status & method (design 7.14, 8.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AccountVerificationView {
+    #[ts(type = "'verified' | 'unverified'")]
     pub status: String,
+    #[ts(type = "'email_link' | 'admin_manual' | null")]
     pub method: Option<String>,
     pub verified_at: Option<String>,
 }
@@ -107,10 +112,12 @@ impl AccountVerificationView {
 
 /// Snapshot view returned by `POST /api/v1/me/avatar/uploads/{attempt_id}/abandon` (API-60)
 /// and `GET /api/v1/me/avatar/uploads/{attempt_id}` (API-61, design 8.18.5).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct AvatarUploadStatusView {
     pub attempt_id: Uuid,
+    #[ts(type = "'pending' | 'active' | 'retired'")]
     pub status: String,
+    #[ts(type = "'failed' | 'abandoned' | 'expired' | 'replaced' | 'removed' | null")]
     pub retired_reason: Option<String>,
     pub avatar_version: String,
     pub avatar: Option<AvatarView>,
@@ -135,7 +142,7 @@ impl AvatarUploadStatusView {
 
 /// Effective global email ownership requirement policy returned to authenticated callers
 /// (API-64, design 8.20).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailOwnershipPolicyView {
     pub require_email_ownership_for_password_reset: bool,
     pub require_email_ownership_for_event_emails: bool,
@@ -159,7 +166,7 @@ const DEFAULT_EMAIL_VERIFICATION_TTL_HOURS: i64 = 24;
 
 /// Pending verified email-change challenge surfaced to the signed-in owner (API-08, API-87).
 /// Never exposes `email_change_token_hash`, `email_change_generation`, or `email_change_request_tv`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct PendingEmailChangeView {
     pub pending_email: String,
     pub requested_at: String,
@@ -182,13 +189,15 @@ impl PendingEmailChangeView {
 
 /// Public view of a user. Never carries the numeric id, password hash, api key, tokens or
 /// lockout counters (design 7.12, 8.13).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct UserView {
     /// The `pid`.
     pub id: Uuid,
     pub email: String,
     pub name: String,
+    #[ts(type = "'user' | 'admin'")]
     pub role: String,
+    #[ts(type = "'active' | 'suspended' | 'deactivated'")]
     pub status: String,
     pub email_verified: bool,
     /// RFC 3339, UTC, `Z` suffix.
@@ -202,6 +211,7 @@ pub struct UserView {
     pub mfa_enabled: bool,
     pub mfa_enabled_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub mfa_recovery_codes_remaining: Option<u32>,
     pub headline: Option<String>,
     pub default_speaker_bio: Option<String>,
@@ -211,7 +221,7 @@ pub struct UserView {
 }
 
 /// Response of `POST /api/v1/me/email-change` (`API-87`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 pub struct EmailChangeRequestResponse {
     pub message: String,
     pub user: UserView,

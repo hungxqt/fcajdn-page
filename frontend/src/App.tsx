@@ -1,40 +1,147 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Suspense, useEffect, type ReactNode } from 'react';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
+import { ChunkErrorBoundary } from './components/layout/ChunkErrorBoundary';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
+import { LoadingState } from './components/ui/Feedback';
+import { clearChunkReloadMarker, lazyNamed } from './lib/lazyRoute';
+
+// Eager public discovery & core auth routes (instant first paint)
 import { EventsDiscoveryPage } from './pages/public/EventsDiscoveryPage';
 import { EventDetailPage } from './pages/public/EventDetailPage';
-import { SpeakerPortfolioPage } from './pages/public/SpeakerPortfolioPage';
-import { UnsubscribePage } from './pages/public/UnsubscribePage';
 import { LoginPage } from './pages/auth/LoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
-import { VerifyEmailPage } from './pages/auth/VerifyEmailPage';
-import { ForgotPasswordPage } from './pages/auth/ForgotPasswordPage';
-import { ResetPasswordPage } from './pages/auth/ResetPasswordPage';
-import { AccountSuspendedPage } from './pages/auth/AccountSuspendedPage';
-import { AccountPage } from './pages/me/AccountPage';
-import { ApplyToSpeakPage } from './pages/me/ApplyToSpeakPage';
-import { EmailChangeConfirmPage } from './pages/me/EmailChangeConfirmPage';
-import { EmailOwnershipConfirmPage } from './pages/me/EmailOwnershipConfirmPage';
-import { MyParticipationsPage } from './pages/me/MyParticipationsPage';
-import { MySubmissionDetailPage } from './pages/me/MySubmissionDetailPage';
-import { MyTicketPage } from './pages/me/MyTicketPage';
-import { AdminEventsPage } from './pages/admin/AdminEventsPage';
-import { AdminEventFormPage } from './pages/admin/AdminEventFormPage';
-import { AdminEventDetailPage } from './pages/admin/AdminEventDetailPage';
-import { AdminCheckInPage } from './pages/admin/AdminCheckInPage';
-import { AdminRegistrationDetailPage } from './pages/admin/AdminRegistrationDetailPage';
-import { AdminRegistrationsQueuePage } from './pages/admin/AdminRegistrationsQueuePage';
-import { AdminWaitlistPage } from './pages/admin/AdminWaitlistPage';
-import { AdminReviewQueuePage } from './pages/admin/AdminReviewQueuePage';
-import { AdminSubmissionDetailPage } from './pages/admin/AdminSubmissionDetailPage';
-import { AdminUserDetailPage } from './pages/admin/AdminUserDetailPage';
-import { AdminUsersPage } from './pages/admin/AdminUsersPage';
-import { AdminNotificationsPage } from './pages/admin/AdminNotificationsPage';
-import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
-import { AdminHealthPage } from './pages/admin/AdminHealthPage';
-import { AdminAuditLogsPage } from './pages/admin/AdminAuditLogsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
+
+// Lazy-loaded secondary public, auth-token, participant, and all admin routes
+const SpeakerPortfolioPage = lazyNamed(
+  () => import('./pages/public/SpeakerPortfolioPage'),
+  'SpeakerPortfolioPage',
+);
+const UnsubscribePage = lazyNamed(
+  () => import('./pages/public/UnsubscribePage'),
+  'UnsubscribePage',
+);
+const VerifyEmailPage = lazyNamed(
+  () => import('./pages/auth/VerifyEmailPage'),
+  'VerifyEmailPage',
+);
+const ForgotPasswordPage = lazyNamed(
+  () => import('./pages/auth/ForgotPasswordPage'),
+  'ForgotPasswordPage',
+);
+const ResetPasswordPage = lazyNamed(
+  () => import('./pages/auth/ResetPasswordPage'),
+  'ResetPasswordPage',
+);
+const AccountSuspendedPage = lazyNamed(
+  () => import('./pages/auth/AccountSuspendedPage'),
+  'AccountSuspendedPage',
+);
+
+const AccountPage = lazyNamed(() => import('./pages/me/AccountPage'), 'AccountPage');
+const ApplyToSpeakPage = lazyNamed(
+  () => import('./pages/me/ApplyToSpeakPage'),
+  'ApplyToSpeakPage',
+);
+const EmailChangeConfirmPage = lazyNamed(
+  () => import('./pages/me/EmailChangeConfirmPage'),
+  'EmailChangeConfirmPage',
+);
+const EmailOwnershipConfirmPage = lazyNamed(
+  () => import('./pages/me/EmailOwnershipConfirmPage'),
+  'EmailOwnershipConfirmPage',
+);
+const MyParticipationsPage = lazyNamed(
+  () => import('./pages/me/MyParticipationsPage'),
+  'MyParticipationsPage',
+);
+const MySubmissionDetailPage = lazyNamed(
+  () => import('./pages/me/MySubmissionDetailPage'),
+  'MySubmissionDetailPage',
+);
+const MyTicketPage = lazyNamed(() => import('./pages/me/MyTicketPage'), 'MyTicketPage');
+
+const AdminEventsPage = lazyNamed(
+  () => import('./pages/admin/AdminEventsPage'),
+  'AdminEventsPage',
+);
+const AdminEventFormPage = lazyNamed(
+  () => import('./pages/admin/AdminEventFormPage'),
+  'AdminEventFormPage',
+);
+const AdminEventDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminEventDetailPage'),
+  'AdminEventDetailPage',
+);
+const AdminCheckInPage = lazyNamed(
+  () => import('./pages/admin/AdminCheckInPage'),
+  'AdminCheckInPage',
+);
+const AdminRegistrationDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminRegistrationDetailPage'),
+  'AdminRegistrationDetailPage',
+);
+const AdminRegistrationsQueuePage = lazyNamed(
+  () => import('./pages/admin/AdminRegistrationsQueuePage'),
+  'AdminRegistrationsQueuePage',
+);
+const AdminWaitlistPage = lazyNamed(
+  () => import('./pages/admin/AdminWaitlistPage'),
+  'AdminWaitlistPage',
+);
+const AdminReviewQueuePage = lazyNamed(
+  () => import('./pages/admin/AdminReviewQueuePage'),
+  'AdminReviewQueuePage',
+);
+const AdminSubmissionDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminSubmissionDetailPage'),
+  'AdminSubmissionDetailPage',
+);
+const AdminUserDetailPage = lazyNamed(
+  () => import('./pages/admin/AdminUserDetailPage'),
+  'AdminUserDetailPage',
+);
+const AdminUsersPage = lazyNamed(
+  () => import('./pages/admin/AdminUsersPage'),
+  'AdminUsersPage',
+);
+const AdminNotificationsPage = lazyNamed(
+  () => import('./pages/admin/AdminNotificationsPage'),
+  'AdminNotificationsPage',
+);
+const AdminSettingsPage = lazyNamed(
+  () => import('./pages/admin/AdminSettingsPage'),
+  'AdminSettingsPage',
+);
+const AdminHealthPage = lazyNamed(
+  () => import('./pages/admin/AdminHealthPage'),
+  'AdminHealthPage',
+);
+const AdminAuditLogsPage = lazyNamed(
+  () => import('./pages/admin/AdminAuditLogsPage'),
+  'AdminAuditLogsPage',
+);
+
+function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
+  useEffect(() => {
+    clearChunkReloadMarker(pathname);
+  }, [pathname]);
+  return null;
+}
+
+function RouteSuspense({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  return (
+    <ChunkErrorBoundary resetKey={location.pathname}>
+      <Suspense fallback={<LoadingState label="Đang tải trang..." />}>
+        <ClearChunkReloadOnMount pathname={location.pathname} />
+        {children}
+      </Suspense>
+    </ChunkErrorBoundary>
+  );
+}
 
 export function AppRoutes() {
   return (
@@ -43,7 +150,14 @@ export function AppRoutes() {
         <Route path="/" element={<Navigate to="/events" replace />} />
         <Route path="/events" element={<EventsDiscoveryPage />} />
         <Route path="/events/:eventId" element={<EventDetailPage />} />
-        <Route path="/speakers/:speakerId" element={<SpeakerPortfolioPage />} />
+        <Route
+          path="/speakers/:speakerId"
+          element={
+            <RouteSuspense>
+              <SpeakerPortfolioPage />
+            </RouteSuspense>
+          }
+        />
 
         <Route
           path="/login"
@@ -61,17 +175,54 @@ export function AppRoutes() {
             </GuestOnly>
           }
         />
-        <Route path="/verify-email" element={<VerifyEmailPage />} />
-        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/unsubscribe" element={<UnsubscribePage />} />
-        <Route path="/account-suspended" element={<AccountSuspendedPage />} />
+        <Route
+          path="/verify-email"
+          element={
+            <RouteSuspense>
+              <VerifyEmailPage />
+            </RouteSuspense>
+          }
+        />
+        <Route
+          path="/forgot-password"
+          element={
+            <RouteSuspense>
+              <ForgotPasswordPage />
+            </RouteSuspense>
+          }
+        />
+        <Route
+          path="/reset-password"
+          element={
+            <RouteSuspense>
+              <ResetPasswordPage />
+            </RouteSuspense>
+          }
+        />
+        <Route
+          path="/unsubscribe"
+          element={
+            <RouteSuspense>
+              <UnsubscribePage />
+            </RouteSuspense>
+          }
+        />
+        <Route
+          path="/account-suspended"
+          element={
+            <RouteSuspense>
+              <AccountSuspendedPage />
+            </RouteSuspense>
+          }
+        />
 
         <Route
           path="/me"
           element={
             <RequireAuth>
-              <AccountPage />
+              <RouteSuspense>
+                <AccountPage />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -79,7 +230,9 @@ export function AppRoutes() {
           path="/me/email-ownership"
           element={
             <RequireAuth>
-              <EmailOwnershipConfirmPage />
+              <RouteSuspense>
+                <EmailOwnershipConfirmPage />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -87,7 +240,9 @@ export function AppRoutes() {
           path="/me/email-change"
           element={
             <RequireAuth>
-              <EmailChangeConfirmPage />
+              <RouteSuspense>
+                <EmailChangeConfirmPage />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -95,7 +250,9 @@ export function AppRoutes() {
           path="/settings/notifications"
           element={
             <RequireAuth>
-              <AccountPage />
+              <RouteSuspense>
+                <AccountPage />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -103,7 +260,9 @@ export function AppRoutes() {
           path="/events/:eventId/apply"
           element={
             <RequireAuth>
-              <ApplyToSpeakPage />
+              <RouteSuspense>
+                <ApplyToSpeakPage />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -111,7 +270,9 @@ export function AppRoutes() {
           path="/me/participations"
           element={
             <RequireAuth>
-              <MyParticipationsPage defaultTab="registrations" />
+              <RouteSuspense>
+                <MyParticipationsPage defaultTab="registrations" />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -119,7 +280,9 @@ export function AppRoutes() {
           path="/me/registrations"
           element={
             <RequireAuth>
-              <MyParticipationsPage defaultTab="registrations" />
+              <RouteSuspense>
+                <MyParticipationsPage defaultTab="registrations" />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -127,7 +290,9 @@ export function AppRoutes() {
           path="/me/participations/:participationId/ticket"
           element={
             <RequireAuth>
-              <MyTicketPage />
+              <RouteSuspense>
+                <MyTicketPage />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -135,7 +300,9 @@ export function AppRoutes() {
           path="/me/submissions/:submissionId"
           element={
             <RequireAuth>
-              <MySubmissionDetailPage />
+              <RouteSuspense>
+                <MySubmissionDetailPage />
+              </RouteSuspense>
             </RequireAuth>
           }
         />
@@ -144,7 +311,9 @@ export function AppRoutes() {
           path="/admin/check-in"
           element={
             <RequireAdmin>
-              <AdminCheckInPage />
+              <RouteSuspense>
+                <AdminCheckInPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -152,7 +321,9 @@ export function AppRoutes() {
           path="/admin/events"
           element={
             <RequireAdmin>
-              <AdminEventsPage />
+              <RouteSuspense>
+                <AdminEventsPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -160,7 +331,9 @@ export function AppRoutes() {
           path="/admin/events/new"
           element={
             <RequireAdmin>
-              <AdminEventFormPage mode="create" />
+              <RouteSuspense>
+                <AdminEventFormPage mode="create" />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -168,7 +341,9 @@ export function AppRoutes() {
           path="/admin/events/:eventId"
           element={
             <RequireAdmin>
-              <AdminEventDetailPage />
+              <RouteSuspense>
+                <AdminEventDetailPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -176,7 +351,9 @@ export function AppRoutes() {
           path="/admin/events/:eventId/edit"
           element={
             <RequireAdmin>
-              <AdminEventFormPage mode="edit" />
+              <RouteSuspense>
+                <AdminEventFormPage mode="edit" />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -184,7 +361,9 @@ export function AppRoutes() {
           path="/admin/registrations"
           element={
             <RequireAdmin>
-              <AdminRegistrationsQueuePage />
+              <RouteSuspense>
+                <AdminRegistrationsQueuePage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -192,7 +371,9 @@ export function AppRoutes() {
           path="/admin/waitlist"
           element={
             <RequireAdmin>
-              <AdminWaitlistPage />
+              <RouteSuspense>
+                <AdminWaitlistPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -200,7 +381,9 @@ export function AppRoutes() {
           path="/admin/registrations/:registrationId"
           element={
             <RequireAdmin>
-              <AdminRegistrationDetailPage />
+              <RouteSuspense>
+                <AdminRegistrationDetailPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -208,7 +391,9 @@ export function AppRoutes() {
           path="/admin/review"
           element={
             <RequireAdmin>
-              <AdminReviewQueuePage />
+              <RouteSuspense>
+                <AdminReviewQueuePage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -216,7 +401,9 @@ export function AppRoutes() {
           path="/admin/submissions/:submissionId"
           element={
             <RequireAdmin>
-              <AdminSubmissionDetailPage />
+              <RouteSuspense>
+                <AdminSubmissionDetailPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -224,7 +411,9 @@ export function AppRoutes() {
           path="/admin/users"
           element={
             <RequireAdmin>
-              <AdminUsersPage />
+              <RouteSuspense>
+                <AdminUsersPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -232,7 +421,9 @@ export function AppRoutes() {
           path="/admin/users/:userId"
           element={
             <RequireAdmin>
-              <AdminUserDetailPage />
+              <RouteSuspense>
+                <AdminUserDetailPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -240,7 +431,9 @@ export function AppRoutes() {
           path="/admin/notifications"
           element={
             <RequireAdmin>
-              <AdminNotificationsPage />
+              <RouteSuspense>
+                <AdminNotificationsPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -248,7 +441,9 @@ export function AppRoutes() {
           path="/admin/settings"
           element={
             <RequireAdmin>
-              <AdminSettingsPage />
+              <RouteSuspense>
+                <AdminSettingsPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -256,7 +451,9 @@ export function AppRoutes() {
           path="/admin/health"
           element={
             <RequireAdmin>
-              <AdminHealthPage />
+              <RouteSuspense>
+                <AdminHealthPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />
@@ -264,7 +461,9 @@ export function AppRoutes() {
           path="/admin/audit-logs"
           element={
             <RequireAdmin>
-              <AdminAuditLogsPage />
+              <RouteSuspense>
+                <AdminAuditLogsPage />
+              </RouteSuspense>
             </RequireAdmin>
           }
         />

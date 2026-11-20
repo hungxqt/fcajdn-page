@@ -29,6 +29,7 @@ function makeEvent(status: EventStatus = 'draft'): EventView {
     registered_count: 15,
     seats_remaining: 65,
     registration_closes_at: null,
+    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
@@ -38,7 +39,8 @@ function makeEvent(status: EventStatus = 'draft'): EventView {
     speaker_materials_closes_at: null,
     max_speakers: 4,
     approved_speaker_count: 1,
-    pending_application_count: 3,
+    banner_version: '0',
+    banner: null,
     published_at: status === 'draft' ? null : '2027-01-10T00:00:00Z',
     cancelled_at: status === 'cancelled' ? '2027-01-11T00:00:00Z' : null,
     cancellation_reason: null,

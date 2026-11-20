@@ -32,6 +32,7 @@ function makeEvent(id: string, title = `Sự kiện ${id}`): EventSummaryView {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
+    registration_window: { is_open: true, closes_at: null, waitlist_available: false },
     cancellation_deadline: null,
     speaker_application_window: {
       enabled: false,
@@ -41,6 +42,8 @@ function makeEvent(id: string, title = `Sự kiện ${id}`): EventSummaryView {
     speaker_materials_closes_at: null,
     max_speakers: null,
     approved_speaker_count: 0,
+    banner_version: '0',
+    banner: null,
     published_at: '2026-11-01T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,

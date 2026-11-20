@@ -5,6 +5,7 @@ import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
 import {
   computeEffectiveSubmissionStatus,
+  fallbackStatusLabel,
   formatDateRange,
   formatEventDateTime,
   submissionStatusBadgeTone,
@@ -89,9 +90,21 @@ export function AdminEventSubmissionsTab({
                         <div className="text-xs text-subtle">{sub.applicant.email}</div>
                       </td>
                       <td>
-                        <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
-                          {submissionStatusLabel(effectiveStatus)}
-                        </Badge>
+                        <div className="flex items-center gap-1 flex-wrap">
+                          <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
+                            {submissionStatusLabel(effectiveStatus)}
+                          </Badge>
+                          {sub.attendee_fallback &&
+                          (sub.attendee_fallback.requested ||
+                            sub.attendee_fallback.intent_status !== null) ? (
+                            <Badge tone="outline">
+                              {fallbackStatusLabel(
+                                sub.attendee_fallback.effective_status ??
+                                  sub.attendee_fallback.intent_status,
+                              )}
+                            </Badge>
+                          ) : null}
+                        </div>
                       </td>
                       <td>
                         <div className="flex items-center gap-1 flex-wrap">

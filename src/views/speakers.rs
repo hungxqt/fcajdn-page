@@ -2,11 +2,12 @@
 //! Never includes PII (`email`, numeric IDs, private review/admin notes, or attendance counts).
 
 use serde::Serialize;
+use ts_rs::TS;
 use uuid::Uuid;
 
 use crate::views::speaker_submissions::SharedSlideProgramView;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct PublicSpeakerProfileView {
     pub id: Uuid,
     pub name: String,
@@ -18,19 +19,21 @@ pub struct PublicSpeakerProfileView {
     pub website_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerPortfolioEventView {
     pub id: Uuid,
     pub title: String,
+    #[ts(type = "'draft' | 'published' | 'cancelled' | 'completed'")]
     pub status: String,
     pub starts_at: String,
     pub ends_at: String,
     pub timezone: String,
+    #[ts(type = "'in_person' | 'online' | 'hybrid'")]
     pub location_type: String,
     pub venue_name: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerPortfolioTalkView {
     pub submission_id: Uuid,
     pub event: SpeakerPortfolioEventView,
@@ -44,9 +47,10 @@ pub struct SpeakerPortfolioTalkView {
     pub shared_slide: Option<SharedSlideProgramView>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, TS)]
 pub struct SpeakerPortfolioView {
     pub speaker: PublicSpeakerProfileView,
     pub talks: Vec<SpeakerPortfolioTalkView>,
+    #[ts(type = "number")]
     pub total_talks: usize,
 }
