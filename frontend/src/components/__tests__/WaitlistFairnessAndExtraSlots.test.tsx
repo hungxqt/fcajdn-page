@@ -309,7 +309,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
 
     expect(await screen.findByText('Chờ duyệt suất bổ sung')).toBeInTheDocument();
     expect(screen.getByText(EXTRA_SLOT_PENDING_NOTICE)).toBeInTheDocument();
-    expect(screen.getByText('0 / 50')).toBeInTheDocument();
+    expect(screen.getByText('Còn 0/50 chỗ')).toBeInTheDocument();
     expect(screen.queryByText(/Xem vé trong Tham gia của tôi/i)).not.toBeInTheDocument();
     expect(firstRender.container.querySelector('[style]')).toBeNull();
     firstRender.unmount();
@@ -324,11 +324,11 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Đăng ký tham dự' }));
-    const reasonBox = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Đăng ký' }))[0]);
+    const reasonBox = await screen.findByLabelText(/Lý do tham gia/i);
     const enteredReason = 'Tôi muốn trao đổi kinh nghiệm tối ưu bộ nhớ trong dịch vụ Rust.';
     fireEvent.change(reasonBox, { target: { value: enteredReason } });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đơn đăng ký' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đăng ký' }));
 
     const joinWaitlistBtn = await screen.findByRole('button', { name: 'Vào danh sách chờ' });
     expect(screen.getByDisplayValue(enteredReason)).toBeInTheDocument();

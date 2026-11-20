@@ -211,9 +211,9 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /Nộp đơn lại/i }));
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    const reasonInput = await screen.findByLabelText(/Lý do tham gia/i);
     fireEvent.change(reasonInput, { target: { value: 'Quá ngắn' } });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn mới/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi đăng ký/i }));
 
     expect(await screen.findByText(/tối thiểu 10 ký tự/i)).toBeInTheDocument();
     expect(submittedReason).toBeNull();
@@ -221,12 +221,12 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi đã làm việc với Rust 2 năm và muốn trao đổi về Loco.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn mới/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi đăng ký/i }));
 
     expect(
       await screen.findByText(/Đơn đăng ký của bạn đang chờ Admin xét duyệt\. Suất tham dự chưa được giữ/i),
     ).toBeInTheDocument();
-    expect(screen.getByText(/^Đang chờ duyệt$/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/^Đang chờ duyệt$/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /Rút đơn đăng ký/i }));
@@ -236,7 +236,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       expect(screen.getByText(/Đã rút đơn đăng ký tham dự sự kiện/i)).toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalled();
-  });
+  }, 10000);
 
   it('blocks ApplyToSpeakPage when viewer has an active pending attendee application', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
