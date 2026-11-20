@@ -489,6 +489,7 @@ impl World {
         })
     }
 
+    #[allow(dead_code)]
     fn set_capacity(&self, event_pid: &str, capacity: i32) -> Job {
         let (ctx, admin, pid) = (
             self.ctx.clone(),
@@ -1590,7 +1591,7 @@ async fn tc_app_12_concurrent_withdraw_vs_approve() {
 #[serial]
 async fn tc_app_13_14_reapply_never_reactivates_and_enforces_limit() {
     let w = world().await;
-    let admin = actor_of(&w.admin);
+    let _admin = actor_of(&w.admin);
     let users = w.users("u13-", 2).await;
     let (pid, id) = w.event(10, &[], &[]).await;
 

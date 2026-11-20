@@ -10,7 +10,7 @@ use serial_test::serial;
 
 use super::v17_kit::{
     admin, assert_invariant, event_row, exec, get, outbox_count, patch, post, published, scalar,
-    seed_cancelled_attempts, seed_registered, suspend, user, Reply, REASON,
+    seed_cancelled_attempts, seed_registered, suspend, user, Reply,
 };
 
 const FALLBACK_REASON: &str = "Nếu không được trình bày, tôi vẫn muốn tham dự để thảo luận.";

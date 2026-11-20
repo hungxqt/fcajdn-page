@@ -326,7 +326,7 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
         let applicant = create_user(&ctx, "ar-app@example.test", TEST_PASSWORD, true).await;
         let app_token = login(&request, "ar-app@example.test", TEST_PASSWORD).await;
         let seat_holder = create_user(&ctx, "ar-seat@example.test", TEST_PASSWORD, true).await;
-        let seat_token = login(&request, "ar-seat@example.test", TEST_PASSWORD).await;
+        let _seat_token = login(&request, "ar-seat@example.test", TEST_PASSWORD).await;
 
         // Past tracked completed event where `applicant` was a no-show and `seat_holder` checked in.
         let past_pid = insert_event(
