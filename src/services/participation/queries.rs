@@ -17,7 +17,9 @@ use crate::{
     extractors::listing::{invalid_sort, parse_vn_search_patterns, PageParams},
     models::{
         _entities::{speaker_submissions, users},
-        attendee_applications::{pending_age_and_stalled, Model as AttendeeAppModel},
+        attendee_applications::{
+            applicant_visible_status_condition, pending_age_and_stalled, Model as AttendeeAppModel,
+        },
         event_check_ins::{self, UserAttendanceSummary},
         event_extra_slot_allocations::{
             Model as ExtraSlotModel, STATUS_ALLOCATED, STATUS_CONSUMED,
@@ -28,7 +30,7 @@ use crate::{
         },
         events::{self, EventStatus},
     },
-    services::{fetch_page, waitlist},
+    services::fetch_page,
     settings::AppSettings,
 };
 
@@ -183,6 +185,7 @@ pub async fn list_mine_with_applications(
 ) -> Result<PageResponse<MyApplicationRow>, AppError> {
     let mut select = event_participations::Entity::find()
         .join(JoinType::InnerJoin, ParticipationRelation::Events.def())
+        .join(JoinType::LeftJoin, attendee_application_relation())
         .filter(
             event_participations::Column::ParticipationType
                 .eq(ParticipationType::Attendee.as_str()),
@@ -190,7 +193,7 @@ pub async fn list_mine_with_applications(
         .filter(event_participations::Column::UserId.eq(actor.id));
 
     if let Some(status) = filter.status {
-        select = select.filter(event_participations::Column::Status.eq(status.as_str()));
+        select = select.filter(applicant_visible_status_condition(status));
     }
     if let Some(event_pid) = filter.event_id {
         select = select.filter(events::Column::Pid.eq(event_pid));
@@ -232,16 +235,6 @@ pub async fn list_mine_with_applications(
     let apps_by_part_id =
         AttendeeAppModel::find_map_by_participation_ids(&ctx.db, &part_ids).await?;
     let source_pids = source_submission_pids(&ctx.db, apps_by_part_id.values()).await?;
-    // Waiting-list positions only matter for the actor's own waitlisted rows of published events.
-    let waitlisted_event_ids: Vec<i64> = fetched
-        .page
-        .iter()
-        .filter(|r| r.status == RegistrationStatus::Waitlisted.as_str())
-        .map(|r| r.event_id)
-        .collect();
-    let positions = waitlist::fifo_positions_for_events(&ctx.db, &waitlisted_event_ids).await?;
-    let actor_active = actor.status == AccountStatus::Active;
-
     let mut rows = Vec::with_capacity(fetched.page.len());
     for part in fetched.page {
         let event = by_event_id
@@ -253,17 +246,12 @@ pub async fn list_mine_with_applications(
             .as_ref()
             .and_then(|a| a.source_speaker_submission_id)
             .and_then(|id| source_pids.get(&id).copied());
-        let waitlist_position = if actor_active && waitlist::position_applies(&part, &event) {
-            positions.get(&part.id).copied()
-        } else {
-            None
-        };
         rows.push(MyApplicationRow {
             participation: part,
             application,
             event,
             source_submission_pid,
-            waitlist_position,
+            waitlist_position: None,
         });
     }
 
@@ -299,17 +287,12 @@ pub async fn get_mine_with_application(
             .map(|s| s.pid),
         None => None,
     };
-    let waitlist_position = if actor.status == AccountStatus::Active {
-        waitlist::waitlist_position_for_event(&ctx.db, &part, &event).await?
-    } else {
-        None
-    };
     Ok(MyApplicationRow {
         participation: part,
         application,
         event,
         source_submission_pid,
-        waitlist_position,
+        waitlist_position: None,
     })
 }
 
@@ -769,16 +752,15 @@ impl ApproveBlockReason {
     }
 }
 
-/// Compute `(can_approve, can_approve_with_priority_override, approve_blocked_reason)` matching
-/// `API-50` two-ledger + priority server enforcement (`8.24.3`).
+/// Compute `(can_approve, can_approve_with_priority_override, approve_blocked_reason)` matching the
+/// curated `API-50` rules: approval is never blocked by capacity or review order (those only
+/// produce `409 confirmation_required`), so the priority-override flag is always `false`.
 #[must_use]
 pub fn compute_review_hints(
     admin: &Actor,
     applicant: &users::Model,
     part: &event_participations::Model,
     event: &events::Model,
-    has_allocated_extra_slot: bool,
-    priority_rank: Option<i64>,
     now: DateTime<Utc>,
 ) -> (bool, bool, Option<ApproveBlockReason>) {
     if !policies::can_review_attendee_application(admin, applicant.id) {
@@ -796,15 +778,6 @@ pub fn compute_review_hints(
     if applicant.account_status().ok() != Some(AccountStatus::Active) {
         return (false, false, Some(ApproveBlockReason::ApplicantNotActive));
     }
-    if has_allocated_extra_slot {
-        return (true, false, None);
-    }
-    if event.general_registered_count >= event.capacity {
-        return (false, false, Some(ApproveBlockReason::EventFull));
-    }
-    if priority_rank.is_some_and(|r| r > 1) {
-        return (false, true, Some(ApproveBlockReason::PriorityAhead));
-    }
     (true, false, None)
 }
 
@@ -817,7 +790,7 @@ pub fn compute_approve_block_reason(
     event: &events::Model,
     now: DateTime<Utc>,
 ) -> Option<ApproveBlockReason> {
-    compute_review_hints(admin, applicant, part, event, false, None, now).2
+    compute_review_hints(admin, applicant, part, event, now).2
 }
 
 /// Advisory `can_reject` matching API-51 rules (published events remain rejectable after `starts_at`).
@@ -1096,10 +1069,6 @@ async fn hydrate_admin_application_rows(
         let has_active_db_extra_slot = extra_slot
             .as_ref()
             .is_some_and(|a| matches!(a.status.as_str(), STATUS_ALLOCATED | STATUS_CONSUMED));
-        let has_live_allocated_extra_slot = extra_slot
-            .as_ref()
-            .is_some_and(|a| a.status == STATUS_ALLOCATED)
-            && event.is_live_published(now);
 
         let queue_category = QueueCategory::classify(
             part.capacity_source.as_deref(),
@@ -1130,15 +1099,7 @@ async fn hydrate_admin_application_rows(
             event.open_general_review_slots_at(now, eligible_general_pending_count);
 
         let (can_approve, can_approve_with_priority_override, approve_blocked_reason) =
-            compute_review_hints(
-                actor,
-                &applicant,
-                &part,
-                &event,
-                has_live_allocated_extra_slot,
-                priority_rank,
-                now,
-            );
+            compute_review_hints(actor, &applicant, &part, &event, now);
         let can_reject = can_reject_application(actor, applicant.id, &part, &event);
 
         rows.push(AdminApplicationRow {

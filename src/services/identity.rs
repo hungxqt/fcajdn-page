@@ -42,7 +42,7 @@ use crate::{
             profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
         },
     },
-    services::{begin_locking_tx, email_ownership_policies, outbox, participation, tokens},
+    services::{begin_locking_tx, email_ownership_policies, participation, tokens},
     settings::AppSettings,
     workers::auth_email::{enqueue_auth_email, AuthEmailArgs, AuthEmailKind},
 };
@@ -1582,7 +1582,6 @@ pub async fn deactivate_account(
         };
 
         // Step B: Cancel/withdraw active participations on upcoming published events (`starts_at > tx_now`).
-        let mut outbox_ids = Vec::new();
         for mut ev in locked_events {
             if ev.status != EventStatus::Published.as_str() || ev.starts_at <= tx_now_utc {
                 continue;
@@ -1598,11 +1597,10 @@ pub async fn deactivate_account(
             for part in active_parts {
                 match part.participation_type.as_str() {
                     "attendee" => {
-                        let promoted = participation::deactivate_attendee_participation_in_tx(
-                            &tx, &mut ev, part, tx_now_utc, tx_now,
+                        participation::deactivate_attendee_participation_in_tx(
+                            &tx, &mut ev, part, tx_now_utc,
                         )
                         .await?;
-                        outbox_ids.extend(promoted);
                     }
                     "speaker" => {
                         withdraw_speaker_participation_in_tx(&tx, &mut ev, part, tx_now).await?;
@@ -1750,9 +1748,6 @@ pub async fn deactivate_account(
         am.update(&tx).await?;
 
         tx.commit().await?;
-        for outbox_id in outbox_ids {
-            outbox::enqueue_after_commit(ctx, outbox_id).await;
-        }
         return Ok(());
     }
 

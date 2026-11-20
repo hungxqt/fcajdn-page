@@ -33,10 +33,10 @@ const MINIO_REGION: &str = "us-east-1";
 const MINIO_KEY: &str = "minioadmin";
 const PDF_CONTENT_TYPE: &str = "application/pdf";
 
-struct EnvGuard(Vec<(&'static str, Option<String>)>);
+pub(crate) struct EnvGuard(Vec<(&'static str, Option<String>)>);
 
 impl EnvGuard {
-    fn minio_test() -> Self {
+    pub(crate) fn minio_test() -> Self {
         let pairs = [
             ("STORAGE_ENDPOINT", Some(MINIO_ENDPOINT)),
             ("STORAGE_BUCKET", Some(MINIO_BUCKET)),
@@ -79,7 +79,7 @@ fn valid_pdf_bytes(marker: &str) -> Vec<u8> {
         .into_bytes()
 }
 
-async fn upload_active_pdf(
+pub(crate) async fn upload_active_pdf(
     server: &TestServer,
     http: &reqwest::Client,
     speaker_token: &str,
@@ -126,7 +126,7 @@ async fn upload_active_pdf(
     file_pid
 }
 
-async fn cleanup_submission_objects(ctx: &AppContext) {
+pub(crate) async fn cleanup_submission_objects(ctx: &AppContext) {
     let files = SubmissionFileEntity::find().all(&ctx.db).await.unwrap();
     for f in files {
         let _ = ctx.storage.delete(Path::new(&f.object_key)).await;

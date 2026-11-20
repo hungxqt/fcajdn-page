@@ -75,6 +75,16 @@ pub fn can_view_online_url(is_admin: bool, viewer_participation: Option<(&str, &
     )
 }
 
+/// [`can_view_online_url`] for a viewer who may hold an attendee and a speaker participation at
+/// once: any admission-granting row is enough (`(type, applicant-visible status)` pairs).
+#[must_use]
+pub fn can_view_online_url_any(is_admin: bool, viewer_participations: &[(&str, &str)]) -> bool {
+    is_admin
+        || viewer_participations
+            .iter()
+            .any(|p| can_view_online_url(false, Some(*p)))
+}
+
 /// Own participation (`/me/registrations/*`, `/me/speaker-submissions/*`): strictly owner-only.
 /// Global role never bypasses ownership on `/me/*` endpoints (design 7.10, BL-06 / V43).
 #[must_use]

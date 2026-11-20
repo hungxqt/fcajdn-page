@@ -11,6 +11,7 @@ use crate::{
     errors::AppError,
     models::{
         _entities::{attendee_applications, event_participations, events, users},
+        attendee_applications::applicant_visible_status,
         event_check_ins::UserAttendanceSummary,
         event_extra_slot_allocations::Model as ExtraSlotModel,
         event_participations::{effective_attendee_status, RegistrationStatus},
@@ -57,7 +58,6 @@ pub struct MyRegistrationApplicationView {
     pub waitlisted_at: Option<String>,
     pub promoted_at: Option<String>,
     pub reviewed_at: Option<String>,
-    pub review_note: Option<String>,
 }
 
 /// Compute `registered_at` (confirmation timestamp, design 8.7.1 & 8.6.6):
@@ -109,16 +109,19 @@ impl RegistrationView {
         source_submission_pid: Option<Uuid>,
         waitlist_position: Option<i64>,
     ) -> Result<Self, AppError> {
-        let reg_status: RegistrationStatus = registration.status.parse()?;
+        let stored_status: RegistrationStatus = registration.status.parse()?;
+        // INV-08: a rejection the applicant has not been e-mailed about is reported as pending.
+        let reg_status = applicant_visible_status(
+            stored_status,
+            application.and_then(|a| a.rejection_notified_at),
+        );
+        let masked = reg_status != stored_status;
         let event_status: EventStatus = event.status.parse()?;
+        // No cancellation deadline in the curated model: a person may cancel until the event starts.
         let can_cancel_until = match reg_status {
-            // A waitlisted entry can be left (API-20, T9) until the event starts, like T4.
-            RegistrationStatus::Waitlisted | RegistrationStatus::Pending => {
-                Some(rfc3339(event.starts_at))
-            }
-            RegistrationStatus::Registered => Some(rfc3339(
-                event.cancellation_deadline.unwrap_or(event.starts_at),
-            )),
+            RegistrationStatus::Waitlisted
+            | RegistrationStatus::Pending
+            | RegistrationStatus::Registered => Some(rfc3339(event.starts_at)),
             RegistrationStatus::Rejected | RegistrationStatus::Cancelled => None,
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
@@ -127,12 +130,15 @@ impl RegistrationView {
             source_speaker_submission_id: source_submission_pid,
             waitlisted_at: app.waitlisted_at.map(rfc3339),
             promoted_at: app.promoted_at.map(rfc3339),
-            reviewed_at: app.reviewed_at.map(rfc3339),
-            review_note: app.review_note.clone(),
+            reviewed_at: if masked {
+                None
+            } else {
+                app.reviewed_at.map(rfc3339)
+            },
         });
         Ok(Self {
             id: registration.pid,
-            status: registration.status.clone(),
+            status: reg_status.as_str().to_string(),
             effective_status: effective_attendee_status(
                 reg_status,
                 event_status,

@@ -923,6 +923,18 @@ impl Model {
         self.status.parse()
     }
 
+    /// The counters a soft-limit warning needs (`over_target`, `over_room`, `over_speaker_limit`).
+    #[must_use]
+    pub const fn capacity_counts(&self) -> CapacityCounts {
+        CapacityCounts {
+            capacity: self.capacity,
+            registered_count: self.registered_count,
+            venue_capacity_limit: self.venue_capacity_limit,
+            approved_speaker_count: self.approved_speaker_count,
+            max_speakers: self.max_speakers,
+        }
+    }
+
     /// The event's location type as an enum.
     ///
     /// # Errors

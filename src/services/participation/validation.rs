@@ -7,7 +7,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
     extractors::valid_json::clean_multi_line,
-    models::{attendee_applications::APPROVAL_OVERRIDE_REASON_MAX_LENGTH, events::EventStatus},
+    models::events::EventStatus,
     settings::RegistrationSettings,
 };
 
@@ -166,39 +166,6 @@ pub(crate) fn normalize_required_review_note(
         ));
     }
     Ok(cleaned)
-}
-
-pub(super) fn normalize_optional_approval_override_reason(
-    raw: Option<String>,
-) -> Result<Option<String>, AppError> {
-    let Some(text) = raw else {
-        return Ok(None);
-    };
-    let cleaned = clean_multi_line(&text).map_err(|_| {
-        AppError::validation(
-            "override_reason",
-            "contains_nul",
-            "Giá trị không được chứa ký tự NUL.",
-        )
-    })?;
-    if cleaned.is_empty() {
-        return Ok(None);
-    }
-    if cleaned.chars().count() > APPROVAL_OVERRIDE_REASON_MAX_LENGTH {
-        return Err(AppError::validation_with_params(
-            "override_reason",
-            "length",
-            &format!(
-                "Lý do duyệt vượt thứ tự ưu tiên tối đa {} ký tự.",
-                APPROVAL_OVERRIDE_REASON_MAX_LENGTH
-            ),
-            json!({
-                "min": 1,
-                "max": APPROVAL_OVERRIDE_REASON_MAX_LENGTH,
-            }),
-        ));
-    }
-    Ok(Some(cleaned))
 }
 
 pub(super) fn ensure_active_review_admin(actor: &Actor) -> Result<(), AppError> {

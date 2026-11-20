@@ -118,9 +118,41 @@ pub struct ViewerParticipationView {
     pub waitlist_position: Option<i64>,
 }
 
+/// The viewer's attendee and speaker participations for one event (they are independent, `INV-03`).
+#[derive(Debug, Clone, Default)]
+pub struct ViewerParticipations {
+    pub attendee: Option<ViewerParticipationView>,
+    pub speaker: Option<ViewerParticipationView>,
+}
+
+impl ViewerParticipations {
+    /// The single participation legacy clients read from `viewer.participation`: an approved
+    /// speaker first (its QR is the only valid ticket), then the attendee side, then the speaker side.
+    #[must_use]
+    pub fn primary(&self) -> Option<&ViewerParticipationView> {
+        match (&self.attendee, &self.speaker) {
+            (_, Some(s)) if s.status == "approved" => Some(s),
+            (Some(a), _) => Some(a),
+            (None, s) => s.as_ref(),
+        }
+    }
+
+    /// `(type, applicant-visible status)` pairs for the admission-granting policies.
+    #[must_use]
+    pub fn pairs(&self) -> Vec<(&str, &str)> {
+        [&self.attendee, &self.speaker]
+            .into_iter()
+            .flatten()
+            .map(|p| (p.kind.as_str(), p.status.as_str()))
+            .collect()
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct ViewerView {
     pub participation: Option<ViewerParticipationView>,
+    pub attendee_participation: Option<ViewerParticipationView>,
+    pub speaker_participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
     /// v1.7: `waitlist_available`, no active participation and an active actor.
     pub can_join_waitlist: bool,
@@ -161,17 +193,13 @@ impl EventView {
     pub fn new(
         event: &events::Model,
         viewer_is_admin: bool,
-        viewer_participation: Option<ViewerParticipationView>,
+        viewer_participations: ViewerParticipations,
         is_guest: bool,
         waitlist_available: bool,
         can_join_waitlist: bool,
     ) -> Self {
-        let show_online_url = policies::can_view_online_url(
-            viewer_is_admin,
-            viewer_participation
-                .as_ref()
-                .map(|p| (p.kind.as_str(), p.status.as_str())),
-        );
+        let show_online_url =
+            policies::can_view_online_url_any(viewer_is_admin, &viewer_participations.pairs());
 
         let now = Utc::now();
         let registration_window = build_registration_window(event, now, waitlist_available);
@@ -181,7 +209,9 @@ impl EventView {
             None
         } else {
             Some(ViewerView {
-                participation: viewer_participation,
+                participation: viewer_participations.primary().cloned(),
+                attendee_participation: viewer_participations.attendee.clone(),
+                speaker_participation: viewer_participations.speaker.clone(),
                 can_manage: viewer_is_admin,
                 can_join_waitlist,
             })
@@ -349,7 +379,14 @@ impl AdminEventView {
     pub fn from_counts(event: &events::Model, counts: AdminEventCounts) -> Self {
         let now = Utc::now();
         Self {
-            event: EventView::new(event, true, None, false, counts.waitlist_available, false),
+            event: EventView::new(
+                event,
+                true,
+                ViewerParticipations::default(),
+                false,
+                counts.waitlist_available,
+                false,
+            ),
             venue_capacity_limit: Some(event.venue_capacity_limit),
             general_registered_count: event.general_registered_count,
             extra_registered_count: event.extra_registered_count,

@@ -20,11 +20,10 @@ use crate::{
             CapacityAuditSource, Model as CapacityAuditModel, NewCapacityAudit,
             DEFAULT_EVENT_UPDATE_REASON,
         },
-        event_extra_slot_allocations::Model as ExtraSlotModel,
         events::{ActiveModel, CloneEventInput, Entity, EventStatus, Model},
         speaker_submissions,
     },
-    services::{begin_locking_tx, outbox, waitlist},
+    services::{begin_locking_tx, outbox},
     settings::AppSettings,
 };
 
@@ -114,7 +113,7 @@ pub async fn admin_increase_capacity(
     let cleaned_reason = normalize_capacity_reason("reason", reason)?;
     let tx = begin_locking_tx(&ctx.db).await?;
     let guarded = lock_and_guard(&tx, actor, event_pid).await?;
-    let (event, _, _) = apply_capacity_adjustment_in_tx(
+    let (event, _) = apply_capacity_adjustment_in_tx(
         &tx,
         &settings,
         guarded.event,
@@ -288,7 +287,7 @@ pub async fn apply_capacity_adjustment_in_tx(
     new_capacity: i32,
     new_venue_limit: Option<i32>,
     reason: &str,
-) -> Result<(Model, i32, Vec<i64>), AppError> {
+) -> Result<(Model, i32), AppError> {
     let starts_at = event.starts_at.to_utc();
     validate_capacity_adjustment_guards(
         &event,
@@ -303,7 +302,7 @@ pub async fn apply_capacity_adjustment_in_tx(
     let previous_capacity = event.capacity;
     let previous_venue_limit = Some(event.venue_capacity_limit);
     if new_capacity == previous_capacity && new_venue_limit == previous_venue_limit {
-        return Ok((event, 0, Vec::new()));
+        return Ok((event, 0));
     }
 
     let general_snapshot = event.general_registered_count;
@@ -315,12 +314,8 @@ pub async fn apply_capacity_adjustment_in_tx(
     am.venue_capacity_limit = Set(new_venue_limit.unwrap_or(settings.waitlist.max_venue_capacity));
     let updated_event = am.update(tx).await?;
 
-    let promoted_ids = if updated_event.is_live_published(Utc::now()) {
-        waitlist::auto_promote_fifo_in_tx(tx, &updated_event).await?
-    } else {
-        Vec::new()
-    };
-    let auto_promoted_count = i32::try_from(promoted_ids.len()).unwrap_or(i32::MAX);
+    // Capacity is advisory in the curated model: nothing is ever promoted automatically (`INV-06`).
+    let auto_promoted_count = 0_i32;
 
     CapacityAuditModel::record_in_tx(
         tx,
@@ -342,7 +337,7 @@ pub async fn apply_capacity_adjustment_in_tx(
     )
     .await?;
 
-    Ok((updated_event, auto_promoted_count, promoted_ids))
+    Ok((updated_event, auto_promoted_count))
 }
 
 /// Patch an event (FR-EVT-04, v1.10 `FR-CAP-01..05`, `FR-FAIR-06.4`).
@@ -556,15 +551,8 @@ pub async fn update(
     }
 
     let event = am.update(&tx).await?;
-    // v1.10 (`FR-CAP-05`, `FR-FAIR-06.4`): run `auto_fifo` whenever the updated event is live
-    // `published` (`now < starts_at`), covering both normal capacity increases and rescheduling
-    // `starts_at` into the future.
-    let promoted_ids = if event.is_live_published(Utc::now()) {
-        waitlist::auto_promote_fifo_in_tx(&tx, &event).await?
-    } else {
-        Vec::new()
-    };
-    let auto_promoted_count = i32::try_from(promoted_ids.len()).unwrap_or(i32::MAX);
+    // Capacity is advisory in the curated model: nothing is ever promoted automatically (`INV-06`).
+    let auto_promoted_count = 0_i32;
 
     if capacity_or_venue_changed {
         let audit_reason = cleaned_cap_reason
@@ -598,9 +586,6 @@ pub async fn update(
         None
     };
     tx.commit().await?;
-    for id in promoted_ids {
-        outbox::enqueue_after_commit(ctx, id).await;
-    }
     if let Some(id) = schedule_changed_outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
@@ -763,7 +748,6 @@ pub async fn cancel(
         }
         EventStatus::Published => {}
     }
-    ExtraSlotModel::void_allocated_for_event_cancelled_in_tx(&tx, g.event.id).await?;
     let audit_reason = reason.clone();
     let event = g
         .event
@@ -817,7 +801,7 @@ pub async fn adjust_capacity(
     let tx = begin_locking_tx(&ctx.db).await?;
     let g = lock_and_guard(&tx, actor, event_pid).await?;
     let merged_venue_limit = venue_capacity_limit.unwrap_or(Some(g.event.venue_capacity_limit));
-    let (updated_event, auto_promoted_count, promoted_ids) = apply_capacity_adjustment_in_tx(
+    let (updated_event, auto_promoted_count) = apply_capacity_adjustment_in_tx(
         &tx,
         &settings,
         g.event,
@@ -830,9 +814,6 @@ pub async fn adjust_capacity(
     )
     .await?;
     tx.commit().await?;
-    for id in promoted_ids {
-        outbox::enqueue_after_commit(ctx, id).await;
-    }
 
     tracing::info!(
         event_pid = %updated_event.pid,

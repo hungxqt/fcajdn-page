@@ -596,12 +596,12 @@ pub async fn join_in_tx(
 
     let participations =
         event_participations::Model::find_all_for_update(tx, event.id, actor.id).await?;
-    let attendee_attempts = participation::check_attendee_conflicts(tx, &participations).await?;
-    if attendee_attempts >= settings.max_applications_per_event {
-        return Err(AppError::ApplicationLimitReached {
-            limit: settings.max_applications_per_event,
-        });
-    }
+    participation::check_curated_attendee_conflicts(
+        tx,
+        &participations,
+        settings.max_applications_per_event,
+    )
+    .await?;
 
     // Bypass Guard (D3, v1.10 `FR-FAIR-03`): only a full general ledger or a non-empty eligible
     // waiting list accepts joins.

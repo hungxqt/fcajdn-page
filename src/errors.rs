@@ -119,6 +119,9 @@ pub enum AppError {
     /// 409 `profile_incomplete`. `missing_fields` becomes `errors.missing_fields`
     /// (API-17 and API-21 require a complete applicant profile).
     ProfileIncomplete { missing_fields: Vec<&'static str> },
+    /// 409 `confirmation_required`: the action would exceed a soft limit (target, room or speaker
+    /// limit); repeat it with `confirm_over_limit = true`. `warnings` becomes `errors.warnings`.
+    ConfirmationRequired { warnings: Vec<&'static str> },
     /// 409 `participation_conflict`. Present fields populate `errors.{participation_type,registration_id,submission_id}`.
     ParticipationConflict {
         participation_type: Option<&'static str>,
@@ -321,6 +324,7 @@ impl AppError {
             | Self::InvalidStateTransition { .. }
             | Self::ParticipationConflict { .. }
             | Self::ProfileIncomplete { .. }
+            | Self::ConfirmationRequired { .. }
             | Self::EventNotOpenForSpeakerApplications { .. }
             | Self::SubmissionNotPending { .. }
             | Self::WithdrawalWindowClosed
@@ -428,6 +432,7 @@ impl AppError {
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
             Self::ParticipationConflict { .. } => "participation_conflict",
             Self::ProfileIncomplete { .. } => "profile_incomplete",
+            Self::ConfirmationRequired { .. } => "confirmation_required",
             Self::EventNotOpenForSpeakerApplications { .. } => {
                 "event_not_open_for_speaker_applications"
             }
@@ -564,6 +569,9 @@ impl AppError {
             }
             Self::ProfileIncomplete { .. } => {
                 "Vui lòng hoàn thiện hồ sơ cá nhân trước khi đăng ký."
+            }
+            Self::ConfirmationRequired { .. } => {
+                "Thao tác này vượt giới hạn mục tiêu; cần xác nhận để tiếp tục."
             }
             Self::EventNotOpenForSpeakerApplications { .. } => {
                 "Sự kiện hiện không nhận đăng ký diễn giả."
@@ -898,6 +906,9 @@ impl From<AppError> for loco_rs::Error {
                     }
                     AppError::ProfileIncomplete { missing_fields } => {
                         Some(json!({ "missing_fields": missing_fields }))
+                    }
+                    AppError::ConfirmationRequired { warnings } => {
+                        Some(json!({ "warnings": warnings }))
                     }
                     AppError::EventNotOpenForRegistration { reason } => {
                         Some(json!({ "reason": reason }))
@@ -1760,6 +1771,13 @@ mod tests {
                 },
                 StatusCode::CONFLICT,
                 "profile_incomplete",
+            ),
+            (
+                AppError::ConfirmationRequired {
+                    warnings: vec!["over_target"],
+                },
+                StatusCode::CONFLICT,
+                "confirmation_required",
             ),
             (
                 AppError::EventNotOpenForSpeakerApplications { reason: "closed" },
