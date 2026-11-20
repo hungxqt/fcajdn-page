@@ -1723,7 +1723,7 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
         let ob_approve1 = ob_approve1.unwrap();
 
         let tx = begin_locking_tx(&ctx.db).await.unwrap();
-        let (_, ob_reject2) = participation::reject_in_tx_with_outbox(
+        participation::reject_in_tx(
             &tx,
             &admin,
             &reg_settings,
@@ -1733,10 +1733,8 @@ async fn single_recipient_dispatch_creates_one_email_for_received_and_reviewed_w
         .await
         .unwrap();
         tx.commit().await.unwrap();
-        let ob_reject2 = ob_reject2.unwrap();
 
         perform(&queue_down(ctx), ob_approve1).await;
-        perform(&queue_down(ctx), ob_reject2).await;
 
         let emails = email_notifications::Entity::find()
             .filter(email_notifications::Column::EventId.eq(event_id))

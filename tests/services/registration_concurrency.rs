@@ -460,16 +460,9 @@ impl World {
             note.map(ToString::to_string),
         );
         Box::pin(async move {
-            registrations::approve_v110(
-                &ctx,
-                &admin,
-                &pid,
-                note,
-                true,
-                Some("Concurrent capacity test override".to_string()),
-            )
-            .await
-            .map(|o| Some(o.participation.pid.to_string()))
+            registrations::approve_confirmed(&ctx, &admin, &pid, note, true)
+                .await
+                .map(|o| Some(o.participation.pid.to_string()))
         })
     }
 
@@ -1419,13 +1412,12 @@ async fn tc_app_04_05_06_20_approve_reject_idempotency_and_self_review() {
         .await
         .expect_err("self-approve forbidden");
     assert_eq!(self_app.code(), "forbidden");
-    let adm_approved = registrations::approve_v110(
+    let adm_approved = registrations::approve_confirmed(
         &w.ctx,
         &admins[1],
         &p_adm0.pid.to_string(),
         Some("LGTM".into()),
         true,
-        Some("test: approve admin's own app out of order".to_string()),
     )
     .await
     .unwrap();
@@ -1524,16 +1516,9 @@ async fn tc_app_07_08_withdraw_and_cancel_transitions() {
         .unwrap();
 
     // Approve p1 so registered_count = 1 (out of FIFO order, needs override).
-    registrations::approve_v110(
-        &w.ctx,
-        &admin,
-        &p1.pid.to_string(),
-        None,
-        true,
-        Some("test: approve out of order".to_string()),
-    )
-    .await
-    .unwrap();
+    registrations::approve_confirmed(&w.ctx, &admin, &p1.pid.to_string(), None, true)
+        .await
+        .unwrap();
     // Reject p2.
     registrations::reject(&w.ctx, &admin, &p2.pid.to_string(), "Not selected")
         .await
@@ -2072,16 +2057,9 @@ async fn tc_app_19_21_22_23_windows_suspension_queues_and_counts() {
         registrations::apply(&w.ctx, &actor_of(&reactivated_u2), &ev2_pid, VALID_REASON)
             .await
             .unwrap();
-    registrations::approve_v110(
-        &w.ctx,
-        &admin,
-        &re_part.pid.to_string(),
-        None,
-        true,
-        Some("Reactivated applicant test override".to_string()),
-    )
-    .await
-    .unwrap();
+    registrations::approve_confirmed(&w.ctx, &admin, &re_part.pid.to_string(), None, true)
+        .await
+        .unwrap();
     let my_page_after = registrations::list_mine_with_applications(
         &w.ctx,
         &users[2],
