@@ -179,6 +179,133 @@ pub fn missing_profile_fields(violations: &[ProfileViolation]) -> Vec<&'static s
         .map(|v| v.field)
         .collect()
 }
+/// A partial update of the profile columns (`PATCH /api/v1/me`). Each slot is `None` when the
+/// field was absent (unchanged), `Some(None)` for `null` and `Some(Some(text))` for a value; `null`,
+/// an empty string and whitespace all clear the column. Completeness is not checked here (the
+/// gate on `API-17`/`API-21` does that), only the shape of the values that were sent.
+#[derive(Debug, Default, Clone)]
+pub struct ProfilePatch {
+    pub occupation_status: Option<Option<String>>,
+    pub school_name: Option<Option<String>>,
+    pub cloud_experience_band: Option<Option<String>>,
+    pub job_title: Option<Option<String>>,
+    pub company_name: Option<Option<String>>,
+    pub linkedin_url: Option<Option<String>>,
+    pub facebook_url: Option<Option<String>>,
+}
+
+/// Trimmed value to store: empty becomes `None` (NULL).
+fn cleaned(slot: &Option<String>) -> Option<String> {
+    slot.as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+}
+
+impl ProfilePatch {
+    /// `true` when no profile field was sent.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.occupation_status.is_none()
+            && self.school_name.is_none()
+            && self.cloud_experience_band.is_none()
+            && self.job_title.is_none()
+            && self.company_name.is_none()
+            && self.linkedin_url.is_none()
+            && self.facebook_url.is_none()
+    }
+
+    fn pick<'a>(slot: &'a Option<Option<String>>, current: &'a Option<String>) -> Option<&'a str> {
+        match slot {
+            Some(sent) => sent.as_deref(),
+            None => current.as_deref(),
+        }
+    }
+
+    /// Rule violations of the fields that were sent, judged against the profile the user would
+    /// have after the patch. `required` is never reported here (clearing is allowed).
+    #[must_use]
+    pub fn violations(&self, user: &Model) -> Vec<ProfileViolation> {
+        let merged = ProfileFields {
+            occupation_status: Self::pick(&self.occupation_status, &user.occupation_status),
+            school_name: Self::pick(&self.school_name, &user.school_name),
+            cloud_experience_band: Self::pick(
+                &self.cloud_experience_band,
+                &user.cloud_experience_band,
+            ),
+            job_title: Self::pick(&self.job_title, &user.job_title),
+            company_name: Self::pick(&self.company_name, &user.company_name),
+            linkedin_url: Self::pick(&self.linkedin_url, &user.linkedin_url),
+            facebook_url: Self::pick(&self.facebook_url, &user.facebook_url),
+        };
+        let sent = |field: &str| match field {
+            "occupation_status" => self.occupation_status.is_some(),
+            "school_name" => self.school_name.is_some(),
+            "cloud_experience_band" => self.cloud_experience_band.is_some(),
+            "job_title" => self.job_title.is_some(),
+            "company_name" => self.company_name.is_some(),
+            "linkedin_url" => self.linkedin_url.is_some(),
+            "facebook_url" => self.facebook_url.is_some(),
+            _ => false,
+        };
+        validate_profile(&merged)
+            .into_iter()
+            .filter(|v| v.code != "required" && sent(v.field))
+            .collect()
+    }
+
+    /// Write the sent fields (trimmed; empty clears) into `am`.
+    pub fn apply(&self, am: &mut ActiveModel) {
+        if let Some(v) = &self.occupation_status {
+            am.occupation_status = Set(cleaned(v));
+        }
+        if let Some(v) = &self.school_name {
+            am.school_name = Set(cleaned(v));
+        }
+        if let Some(v) = &self.cloud_experience_band {
+            am.cloud_experience_band = Set(cleaned(v));
+        }
+        if let Some(v) = &self.job_title {
+            am.job_title = Set(cleaned(v));
+        }
+        if let Some(v) = &self.company_name {
+            am.company_name = Set(cleaned(v));
+        }
+        if let Some(v) = &self.linkedin_url {
+            am.linkedin_url = Set(cleaned(v));
+        }
+        if let Some(v) = &self.facebook_url {
+            am.facebook_url = Set(cleaned(v));
+        }
+    }
+}
+
+fn violation_message(v: &ProfileViolation) -> &'static str {
+    match (v.code, v.field) {
+        ("invalid", "occupation_status") => "Trạng thái phải là sinh viên hoặc đi làm.",
+        ("invalid", _) => "Giá trị không hợp lệ.",
+        ("invalid_url", _) => "Liên kết phải bắt đầu bằng https://.",
+        ("too_long", "linkedin_url" | "facebook_url") => "Liên kết tối đa 512 ký tự.",
+        ("too_long", _) => "Tối đa 200 ký tự.",
+        _ => "Trường này là bắt buộc.",
+    }
+}
+
+/// `400 validation_failed` carrying every violation, grouped by field.
+#[must_use]
+pub fn profile_violations_error(violations: &[ProfileViolation]) -> AppError {
+    let mut fields = Map::new();
+    for v in violations {
+        let entry = fields
+            .entry(v.field.to_string())
+            .or_insert_with(|| json!([]));
+        if let Some(list) = entry.as_array_mut() {
+            list.push(json!({ "code": v.code, "message": violation_message(v) }));
+        }
+    }
+    AppError::ValidationFailed(serde_json::Value::Object(fields))
+}
+
 /// Body of `POST /api/v1/auth/register`. No `Debug` derive: it holds a password.
 #[derive(Deserialize, Validate)]
 pub struct RegisterParams {
@@ -253,6 +380,38 @@ impl Authenticable for Model {
 }
 
 impl Model {
+    /// The profile columns as borrowed values.
+    #[must_use]
+    pub fn profile_fields(&self) -> ProfileFields<'_> {
+        ProfileFields {
+            occupation_status: self.occupation_status.as_deref(),
+            school_name: self.school_name.as_deref(),
+            cloud_experience_band: self.cloud_experience_band.as_deref(),
+            job_title: self.job_title.as_deref(),
+            company_name: self.company_name.as_deref(),
+            linkedin_url: self.linkedin_url.as_deref(),
+            facebook_url: self.facebook_url.as_deref(),
+        }
+    }
+
+    /// The gate of `API-17` and `API-21`.
+    ///
+    /// # Errors
+    ///
+    /// `ProfileIncomplete` listing every missing field (or every offending field when only
+    /// invalid values remain, which the database CHECKs make unreachable in practice).
+    pub fn ensure_profile_complete(&self) -> Result<(), AppError> {
+        let violations = validate_profile(&self.profile_fields());
+        if violations.is_empty() {
+            return Ok(());
+        }
+        let mut missing_fields = missing_profile_fields(&violations);
+        if missing_fields.is_empty() {
+            missing_fields = violations.iter().map(|v| v.field).collect();
+        }
+        Err(AppError::ProfileIncomplete { missing_fields })
+    }
+
     /// Finds a user by an already normalized (trimmed, lowercase) email.
     ///
     /// # Errors

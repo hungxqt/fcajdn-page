@@ -8,7 +8,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
     models::{
-        _entities::speaker_submissions,
+        _entities::{speaker_submissions, users},
         attendee_applications::{Model as AttendeeAppModel, NewAttendeeApplicationRow},
         event_participations::{self, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
@@ -129,6 +129,13 @@ pub async fn apply_in_tx_with_outbox(
             reason: not_open_reason(event_status),
         });
     }
+
+    // 1b. Profile gate (plan 2.3): a complete applicant profile is required before any row exists.
+    let applicant = users::Entity::find_by_id(actor.id)
+        .one(tx)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    applicant.ensure_profile_complete()?;
 
     // 2. Lock all (event_id, user_id) rows across history & types in ascending id order
     let participations =

@@ -116,6 +116,9 @@ pub enum AppError {
     CancellationWindowClosed,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
     InvalidStateTransition { from: String, to: String },
+    /// 409 `profile_incomplete`. `missing_fields` becomes `errors.missing_fields`
+    /// (API-17 and API-21 require a complete applicant profile).
+    ProfileIncomplete { missing_fields: Vec<&'static str> },
     /// 409 `participation_conflict`. Present fields populate `errors.{participation_type,registration_id,submission_id}`.
     ParticipationConflict {
         participation_type: Option<&'static str>,
@@ -317,6 +320,7 @@ impl AppError {
             | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. }
             | Self::ParticipationConflict { .. }
+            | Self::ProfileIncomplete { .. }
             | Self::EventNotOpenForSpeakerApplications { .. }
             | Self::SubmissionNotPending { .. }
             | Self::WithdrawalWindowClosed
@@ -423,6 +427,7 @@ impl AppError {
             Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
             Self::ParticipationConflict { .. } => "participation_conflict",
+            Self::ProfileIncomplete { .. } => "profile_incomplete",
             Self::EventNotOpenForSpeakerApplications { .. } => {
                 "event_not_open_for_speaker_applications"
             }
@@ -556,6 +561,9 @@ impl AppError {
             }
             Self::ParticipationConflict { .. } => {
                 "Bạn đã có một lượt tham gia đang hoạt động ở sự kiện này."
+            }
+            Self::ProfileIncomplete { .. } => {
+                "Vui lòng hoàn thiện hồ sơ cá nhân trước khi đăng ký."
             }
             Self::EventNotOpenForSpeakerApplications { .. } => {
                 "Sự kiện hiện không nhận đăng ký diễn giả."
@@ -887,6 +895,9 @@ impl From<AppError> for loco_rs::Error {
                         } else {
                             Some(Value::Object(map))
                         }
+                    }
+                    AppError::ProfileIncomplete { missing_fields } => {
+                        Some(json!({ "missing_fields": missing_fields }))
                     }
                     AppError::EventNotOpenForRegistration { reason } => {
                         Some(json!({ "reason": reason }))
@@ -1742,6 +1753,13 @@ mod tests {
                 },
                 StatusCode::CONFLICT,
                 "participation_conflict",
+            ),
+            (
+                AppError::ProfileIncomplete {
+                    missing_fields: vec!["linkedin_url"],
+                },
+                StatusCode::CONFLICT,
+                "profile_incomplete",
             ),
             (
                 AppError::EventNotOpenForSpeakerApplications { reason: "closed" },
