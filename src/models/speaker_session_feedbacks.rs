@@ -97,6 +97,14 @@ impl Model {
     ) -> Result<(Self, bool), AppError> {
         let candidate_pid = Uuid::new_v4();
         let comment_val: SeaValue = comment.map(str::to_owned).into();
+        // Same reason as `event_feedbacks::upsert_in_tx`: serialize writers of one
+        // (submission, user) pair so a second unique index cannot raise a 23505.
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            [format!("speaker_session_feedbacks:{submission_id}:{user_id}").into()],
+        ))
+        .await?;
         let row = tx
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
