@@ -246,12 +246,13 @@ async fn announcement_fanout_audiences_recheck_xss_and_smtp_delivery() {
             Prepared::Ready(m) => *m,
             other => panic!("expected Ready, got {other:?}"),
         };
-        assert!(!rendered.html.contains("<script>"));
-        assert!(rendered.html.contains("&lt;script&gt;"));
-        assert!(!rendered.html.contains("<img"));
-        assert!(!rendered.html.contains(PRIVATE_ONLINE_URL));
-        assert!(!rendered.text.contains(PRIVATE_ONLINE_URL));
-        assert!(rendered.text.contains("?tab=announcements"));
+        assert!(rendered.extra_headers.is_empty());
+        assert!(!rendered.email.html.contains("<script>"));
+        assert!(rendered.email.html.contains("&lt;script&gt;"));
+        assert!(!rendered.email.html.contains("<img"));
+        assert!(!rendered.email.html.contains(PRIVATE_ONLINE_URL));
+        assert!(!rendered.email.text.contains(PRIVATE_ONLINE_URL));
+        assert!(rendered.email.text.contains("?tab=announcements"));
 
         SendEmailNotificationWorker::build(&ctx)
             .perform(SendEmailArgs {
