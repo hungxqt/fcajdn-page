@@ -223,6 +223,9 @@ export interface ViewerParticipationView {
 
 export interface EventViewerView {
   participation: ViewerParticipationView | null;
+  /** Independent attendee and speaker sides; `participation` is the primary one. */
+  attendee_participation?: ViewerParticipationView | null;
+  speaker_participation?: ViewerParticipationView | null;
   can_manage: boolean;
   can_register_as_attendee?: boolean;
   can_join_waitlist?: boolean;
@@ -369,7 +372,8 @@ export interface RegistrationApplicationView {
   promoted_at?: string | null;
   promotion_mode?: PromotionMode | null;
   reviewed_at: string | null;
-  review_note: string | null;
+  /** Never returned to the applicant (internal Admin note). */
+  review_note?: string | null;
 }
 
 export interface RegistrationView {
@@ -537,8 +541,8 @@ export interface AdminRegistrationView {
 
 export interface ApproveRegistrationParams {
   review_note?: string;
-  override_priority?: boolean;
-  override_reason?: string;
+  /** Repeat after `409 confirmation_required` to approve over N or the room limit. */
+  confirm_over_limit?: boolean;
 }
 
 export type AdminRegistrationSort =
