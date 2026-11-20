@@ -1244,7 +1244,7 @@ export interface AdminFeedbackItemView {
 /** API-83 response. */
 export type AdminFeedbackListResponse = ListResponse<AdminFeedbackItemView>;
 
-/** Finding 11: API-96 System Health Dashboard (`GET /api/v1/admin/ops/health`). */
+/** Finding 11: API-101 System Health Dashboard (`GET /api/v1/admin/ops/health`). */
 export interface AdminOpsOutboxHealth {
   pending: number;
   processing: number;
@@ -1310,7 +1310,7 @@ export interface AdminOpsHealthView {
   storage_cleanup: AdminOpsStorageCleanupHealth;
 }
 
-/** Finding 11: API-97 Unified Admin Audit Log (`GET /api/v1/admin/audit-logs`). */
+/** Finding 11: API-102 Unified Admin Audit Log (`GET /api/v1/admin/audit-logs`). */
 export type AdminAuditAction =
   | 'user.role_changed'
   | 'user.suspended'
@@ -1357,7 +1357,7 @@ export interface AdminAuditLogQueryParams {
   page_size?: number;
 }
 
-/** Finding 14: API-98..101 Admin Manual Email Dispatch & Template Test Console. */
+/** Finding 14: API-103..106 Admin Manual Email Dispatch & Template Test Console. */
 export type AuthManualEmailType =
   | 'verification'
   | 'password_reset'

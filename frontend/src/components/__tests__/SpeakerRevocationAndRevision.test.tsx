@@ -98,7 +98,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     clearSession();
   });
 
-  it('supports API-94 request-changes on AdminSubmissionDetailPage, reviewing revision_requested, and SafeMarkdown rendering', async () => {
+  it('supports API-99 request-changes on AdminSubmissionDetailPage, reviewing revision_requested, and SafeMarkdown rendering', async () => {
     saveSession('admin-jwt', 3600);
     let currentSub = makeAdminSub({ status: 'pending', effective_status: 'pending' });
     const requestBodies: Record<string, unknown>[] = [];
@@ -237,7 +237,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('opens "Thu hồi bài trình bày" modal (API-93) for approved submissions and blocks self-revocation', async () => {
+  it('opens "Thu hồi bài trình bày" modal (API-98) for approved submissions and blocks self-revocation', async () => {
     saveSession('admin-jwt', 3600);
     let currentAdminId = 'admin-other';
     let currentSub = makeAdminSub({
@@ -310,7 +310,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     );
     selfView.unmount();
 
-    // 2. Non-author Admin opens modal and revokes via API-93
+    // 2. Non-author Admin opens modal and revokes via API-98
     currentAdminId = 'admin-other';
     render(
       <MemoryRouter initialEntries={['/admin/submissions/sub-1']}>
@@ -346,7 +346,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     });
   });
 
-  it('renders revision_requested alert + edit + API-95 resubmit and revoked alert + ticket link on MySubmissionDetailPage and MyParticipationsPage', async () => {
+  it('renders revision_requested alert + edit + API-100 resubmit and revoked alert + ticket link on MySubmissionDetailPage and MyParticipationsPage', async () => {
     saveSession('speaker-jwt', 3600);
     let mySub = makeOwnerSub({ status: 'revision_requested', effective_status: 'revision_requested' });
     let resubmitCalls = 0;

@@ -1,4 +1,4 @@
-//! Unified Admin Audit Log query service (`API-97`, Finding 11).
+//! Unified Admin Audit Log query service (`API-102`, Finding 11).
 //!
 //! Uses a single `REPEATABLE READ READ ONLY` transaction and batch resolution so actors and live
 //! targets never suffer N+1 queries or mixed snapshot reads.
@@ -56,7 +56,7 @@ fn parse_rfc3339_opt(
 }
 
 impl AuditLogFilter {
-    /// Parse and validate query parameters for `GET /api/v1/admin/audit-logs` (`API-97`).
+    /// Parse and validate query parameters for `GET /api/v1/admin/audit-logs` (`API-102`).
     ///
     /// # Errors
     /// Returns `400 validation_failed` (`invalid_action`, `invalid_target_type`, `invalid_uuid`,

@@ -17,7 +17,7 @@ use crate::{
     settings::AppSettings,
 };
 
-/// Bounded 1-connection pool targeting `QUEUE_URL` (`app_queue`) so `API-96` / `ops_report`
+/// Bounded 1-connection pool targeting `QUEUE_URL` (`app_queue`) so `API-101` / `ops_report`
 /// reads `loco_queue.pg_loco_queue` without opening a transient TCP/SCRAM session per call
 /// while preserving `app_runtime` vs `app_queue` PostgreSQL 17 role isolation (`V42`).
 #[derive(Debug, Clone)]

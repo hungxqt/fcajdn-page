@@ -1,4 +1,4 @@
-//! Unified Admin Audit Log endpoint (`API-97`, Finding 11).
+//! Unified Admin Audit Log endpoint (`API-102`, Finding 11).
 
 use loco_rs::prelude::{debug_handler, format, get, AppContext, Response, Result, Routes, State};
 use serde::Deserialize;
@@ -33,7 +33,7 @@ pub struct AdminAuditLogQuery {
     pub page: PageParams,
 }
 
-/// `GET /api/v1/admin/audit-logs` (`API-97`).
+/// `GET /api/v1/admin/audit-logs` (`API-102`).
 #[debug_handler]
 async fn index(
     State(ctx): State<AppContext>,

@@ -1,5 +1,5 @@
 //! Admin speaker proposal review, revocation, revision requests, and schedule/slide-sharing
-//! workflows (`API-40`, `API-41`, `API-73`, `API-93`, `API-94`).
+//! workflows (`API-40`, `API-41`, `API-73`, `API-98`, `API-99`).
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
@@ -160,7 +160,7 @@ async fn lock_submission_for_admin_action(
     })
 }
 
-/// Revoke an approved speaker submission (`API-93`, `Q42`).
+/// Revoke an approved speaker submission (`API-98`, `Q42`).
 ///
 /// Lock order: `events FOR UPDATE` -> `event_participations FOR UPDATE` ->
 /// `speaker_submissions FOR UPDATE` -> `speaker_submission_fallbacks FOR UPDATE` -> `users FOR SHARE`.
@@ -288,7 +288,7 @@ pub async fn admin_revoke(
     ))
 }
 
-/// Request changes on a pending speaker submission (`API-94`: `pending -> revision_requested`).
+/// Request changes on a pending speaker submission (`API-99`: `pending -> revision_requested`).
 /// Keeps any `requested` attendee fallback row untouched so multi-round revisions continue seamlessly.
 pub async fn admin_request_changes(
     ctx: &AppContext,

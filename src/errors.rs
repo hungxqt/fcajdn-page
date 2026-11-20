@@ -27,7 +27,7 @@ pub enum AppError {
     AccountSuspended,
     /// 403 `account_deactivated`.
     AccountDeactivated,
-    /// 403 `test_recipient_restricted` (`API-99`).
+    /// 403 `test_recipient_restricted` (`API-104`).
     TestRecipientRestricted,
     /// 403 `forbidden`.
     Forbidden,
@@ -146,9 +146,9 @@ pub enum AppError {
     UploadNotPending,
     /// 409 `last_admin_protected`.
     LastAdminProtected,
-    /// 409 `cannot_deactivate_last_admin` (`API-90`, `V52`).
+    /// 409 `cannot_deactivate_last_admin` (`API-95`, `V52`).
     CannotDeactivateLastAdmin,
-    /// 409 `email_already_exists` (`API-87`, `API-88`).
+    /// 409 `email_already_exists` (`API-92`, `API-93`).
     EmailAlreadyExists,
     /// 409 `avatar_upload_in_progress`. `errors.upload = { attempt_id, upload_expires_at }`.
     AvatarUploadInProgress {
@@ -229,35 +229,35 @@ pub enum AppError {
     ExtraSlotNotRevocable { current_status: String },
     /// 409 `file_integrity_mismatch` (`V26`, `API-27`, `API-29`, `API-42`, `API-75`).
     FileIntegrityMismatch,
-    /// 409 `user_not_active` (`API-100`, `API-101`).
+    /// 409 `user_not_active` (`API-105`, `API-106`).
     UserNotActive,
-    /// 409 `already_verified` (`API-100`, `API-101`).
+    /// 409 `already_verified` (`API-105`, `API-106`).
     AlreadyVerified,
-    /// 409 `user_email_not_verified` (`API-100`, `API-101`).
+    /// 409 `user_email_not_verified` (`API-105`, `API-106`).
     UserEmailNotVerified,
-    /// 409 `email_ownership_already_proven` (`API-100`, `API-101`).
+    /// 409 `email_ownership_already_proven` (`API-105`, `API-106`).
     EmailOwnershipAlreadyProven,
-    /// 409 `email_ownership_unproven` (`API-100`, `API-101`).
+    /// 409 `email_ownership_unproven` (`API-105`, `API-106`).
     EmailOwnershipUnproven,
-    /// 409 `recipient_opted_out` (`API-100`, `API-101`).
+    /// 409 `recipient_opted_out` (`API-105`, `API-106`).
     RecipientOptedOut,
-    /// 409 `event_status_mismatch` (`API-100`, `API-101`).
+    /// 409 `event_status_mismatch` (`API-105`, `API-106`).
     EventStatusMismatch,
-    /// 409 `event_already_started` (`API-100`, `API-101`).
+    /// 409 `event_already_started` (`API-105`, `API-106`).
     EventAlreadyStarted,
-    /// 409 `participation_not_found` (`API-100`, `API-101`).
+    /// 409 `participation_not_found` (`API-105`, `API-106`).
     ParticipationNotFound,
-    /// 409 `participation_status_mismatch` (`API-100`, `API-101`).
+    /// 409 `participation_status_mismatch` (`API-105`, `API-106`).
     ParticipationStatusMismatch,
-    /// 409 `fallback_not_unavailable` (`API-100`, `API-101`).
+    /// 409 `fallback_not_unavailable` (`API-105`, `API-106`).
     FallbackNotUnavailable,
-    /// 409 `email_already_in_flight` (`API-100`, `API-101`).
+    /// 409 `email_already_in_flight` (`API-105`, `API-106`).
     EmailAlreadyInFlight,
-    /// 409 `outbox_already_in_flight` (`API-100`).
+    /// 409 `outbox_already_in_flight` (`API-105`).
     OutboxAlreadyInFlight,
-    /// 429 `rate_limited` (`API-87`). Carries `errors.retry_after_seconds`.
+    /// 429 `rate_limited` (`API-92`). Carries `errors.retry_after_seconds`.
     RateLimited { retry_after_seconds: u64 },
-    /// 429 `too_many_requests` (`API-99`, `API-100`). Carries `errors.retry_after_seconds`.
+    /// 429 `too_many_requests` (`API-104`, `API-105`). Carries `errors.retry_after_seconds`.
     TooManyRequests { retry_after_seconds: u64 },
     /// 503 `service_unavailable` from storage HTTP 403 (`Retry-After: 5`).
     StoragePermissionDenied(String),

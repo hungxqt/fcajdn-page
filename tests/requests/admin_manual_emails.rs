@@ -1,8 +1,8 @@
 //! Integration tests for Finding 14:
-//! - `API-98`: `POST /api/v1/admin/emails/preview`
-//! - `API-99`: `POST /api/v1/admin/emails/send-test`
-//! - `API-100`: `POST /api/v1/admin/emails/dispatch`
-//! - `API-101`: `POST /api/v1/admin/email-notifications/{notification_id}/resend`
+//! - `API-103`: `POST /api/v1/admin/emails/preview`
+//! - `API-104`: `POST /api/v1/admin/emails/send-test`
+//! - `API-105`: `POST /api/v1/admin/emails/dispatch`
+//! - `API-106`: `POST /api/v1/admin/email-notifications/{notification_id}/resend`
 
 use std::sync::Arc;
 
@@ -111,7 +111,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
             );
         }
 
-        // 2. API-98 Preview: auth, event_notification with variants, XSS escaping, and validation.
+        // 2. API-103 Preview: auth, event_notification with variants, XSS escaping, and validation.
         let bad_type = request
             .post("/api/v1/admin/emails/preview")
             .authorization_bearer(&admin_tok)
@@ -162,7 +162,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
             .unwrap()
             .contains("Manual Published Conf"));
 
-        // 3. API-99 Send Test: config/test.yaml sets test_allow_any_recipient=true; default false is checked in a dedicated test below.
+        // 3. API-104 Send Test: config/test.yaml sets test_allow_any_recipient=true; default false is checked in a dedicated test below.
         let before_any = deliveries_count(&ctx);
         let allowed_any = request
             .post("/api/v1/admin/emails/send-test")
@@ -207,7 +207,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
         assert_eq!(test_co.status_code(), 200, "{}", test_co.text());
         assert_eq!(deliveries_count(&ctx), before_test + 2);
 
-        // 4. API-100 Auth dispatch conflicts & success.
+        // 4. API-105 Auth dispatch conflicts & success.
         let already_ver = request
             .post("/api/v1/admin/emails/dispatch")
             .authorization_bearer(&admin_tok)
@@ -267,7 +267,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
             .is_some());
         assert_eq!(deliveries_count(&ctx), before_auth_q + 1);
 
-        // 5. API-100 Event audience fanout & single_user reminder.
+        // 5. API-105 Event audience fanout & single_user reminder.
         let draft_fanout = request
             .post("/api/v1/admin/emails/dispatch")
             .authorization_bearer(&admin_tok)
@@ -367,7 +367,7 @@ async fn api98_99_100_101_admin_manual_emails_access_preview_test_dispatch_and_r
             .unwrap();
         assert_eq!(rem_row.status, "sent");
 
-        // 6. API-101 Resend failed notification + reject in-flight pending notification.
+        // 6. API-106 Resend failed notification + reject in-flight pending notification.
         let failed_sql = email_notification_insert_sql(
             member.id,
             &[

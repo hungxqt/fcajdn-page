@@ -1,4 +1,4 @@
-//! Admin notification endpoints (`API-43..48`, `API-98..101`; design 8.8 & Wave 2 Finding 14).
+//! Admin notification endpoints (`API-43..48`, `API-103..106`; design 8.8 & Wave 2 Finding 14).
 
 use axum::{
     http::{header, StatusCode},
@@ -125,7 +125,7 @@ async fn index(
     }))
 }
 
-/// `POST /api/v1/admin/email-notifications/{notification_id}/resend` (API-101).
+/// `POST /api/v1/admin/email-notifications/{notification_id}/resend` (API-106).
 #[debug_handler]
 async fn resend(
     State(ctx): State<AppContext>,
@@ -155,7 +155,7 @@ async fn retry(
         .into_response())
 }
 
-/// `POST /api/v1/admin/emails/preview` (API-98).
+/// `POST /api/v1/admin/emails/preview` (API-103).
 #[debug_handler]
 async fn preview(
     State(ctx): State<AppContext>,
@@ -178,7 +178,7 @@ async fn preview(
     format::json(res)
 }
 
-/// `POST /api/v1/admin/emails/send-test` (API-99).
+/// `POST /api/v1/admin/emails/send-test` (API-104).
 #[debug_handler]
 async fn send_test(
     State(ctx): State<AppContext>,
@@ -216,7 +216,7 @@ async fn send_test(
     format::json(res)
 }
 
-/// `POST /api/v1/admin/emails/dispatch` (API-100).
+/// `POST /api/v1/admin/emails/dispatch` (API-105).
 #[debug_handler]
 async fn dispatch(
     State(ctx): State<AppContext>,

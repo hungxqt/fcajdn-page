@@ -1202,7 +1202,7 @@ pub async fn confirm_email_ownership(
 }
 
 // ---------------------------------------------------------------------------------------------
-// verified email change (API-87..89) and self-service account deactivation (API-90)
+// verified email change (API-92..94) and self-service account deactivation (API-95)
 // ---------------------------------------------------------------------------------------------
 
 async fn verify_actor_password_for_sensitive_action(
@@ -1240,7 +1240,7 @@ async fn verify_actor_password_for_sensitive_action(
     Ok(user)
 }
 
-/// Request changing the authenticated user's email address (`POST /api/v1/me/email-change`, API-87).
+/// Request changing the authenticated user's email address (`POST /api/v1/me/email-change`, API-92).
 ///
 /// Requires an active, verified caller and valid `current_password` (verified via `SEC-02`
 /// outside any DB transaction). Enqueues both a confirmation link to `new_email` and a token-free
@@ -1342,7 +1342,7 @@ pub async fn request_email_change(
     Ok((updated, avatar))
 }
 
-/// Confirm the authenticated user's pending email change (`POST /api/v1/me/email-change/confirm`, API-88).
+/// Confirm the authenticated user's pending email change (`POST /api/v1/me/email-change/confirm`, API-93).
 ///
 /// Binds email ownership (`VerificationSource::EmailChange`), rotates `token_version + 1`, clears
 /// pending challenge/reset tokens, and issues a fresh JWT session for the confirming client.
@@ -1426,7 +1426,7 @@ pub async fn confirm_email_change(
     issue_session(ctx, updated).await
 }
 
-/// Cancel any pending email-change request on the caller's account (`DELETE /api/v1/me/email-change`, API-89).
+/// Cancel any pending email-change request on the caller's account (`DELETE /api/v1/me/email-change`, API-94).
 pub async fn cancel_email_change(
     ctx: &AppContext,
     actor: &Actor,
@@ -1524,7 +1524,7 @@ async fn withdraw_speaker_participation_in_tx(
     Ok(())
 }
 
-/// Permanently close the signed-in user's account (`POST /api/v1/me/deactivate`, API-90).
+/// Permanently close the signed-in user's account (`POST /api/v1/me/deactivate`, API-95).
 ///
 /// Strictly follows global lock order: `events FOR UPDATE (id ASC)` -> `event_participations`
 /// -> child tables -> leaf `outbox_events` -> `users FOR UPDATE (id ASC)` (`V52`) ->

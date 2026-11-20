@@ -371,7 +371,7 @@ pub struct AdminOpsStorageCleanupHealthView {
     pub event_banners_retired_unpurged_24h: i64,
 }
 
-/// `GET /api/v1/admin/ops/health` response (`API-96`, Finding 11).
+/// `GET /api/v1/admin/ops/health` response (`API-101`, Finding 11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminOpsHealthView {
     pub healthy: bool,
@@ -460,7 +460,7 @@ pub struct AdminAuditTargetView {
     pub exists: bool,
 }
 
-/// One row of `GET /api/v1/admin/audit-logs` (`API-97`, Finding 11).
+/// One row of `GET /api/v1/admin/audit-logs` (`API-102`, Finding 11).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AdminAuditLogView {
     pub id: Uuid,

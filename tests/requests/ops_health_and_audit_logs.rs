@@ -1,6 +1,6 @@
 //! Integration tests for Finding 11:
-//! - `API-96`: `GET /api/v1/admin/ops/health`
-//! - `API-97`: `GET /api/v1/admin/audit-logs`
+//! - `API-101`: `GET /api/v1/admin/ops/health`
+//! - `API-102`: `GET /api/v1/admin/audit-logs`
 
 use axum::http::header;
 use chrono::{Duration, SecondsFormat, Utc};

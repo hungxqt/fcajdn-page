@@ -1,7 +1,7 @@
 //! Integration tests for Finding 7:
-//! - `API-84`: `PUT /api/v1/admin/events/{event_id}/banner`
-//! - `API-85`: `DELETE /api/v1/admin/events/{event_id}/banner`
-//! - `API-86`: `GET /api/v1/events/{event_id}/banner/{banner_id}`
+//! - `API-89`: `PUT /api/v1/admin/events/{event_id}/banner`
+//! - `API-90`: `DELETE /api/v1/admin/events/{event_id}/banner`
+//! - `API-91`: `GET /api/v1/events/{event_id}/banner/{banner_id}`
 //! - `API-14` / `API-15` public `EventSummaryView` & `EventView` banner attachment
 //! - `API-33` draft delete banner retirement (`retired_reason = 'event_deleted'`)
 
@@ -451,7 +451,7 @@ async fn api84_85_86_banner_upload_preconditions_public_draft_delivery_replace_d
         .await;
     assert_eq!(draft_304.status_code(), 304);
 
-    // 4. Publish event -> guest sees banner in API-14 list, API-15 detail, and gets immutable public cache on API-86.
+    // 4. Publish event -> guest sees banner in API-14 list, API-15 detail, and gets immutable public cache on API-91.
     assert_eq!(
         server
             .post(&format!("/api/v1/admin/events/{draft_pid}/publish"))

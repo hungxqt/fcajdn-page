@@ -70,7 +70,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
     vi.restoreAllMocks();
   });
 
-  it('prefills title and starts_at, validates client inputs, and submits API-91 then navigates to edit page', async () => {
+  it('prefills title and starts_at, validates client inputs, and submits API-96 then navigates to edit page', async () => {
     const src = makeEvent();
     let postedBody: Record<string, unknown> | null = null;
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
