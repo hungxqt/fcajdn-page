@@ -11,7 +11,7 @@ export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(fun
     <select
       ref={ref}
       className={cn(
-        'box-border appearance-auto rounded-md border border-solid border-border-default bg-surface-base px-4 py-2 font-sans text-sm leading-body-sm text-text-strong shadow-ring outline-none transition-shadow duration-instant focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
+        'box-border appearance-auto rounded-md border border-solid border-border-default bg-surface-base px-4 py-2 font-sans text-sm leading-body-sm text-text-strong shadow-ring outline-hidden transition-shadow duration-instant focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
         className,
       )}
       data-slot="native-select"

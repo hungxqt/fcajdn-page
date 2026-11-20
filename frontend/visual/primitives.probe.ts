@@ -58,3 +58,50 @@ test('auth submit preserves caller margin and medium button is 36px', async ({ p
   const defaultSubmit = page.locator('[data-slot="button"][type="submit"]');
   expect((await defaultSubmit.boundingBox())?.height).toBe(36);
 });
+
+test('event card footer draws only its top hairline', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/events');
+  const footer = page.locator('[data-slot="card"] .border-t').first();
+  await expect(footer).toBeVisible();
+  expect(
+    await footer.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth];
+    }),
+  ).toEqual(['1px', '0px', '0px', '0px']);
+});
+
+test('forced colors preserves native focus indicators on primitives', async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.setViewportSize({ width: 1440, height: 900 });
+
+  await page.goto('/login');
+  const input = page.locator('[data-slot="input"]').first();
+  const button = page.locator('[data-slot="button"][type="submit"]');
+
+  await page.goto('/events');
+  const toggle = page.locator('[data-slot="toggle"]').first();
+  const nativeSelect = page.locator('[data-slot="native-select"]').first();
+
+  for (const control of [toggle, nativeSelect]) {
+    await control.focus();
+    const outline = await control.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) };
+    });
+    expect(outline.style).not.toBe('none');
+    expect(outline.width).toBeGreaterThanOrEqual(1);
+  }
+
+  await page.goto('/login');
+  for (const control of [input, button]) {
+    await control.focus();
+    const outline = await control.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth) };
+    });
+    expect(outline.style).not.toBe('none');
+    expect(outline.width).toBeGreaterThanOrEqual(1);
+  }
+});

@@ -15,7 +15,7 @@ export type ButtonSize = 'sm' | 'md' | 'lg';
 // Exported for shadcn-compatible composition by link and icon-button wrappers.
 // eslint-disable-next-line react-refresh/only-export-components
 export const buttonVariants = cva(
-  'relative inline-flex box-border appearance-none items-center justify-center gap-2 rounded-lg border-solid font-sans text-sm font-medium leading-label transition-colors duration-instant outline-none focus-visible:shadow-focus disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 motion-reduce:transition-none',
+  'relative inline-flex box-border appearance-none items-center justify-center gap-2 rounded-lg border-solid font-sans text-sm font-medium leading-label transition-colors duration-instant outline-hidden focus-visible:shadow-focus disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 aria-disabled:cursor-not-allowed aria-disabled:opacity-50 motion-reduce:transition-none',
   {
     variants: {
       variant: {

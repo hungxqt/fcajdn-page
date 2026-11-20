@@ -576,6 +576,8 @@ textarea:not([data-slot]) {
 .tabs {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  overflow-x: auto;
   gap: var(--space-1);
   padding: 4px;
   background: var(--bg-subtle);

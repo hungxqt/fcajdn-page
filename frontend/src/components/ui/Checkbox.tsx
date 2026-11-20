@@ -11,7 +11,7 @@ export const Checkbox = forwardRef<
     <CheckboxPrimitive.Root
       ref={ref}
       className={cn(
-        'peer inline-flex size-7 min-w-7 shrink-0 appearance-none items-center justify-center rounded-xs border border-solid border-border-default bg-surface-base p-0 text-text-inverse shadow-ring outline-none transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-action-primary data-[state=checked]:bg-action-primary aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
+        'peer inline-flex size-7 min-w-7 shrink-0 appearance-none items-center justify-center rounded-xs border border-solid border-border-default bg-surface-base p-0 text-text-inverse shadow-ring outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-action-primary data-[state=checked]:bg-action-primary aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
         className,
       )}
       data-slot="checkbox"

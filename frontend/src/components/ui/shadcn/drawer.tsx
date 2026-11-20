@@ -11,7 +11,7 @@ function DrawerContent({ className, children, ...props }: React.ComponentProps<t
   return (
     <DrawerPortal>
       <DrawerOverlay />
-      <DrawerPrimitive.Content className={cn('fixed inset-x-0 bottom-0 z-50 ui-flex max-h-screen box-border ui-flex-col overflow-y-auto rounded-t-md border border-solid border-border-hairline bg-surface-base p-6 font-sans ui-text-sm text-text-default shadow-overlay outline-none', className)} data-slot="drawer-content" {...props}>
+      <DrawerPrimitive.Content className={cn('fixed inset-x-0 bottom-0 z-50 ui-flex max-h-screen box-border ui-flex-col overflow-y-auto rounded-t-md border border-solid border-border-hairline bg-surface-base p-6 font-sans ui-text-sm text-text-default shadow-overlay outline-hidden', className)} data-slot="drawer-content" {...props}>
         <div aria-hidden="true" className="mx-auto ui-mb-4 h-1 w-8 shrink-0 rounded-lg bg-border-default" />
         {children}
       </DrawerPrimitive.Content>

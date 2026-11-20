@@ -15,7 +15,7 @@ export const SelectTrigger = forwardRef<
     <SelectPrimitive.Trigger
       ref={ref}
       className={cn(
-        'flex box-border w-full appearance-none items-center justify-between gap-2 rounded-md border border-solid border-border-default bg-surface-base px-4 py-2 font-sans text-sm leading-body-sm text-text-strong shadow-ring outline-none transition-shadow duration-instant data-[placeholder]:text-text-subtle focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
+        'flex box-border w-full appearance-none items-center justify-between gap-2 rounded-md border border-solid border-border-default bg-surface-base px-4 py-2 font-sans text-sm leading-body-sm text-text-strong shadow-ring outline-hidden transition-shadow duration-instant data-[placeholder]:text-text-subtle focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
         className,
       )}
       data-slot="select-trigger"
@@ -88,7 +88,7 @@ export const SelectItem = forwardRef<
     <SelectPrimitive.Item
       ref={ref}
       className={cn(
-        'relative flex min-h-ext-32 cursor-default select-none items-center rounded-sm py-1 pr-7 pl-4 text-sm leading-body-sm text-text-default outline-none focus:bg-surface-muted focus:text-text-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'relative flex min-h-ext-32 cursor-default select-none items-center rounded-sm py-1 pr-7 pl-4 text-sm leading-body-sm text-text-default outline-hidden focus:bg-surface-muted focus:text-text-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         className,
       )}
       data-slot="select-item"

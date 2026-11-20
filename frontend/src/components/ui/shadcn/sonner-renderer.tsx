@@ -58,8 +58,8 @@ export default function ToasterRenderer({
           toast: 'box-border rounded-md border border-solid border-border-default bg-surface-base font-sans ui-text-sm text-text-default shadow-overlay',
           title: 'ui-font-semibold text-text-strong',
           description: 'text-text-muted',
-          actionButton: 'rounded-lg bg-action-primary px-4 py-2 font-inherit text-text-inverse focus-visible:outline-none focus-visible:shadow-focus',
-          cancelButton: 'rounded-lg bg-action-secondary px-4 py-2 font-inherit text-text-default focus-visible:outline-none focus-visible:shadow-focus',
+          actionButton: 'rounded-lg bg-action-primary px-4 py-2 font-inherit text-text-inverse focus-visible:outline-hidden focus-visible:shadow-focus',
+          cancelButton: 'rounded-lg bg-action-secondary px-4 py-2 font-inherit text-text-default focus-visible:outline-hidden focus-visible:shadow-focus',
           error: 'border-status-error-ring bg-status-error-surface text-status-error-text',
         },
       }}
