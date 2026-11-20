@@ -188,21 +188,35 @@ async fn run(ctx: &AppContext, id: i64, report: &mut Report) -> Result<()> {
 
     // 1. Send permit: wait a bounded time, before the claim, holding no lease.
     let limiter = RateLimiter::get(ctx)?;
-    if !limiter
-        .acquire_within(Duration::from_secs(s.rate_limit_max_wait_seconds))
+    match limiter
+        .acquire_within(db, Duration::from_secs(s.rate_limit_max_wait_seconds))
         .await
     {
-        return match svc::write(|| svc::defer(db, s, id)).await {
-            Ok(_) => {
-                report.set("deferred", None);
-                Ok(())
-            }
-            Err(err) => {
-                let (code, e) = db_error("defer", &err);
-                report.set("error", Some(&code));
-                Err(e)
-            }
-        };
+        Ok(true) => {}
+        Ok(false) => {
+            return match svc::write(|| svc::defer(db, s, id)).await {
+                Ok(_) => {
+                    report.set("deferred", None);
+                    Ok(())
+                }
+                Err(err) => {
+                    let (code, e) = db_error("defer", &err);
+                    report.set("error", Some(&code));
+                    Err(e)
+                }
+            };
+        }
+        Err(err) => {
+            let (code, e) = db_error("rate_limit", &err);
+            tracing::warn!(
+                worker = "SendEmailNotificationWorker",
+                email_notification_id = id,
+                error_code = code.as_str(),
+                "email rate limit check failed"
+            );
+            report.set("error", Some(&code));
+            return Err(e);
+        }
     }
 
     // 2. Claim with a short lease.

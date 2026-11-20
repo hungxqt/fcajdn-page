@@ -71,6 +71,7 @@ impl Hooks for App {
         ctx.shared_store
             .insert(std::sync::Arc::new(RateLimiter::new(
                 settings.notifications.max_sends_per_second,
+                settings.notifications.smtp_burst,
             )));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
         let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
@@ -208,6 +209,7 @@ impl Hooks for App {
         truncate_table(&ctx.db, email_ownership_policy_audits::Entity).await?;
         truncate_table(&ctx.db, email_ownership_policies::Entity).await?;
         truncate_table(&ctx.db, users::Entity).await?;
+        crate::models::smtp_rate_limits::Model::reset_singleton(&ctx.db, 1.0).await?;
         Ok(())
     }
     async fn seed(ctx: &AppContext, base: &Path) -> Result<()> {

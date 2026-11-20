@@ -30,6 +30,8 @@ GRANT USAGE, SELECT ON SEQUENCE event_capacity_audits_id_seq, attendee_approval_
 REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime;
 -- Migration bookkeeping is read-only for the runtime role.
 REVOKE INSERT, UPDATE, DELETE ON seaql_migrations FROM app_runtime;
+-- Wave 3 (ADR-009): shared multi-replica SMTP token bucket singleton is updated in place, never deleted.
+REVOKE DELETE ON smtp_rate_limits FROM app_runtime;
 
 -- Vietnamese search folding function
 GRANT EXECUTE ON FUNCTION public.f_vn_fold(text) TO app_runtime;

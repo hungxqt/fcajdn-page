@@ -13,7 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     mailers::auth::AuthMailer,
-    services::auth_email::{self, IssueOutcome},
+    services::{
+        auth_email::{self, IssueOutcome},
+        email_notifications,
+        rate_limiter::RateLimiter,
+    },
     settings::AppSettings,
 };
 
@@ -83,6 +87,72 @@ impl BackgroundWorker<AuthEmailArgs> for AuthEmailWorker {
         let settings = AppSettings::get(&self.ctx)?;
         let kind = args.kind.as_str();
 
+        // 1. Read-only staleness check BEFORE acquiring a shared SMTP permit.
+        match auth_email::check_eligible_readonly(&self.ctx, &args).await {
+            Ok(Some((user_pid, reason))) => {
+                tracing::info!(
+                    worker = "AuthEmailWorker",
+                    user_pid = user_pid.map(|p| p.to_string()).as_deref().unwrap_or("none"),
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "stale_or_ineligible",
+                    reason = reason.as_str(),
+                    "auth email job finished"
+                );
+                return Ok(());
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason = err.code(),
+                    "auth email job failed before sending"
+                );
+                return Err(Error::Message(format!("auth_email_retry:{}", err.code())));
+            }
+        }
+
+        // 2. Acquire PostgreSQL-coordinated SMTP permit BEFORE `issue_token` so deferred retries
+        // leave `*_sent_at` NULL and do not stamp an unsent token hash.
+        let limiter = RateLimiter::get(&self.ctx)?;
+        let rate_wait = Duration::from_secs(settings.notifications.rate_limit_max_wait_seconds);
+        match limiter.acquire_within(&self.ctx.db, rate_wait).await {
+            Ok(true) => {}
+            Ok(false) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason = "rate_limited",
+                    "auth email job rate limited"
+                );
+                return Err(Error::Message("auth_email_retry:rate_limited".into()));
+            }
+            Err(err) => {
+                tracing::warn!(
+                    worker = "AuthEmailWorker",
+                    user_id = args.user_id,
+                    kind,
+                    generation = args.generation,
+                    outcome = "retry",
+                    reason = "rate_limit_db_error",
+                    error_code = email_notifications::error_code(&err),
+                    "auth email rate limit check failed"
+                );
+                return Err(Error::Message(
+                    "auth_email_retry:rate_limit_db_error".into(),
+                ));
+            }
+        }
+
+        // 3. Re-check eligibility under row lock and mint the fresh token right before SMTP.
         let issued = match auth_email::issue_token(&self.ctx, &args).await {
             Ok(IssueOutcome::Issued(issued)) => issued,
             Ok(IssueOutcome::Stale { user_pid, reason }) => {

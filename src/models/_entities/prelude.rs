@@ -17,6 +17,7 @@ pub use super::event_tickets::Entity as EventTickets;
 pub use super::events::Entity as Events;
 pub use super::notification_preferences::Entity as NotificationPreferences;
 pub use super::outbox_events::Entity as OutboxEvents;
+pub use super::smtp_rate_limits::Entity as SmtpRateLimits;
 pub use super::speaker_applications::Entity as SpeakerApplications;
 pub use super::speaker_profiles::Entity as SpeakerProfiles;
 pub use super::speaker_session_feedbacks::Entity as SpeakerSessionFeedbacks;

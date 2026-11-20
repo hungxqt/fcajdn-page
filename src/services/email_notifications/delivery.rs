@@ -1,12 +1,9 @@
 use std::time::Duration;
 
-use loco_rs::{
-    app::AppContext,
-    mailer::{Email, Mailer},
-};
+use loco_rs::app::AppContext;
 
 use crate::{
-    mailers::event_notifications::EventNotificationMailer,
+    mailers::event_notifications::{EventNotificationMailer, OutboundEmail},
     settings::NotificationSettings,
     workers::auth_email::{classify_send, SendOutcome},
 };
@@ -25,18 +22,21 @@ pub enum SendResult {
     Permanent(&'static str),
 }
 
-/// Send the mail through `Mailer::deliver_now`, bounded by `send_timeout`. Starts SMTP: call it
-/// only after `revalidate` returned `true`. `email_notification_id` is for logs only. There is no
-/// way to cancel once `DATA` went out.
+/// Send the mail through `EventNotificationMailer::deliver_outbound`, bounded by `send_timeout`.
+/// Starts SMTP: call it only after `revalidate` returned `true`. `email_notification_id` is for
+/// logs only. There is no way to cancel once `DATA` went out.
 pub async fn send(
     ctx: &AppContext,
     s: &NotificationSettings,
     email_notification_id: i64,
-    email: &Email,
+    outbound: &OutboundEmail,
 ) -> SendResult {
     let timeout = Duration::from_secs(s.send_timeout_seconds);
-    let result =
-        tokio::time::timeout(timeout, EventNotificationMailer::deliver_now(ctx, email)).await;
+    let result = tokio::time::timeout(
+        timeout,
+        EventNotificationMailer::deliver_outbound(ctx, outbound),
+    )
+    .await;
     to_send_result(email_notification_id, classify_send(result))
 }
 

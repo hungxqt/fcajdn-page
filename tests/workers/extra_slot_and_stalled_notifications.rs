@@ -183,7 +183,10 @@ async fn tc_noti_18_19_extra_slot_allocated_dispatch_wording_privacy_and_recheck
 
         // Inspect rendered mail (subject, text, html) BEFORE SMTP + deliver through worker:
         let rendered = match prepare(&ctx, email_send).await {
-            Prepared::Ready(mail) => *mail,
+            Prepared::Ready(mail) => {
+                assert!(mail.extra_headers.is_empty());
+                mail.email
+            }
             other => panic!("expected Ready mail, got {other:?}"),
         };
         for surface in [&rendered.subject, &rendered.text, &rendered.html] {
@@ -384,7 +387,10 @@ async fn tc_noti_20_admin_stalled_pending_alert_fanout_zero_pii_and_recheck_skip
         let email_adm2: i64 = rcpt_rows[1].try_get("", "id").unwrap();
 
         let rendered = match prepare(&ctx, email_adm1).await {
-            Prepared::Ready(mail) => *mail,
+            Prepared::Ready(mail) => {
+                assert!(mail.extra_headers.is_empty());
+                mail.email
+            }
             other => panic!("expected Ready mail, got {other:?}"),
         };
         for surface in [&rendered.subject, &rendered.text, &rendered.html] {

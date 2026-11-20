@@ -299,7 +299,10 @@ async fn prepare(ctx: &AppContext, email_id: i64) -> Prepared {
 /// The rendered mail of `email_id`; panics unless the recheck passes.
 async fn ready(ctx: &AppContext, email_id: i64) -> loco_rs::mailer::Email {
     match prepare(ctx, email_id).await {
-        Prepared::Ready(mail) => *mail,
+        Prepared::Ready(mail) => {
+            assert!(mail.extra_headers.is_empty());
+            mail.email
+        }
         other => panic!("expected a mail to send, got {other:?}"),
     }
 }
