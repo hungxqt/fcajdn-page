@@ -21,6 +21,7 @@ mod notification_preferences;
 mod ops_health_and_audit_logs;
 mod ops_report;
 mod past_events_v110;
+mod profile;
 mod registrations_read;
 mod registrations_write;
 mod roster_and_speaker_lifecycle;

@@ -21,16 +21,48 @@ use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, EntityTrait, 
 
 pub const TEST_PASSWORD: &str = "correct horse battery staple";
 
-/// Insert a user directly (no API, no email). `verified` sets `email_verified_at`,
-/// `account_verification_method = 'email_link'`, and `email_ownership_verified_at`.
+/// Complete applicant profile (`occupation_status = working`) so fixtures can apply as attendee
+/// or submit a speaker proposal; use the `*_without_profile` fixtures to test the gate itself.
+fn with_complete_profile(mut am: users::ActiveModel) -> users::ActiveModel {
+    am.occupation_status = Set(Some("working".to_string()));
+    am.cloud_experience_band = Set(Some("1_3".to_string()));
+    am.job_title = Set(Some("Cloud Engineer".to_string()));
+    am.linkedin_url = Set(Some("https://www.linkedin.com/in/test-user".to_string()));
+    am.facebook_url = Set(Some("https://www.facebook.com/test.user".to_string()));
+    am
+}
+
+/// Insert a user directly (no API, no email) with a complete profile. `verified` sets
+/// `email_verified_at`, `account_verification_method = 'email_link'`, and
+/// `email_ownership_verified_at`.
 pub async fn create_user(
     ctx: &AppContext,
     email: &str,
     password: &str,
     verified: bool,
 ) -> users::Model {
+    insert_user(ctx, email, password, verified, with_complete_profile).await
+}
+
+/// Like [`create_user`] but the profile columns stay NULL (as after signup).
+pub async fn create_user_without_profile(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    verified: bool,
+) -> users::Model {
+    insert_user(ctx, email, password, verified, |am| am).await
+}
+
+async fn insert_user(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+    verified: bool,
+    profile: impl FnOnce(users::ActiveModel) -> users::ActiveModel,
+) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Test User".to_string()),
@@ -40,7 +72,7 @@ pub async fn create_user(
         account_verification_method: Set(verified.then(|| "email_link".to_string())),
         email_ownership_verified_at: Set(verified.then_some(now)),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert user")
@@ -53,7 +85,7 @@ pub async fn create_manual_verified_user(
     password: &str,
 ) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Manual User".to_string()),
@@ -63,7 +95,7 @@ pub async fn create_manual_verified_user(
         account_verification_method: Set(Some("admin_manual".to_string())),
         email_ownership_verified_at: Set(None),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert manual-verified user")
@@ -76,7 +108,7 @@ pub async fn create_legacy_verified_user(
     password: &str,
 ) -> users::Model {
     let now = Utc::now().fixed_offset();
-    users::ActiveModel {
+    with_complete_profile(users::ActiveModel {
         email: Set(email.to_string()),
         password: Set(hash::hash_password(password).expect("hash password")),
         name: Set("Legacy User".to_string()),
@@ -86,7 +118,7 @@ pub async fn create_legacy_verified_user(
         account_verification_method: Set(None),
         email_ownership_verified_at: Set(None),
         ..Default::default()
-    }
+    })
     .insert(&ctx.db)
     .await
     .expect("insert legacy-verified user")
