@@ -50,11 +50,11 @@ export function EmailChangeConfirmPage() {
           <h1 className="page-title text-2xl!">
             Đổi email thành công
           </h1>
-          <Alert tone="success" className="mt-4">
+          <Alert tone="success" className="ui-mt-4">
             Địa chỉ email tài khoản đã được cập nhật thành <strong>{confirmedEmail}</strong>. Phiên
             đăng nhập mới đã được kích hoạt và các phiên cũ đã bị thu hồi.
           </Alert>
-          <div className="mt-5 ui-flex ui-gap-3 ui-flex-wrap">
+          <div className="[margin-top:var(--spacing-5)] ui-flex ui-gap-3 ui-flex-wrap">
             <Link to="/me" className="btn btn-primary">
               Quay lại trang tài khoản
             </Link>
@@ -73,25 +73,25 @@ export function EmailChangeConfirmPage() {
 
         {!token ? (
           <>
-            <Alert tone="destructive" className="mt-4">
+            <Alert tone="destructive" className="ui-mt-4">
               Liên kết xác nhận không hợp lệ hoặc thiếu mã xác thực. Vui lòng tạo lại yêu cầu trong
               trang tài khoản.
             </Alert>
-            <div className="mt-5">
+            <div className="[margin-top:var(--spacing-5)]">
               <Link to="/me" className="btn btn-secondary">
                 Quay lại trang tài khoản
               </Link>
             </div>
           </>
         ) : (
-          <div className="ui-flex-col ui-gap-4 mt-4">
+          <div className="ui-flex-col ui-gap-4 ui-mt-4">
             {user ? (
               <div className="text-sm text-muted">
                 <div>
                   Tài khoản: <strong className="text-primary">{user.name}</strong> ({user.email})
                 </div>
                 {user.pending_email_change ? (
-                  <div className="mt-1">
+                  <div className="[margin-top:var(--spacing-1)]">
                     Email mới dự kiến:{' '}
                     <strong className="text-primary">
                       {user.pending_email_change.pending_email}

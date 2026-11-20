@@ -79,7 +79,7 @@ export function EmailOwnershipConfirmPage() {
           </h1>
         </div>
 
-        <div className="mt-4 ui-flex-col ui-gap-3">
+        <div className="ui-mt-4 ui-flex-col ui-gap-3">
           <div className="text-sm text-muted">
             Tài khoản đang đăng nhập: <strong>{user.name}</strong> ({user.email})
           </div>
@@ -98,7 +98,7 @@ export function EmailOwnershipConfirmPage() {
         </div>
 
         {status === 'confirmed' ? (
-          <div className="mt-4 ui-flex-col ui-gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             <Alert tone="success">
               Đã chứng minh quyền sở hữu hộp thư thành công
               {confirmedAt ? ` vào ${formatEventDateTime(confirmedAt)}` : ''}.
@@ -110,7 +110,7 @@ export function EmailOwnershipConfirmPage() {
             </div>
           </div>
         ) : alreadyProven ? (
-          <div className="mt-4 ui-flex-col ui-gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             <Alert tone="info">
               Tài khoản này đã chứng minh quyền sở hữu hộp thư trước đó
               {user.email_ownership?.verified_at
@@ -125,7 +125,7 @@ export function EmailOwnershipConfirmPage() {
             </div>
           </div>
         ) : !token ? (
-          <div className="mt-4 ui-flex-col ui-gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             <Alert tone="warning">
               Liên kết không chứa mã xác nhận hoặc mã đã được xử lý. Vui lòng mở lại liên kết từ
               email hoặc yêu cầu liên kết mới trong phần Cài đặt tài khoản.
@@ -137,7 +137,7 @@ export function EmailOwnershipConfirmPage() {
             </div>
           </div>
         ) : (
-          <div className="mt-4 ui-flex-col ui-gap-4">
+          <div className="ui-mt-4 ui-flex-col ui-gap-4">
             {status === 'error' && errorMsg ? (
               <Alert tone="destructive">{errorMsg}</Alert>
             ) : null}

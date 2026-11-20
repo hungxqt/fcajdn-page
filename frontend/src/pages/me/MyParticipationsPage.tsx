@@ -118,10 +118,10 @@ export function MyParticipationsPage({
       const res = await apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
         query: {
           status: regStatus === 'all' ? undefined : regStatus,
-          time: regTime,
+          time: activeTab === 'history' ? 'past' : regTime,
           sort: regSort,
-          page: regPage,
-          page_size: 20,
+          page: activeTab === 'history' ? 1 : regPage,
+          page_size: activeTab === 'history' ? 100 : 20,
         },
       });
       if (reqId !== regsReqIdRef.current) return;
@@ -135,7 +135,7 @@ export function MyParticipationsPage({
         setRegsLoading(false);
       }
     }
-  }, [regStatus, regTime, regSort, regPage]);
+  }, [activeTab, regStatus, regTime, regSort, regPage]);
 
   const loadSubmissions = useCallback(async () => {
     const reqId = ++subsReqIdRef.current;
