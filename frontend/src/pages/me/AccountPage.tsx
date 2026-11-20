@@ -215,7 +215,7 @@ function AccountSettingsPage() {
   return (
     <AccountFrame>
       <div className="ui-flex-col ui-gap-6">
-      <div className="page-header mb-0!">
+      <div className="page-header mb-0">
         <div>
           <h1 className="page-title">Tài khoản &amp; Cài đặt</h1>
           <p className="page-subtitle">Quản lý hồ sơ cá nhân, bảo mật và thông báo qua email.</p>
@@ -233,7 +233,7 @@ function AccountSettingsPage() {
               decorative
             />
             <div>
-              <div className="font-semibold text-base!">
+              <div className="font-semibold text-base">
                 {user.name}
               </div>
               <div className="text-sm text-muted mt-1">{user.email}</div>
@@ -338,7 +338,7 @@ function AccountSettingsPage() {
         {prefsLoading ? (
           <LoadingState label="Đang tải cài đặt thông báo..." />
         ) : prefs.length === 0 ? (
-          <p className="text-sm text-subtle m-0!">
+          <p className="text-sm text-subtle ui-m-0">
             Không có tùy chọn thông báo khả dụng.
           </p>
         ) : (
@@ -414,10 +414,10 @@ function AccountSettingsPage() {
       <Card>
         <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 ui-flex-wrap">
           <div>
-            <h2 className="section-title mb-0-5!">
+            <h2 className="section-title [margin-bottom:var(--spacing-0-5)]">
               Phiên đăng nhập &amp; Bảo mật
             </h2>
-            <p className="text-sm text-muted m-0!">
+            <p className="text-sm text-muted ui-m-0">
               Thu hồi toàn bộ mã truy cập đang hoạt động trên tất cả thiết bị khác.
             </p>
           </div>
@@ -448,7 +448,7 @@ function AccountSettingsPage() {
           </>
         }
       >
-        <p className="text-muted m-0!">
+        <p className="text-muted ui-m-0">
           Tất cả token đăng nhập hiện tại sẽ bị vô hiệu hóa ngay lập tức và bạn cần đăng nhập lại.
         </p>
       </Modal>

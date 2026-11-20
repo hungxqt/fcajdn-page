@@ -74,7 +74,7 @@ export function EmailOwnershipConfirmPage() {
       <Card>
         <div className="ui-flex ui-items-center ui-gap-2">
           <ShieldCheck size={20} aria-hidden="true" />
-          <h1 className="page-title" style={{ fontSize: 22 }}>
+          <h1 className="page-title text-2xl">
             Xác minh quyền sở hữu hộp thư
           </h1>
         </div>
@@ -142,7 +142,7 @@ export function EmailOwnershipConfirmPage() {
               <Alert tone="destructive">{errorMsg}</Alert>
             ) : null}
 
-            <p className="text-sm text-muted m-0!">
+            <p className="text-sm text-muted ui-m-0">
               Nhấn nút bên dưới để xác nhận hộp thư <strong>{user.email}</strong> thuộc quyền kiểm
               soát của phiên đăng nhập hiện tại.
             </p>

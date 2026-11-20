@@ -179,7 +179,7 @@ export function MyTicketPage() {
             <Info className="size-6 shrink-0" aria-hidden="true" />
             <div><h1 className="m-0 text-lg font-semibold text-text-strong">Chưa cấp vé tham dự</h1><p className="ui-m-0 ui-mt-2 text-sm">Vé vào cửa và mã QR chỉ được cấp sau khi đơn đăng ký hoặc đề xuất diễn giả được Ban tổ chức phê duyệt.</p></div>
           </div>
-          <Link to="/me/participations" className="ui-flex min-h-11 w-fit ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none focus-visible:shadow-focus">Xem trạng thái đơn của tôi</Link>
+          <Link to="/me/participations" className="ui-flex min-h-ext-48 w-fit ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none focus-visible:shadow-focus">Xem trạng thái đơn của tôi</Link>
         </div>
       ) : state.status === 'error' ? (
         <div className="ui-flex-col [gap:var(--spacing-5)] rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">

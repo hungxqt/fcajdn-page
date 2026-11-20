@@ -29,7 +29,7 @@ export function AccountFrame({ children, showNavigation = true }: { children: Re
   const { pathname, search } = useLocation();
 
   return (
-    <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-[var(--layout-reading-max)] px-ext-16 md:px-7 lg:px-ext-32">
+    <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-[var(--layout-reading-max)]">
       {showNavigation ? (
         <nav aria-label="Tài khoản" className="overflow-x-auto border-0 border-b border-solid border-border-hairline">
           <div className="ui-flex min-w-max ui-items-center ui-gap-1">
@@ -41,7 +41,7 @@ export function AccountFrame({ children, showNavigation = true }: { children: Re
                   to={link.to}
                   aria-current={current ? 'page' : undefined}
                   className={cn(
-                    'box-border ui-flex min-h-11 ui-items-center whitespace-nowrap border-0 border-b-2 border-solid px-3 py-3 text-sm font-medium text-text-muted no-underline outline-none focus-visible:shadow-focus',
+                    'box-border ui-flex min-h-ext-48 ui-items-center whitespace-nowrap border-0 border-b-2 border-solid px-3 py-3 text-sm font-medium text-text-muted no-underline outline-none focus-visible:shadow-focus',
                     current
                       ? 'border-border-focus text-text-strong'
                       : 'border-transparent hover:bg-surface-muted hover:text-text-strong',

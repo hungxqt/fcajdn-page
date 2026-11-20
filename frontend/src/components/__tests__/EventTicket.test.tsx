@@ -219,8 +219,7 @@ describe('Participant Ticket UI (Task 4)', () => {
     expect(screen.getByText('Người tham dự')).toBeInTheDocument();
     expect(screen.getByText('Community Rust & React Sharing')).toBeInTheDocument();
     expect(screen.getByText('0012-9C10-BD63-E084-52AC')).toBeInTheDocument();
-    expect(container.querySelectorAll('[style]')).toHaveLength(1);
-    expect(container.querySelector('canvas[aria-hidden="true"]')).toHaveClass('hidden');
+    expect(container.querySelector('[style]')).toBeNull();
 
     const qrImg = screen.getByRole('img', { name: 'Mã QR vé 00129C10BD63E08452AC' });
     expect(qrImg.tagName.toLowerCase()).toBe('svg');

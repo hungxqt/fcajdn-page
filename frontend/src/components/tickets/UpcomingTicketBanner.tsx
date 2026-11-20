@@ -56,7 +56,7 @@ export function UpcomingTicketBanner({
           <p className="ui-m-0 [margin-top:var(--spacing-1)] text-sm text-text-muted">Hãy lưu vé để dùng khi mất mạng.</p>
         </div>
       </div>
-      <Link to={`/me/participations/${encodeURIComponent(registration.id)}/ticket`} className="ui-flex min-h-11 shrink-0 ui-items-center [justify-content:center] ui-gap-2 rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse! no-underline outline-none hover:bg-action-primary-hover focus-visible:shadow-focus">
+      <Link to={`/me/participations/${encodeURIComponent(registration.id)}/ticket`} className="ui-flex min-h-ext-48 shrink-0 ui-items-center [justify-content:center] ui-gap-2 rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none hover:bg-action-primary-hover focus-visible:shadow-focus">
         <Ticket className="size-ext-16" aria-hidden="true" /> Mở vé QR
       </Link>
     </aside>

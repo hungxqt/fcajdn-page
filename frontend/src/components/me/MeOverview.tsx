@@ -95,7 +95,7 @@ export function MeOverview() {
         <div className="rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
           <h2 className="m-0 text-lg font-semibold text-text-strong">Bạn chưa có vé sắp diễn ra.</h2>
           {ticketUnavailable ? <p className="ui-m-0 ui-mt-2 text-sm text-text-muted">Đơn của bạn đã được duyệt nhưng vé chưa được cấp. Hãy thử lại sau.</p> : null}
-          <Link to="/events" className="[margin-top:var(--spacing-5)] ui-flex min-h-11 ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse! no-underline outline-none hover:bg-action-primary-hover focus-visible:shadow-focus">Khám phá sự kiện</Link>
+          <Link to="/events" className="[margin-top:var(--spacing-5)] ui-flex min-h-ext-48 ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none hover:bg-action-primary-hover focus-visible:shadow-focus">Khám phá sự kiện</Link>
         </div>
       )}
 

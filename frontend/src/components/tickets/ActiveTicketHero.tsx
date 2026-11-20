@@ -34,7 +34,7 @@ function drawWrappedText(
 }
 
 export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketView; compact?: boolean }) {
-  const qrRef = useRef<HTMLCanvasElement>(null);
+  const qrRef = useRef<SVGSVGElement>(null);
   const resetTimer = useRef<number | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'error'>('idle');
   const [downloadState, setDownloadState] = useState<'idle' | 'loading' | 'error'>('idle');
@@ -75,7 +75,19 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
       context.fillText(ticket.participant.name, 64, titleBottom + 54);
       context.font = '20px "Geist Mono", monospace';
       context.fillText(formatDateRange(ticket.event.starts_at, ticket.event.ends_at), 64, titleBottom + 94);
-      context.drawImage(qrRef.current, 156, titleBottom + 140, 408, 408);
+      const qrMarkup = new XMLSerializer().serializeToString(qrRef.current);
+      const qrUrl = URL.createObjectURL(new Blob([qrMarkup], { type: 'image/svg+xml' }));
+      const qrImage = new Image();
+      try {
+        await new Promise<void>((resolve, reject) => {
+          qrImage.onload = () => resolve();
+          qrImage.onerror = () => reject(new Error('QR image unavailable'));
+          qrImage.src = qrUrl;
+        });
+        context.drawImage(qrImage, 156, titleBottom + 140, 408, 408);
+      } finally {
+        URL.revokeObjectURL(qrUrl);
+      }
       context.font = '600 25px "Geist Mono", monospace';
       context.textAlign = 'center';
       context.fillText(ticketCode, 360, titleBottom + 604);
@@ -112,11 +124,11 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
                 {participationRoleLabel(ticket.participant.type)}
               </span>
             </div>
-            <h1 className="m-0 break-words text-2xl font-semibold leading-tight tracking-heading text-text-strong md:text-5xl">
+            <h1 className="m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong md:text-5xl">
               {ticket.event.title}
             </h1>
           </div>
-          <Link to={`/events/${encodeURIComponent(ticket.event.id)}`} className="ui-flex min-h-11 ui-items-center ui-gap-2 rounded-lg px-4 text-sm font-medium text-text-default outline-none hover:bg-surface-muted focus-visible:shadow-focus">
+          <Link to={`/events/${encodeURIComponent(ticket.event.id)}`} className="ui-flex min-h-ext-48 ui-items-center ui-gap-2 rounded-lg px-4 text-sm font-medium text-text-default outline-none hover:bg-surface-muted focus-visible:shadow-focus">
             Xem sự kiện <ExternalLink className="size-ext-16" aria-hidden="true" />
           </Link>
         </div>
@@ -132,7 +144,7 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
             )}
             <span className="text-center text-xs text-text-subtle">Đưa mã QR hoặc mã vé cho Ban tổ chức.</span>
             {eligible ? (
-              <Button className="w-full md:hidden" loading={downloadState === 'loading'} onClick={() => void downloadTicket()}>
+              <Button className="w-full min-h-ext-48 md:hidden" loading={downloadState === 'loading'} onClick={() => void downloadTicket()}>
                 <Download className="size-ext-16" aria-hidden="true" />
                 {downloadState === 'loading' ? 'Đang tạo ảnh…' : 'Lưu ảnh vé trên thiết bị này'}
               </Button>
@@ -145,27 +157,27 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
           <div className="ui-flex-col min-w-0 [gap:var(--spacing-5)]">
             <dl className="m-0 grid ui-gap-4 sm:grid-cols-2">
               <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-text-subtle">Người tham gia</dt>
+                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Người tham gia</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] text-sm font-medium text-text-strong">{ticket.participant.name}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-text-subtle">Thời gian</dt>
+                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Thời gian</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{formatDateRange(ticket.event.starts_at, ticket.event.ends_at)} · {ticket.event.timezone}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-text-subtle">Check-in</dt>
+                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Check-in</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{ticket.checked_in_at ? `Check-in lúc ${formatEventDateTime(ticket.checked_in_at)}` : `Mở ${formatEventDateTime(ticket.check_in_opens_at)}`}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium uppercase tracking-wide text-text-subtle">Cấp vé</dt>
+                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Cấp vé</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{formatEventDateTime(ticket.issued_at)}</dd>
               </div>
             </dl>
 
             <div className="rounded-md bg-surface-muted p-4">
-              <div className="text-xs font-medium uppercase tracking-wide text-text-muted">Mã vé</div>
+              <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-muted">Mã vé</div>
               <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-                <code className="select-all break-all font-mono text-lg font-semibold tracking-wide text-text-strong">{ticketCode}</code>
+                <code className="select-all break-all font-mono text-lg font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-text-strong">{ticketCode}</code>
                 <Button variant="outline" size="sm" onClick={() => void copyCode()}>
                   {copyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
                   {copyState === 'done' ? 'Đã sao chép' : 'Sao chép mã vé'}
