@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
+import { NativeSelect } from '../ui/Select';
 import {
   computeEffectiveSubmissionStatus,
   fallbackStatusLabel,
@@ -57,9 +58,9 @@ export function SubmissionsTab({
     <div className="flex flex-col gap-4">
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
-          <select
+          <NativeSelect
             aria-label="Lọc trạng thái đề xuất"
-            className="select select-inline"
+            className="w-auto"
             value={subStatus}
             onChange={(e) => onStatusChange(e.target.value)}
           >
@@ -70,22 +71,22 @@ export function SubmissionsTab({
             <option value="rejected">Bị từ chối</option>
             <option value="withdrawn">Đã rút</option>
             <option value="revoked">Đã thu hồi</option>
-          </select>
+          </NativeSelect>
 
-          <select
+          <NativeSelect
             aria-label="Lọc thời gian sự kiện"
-            className="select select-inline"
+            className="w-auto"
             value={subTime}
             onChange={(e) => onTimeChange(e.target.value as SubmissionTimeFilter)}
           >
             <option value="all">Tất cả thời gian</option>
             <option value="upcoming">Sự kiện sắp tới</option>
             <option value="past">Sự kiện đã qua</option>
-          </select>
+          </NativeSelect>
 
-          <select
+          <NativeSelect
             aria-label="Sắp xếp đề xuất"
-            className="select select-inline"
+            className="w-auto"
             value={subSort}
             onChange={(e) => onSortChange(e.target.value as SubmissionSortOption)}
           >
@@ -93,7 +94,7 @@ export function SubmissionsTab({
             <option value="submitted_at">Nộp sớm nhất trước</option>
             <option value="event_starts_at">Sự kiện gần nhất</option>
             <option value="-event_starts_at">Sự kiện xa nhất</option>
-          </select>
+          </NativeSelect>
         </div>
       </Card>
 

@@ -94,7 +94,7 @@ export function LoginPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title text-2xl!">
           Đăng nhập
         </h1>
         <p className="page-subtitle">Truy cập tài khoản EventHub của bạn.</p>
@@ -157,10 +157,10 @@ export function LoginPage() {
           />
 
           <div className="flex items-center justify-between text-xs">
-            <Link to="/forgot-password" className="text-muted" style={{ textDecoration: 'underline' }}>
+            <Link to="/forgot-password" className="text-muted underline">
               Quên mật khẩu?
             </Link>
-            <Link to="/register" className="text-muted" style={{ textDecoration: 'underline' }}>
+            <Link to="/register" className="text-muted underline">
               Chưa có tài khoản? Đăng ký
             </Link>
           </div>

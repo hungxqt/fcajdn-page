@@ -1,5 +1,6 @@
 import { useId, useRef, type KeyboardEvent } from 'react';
 import { Star } from 'lucide-react';
+import { Input } from '../ui/Input';
 import '../../styles/feedback.css';
 
 const STAR_VALUES = [1, 2, 3, 4, 5] as const;
@@ -56,7 +57,7 @@ export function StarRatingInput({
                   isFilled ? 'filled' : ''
                 } ${disabled ? 'disabled' : ''}`.trim()}
               >
-                <input
+                <Input
                   ref={(el) => {
                     inputRefs.current[idx] = el;
                   }}

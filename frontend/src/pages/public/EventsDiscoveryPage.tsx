@@ -6,6 +6,9 @@ import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Alert } from '../../components/ui/Alert';
 import { Pagination } from '../../components/ui/Pagination';
 import { Card } from '../../components/ui/Card';
+import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
+import { NativeSelect } from '../../components/ui/Select';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -276,7 +279,8 @@ export function EventsDiscoveryPage() {
         </div>
 
         <div className="tabs" role="group" aria-label="Chế độ xem sự kiện">
-          <button
+          <Button
+            variant="secondary"
             type="button"
             className={`tab-btn flex items-center gap-2 ${!isCalendarMode ? 'active' : ''}`}
             aria-pressed={!isCalendarMode}
@@ -284,8 +288,9 @@ export function EventsDiscoveryPage() {
           >
             <LayoutGrid size={14} aria-hidden="true" />
             <span>Thẻ</span>
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="secondary"
             type="button"
             className={`tab-btn flex items-center gap-2 ${isCalendarMode ? 'active' : ''}`}
             aria-pressed={isCalendarMode}
@@ -293,7 +298,7 @@ export function EventsDiscoveryPage() {
           >
             <CalendarIcon size={14} aria-hidden="true" />
             <span>Lịch</span>
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -301,10 +306,10 @@ export function EventsDiscoveryPage() {
         <div className="flex flex-wrap items-center gap-3">
           <div className="search-field-wrap">
             <Search size={15} className="search-field-icon" aria-hidden="true" />
-            <input
+            <Input
               type="search"
               aria-label="Tìm kiếm sự kiện"
-              className="input input-with-search-icon"
+              className="input-with-search-icon"
               maxLength={MAX_CALENDAR_SEARCH_LENGTH}
               autoCorrect="off"
               autoCapitalize="none"
@@ -315,9 +320,9 @@ export function EventsDiscoveryPage() {
             />
           </div>
 
-          <select
+          <NativeSelect
             aria-label="Lọc trạng thái sự kiện"
-            className="select select-min-160"
+            className="select-min-160"
             value={urlState.status}
             onChange={(e) => handleStatusChange(e.target.value as PublicEventStatus)}
           >
@@ -325,11 +330,11 @@ export function EventsDiscoveryPage() {
             <option value="published">Đã công bố</option>
             <option value="completed">Đã hoàn thành</option>
             <option value="cancelled">Đã hủy</option>
-          </select>
+          </NativeSelect>
 
-          <select
+          <NativeSelect
             aria-label="Lọc hình thức tổ chức"
-            className="select select-min-160"
+            className="select-min-160"
             value={urlState.locationType}
             onChange={(e) => handleLocationChange(e.target.value as '' | LocationType)}
           >
@@ -337,13 +342,13 @@ export function EventsDiscoveryPage() {
             <option value="in_person">Trực tiếp</option>
             <option value="online">Trực tuyến</option>
             <option value="hybrid">Kết hợp</option>
-          </select>
+          </NativeSelect>
 
           {isCalendarMode ? (
-            <select
+            <NativeSelect
               aria-label="Lọc thời điểm"
               aria-describedby="calendar-period-hint"
-              className="select select-min-170"
+              className="select-min-170"
               value={urlState.period}
               disabled={isCancelledFilter}
               onChange={(e) => handlePeriodChange(e.target.value as CalendarPeriod)}
@@ -352,18 +357,18 @@ export function EventsDiscoveryPage() {
               <option value="upcoming">Sắp diễn ra</option>
               <option value="ongoing">Đang diễn ra</option>
               <option value="past">Đã diễn ra</option>
-            </select>
+            </NativeSelect>
           ) : (
-            <select
+            <NativeSelect
               aria-label="Sắp xếp sự kiện"
-              className="select select-min-170"
+              className="select-min-170"
               value={sort}
               onChange={(e) => handleSortChange(e.target.value)}
             >
               <option value="starts_at">Sắp diễn ra gần nhất</option>
               <option value="-starts_at">Diễn ra muộn nhất</option>
               <option value="-published_at">Mới công bố</option>
-            </select>
+            </NativeSelect>
           )}
         </div>
 

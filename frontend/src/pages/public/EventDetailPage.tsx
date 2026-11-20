@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Shield } from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
+import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
@@ -459,7 +460,8 @@ export function EventDetailPage() {
           />
 
           <div className="tabs" role="tablist" aria-label="Thông tin sự kiện">
-            <button
+            <Button
+              variant="secondary"
               type="button"
               role="tab"
               aria-selected={resolvedTab === 'overview'}
@@ -467,8 +469,9 @@ export function EventDetailPage() {
               onClick={() => selectTab('overview')}
             >
               Tổng quan sự kiện
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="secondary"
               type="button"
               role="tab"
               aria-selected={resolvedTab === 'program'}
@@ -476,9 +479,10 @@ export function EventDetailPage() {
               onClick={() => selectTab('program')}
             >
               Chương trình &amp; Diễn giả ({programCount})
-            </button>
+            </Button>
             {canAccessFeedback ? (
-              <button
+              <Button
+              variant="secondary"
                 type="button"
                 role="tab"
                 aria-selected={resolvedTab === 'feedback'}
@@ -486,7 +490,7 @@ export function EventDetailPage() {
                 onClick={() => selectTab('feedback')}
               >
                 Đánh giá sự kiện
-              </button>
+              </Button>
             ) : null}
           </div>
 

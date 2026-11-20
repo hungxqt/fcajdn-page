@@ -25,7 +25,7 @@ export function AccountSuspendedPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title text-2xl!">
           {isDeactivated ? 'Tài khoản đã được đóng' : 'Tài khoản tạm khóa'}
         </h1>
         <Alert tone="destructive" className="mt-4">

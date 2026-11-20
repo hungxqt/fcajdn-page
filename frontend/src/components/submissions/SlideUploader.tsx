@@ -4,6 +4,8 @@ import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { Badge, Card } from '../ui/Card';
 import { Modal } from '../ui/Modal';
+import { Input } from '../ui/Input';
+import { Label } from '../ui/Label';
 import { ApiError } from '../../lib/api';
 import { formatEventDateTime, formatFileSize } from '../../lib/format';
 import { getFriendlyErrorMessage } from '../../lib/errors';
@@ -512,18 +514,18 @@ export function SlideUploader({
 
       {canManageFiles ? (
         <div className="mt-5">
-          <label htmlFor="slide-file-input" className="field-label inline-block mb-1">
+          <Label htmlFor="slide-file-input" className="mb-1 inline-block">
             {activeFile ? 'Thay thế bằng tệp slide mới' : 'Tải lên tệp slide'}
-          </label>
+          </Label>
           <div className="flex items-center gap-3 flex-wrap">
-            <input
+            <Input
               ref={inputRef}
               id="slide-file-input"
               type="file"
               accept=".pdf,.pptx,application/pdf,application/vnd.openxmlformats-officedocument.presentationml.presentation"
               disabled={isBusy}
               onChange={(e) => handleFileSelect(e.target.files)}
-              className="input file-input-compact"
+              className="file-input-compact"
             />
 
             {!isBusy ? (
@@ -545,13 +547,14 @@ export function SlideUploader({
                 Đã chọn: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
               </span>
               {!isBusy ? (
-                <button
+                <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
                   onClick={handleClearSelection}
-                  className="text-xs text-subtle btn-link-inline"
                 >
                   Bỏ chọn
-                </button>
+                </Button>
               ) : null}
             </div>
           ) : null}

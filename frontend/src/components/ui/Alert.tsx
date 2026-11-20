@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
-import { AlertCircle, CheckCircle2, Info, AlertTriangle } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { cn } from '@/lib/utils';
 
 export type AlertTone = 'info' | 'success' | 'warning' | 'destructive';
 
@@ -8,7 +9,7 @@ export function Alert({
   title,
   children,
   action,
-  className = '',
+  className,
 }: {
   tone?: AlertTone;
   title?: string;
@@ -27,15 +28,23 @@ export function Alert({
 
   return (
     <div
-      className={`alert alert-${tone} ${className}`.trim()}
+      className={cn(
+        'flex! box-border items-start! gap-3! rounded-md border border-solid p-4! font-sans! text-sm! leading-body-sm',
+        tone === 'destructive'
+          ? 'border-status-error-ring bg-status-error-surface text-status-error-text'
+          : 'border-border-hairline bg-surface-muted text-text-muted',
+        className,
+      )}
       role={tone === 'destructive' ? 'alert' : 'status'}
+      data-slot="alert"
+      data-tone={tone}
     >
-      <Icon size={18} className="alert-icon" aria-hidden="true" />
-      <div className="alert-body">
-        {title ? <div className="font-semibold">{title}</div> : null}
-        {children ? <div className={title ? 'mt-1' : undefined}>{children}</div> : null}
+      <Icon className="mt-1! size-ext-16 shrink-0!" aria-hidden="true" />
+      <div className="min-w-0! flex-1!">
+        {title ? <div className="font-semibold text-inherit">{title}</div> : null}
+        {children ? <div className={title ? 'mt-1!' : undefined}>{children}</div> : null}
       </div>
-      {action ? <div className="shrink-0">{action}</div> : null}
+      {action ? <div className="shrink-0!">{action}</div> : null}
     </div>
   );
 }

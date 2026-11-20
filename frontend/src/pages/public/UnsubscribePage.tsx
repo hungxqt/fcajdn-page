@@ -45,7 +45,7 @@ export function UnsubscribePage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title text-2xl!">
           Hủy nhận email thông báo
         </h1>
 

@@ -70,7 +70,7 @@ export function VerifyEmailPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title text-2xl!">
           Xác nhận email
         </h1>
 
@@ -101,7 +101,7 @@ export function VerifyEmailPage() {
 
         {status !== 'verified' && status !== 'verifying' ? (
           <form className="form-stack mt-6" onSubmit={handleResend} noValidate>
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
+            <p className="text-sm text-muted m-0!">
               Chưa nhận được email hoặc liên kết đã hết hạn? Nhập email đăng ký để nhận liên kết mới.
             </p>
             {resendSent ? (

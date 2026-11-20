@@ -314,13 +314,14 @@ export function EventParticipationSidebar({
             ) : null}
 
             {canAttend && canSpeak ? (
-              <button
+              <Button
                 type="button"
-                className="text-xs text-subtle btn-link-inline"
+                variant="outline"
+                size="sm"
                 onClick={onOpenParticipationCompare}
               >
                 Phân vân giữa Tham dự và Diễn giả? Xem so sánh vai trò
-              </button>
+              </Button>
             ) : null}
           </div>
         )}

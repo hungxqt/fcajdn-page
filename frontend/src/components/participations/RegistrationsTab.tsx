@@ -5,6 +5,7 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
+import { NativeSelect } from '../ui/Select';
 import {
   computeEffectiveRegistrationStatus,
   EXTRA_SLOT_PENDING_NOTICE,
@@ -74,9 +75,9 @@ export function RegistrationsTab({
     <div className="flex flex-col gap-4">
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
-          <select
+          <NativeSelect
             aria-label="Lọc trạng thái đăng ký"
-            className="select select-inline"
+            className="w-auto"
             value={regStatus}
             onChange={(e) => onStatusChange(e.target.value as RegistrationFilterStatus)}
           >
@@ -86,22 +87,22 @@ export function RegistrationsTab({
             <option value="registered">Đã được duyệt</option>
             <option value="rejected">Bị từ chối</option>
             <option value="cancelled">Đã hủy</option>
-          </select>
+          </NativeSelect>
 
-          <select
+          <NativeSelect
             aria-label="Lọc thời gian sự kiện"
-            className="select select-inline"
+            className="w-auto"
             value={regTime}
             onChange={(e) => onTimeChange(e.target.value as RegistrationTimeFilter)}
           >
             <option value="all">Tất cả thời gian</option>
             <option value="upcoming">Sắp diễn ra</option>
             <option value="past">Đã qua</option>
-          </select>
+          </NativeSelect>
 
-          <select
+          <NativeSelect
             aria-label="Sắp xếp đăng ký"
-            className="select select-inline"
+            className="w-auto"
             value={regSort}
             onChange={(e) => onSortChange(e.target.value as RegistrationSortOption)}
           >
@@ -109,7 +110,7 @@ export function RegistrationsTab({
             <option value="applied_at">Nộp sớm nhất trước</option>
             <option value="event_starts_at">Sự kiện gần nhất</option>
             <option value="-event_starts_at">Sự kiện xa nhất</option>
-          </select>
+          </NativeSelect>
         </div>
       </Card>
 

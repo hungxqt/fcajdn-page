@@ -142,7 +142,7 @@ export function EmailOwnershipConfirmPage() {
               <Alert tone="destructive">{errorMsg}</Alert>
             ) : null}
 
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
+            <p className="text-sm text-muted m-0!">
               Nhấn nút bên dưới để xác nhận hộp thư <strong>{user.email}</strong> thuộc quyền kiểm
               soát của phiên đăng nhập hiện tại.
             </p>

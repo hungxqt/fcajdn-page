@@ -212,7 +212,7 @@ export function AccountPage() {
 
   return (
     <div className="flex flex-col gap-6" style={{ maxWidth: 820 }}>
-      <div className="page-header" style={{ marginBottom: 0 }}>
+      <div className="page-header mb-0!">
         <div>
           <h1 className="page-title">Tài khoản &amp; Cài đặt</h1>
           <p className="page-subtitle">Quản lý hồ sơ cá nhân, bảo mật và thông báo qua email.</p>
@@ -230,7 +230,7 @@ export function AccountPage() {
               decorative
             />
             <div>
-              <div className="font-semibold" style={{ fontSize: 16 }}>
+              <div className="font-semibold text-base!">
                 {user.name}
               </div>
               <div className="text-sm text-muted mt-1">{user.email}</div>
@@ -335,7 +335,7 @@ export function AccountPage() {
         {prefsLoading ? (
           <LoadingState label="Đang tải cài đặt thông báo..." />
         ) : prefs.length === 0 ? (
-          <p className="text-sm text-subtle" style={{ margin: 0 }}>
+          <p className="text-sm text-subtle m-0!">
             Không có tùy chọn thông báo khả dụng.
           </p>
         ) : (
@@ -411,10 +411,10 @@ export function AccountPage() {
       <Card>
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
-            <h2 className="section-title" style={{ marginBottom: 4 }}>
+            <h2 className="section-title mb-0-5!">
               Phiên đăng nhập &amp; Bảo mật
             </h2>
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
+            <p className="text-sm text-muted m-0!">
               Thu hồi toàn bộ mã truy cập đang hoạt động trên tất cả thiết bị khác.
             </p>
           </div>
@@ -445,7 +445,7 @@ export function AccountPage() {
           </>
         }
       >
-        <p className="text-muted" style={{ margin: 0 }}>
+        <p className="text-muted m-0!">
           Tất cả token đăng nhập hiện tại sẽ bị vô hiệu hóa ngay lập tức và bạn cần đăng nhập lại.
         </p>
       </Modal>

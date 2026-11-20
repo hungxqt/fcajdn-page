@@ -50,7 +50,7 @@ export function ResetPasswordPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title text-2xl!">
           Đặt lại mật khẩu
         </h1>
 

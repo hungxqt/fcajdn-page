@@ -127,6 +127,10 @@
   --text-2xl: 32px;
   --text-5xl: 48px;
   --text-7xl: 72px;
+  --leading-label: var(--typography-label-md-line-height);
+  --leading-body-sm: var(--typography-body-sm-line-height);
+  --leading-heading: var(--typography-heading-md-line-height);
+  --tracking-heading: var(--typography-heading-md-letter-spacing);
   --duration-instant: var(--motion-instant);
 }
 

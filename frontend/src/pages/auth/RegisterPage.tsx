@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
+import { Checkbox } from '../../components/ui/Checkbox';
+import { Label } from '../../components/ui/Label';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -56,7 +58,7 @@ export function RegisterPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title" style={{ fontSize: 24 }}>
+          <h1 className="page-title text-2xl!">
             Kiểm tra hộp thư của bạn
           </h1>
           <Alert tone="success" className="mt-4">
@@ -78,7 +80,7 @@ export function RegisterPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title text-2xl!">
           Tạo tài khoản
         </h1>
         <p className="page-subtitle">
@@ -123,14 +125,16 @@ export function RegisterPage() {
             hint="Tối thiểu 12 ký tự, tối đa 128 ký tự."
           />
 
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
+          <div className="flex! items-center! gap-2!">
+            <Checkbox
+              id="reg-subscribe"
               checked={subscribe}
-              onChange={(e) => setSubscribe(e.target.checked)}
+              onCheckedChange={(checked) => setSubscribe(checked === true)}
             />
-            <span>Nhận email thông báo khi có sự kiện mới được công bố</span>
-          </label>
+            <Label htmlFor="reg-subscribe">
+              Nhận email thông báo khi có sự kiện mới được công bố
+            </Label>
+          </div>
 
           <Button type="submit" size="lg" loading={submitting} className="mt-2">
             Đăng ký tài khoản
@@ -138,7 +142,7 @@ export function RegisterPage() {
 
           <div className="text-xs text-subtle">
             Đã có tài khoản?{' '}
-            <Link to="/login" className="text-primary font-medium" style={{ textDecoration: 'underline' }}>
+            <Link to="/login" className="text-primary font-medium underline">
               Đăng nhập ngay
             </Link>
           </div>

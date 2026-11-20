@@ -40,7 +40,7 @@ export function ForgotPasswordPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
+        <h1 className="page-title text-2xl!">
           Quên mật khẩu
         </h1>
         <p className="page-subtitle">
@@ -73,7 +73,7 @@ export function ForgotPasswordPage() {
             <Button type="submit" loading={submitting}>
               Gửi yêu cầu đặt lại mật khẩu
             </Button>
-            <Link to="/login" className="text-xs text-subtle" style={{ textDecoration: 'underline' }}>
+            <Link to="/login" className="text-xs text-subtle underline">
               Quay lại Đăng nhập
             </Link>
           </form>

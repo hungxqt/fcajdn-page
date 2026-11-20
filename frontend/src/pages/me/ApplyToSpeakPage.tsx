@@ -93,12 +93,11 @@ export function ApplyToSpeakPage() {
     event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
 
   return (
-    <div style={{ maxWidth: 760, margin: '0 auto' }} className="flex flex-col gap-5">
+    <div style={{ maxWidth: 760 }} className="mx-auto! flex flex-col gap-5">
       <div>
         <Link
           to={`/events/${event.id}`}
-          className="text-sm text-subtle"
-          style={{ textDecoration: 'underline' }}
+          className="text-sm text-subtle underline"
         >
           ← Quay lại chi tiết sự kiện
         </Link>

@@ -192,7 +192,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span>Nhật ký quản trị</span>
               </NavLink>
             </aside>
-            <div style={{ minWidth: 0 }}>{children}</div>
+            <div className="min-w-0!">{children}</div>
           </div>
         ) : (
           children

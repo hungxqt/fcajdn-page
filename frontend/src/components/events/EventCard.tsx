@@ -28,33 +28,25 @@ export function EventCard({ event, to }: { event: EventSummaryView; to: string }
           ) : null}
         </div>
 
-        <h2
-          style={{
-            margin: '12px 0 0',
-            fontSize: 18,
-            fontWeight: 600,
-            lineHeight: 1.35,
-            letterSpacing: '-0.01em',
-          }}
-        >
+        <h2 className="mt-4! text-lg! font-semibold! leading-heading tracking-heading">
           {event.title}
         </h2>
       </div>
 
       <div className="flex flex-col gap-2 text-sm text-muted">
         <div className="flex items-start gap-2">
-          <Calendar size={15} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+          <Calendar size={15} className="shrink-0!" style={{ marginTop: 2 }} aria-hidden="true" />
           <span className="tabular-nums">
             {formatDateRange(event.starts_at, event.ends_at)}
           </span>
         </div>
 
         <div className="flex items-start gap-2">
-          <MapPin size={15} style={{ flexShrink: 0, marginTop: 2 }} aria-hidden="true" />
+          <MapPin size={15} className="shrink-0!" style={{ marginTop: 2 }} aria-hidden="true" />
           <span>{formatLocationLabel(event.location)}</span>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-2" style={{ borderTop: '1px solid var(--border-hairline)' }}>
+        <div className="flex items-center justify-between gap-2 pt-2 border-t border-solid border-border-hairline">
           <span className="flex items-center gap-1 tabular-nums text-xs text-subtle">
             <Users size={14} aria-hidden="true" />
             {event.registered_count}/{event.capacity} chỗ đã xác nhận
@@ -68,15 +60,14 @@ export function EventCard({ event, to }: { event: EventSummaryView; to: string }
   );
 
   return (
-    <Link to={to} style={{ display: 'block', height: '100%' }}>
+    <Link to={to} className="block! h-full!">
       <Card
         interactive
         className={
           event.banner
-            ? 'event-card-with-banner flex flex-col'
-            : 'flex flex-col justify-between gap-4'
+            ? 'event-card-with-banner flex flex-col h-full!'
+            : 'flex flex-col justify-between gap-4 h-full!'
         }
-        style={{ height: '100%' }}
       >
         {event.banner ? (
           <>

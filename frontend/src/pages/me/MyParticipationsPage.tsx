@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { Button } from '../../components/ui/Button';
 import { Mic, Ticket } from 'lucide-react';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import {
@@ -239,7 +240,8 @@ export function MyParticipationsPage({
       </div>
 
       <div className="tabs" role="tablist" aria-label="Loại hình tham gia">
-        <button
+        <Button
+          variant="secondary"
           type="button"
           role="tab"
           aria-selected={activeTab === 'registrations'}
@@ -250,8 +252,9 @@ export function MyParticipationsPage({
             <Ticket size={14} />
             Đăng ký tham dự ({regs?.meta.total_items ?? 0})
           </span>
-        </button>
-        <button
+        </Button>
+        <Button
+          variant="secondary"
           type="button"
           role="tab"
           aria-selected={activeTab === 'submissions'}
@@ -262,7 +265,7 @@ export function MyParticipationsPage({
             <Mic size={14} />
             Đề xuất diễn giả ({subs?.meta.total_items ?? 0})
           </span>
-        </button>
+        </Button>
       </div>
 
       {activeTab === 'registrations' ? (

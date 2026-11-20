@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
+import { NativeSelect } from '../ui/Select';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -258,9 +259,9 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
       <Card compact>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <select
+            <NativeSelect
               aria-label="Phạm vi đánh giá"
-              className="select select-inline"
+              className="w-auto"
               value={scope}
               onChange={(e) => {
                 const nextScope = e.target.value as AdminFeedbackScope;
@@ -273,12 +274,12 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
             >
               <option value="event">Đánh giá chung sự kiện</option>
               <option value="sessions">Đánh giá từng phiên</option>
-            </select>
+            </NativeSelect>
 
             {scope === 'sessions' ? (
-              <select
+              <NativeSelect
                 aria-label="Lọc theo phiên trình bày"
-                className="select select-inline"
+                className="w-auto"
                 value={selectedSubmissionId}
                 onChange={(e) => {
                   setSelectedSubmissionId(e.target.value);
@@ -291,12 +292,12 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                     {s.topic_title} — {s.speaker_name}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             ) : null}
 
-            <select
+            <NativeSelect
               aria-label="Lọc theo mức sao"
-              className="select select-inline"
+              className="w-auto"
               value={selectedRating}
               onChange={(e) => {
                 setSelectedRating(e.target.value);
@@ -309,7 +310,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
               <option value="3">3 sao</option>
               <option value="2">2 sao</option>
               <option value="1">1 sao</option>
-            </select>
+            </NativeSelect>
           </div>
 
           {feedbackList ? (

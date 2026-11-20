@@ -463,7 +463,9 @@ export function EventsCalendar({
 
         {!isNarrow ? (
           <div className="events-cal-subview-switch" role="group" aria-label="Kiểu hiển thị lịch">
-            <button
+            <Button
+              variant="secondary"
+              size="sm"
               type="button"
               className="events-cal-subview-btn"
               aria-pressed={desktopView === 'dayGridMonth'}
@@ -471,8 +473,10 @@ export function EventsCalendar({
             >
               <CalendarIcon size={14} aria-hidden="true" />
               <span>Tháng</span>
-            </button>
-            <button
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
               type="button"
               className="events-cal-subview-btn"
               aria-pressed={desktopView === 'listMonth'}
@@ -480,7 +484,7 @@ export function EventsCalendar({
             >
               <List size={14} aria-hidden="true" />
               <span>Danh sách</span>
-            </button>
+            </Button>
           </div>
         ) : null}
       </div>

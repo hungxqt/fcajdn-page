@@ -82,10 +82,10 @@ export function EmailOwnershipSection({
     <Card id="email-ownership">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="section-title" style={{ marginBottom: 4 }}>
+          <h2 className="section-title mb-0-5!">
             Quyền sở hữu hộp thư
           </h2>
-          <p className="text-sm text-subtle" style={{ margin: 0 }}>
+          <p className="text-sm text-subtle m-0!">
             Chứng minh bạn trực tiếp kiểm soát hộp thư {user.email}. Trạng thái này tách biệt với
             xác minh tài khoản khi đăng nhập.
           </p>
@@ -146,7 +146,7 @@ export function EmailOwnershipSection({
                   soát hộp thư. Xác minh hộp thư không chặn các thao tác đăng ký sự kiện thông
                   thường.
                 </div>
-                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                <ul className="m-0!" style={{ paddingLeft: 18 }}>
                   <li>
                     <strong>Khôi phục mật khẩu qua email:</strong>{' '}
                     {policy.require_email_ownership_for_password_reset

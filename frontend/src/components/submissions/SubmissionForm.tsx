@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { TextInput, TextareaField } from '../ui/FormFields';
+import { Checkbox } from '../ui/Checkbox';
+import { Label } from '../ui/Label';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import {
@@ -206,19 +208,18 @@ export function SubmissionForm({
 
       <fieldset className="form-stack card card-compact" aria-describedby="share-slides-help">
         <legend className="font-semibold">Chia sẻ tài liệu trình bày (tùy chọn)</legend>
-        <label className="checkbox-row">
-          <input
-            type="checkbox"
+        <div className="flex! items-start! gap-2!">
+          <Checkbox
             id="speaker_share_slides"
             checked={speakerShareSlides}
             disabled={submitting}
-            onChange={(e) => setSpeakerShareSlides(e.target.checked)}
+            onCheckedChange={(checked) => setSpeakerShareSlides(checked === true)}
           />
-          <span>
+          <Label htmlFor="speaker_share_slides">
             Cho phép chia sẻ tệp slide với người tham dự đã xác nhận sau khi sự kiện bắt đầu (cần
             Quản trị viên duyệt tệp)
-          </span>
-        </label>
+          </Label>
+        </div>
         <p id="share-slides-help" className="text-xs text-subtle m-0">
           Mặc định tài liệu luôn riêng tư. Slide chỉ mở tải xuống cho người tham dự đã xác nhận khi
           cả diễn giả và Quản trị viên cùng đồng ý trên tệp đang hoạt động.
@@ -228,24 +229,24 @@ export function SubmissionForm({
       {fallback ? (
         <fieldset className="form-stack card card-compact" aria-describedby="fallback-help">
           <legend className="font-semibold">Dự phòng tham dự (tùy chọn)</legend>
-          <label className="checkbox-row">
-            <input
-              type="checkbox"
+          <div className="flex! items-start! gap-2!">
+            <Checkbox
               id="attendee_fallback_requested"
               checked={fallbackRequested}
               disabled={fallbackLocked || submitting}
-              onChange={(e) => {
-                setFallbackRequested(e.target.checked);
-                if (!e.target.checked) {
+              onCheckedChange={(checked) => {
+                const requested = checked === true;
+                setFallbackRequested(requested);
+                if (!requested) {
                   setLocalErrors(withoutFallbackError);
                 }
               }}
             />
-            <span>
+            <Label htmlFor="attendee_fallback_requested">
               Nếu đơn trình bày của tôi bị từ chối, tôi muốn tham dự sự kiện này với tư cách Người
               tham dự.
-            </span>
-          </label>
+            </Label>
+          </div>
           <p id="fallback-help" className="text-xs text-subtle m-0">
             {fallbackLocked
               ? 'Đã quá hạn đăng ký tham dự nên không thể bật đăng ký dự phòng.'

@@ -1,6 +1,9 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { countChars } from '../../lib/validation';
 import { SafeMarkdown } from './SafeMarkdown';
+import { Button } from './Button';
+import { Label } from './Label';
+import { Textarea } from './Textarea';
 
 type EditorTabMode = 'write' | 'preview';
 
@@ -69,15 +72,17 @@ export function MarkdownEditorField({
       .join(' ') || undefined;
 
   return (
-    <div className="field">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <label className="field-label" htmlFor={id}>
+    <div className="flex! flex-col! gap-1!">
+      <div className="flex! items-center! justify-between! gap-3! flex-wrap!">
+        <Label htmlFor={id}>
           {label}
           {required ? <span aria-hidden="true"> *</span> : null}
-        </label>
+        </Label>
 
         <div className="tabs" role="tablist" aria-label={`Chế độ soạn thảo ${label}`}>
-          <button
+          <Button
+            variant="secondary"
+            size="sm"
             ref={writeTabRef}
             id={writeTabId}
             type="button"
@@ -89,8 +94,10 @@ export function MarkdownEditorField({
             onKeyDown={handleTabKeyDown}
           >
             Soạn thảo
-          </button>
-          <button
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
             ref={previewTabRef}
             id={previewTabId}
             type="button"
@@ -102,12 +109,12 @@ export function MarkdownEditorField({
             onKeyDown={handleTabKeyDown}
           >
             Xem trước
-          </button>
+          </Button>
         </div>
       </div>
 
       <div role="tabpanel" aria-labelledby={writeTabId} hidden={mode !== 'write'}>
-        <textarea
+        <Textarea
           id={id}
           rows={rows}
           required={required}
@@ -115,7 +122,6 @@ export function MarkdownEditorField({
           placeholder={placeholder}
           aria-invalid={Boolean(error) || undefined}
           aria-describedby={describedBy}
-          className={`textarea ${error ? 'input-error' : ''}`.trim()}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -136,7 +142,7 @@ export function MarkdownEditorField({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-2 flex-wrap">
+      <div className="flex! items-center! justify-between! gap-2! flex-wrap!">
         {error ? (
           <span id={`${id}-error`} className="field-error" role="alert">
             {error}
