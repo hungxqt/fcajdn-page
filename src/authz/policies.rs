@@ -416,7 +416,7 @@ const SPEAKER_ANNOUNCEMENT_AUDIENCES: &[AnnouncementAudience] = &[
 /// Announcement audience segments visible to a caller on `API-104`
 /// (`GET /api/v1/events/{event_id}/announcements`). Returns `None` (`403 announcement_ineligible`)
 /// when the user is inactive, the event is a draft (for non-admins), or the user holds neither
-/// confirmed attendee (`registered`/`attended`) nor approved speaker (`approved`) status.
+/// confirmed attendee (`registered`) nor approved speaker (`approved`) status.
 #[must_use]
 pub fn viewer_announcement_audiences(
     actor: &Actor,
@@ -433,7 +433,7 @@ pub fn viewer_announcement_audiences(
         return None;
     }
     match viewer_participation {
-        Some(("attendee", "registered" | "attended")) => Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES),
+        Some(("attendee", "registered")) => Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES),
         Some(("speaker", "approved")) => Some(SPEAKER_ANNOUNCEMENT_AUDIENCES),
         _ => None,
     }
@@ -1089,7 +1089,6 @@ mod tests {
             ("attendee", "pending"),
             ("attendee", "waitlisted"),
             ("attendee", "registered"),
-            ("attendee", "attended"),
             ("attendee", "rejected"),
             ("attendee", "cancelled"),
             ("speaker", "pending"),
@@ -1114,7 +1113,7 @@ mod tests {
                             None
                         } else {
                             match part {
-                                Some(("attendee", "registered" | "attended")) => {
+                                Some(("attendee", "registered")) => {
                                     Some(ATTENDEE_ANNOUNCEMENT_AUDIENCES)
                                 }
                                 Some(("speaker", "approved")) => {

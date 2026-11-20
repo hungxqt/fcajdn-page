@@ -165,7 +165,17 @@ async fn announcement_fanout_audiences_recheck_xss_and_smtp_delivery() {
             "v1.6 ownership policy is enabled by default so att_manual is excluded"
         );
         assert_eq!(outbox::complete(&ctx.db, ob_att_id, token).await.unwrap(), 1);
-        assert_eq!(outbox_row(&ctx, ob_att_id).await.status, "processed");
+        let completed_ob = outbox_row(&ctx, ob_att_id).await;
+        assert_eq!(completed_ob.status, "processed");
+        assert_eq!(completed_ob.recipients_created, 2);
+
+        // Stale lease token returns LeaseLost without inserting duplicate rows
+        assert!(matches!(
+            fan_out_announcement_batch_in_tx(&ctx.db, &s, ob_att_id, uuid::Uuid::new_v4())
+                .await
+                .unwrap(),
+            AnnouncementBatchStep::LeaseLost
+        ));
 
         // Verify toggling ownership policy off includes att_manual on a subsequent announcement
         sql(

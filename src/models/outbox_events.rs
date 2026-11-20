@@ -596,7 +596,6 @@ ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING id",
         vec![
             SPEAKER_SUBMISSION_REVISION_REQUESTED.into(),
-            EVENT_ANNOUNCEMENT.into(),
             AGGREGATE_SPEAKER_SUBMISSION.into(),
             submission_id.into(),
             dedupe_key.into(),

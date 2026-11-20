@@ -169,10 +169,23 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
       return jsonResponse({}, 404);
     });
 
-    const { container } = render(<AdminEventAnnouncementsSection event={makeEvent('published')} />);
+    const { container } = render(
+      <MemoryRouter>
+        <AdminEventAnnouncementsSection event={makeEvent('published')} />
+      </MemoryRouter>,
+    );
 
-    // History card renders safely without <script> or inline style
+    // Security warning, audience live counts, quick link, and history card
     expect(await screen.findByText('Mở cổng check-in từ 08:00')).toBeInTheDocument();
+    expect(screen.getByText(/Lưu ý bảo mật liên kết trực tuyến/i)).toBeInTheDocument();
+    expect(screen.getByText('(44 người)')).toBeInTheDocument();
+    expect(screen.getByText('(42 người)')).toBeInTheDocument();
+    expect(screen.getByText('(2 người)')).toBeInTheDocument();
+    const logLink = screen.getByRole('link', { name: /Nhật ký gửi email/i });
+    expect(logLink).toHaveAttribute(
+      'href',
+      '/admin/notifications?event_id=ev-ann-1&notification_type=event_announcement&status=all',
+    );
     expect(container.querySelector('script')).toBeNull();
     expect(container.querySelector('[style]')).toBeNull();
     expect(screen.getByText('Tổng: 42')).toBeInTheDocument();
@@ -195,9 +208,11 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     });
     fireEvent.click(screen.getByRole('checkbox'));
 
-    // Opens confirmation modal first; confirm executes POST
+    // Opens confirmation modal first with live count; confirm executes POST
     fireEvent.click(screen.getByRole('button', { name: /Gửi thông báo/i }));
     const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText(/42/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Nhóm nhận hiện có 0 người/i)).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận gửi thông báo' }));
 
     expect(
@@ -220,6 +235,26 @@ describe('Finding 15 — Organizer Event Announcements & Participant Broadcasts'
     ).toBeInTheDocument();
     const waitBtn = screen.getByRole('button', { name: /Chờ 120s/i });
     expect(waitBtn).toBeDisabled();
+
+    // 0-recipient event shows explicit zero-count note inside confirmation modal
+    cleanup();
+    render(
+      <MemoryRouter>
+        <AdminEventAnnouncementsSection
+          event={makeEvent('published', { registered_count: 0, approved_speaker_count: 0 })}
+        />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('Mở cổng check-in từ 08:00')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Tiêu đề thông báo/i), {
+      target: { value: 'Thông báo chưa có người nhận' },
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: /Nội dung thông báo/i }), {
+      target: { value: 'Nội dung kiểm tra thông báo khi chưa có người tham gia.' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Gửi thông báo/i }));
+    const zeroDialog = await screen.findByRole('dialog');
+    expect(within(zeroDialog).getByText(/Nhóm nhận hiện có 0 người/i)).toBeInTheDocument();
   });
 
   it('hides compose form on draft/cancelled events and integrates cleanly inside AdminEventDetailPage notifications tab', async () => {

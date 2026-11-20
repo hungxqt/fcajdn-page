@@ -971,10 +971,10 @@ pub(crate) async fn has_announcement_audience_eligibility<C: ConnectionTrait>(
    AND user_id = $2::bigint
    AND (
        ($3 = 'all_confirmed' AND (
-           (participation_type = 'attendee' AND status IN ('registered', 'attended'))
+           (participation_type = 'attendee' AND status = 'registered')
            OR (participation_type = 'speaker' AND status = 'approved')
        ))
-       OR ($3 = 'confirmed_attendees' AND participation_type = 'attendee' AND status IN ('registered', 'attended'))
+       OR ($3 = 'confirmed_attendees' AND participation_type = 'attendee' AND status = 'registered')
        OR ($3 = 'approved_speakers' AND participation_type = 'speaker' AND status = 'approved')
    )
  LIMIT 1",

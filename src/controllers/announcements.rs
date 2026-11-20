@@ -28,6 +28,7 @@ const fn default_send_email() -> bool {
 
 /// JSON request payload for `POST /api/v1/admin/events/{event_id}/announcements` (`API-102`).
 #[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
 pub struct CreateAnnouncementRequest {
     #[serde(deserialize_with = "crate::extractors::valid_json::single_line")]
     pub audience: String,

@@ -135,10 +135,10 @@ inserted AS (
       AND (NOT $8::boolean OR b.email_ownership_verified_at IS NOT NULL)
       AND (
           ($9 = 'all_confirmed' AND (
-              (b.part_type = 'attendee' AND b.part_status IN ('registered', 'attended'))
+              (b.part_type = 'attendee' AND b.part_status = 'registered')
               OR (b.part_type = 'speaker' AND b.part_status = 'approved')
           ))
-          OR ($9 = 'confirmed_attendees' AND b.part_type = 'attendee' AND b.part_status IN ('registered', 'attended'))
+          OR ($9 = 'confirmed_attendees' AND b.part_type = 'attendee' AND b.part_status = 'registered')
           OR ($9 = 'approved_speakers' AND b.part_type = 'speaker' AND b.part_status = 'approved')
       )
     ON CONFLICT (dedupe_key) DO NOTHING
@@ -169,13 +169,23 @@ SELECT
 
     let has_more = match next_cursor {
         Some(nc) if nc > cursor => {
-            tx.execute_raw(stmt(
-                r"UPDATE outbox_events
-   SET fanout_cursor = $1::bigint, updated_at = now()
- WHERE id = $2::bigint AND status = 'processing' AND lease_token = $3::uuid",
-                vec![nc.into(), outbox_id.into(), token.into()],
-            ))
-            .await?;
+            let added = i32::try_from(inserted_ids.len())
+                .map_err(|_| DbErr::Custom("outbox:batch_too_large".to_string()))?;
+            let updated = tx
+                .execute_raw(stmt(
+                    r"UPDATE outbox_events
+   SET fanout_cursor = $1::bigint,
+       recipients_created = recipients_created + $2::integer,
+       updated_at = now()
+ WHERE id = $3::bigint AND status = 'processing' AND lease_token = $4::uuid",
+                    vec![nc.into(), added.into(), outbox_id.into(), token.into()],
+                ))
+                .await?
+                .rows_affected();
+            if updated == 0 {
+                tx.rollback().await?;
+                return Ok(AnnouncementBatchStep::LeaseLost);
+            }
             scanned_count >= batch_size && nc < upper_bound
         }
         _ => false,

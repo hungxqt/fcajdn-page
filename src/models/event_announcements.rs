@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    errors::AppError,
     models::outbox_events::{
         event_announcement_dedupe_key, AGGREGATE_EVENT_ANNOUNCEMENT, EVENT_ANNOUNCEMENT,
     },
@@ -405,11 +404,4 @@ fn model_from_query_result(r: &sea_orm::QueryResult) -> Result<Model, DbErr> {
         outbox_event_id: r.try_get("", "outbox_event_id")?,
         created_at: r.try_get("", "created_at")?,
     })
-}
-
-/// Convert a DB constraint error into an `AppError` if needed by callers.
-#[must_use]
-pub fn is_constraint_err(err: &DbErr) -> Option<AppError> {
-    let _ = err;
-    None
 }

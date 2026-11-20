@@ -229,6 +229,18 @@ async fn announcement_endpoints_lifecycle_scoping_delivery_and_purge_survival() 
             .await;
         assert_eq!(bad_subj.status_code(), 400);
 
+        let unknown_field = request
+            .post(&format!("/api/v1/admin/events/{event_pid}/announcements"))
+            .authorization_bearer(&admin_token)
+            .json(&json!({
+                "audience": "all_confirmed",
+                "subject": "Tiêu đề hợp lệ",
+                "body_markdown": "Nội dung đủ dài trên mười ký tự.",
+                "unexpected": true
+            }))
+            .await;
+        assert_eq!(unknown_field.status_code(), 400);
+
         // 4. Disable rate-limit cooldown temporarily to publish 4 targeted announcements (including completed event)
         overwrite_announcement_settings(&ctx, |s| {
             s.min_interval_seconds = 0;

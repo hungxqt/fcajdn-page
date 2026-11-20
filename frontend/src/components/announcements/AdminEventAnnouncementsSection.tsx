@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
-import { Bell, Mail, Send } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Bell, ExternalLink, Mail, Send } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -57,6 +58,17 @@ function readCooldownSeconds(err: ApiError): number {
     return Math.ceil(raw);
   }
   return 0;
+}
+
+function audienceRecipientCount(event: EventView, audience: AnnouncementAudience): number {
+  switch (audience) {
+    case 'all_confirmed':
+      return event.registered_count + event.approved_speaker_count;
+    case 'confirmed_attendees':
+      return event.registered_count;
+    case 'approved_speakers':
+      return event.approved_speaker_count;
+  }
 }
 
 function validateSubjectText(raw: string): string | undefined {
@@ -214,6 +226,8 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
   };
 
   const subjectCharCount = Array.from(subject.trim()).length;
+  const selectedRecipientCount = audienceRecipientCount(event, audience);
+  const announcementEmailLogsHref = `/admin/notifications?event_id=${encodeURIComponent(event.id)}&notification_type=event_announcement&status=all`;
 
   return (
     <div className="flex flex-col gap-5">
@@ -261,27 +275,39 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               </Alert>
             ) : null}
 
+            <Alert tone="warning" title="Lưu ý bảo mật liên kết trực tuyến">
+              Không dán đường dẫn phòng họp bí mật (<code>online_url</code>) hoặc mật khẩu truy
+              cập vào nội dung thông báo hay email vì email có thể bị chuyển tiếp. Người tham dự
+              hợp lệ luôn xem được liên kết phòng họp trực tiếp trên trang sự kiện.
+            </Alert>
+
             <fieldset className="announcement-fieldset">
               <legend className="field-label">
                 Đối tượng nhận thông báo <span aria-hidden="true">*</span>
               </legend>
               <div className="announcement-radio-grid">
-                {AUDIENCE_OPTIONS.map((opt) => (
-                  <label key={opt.value} className="announcement-radio-option">
-                    <input
-                      type="radio"
-                      name="announcement-audience"
-                      value={opt.value}
-                      checked={audience === opt.value}
-                      onChange={() => setAudience(opt.value)}
-                      disabled={submitting}
-                    />
-                    <div className="flex flex-col gap-1">
-                      <span className="text-sm font-medium">{opt.label}</span>
-                      <span className="text-xs text-muted">{opt.hint}</span>
-                    </div>
-                  </label>
-                ))}
+                {AUDIENCE_OPTIONS.map((opt) => {
+                  const count = audienceRecipientCount(event, opt.value);
+                  return (
+                    <label key={opt.value} className="announcement-radio-option">
+                      <input
+                        type="radio"
+                        name="announcement-audience"
+                        value={opt.value}
+                        checked={audience === opt.value}
+                        onChange={() => setAudience(opt.value)}
+                        disabled={submitting}
+                      />
+                      <div className="flex flex-col gap-1">
+                        <span className="text-sm font-medium">
+                          {opt.label}{' '}
+                          <span className="text-xs text-subtle tabular-nums">({count} người)</span>
+                        </span>
+                        <span className="text-xs text-muted">{opt.hint}</span>
+                      </div>
+                    </label>
+                  );
+                })}
               </div>
             </fieldset>
 
@@ -364,9 +390,15 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
       <Card>
         <div className="flex items-center justify-between gap-3 flex-wrap">
           <h3 className="section-title m-0">Lịch sử thông báo sự kiện</h3>
-          <span className="text-xs text-subtle tabular-nums">
-            Tổng {meta.total_items} thông báo
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-xs text-subtle tabular-nums">
+              Tổng {meta.total_items} thông báo
+            </span>
+            <Link to={announcementEmailLogsHref} className="btn btn-outline btn-sm">
+              <ExternalLink size={13} aria-hidden="true" />
+              Nhật ký gửi email
+            </Link>
+          </div>
         </div>
 
         {loadError ? (
@@ -460,10 +492,18 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
             Thông báo sau khi phát hành sẽ hiển thị vĩnh viễn cho nhóm người nhận đã chọn và không
             thể chỉnh sửa hoặc thu hồi.
           </p>
+          {selectedRecipientCount === 0 ? (
+            <Alert tone="warning" title="Nhóm nhận hiện có 0 người">
+              Chưa có người tham gia nào thuộc nhóm đã chọn vào lúc này. Thông báo vẫn được lưu
+              lịch sử (không xếp hàng email ngay) để người được xác nhận sau này có thể xem trên
+              trang sự kiện.
+            </Alert>
+          ) : null}
           <div className="audit-meta-box">
             <ul className="audit-meta-list">
               <li>
-                <strong>Nhóm nhận:</strong> {announcementAudienceLabel(audience)}
+                <strong>Nhóm nhận:</strong> {announcementAudienceLabel(audience)} (
+                <span className="tabular-nums">{selectedRecipientCount}</span> người đã xác nhận)
               </li>
               <li>
                 <strong>Tiêu đề:</strong> {subject.trim()}
