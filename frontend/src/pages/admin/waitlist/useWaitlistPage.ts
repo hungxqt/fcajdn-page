@@ -2,7 +2,12 @@ import { useMemo, type FormEvent } from 'react';
 import { ApiError, apiFetch } from '../../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage, readErrorNumber } from '../../../lib/errors';
 import { countChars } from '../../../lib/validation';
-import type { AdminRegistrationView, GrantExtraSlotsResult, PromoteNextResult, WaitlistItemView } from '../../../types/api';
+import type {
+  AdminRegistrationView,
+  GrantExtraSlotsResult,
+  PromoteNextResult,
+  WaitlistItemView,
+} from '../../../types/api';
 import type { WaitlistData, WaitlistDialog } from './useWaitlistData';
 
 export function useWaitlistActions(data: WaitlistData) {
@@ -190,9 +195,9 @@ export function useWaitlistActions(data: WaitlistData) {
             grant_reason: cleanGrantReason,
             ...(batchNeedsFifoOverride
               ? {
-                  override_fifo: true,
-                  fifo_override_reason: cleanFifoReason,
-                }
+                override_fifo: true,
+                fifo_override_reason: cleanFifoReason,
+              }
               : {}),
           },
         },

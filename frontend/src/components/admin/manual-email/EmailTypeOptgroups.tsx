@@ -1,6 +1,6 @@
 import { AUTH_SPECS, EVENT_SPECS, PARTICIPATION_SPECS, SYSTEM_SPECS } from './catalog';
 
-export function EmailTypeOptgroups({ includePreviewOnly = false }: { includePreviewOnly?: boolean }) {
+export function EmailTypeOptgroups({ includePreviewOnly = false }: { includePreviewOnly?: boolean; }) {
   return (
     <>
       <optgroup label={`Tài khoản & Xác thực (${AUTH_SPECS.length})`}>

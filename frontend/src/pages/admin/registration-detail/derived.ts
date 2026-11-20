@@ -1,4 +1,10 @@
-import { computeEffectiveRegistrationStatus, formatPendingAge, promotionModeLabel, capacitySourceLabel, approveBlockedReasonLabel } from '../../../lib/format';
+import {
+  computeEffectiveRegistrationStatus,
+  formatPendingAge,
+  promotionModeLabel,
+  capacitySourceLabel,
+  approveBlockedReasonLabel,
+} from '../../../lib/format';
 import { countChars } from '../../../lib/validation';
 import type { RegistrationDetailController } from './useRegistrationDetailPage';
 
@@ -48,9 +54,9 @@ export function getRegistrationDetailDerived(c: RegistrationDetailController) {
 
   const canApproveWithPriorityOverride = Boolean(
     canReviewPendingPublished &&
-      !isPastOrInactiveEvent &&
-      !registration.review.can_approve &&
-      registration.review.can_approve_with_priority_override,
+    !isPastOrInactiveEvent &&
+    !registration.review.can_approve &&
+    registration.review.can_approve_with_priority_override,
   );
 
   const isOwnApplication =
@@ -63,22 +69,24 @@ export function getRegistrationDetailDerived(c: RegistrationDetailController) {
     extraSlotEffectiveStatus === 'allocated' && !isPastOrInactiveEvent;
   const canGrantExtraSlot = Boolean(
     registration.status === 'pending' &&
-      !isPastOrInactiveEvent &&
-      registration.applicant.status === 'active' &&
-      !isOwnApplication &&
-      !hasActiveAllocatedExtraSlot &&
-      extraSlotEffectiveStatus !== 'consumed',
+    !isPastOrInactiveEvent &&
+    registration.applicant.status === 'active' &&
+    !isOwnApplication &&
+    !hasActiveAllocatedExtraSlot &&
+    extraSlotEffectiveStatus !== 'consumed',
   );
   const canRevokeExtraSlot = Boolean(
     registration.status === 'pending' &&
-      registration.extra_slot &&
-      hasActiveAllocatedExtraSlot &&
-      !isOwnApplication,
+    registration.extra_slot &&
+    hasActiveAllocatedExtraSlot &&
+    !isOwnApplication,
   );
 
-  return { effectiveStatus, isPastOrInactiveEvent, isStalledLive, livePendingAge, resolvedCategory,
+  return {
+    effectiveStatus, isPastOrInactiveEvent, isStalledLive, livePendingAge, resolvedCategory,
     promoModeText, confirmedSourceText, blockedLabel, approveCharCount, rejectCharCount,
     canReviewPendingPublished, canApproveWithPriorityOverride, isOwnApplication,
-    extraSlotEffectiveStatus, hasActiveAllocatedExtraSlot, canGrantExtraSlot, canRevokeExtraSlot };
+    extraSlotEffectiveStatus, hasActiveAllocatedExtraSlot, canGrantExtraSlot, canRevokeExtraSlot
+  };
 }
 export type RegistrationDetailDerived = ReturnType<typeof getRegistrationDetailDerived>;

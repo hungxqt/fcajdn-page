@@ -5,7 +5,7 @@ import { ApiError } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
 
-export interface SearchableEntityPickerProps<T extends { id: string }> {
+export interface SearchableEntityPickerProps<T extends { id: string; }> {
   id: string;
   label: string;
   searchPlaceholder: string;
@@ -20,7 +20,7 @@ export interface SearchableEntityPickerProps<T extends { id: string }> {
   inputRef?: React.RefObject<HTMLInputElement | null>;
 }
 
-export function SearchableEntityPicker<T extends { id: string }>({
+export function SearchableEntityPicker<T extends { id: string; }>({
   id,
   label,
   searchPlaceholder,

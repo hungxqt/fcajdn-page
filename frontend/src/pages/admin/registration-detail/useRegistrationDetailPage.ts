@@ -246,8 +246,10 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
     }
   };
 
-  return { openPriorityModal, handleApprove, handlePriorityOverrideSubmit, handleReject,
-    handleGrantExtraSubmit, handleRevokeExtraSubmit };
+  return {
+    openPriorityModal, handleApprove, handlePriorityOverrideSubmit, handleReject,
+    handleGrantExtraSubmit, handleRevokeExtraSubmit
+  };
 }
 
 export function useRegistrationDetailPage() {

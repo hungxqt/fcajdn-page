@@ -64,10 +64,10 @@ export function PreviewEmailPanel({
       ) : null}
 
       {c.previewSpec.hasDecisionVariant ||
-      c.previewSpec.hasLocationVariant ||
-      c.previewSpec.hasFallbackVariant ||
-      c.previewSpec.hasTopicVariant ||
-      c.previewSpec.hasOutcomeVariant ? (
+        c.previewSpec.hasLocationVariant ||
+        c.previewSpec.hasFallbackVariant ||
+        c.previewSpec.hasTopicVariant ||
+        c.previewSpec.hasOutcomeVariant ? (
         <Card compact>
           <div className="flex flex-col gap-3">
             <span className="field-label m-0">Biến thể hiển thị mẫu</span>

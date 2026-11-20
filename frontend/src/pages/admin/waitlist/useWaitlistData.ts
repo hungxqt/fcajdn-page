@@ -8,8 +8,8 @@ import { hasMinSearchTermLength } from '../../../lib/search';
 import type { LifecycleFilter, ListResponse, WaitlistItemView } from '../../../types/api';
 
 export type WaitlistDialog =
-  | { kind: 'override'; item: WaitlistItemView }
-  | { kind: 'reject'; item: WaitlistItemView }
+  | { kind: 'override'; item: WaitlistItemView; }
+  | { kind: 'reject'; item: WaitlistItemView; }
   | null;
 
 export interface OverCapacityPromptState {

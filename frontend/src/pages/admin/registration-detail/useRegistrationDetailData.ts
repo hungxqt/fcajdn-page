@@ -6,7 +6,7 @@ import { getFriendlyErrorMessage } from '../../../lib/errors';
 import type { AdminRegistrationView } from '../../../types/api';
 
 export function useRegistrationDetailData() {
-  const { registrationId } = useParams<{ registrationId: string }>();
+  const { registrationId } = useParams<{ registrationId: string; }>();
   const user = useSafeAuthUser();
 
   const [registration, setRegistration] = useState<AdminRegistrationView | null>(null);

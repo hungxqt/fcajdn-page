@@ -3,7 +3,11 @@ import { apiFetch, requestSpeakerSubmissionChanges, revokeAdminSpeakerSubmission
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../../lib/errors';
 import { countChars } from '../../../lib/validation';
 import { toIsoUtcOrNull } from '../../../lib/format';
-import { extractPresignedDownloadUrl, getAdminSubmissionFileDownloadUrl, updateAdminSubmissionSchedule } from '../../../lib/submissionFilesApi';
+import {
+  extractPresignedDownloadUrl,
+  getAdminSubmissionFileDownloadUrl,
+  updateAdminSubmissionSchedule,
+} from '../../../lib/submissionFilesApi';
 import type { AdminSpeakerSubmissionView } from '../../../types/api';
 import { useSubmissionDetailData, type SubmissionDetailData } from './useSubmissionDetailData';
 
@@ -278,9 +282,11 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     }
   };
 
-  return { handleDownloadSlide, handleApprove, handleRequestChanges, handleReject,
+  return {
+    handleDownloadSlide, handleApprove, handleRequestChanges, handleReject,
     handleRevokeSubmission, handleSaveSchedule, handleClearScheduleSlot,
-    handleToggleAdminSlideApproval };
+    handleToggleAdminSlideApproval
+  };
 }
 
 export function useSubmissionDetailPage() {

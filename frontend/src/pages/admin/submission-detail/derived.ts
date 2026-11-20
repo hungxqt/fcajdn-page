@@ -31,13 +31,15 @@ export function getSubmissionDetailDerived(c: SubmissionDetailController) {
     !savingSchedule &&
     Boolean(
       submission.session_starts_at ||
-        submission.session_ends_at ||
-        sessionStartsAt.trim() ||
-        sessionEndsAt.trim(),
+      submission.session_ends_at ||
+      sessionStartsAt.trim() ||
+      sessionEndsAt.trim(),
     );
 
-  return { effective, isSelfSubmission, isEventPublished, isPendingOrRevision, isEventUpcoming,
+  return {
+    effective, isSelfSubmission, isEventPublished, isPendingOrRevision, isEventUpcoming,
     canReview, canRequestChanges, canShowRevoke, hasActiveFile, speakerOptIn, adminSlideApproved,
-    canApproveSlides, canClearSlot };
+    canApproveSlides, canClearSlot
+  };
 }
 export type SubmissionDetailDerived = ReturnType<typeof getSubmissionDetailDerived>;

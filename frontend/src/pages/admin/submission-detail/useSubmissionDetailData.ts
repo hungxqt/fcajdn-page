@@ -7,7 +7,7 @@ import { DEFAULT_DISPLAY_TIME_ZONE, toDatetimeLocalValue } from '../../../lib/fo
 import type { AdminSpeakerSubmissionView, EventView } from '../../../types/api';
 
 export function useSubmissionDetailData() {
-  const { submissionId } = useParams<{ submissionId: string }>();
+  const { submissionId } = useParams<{ submissionId: string; }>();
   const { user } = useAuth();
 
   const [submission, setSubmission] = useState<AdminSpeakerSubmissionView | null>(null);
