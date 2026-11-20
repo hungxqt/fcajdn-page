@@ -340,6 +340,7 @@ pub struct AdminEventView {
     pub effective_capacity: i32,
     pub eligible_general_pending_count: i64,
     pub stalled_pending_count: i64,
+    pub stale_pending_count: i64,
     pub pending_application_count: i64,
     pub waitlisted_count: i64,
 }
@@ -359,6 +360,7 @@ impl AdminEventView {
             effective_capacity: event.effective_capacity_at(now),
             eligible_general_pending_count: counts.eligible_general_pending_count,
             stalled_pending_count: counts.stalled_pending_count,
+            stale_pending_count: counts.stale_pending_count,
             pending_application_count: counts.pending_application_count,
             waitlisted_count: counts.waitlisted_count,
         }
@@ -379,6 +381,7 @@ impl AdminEventView {
                 waitlist_available,
                 eligible_general_pending_count: 0,
                 stalled_pending_count: 0,
+                stale_pending_count: 0,
             },
         )
     }
@@ -412,6 +415,7 @@ pub struct AdminEventSummaryView {
     pub effective_capacity: i32,
     pub eligible_general_pending_count: i64,
     pub stalled_pending_count: i64,
+    pub stale_pending_count: i64,
     pub pending_application_count: i64,
     pub waitlisted_count: i64,
 }
@@ -431,6 +435,7 @@ impl AdminEventSummaryView {
             effective_capacity: row.event.effective_capacity_at(now),
             eligible_general_pending_count: row.eligible_general_pending_count,
             stalled_pending_count: row.stalled_pending_count,
+            stale_pending_count: row.stale_pending_count,
             pending_application_count: row.pending_application_count,
             waitlisted_count: row.waitlisted_count,
         }
@@ -455,6 +460,7 @@ impl AdminEventSummaryView {
             effective_capacity: event.effective_capacity_at(now),
             eligible_general_pending_count: 0,
             stalled_pending_count: 0,
+            stale_pending_count: 0,
             pending_application_count,
             waitlisted_count,
         }

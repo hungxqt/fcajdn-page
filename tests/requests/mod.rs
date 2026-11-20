@@ -37,6 +37,7 @@ pub mod tickets;
 
 pub mod admin_check_ins;
 pub mod admin_user_attendance;
+pub mod batch_registrations_review;
 pub mod event_calendar_ics;
 pub mod feedback;
 pub mod lifecycle_emails;

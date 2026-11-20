@@ -500,6 +500,33 @@ export function getFriendlyErrorMessage(err: unknown): string {
         }
       }
     }
+    if (err.code === 'event_full' && err.errors) {
+      const seatsRemaining = Number(err.errors.seats_remaining);
+      const requestedCount = Number(err.errors.requested_count);
+      if (Number.isFinite(seatsRemaining) && Number.isFinite(requestedCount)) {
+        return `Sự kiện chỉ còn ${seatsRemaining} chỗ trống nhưng bạn đang chọn duyệt ${requestedCount} đơn.`;
+      }
+    }
+    if (
+      err.code === 'invalid_state_transition' &&
+      err.errors &&
+      Array.isArray(err.errors.conflicting_registrations)
+    ) {
+      const count = err.errors.conflicting_registrations.length;
+      if (count > 0) {
+        return `${count} đơn trong danh sách không còn ở trạng thái phù hợp cho thao tác hàng loạt. Dữ liệu sẽ được làm mới.`;
+      }
+    }
+    if (
+      err.code === 'applicant_not_active' &&
+      err.errors &&
+      Array.isArray(err.errors.registration_ids)
+    ) {
+      const count = err.errors.registration_ids.length;
+      if (count > 0) {
+        return `${count} tài khoản trong danh sách đang bị tạm khóa hoặc ngừng hoạt động.`;
+      }
+    }
     const contextual = getContextualErrorMessage(err);
     if (contextual) {
       return contextual;

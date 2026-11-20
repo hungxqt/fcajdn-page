@@ -21,8 +21,8 @@ use loco_rs::{
     testing::prelude::*,
 };
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DbBackend, DbErr, EntityTrait,
-    IntoActiveModel, Statement, TransactionTrait,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DbBackend, DbErr,
+    EntityTrait, IntoActiveModel, QueryFilter, Statement, TransactionTrait,
 };
 use serial_test::serial;
 use uuid::Uuid;
@@ -662,5 +662,299 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
     assert_eq!(counts_after.waitlisted, 0);
 
     tx.commit().await.unwrap();
+    App::truncate(ctx).await.unwrap();
+}
+
+#[tokio::test]
+#[serial]
+async fn stale_pending_counts_respect_promoted_at_starts_at_and_status() {
+    use event_platform::models::attendee_applications::NewAttendeeApplicationRow;
+
+    let boot = boot_test::<App>().await.unwrap();
+    let ctx = &boot.app_context;
+    let db = &ctx.db;
+
+    let admin = create_admin(ctx, "admin-stale-model@example.test").await;
+    let u1 = create_user(ctx, "u1-stale@example.test", TEST_PASSWORD, true).await;
+    let u2 = create_user(ctx, "u2-stale@example.test", TEST_PASSWORD, true).await;
+    let u3 = create_user(ctx, "u3-stale@example.test", TEST_PASSWORD, true).await;
+    let u4 = create_user(ctx, "u4-stale@example.test", TEST_PASSWORD, true).await;
+    let u5 = create_user(ctx, "u5-stale@example.test", TEST_PASSWORD, true).await;
+
+    db.execute_unprepared(&event_insert_sql(
+        admin.id,
+        &[
+            ("title", "'stale-published-future'"),
+            ("status", "'published'"),
+            ("published_at", "now()"),
+            ("starts_at", "now() + interval '5 days'"),
+            ("ends_at", "now() + interval '5 days 2 hours'"),
+        ],
+    ))
+    .await
+    .unwrap();
+    db.execute_unprepared(&event_insert_sql(
+        admin.id,
+        &[
+            ("title", "'stale-cancelled-future'"),
+            ("status", "'cancelled'"),
+            ("published_at", "now()"),
+            ("cancelled_at", "now()"),
+            ("cancellation_reason", "'Cancelled for test'"),
+            ("starts_at", "now() + interval '5 days'"),
+            ("ends_at", "now() + interval '5 days 2 hours'"),
+        ],
+    ))
+    .await
+    .unwrap();
+    db.execute_unprepared(&event_insert_sql(
+        admin.id,
+        &[
+            ("title", "'stale-published-started'"),
+            ("status", "'published'"),
+            ("published_at", "now()"),
+            ("starts_at", "now() - interval '1 hour'"),
+            ("ends_at", "now() + interval '1 hour'"),
+        ],
+    ))
+    .await
+    .unwrap();
+
+    let e_pub = events::Entity::find()
+        .filter(events::Column::Title.eq("stale-published-future"))
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap();
+    let e_cancel = events::Entity::find()
+        .filter(events::Column::Title.eq("stale-cancelled-future"))
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap();
+    let e_started = events::Entity::find()
+        .filter(events::Column::Title.eq("stale-published-started"))
+        .one(db)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let now_utc = chrono::Utc::now();
+    let ts_50h_ago = (now_utc - chrono::Duration::hours(50)).fixed_offset();
+    let ts_80h_ago = (now_utc - chrono::Duration::hours(80)).fixed_offset();
+    let ts_49h_ago = (now_utc - chrono::Duration::hours(49)).fixed_offset();
+    let ts_10h_ago = (now_utc - chrono::Duration::hours(10)).fixed_offset();
+
+    // u1: direct pending, registered 50h ago -> STALE
+    let p1 = ParticipationModel::insert_attendee(
+        db,
+        e_pub.id,
+        u1.id,
+        RegistrationStatus::Pending,
+        ts_50h_ago,
+    )
+    .await
+    .unwrap();
+    AttendeeApplicationModel::insert_application(
+        db,
+        NewAttendeeApplicationRow {
+            participation_id: p1.id,
+            reason: "Direct stale pending applicant".to_string(),
+            submitted_at: ts_50h_ago,
+            source_type: None,
+            source_speaker_submission_id: None,
+            waitlisted_at: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // u2: registered 80h ago, promoted 10h ago -> NOT stale (COALESCE uses promoted_at)
+    let p2 = ParticipationModel::insert_attendee(
+        db,
+        e_pub.id,
+        u2.id,
+        RegistrationStatus::Pending,
+        ts_80h_ago,
+    )
+    .await
+    .unwrap();
+    let app2 = AttendeeApplicationModel::insert_application(
+        db,
+        NewAttendeeApplicationRow {
+            participation_id: p2.id,
+            reason: "Promoted recently from waitlist".to_string(),
+            submitted_at: ts_80h_ago,
+            source_type: None,
+            source_speaker_submission_id: None,
+            waitlisted_at: Some(ts_80h_ago),
+        },
+    )
+    .await
+    .unwrap();
+    let mut app2_am = app2.into_active_model();
+    app2_am.promoted_at = Set(Some(ts_10h_ago));
+    app2_am.update(db).await.unwrap();
+
+    // u3: registered 80h ago, promoted 49h ago -> STALE
+    let p3 = ParticipationModel::insert_attendee(
+        db,
+        e_pub.id,
+        u3.id,
+        RegistrationStatus::Pending,
+        ts_80h_ago,
+    )
+    .await
+    .unwrap();
+    let app3 = AttendeeApplicationModel::insert_application(
+        db,
+        NewAttendeeApplicationRow {
+            participation_id: p3.id,
+            reason: "Promoted long ago from waitlist".to_string(),
+            submitted_at: ts_80h_ago,
+            source_type: None,
+            source_speaker_submission_id: None,
+            waitlisted_at: Some(ts_80h_ago),
+        },
+    )
+    .await
+    .unwrap();
+    let mut app3_am = app3.into_active_model();
+    app3_am.promoted_at = Set(Some(ts_49h_ago));
+    app3_am.update(db).await.unwrap();
+
+    // u4: direct pending, registered 10h ago -> NOT stale
+    let p4 = ParticipationModel::insert_attendee(
+        db,
+        e_pub.id,
+        u4.id,
+        RegistrationStatus::Pending,
+        ts_10h_ago,
+    )
+    .await
+    .unwrap();
+    AttendeeApplicationModel::insert_application(
+        db,
+        NewAttendeeApplicationRow {
+            participation_id: p4.id,
+            reason: "Fresh direct pending applicant".to_string(),
+            submitted_at: ts_10h_ago,
+            source_type: None,
+            source_speaker_submission_id: None,
+            waitlisted_at: None,
+        },
+    )
+    .await
+    .unwrap();
+
+    // u5: registered (non-pending) 50h ago -> NOT counted
+    let p5 = ParticipationModel::insert_attendee(
+        db,
+        e_pub.id,
+        u5.id,
+        RegistrationStatus::Pending,
+        ts_50h_ago,
+    )
+    .await
+    .unwrap();
+    AttendeeApplicationModel::insert_application(
+        db,
+        NewAttendeeApplicationRow {
+            participation_id: p5.id,
+            reason: "Already approved earlier".to_string(),
+            submitted_at: ts_50h_ago,
+            source_type: None,
+            source_speaker_submission_id: None,
+            waitlisted_at: None,
+        },
+    )
+    .await
+    .unwrap();
+    let tx = db.begin().await.unwrap();
+    ParticipationModel::guarded_approve_attendee(
+        &tx,
+        p5.id,
+        event_platform::models::event_participations::CapacitySource::General,
+        ts_10h_ago,
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    // Cancelled future event + started published event each have a 50h pending row -> must be 0
+    for (ev_id, user_id) in [(e_cancel.id, u1.id), (e_started.id, u1.id)] {
+        let p = ParticipationModel::insert_attendee(
+            db,
+            ev_id,
+            user_id,
+            RegistrationStatus::Pending,
+            ts_50h_ago,
+        )
+        .await
+        .unwrap();
+        AttendeeApplicationModel::insert_application(
+            db,
+            NewAttendeeApplicationRow {
+                participation_id: p.id,
+                reason: "Non-live event stale pending row".to_string(),
+                submitted_at: ts_50h_ago,
+                source_type: None,
+                source_speaker_submission_id: None,
+                waitlisted_at: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    assert_eq!(
+        ParticipationModel::stale_pending_count_for_event(db, e_pub.id, 48)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        ParticipationModel::stale_pending_count_for_event(db, e_cancel.id, 48)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        ParticipationModel::stale_pending_count_for_event(db, e_started.id, 48)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let counts = ParticipationModel::stale_pending_counts_by_event_ids(
+        db,
+        &[e_pub.id, e_cancel.id, e_started.id],
+        48,
+    )
+    .await
+    .unwrap();
+    assert_eq!(counts.get(&e_pub.id).copied().unwrap_or(0), 2);
+    assert_eq!(counts.get(&e_cancel.id).copied().unwrap_or(0), 0);
+    assert_eq!(counts.get(&e_started.id).copied().unwrap_or(0), 0);
+
+    assert_eq!(
+        ParticipationModel::stale_pending_count_for_queue(db, None, 48)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        ParticipationModel::stale_pending_count_for_queue(db, Some(e_pub.pid), 48)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        ParticipationModel::stale_pending_count_for_queue(db, Some(e_cancel.pid), 48)
+            .await
+            .unwrap(),
+        0
+    );
+
     App::truncate(ctx).await.unwrap();
 }

@@ -17,8 +17,13 @@ use crate::{
             ValidQuery,
         },
     },
+    models::event_participations::Model as ParticipationModel,
     services::registrations::{self, AdminQueueFilter},
-    views::{common::ListResponse, registrations::AdminRegistrationView, tickets::with_no_store},
+    settings::AppSettings,
+    views::{
+        registrations::{AdminRegistrationView, AdminRegistrationsListResponse},
+        tickets::with_no_store,
+    },
 };
 
 #[derive(Debug, Deserialize, Validate)]
@@ -29,6 +34,8 @@ pub struct AdminRegistrationsQuery {
     pub queue_category: Option<String>,
     pub stalled: Option<String>,
     pub stalled_only: Option<String>,
+    #[validate(range(min = 1, max = 720, message = "stale_hours phải từ 1 đến 720."))]
+    pub stale_hours: Option<u32>,
     #[serde(default, deserialize_with = "single_line_opt")]
     pub q: Option<String>,
     pub sort: Option<String>,
@@ -83,15 +90,18 @@ async fn index(
         Some(v) => Some(v),
         None => parse_bool_query("stalled_only", query.stalled_only.as_deref())?,
     };
-    let filter = AdminQueueFilter::parse_v110_with_q(
+    let filter = AdminQueueFilter::parse_full(
         query.event_id.as_deref(),
         query.status.as_deref(),
         query.lifecycle.as_deref(),
         query.queue_category.as_deref(),
         stalled,
+        query.stale_hours,
         query.q.as_deref(),
         query.sort.as_deref(),
     )?;
+    let event_pid_filter = filter.event_id;
+    let settings = AppSettings::get(&ctx)?;
     let page =
         registrations::admin_list_applications(&ctx, &admin.actor, filter, &query.page).await?;
     let meta = page.meta;
@@ -100,7 +110,17 @@ async fn index(
         .iter()
         .map(AdminRegistrationView::from_row)
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    format::json(ListResponse { data, meta })
+    let stale_pending_count = ParticipationModel::stale_pending_count_for_queue(
+        &ctx.db,
+        event_pid_filter,
+        settings.registration.default_stale_pending_hours,
+    )
+    .await?;
+    format::json(AdminRegistrationsListResponse {
+        data,
+        meta,
+        stale_pending_count,
+    })
 }
 
 /// `GET /api/v1/admin/registrations/{registration_id}` (API-53).

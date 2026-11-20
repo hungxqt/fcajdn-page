@@ -37,8 +37,10 @@ pub(crate) use queries::{apply_event_time_filter, source_submission_pids};
 pub(crate) use review::lock_application_for_review;
 pub use review::{
     approve, approve_in_tx, approve_in_tx_with_outbox, approve_v110,
-    approve_with_priority_in_tx_with_outbox, reject, reject_in_tx, reject_in_tx_full,
-    reject_in_tx_with_outbox, AttendeeReviewOutcome,
+    approve_with_priority_in_tx_with_outbox, batch_review, batch_review_in_tx,
+    batch_review_in_tx_with_outbox, reject, reject_in_tx, reject_in_tx_full,
+    reject_in_tx_with_outbox, AttendeeReviewOutcome, BatchDecision, BatchReviewItemOutcome,
+    BatchReviewOutcome,
 };
 pub(crate) use validation::{
     normalize_reason, normalize_reason_for_field, normalize_required_review_note, not_open_reason,

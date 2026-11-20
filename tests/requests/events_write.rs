@@ -164,6 +164,7 @@ async fn admin_creates_a_draft() {
                 "seats_remaining",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
+                "stale_pending_count",
                 "stalled_pending_count",
                 "starts_at",
                 "status",
@@ -195,6 +196,7 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["effective_capacity"], 50);
         assert_eq!(body["eligible_general_pending_count"], 0);
         assert_eq!(body["stalled_pending_count"], 0);
+        assert_eq!(body["stale_pending_count"], 0);
         assert_eq!(body["published_at"], Value::Null);
         assert_eq!(body["registration_closes_at"], Value::Null);
         assert_eq!(body["speaker_materials_closes_at"], Value::Null);

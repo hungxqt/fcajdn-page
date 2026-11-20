@@ -732,6 +732,102 @@ impl Model {
             .await?)
     }
 
+    /// Lock all `attendee` rows matching `pids` on `event_id` in ascending `id` order (`API-111`).
+    pub async fn find_event_attendees_by_pids_for_update(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+        pids: &[Uuid],
+    ) -> ModelResult<Vec<Self>> {
+        Self::find_attendees_by_pids_for_event_for_update(tx, event_id, pids).await
+    }
+
+    /// Count stale `attendee/pending` rows on a single upcoming `published` event (`Q57`/`Q60`).
+    ///
+    /// Staleness is measured from `COALESCE(aa.promoted_at, ep.registered_at)` so waitlist-promoted
+    /// entries are given a fair review window from their promotion timestamp.
+    pub async fn stale_pending_count_for_event<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        stale_hours: u32,
+    ) -> ModelResult<i64> {
+        let map = Self::stale_pending_counts_by_event_ids(db, &[event_id], stale_hours).await?;
+        Ok(map.get(&event_id).copied().unwrap_or(0))
+    }
+
+    /// Batch-count stale `attendee/pending` rows keyed by `event_id` across upcoming `published`
+    /// events in a single query (`Q57`/`Q60`).
+    pub async fn stale_pending_counts_by_event_ids<C: ConnectionTrait>(
+        db: &C,
+        event_ids: &[i64],
+        stale_hours: u32,
+    ) -> ModelResult<HashMap<i64, i64>> {
+        #[derive(Debug, FromQueryResult)]
+        struct CountRow {
+            event_id: i64,
+            cnt: i64,
+        }
+
+        if event_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let hours = i32::try_from(stale_hours.max(1)).unwrap_or(i32::MAX);
+        let rows = CountRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT ep.event_id, COUNT(*) AS cnt
+               FROM event_participations ep
+               JOIN events e ON e.id = ep.event_id
+               LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
+              WHERE ep.event_id = ANY($1::bigint[])
+                AND ep.participation_type = 'attendee'
+                AND ep.status = 'pending'
+                AND e.status = 'published'
+                AND e.starts_at > now()
+                AND COALESCE(aa.promoted_at, ep.registered_at)
+                    <= now() - make_interval(hours => $2)
+              GROUP BY ep.event_id",
+            vec![Value::from(event_ids.to_vec()), hours.into()],
+        ))
+        .all(db)
+        .await?;
+
+        Ok(rows.into_iter().map(|r| (r.event_id, r.cnt)).collect())
+    }
+
+    /// Count stale `attendee/pending` rows for the global admin review queue (`API-52`),
+    /// optionally scoped to a single event PID (`Q57`/`Q60`).
+    pub async fn stale_pending_count_for_queue<C: ConnectionTrait>(
+        db: &C,
+        event_pid: Option<Uuid>,
+        stale_hours: u32,
+    ) -> ModelResult<i64> {
+        #[derive(Debug, FromQueryResult)]
+        struct CountRow {
+            cnt: i64,
+        }
+
+        let hours = i32::try_from(stale_hours.max(1)).unwrap_or(i32::MAX);
+        let event_pid_val = Value::Uuid(event_pid);
+        let row = CountRow::find_by_statement(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT COUNT(*) AS cnt
+               FROM event_participations ep
+               JOIN events e ON e.id = ep.event_id
+               LEFT JOIN attendee_applications aa ON aa.participation_id = ep.id
+              WHERE ep.participation_type = 'attendee'
+                AND ep.status = 'pending'
+                AND e.status = 'published'
+                AND e.starts_at > now()
+                AND COALESCE(aa.promoted_at, ep.registered_at)
+                    <= now() - make_interval(hours => $1)
+                AND ($2::uuid IS NULL OR e.pid = $2)",
+            vec![hours.into(), event_pid_val],
+        ))
+        .one(db)
+        .await?;
+
+        Ok(row.map_or(0, |r| r.cnt))
+    }
+
     /// Count `eligible_general_pending` for a single event (`FR-FAIR-02`, `FR-FAIR-03`):
     /// `0` when the event is not `published` or has already started (`starts_at <= now()`).
     pub async fn eligible_general_pending_count_for_event<C: ConnectionTrait>(

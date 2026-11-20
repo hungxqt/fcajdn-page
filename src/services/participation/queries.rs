@@ -43,6 +43,49 @@ fn parse_status(raw: Option<&str>) -> Result<Option<RegistrationStatus>, AppErro
         .transpose()
 }
 
+fn validate_stale_hours(stale_hours: Option<u32>) -> Result<Option<u32>, AppError> {
+    use crate::settings::{STALE_PENDING_HOURS_MAX, STALE_PENDING_HOURS_MIN};
+    if let Some(hours) = stale_hours {
+        if !(STALE_PENDING_HOURS_MIN..=STALE_PENDING_HOURS_MAX).contains(&hours) {
+            return Err(AppError::validation_with_params(
+                "stale_hours",
+                "range",
+                &format!(
+                    "stale_hours phải từ {STALE_PENDING_HOURS_MIN} đến {STALE_PENDING_HOURS_MAX}."
+                ),
+                serde_json::json!({
+                    "min": STALE_PENDING_HOURS_MIN,
+                    "max": STALE_PENDING_HOURS_MAX,
+                }),
+            ));
+        }
+    }
+    Ok(stale_hours)
+}
+
+fn resolve_status_with_stale_hours(
+    status: Option<&str>,
+    default_status: RegistrationStatus,
+    stale_hours: Option<u32>,
+) -> Result<(RegistrationStatus, Option<u32>), AppError> {
+    let stale_hours = validate_stale_hours(stale_hours)?;
+    let parsed_status = parse_status(status)?;
+    if stale_hours.is_some() {
+        if let Some(explicit) = parsed_status {
+            if explicit != RegistrationStatus::Pending {
+                return Err(AppError::validation(
+                    "status",
+                    "requires_pending_status",
+                    "Tham số stale_hours chỉ hỗ trợ khi status=pending.",
+                ));
+            }
+        }
+        Ok((RegistrationStatus::Pending, stale_hours))
+    } else {
+        Ok((parsed_status.unwrap_or(default_status), None))
+    }
+}
+
 /// `time` query parameter of `/me/*` lists relative to `event.starts_at`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimeFilter {
@@ -346,12 +389,13 @@ pub async fn get_mine(
 pub struct AttendeeFilter {
     pub status: RegistrationStatus,
     pub q: Option<String>,
+    pub stale_hours: Option<u32>,
     pub descending: bool,
 }
 
 impl AttendeeFilter {
     pub fn parse(status: Option<&str>, sort: Option<&str>) -> Result<Self, AppError> {
-        Self::parse_with_q(status, None, sort)
+        Self::parse_full(status, None, None, sort)
     }
 
     pub fn parse_with_q(
@@ -359,7 +403,17 @@ impl AttendeeFilter {
         q: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
-        let status = parse_status(status)?.unwrap_or(RegistrationStatus::Registered);
+        Self::parse_full(status, q, None, sort)
+    }
+
+    pub fn parse_full(
+        status: Option<&str>,
+        q: Option<&str>,
+        stale_hours: Option<u32>,
+        sort: Option<&str>,
+    ) -> Result<Self, AppError> {
+        let (status, stale_hours) =
+            resolve_status_with_stale_hours(status, RegistrationStatus::Registered, stale_hours)?;
         let q = q
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -375,6 +429,7 @@ impl AttendeeFilter {
         Ok(Self {
             status,
             q,
+            stale_hours,
             descending,
         })
     }
@@ -405,6 +460,7 @@ pub struct AttendeeSummary {
     pub expired_extra: i64,
     pub effective_capacity: i32,
     pub stalled_pending: i64,
+    pub stale_pending_count: i64,
 }
 
 /// One attendee/application row for `list_attendees_v14` (API-36).
@@ -421,6 +477,10 @@ pub struct AttendeeApplicationRow {
     pub promoted_by_user: Option<users::Model>,
     /// Recorded check-in for this registered attendee (`API-36`, v1.8).
     pub check_in: Option<event_check_ins::Model>,
+    pub can_approve: bool,
+    pub can_approve_with_priority_override: bool,
+    pub can_reject: bool,
+    pub approve_blocked_reason: Option<ApproveBlockReason>,
 }
 
 /// Legacy single attendee item for compatibility until R3 updates `controllers/admin_events.rs`.
@@ -503,6 +563,15 @@ pub async fn list_attendees_v14(
             );
     }
 
+    if let Some(hours) = filter.stale_hours {
+        select = select
+            .join(JoinType::LeftJoin, attendee_application_relation())
+            .filter(Expr::cust_with_values(
+                r#"COALESCE("attendee_applications"."promoted_at", "event_participations"."registered_at") <= now() - make_interval(hours => $1)"#,
+                [i32::try_from(hours).unwrap_or(i32::MAX)],
+            ));
+    }
+
     let select = if filter.descending {
         select
             .order_by_desc(event_participations::Column::RegisteredAt)
@@ -529,6 +598,22 @@ pub async fn list_attendees_v14(
     )
     .await?;
     let show_email = policies::can_view_attendees(actor.role);
+    let now = Utc::now();
+    let (extra_slots_by_part, priority_ranks_by_part) =
+        if filter.status == RegistrationStatus::Pending && !fetched.page.is_empty() {
+            let part_ids: Vec<i64> = fetched.page.iter().map(|p| p.id).collect();
+            let extras =
+                ExtraSlotModel::find_latest_relevant_by_participation_ids(&ctx.db, &part_ids)
+                    .await?;
+            let ranks = if event.is_live_published(now) {
+                batch_priority_ranks_by_participation_id(&ctx.db, &[event.id]).await?
+            } else {
+                HashMap::new()
+            };
+            (extras, ranks)
+        } else {
+            (HashMap::new(), HashMap::new())
+        };
 
     let mut rows = Vec::with_capacity(fetched.page.len());
     for part in fetched.page {
@@ -553,6 +638,22 @@ pub async fn list_attendees_v14(
         let check_in = (part.status == RegistrationStatus::Registered.as_str())
             .then(|| check_ins_by_user.get(&part.user_id).cloned())
             .flatten();
+        let has_live_allocated_extra_slot = extra_slots_by_part
+            .get(&part.id)
+            .is_some_and(|a| a.status == STATUS_ALLOCATED)
+            && event.is_live_published(now);
+        let priority_rank = priority_ranks_by_part.get(&part.id).copied();
+        let (can_approve, can_approve_with_priority_override, approve_blocked_reason) =
+            compute_review_hints(
+                actor,
+                &attendee,
+                &part,
+                &event,
+                has_live_allocated_extra_slot,
+                priority_rank,
+                now,
+            );
+        let can_reject = can_reject_application(actor, attendee.id, &part, &event);
         rows.push(AttendeeApplicationRow {
             participation: part,
             application,
@@ -562,6 +663,10 @@ pub async fn list_attendees_v14(
             source_submission_pid,
             promoted_by_user,
             check_in,
+            can_approve,
+            can_approve_with_priority_override,
+            can_reject,
+            approve_blocked_reason,
         });
     }
 
@@ -570,7 +675,6 @@ pub async fn list_attendees_v14(
     let checked_in =
         event_check_ins::Model::count_event_attendee_check_ins(&ctx.db, event.id).await?;
     let settings = AppSettings::get(ctx)?;
-    let now = Utc::now();
     let event_status = event.status_enum()?;
     let slot_counts = ExtraSlotModel::status_counts_for_event(&ctx.db, event.id).await?;
     let expired_extra = slot_counts.effective_expired_count(
@@ -588,6 +692,12 @@ pub async fn list_attendees_v14(
     let stalled_pending = stalled_map
         .get(&event.id)
         .map_or(0, |s| s.stalled_pending_count);
+    let stale_pending_count = event_participations::Model::stale_pending_count_for_event(
+        &ctx.db,
+        event.id,
+        settings.registration.default_stale_pending_hours,
+    )
+    .await?;
 
     let summary = AttendeeSummary {
         waitlisted: status_counts.waitlisted,
@@ -606,6 +716,7 @@ pub async fn list_attendees_v14(
         expired_extra,
         effective_capacity: event.effective_capacity_at(now),
         stalled_pending,
+        stale_pending_count,
     };
 
     Ok((
@@ -665,6 +776,7 @@ pub struct AdminQueueFilter {
     pub lifecycle: LifecycleFilter,
     pub queue_category: Option<QueueCategory>,
     pub stalled: Option<bool>,
+    pub stale_hours: Option<u32>,
     pub q: Option<String>,
     pub sort: AdminQueueSort,
 }
@@ -710,8 +822,33 @@ impl AdminQueueFilter {
         q: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
+        Self::parse_full(
+            event_id,
+            status,
+            lifecycle,
+            queue_category,
+            stalled,
+            None,
+            q,
+            sort,
+        )
+    }
+
+    /// Parse full `API-52` v1.10 + Finding 6 `q` + Finding 20 `stale_hours` query parameters.
+    #[allow(clippy::too_many_arguments)]
+    pub fn parse_full(
+        event_id: Option<&str>,
+        status: Option<&str>,
+        lifecycle: Option<&str>,
+        queue_category: Option<&str>,
+        stalled: Option<bool>,
+        stale_hours: Option<u32>,
+        q: Option<&str>,
+        sort: Option<&str>,
+    ) -> Result<Self, AppError> {
         let event_id = parse_optional_event_id(event_id)?;
-        let status = parse_status(status)?.unwrap_or(RegistrationStatus::Pending);
+        let (status, stale_hours) =
+            resolve_status_with_stale_hours(status, RegistrationStatus::Pending, stale_hours)?;
         let lifecycle = LifecycleFilter::parse(lifecycle)?;
         let queue_category = QueueCategory::parse_filter(queue_category)?;
         let q = q
@@ -736,6 +873,7 @@ impl AdminQueueFilter {
             lifecycle,
             queue_category,
             stalled,
+            stale_hours,
             q,
             sort,
         })
@@ -972,6 +1110,13 @@ pub async fn admin_list_applications(
                 [threshold_secs],
             ));
         }
+    }
+
+    if let Some(hours) = filter.stale_hours {
+        select = select.filter(Expr::cust_with_values(
+            r#"COALESCE("attendee_applications"."promoted_at", "event_participations"."registered_at") <= now() - make_interval(hours => $1)"#,
+            [i32::try_from(hours).unwrap_or(i32::MAX)],
+        ));
     }
 
     if let Some(q) = filter.q.as_deref() {

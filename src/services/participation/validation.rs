@@ -209,3 +209,31 @@ pub(super) fn ensure_active_review_admin(actor: &Actor) -> Result<(), AppError> 
     }
     Ok(())
 }
+
+pub(super) fn validate_batch_registration_ids(
+    ids: &[Uuid],
+    settings: &RegistrationSettings,
+) -> Result<(), AppError> {
+    if ids.is_empty() || ids.len() > settings.max_batch_review {
+        return Err(AppError::validation_with_params(
+            "registration_ids",
+            "length",
+            &format!(
+                "Số lượng đơn chọn phải từ 1 đến {}.",
+                settings.max_batch_review
+            ),
+            serde_json::json!({ "min": 1, "max": settings.max_batch_review }),
+        ));
+    }
+    let mut seen = std::collections::HashSet::with_capacity(ids.len());
+    for id in ids {
+        if !seen.insert(*id) {
+            return Err(AppError::validation(
+                "registration_ids",
+                "duplicate_ids",
+                "Danh sách đơn chọn không được chứa ID trùng lặp.",
+            ));
+        }
+    }
+    Ok(())
+}

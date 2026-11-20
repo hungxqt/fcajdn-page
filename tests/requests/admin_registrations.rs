@@ -846,7 +846,10 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
         // API-52 default: status=pending, sort=applied_at ascending, no summary object.
         let list = get(&request, Some(&admin1_token), BASE, &[]).await;
         assert_eq!(list.status, 200, "{}", list.body);
-        assert_eq!(sorted_keys(&list.body), ["data", "meta"]);
+        assert_eq!(
+            sorted_keys(&list.body),
+            ["data", "meta", "stale_pending_count"]
+        );
         assert_eq!(list.body["meta"]["total_items"], 3);
         let ids: Vec<&str> = list.body["data"]
             .as_array()

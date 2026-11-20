@@ -702,16 +702,40 @@ impl Model {
         event_id: i64,
         source: super::event_participations::CapacitySource,
     ) -> Result<(), AppError> {
+        Self::bump_registered_count_by(db, event_id, source, 1).await
+    }
+
+    /// Increment `registered_count` and the matching v1.10 ledger (`general_registered_count` or
+    /// `extra_registered_count`) by `delta`. When `source == CapacitySource::TargetedExtra`,
+    /// atomically decrements `allocated_extra_count` by `delta`.
+    ///
+    /// # Errors
+    /// Returns `AppError::Internal` if `delta < 0`, `allocated_extra_count` would underflow,
+    /// or a DB error occurs.
+    pub async fn bump_registered_count_by<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        source: super::event_participations::CapacitySource,
+        delta: i32,
+    ) -> Result<(), AppError> {
+        if delta < 0 {
+            return Err(AppError::Internal(format!(
+                "bump_registered_count_by called with negative delta {delta} on event id {event_id}"
+            )));
+        }
+        if delta == 0 {
+            return Ok(());
+        }
         match source {
             super::event_participations::CapacitySource::General => {
                 Entity::update_many()
                     .col_expr(
                         Column::RegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
+                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), delta),
                     )
                     .col_expr(
                         Column::GeneralRegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::GeneralRegisteredCount), 1),
+                        sea_orm::ExprTrait::add(Expr::col(Column::GeneralRegisteredCount), delta),
                     )
                     .col_expr(Column::UpdatedAt, Expr::cust("now()"))
                     .filter(Column::Id.eq(event_id))
@@ -722,24 +746,24 @@ impl Model {
                 let result = Entity::update_many()
                     .col_expr(
                         Column::RegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
+                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), delta),
                     )
                     .col_expr(
                         Column::ExtraRegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::ExtraRegisteredCount), 1),
+                        sea_orm::ExprTrait::add(Expr::col(Column::ExtraRegisteredCount), delta),
                     )
                     .col_expr(
                         Column::AllocatedExtraCount,
-                        sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), 1),
+                        sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), delta),
                     )
                     .col_expr(Column::UpdatedAt, Expr::cust("now()"))
                     .filter(Column::Id.eq(event_id))
-                    .filter(Column::AllocatedExtraCount.gt(0))
+                    .filter(Column::AllocatedExtraCount.gte(delta))
                     .exec(db)
                     .await?;
                 if result.rows_affected == 0 {
                     return Err(AppError::Internal(format!(
-                        "allocated_extra_count underflow when consuming extra slot on event id {event_id}"
+                        "allocated_extra_count underflow when consuming {delta} extra slot(s) on event id {event_id}"
                     )));
                 }
             }
@@ -797,14 +821,31 @@ impl Model {
         db: &C,
         event_id: i64,
     ) -> Result<(), AppError> {
+        Self::drop_allocated_extra_count_by(db, event_id, 1).await
+    }
+
+    /// Decrement `allocated_extra_count` by `delta` (`>= delta` underflow guard).
+    pub async fn drop_allocated_extra_count_by<C: ConnectionTrait>(
+        db: &C,
+        event_id: i64,
+        delta: i32,
+    ) -> Result<(), AppError> {
+        if delta < 0 {
+            return Err(AppError::Internal(format!(
+                "drop_allocated_extra_count_by called with negative delta {delta} on event id {event_id}"
+            )));
+        }
+        if delta == 0 {
+            return Ok(());
+        }
         let result = Entity::update_many()
             .col_expr(
                 Column::AllocatedExtraCount,
-                sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), 1),
+                sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), delta),
             )
             .col_expr(Column::UpdatedAt, Expr::cust("now()"))
             .filter(Column::Id.eq(event_id))
-            .filter(Column::AllocatedExtraCount.gt(0))
+            .filter(Column::AllocatedExtraCount.gte(delta))
             .exec(db)
             .await?;
         if result.rows_affected == 0 {

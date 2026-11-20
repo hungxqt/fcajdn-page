@@ -258,6 +258,7 @@ export interface AdminEventCapacitySummaryFields {
   effective_capacity?: number;
   eligible_general_pending_count?: number;
   stalled_pending_count?: number;
+  stale_pending_count?: number;
   pending_application_count?: number;
   waitlisted_count?: number;
 }
@@ -367,6 +368,7 @@ export interface AttendeeProfile {
   id: string;
   name: string;
   email: string;
+  status?: UserStatus;
 }
 
 export interface AdminRegistrationApplicationDetail {
@@ -398,6 +400,7 @@ export interface AttendeeView {
   check_in_method?: CheckInMethod | string | null;
   attendee: AttendeeProfile;
   application?: AdminRegistrationApplicationDetail | null;
+  review?: AdminReviewHintsView;
 }
 
 export interface AttendeeSummaryView {
@@ -417,12 +420,50 @@ export interface AttendeeSummaryView {
   expired_extra?: number;
   effective_capacity?: number;
   stalled_pending?: number;
+  stale_pending_count?: number;
 }
 
 export type AttendeeSummary = AttendeeSummaryView;
 
 export interface AttendeeListResponse extends ListResponse<AttendeeView> {
   summary?: AttendeeSummaryView;
+}
+
+export interface AdminRegistrationListResponse extends ListResponse<AdminRegistrationView> {
+  stale_pending_count?: number;
+}
+
+export type BatchReviewDecision = 'approve' | 'reject';
+
+export interface BatchReviewRegistrationsPayload {
+  decision: BatchReviewDecision;
+  registration_ids: string[];
+  review_note?: string | null;
+}
+
+export type BatchReviewItemOutcomeKind =
+  | 'approved'
+  | 'rejected'
+  | 'already_registered'
+  | 'already_rejected';
+
+export interface BatchReviewItemResultView {
+  id: string;
+  status: RegistrationStatus;
+  effective_status: string;
+  outcome: BatchReviewItemOutcomeKind;
+  ticket_issued: boolean;
+}
+
+export interface BatchReviewRegistrationsView {
+  event_id: string;
+  decision: BatchReviewDecision;
+  processed_count: number;
+  approved_count: number;
+  rejected_count: number;
+  already_target_count: number;
+  waitlist_promoted_count: number;
+  items: BatchReviewItemResultView[];
 }
 
 export type ApproveBlockedReason =

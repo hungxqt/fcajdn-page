@@ -16,6 +16,7 @@ pub use notifications::{
 };
 pub use participation::{
     RegistrationSettings, WaitlistSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
+    REGISTRATION_MAX_BATCH_REVIEW_LIMIT, STALE_PENDING_HOURS_MAX, STALE_PENDING_HOURS_MIN,
     WAITLIST_MAX_BATCH_PROMOTE_LIMIT,
 };
 pub use production_guard::{
