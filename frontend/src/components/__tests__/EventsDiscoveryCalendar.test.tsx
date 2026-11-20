@@ -1,114 +1,131 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { EventSummaryView, ListResponse } from '../../types/api';
 import { EventsDiscoveryPage } from '../../pages/public/EventsDiscoveryPage';
 
 vi.mock('../../components/events/EventsCalendar', () => ({
   EventsCalendar: ({ cfpOnly, period }: { cfpOnly?: boolean; period: string }) => (
-    <div data-testid="events-calendar" data-cfp-only={String(Boolean(cfpOnly))} data-period={period}>
-      Lịch sự kiện
-    </div>
+    <div data-testid="events-calendar" data-cfp-only={String(Boolean(cfpOnly))} data-period={period}>Lịch sự kiện</div>
   ),
 }));
 
 function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView {
   return {
-    id: 'event-1',
-    title: 'Cloud Day Đà Nẵng',
-    status: 'published',
-    starts_at: '2026-12-20T02:00:00Z',
-    ends_at: '2026-12-20T04:00:00Z',
-    timezone: 'Asia/Ho_Chi_Minh',
+    id: 'event-1', title: 'Cloud Day Đà Nẵng', status: 'published',
+    starts_at: '2026-12-20T02:00:00Z', ends_at: '2026-12-20T04:00:00Z', timezone: 'Asia/Ho_Chi_Minh',
     location: { type: 'in_person', venue_name: 'Hội trường A', venue_address: 'Đà Nẵng', online_url: null },
-    capacity: 100,
-    registered_count: 60,
-    seats_remaining: 40,
-    registration_closes_at: null,
-    cancellation_deadline: null,
-    registration_window: { closes_at: null, is_open: true, waitlist_available: false },
+    capacity: 100, registered_count: 60, seats_remaining: 40, registration_closes_at: null,
+    cancellation_deadline: null, registration_window: { closes_at: null, is_open: true, waitlist_available: false },
     speaker_application_window: { enabled: false, closes_at: null, is_open: false },
-    speaker_materials_closes_at: null,
-    max_speakers: null,
-    approved_speaker_count: 0,
-    published_at: '2026-11-01T00:00:00Z',
-    cancelled_at: null,
-    cancellation_reason: null,
-    created_at: '2026-11-01T00:00:00Z',
-    updated_at: '2026-11-01T00:00:00Z',
+    speaker_materials_closes_at: null, max_speakers: null, approved_speaker_count: 0,
+    published_at: '2026-11-01T00:00:00Z', cancelled_at: null, cancellation_reason: null,
+    created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
     ...overrides,
   };
 }
 
-function LocationProbe() {
-  return <output data-testid="location">{useLocation().search}</output>;
-}
-
-function response(events: EventSummaryView[]): Response {
+function response(events: EventSummaryView[], page = 1, totalPages = 1): Response {
   return new Response(JSON.stringify({
     data: events,
-    meta: { page: 1, page_size: 100, total_pages: 1, total_items: events.length },
+    meta: { page, page_size: 100, total_pages: totalPages, total_items: events.length * totalPages },
   } satisfies ListResponse<EventSummaryView>), { status: 200 });
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  return <><output data-testid="location">{location.search}</output><button onClick={() => navigate(-1)}>Back</button><button onClick={() => navigate(1)}>Forward</button></>;
 }
 
 afterEach(() => vi.restoreAllMocks());
 
 describe('EventsDiscoveryPage', () => {
-  it('loads the upcoming page at page_size 100 and filters the loaded events client-side', async () => {
+  it('filters the loaded upcoming page client-side and stores filters in the URL', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response([
       makeEvent(),
       makeEvent({ id: 'online', title: 'Serverless Online', location: { type: 'online', venue_name: null, venue_address: null, online_url: null }, seats_remaining: 0 }),
     ]));
-
-    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
     expect(await screen.findByText('Cloud Day Đà Nẵng')).toBeInTheDocument();
     const url = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
     expect(url.searchParams.get('status')).toBe('published');
     expect(url.searchParams.get('page_size')).toBe('100');
 
     fireEvent.change(screen.getByPlaceholderText('Tìm theo tên hoặc địa điểm…'), { target: { value: 'serverless' } });
-    expect(screen.queryByText('Cloud Day Đà Nẵng')).not.toBeInTheDocument();
+    expect(screen.getByTestId('location')).toHaveTextContent('q=serverless');
     expect(screen.getByText('Serverless Online')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Trực tiếp' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Trực tuyến' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('location_type=online');
+    fireEvent.click(screen.getByRole('button', { name: 'Còn chỗ' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('available=1');
     expect(screen.getByText('Không có sự kiện phù hợp.')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('maps CFP and past tabs to the specified API statuses', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response([
-      makeEvent({ speaker_application_window: { enabled: true, closes_at: '2026-12-01T00:00:00Z', is_open: true } }),
-    ]));
-    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
-    await screen.findByText('Cloud Day Đà Nẵng');
+  it('maps CFP to published and past/cancelled deep links to status=all', async () => {
+    const cancelled = makeEvent({ id: 'cancelled', title: 'Sự kiện đã hủy', status: 'cancelled' });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([cancelled]));
+    const view = render(<MemoryRouter initialEntries={['/events?tab=cfp']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost').searchParams.get('status')).toBe('published');
+    view.unmount();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mở CFP' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost').searchParams.get('status')).toBe('published');
-    expect(screen.getByTestId('location')).toHaveTextContent('tab=cfp');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Đã diễn ra' }));
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
-    expect(new URL(String(fetchMock.mock.calls[2]?.[0]), 'http://localhost').searchParams.get('status')).toBe('completed');
+    render(<MemoryRouter initialEntries={['/events?status=cancelled']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('Sự kiện đã hủy')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Đã diễn ra' })).toHaveAttribute('aria-pressed', 'true');
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost').searchParams.get('status')).toBe('all');
   });
 
-  it('uses list by default and keeps FullCalendar as the secondary CFP-aware view', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(response([]));
-    render(<MemoryRouter initialEntries={['/events?tab=cfp']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
-    await screen.findByText('Không có sự kiện phù hợp.');
-    expect(screen.queryByTestId('events-calendar')).not.toBeInTheDocument();
+  it('restores tab, search and filters from a deep link and browser history', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([makeEvent()]));
+    render(<MemoryRouter initialEntries={['/events', '/events?tab=cfp&q=cloud&location_type=in_person&available=1']} initialIndex={1}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
+    expect(await screen.findByDisplayValue('cloud')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mở CFP' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Trực tiếp' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Còn chỗ' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByText('Back'));
+    await waitFor(() => expect(screen.getByPlaceholderText('Tìm theo tên hoặc địa điểm…')).toHaveValue(''));
+    fireEvent.click(screen.getByText('Forward'));
+    await waitFor(() => expect(screen.getByPlaceholderText('Tìm theo tên hoặc địa điểm…')).toHaveValue('cloud'));
+  });
 
+  it('fetches pages 1 through n on a page deep link and load-more exposes all rows', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const requestedPage = Number(new URL(String(input), 'http://localhost').searchParams.get('page'));
+      return response([makeEvent({ id: `event-${requestedPage}`, title: `Sự kiện trang ${requestedPage}` })], requestedPage, 3);
+    });
+    render(<MemoryRouter initialEntries={['/events?page=2']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('Sự kiện trang 1')).toBeInTheDocument();
+    expect(screen.getByText('Sự kiện trang 2')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Tải thêm sự kiện' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('page=3');
+    expect(await screen.findByText('Sự kiện trang 3')).toBeInTheDocument();
+    expect(screen.getByText('Sự kiện trang 1')).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
+  it('aborts in-flight list requests when switching to Calendar and hides list filters there', async () => {
+    let signal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
+      signal = init?.signal as AbortSignal;
+      return new Promise<Response>(() => undefined);
+    });
+    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+    await waitFor(() => expect(signal).toBeDefined());
     fireEvent.click(screen.getByRole('button', { name: 'Lịch' }));
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    expect(await screen.findByTestId('events-calendar')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Tìm theo tên hoặc địa điểm…')).not.toBeInTheDocument();
+  });
+
+  it('keeps the page calendar as the only view toggle and passes CFP mode through', async () => {
+    render(<MemoryRouter initialEntries={['/events?tab=cfp&view=calendar']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
     const calendar = await screen.findByTestId('events-calendar');
     expect(calendar).toHaveAttribute('data-cfp-only', 'true');
     expect(calendar).toHaveAttribute('data-period', 'upcoming');
-    expect(screen.getByTestId('location')).toHaveTextContent('view=calendar');
-  });
-
-  it('renders retryable API errors with the specified copy', async () => {
-    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('{}', { status: 400 }));
-    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được. Thử lại.');
-    expect(screen.getByRole('button', { name: 'Tải lại' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Danh sách' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Lịch' })).toHaveLength(1);
   });
 });

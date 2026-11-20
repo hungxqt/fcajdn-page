@@ -39,10 +39,11 @@ export function QuickFilterBar({
   const scrollNext = () => scrollerRef.current?.scrollBy({ left: scrollerRef.current.clientWidth / 2, behavior: 'smooth' });
 
   return (
-    <div className="flex min-w-0 items-stretch" aria-label="Bộ lọc nhanh">
+    <div className="ui-flex ui-gap-2 min-w-0 items-stretch" aria-label="Bộ lọc nhanh" data-slot="quick-filter-bar">
       <div
         ref={scrollerRef}
-        className="flex min-w-0 flex-1 gap-2 overflow-x-auto border-0 border-r border-solid border-border-hairline pr-2"
+        data-slot="quick-filter-scroller"
+        className="ui-flex ui-flex-1 ui-gap-2 min-w-0 overflow-x-auto border-0 border-r border-solid border-border-hairline pr-2"
       >
         {options.map((option) => {
           const selected = active.includes(option.value);
@@ -67,7 +68,7 @@ export function QuickFilterBar({
         aria-label="Xem thêm bộ lọc"
         disabled={!canScroll}
         onClick={scrollNext}
-        className="ml-2 size-ext-48 shrink-0"
+        className="size-ext-48 shrink-0"
       >
         <ChevronRight className="size-ext-16" aria-hidden="true" />
       </Button>

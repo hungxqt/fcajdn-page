@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, List } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import FullCalendar, {
   type CalendarRef,
   type DatesSetInfo,
@@ -35,7 +35,6 @@ import { getFriendlyErrorMessage } from '../../lib/errors';
 import type { EventSummaryView } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
-import { Toggle } from '../ui/Toggle';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 
 export interface EventsCalendarProps {
@@ -46,8 +45,6 @@ export interface EventsCalendarProps {
   onMonthChange: (month: string) => void;
   onResetFilters?: () => void;
 }
-
-type DesktopCalendarView = 'dayGridMonth' | 'listMonth';
 
 interface CalendarLoadState {
   requestKey: string | null;
@@ -113,7 +110,6 @@ export function EventsCalendar({
       ? window.matchMedia(NARROW_MEDIA_QUERY).matches
       : false,
   );
-  const [desktopView, setDesktopView] = useState<DesktopCalendarView>('dayGridMonth');
   const [visibleRange, setVisibleRange] = useState<CalendarRange | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -134,7 +130,7 @@ export function EventsCalendar({
     onMonthChangeRef.current = onMonthChange;
   }, [month, onMonthChange]);
 
-  const activeView: DesktopCalendarView = isNarrow ? 'listMonth' : desktopView;
+  const activeView = isNarrow ? 'listMonth' : 'dayGridMonth';
 
   // Responsive breakpoint listener: force agenda on <768px and restore last desktop view when wider.
   useEffect(() => {
@@ -204,7 +200,7 @@ export function EventsCalendar({
     }
   }, [month]);
 
-  // Sync responsive/toggle view selection to FullCalendar while preserving the selected month.
+  // Sync responsive view selection to FullCalendar while preserving the selected month.
   useEffect(() => {
     if (activeView !== 'listMonth') {
       pendingScrollTodayRef.current = false;
@@ -465,26 +461,6 @@ export function EventsCalendar({
 
         <h2 className="events-cal-heading">{formatMonthHeading(month)}</h2>
 
-        {!isNarrow ? (
-          <div className="events-cal-subview-switch" role="group" aria-label="Kiểu hiển thị lịch">
-            <Toggle
-              pressed={desktopView === 'dayGridMonth'}
-              type="button"
-              onClick={() => setDesktopView('dayGridMonth')}
-            >
-              <CalendarIcon size={14} aria-hidden="true" />
-              <span>Tháng</span>
-            </Toggle>
-            <Toggle
-              pressed={desktopView === 'listMonth'}
-              type="button"
-              onClick={() => setDesktopView('listMonth')}
-            >
-              <List size={14} aria-hidden="true" />
-              <span>Danh sách</span>
-            </Toggle>
-          </div>
-        ) : null}
       </div>
 
       {effectiveStatus === 'loading' ? <LoadingState label="Đang tải lịch sự kiện..." /> : null}
@@ -508,7 +484,7 @@ export function EventsCalendar({
           title="Không có sự kiện trong khoảng ngày này"
           description="Thử đặt lại bộ lọc hiện tại hoặc chuyển sang tháng tiếp theo để xem thêm sự kiện."
           action={
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
               {onResetFilters ? (
                 <Button variant="secondary" size="sm" onClick={onResetFilters}>
                   Đặt lại bộ lọc

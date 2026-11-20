@@ -18,9 +18,9 @@ type HomeData = {
 
 function HomeSkeleton() {
   return (
-    <div role="status" aria-label="Đang tải sự kiện" className="flex animate-pulse flex-col gap-7 motion-reduce:animate-none">
+    <div role="status" aria-label="Đang tải sự kiện" className="ui-flex ui-flex-col ui-gap-6 animate-pulse motion-reduce:animate-none">
       <div className="h-ext-64 rounded-md bg-surface-muted" />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-2 ui-gap-2">
         <div className="h-ext-64 rounded-md bg-surface-muted" />
         <div className="h-ext-64 rounded-md bg-surface-muted" />
       </div>
@@ -58,13 +58,13 @@ export function HomePage() {
   const cfpEvent = data?.upcoming.data.find((event) => event.speaker_application_window.is_open);
 
   return (
-    <div className="grid grid-cols-4 gap-4 md:grid-cols-8 lg:grid-cols-12">
-      <main className="col-span-4 flex min-w-0 flex-col gap-7 md:col-span-8 md:gap-8 lg:col-span-8 lg:col-start-3">
+    <div className="grid grid-cols-4 ui-gap-4 md:grid-cols-8 lg:grid-cols-12">
+      <div className="col-span-4 ui-flex ui-flex-col ui-gap-6 min-w-0 md:col-span-8 lg:col-span-8 lg:col-start-3">
         <div data-slot="upcoming-ticket-banner" aria-hidden="true" />
         <CommunityHeaderBar />
         {error ? (
           <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
-            <p className="mt-0 mb-4">Chưa tải được sự kiện. Thử lại.</p>
+            <p className="ui-m-0 ui-mb-4">Chưa tải được sự kiện. Thử lại.</p>
             <Button variant="destructive-outline" onClick={() => setRetry((value) => value + 1)}>
               <RotateCcw className="size-ext-16" aria-hidden="true" />
               Tải lại
@@ -79,19 +79,19 @@ export function HomePage() {
               { label: 'Sự kiện đã tổ chức', value: data.completed.meta.total_items },
             ]} />
             <section aria-labelledby="upcoming-events-title">
-              <div className="mb-5 flex items-center justify-between gap-4">
-                <h2 id="upcoming-events-title" className="m-0 text-balance text-lg font-semibold leading-heading tracking-heading text-text-strong">
+              <div className="grid grid-cols-2 ui-gap-4 pb-5">
+                <h2 id="upcoming-events-title" className="ui-m-0 self-center text-balance text-lg font-semibold leading-heading tracking-heading text-text-strong">
                   Sắp diễn ra
                 </h2>
-                <Link to="/events" className="inline-flex min-h-ext-48 items-center gap-2 rounded-lg px-3 text-sm font-medium text-text-strong hover:bg-surface-muted focus-visible:outline-none focus-visible:shadow-focus active:bg-surface-hover">
+                <Link to="/events" className="ui-flex ui-items-center ui-gap-2 min-h-ext-48 justify-self-end rounded-lg px-3 text-sm font-medium text-text-strong hover:bg-surface-muted focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover" data-slot="view-all-events">
                   Xem tất cả <ArrowRight className="size-ext-16" aria-hidden="true" />
                 </Link>
               </div>
               {data.upcoming.data.length > 0 ? (
-                <DateGroupedEventList events={data.upcoming.data} />
+                <DateGroupedEventList events={data.upcoming.data} headingLevel={3} />
               ) : (
                 <div className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
-                  <p className="m-0 text-text-muted">Chưa có sự kiện sắp tới.</p>
+                  <p className="ui-m-0 text-text-muted">Chưa có sự kiện sắp tới.</p>
                 </div>
               )}
             </section>
@@ -99,7 +99,7 @@ export function HomePage() {
             <FaqSection items={faqItems} />
           </>
         )}
-      </main>
+      </div>
     </div>
   );
 }

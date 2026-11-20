@@ -10,7 +10,7 @@ export function FaqSection({ items }: { items: FaqItem[] }) {
   if (items.length === 0) return null;
   return (
     <section id="faq" aria-labelledby="faq-title">
-      <h2 id="faq-title" className="mt-0 mb-5 text-balance text-lg font-semibold leading-heading tracking-heading text-text-strong">
+      <h2 id="faq-title" className="ui-m-0 pb-5 text-balance text-lg font-semibold leading-heading tracking-heading text-text-strong">
         Câu hỏi thường gặp
       </h2>
       <Accordion type="single" collapsible>
