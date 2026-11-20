@@ -866,6 +866,7 @@ impl Model {
             venue_address: Set(self.venue_address.clone()),
             online_url: Set(self.online_url.clone()),
             capacity: Set(self.capacity),
+            venue_capacity_limit: Set(self.venue_capacity_limit),
             registered_count: Set(0),
             general_registered_count: Set(0),
             extra_registered_count: Set(0),

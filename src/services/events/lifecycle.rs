@@ -243,7 +243,8 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         venue_address: Set(location.venue_address),
         online_url: Set(location.online_url),
         capacity: Set(p.capacity),
-        venue_capacity_limit: Set(p.venue_capacity_limit),
+        // NOT NULL since the curated registration migration: no explicit limit means the global maximum.
+        venue_capacity_limit: Set(Some(p.venue_capacity_limit.unwrap_or(global_max))),
         registered_count: Set(0),
         general_registered_count: Set(0),
         extra_registered_count: Set(0),
@@ -311,7 +312,9 @@ pub async fn apply_capacity_adjustment_in_tx(
 
     let mut am = event.into_active_model();
     am.capacity = Set(new_capacity);
-    am.venue_capacity_limit = Set(new_venue_limit);
+    am.venue_capacity_limit = Set(Some(
+        new_venue_limit.unwrap_or(settings.waitlist.max_venue_capacity),
+    ));
     let updated_event = am.update(tx).await?;
 
     let promoted_ids = if updated_event.is_live_published(Utc::now()) {
@@ -520,7 +523,9 @@ pub async fn update(
         am.timezone = Set(timezone);
     }
     am.capacity = Set(new_capacity);
-    am.venue_capacity_limit = Set(new_venue_limit);
+    am.venue_capacity_limit = Set(Some(
+        new_venue_limit.unwrap_or(settings.waitlist.max_venue_capacity),
+    ));
     am.starts_at = Set(starts_at.fixed_offset());
     am.ends_at = Set(ends_at.fixed_offset());
     am.registration_closes_at = Set(registration_closes_at.map(|d| d.fixed_offset()));
