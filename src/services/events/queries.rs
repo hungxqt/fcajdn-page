@@ -184,6 +184,7 @@ pub struct AdminEventRow {
     pub waitlist_available: bool,
     pub eligible_general_pending_count: i64,
     pub stalled_pending_count: i64,
+    pub stale_pending_count: i64,
 }
 
 /// Admin-only aggregate counts for a single event (`AdminEventView`, `8.24.2`).
@@ -194,6 +195,7 @@ pub struct AdminEventCounts {
     pub waitlist_available: bool,
     pub eligible_general_pending_count: i64,
     pub stalled_pending_count: i64,
+    pub stale_pending_count: i64,
 }
 
 /// Load [`AdminEventCounts`] for a single event (used by `API-31`, `API-32`, `API-34`, `API-35`).
@@ -224,12 +226,19 @@ pub async fn load_admin_event_counts(
     let stalled_pending_count = stalled_map
         .get(&event.id)
         .map_or(0, |s| s.stalled_pending_count);
+    let stale_pending_count = ParticipationModel::stale_pending_count_for_event(
+        &ctx.db,
+        event.id,
+        settings.registration.default_stale_pending_hours,
+    )
+    .await?;
     Ok(AdminEventCounts {
         pending_application_count,
         waitlisted_count,
         waitlist_available,
         eligible_general_pending_count,
         stalled_pending_count,
+        stale_pending_count,
     })
 }
 
@@ -290,6 +299,12 @@ pub async fn list_admin_with_pending_counts(
         settings.waitlist.pending_review_threshold_hours,
     )
     .await?;
+    let stale = ParticipationModel::stale_pending_counts_by_event_ids(
+        &ctx.db,
+        &event_ids,
+        settings.registration.default_stale_pending_hours,
+    )
+    .await?;
     let waitlisted = waitlist::waitlisted_counts_for_events(&ctx.db, &event_ids).await?;
     let event_refs: Vec<&Model> = fetched.page.iter().collect();
     let available = waitlist::waitlist_available_for_events(&ctx.db, &event_refs).await?;
@@ -309,6 +324,7 @@ pub async fn list_admin_with_pending_counts(
                 stalled_pending_count: stalled
                     .get(&event.id)
                     .map_or(0, |s| s.stalled_pending_count),
+                stale_pending_count: stale.get(&event.id).copied().unwrap_or(0),
                 event,
             }
         })

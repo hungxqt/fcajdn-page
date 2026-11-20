@@ -74,6 +74,7 @@ export function AdminEventDetailPage() {
 
   // Attendees
   const [attendeeStatus, setAttendeeStatus] = useState<RegistrationStatus>('registered');
+  const [attendeeStaleOnly, setAttendeeStaleOnly] = useState(false);
   const [attendeeSearchInput, setAttendeeSearchInput] = useState('');
   const [attendeeQ, setAttendeeQ] = useState('');
   const [attendeeSort, setAttendeeSort] = useState<'-applied_at' | 'applied_at'>('-applied_at');
@@ -202,6 +203,7 @@ export function AdminEventDetailPage() {
         {
           query: {
             status: attendeeStatus,
+            stale_hours: attendeeStatus === 'pending' && attendeeStaleOnly ? 48 : undefined,
             q: attendeeQ || undefined,
             sort: attendeeSort,
             page: attendeePage,
@@ -215,7 +217,11 @@ export function AdminEventDetailPage() {
     } finally {
       setAttendeesLoading(false);
     }
-  }, [eventId, attendeeStatus, attendeeQ, attendeeSort, attendeePage]);
+  }, [eventId, attendeeStatus, attendeeStaleOnly, attendeeQ, attendeeSort, attendeePage]);
+
+  const refreshAfterBatchReview = useCallback(async () => {
+    await Promise.all([loadEvent(), loadAttendees(), loadCapacityBreakdown()]);
+  }, [loadEvent, loadAttendees, loadCapacityBreakdown]);
 
   const handleExportRosterCsv = async () => {
     if (!eventId) return;
@@ -650,13 +656,35 @@ export function AdminEventDetailPage() {
           attendees={attendees}
           attendeesLoading={attendeesLoading}
           attendeeStatus={attendeeStatus}
+          attendeeStaleOnly={attendeeStaleOnly}
           attendeeSearchInput={attendeeSearchInput}
           attendeeSort={attendeeSort}
           csvInclude={csvInclude}
           exportingCsv={exportingCsv}
+          generalRegisteredCount={
+            attendees?.summary?.general_registered ??
+            capacityBreakdown?.general_registered_count ??
+            event.registered_count
+          }
           onSearchInputChange={setAttendeeSearchInput}
           onStatusChange={(status) => {
             setAttendeeStatus(status);
+            if (status !== 'pending') {
+              setAttendeeStaleOnly(false);
+            }
+            setAttendeePage(1);
+          }}
+          onToggleStaleOnly={() => {
+            const next = !(attendeeStatus === 'pending' && attendeeStaleOnly);
+            if (next) {
+              setAttendeeStatus('pending');
+            }
+            setAttendeeStaleOnly(next);
+            setAttendeePage(1);
+          }}
+          onFilterStalePending={() => {
+            setAttendeeStatus('pending');
+            setAttendeeStaleOnly(true);
             setAttendeePage(1);
           }}
           onSortChange={(sort) => {
@@ -666,6 +694,7 @@ export function AdminEventDetailPage() {
           onCsvIncludeChange={setCsvInclude}
           onExportRosterCsv={() => void handleExportRosterCsv()}
           onPageChange={setAttendeePage}
+          onBatchRefresh={refreshAfterBatchReview}
         />
       ) : null}
 

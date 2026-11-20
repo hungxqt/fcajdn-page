@@ -33,7 +33,7 @@ use crate::{
     },
     services::{
         events::{self, EventPatch, ListScope, LocationInput, NewEvent},
-        registrations::{self, AttendeeFilter},
+        registrations::{self, AttendeeFilter, BatchDecision},
         waitlist::{self, GrantExtraSlotsInput},
     },
     settings::AppSettings,
@@ -41,7 +41,7 @@ use crate::{
         common::ListResponse,
         events::{AdminEventCapacityView, AdminEventSummaryView, AdminEventView},
         extra_slots::{ExtraSlotAllocationView, GrantExtraSlotsResponseView},
-        registrations::{AttendeeView, AttendeesListResponse},
+        registrations::{AttendeeView, AttendeesListResponse, BatchReviewRegistrationsView},
         tickets::with_no_store,
         waitlist::PromoteNextView,
     },
@@ -227,6 +227,8 @@ pub struct AttendeesQuery {
     #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
     pub q: Option<String>,
+    #[validate(range(min = 1, max = 720, message = "stale_hours phải từ 1 đến 720."))]
+    pub stale_hours: Option<u32>,
     pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
@@ -263,6 +265,16 @@ pub struct AdjustEventCapacityParams {
     pub venue_capacity_limit: Option<Option<i64>>,
     #[serde(deserialize_with = "multi_line")]
     pub reason: String,
+}
+
+/// Body of `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-111`).
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct BatchReviewRegistrationsParams {
+    pub decision: String,
+    pub registration_ids: Vec<String>,
+    #[serde(default, deserialize_with = "multi_line_opt")]
+    pub review_note: Option<String>,
 }
 
 /// Body of `POST /api/v1/admin/events/{event_id}/extra-slots` (`API-86`, design `8.24.4`).
@@ -642,6 +654,43 @@ async fn show_capacity(
     format::json(AdminEventCapacityView::from_breakdown(&breakdown))
 }
 
+/// `POST /api/v1/admin/events/{event_id}/registrations/batch-review` (`API-111`).
+#[debug_handler]
+async fn batch_review_registrations(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<BatchReviewRegistrationsParams>,
+) -> Result<Response> {
+    let event_pid = uuid::Uuid::parse_str(event_id.trim()).map_err(|_| AppError::NotFound)?;
+    let decision = BatchDecision::parse(&params.decision)?;
+    let mut parsed_ids = Vec::with_capacity(params.registration_ids.len());
+    for raw_id in &params.registration_ids {
+        let parsed = uuid::Uuid::parse_str(raw_id.trim()).map_err(|_| {
+            AppError::validation(
+                "registration_ids",
+                "invalid_uuid",
+                "Mỗi registration_id phải là UUID hợp lệ.",
+            )
+        })?;
+        parsed_ids.push(parsed);
+    }
+    let outcome = registrations::batch_review(
+        &ctx,
+        &admin.actor,
+        event_pid,
+        decision,
+        &parsed_ids,
+        params.review_note,
+    )
+    .await?;
+    Ok((
+        StatusCode::OK,
+        axum::Json(BatchReviewRegistrationsView::from_outcome(outcome)),
+    )
+        .into_response())
+}
+
 /// `POST /api/v1/admin/events/{event_id}/extra-slots` (`API-86`).
 #[debug_handler]
 async fn grant_extra_slots(
@@ -700,9 +749,10 @@ async fn attendees(
     Path(event_id): Path<String>,
     ValidQuery(query): ValidQuery<AttendeesQuery>,
 ) -> Result<Response> {
-    let filter = AttendeeFilter::parse_with_q(
+    let filter = AttendeeFilter::parse_full(
         query.status.as_deref(),
         query.q.as_deref(),
+        query.stale_hours,
         query.sort.as_deref(),
     )?;
     let (page, summary) =
@@ -846,6 +896,10 @@ pub fn routes() -> Routes {
         .add(
             "/{event_id}/registrations",
             get(attendees).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/registrations/batch-review",
+            post(batch_review_registrations).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/roster.csv",

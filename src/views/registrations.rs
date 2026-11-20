@@ -226,6 +226,7 @@ pub struct AttendeeBrief {
     pub id: Uuid,
     pub name: String,
     pub email: Option<String>,
+    pub status: String,
 }
 
 /// An item of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
@@ -241,6 +242,7 @@ pub struct AttendeeView {
     pub check_in_method: Option<String>,
     pub attendee: AttendeeBrief,
     pub application: Option<AdminApplicationDetailView>,
+    pub review: AdminReviewHintsView,
 }
 
 impl AttendeeView {
@@ -280,8 +282,17 @@ impl AttendeeView {
                 id: row.attendee.pid,
                 name: row.attendee.name,
                 email: row.email,
+                status: row.attendee.status,
             },
             application,
+            review: AdminReviewHintsView {
+                can_approve: row.can_approve,
+                can_approve_with_priority_override: row.can_approve_with_priority_override,
+                can_reject: row.can_reject,
+                approve_blocked_reason: row
+                    .approve_blocked_reason
+                    .map(|reason| reason.as_str().to_string()),
+            },
         })
     }
 }
@@ -305,6 +316,7 @@ pub struct AttendeeSummaryView {
     pub expired_extra: i64,
     pub effective_capacity: i32,
     pub stalled_pending: i64,
+    pub stale_pending_count: i64,
 }
 
 impl From<AttendeeSummary> for AttendeeSummaryView {
@@ -326,6 +338,7 @@ impl From<AttendeeSummary> for AttendeeSummaryView {
             expired_extra: s.expired_extra,
             effective_capacity: s.effective_capacity,
             stalled_pending: s.stalled_pending,
+            stale_pending_count: s.stale_pending_count,
         }
     }
 }
@@ -336,6 +349,61 @@ pub struct AttendeesListResponse {
     pub data: Vec<AttendeeView>,
     pub meta: PagerMeta,
     pub summary: AttendeeSummaryView,
+}
+
+/// Enveloped response for API-52 (`GET /api/v1/admin/registrations`).
+#[derive(Debug, Serialize)]
+pub struct AdminRegistrationsListResponse {
+    pub data: Vec<AdminRegistrationView>,
+    pub meta: PagerMeta,
+    pub stale_pending_count: i64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BatchReviewItemResultView {
+    pub id: Uuid,
+    pub status: String,
+    pub effective_status: String,
+    pub outcome: String,
+    pub ticket_issued: bool,
+}
+
+#[derive(Debug, Serialize)]
+pub struct BatchReviewRegistrationsView {
+    pub event_id: Uuid,
+    pub decision: String,
+    pub processed_count: usize,
+    pub approved_count: usize,
+    pub rejected_count: usize,
+    pub already_target_count: usize,
+    pub waitlist_promoted_count: usize,
+    pub items: Vec<BatchReviewItemResultView>,
+}
+
+impl BatchReviewRegistrationsView {
+    #[must_use]
+    pub fn from_outcome(outcome: crate::services::registrations::BatchReviewOutcome) -> Self {
+        Self {
+            event_id: outcome.event_pid,
+            decision: outcome.decision.as_str().to_string(),
+            processed_count: outcome.processed_count,
+            approved_count: outcome.approved_count,
+            rejected_count: outcome.rejected_count,
+            already_target_count: outcome.already_target_count,
+            waitlist_promoted_count: outcome.waitlist_promoted_count,
+            items: outcome
+                .items
+                .into_iter()
+                .map(|item| BatchReviewItemResultView {
+                    id: item.id,
+                    status: item.status,
+                    effective_status: item.effective_status,
+                    outcome: item.outcome.to_string(),
+                    ticket_issued: item.ticket_issued,
+                })
+                .collect(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]

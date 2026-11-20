@@ -9,6 +9,12 @@ use sea_orm::DbErr;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BatchStateConflict {
+    pub registration_id: Uuid,
+    pub status: String,
+}
+
 #[derive(Debug)]
 pub enum AppError {
     /// 400 `invalid_request`. The string is an internal detail and never reaches the body.
@@ -67,6 +73,8 @@ pub enum AppError {
     ApplicationNotPending,
     /// 409 `applicant_not_active`.
     ApplicantNotActive,
+    /// 409 `applicant_not_active` on `API-111` batch review.
+    BatchApplicantNotActive { registration_ids: Vec<Uuid> },
     /// 409 `capacity_below_registrations`.
     CapacityBelowRegistrations,
     /// 409 `capacity_below_registrations` with v1.10 two-ledger breakdown (`API-32`, `API-84`).
@@ -98,6 +106,13 @@ pub enum AppError {
         general_registered_count: i32,
         can_grant_extra_slot: bool,
     },
+    /// 409 `event_full` on `API-111` batch review.
+    BatchEventFull {
+        capacity: i32,
+        registered_count: i32,
+        seats_remaining: i32,
+        requested_count: i32,
+    },
     /// 409 `already_waitlisted` (v1.7). `registration_id` becomes `errors.registration_id` when known.
     AlreadyWaitlisted { registration_id: Option<Uuid> },
     /// 409 `event_not_full` (v1.7): the event still has seats and no eligible waitlist entry.
@@ -122,6 +137,11 @@ pub enum AppError {
     CancellationWindowClosed,
     /// 409 `invalid_state_transition`. `from`/`to` become `errors`.
     InvalidStateTransition { from: String, to: String },
+    /// 409 `invalid_state_transition` on `API-111` batch review.
+    BatchInvalidStateTransition {
+        to: &'static str,
+        conflicts: Vec<BatchStateConflict>,
+    },
     /// 409 `participation_conflict`. Present fields populate `errors.{participation_type,registration_id,submission_id}`.
     ParticipationConflict {
         participation_type: Option<&'static str>,
@@ -329,6 +349,7 @@ impl AppError {
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
             | Self::ApplicantNotActive
+            | Self::BatchApplicantNotActive { .. }
             | Self::CapacityBelowRegistrations
             | Self::CapacityBelowRegistrationsDetail { .. }
             | Self::AlreadyRegistered { .. }
@@ -338,6 +359,7 @@ impl AppError {
             | Self::ApplicationLimitReached { .. }
             | Self::EventFull { .. }
             | Self::GeneralCapacityFull { .. }
+            | Self::BatchEventFull { .. }
             | Self::AlreadyWaitlisted { .. }
             | Self::EventNotFull
             | Self::RegistrationNotWaitlisted { .. }
@@ -347,6 +369,7 @@ impl AppError {
             | Self::EventNotOpenForRegistration { .. }
             | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. }
+            | Self::BatchInvalidStateTransition { .. }
             | Self::ParticipationConflict { .. }
             | Self::EventNotOpenForSpeakerApplications { .. }
             | Self::SubmissionNotPending { .. }
@@ -443,7 +466,9 @@ impl AppError {
             Self::AlreadySpeaker => "already_speaker",
             Self::ApplicationAlreadyPending => "application_already_pending",
             Self::ApplicationNotPending => "application_not_pending",
-            Self::ApplicantNotActive => "applicant_not_active",
+            Self::ApplicantNotActive | Self::BatchApplicantNotActive { .. } => {
+                "applicant_not_active"
+            }
             Self::CapacityBelowRegistrations | Self::CapacityBelowRegistrationsDetail { .. } => {
                 "capacity_below_registrations"
             }
@@ -452,7 +477,9 @@ impl AppError {
             Self::RegistrationNotPending { .. } => "registration_not_pending",
             Self::RegistrationNotActive { .. } => "registration_not_active",
             Self::ApplicationLimitReached { .. } => "application_limit_reached",
-            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "event_full",
+            Self::EventFull { .. }
+            | Self::GeneralCapacityFull { .. }
+            | Self::BatchEventFull { .. } => "event_full",
             Self::AlreadyWaitlisted { .. } => "already_waitlisted",
             Self::EventNotFull => "event_not_full",
             Self::RegistrationNotWaitlisted { .. } => "registration_not_waitlisted",
@@ -462,7 +489,9 @@ impl AppError {
             Self::RegistrationWindowClosedForFallback => "registration_window_closed_for_fallback",
             Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
             Self::CancellationWindowClosed => "cancellation_window_closed",
-            Self::InvalidStateTransition { .. } => "invalid_state_transition",
+            Self::InvalidStateTransition { .. } | Self::BatchInvalidStateTransition { .. } => {
+                "invalid_state_transition"
+            }
             Self::ParticipationConflict { .. } => "participation_conflict",
             Self::EventNotOpenForSpeakerApplications { .. } => {
                 "event_not_open_for_speaker_applications"
@@ -578,7 +607,9 @@ impl AppError {
             Self::AlreadySpeaker => "Bạn đã là diễn giả.",
             Self::ApplicationAlreadyPending => "Bạn đã có một đơn đăng ký đang chờ duyệt.",
             Self::ApplicationNotPending => "Đơn đăng ký không còn ở trạng thái chờ duyệt.",
-            Self::ApplicantNotActive => "Người đăng ký không còn đủ điều kiện để được duyệt.",
+            Self::ApplicantNotActive | Self::BatchApplicantNotActive { .. } => {
+                "Người đăng ký không còn đủ điều kiện để được duyệt."
+            }
             Self::CapacityBelowRegistrations | Self::CapacityBelowRegistrationsDetail { .. } => {
                 "Sức chứa không được nhỏ hơn số lượt đăng ký hiện có."
             }
@@ -593,7 +624,9 @@ impl AppError {
             Self::ApplicationLimitReached { .. } => {
                 "Bạn đã đạt giới hạn số đơn đăng ký cho sự kiện này."
             }
-            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "Sự kiện đã hết chỗ.",
+            Self::EventFull { .. }
+            | Self::GeneralCapacityFull { .. }
+            | Self::BatchEventFull { .. } => "Sự kiện đã hết chỗ.",
             Self::AlreadyWaitlisted { .. } => "Bạn đã nằm trong danh sách chờ của sự kiện này.",
             Self::EventNotFull => {
                 "Sự kiện vẫn còn chỗ, vui lòng nộp đơn đăng ký tham dự thông thường."
@@ -607,7 +640,7 @@ impl AppError {
             }
             Self::EventNotOpenForRegistration { .. } => "Sự kiện hiện không nhận đăng ký.",
             Self::CancellationWindowClosed => "Đã quá thời hạn hủy đăng ký.",
-            Self::InvalidStateTransition { .. } => {
+            Self::InvalidStateTransition { .. } | Self::BatchInvalidStateTransition { .. } => {
                 "Trạng thái hiện tại không cho phép thao tác này."
             }
             Self::ParticipationConflict { .. } => {
@@ -870,6 +903,10 @@ impl From<AppError> for loco_rs::Error {
                     AppError::InvalidStateTransition { from, to } => {
                         Some(json!({ "from": from, "to": to }))
                     }
+                    AppError::BatchInvalidStateTransition { to, conflicts } => Some(json!({
+                        "to": to,
+                        "conflicting_registrations": conflicts,
+                    })),
                     AppError::AlreadyRegistered {
                         registration_id: Some(id),
                     }
@@ -918,6 +955,20 @@ impl From<AppError> for loco_rs::Error {
                         "base_capacity": base_capacity,
                         "general_registered_count": general_registered_count,
                         "can_grant_extra_slot": can_grant_extra_slot,
+                    })),
+                    AppError::BatchApplicantNotActive { registration_ids } => {
+                        Some(json!({ "registration_ids": registration_ids }))
+                    }
+                    AppError::BatchEventFull {
+                        capacity,
+                        registered_count,
+                        seats_remaining,
+                        requested_count,
+                    } => Some(json!({
+                        "capacity": capacity,
+                        "registered_count": registered_count,
+                        "seats_remaining": seats_remaining,
+                        "requested_count": requested_count,
                     })),
                     AppError::AlreadyWaitlisted {
                         registration_id: Some(id),
@@ -2940,5 +2991,57 @@ mod tests {
             .any(|(state, name, build)| *state == "23505"
                 && *name == "users_email_key"
                 && build().code() == "email_already_exists"));
+
+        let id1 = Uuid::nil();
+        let batch_inactive = detail(AppError::BatchApplicantNotActive {
+            registration_ids: vec![id1],
+        });
+        assert_eq!(
+            batch_inactive.error.as_deref(),
+            Some("applicant_not_active")
+        );
+        assert_eq!(
+            batch_inactive.errors,
+            Some(json!({ "registration_ids": [id1] }))
+        );
+
+        let batch_full = detail(AppError::BatchEventFull {
+            capacity: 10,
+            registered_count: 8,
+            seats_remaining: 2,
+            requested_count: 3,
+        });
+        assert_eq!(batch_full.error.as_deref(), Some("event_full"));
+        assert_eq!(
+            batch_full.errors,
+            Some(json!({
+                "capacity": 10,
+                "registered_count": 8,
+                "seats_remaining": 2,
+                "requested_count": 3,
+            }))
+        );
+
+        let batch_conflict = detail(AppError::BatchInvalidStateTransition {
+            to: "registered",
+            conflicts: vec![BatchStateConflict {
+                registration_id: id1,
+                status: "rejected".to_string(),
+            }],
+        });
+        assert_eq!(
+            batch_conflict.error.as_deref(),
+            Some("invalid_state_transition")
+        );
+        assert_eq!(
+            batch_conflict.errors,
+            Some(json!({
+                "to": "registered",
+                "conflicting_registrations": [{
+                    "registration_id": id1,
+                    "status": "rejected",
+                }],
+            }))
+        );
     }
 }

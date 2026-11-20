@@ -644,6 +644,7 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "registered",
                 "rejected",
                 "seats_remaining",
+                "stale_pending_count",
                 "stalled_pending",
                 "waitlisted"
             ]
@@ -663,12 +664,16 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "effective_status",
                 "id",
                 "registered_at",
+                "review",
                 "status"
             ]
         );
         assert!(item["checked_in_at"].is_null());
         assert!(item["check_in_method"].is_null());
-        assert_eq!(sorted_keys(&item["attendee"]), ["email", "id", "name"]);
+        assert_eq!(
+            sorted_keys(&item["attendee"]),
+            ["email", "id", "name", "status"]
+        );
         assert_eq!(item["status"], "registered");
         assert_eq!(item["effective_status"], "registered");
         assert!(item["applied_at"].is_string());
@@ -1211,7 +1216,8 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
                 "active_allocated_extra": 0,
                 "expired_extra": 0,
                 "effective_capacity": 10,
-                "stalled_pending": 0
+                "stalled_pending": 0,
+                "stale_pending_count": 0
             })
         );
         assert_eq!(

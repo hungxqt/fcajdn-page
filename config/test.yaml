@@ -121,6 +121,8 @@ settings:
     reason_max_length: 1000
     review_note_max_length: 1000
     max_applications_per_event: 5
+    max_batch_review: 50
+    default_stale_pending_hours: 48
   waitlist:
     max_batch_promote: 50
     override_reason_max_length: 500

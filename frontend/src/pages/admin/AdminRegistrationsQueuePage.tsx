@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { AlertTriangle, PlusCircle, Search, X } from 'lucide-react';
+import { AlertTriangle, Check, Clock, PlusCircle, Search, X } from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
 import { ApplicantAttendanceBadge } from '../../components/admin/ApplicantAttendanceBadge';
+import { BatchReviewModal } from '../../components/admin/BatchReviewModal';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
@@ -27,14 +28,18 @@ import { countChars, REVIEW_NOTE_MAX, validateReviewNote } from '../../lib/valid
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
+  AdminRegistrationListResponse,
   AdminRegistrationSort,
   AdminRegistrationView,
+  BatchReviewDecision,
+  BatchReviewRegistrationsView,
   GrantExtraSlotsResult,
   LifecycleFilter,
-  ListResponse,
   QueueCategoryFilter,
   RegistrationStatus,
 } from '../../types/api';
+
+const MAX_BATCH_REVIEW = 50;
 
 const VALID_STATUSES: RegistrationStatus[] = [
   'waitlisted',
@@ -96,6 +101,16 @@ export function AdminRegistrationsQueuePage() {
   const lifecycle = normalizeLifecycleParam(searchParams.get('lifecycle'));
   const queueCategory = normalizeQueueCategoryParam(searchParams.get('queue_category'));
   const stalledOnly = searchParams.get('stalled') === 'true';
+  const rawStaleHours = searchParams.get('stale_hours');
+  const parsedStaleHours = rawStaleHours ? Number(rawStaleHours) : null;
+  const staleHoursValid =
+    parsedStaleHours !== null &&
+    Number.isInteger(parsedStaleHours) &&
+    parsedStaleHours >= 1 &&
+    parsedStaleHours <= 720
+      ? parsedStaleHours
+      : null;
+  const staleFilterActive = status === 'pending' && staleHoursValid !== null;
   const qParam = searchParams.get('q') || '';
   const sort = normalizeSortParam(searchParams.get('sort'), status);
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
@@ -108,12 +123,15 @@ export function AdminRegistrationsQueuePage() {
       setSearchInput(qParam);
     }
   }
-  const [result, setResult] = useState<ListResponse<AdminRegistrationView> | null>(null);
+  const [result, setResult] = useState<AdminRegistrationListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchDecision, setBatchDecision] = useState<BatchReviewDecision | null>(null);
+  const [selectionNotice, setSelectionNotice] = useState<string | null>(null);
 
   // Priority Override modal (API-50)
   const [priorityModal, setPriorityModal] = useState<PriorityOverrideModalState | null>(null);
@@ -158,7 +176,7 @@ export function AdminRegistrationsQueuePage() {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await apiFetch<ListResponse<AdminRegistrationView>>(
+      const res = await apiFetch<AdminRegistrationListResponse>(
         '/api/v1/admin/registrations',
         {
           query: {
@@ -167,6 +185,9 @@ export function AdminRegistrationsQueuePage() {
             ...(lifecycle !== 'all' ? { lifecycle } : {}),
             ...(queueCategory !== 'all' ? { queue_category: queueCategory } : {}),
             ...(stalledOnly ? { stalled: true } : {}),
+            ...(staleFilterActive && staleHoursValid !== null
+              ? { stale_hours: staleHoursValid }
+              : {}),
             ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
             sort,
             page,
@@ -185,7 +206,18 @@ export function AdminRegistrationsQueuePage() {
         setLoading(false);
       }
     }
-  }, [eventIdParam, status, lifecycle, queueCategory, stalledOnly, qParam, sort, page]);
+  }, [
+    eventIdParam,
+    status,
+    lifecycle,
+    queueCategory,
+    stalledOnly,
+    staleFilterActive,
+    staleHoursValid,
+    qParam,
+    sort,
+    page,
+  ]);
 
   useEffect(() => {
     let active = true;
@@ -198,6 +230,8 @@ export function AdminRegistrationsQueuePage() {
   }, [load]);
 
   const updateParam = (patch: Record<string, string | null>) => {
+    setSelectedIds([]);
+    setSelectionNotice(null);
     const next = new URLSearchParams(searchParams);
     for (const [key, val] of Object.entries(patch)) {
       if (!val) {
@@ -366,6 +400,122 @@ export function AdminRegistrationsQueuePage() {
     ? result?.data.find((item) => item.event.id === eventIdParam)?.event.title
     : undefined;
 
+  const stalePendingCount = result?.stale_pending_count ?? 0;
+  const showSelection = status === 'pending';
+
+  const selectableRows = useMemo(
+    () =>
+      showSelection
+        ? (result?.data ?? []).filter(
+            (item) =>
+              item.status === 'pending' &&
+              item.review?.approve_blocked_reason !== 'own_application',
+          )
+        : [],
+    [result?.data, showSelection],
+  );
+
+  const selectableById = useMemo(
+    () => new Map(selectableRows.map((item) => [item.id, item])),
+    [selectableRows],
+  );
+
+  const effectiveSelectedIds = useMemo(
+    () => (showSelection ? selectedIds.filter((id) => selectableById.has(id)) : []),
+    [selectedIds, selectableById, showSelection],
+  );
+
+  const selectedRows = useMemo(
+    () =>
+      effectiveSelectedIds
+        .map((id) => selectableById.get(id))
+        .filter((item): item is AdminRegistrationView => Boolean(item)),
+    [effectiveSelectedIds, selectableById],
+  );
+
+  const selectedEventIds = useMemo(
+    () => Array.from(new Set(selectedRows.map((item) => item.event.id))),
+    [selectedRows],
+  );
+
+  const mixedEvents = selectedEventIds.length > 1;
+  const singleEventSummary =
+    selectedEventIds.length === 1 ? selectedRows[0]?.event ?? null : null;
+
+  const extraSlotSelectedCount = selectedRows.filter(
+    (item) =>
+      item.capacity_source === 'targeted_extra' ||
+      item.queue_category === 'targeted_extra' ||
+      item.extra_slot?.effective_status === 'allocated' ||
+      item.extra_slot?.status === 'allocated',
+  ).length;
+  const generalSelectedCount = selectedRows.length - extraSlotSelectedCount;
+
+  const allVisibleSelected =
+    selectableRows.length > 0 &&
+    selectableRows.every((item) => effectiveSelectedIds.includes(item.id));
+
+  const clearSelection = () => {
+    setSelectedIds([]);
+    setSelectionNotice(null);
+  };
+
+  const toggleRow = (id: string) => {
+    if (effectiveSelectedIds.includes(id)) {
+      setSelectedIds(effectiveSelectedIds.filter((item) => item !== id));
+      setSelectionNotice(null);
+      return;
+    }
+    if (effectiveSelectedIds.length >= MAX_BATCH_REVIEW) {
+      setSelectionNotice(`Mỗi lượt xử lý hàng loạt hỗ trợ tối đa ${MAX_BATCH_REVIEW} đơn.`);
+      return;
+    }
+    setSelectedIds([...effectiveSelectedIds, id]);
+    setSelectionNotice(null);
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds([]);
+      setSelectionNotice(null);
+      return;
+    }
+    const nextIds = selectableRows.slice(0, MAX_BATCH_REVIEW).map((item) => item.id);
+    setSelectedIds(nextIds);
+    if (selectableRows.length > MAX_BATCH_REVIEW) {
+      setSelectionNotice(`Đã chọn tối đa ${MAX_BATCH_REVIEW} đơn trong một lượt xử lý.`);
+    } else {
+      setSelectionNotice(null);
+    }
+  };
+
+  const handleBatchSuccess = async (res: BatchReviewRegistrationsView) => {
+    setBatchDecision(null);
+    clearSelection();
+    if (res.decision === 'approve') {
+      const alreadyNote =
+        res.already_target_count > 0
+          ? ` (${res.already_target_count} đơn đã ở trạng thái đã duyệt)`
+          : '';
+      setActionSuccess(
+        `Đã duyệt hàng loạt ${res.approved_count}/${res.processed_count} đơn${alreadyNote}.`,
+      );
+    } else {
+      const alreadyNote =
+        res.already_target_count > 0
+          ? ` (${res.already_target_count} đơn đã ở trạng thái từ chối)`
+          : '';
+      const promotedNote =
+        res.waitlist_promoted_count > 0
+          ? `; đã tự động đôn ${res.waitlist_promoted_count} người từ danh sách chờ`
+          : '';
+      setActionSuccess(
+        `Đã từ chối hàng loạt ${res.rejected_count}/${res.processed_count} đơn${alreadyNote}${promotedNote}.`,
+      );
+    }
+    await load();
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <div className="page-header">
@@ -378,8 +528,30 @@ export function AdminRegistrationsQueuePage() {
         </div>
       </div>
 
+      {stalePendingCount > 0 ? (
+        <Alert
+          tone="warning"
+          title="Cảnh báo tồn đọng phê duyệt"
+          action={
+            !staleFilterActive ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => updateParam({ status: 'pending', stale_hours: '48' })}
+              >
+                Lọc đơn &gt; 48h
+              </Button>
+            ) : undefined
+          }
+        >
+          Có <strong className="tabular-nums">{stalePendingCount}</strong> đơn chờ duyệt quá 48 giờ
+          — nên ưu tiên rà soát hoặc xử lý hàng loạt để tránh nghẽn danh sách chờ.
+        </Alert>
+      ) : null}
+
       {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
+      {selectionNotice ? <Alert tone="info">{selectionNotice}</Alert> : null}
 
       <Card compact>
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -396,7 +568,10 @@ export function AdminRegistrationsQueuePage() {
                 spellCheck={false}
                 placeholder="Tìm theo tên, email ứng viên hoặc sự kiện..."
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                onChange={(e) => {
+                  clearSelection();
+                  setSearchInput(e.target.value);
+                }}
               />
             </div>
 
@@ -409,6 +584,7 @@ export function AdminRegistrationsQueuePage() {
                 updateParam({
                   status: nextStatus,
                   sort: nextStatus === 'pending' ? 'priority' : 'applied_at',
+                  ...(nextStatus !== 'pending' ? { stale_hours: null } : {}),
                 });
               }}
             >
@@ -469,6 +645,24 @@ export function AdminRegistrationsQueuePage() {
               <span>Chỉ đơn quá hạn</span>
             </button>
 
+            <button
+              type="button"
+              className="filter-chip"
+              aria-pressed={staleFilterActive && staleHoursValid === 48}
+              onClick={() => {
+                if (staleFilterActive && staleHoursValid === 48) {
+                  updateParam({ stale_hours: null });
+                } else {
+                  updateParam({ status: 'pending', stale_hours: '48' });
+                }
+              }}
+            >
+              <Clock size={14} aria-hidden="true" />
+              <span>
+                Chờ duyệt &gt; 48h{stalePendingCount > 0 ? ` (${stalePendingCount})` : ''}
+              </span>
+            </button>
+
             {eventIdParam ? (
               <div className="flex items-center gap-2">
                 <Badge tone="neutral">Sự kiện: {filteredEventTitle || eventIdParam}</Badge>
@@ -519,6 +713,18 @@ export function AdminRegistrationsQueuePage() {
             <table className="table">
               <thead>
                 <tr>
+                  {showSelection ? (
+                    <th scope="col" className="table-checkbox-col">
+                      <input
+                        type="checkbox"
+                        className="table-checkbox"
+                        aria-label="Chọn tất cả đơn đang hiển thị"
+                        checked={allVisibleSelected}
+                        disabled={selectableRows.length === 0}
+                        onChange={toggleSelectAllVisible}
+                      />
+                    </th>
+                  ) : null}
                   <th scope="col">Người nộp &amp; Ưu tiên</th>
                   <th scope="col">Sự kiện &amp; Sức chứa</th>
                   <th scope="col">Lý do tham gia</th>
@@ -600,8 +806,29 @@ export function AdminRegistrationsQueuePage() {
                           : null
                     : null;
 
+                  const isOwnApplication =
+                    item.review?.approve_blocked_reason === 'own_application';
+                  const isSelected = effectiveSelectedIds.includes(item.id);
+
                   return (
                     <tr key={item.id}>
+                      {showSelection ? (
+                        <td className="table-checkbox-col">
+                          <input
+                            type="checkbox"
+                            className="table-checkbox"
+                            aria-label={`Chọn đơn của ${item.applicant.name}`}
+                            checked={isSelected}
+                            disabled={!isPendingRow || isOwnApplication}
+                            title={
+                              isOwnApplication
+                                ? 'Không thể tự duyệt hoặc tự từ chối đơn của chính mình'
+                                : undefined
+                            }
+                            onChange={() => toggleRow(item.id)}
+                          />
+                        </td>
+                      ) : null}
                       <td>
                         <div className="font-medium">{item.applicant.name}</div>
                         <div className="text-xs text-muted">{item.applicant.email}</div>
@@ -742,12 +969,80 @@ export function AdminRegistrationsQueuePage() {
               </tbody>
             </table>
           </div>
+
+          {showSelection && effectiveSelectedIds.length > 0 ? (
+            <div className="batch-selection-bar" role="region" aria-label="Thanh tác vụ xử lý hàng loạt">
+              <div className="batch-selection-summary">
+                <strong>
+                  Đã chọn <span className="tabular-nums">{effectiveSelectedIds.length}</span> đơn
+                </strong>
+                {singleEventSummary ? (
+                  <span className="text-muted">
+                    · Sự kiện: <strong>{singleEventSummary.title}</strong>
+                  </span>
+                ) : null}
+                {mixedEvents ? (
+                  <span className="text-destructive">
+                    · Các đơn đang chọn thuộc {selectedEventIds.length} sự kiện khác nhau — vui
+                    lòng chỉ chọn đơn trong cùng một sự kiện để xử lý hàng loạt.
+                  </span>
+                ) : null}
+              </div>
+              <div className="batch-selection-actions">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={mixedEvents || !singleEventSummary}
+                  onClick={() => setBatchDecision('approve')}
+                >
+                  <Check size={14} aria-hidden="true" />
+                  Duyệt đã chọn ({effectiveSelectedIds.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={mixedEvents || !singleEventSummary}
+                  onClick={() => setBatchDecision('reject')}
+                >
+                  <X size={14} aria-hidden="true" />
+                  Từ chối đã chọn ({effectiveSelectedIds.length})
+                </Button>
+                <Button size="sm" variant="secondary" onClick={clearSelection}>
+                  Bỏ chọn
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
           <Pagination
             meta={result.meta}
             onPageChange={(nextPage) => updateParam({ page: String(nextPage) })}
           />
         </>
       )}
+
+      {singleEventSummary ? (
+        <BatchReviewModal
+          open={batchDecision !== null}
+          decision={batchDecision ?? 'approve'}
+          eventId={singleEventSummary.id}
+          eventTitle={singleEventSummary.title}
+          registrationIds={effectiveSelectedIds}
+          generalSelectedCount={generalSelectedCount}
+          extraSlotSelectedCount={extraSlotSelectedCount}
+          capacity={singleEventSummary.capacity}
+          generalRegisteredCount={
+            singleEventSummary.general_registered_count ?? singleEventSummary.registered_count
+          }
+          onClose={() => setBatchDecision(null)}
+          onSuccess={(res) => {
+            void handleBatchSuccess(res);
+          }}
+          onConflictRefresh={() => {
+            void load();
+          }}
+        />
+      ) : null}
 
       <Modal
         open={priorityModal !== null}

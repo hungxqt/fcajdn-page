@@ -12,6 +12,8 @@ import type {
   AdminSpeakerSubmissionView,
   AvatarUploadErrorPayload,
   AvatarUploadStatusView,
+  BatchReviewRegistrationsPayload,
+  BatchReviewRegistrationsView,
   CloneEventPayload,
   CreateAnnouncementPayload,
   EmailChangeRequestResponse,
@@ -1140,5 +1142,22 @@ export function getSpeakerPortfolio(
   return apiFetch<SpeakerPortfolioView>(
     `/api/v1/speakers/${encodeURIComponent(speakerId)}`,
     { signal },
+  );
+}
+
+// ============================================================================
+// Wave 3: Transactional Batch Attendee Review (API-111)
+// ============================================================================
+
+export function batchReviewAdminRegistrations(
+  eventId: string,
+  payload: BatchReviewRegistrationsPayload,
+): Promise<BatchReviewRegistrationsView> {
+  return apiFetch<BatchReviewRegistrationsView>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}/registrations/batch-review`,
+    {
+      method: 'POST',
+      body: payload,
+    },
   );
 }
