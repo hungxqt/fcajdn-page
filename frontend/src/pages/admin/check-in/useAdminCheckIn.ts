@@ -13,6 +13,7 @@ export function useAdminCheckIn() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedEventId = searchParams.get('event_id')?.trim() || '';
 
+  // Event chooser state
   const [chooserOpen, setChooserOpen] = useState<boolean>(() => !selectedEventId);
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -22,10 +23,12 @@ export function useAdminCheckIn() {
   const [eventsLoading, setEventsLoading] = useState(true);
   const [eventsError, setEventsError] = useState<string | null>(null);
 
+  // Selected event details
   const [selectedEvent, setSelectedEvent] = useState<EventSummaryView | null>(null);
   const [selectedEventLoading, setSelectedEventLoading] = useState(false);
   const [selectedEventError, setSelectedEventError] = useState<string | null>(null);
 
+  // Manual ticket input & submission state
   const [manualInput, setManualInput] = useState('');
   const [manualFieldError, setManualFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -33,6 +36,7 @@ export function useAdminCheckIn() {
     Record<string, CheckInSubmissionOutcome>
   >({});
 
+  // History state for currently selected event
   const [historyRoleFilter, setHistoryRoleFilter] = useState<'all' | ViewerParticipationType>(
     'all',
   );
@@ -58,6 +62,7 @@ export function useAdminCheckIn() {
     };
   }, []);
 
+  // Debounce event search
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const trimmed = searchInput.trim();
@@ -67,6 +72,7 @@ export function useAdminCheckIn() {
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
+  // Load admin event list
   useEffect(() => {
     const controller = new AbortController();
     setEventsLoading(true);
@@ -101,6 +107,7 @@ export function useAdminCheckIn() {
     return () => controller.abort();
   }, [debouncedQuery, eventsPage, statusFilter]);
 
+  // Load selected event details (cancels stale read on event change)
   useEffect(() => {
     if (!selectedEventId) {
       setSelectedEvent(null);
@@ -204,6 +211,7 @@ export function useAdminCheckIn() {
     [],
   );
 
+  // Reset per-event view filters and reload history when selected event changes
   useEffect(() => {
     setManualFieldError(null);
     setHistory(null);
@@ -227,6 +235,11 @@ export function useAdminCheckIn() {
     setSearchParams(next);
   };
 
+  /**
+   * Shared transactional admission caller for manual ID (Task 5) and QR scanner (Task 6).
+   * Captures `eventId` at submission time, enforces a synchronous in-flight guard, never cancels
+   * the server write when switching events, and binds the outcome exclusively to `eventId`.
+   */
   const submitCredential = useCallback(
     async (
       eventId: string,
@@ -332,7 +345,7 @@ export function useAdminCheckIn() {
     .join(' ');
   return {
     selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput, statusFilter,
-    setStatusFilter, eventsPage, setEventsPage, eventsResult, eventsLoading, eventsError,
+    setStatusFilter, setEventsPage, eventsResult, eventsLoading, eventsError,
     selectedEvent, selectedEventLoading, selectedEventError, manualInput, setManualInput,
     manualFieldError, setManualFieldError, submitting, historyRoleFilter, setHistoryRoleFilter, historyPage,
     setHistoryPage, history, historyLoading, historyError, manualInputRef, handleSelectEvent,
@@ -341,8 +354,11 @@ export function useAdminCheckIn() {
   };
 }
 
-function activeSameController(current: AbortController | null, expected: AbortController) {
-  return current === expected;
+function activeSameController(
+  current: AbortController | null,
+  target: AbortController,
+): boolean {
+  return current === target;
 }
 
 export type AdminCheckInModel = ReturnType<typeof useAdminCheckIn>;

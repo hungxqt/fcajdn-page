@@ -19,6 +19,7 @@ export function useAdminEventDetail() {
   const [activeTab, setActiveTab] = useState<
     'attendees' | 'submissions' | 'notifications' | 'feedback'
   >('attendees');
+  // Attendees
   const [attendeeStatus, setAttendeeStatus] = useState<RegistrationStatus>('registered');
   const [attendeeSearchInput, setAttendeeSearchInput] = useState('');
   const [attendeeQ, setAttendeeQ] = useState('');
@@ -28,11 +29,15 @@ export function useAdminEventDetail() {
   const [attendeesLoading, setAttendeesLoading] = useState(false);
   const [csvInclude, setCsvInclude] = useState<'confirmed' | 'all'>('confirmed');
   const [exportingCsv, setExportingCsv] = useState(false);
+  // Submissions for this event
   const [submissions, setSubmissions] =
     useState<ListResponse<AdminSpeakerSubmissionSummaryView> | null>(null);
   const [subPage, setSubPage] = useState(1);
   const [subsLoading, setSubsLoading] = useState(false);
+  // Notification summary
   const [notifSummary, setNotifSummary] = useState<NotificationSummaryView | null>(null);
+
+  // Lifecycle & utility modals
   const [publishOpen, setPublishOpen] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
@@ -146,9 +151,6 @@ export function useAdminEventDetail() {
       setSubsLoading(false);
     }
   }, [eventId, subPage]);
-  const capacity = useEventCapacity({
-    eventId, event, refreshEvent: loadEvent, refreshAttendees: loadAttendees, setActionSuccess,
-  });
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -158,6 +160,14 @@ export function useAdminEventDetail() {
       active = false;
     };
   }, [loadEvent]);
+
+  const capacity = useEventCapacity({
+    eventId,
+    event,
+    refreshEvent: loadEvent,
+    refreshAttendees: loadAttendees,
+    setActionSuccess,
+  });
   useEffect(() => {
     let active = true;
     Promise.resolve().then(() => {
@@ -244,12 +254,12 @@ export function useAdminEventDetail() {
   return {
     eventId, user, nowMs, event, loading, loadError, activeTab, setActiveTab, attendeeStatus,
     setAttendeeStatus, attendeeSearchInput, setAttendeeSearchInput, attendeeSort, setAttendeeSort,
-    attendeePage, setAttendeePage, attendees, attendeesLoading, csvInclude, setCsvInclude,
-    exportingCsv, submissions, subPage, setSubPage, subsLoading, notifSummary, setNotifSummary, publishOpen,
+    setAttendeePage, attendees, attendeesLoading, csvInclude, setCsvInclude,
+    exportingCsv, submissions, setSubPage, subsLoading, notifSummary, setNotifSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
     setDeleteOpen, cloneOpen, setCloneOpen, manualEmailOpen, setManualEmailOpen, busyAction,
-    actionError, actionSuccess, loadEvent, loadAttendees, handleExportRosterCsv,
-    loadEventSubmissions, handlePublish, handleCancelEvent, handleDeleteDraft, ...capacity,
+    actionError, actionSuccess, handleExportRosterCsv, handlePublish, handleCancelEvent,
+    handleDeleteDraft, ...capacity,
   };
 }
 

@@ -330,9 +330,9 @@ export function useAdminUsers() {
     currentUser, qInput, setQInput, role, setRole, status, setStatus, verification,
     setVerification, sort, setSort, page, setPage, result, loading, loadErrorMsg,
     actionErrorMsg, actionSuccessMsg, roleBusyUserId, selectedUser, setSelectedUser,
-    detailLoadingId, suspendReason, setSuspendReason, suspendErr, setSuspendErr, actionBusy,
+    detailLoadingId, suspendReason, setSuspendReason, suspendErr, actionBusy,
     verifyTarget, verifyReason, setVerifyReason, verifyReasonErr, setVerifyReasonErr,
-    verifySubmitErr, verifyBusy, headingRef, loadUsers, openUserDetail, handleSuspend,
+    verifySubmitErr, verifyBusy, headingRef, openUserDetail, handleSuspend,
     handleReactivate, handleRoleChange, openVerifyModal, closeVerifyModal, handleConfirmVerify,
     isViewerActiveAdmin,
   };

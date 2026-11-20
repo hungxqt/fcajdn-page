@@ -92,12 +92,16 @@ export function useAdminRegistrationsQueue() {
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  // Priority Override modal (API-50)
   const [priorityModal, setPriorityModal] = useState<PriorityOverrideModalState | null>(null);
   const [overrideReason, setOverrideReason] = useState('');
   const [overrideReviewNote, setOverrideReviewNote] = useState('');
   const [overrideFieldErrors, setOverrideFieldErrors] = useState<Record<string, string>>({});
   const [overrideFormError, setOverrideFormError] = useState<string | null>(null);
   const [overrideSubmitting, setOverrideSubmitting] = useState(false);
+
+  // Grant Targeted Extra Slot modal (API-86 for pending row)
   const [grantTarget, setGrantTarget] = useState<AdminRegistrationView | null>(null);
   const [grantReason, setGrantReason] = useState('');
   const [grantError, setGrantError] = useState<string | null>(null);
@@ -110,9 +114,13 @@ export function useAdminRegistrationsQueue() {
       const trimmed = searchInput.trim();
       if (trimmed !== qParam) {
         const next = new URLSearchParams(searchParams);
-        if (hasMinSearchTermLength(trimmed)) next.set('q', trimmed);
-        else if (trimmed.length === 0) next.delete('q');
-        else return;
+        if (hasMinSearchTermLength(trimmed)) {
+          next.set('q', trimmed);
+        } else if (trimmed.length === 0) {
+          next.delete('q');
+        } else {
+          return;
+        }
         next.set('page', '1');
         setSearchParams(next, { replace: true });
       }
@@ -129,14 +137,19 @@ export function useAdminRegistrationsQueue() {
     try {
       const res = await apiFetch<ListResponse<AdminRegistrationView>>(
         '/api/v1/admin/registrations',
-        { query: {
-          ...(eventIdParam ? { event_id: eventIdParam } : {}), status,
-          ...(lifecycle !== 'all' ? { lifecycle } : {}),
-          ...(queueCategory !== 'all' ? { queue_category: queueCategory } : {}),
-          ...(stalledOnly ? { stalled: true } : {}),
-          ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
-          sort, page, page_size: 20,
-        } },
+        {
+          query: {
+            ...(eventIdParam ? { event_id: eventIdParam } : {}),
+            status,
+            ...(lifecycle !== 'all' ? { lifecycle } : {}),
+            ...(queueCategory !== 'all' ? { queue_category: queueCategory } : {}),
+            ...(stalledOnly ? { stalled: true } : {}),
+            ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
+            sort,
+            page,
+            page_size: 20,
+          },
+        },
       );
       if (reqId !== reqIdRef.current) return;
       setResult(res);
@@ -145,88 +158,191 @@ export function useAdminRegistrationsQueue() {
       if (reqId !== reqIdRef.current) return;
       setLoadError(getFriendlyErrorMessage(err));
     } finally {
-      if (reqId === reqIdRef.current) setLoading(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [eventIdParam, status, lifecycle, queueCategory, stalledOnly, qParam, sort, page]);
 
   useEffect(() => {
     let active = true;
-    Promise.resolve().then(() => { if (active) void load(); });
-    return () => { active = false; };
+    Promise.resolve().then(() => {
+      if (active) void load();
+    });
+    return () => {
+      active = false;
+    };
   }, [load]);
 
   const updateParam = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(searchParams);
     for (const [key, val] of Object.entries(patch)) {
-      if (!val) next.delete(key);
-      else next.set(key, val);
+      if (!val) {
+        next.delete(key);
+      } else {
+        next.set(key, val);
+      }
     }
-    if (!('page' in patch)) next.set('page', '1');
+    if (!('page' in patch)) {
+      next.set('page', '1');
+    }
     setSearchParams(next);
   };
 
-  const openPriorityOverrideModal = (item: AdminRegistrationView, rankOverride?: number | null, aheadOverride?: number | null) => {
-    setPriorityModal({ item, priorityRank: rankOverride ?? item.priority_rank ?? null, aheadCount: aheadOverride ?? item.ahead_count ?? null });
-    setOverrideReason(''); setOverrideReviewNote(''); setOverrideFieldErrors({}); setOverrideFormError(null);
+  const openPriorityOverrideModal = (
+    item: AdminRegistrationView,
+    rankOverride?: number | null,
+    aheadOverride?: number | null,
+  ) => {
+    setPriorityModal({
+      item,
+      priorityRank: rankOverride ?? item.priority_rank ?? null,
+      aheadCount: aheadOverride ?? item.ahead_count ?? null,
+    });
+    setOverrideReason('');
+    setOverrideReviewNote('');
+    setOverrideFieldErrors({});
+    setOverrideFormError(null);
   };
 
   const handleQuickApprove = async (item: AdminRegistrationView) => {
-    setApprovingId(item.id); setActionError(null); setActionSuccess(null);
+    setApprovingId(item.id);
+    setActionError(null);
+    setActionSuccess(null);
     try {
-      await apiFetch<AdminRegistrationView>(`/api/v1/admin/registrations/${encodeURIComponent(item.id)}/approve`, { method: 'POST', body: {} });
-      setActionSuccess(`Đã phê duyệt đơn tham dự của ${item.applicant.name} cho sự kiện "${item.event.title}".`);
+      await apiFetch<AdminRegistrationView>(
+        `/api/v1/admin/registrations/${encodeURIComponent(item.id)}/approve`,
+        {
+          method: 'POST',
+          body: {},
+        },
+      );
+      setActionSuccess(
+        `─É├ú ph├¬ duyß╗çt ─æ╞ín tham dß╗▒ cß╗ºa ${item.applicant.name} cho sß╗▒ kiß╗çn "${item.event.title}".`,
+      );
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'approval_priority_violation') {
-        openPriorityOverrideModal(item, readErrorNumber(err.errors, 'priority_rank') ?? item.priority_rank ?? null, readErrorNumber(err.errors, 'ahead_count') ?? item.ahead_count ?? null);
-        void load(); return;
+        const rank = readErrorNumber(err.errors, 'priority_rank') ?? item.priority_rank ?? null;
+        const ahead = readErrorNumber(err.errors, 'ahead_count') ?? item.ahead_count ?? null;
+        openPriorityOverrideModal(item, rank, ahead);
+        void load();
+        return;
       }
       setActionError(getFriendlyErrorMessage(err));
-      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) await load();
-    } finally { setApprovingId(null); }
+      if (err instanceof ApiError && (err.status === 409 || err.status === 404)) {
+        await load();
+      }
+    } finally {
+      setApprovingId(null);
+    }
   };
 
   const handlePriorityOverrideSubmit = async (e: FormEvent) => {
-    e.preventDefault(); if (!priorityModal) return;
-    setOverrideFieldErrors({}); setOverrideFormError(null);
+    e.preventDefault();
+    if (!priorityModal) return;
+    setOverrideFieldErrors({});
+    setOverrideFormError(null);
+
     const errs: Record<string, string> = {};
     const cleanReason = overrideReason.trim();
     const reasonLen = countChars(cleanReason);
-    if (reasonLen < 1 || reasonLen > 500) errs.override_reason = 'Vui lòng nhập lý do duyệt vượt thứ tự ưu tiên (1 đến 500 ký tự).';
+    if (reasonLen < 1 || reasonLen > 500) {
+      errs.override_reason = 'Vui l├▓ng nhß║¡p l├╜ do duyß╗çt v╞░ß╗út thß╗⌐ tß╗▒ ╞░u ti├¬n (1 ─æß║┐n 500 k├╜ tß╗▒).';
+    }
     const noteErr = validateReviewNote(overrideReviewNote, false);
-    if (noteErr) errs.review_note = noteErr;
-    if (Object.keys(errs).length > 0) { setOverrideFieldErrors(errs); return; }
-    const cleanNote = overrideReviewNote.trim(); setOverrideSubmitting(true);
+    if (noteErr) {
+      errs.review_note = noteErr;
+    }
+
+    if (Object.keys(errs).length > 0) {
+      setOverrideFieldErrors(errs);
+      return;
+    }
+
+    const cleanNote = overrideReviewNote.trim();
+    setOverrideSubmitting(true);
     try {
-      await apiFetch<AdminRegistrationView>(`/api/v1/admin/registrations/${encodeURIComponent(priorityModal.item.id)}/approve`, { method: 'POST', body: { override_priority: true, override_reason: cleanReason, ...(cleanNote ? { review_note: cleanNote } : {}) } });
-      const targetName = priorityModal.item.applicant.name; const targetTitle = priorityModal.item.event.title;
+      await apiFetch<AdminRegistrationView>(
+        `/api/v1/admin/registrations/${encodeURIComponent(priorityModal.item.id)}/approve`,
+        {
+          method: 'POST',
+          body: {
+            override_priority: true,
+            override_reason: cleanReason,
+            ...(cleanNote ? { review_note: cleanNote } : {}),
+          },
+        },
+      );
+      const targetName = priorityModal.item.applicant.name;
+      const targetTitle = priorityModal.item.event.title;
       setPriorityModal(null);
-      setActionSuccess(`Đã phê duyệt vượt thứ tự ưu tiên cho ${targetName} tại sự kiện "${targetTitle}" (đã ghi nhật ký kiểm toán).`);
+      setActionSuccess(
+        `─É├ú ph├¬ duyß╗çt v╞░ß╗út thß╗⌐ tß╗▒ ╞░u ti├¬n cho ${targetName} tß║íi sß╗▒ kiß╗çn "${targetTitle}" (─æ├ú ghi nhß║¡t k├╜ kiß╗âm to├ín).`,
+      );
       await load();
     } catch (err) {
-      setOverrideFieldErrors(extractFieldErrors(err)); setOverrideFormError(getFriendlyErrorMessage(err));
-      if (err instanceof ApiError && err.status === 409) void load();
-    } finally { setOverrideSubmitting(false); }
+      const fields = extractFieldErrors(err);
+      setOverrideFieldErrors(fields);
+      setOverrideFormError(getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.status === 409) {
+        void load();
+      }
+    } finally {
+      setOverrideSubmitting(false);
+    }
   };
 
-  const openGrantExtraModal = (item: AdminRegistrationView) => { setGrantTarget(item); setGrantReason(''); setGrantError(null); };
+  const openGrantExtraModal = (item: AdminRegistrationView) => {
+    setGrantTarget(item);
+    setGrantReason('');
+    setGrantError(null);
+  };
+
   const handleGrantExtraSubmit = async (e: FormEvent) => {
-    e.preventDefault(); if (!grantTarget) return;
-    const cleanReason = grantReason.trim(); const len = countChars(cleanReason);
-    if (len < 1 || len > 500) { setGrantError('Vui lòng nhập lý do cấp suất bổ sung (1 đến 500 ký tự).'); return; }
-    setGrantSubmitting(true); setGrantError(null);
+    e.preventDefault();
+    if (!grantTarget) return;
+    const cleanReason = grantReason.trim();
+    const len = countChars(cleanReason);
+    if (len < 1 || len > 500) {
+      setGrantError('Vui l├▓ng nhß║¡p l├╜ do cß║Ñp suß║Ñt bß╗ò sung (1 ─æß║┐n 500 k├╜ tß╗▒).');
+      return;
+    }
+
+    setGrantSubmitting(true);
+    setGrantError(null);
     try {
-      await apiFetch<GrantExtraSlotsResult>(`/api/v1/admin/events/${encodeURIComponent(grantTarget.event.id)}/extra-slots`, { method: 'POST', body: { registration_ids: [grantTarget.id], grant_reason: cleanReason } });
-      const applicantName = grantTarget.applicant.name; setGrantTarget(null);
-      setActionSuccess(`Đã cấp suất bổ sung riêng cho ${applicantName}. Đơn vẫn ở trạng thái chờ duyệt — hãy nhấn Phê duyệt để xác nhận chỗ và cấp vé.`);
+      await apiFetch<GrantExtraSlotsResult>(
+        `/api/v1/admin/events/${encodeURIComponent(grantTarget.event.id)}/extra-slots`,
+        {
+          method: 'POST',
+          body: {
+            registration_ids: [grantTarget.id],
+            grant_reason: cleanReason,
+          },
+        },
+      );
+      const applicantName = grantTarget.applicant.name;
+      setGrantTarget(null);
+      setActionSuccess(
+        `─É├ú cß║Ñp suß║Ñt bß╗ò sung ri├¬ng cho ${applicantName}. ─É╞ín vß║½n ß╗ƒ trß║íng th├íi chß╗¥ duyß╗çt ΓÇö h├úy nhß║Ñn Ph├¬ duyß╗çt ─æß╗â x├íc nhß║¡n chß╗ù v├á cß║Ñp v├⌐.`,
+      );
       await load();
     } catch (err) {
-      const fields = extractFieldErrors(err); setGrantError(fields.grant_reason ?? getFriendlyErrorMessage(err));
-      if (err instanceof ApiError && err.status === 409) void load();
-    } finally { setGrantSubmitting(false); }
+      const fields = extractFieldErrors(err);
+      setGrantError(fields.grant_reason ?? getFriendlyErrorMessage(err));
+      if (err instanceof ApiError && err.status === 409) {
+        void load();
+      }
+    } finally {
+      setGrantSubmitting(false);
+    }
   };
 
-  const filteredEventTitle = eventIdParam ? result?.data.find((item) => item.event.id === eventIdParam)?.event.title : undefined;
+  const filteredEventTitle = eventIdParam
+    ? result?.data.find((item) => item.event.id === eventIdParam)?.event.title
+    : undefined;
+
   return {
     user, eventIdParam, status, lifecycle, queueCategory, stalledOnly, sort, searchInput,
     setSearchInput, result, loading, loadError, approvingId, actionSuccess, actionError,

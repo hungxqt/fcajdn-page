@@ -17,7 +17,7 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
     setManualFieldError, submitting, handleManualSubmit, currentOutcome, historyLoading, fetchHistory,
     historyPage, historyRoleFilter, history, setHistoryRoleFilter, setHistoryPage, historyError } = model;
   return (
-<>
+    <>
       {/* Selected Event Banner + Controls + Result + History */}
       {selectedEventLoading && !selectedEvent ? (
         <LoadingState label="Đang tải thông tin sự kiện đã chọn..." />
@@ -257,6 +257,6 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
           </section>
         </>
       ) : null}
-</>
+    </>
   );
 }
