@@ -7,6 +7,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch, ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { TicketView } from '../../types/api';
 import '../../components/tickets/tickets.css';
 
@@ -145,13 +146,17 @@ export function MyTicketPage() {
     };
   }, [fetchTicket, participationId, userId]);
 
+  const activeTicket =
+    userId && state.status === 'ready' && state.ownerId === userId ? state.ticket : null;
+
+  useDocumentTitle(
+    activeTicket ? `Vé tham dự: ${activeTicket.event.title}` : 'Vé tham dự của tôi',
+  );
+
   // Guard against rendering stale ticket across user changes before effect flushes.
   if (!userId) {
     return null;
   }
-
-  const activeTicket =
-    state.status === 'ready' && state.ownerId === userId ? state.ticket : null;
 
   return (
     <div className="ticket-page">

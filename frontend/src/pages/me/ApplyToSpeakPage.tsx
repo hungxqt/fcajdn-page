@@ -7,6 +7,7 @@ import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatDateRange } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 export function ApplyToSpeakPage() {
@@ -16,6 +17,12 @@ export function ApplyToSpeakPage() {
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const matchedEvent =
+    event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
+  useDocumentTitle(
+    matchedEvent ? `Đăng ký diễn giả: ${matchedEvent.title}` : 'Đăng ký diễn giả',
+  );
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);

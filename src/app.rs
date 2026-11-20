@@ -73,6 +73,8 @@ impl Hooks for App {
                 settings.notifications.max_sends_per_second,
             )));
         ctx.shared_store.insert(std::sync::Arc::new(settings));
+        let spa_shell = crate::services::seo::SpaShellTemplate::load_for_boot(&ctx)?;
+        ctx.shared_store.insert(std::sync::Arc::new(spa_shell));
         Ok(ctx)
     }
 
@@ -82,6 +84,7 @@ impl Hooks for App {
 
     fn routes(ctx: &AppContext) -> AppRoutes {
         AppRoutes::with_default_routes() // controller routes below
+            .add_route(controllers::seo::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::event_banners::routes(ctx))

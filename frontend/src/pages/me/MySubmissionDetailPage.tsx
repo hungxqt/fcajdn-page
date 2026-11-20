@@ -21,6 +21,7 @@ import {
   submissionStatusLabel,
 } from '../../lib/format';
 import { updateMySubmissionSlideSharing } from '../../lib/submissionFilesApi';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { EventView, SpeakerSubmissionView, SubmissionPayload } from '../../types/api';
 
 export function MySubmissionDetailPage() {
@@ -30,6 +31,10 @@ export function MySubmissionDetailPage() {
   const [eventInfo, setEventInfo] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useDocumentTitle(
+    submission ? `${submission.topic_title} — Đề xuất của tôi` : 'Chi tiết đề xuất diễn giả',
+  );
 
   const [editing, setEditing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);

@@ -6,9 +6,11 @@ import { Button } from '../../components/ui/Button';
 import { TextInput } from '../../components/ui/FormFields';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 export function VerifyEmailPage() {
+  useDocumentTitle('Xác nhận email');
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token')?.trim() ?? '';
 

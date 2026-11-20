@@ -35,6 +35,7 @@ import {
 import { ApiError, apiFetch, getAdminEmailOwnershipSettings } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { countChars } from '../../lib/validation';
 import type {
   AdminEmailOwnershipSettingsView,
@@ -51,6 +52,8 @@ export function AdminUserDetailPage() {
   const [detail, setDetail] = useState<AdminUserDetailView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useDocumentTitle(detail ? `Người dùng: ${detail.name}` : 'Chi tiết người dùng');
 
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);

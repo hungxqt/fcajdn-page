@@ -14,9 +14,11 @@ import {
   submissionStatusLabel,
 } from '../../lib/format';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { AdminSpeakerSubmissionSummaryView, ListResponse } from '../../types/api';
 
 export function AdminReviewQueuePage() {
+  useDocumentTitle('Hàng chờ duyệt diễn giả');
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get('status') || 'pending';
   const sort = searchParams.get('sort') || 'submitted_at';

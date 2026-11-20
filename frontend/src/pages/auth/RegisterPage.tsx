@@ -6,9 +6,11 @@ import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail, validateName, validatePassword } from '../../lib/validation';
 
 export function RegisterPage() {
+  useDocumentTitle('Đăng ký tài khoản');
   const { register } = useAuth();
 
   const [name, setName] = useState('');

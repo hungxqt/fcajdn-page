@@ -36,6 +36,7 @@ import {
   registrationStatusLabel,
 } from '../../lib/format';
 import { countChars, REVIEW_NOTE_MAX, validateReviewNote } from '../../lib/validation';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminRegistrationView,
   ExtraSlotAllocationView,
@@ -49,6 +50,10 @@ export function AdminRegistrationDetailPage() {
   const [registration, setRegistration] = useState<AdminRegistrationView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useDocumentTitle(
+    registration ? `Đơn tham dự: ${registration.applicant.name}` : 'Chi tiết đơn đăng ký',
+  );
 
   const [approveNote, setApproveNote] = useState('');
   const [rejectNote, setRejectNote] = useState('');

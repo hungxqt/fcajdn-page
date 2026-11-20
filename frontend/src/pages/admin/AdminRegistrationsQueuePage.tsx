@@ -25,6 +25,7 @@ import {
 } from '../../lib/format';
 import { countChars, REVIEW_NOTE_MAX, validateReviewNote } from '../../lib/validation';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminRegistrationSort,
   AdminRegistrationView,
@@ -87,6 +88,7 @@ interface PriorityOverrideModalState {
 }
 
 export function AdminRegistrationsQueuePage() {
+  useDocumentTitle('Duyệt đăng ký tham dự');
   const user = useSafeAuthUser();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventIdParam = searchParams.get('event_id') || '';

@@ -55,6 +55,14 @@ export default defineConfig(({ mode }) => {
           target: 'http://localhost:5150',
           changeOrigin: true,
         },
+        '/robots.txt': {
+          target: 'http://localhost:5150',
+          changeOrigin: true,
+        },
+        '/sitemap.xml': {
+          target: 'http://localhost:5150',
+          changeOrigin: true,
+        },
       },
     },
     build: {

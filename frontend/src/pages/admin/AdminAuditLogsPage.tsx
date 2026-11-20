@@ -14,6 +14,7 @@ import {
   toDatetimeLocalValue,
   toIsoUtcOrNull,
 } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminAuditAction,
   AdminAuditLogView,
@@ -131,6 +132,7 @@ function formatMetadataEntries(metadata: Record<string, unknown>): Array<{ label
 }
 
 export function AdminAuditLogsPage() {
+  useDocumentTitle('Nhật ký quản trị');
   const [searchParams, setSearchParams] = useSearchParams();
   const actionParam = searchParams.get('action') || '';
   const targetTypeParam = searchParams.get('target_type') || '';

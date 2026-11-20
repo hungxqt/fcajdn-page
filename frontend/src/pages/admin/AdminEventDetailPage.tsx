@@ -15,6 +15,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { ApiError, apiFetch, downloadApiFile } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { countChars } from '../../lib/validation';
 import type {
   AdminEventCapacityView,
@@ -37,6 +38,12 @@ export function AdminEventDetailPage() {
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  const matchedEvent =
+    event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
+  useDocumentTitle(
+    matchedEvent ? `Quản trị: ${matchedEvent.title}` : 'Chi tiết sự kiện quản trị',
+  );
 
   const [activeTab, setActiveTab] = useState<
     'attendees' | 'submissions' | 'notifications' | 'feedback'

@@ -5,6 +5,7 @@ import { confirmEmailChange } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { saveSession } from '../../lib/storage';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
@@ -18,6 +19,8 @@ export function EmailChangeConfirmPage() {
   const [confirming, setConfirming] = useState(false);
   const [confirmedEmail, setConfirmedEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useDocumentTitle(confirmedEmail ? 'Đổi email thành công' : 'Xác nhận đổi địa chỉ email');
 
   useEffect(() => {
     if (searchParams.has('token')) {

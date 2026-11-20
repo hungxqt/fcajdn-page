@@ -12,6 +12,7 @@ import {
 } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   AdminEmailOwnershipSettingsView,
   EmailOwnershipPolicyKey,
@@ -29,6 +30,7 @@ function formatToggleTransition(oldValue: boolean, newValue: boolean): string {
 }
 
 export function AdminSettingsPage() {
+  useDocumentTitle('Cài đặt hệ thống');
   const { refreshUser } = useAuth();
   const [settings, setSettings] = useState<AdminEmailOwnershipSettingsView | null>(null);
   const [loading, setLoading] = useState(true);

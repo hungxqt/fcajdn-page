@@ -10,6 +10,7 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { DEFAULT_DISPLAY_TIME_ZONE, toDatetimeLocalValue, toIsoUtcOrNull } from '../../lib/format';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { countChars } from '../../lib/validation';
 import type {
   AdminEventCapacityView,
@@ -29,6 +30,14 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const [generalRegisteredCount, setGeneralRegisteredCount] = useState(0);
   const [loading, setLoading] = useState(mode === 'edit');
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  useDocumentTitle(
+    mode === 'create'
+      ? 'Tạo sự kiện mới'
+      : originalEvent
+        ? `Chỉnh sửa: ${originalEvent.title}`
+        : 'Chỉnh sửa sự kiện',
+  );
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');

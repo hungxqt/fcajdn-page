@@ -19,6 +19,7 @@ import {
   type PublicEventStatus,
 } from '../../lib/eventCalendar';
 import { hasMinSearchTermLength } from '../../lib/search';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { EventSummaryView, ListResponse, LocationType } from '../../types/api';
 
 const EventsCalendar = lazy(() =>
@@ -264,6 +265,8 @@ export function EventsDiscoveryPage() {
 
   const isCalendarMode = urlState.view === 'calendar';
   const isCancelledFilter = urlState.status === 'cancelled';
+
+  useDocumentTitle(isCalendarMode ? 'Lịch sự kiện' : 'Khám phá sự kiện');
 
   return (
     <div>

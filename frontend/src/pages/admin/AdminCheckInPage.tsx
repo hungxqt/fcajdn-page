@@ -28,6 +28,7 @@ import {
   normalizeTicketIdInput,
   participationRoleLabel,
 } from '../../lib/tickets';
+import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
   CheckInCredential,
   CheckInHistoryResponse,
@@ -81,6 +82,7 @@ function describeEventAdmissionAvailability(event: EventSummaryView): {
 }
 
 export function AdminCheckInPage() {
+  useDocumentTitle('Điểm danh sự kiện (Check-in)');
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedEventId = searchParams.get('event_id')?.trim() || '';
 
