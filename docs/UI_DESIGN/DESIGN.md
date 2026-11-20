@@ -188,7 +188,7 @@ Source: layout research for FCAJ (`Nghiên Cứu Bố Cục FCAJ.docx`, Phương
 
 | Screen | Desktop (1280 container) | Mobile (375) |
 |---|---|---|
-| App shell | Sticky header 52px: logo left; links Sự kiện, Nộp bài Speaker, FAQ; right: Vé của tôi, avatar/auth. Skip link is the first focusable element | Header 48px (logo mark + avatar) and Bottom Nav 56px (Trang chủ, Sự kiện, Vé QR, Cá nhân). Bottom Nav is hidden on `/events/:id`, `/events/:id/apply` and `/admin/*` |
+| App shell | Sticky header 52px: logo left; links Sự kiện, Nộp bài Speaker, FAQ; right: Vé của tôi, avatar/auth. Skip link is the first focusable element | Header 48px (full logo + menu) and Bottom Nav 56px (Trang chủ, Sự kiện, Vé QR, Cá nhân). Bottom Nav is hidden on `/events/:id`, `/events/:id/apply` and `/admin/*` |
 | Home | Compact community header (H1, one sentence, 3-4 KPI in Geist Mono), upcoming events feed, open-CFP strip, FAQ accordion, minimal footer | Same order in one column; `UpcomingTicketBanner` shown at top when the user has an approved ticket within 72h |
 | Events list | Tabs (Sắp diễn ra / Mở CFP / Đã diễn ra), search, filters; **date-grouped list**: left 2 cols sticky date marker, right 10 cols `EventRowCard` | Tabs full width, search, horizontally scrolling filter chips, one column |
 | Event detail | 2 columns: left 7 (badges, H1, summary, `AgendaList`, speakers, description, venue), right 5 sticky (`EventActionCard`: time, place, `CapacityMeter`, primary CTA, optional speaker CTA) | Decision-first order; `StickyRegisterBar` (68px) pinned bottom; `scroll-padding-bottom: 84px` |

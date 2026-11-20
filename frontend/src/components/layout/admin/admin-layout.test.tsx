@@ -75,6 +75,7 @@ describe('EventSubNav visibility and active route rules', () => {
     );
 
     expect(screen.getByRole('navigation', { name: 'Điều hướng sự kiện quản trị' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Xem thêm mục điều hướng sự kiện' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Submissions' })).toHaveAttribute('aria-current', 'page');
     expect(screen.getByRole('link', { name: 'Hàng chờ duyệt' })).toHaveAttribute(
       'href',

@@ -8,7 +8,7 @@ function PopoverAnchor(props: React.ComponentProps<typeof PopoverPrimitive.Ancho
 function PopoverContent({ className, align = 'center', sideOffset = 6, ...props }: React.ComponentProps<typeof PopoverPrimitive.Content>) {
   return (
     <PopoverPrimitive.Portal>
-      <PopoverPrimitive.Content align={align} sideOffset={sideOffset} className={cn('glass-strong z-50 ui-flex w-72 origin-(--radix-popover-content-transform-origin) box-border ui-flex-col ui-gap-3 rounded-md border border-solid border-glass-border p-4 font-sans ui-text-sm text-text-default shadow-overlay outline-none data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 motion-reduce:animate-none motion-reduce:transition-none', className)} data-slot="popover-content" {...props} />
+      <PopoverPrimitive.Content align={align} sideOffset={sideOffset} className={cn('glass-strong z-50 ui-flex w-72 origin-(--radix-popover-content-transform-origin) box-border ui-flex-col ui-gap-3 rounded-md border border-solid border-glass-border p-4 font-sans ui-text-sm text-text-default shadow-overlay outline-hidden data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 motion-reduce:animate-none motion-reduce:transition-none', className)} data-slot="popover-content" {...props} />
     </PopoverPrimitive.Portal>
   );
 }

@@ -5,7 +5,7 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
-import { NativeSelect } from '../ui/Select';
+import { NativeSelect } from '../ui/NativeSelect';
 import {
   computeEffectiveSubmissionStatus,
   fallbackStatusLabel,

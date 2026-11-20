@@ -46,7 +46,7 @@ export function EventCard({ event, to }: { event: EventSummaryView; to: string }
           <span>{formatLocationLabel(event.location)}</span>
         </div>
 
-        <div className="flex items-center justify-between gap-2 pt-2 border-t border-solid border-border-hairline">
+        <div className="flex items-center justify-between gap-2 pt-2 border-0 border-t border-solid border-border-hairline">
           <span className="flex items-center gap-1 tabular-nums text-xs text-subtle">
             <Users size={14} aria-hidden="true" />
             {event.registered_count}/{event.capacity} chỗ đã xác nhận

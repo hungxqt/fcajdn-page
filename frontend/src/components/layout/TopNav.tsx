@@ -1,5 +1,5 @@
 import { LogOut, Menu, QrCode, Shield, Ticket, UserRound } from 'lucide-react';
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { cn } from '@/lib/utils';
 import { Button, buttonVariants } from '@/components/ui/Button';
@@ -24,10 +24,10 @@ import {
 import { BrandLogo } from './BrandLogo';
 
 const desktopLinkClass =
-  'inline-flex min-h-ext-32 items-center rounded-md px-4 py-2 text-sm font-medium text-text-muted outline-none transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover active:text-text-strong motion-reduce:transition-none aria-[current=page]:font-semibold aria-[current=page]:text-text-strong';
+  'inline-flex min-h-ext-32 items-center rounded-md px-4 py-2 text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover active:text-text-strong motion-reduce:transition-none aria-[current=page]:font-semibold aria-[current=page]:text-text-strong';
 
 const mobileLinkClass =
-  'inline-flex min-h-ext-48 w-full items-center gap-3 rounded-md px-4 py-3 text-sm font-medium text-text-default outline-none transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:font-semibold';
+  'inline-flex min-h-ext-48 w-full items-center gap-3 rounded-md px-4 py-3 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:font-semibold';
 
 function currentFor(pathname: string, search: string, target: string) {
   if (target === '/events?tab=cfp') {
@@ -81,20 +81,20 @@ export function TopNav() {
         <div className="hidden shrink-0 items-center gap-2 md:flex">
           {user ? (
             <>
-              <NavLink
+              <Link
                 to="/me"
                 className={desktopLinkClass}
                 aria-current={location.pathname === '/me' ? 'page' : undefined}
               >
                 <Ticket aria-hidden="true" className="size-ext-16" />
                 Vé của tôi
-              </NavLink>
+              </Link>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
                     aria-label="Mở menu tài khoản"
-                    className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-2 outline-none transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+                    className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-2 outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
                   >
                     <UserAvatar
                       avatar={user.avatar ?? null}
@@ -137,7 +137,7 @@ export function TopNav() {
             <>
               <Link
                 to="/login"
-                className="inline-flex min-h-ext-32 items-center rounded-md px-4 py-2 text-sm font-medium text-text-default outline-none transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+                className="inline-flex min-h-ext-32 items-center rounded-md px-4 py-2 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
                 Đăng nhập
               </Link>
@@ -153,7 +153,7 @@ export function TopNav() {
             <Link
               to="/admin/check-in"
               aria-label="Quét QR"
-              className="inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg text-text-default outline-none transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+              className="inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
             >
               <QrCode aria-hidden="true" className="size-6" />
             </Link>
@@ -163,7 +163,7 @@ export function TopNav() {
               <button
                 type="button"
                 aria-label="Mở menu điều hướng"
-                className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-0 text-text-default outline-none transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
+                className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-0 text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
                 <Menu aria-hidden="true" className="size-6" />
               </button>

@@ -130,7 +130,8 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     fireEvent.click(icsBtn);
     fireEvent.click(icsBtn);
     expect(icsCalls).toBe(1);
-    expect(icsBtn).toBeDisabled();
+    expect(icsBtn).toHaveAttribute('aria-disabled', 'true');
+    expect(icsBtn).not.toBeDisabled();
 
     resolveIcs(
       new Response('BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n', {

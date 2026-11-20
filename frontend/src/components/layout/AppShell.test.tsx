@@ -34,10 +34,11 @@ describe('Phase 3 application shell', () => {
 
     const focusable = document.querySelectorAll('a[href], button:not([disabled])');
     expect(focusable[0]).toBe(screen.getByRole('link', { name: 'Chuyển đến nội dung chính' }));
-    expect(screen.getByRole('link', { name: 'FCAJ Đà Nẵng - Trang chủ' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Trang chủ FCAJ' })).toHaveAttribute(
       'href',
       '/',
     );
+    expect(screen.getByRole('img', { name: 'AWS First Cloud AI Journey Đà Nẵng' })).toBeInTheDocument();
     expect(screen.queryByText('EventHub')).not.toBeInTheDocument();
   });
 
@@ -92,6 +93,55 @@ describe('Phase 3 application shell', () => {
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
+  });
+
+  it('does not expose admin chrome to a non-admin on an admin URL', async () => {
+    saveSession('user-token', 3600);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'user-1',
+          email: 'user@example.com',
+          name: 'Thành viên',
+          role: 'user',
+          status: 'active',
+          email_verified: true,
+          created_at: '2026-11-01T00:00:00Z',
+          avatar: null,
+        }),
+        { status: 200 },
+      ),
+    );
+
+    renderShell('/admin/users');
+    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
+
+    expect(screen.queryByRole('complementary', { name: 'Điều hướng quản trị' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Mở điều hướng quản trị' })).not.toBeInTheDocument();
+  });
+
+  it('keeps Vé của tôi inactive on participation routes', async () => {
+    saveSession('user-token', 3600);
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: 'user-1',
+          email: 'user@example.com',
+          name: 'Thành viên',
+          role: 'user',
+          status: 'active',
+          email_verified: true,
+          created_at: '2026-11-01T00:00:00Z',
+          avatar: null,
+        }),
+        { status: 200 },
+      ),
+    );
+
+    renderShell('/me/participations');
+    const ticketsLink = await screen.findByRole('link', { name: 'Vé của tôi' });
+    expect(ticketsLink).not.toHaveAttribute('aria-current');
+    expect(screen.getByRole('link', { name: 'Vé QR' })).toHaveAttribute('aria-current', 'page');
   });
 
   it('shows the QR shortcut in the admin mobile header', async () => {

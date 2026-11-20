@@ -16,20 +16,20 @@ function SheetPortal(props: React.ComponentProps<typeof SheetPrimitive.Portal>) 
   return <SheetPrimitive.Portal data-slot="sheet-portal" {...props} />;
 }
 function SheetOverlay({ className, ...props }: React.ComponentProps<typeof SheetPrimitive.Overlay>) {
-  return <SheetPrimitive.Overlay className={cn('fixed inset-0 z-50 bg-glass-scrim', className)} data-slot="sheet-overlay" {...props} />;
+  return <SheetPrimitive.Overlay className={cn('glass-scrim fixed inset-0 z-50', className)} data-slot="sheet-overlay" {...props} />;
 }
 function SheetContent({ className, children, side = 'right', ...props }: React.ComponentProps<typeof SheetPrimitive.Content> & { side?: 'top' | 'right' | 'bottom' | 'left' }) {
   return (
     <SheetPortal>
       <SheetOverlay />
       <SheetPrimitive.Content
-        className={cn('fixed z-50 ui-flex max-h-screen box-border ui-flex-col ui-gap-4 overflow-y-auto border border-solid border-border-hairline bg-surface-base p-6 font-sans ui-text-sm text-text-default shadow-overlay outline-none transition-transform duration-instant ease-out motion-reduce:transition-none data-[state=open]:translate-x-0 data-[state=open]:translate-y-0 data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:w-3/4 data-[side=right]:max-w-sm data-[side=right]:translate-x-full data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:w-3/4 data-[side=left]:max-w-sm data-[side=left]:-translate-x-full data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:-translate-y-full data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:translate-y-full', className)}
+        className={cn('fixed z-50 ui-flex max-h-screen box-border ui-flex-col ui-gap-4 overflow-y-auto border border-solid border-border-hairline bg-surface-base p-6 font-sans ui-text-sm text-text-default shadow-overlay outline-hidden transition-transform duration-instant ease-out motion-reduce:transition-none data-[state=open]:translate-x-0 data-[state=open]:translate-y-0 data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:w-3/4 data-[side=right]:max-w-sm data-[side=right]:translate-x-full data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:w-3/4 data-[side=left]:max-w-sm data-[side=left]:-translate-x-full data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:-translate-y-full data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:translate-y-full', className)}
         data-side={side}
         data-slot="sheet-content"
         {...props}
       >
         {children}
-        <SheetPrimitive.Close aria-label="Đóng bảng" className="absolute right-4 top-4 ui-m-0 inline-flex h-8 w-8 box-border ui-items-center justify-center rounded-lg border-0 border-solid bg-transparent p-0 font-inherit text-text-muted transition-colors duration-instant hover:bg-surface-muted focus-visible:outline-none focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none">
+        <SheetPrimitive.Close aria-label="Đóng bảng" className="absolute right-4 top-4 ui-m-0 inline-flex h-8 w-8 box-border ui-items-center justify-center rounded-lg border-0 border-solid bg-transparent p-0 font-inherit text-text-muted transition-colors duration-instant hover:bg-surface-muted focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none">
           <X aria-hidden="true" className="size-5" />
         </SheetPrimitive.Close>
       </SheetPrimitive.Content>
