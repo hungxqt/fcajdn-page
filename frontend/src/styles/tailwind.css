@@ -1,0 +1,187 @@
+/*
+ * Tailwind v4 theme generated from docs/UI_DESIGN/tokens.json with:
+ * ui tokens compile docs/UI_DESIGN/tokens.json --target tailwind
+ *
+ * Preflight is intentionally omitted during the legacy migration. Existing
+ * unlayered styles load after this file and keep their current precedence.
+ */
+@layer theme, base, components, utilities;
+
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "tw-animate-css";
+
+@theme {
+  --color-surface-base: #ffffff;
+  --color-surface-muted: #f5f5f5;
+  --color-surface-hover: #ebebeb;
+  --color-surface-inverse: #000000;
+  --color-text-strong: #0a0a0a;
+  --color-text-default: #171717;
+  --color-text-muted: #525252;
+  --color-text-subtle: #737373;
+  --color-text-inverse: #ffffff;
+  --color-border-hairline: #e5e5e5;
+  --color-border-default: #d4d4d4;
+  --color-border-focus: #000000;
+  --color-action-primary: #171717;
+  --color-action-primary-hover: #0a0a0a;
+  --color-action-secondary: #f5f5f5;
+  --color-action-secondary-hover: #e5e5e5;
+  --color-status-error-ring: #fb2c36;
+  --color-status-error-text: #c10007;
+  --color-status-error-hover: #9f0712;
+  --color-status-error-surface: #fef2f2;
+  --color-glass-bg: rgba(255,255,255,0.80);
+  --color-glass-bg-strong: rgba(255,255,255,0.90);
+  --color-glass-fallback: rgba(255,255,255,0.95);
+  --color-glass-border: rgba(0,0,0,0.06);
+  --color-glass-scrim: rgba(0,0,0,0.40);
+  --font-family: Geist;
+  --typography-display-xl-font-family: Geist;
+  --typography-display-xl-font-size: 72px;
+  --typography-display-xl-font-weight: 600;
+  --typography-display-xl-line-height: 1.05;
+  --typography-display-xl-letter-spacing: -0.05em;
+  --typography-display-lg-font-family: Geist;
+  --typography-display-lg-font-size: 48px;
+  --typography-display-lg-font-weight: 600;
+  --typography-display-lg-line-height: 1.1;
+  --typography-display-lg-letter-spacing: -0.05em;
+  --typography-heading-lg-font-family: Geist;
+  --typography-heading-lg-font-size: 32px;
+  --typography-heading-lg-font-weight: 600;
+  --typography-heading-lg-line-height: 1.2;
+  --typography-heading-lg-letter-spacing: -0.025em;
+  --typography-heading-md-font-family: Geist;
+  --typography-heading-md-font-size: 20px;
+  --typography-heading-md-font-weight: 600;
+  --typography-heading-md-line-height: 1.4;
+  --typography-heading-md-letter-spacing: -0.01em;
+  --typography-body-md-font-family: Geist;
+  --typography-body-md-font-size: 16px;
+  --typography-body-md-font-weight: 400;
+  --typography-body-md-line-height: 1.75;
+  --typography-body-md-letter-spacing: 0em;
+  --typography-body-sm-font-family: Geist;
+  --typography-body-sm-font-size: 14px;
+  --typography-body-sm-font-weight: 400;
+  --typography-body-sm-line-height: 1.5;
+  --typography-body-sm-letter-spacing: 0em;
+  --typography-label-md-font-family: Geist;
+  --typography-label-md-font-size: 14px;
+  --typography-label-md-font-weight: 500;
+  --typography-label-md-line-height: 1.4;
+  --typography-label-md-letter-spacing: 0em;
+  --typography-caption-font-family: Geist;
+  --typography-caption-font-size: 12px;
+  --typography-caption-font-weight: 500;
+  --typography-caption-line-height: 1.33;
+  --typography-caption-letter-spacing: 0.05em;
+  --spacing-1: 6px;
+  --spacing-2: 8px;
+  --spacing-3: 10px;
+  --spacing-4: 12px;
+  --spacing-5: 14px;
+  --spacing-6: 20px;
+  --spacing-7: 24px;
+  --spacing-8: 40px;
+  --spacing-0-5: 4px;
+  --spacing-ext-16: 16px;
+  --spacing-ext-32: 32px;
+  --spacing-ext-48: 48px;
+  --spacing-ext-64: 64px;
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9999px;
+  --shadow-ring: inset 0 0 0 1px #d4d4d4;
+  --shadow-ring-error: inset 0 0 0 1px #fb2c36;
+  --shadow-focus: 0 0 0 2px #000000;
+  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0,0,0,0.06);
+  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.12);
+  --motion-instant: 150ms;
+  --blur-sm: 4px;
+  --blur-md: 8px;
+  --blur-lg: 12px;
+  --layout-container-max: 1280px;
+  --layout-reading-max: 960px;
+  --layout-header-height: 52px;
+  --layout-header-height-mobile: 48px;
+  --layout-bottom-nav-height: 56px;
+  --layout-sticky-bar-height: 68px;
+  --layout-sidebar-width: 220px;
+  --layout-section-gap: 40px;
+  --layout-section-gap-mobile: 24px;
+  --layout-gutter: 16px;
+
+  /* Natural Tailwind utility names backed by generated tokens. */
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.5;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.5;
+  --text-base: 16px;
+  --text-lg: 20px;
+  --text-2xl: 32px;
+  --text-5xl: 48px;
+  --text-7xl: 72px;
+  --duration-instant: var(--motion-instant);
+}
+
+:root {
+  /* shadcn semantic aliases; values remain owned by the FCAJ token set. */
+  --background: var(--color-surface-base);
+  --foreground: var(--color-text-default);
+  --card: var(--color-surface-base);
+  --card-foreground: var(--color-text-default);
+  --popover: var(--color-surface-base);
+  --popover-foreground: var(--color-text-default);
+  --primary: var(--color-action-primary);
+  --primary-foreground: var(--color-text-inverse);
+  --secondary: var(--color-action-secondary);
+  --secondary-foreground: var(--color-text-default);
+  --muted: var(--color-surface-muted);
+  --muted-foreground: var(--color-text-muted);
+  --accent: var(--color-surface-hover);
+  --accent-foreground: var(--color-text-strong);
+  --destructive: var(--color-status-error-text);
+  --destructive-foreground: var(--color-text-inverse);
+  --border: var(--color-border-default);
+  --input: var(--color-border-default);
+  --ring: var(--color-border-focus);
+  --radius: var(--radius-md);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+}
+
+/*
+ * Legacy .text-xs/.text-sm set only font-size. Prevent Tailwind's generated
+ * line-height from changing those elements until their screens are migrated.
+ * data-slot excludes new shadcn primitives from this compatibility bridge.
+ */
+.text-xs:not([data-slot]),
+.text-sm:not([data-slot]) {
+  line-height: revert;
+}

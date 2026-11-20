@@ -1,6 +1,8 @@
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath, URL } from 'node:url';
 
 function extractHostname(rawUrl: string): string | null {
   const schemeEnd = rawUrl.indexOf('://');
@@ -38,7 +40,12 @@ export default defineConfig(({ mode }) => {
   // Load repo-root .env so FRONTEND_URL / VITE_ALLOWED_HOSTS stay centralized.
   const env = loadEnv(mode, '..', '');
   return {
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
     server: {
       port: 5173,
       allowedHosts: collectAllowedHosts(env),
