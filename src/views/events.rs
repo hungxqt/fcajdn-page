@@ -350,7 +350,7 @@ impl AdminEventView {
         let now = Utc::now();
         Self {
             event: EventView::new(event, true, None, false, counts.waitlist_available, false),
-            venue_capacity_limit: event.venue_capacity_limit,
+            venue_capacity_limit: Some(event.venue_capacity_limit),
             general_registered_count: event.general_registered_count,
             extra_registered_count: event.extra_registered_count,
             total_registered_count: event.registered_count,
@@ -422,7 +422,7 @@ impl AdminEventSummaryView {
         let now = Utc::now();
         Self {
             event: EventSummaryView::new(&row.event, row.waitlist_available),
-            venue_capacity_limit: row.event.venue_capacity_limit,
+            venue_capacity_limit: Some(row.event.venue_capacity_limit),
             general_registered_count: row.event.general_registered_count,
             extra_registered_count: row.event.extra_registered_count,
             total_registered_count: row.event.registered_count,
@@ -446,7 +446,7 @@ impl AdminEventSummaryView {
         let now = Utc::now();
         Self {
             event: EventSummaryView::new(event, waitlist_available),
-            venue_capacity_limit: event.venue_capacity_limit,
+            venue_capacity_limit: Some(event.venue_capacity_limit),
             general_registered_count: event.general_registered_count,
             extra_registered_count: event.extra_registered_count,
             total_registered_count: event.registered_count,
@@ -549,7 +549,7 @@ impl AdminEventCapacityView {
             event_status: b.event.status.clone(),
             is_expired: b.is_expired,
             base_capacity: b.event.capacity,
-            venue_capacity_limit: b.event.venue_capacity_limit,
+            venue_capacity_limit: Some(b.event.venue_capacity_limit),
             effective_venue_limit: b.effective_venue_limit,
             general_registered_count: b.event.general_registered_count,
             general_seats_remaining: b.event.general_seats_remaining(),

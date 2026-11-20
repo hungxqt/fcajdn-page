@@ -40,11 +40,17 @@ pub struct Model {
     pub max_speakers: Option<i32>,
     pub approved_speaker_count: i32,
     pub schedule_revision: i32,
-    pub venue_capacity_limit: Option<i32>,
+    pub venue_capacity_limit: i32,
     pub general_registered_count: i32,
     pub extra_registered_count: i32,
     pub allocated_extra_count: i32,
     pub banner_version: i64,
+    pub registration_opens_at: Option<DateTimeWithTimeZone>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub selection_criteria_note: Option<String>,
+    pub finalized_at: Option<DateTimeWithTimeZone>,
+    pub finalized_by: Option<i64>,
+    pub finalize_reminder_sent_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
@@ -74,6 +80,14 @@ pub enum Relation {
         on_update = "NoAction",
         on_delete = "Restrict"
     )]
+    Users3,
+    #[sea_orm(
+        belongs_to = "super::users::Entity",
+        from = "Column::FinalizedBy",
+        to = "super::users::Column::Id",
+        on_update = "NoAction",
+        on_delete = "Restrict"
+    )]
     Users2,
     #[sea_orm(
         belongs_to = "super::users::Entity",
@@ -94,6 +108,12 @@ impl Related<super::attendee_approval_priority_audits::Entity> for Entity {
 impl Related<super::email_notifications::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EmailNotifications.def()
+    }
+}
+
+impl Related<super::event_banners::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventBanners.def()
     }
 }
 
@@ -130,11 +150,5 @@ impl Related<super::event_participations::Entity> for Entity {
 impl Related<super::speaker_session_feedbacks::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSessionFeedbacks.def()
-    }
-}
-
-impl Related<super::event_banners::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::EventBanners.def()
     }
 }

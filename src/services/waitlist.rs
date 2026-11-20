@@ -1838,7 +1838,7 @@ pub async fn grant_extra_slots(
     let global_max = settings.waitlist.max_venue_capacity;
     let effective_venue_limit = settings
         .waitlist
-        .effective_venue_limit(event.venue_capacity_limit);
+        .effective_venue_limit(Some(event.venue_capacity_limit));
     let active_extra_after = event
         .allocated_extra_count
         .saturating_add(event.extra_registered_count)

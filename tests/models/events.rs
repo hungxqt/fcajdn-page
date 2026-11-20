@@ -319,7 +319,7 @@ async fn event_hooks_set_pid_and_updated_at() {
         location_type: Set("in_person".to_string()),
         venue_name: Set(Some("V".to_string())),
         capacity: Set(5),
-        venue_capacity_limit: Set(5.into()),
+        venue_capacity_limit: Set(5),
         registered_count: Set(0),
         created_by: Set(user.id),
         status: Set("draft".to_string()),

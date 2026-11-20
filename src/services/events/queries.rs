@@ -75,7 +75,7 @@ pub async fn build_capacity_breakdown<C: ConnectionTrait>(
     let is_expired = event.is_expired_at(now);
     let effective_venue_limit = settings
         .waitlist
-        .effective_venue_limit(event.venue_capacity_limit);
+        .effective_venue_limit(Some(event.venue_capacity_limit));
     let eligible_general_pending_count =
         ParticipationModel::eligible_general_pending_count_for_event(db, event.id).await?;
     let open_general_review_slots =

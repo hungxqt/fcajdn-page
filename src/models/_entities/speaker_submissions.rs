@@ -36,6 +36,8 @@ pub struct Model {
     pub speaker_share_slides: bool,
     pub admin_share_slides_approved: bool,
     pub revision_count: i32,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub private_notes: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -1254,11 +1254,10 @@ impl Model {
             .saturating_add(self.active_extra_capacity_at(now))
     }
 
-    /// Effective physical venue ceiling (`min(global_max, coalesce(venue_capacity_limit, global_max))`).
+    /// Effective physical venue ceiling (`min(global_max, venue_capacity_limit)`; the column is NOT NULL).
     #[must_use]
     pub fn effective_venue_limit(&self, global_max: i32) -> i32 {
-        self.venue_capacity_limit
-            .map_or(global_max, |limit| limit.min(global_max))
+        self.venue_capacity_limit.min(global_max)
     }
 
     /// Open general review slots for `auto_fifo` and `API-68` (`0` unless `published && now < starts_at`).

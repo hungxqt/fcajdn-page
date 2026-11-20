@@ -416,7 +416,7 @@ pub async fn approve_with_priority_in_tx_with_outbox(
     // Branch B: ordinary general ledger approval (`FR-FAIR-02`, `FR-FAIR-03`)
     if event.general_registered_count >= event.capacity {
         let effective_venue_limit =
-            waitlist_settings.effective_venue_limit(event.venue_capacity_limit);
+            waitlist_settings.effective_venue_limit(Some(event.venue_capacity_limit));
         let can_grant_extra_slot = event.effective_capacity_at(now_utc) < effective_venue_limit;
         return Err(AppError::GeneralCapacityFull {
             base_capacity: event.capacity,
