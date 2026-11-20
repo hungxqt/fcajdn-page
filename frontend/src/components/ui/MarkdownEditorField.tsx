@@ -1,7 +1,7 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { countChars } from '../../lib/validation';
 import { SafeMarkdown } from './SafeMarkdown';
-import { Button } from './Button';
+import { Toggle } from './Toggle';
 import { Label } from './Label';
 import { Textarea } from './Textarea';
 
@@ -72,44 +72,42 @@ export function MarkdownEditorField({
       .join(' ') || undefined;
 
   return (
-    <div className="flex! flex-col! gap-1!">
-      <div className="flex! items-center! justify-between! gap-3! flex-wrap!">
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-3 flex-wrap">
         <Label htmlFor={id}>
           {label}
           {required ? <span aria-hidden="true"> *</span> : null}
         </Label>
 
         <div className="tabs" role="tablist" aria-label={`Chế độ soạn thảo ${label}`}>
-          <Button
-            variant="secondary"
-            size="sm"
+          <Toggle
+            variant="tab"
+            selected={mode === 'write'}
             ref={writeTabRef}
             id={writeTabId}
             type="button"
             role="tab"
             aria-selected={mode === 'write'}
             tabIndex={mode === 'write' ? 0 : -1}
-            className={`tab-btn ${mode === 'write' ? 'active' : ''}`}
             onClick={() => selectMode('write')}
             onKeyDown={handleTabKeyDown}
           >
             Soạn thảo
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
+          </Toggle>
+          <Toggle
+            variant="tab"
+            selected={mode === 'preview'}
             ref={previewTabRef}
             id={previewTabId}
             type="button"
             role="tab"
             aria-selected={mode === 'preview'}
             tabIndex={mode === 'preview' ? 0 : -1}
-            className={`tab-btn ${mode === 'preview' ? 'active' : ''}`}
             onClick={() => selectMode('preview')}
             onKeyDown={handleTabKeyDown}
           >
             Xem trước
-          </Button>
+          </Toggle>
         </div>
       </div>
 
@@ -142,7 +140,7 @@ export function MarkdownEditorField({
         </div>
       </div>
 
-      <div className="flex! items-center! justify-between! gap-2! flex-wrap!">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
         {error ? (
           <span id={`${id}-error`} className="field-error" role="alert">
             {error}

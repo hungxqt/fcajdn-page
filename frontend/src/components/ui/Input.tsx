@@ -12,7 +12,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
       ref={ref}
       type={type}
       className={cn(
-        'm-0! box-border w-full! rounded-md border border-solid border-border-default bg-surface-base px-4! py-2! font-sans! text-sm! leading-body-sm text-text-strong! shadow-ring outline-none! transition-shadow duration-instant placeholder:text-text-subtle focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
+        'box-border w-full rounded-md border border-solid border-border-default bg-surface-base px-4 py-2 font-sans text-sm leading-body-sm text-text-strong shadow-ring outline-none transition-shadow duration-instant placeholder:text-text-subtle focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
         className,
       )}
       data-slot="input"
