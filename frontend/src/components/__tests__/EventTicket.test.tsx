@@ -601,8 +601,10 @@ describe('Participant Ticket UI (Task 4)', () => {
     });
     expect(await screen.findByText(/Đã check-in lúc/i)).toBeInTheDocument();
 
-    // Logout clears ticket immediately
-    fireEvent.click(screen.getByRole('button', { name: /Đăng xuất/i }));
+    // Logout clears ticket immediately through the account menu.
+    const accountMenu = screen.getByRole('button', { name: 'Mở menu tài khoản' });
+    fireEvent.pointerDown(accountMenu, { button: 0, ctrlKey: false });
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Đăng xuất/i }));
     await waitFor(() => {
       expect(screen.queryByText('0012-9C10-BD63-E084-52AC')).toBeNull();
       expect(screen.queryByRole('img', { name: 'Mã QR check-in' })).toBeNull();
