@@ -739,3 +739,63 @@ async fn api21_save_as_default_bio_skips_blank_bio_and_false_flag() {
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn api21_concurrent_save_as_default_bio_submissions_do_not_deadlock() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "f18-sub-conc-admin@example.test").await;
+        let speaker = create_user(&ctx, "f18-sub-conc-spk@example.test", TEST_PASSWORD, true).await;
+        let spk_token = login(&request, &speaker.email, TEST_PASSWORD).await;
+
+        let ev_a = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("speaker_applications_enabled", "true")],
+        )
+        .await;
+        let ev_b = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("speaker_applications_enabled", "true")],
+        )
+        .await;
+
+        let req_a = request
+            .post(&format!("/api/v1/events/{ev_a}/speaker-submissions"))
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "topic_title": "Concurrent Talk A",
+                "speaker_bio": "Concurrent Bio A",
+                "save_as_default_bio": true
+            }));
+        let req_b = request
+            .post(&format!("/api/v1/events/{ev_b}/speaker-submissions"))
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "topic_title": "Concurrent Talk B",
+                "speaker_bio": "Concurrent Bio B",
+                "save_as_default_bio": true
+            }));
+
+        let (res_a, res_b) = tokio::join!(req_a, req_b);
+        assert_eq!(res_a.status_code(), 201, "{}", res_a.text());
+        assert_eq!(res_b.status_code(), 201, "{}", res_b.text());
+
+        let me_after = json_body(
+            &request
+                .get("/api/v1/me")
+                .authorization_bearer(&spk_token)
+                .await
+                .text(),
+        );
+        let saved = me_after["default_speaker_bio"].as_str().unwrap_or_default();
+        assert!(
+            saved == "Concurrent Bio A" || saved == "Concurrent Bio B",
+            "unexpected default_speaker_bio: {me_after}"
+        );
+    })
+    .await;
+}

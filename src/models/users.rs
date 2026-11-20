@@ -248,6 +248,23 @@ impl Model {
             .await?)
     }
 
+    /// `SELECT ... FOR NO KEY UPDATE` on the user row: serializes concurrent writers updating
+    /// non-key columns (e.g. `default_speaker_bio`) without conflicting with `FOR KEY SHARE`
+    /// foreign-key checks from child inserts (avoiding `40P01` lock-upgrade deadlocks).
+    ///
+    /// # Errors
+    ///
+    /// A DB error, including `55P03` when `lock_timeout` expires.
+    pub async fn find_by_id_for_no_key_update(
+        tx: &DatabaseTransaction,
+        id: i64,
+    ) -> ModelResult<Option<Self>> {
+        Ok(users::Entity::find_by_id(id)
+            .lock(sea_orm::sea_query::LockType::NoKeyUpdate)
+            .one(tx)
+            .await?)
+    }
+
     /// `SELECT ... FOR SHARE` on the user row: blocks a concurrent role/status change until this
     /// transaction ends, without blocking other `FOR SHARE` readers (design 7.10.1).
     ///

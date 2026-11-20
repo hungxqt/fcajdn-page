@@ -191,7 +191,9 @@ pub async fn submit_proposal(
             .map(str::trim)
             .filter(|s| !s.is_empty())
         {
-            if let Some(locked_user) = users::Model::find_by_id_for_update(&tx, actor.id).await? {
+            if let Some(locked_user) =
+                users::Model::find_by_id_for_no_key_update(&tx, actor.id).await?
+            {
                 let mut am = locked_user.into_active_model();
                 am.default_speaker_bio = sea_orm::Set(Some(bio.to_string()));
                 sea_orm::ActiveModelTrait::update(am, &tx).await?;

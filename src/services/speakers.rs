@@ -94,6 +94,12 @@ pub async fn get_public_portfolio(
         HashMap::new()
     };
 
+    // Fallback when `users.default_speaker_bio` is absent/empty: use the speaker's newest
+    // non-empty approved talk `speaker_bio` on a `published`/`completed` event (already sorted).
+    let fallback_bio = talk_rows
+        .iter()
+        .find_map(|row| non_empty_trimmed(row.submission.speaker_bio.as_deref()));
+
     let now = Utc::now();
     let mut talks = Vec::with_capacity(talk_rows.len());
     for row in talk_rows {
@@ -167,7 +173,7 @@ pub async fn get_public_portfolio(
             id: speaker.pid,
             name: speaker.name,
             headline: non_empty_trimmed(speaker.headline.as_deref()),
-            bio: non_empty_trimmed(speaker.default_speaker_bio.as_deref()),
+            bio: non_empty_trimmed(speaker.default_speaker_bio.as_deref()).or(fallback_bio),
             avatar_url,
             github_url: speaker.github_url,
             linkedin_url: speaker.linkedin_url,

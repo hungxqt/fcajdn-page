@@ -269,6 +269,10 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     });
     fireEvent.click(saveDefaultCheckbox);
 
+    const formEl = container.querySelector('form');
+    expect(formEl).not.toBeNull();
+    expect(formEl?.querySelectorAll('[style]')).toHaveLength(0);
+
     const meCountBeforeSubmit = meFetchCount;
     fireEvent.click(screen.getByRole('button', { name: /Gửi đề xuất/i }));
 
@@ -281,9 +285,6 @@ describe('Finding 18: Speaker Profile Defaults, Public Avatars & Speaker Portfol
     await waitFor(() => {
       expect(meFetchCount).toBeGreaterThan(meCountBeforeSubmit);
     });
-    const formEl = container.querySelector('form');
-    expect(formEl).not.toBeNull();
-    expect(formEl?.querySelectorAll('[style]')).toHaveLength(0);
   });
 
   it('renders PublicSpeakerAvatar with lazy loading, error fallback, and rejects unsafe avatar URLs', () => {

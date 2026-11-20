@@ -576,6 +576,162 @@ async fn api105_public_portfolio_contract_ordering_zero_pii_and_anti_enumeration
 
 #[tokio::test]
 #[serial]
+async fn api105_portfolio_bio_falls_back_to_newest_qualifying_talk_when_default_bio_empty() {
+    let _guard = EnvGuard::minio_test();
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "f18-p105-fb-adm@example.test").await;
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+
+        let spk = create_user(&ctx, "f18-p105-fb-spk@example.test", TEST_PASSWORD, true).await;
+        let spk_token = login(&request, &spk.email, TEST_PASSWORD).await;
+
+        let fmt = |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = Utc::now();
+
+        let ev_old_comp = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("title", "'Older Completed Conf'"),
+                ("starts_at", &format!("'{}'", fmt(now + Duration::days(1)))),
+                ("ends_at", &format!("'{}'", fmt(now + Duration::days(2)))),
+                ("speaker_applications_enabled", "true"),
+                ("max_speakers", "5"),
+            ],
+        )
+        .await;
+        let ev_old_comp_row = row(&ctx, &ev_old_comp).await;
+
+        let ev_mid_pub = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("title", "'Mid Qualifying Conf'"),
+                ("starts_at", &format!("'{}'", fmt(now + Duration::days(3)))),
+                ("ends_at", &format!("'{}'", fmt(now + Duration::days(4)))),
+                ("speaker_applications_enabled", "true"),
+                ("max_speakers", "5"),
+            ],
+        )
+        .await;
+
+        let ev_new_blank = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("title", "'Newer Blank Bio Conf'"),
+                ("starts_at", &format!("'{}'", fmt(now + Duration::days(5)))),
+                ("ends_at", &format!("'{}'", fmt(now + Duration::days(6)))),
+                ("speaker_applications_enabled", "true"),
+                ("max_speakers", "5"),
+            ],
+        )
+        .await;
+
+        let ev_new_canc = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("title", "'Newer Cancelled Conf'"),
+                ("starts_at", &format!("'{}'", fmt(now + Duration::days(7)))),
+                ("ends_at", &format!("'{}'", fmt(now + Duration::days(8)))),
+                ("speaker_applications_enabled", "true"),
+                ("max_speakers", "5"),
+            ],
+        )
+        .await;
+        let ev_new_canc_row = row(&ctx, &ev_new_canc).await;
+
+        async fn submit_with_bio(
+            request: &TestServer,
+            admin_token: &str,
+            ev_pid: &str,
+            spk_token: &str,
+            title: &str,
+            bio: &str,
+        ) {
+            let res = request
+                .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
+                .authorization_bearer(spk_token)
+                .json(&json!({
+                    "topic_title": title,
+                    "speaker_bio": bio
+                }))
+                .await;
+            assert_eq!(res.status_code(), 201, "{}", res.text());
+            let sub_pid = json_body(&res.text())["id"].as_str().unwrap().to_string();
+            request
+                .post(&format!("/api/v1/admin/speaker-submissions/{sub_pid}/approve"))
+                .authorization_bearer(admin_token)
+                .json(&json!({}))
+                .await
+                .assert_status_ok();
+        }
+
+        submit_with_bio(
+            &request,
+            &admin_token,
+            &ev_old_comp,
+            &spk_token,
+            "Old Talk",
+            "Older completed bio",
+        )
+        .await;
+        submit_with_bio(
+            &request,
+            &admin_token,
+            &ev_mid_pub,
+            &spk_token,
+            "Mid Talk",
+            "  Newest qualifying bio  ",
+        )
+        .await;
+        submit_with_bio(
+            &request,
+            &admin_token,
+            &ev_new_blank,
+            &spk_token,
+            "Blank Talk",
+            "   ",
+        )
+        .await;
+        submit_with_bio(
+            &request,
+            &admin_token,
+            &ev_new_canc,
+            &spk_token,
+            "Cancelled Talk",
+            "Cancelled newer bio",
+        )
+        .await;
+
+        execute(
+            &ctx,
+            "UPDATE events SET status = 'completed', completed_at = now() - interval '9 days', starts_at = now() - interval '10 days', ends_at = now() - interval '9 days' WHERE id = $1",
+            vec![ev_old_comp_row.id.into()],
+        )
+        .await;
+        execute(
+            &ctx,
+            "UPDATE events SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Cancelled for fallback test' WHERE id = $1",
+            vec![ev_new_canc_row.id.into()],
+        )
+        .await;
+
+        let res = request.get(&format!("/api/v1/speakers/{}", spk.pid)).await;
+        assert_eq!(res.status_code(), 200, "{}", res.text());
+        let body = json_body(&res.text());
+        assert_eq!(body["speaker"]["bio"], "Newest qualifying bio");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
 async fn api106_public_speaker_avatar_cache_headers_and_anti_enumeration() {
     let _guard = EnvGuard::minio_test();
     request::<App, _, _>(|request, ctx| async move {

@@ -526,15 +526,20 @@ async fn login_returns_token_and_public_user_view() {
                 "avatar",
                 "avatar_version",
                 "created_at",
+                "default_speaker_bio",
                 "email",
                 "email_ownership",
                 "email_verified",
+                "github_url",
+                "headline",
                 "id",
+                "linkedin_url",
                 "name",
                 "pending_email_change",
                 "role",
                 "status",
-                "verification"
+                "verification",
+                "website_url",
             ],
             "no password, api_key, numeric id or counters in the view"
         );
