@@ -18,8 +18,12 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-a {
+a:not([data-slot]) {
   color: inherit;
+  text-decoration: none;
+}
+
+a[data-slot] {
   text-decoration: none;
 }
 
