@@ -52,40 +52,58 @@ async function settle(page: Page) {
   await page.waitForTimeout(250);
 }
 
-/** Rewrites server-computed ages/timestamps to fixed text so the layout is identical on every run. */
-async function redact(page: Page, pathname: string) {
-  await page.evaluate(
-    ([rules, path]: [Redaction[], string]) => {
-      for (const rule of rules) {
-        if (rule.leaf) {
-          const re = new RegExp(rule.leaf.pattern);
-          for (const el of Array.from(document.querySelectorAll('body *'))) {
-            if (el.childElementCount === 0 && re.test(el.textContent ?? '')) {
-              el.textContent = (el.textContent ?? '').replace(re, rule.leaf.replacement);
-            }
+interface RedactionReport {
+  id: string;
+  inScope: boolean;
+  matched: number;
+  changed: number;
+}
+
+/**
+ * Rewrites server-computed ages/timestamps to fixed text so the layout is identical on every run.
+ * Returns one report per rule. Rules outside their routes only count matches (nothing is changed).
+ * The shot fails when a rule matches on a route it is not scoped to, or changes more than `max`.
+ */
+async function redact(page: Page, pathname: string, label: string) {
+  const reports = await page.evaluate(
+    ([rules, current]: [Redaction[], string]) => {
+      const squash = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+      return rules.map((rule) => {
+        const inScope = new RegExp(rule.routes).test(current);
+        const re = new RegExp(rule.pattern);
+        const labelRe = rule.label ? new RegExp(rule.label.pattern) : null;
+        let matched = 0;
+        let changed = 0;
+        for (const el of Array.from(document.querySelectorAll(rule.selector))) {
+          if (rule.label && labelRe) {
+            const lab = rule.label.selector === ':scope' ? el : el.querySelector(rule.label.selector);
+            if (!lab || !labelRe.test(squash(lab.textContent))) continue;
+          }
+          const node = rule.target ? el.querySelector(rule.target) : el;
+          if (!node || !re.test(squash(node.textContent))) continue;
+          matched += 1;
+          if (!inScope) continue;
+          const before = node.textContent ?? '';
+          const after = squash(before).replace(re, rule.replacement);
+          if (after !== before) {
+            node.textContent = after;
+            changed += 1;
           }
         }
-        if (rule.row) {
-          const re = new RegExp(rule.row.label);
-          for (const row of Array.from(document.querySelectorAll(rule.row.selector))) {
-            const first = row.firstElementChild;
-            const last = row.lastElementChild;
-            if (first && last && first !== last && re.test(first.textContent ?? '')) {
-              last.textContent = rule.row.replacement;
-            }
-          }
-        }
-        if (rule.fixed && rule.fixed.routes.includes(path)) {
-          for (const el of Array.from(document.querySelectorAll(rule.fixed.selector))) {
-            el.textContent = rule.fixed.replacement;
-          }
-        }
-      }
+        return { id: rule.id, inScope, matched, changed };
+      });
     },
     [REDACTIONS, pathname] as [Redaction[], string],
   );
+  const problems: string[] = [];
+  for (const r of reports as RedactionReport[]) {
+    const rule = REDACTIONS.find((x) => x.id === r.id)!;
+    if (r.inScope || r.matched > 0) console.log(`redact ${label} ${pathname} ${r.id} matched=${r.matched} changed=${r.changed}`);
+    if (!r.inScope && r.matched > 0) problems.push(`${r.id} matches ${r.matched} node(s) outside its routes`);
+    if (r.inScope && r.changed > rule.max) problems.push(`${r.id} changed ${r.changed} nodes, max ${rule.max}`);
+  }
+  if (problems.length) throw new Error(`redaction scope violated on ${pathname}: ${problems.join('; ')}`);
 }
-
 for (const role of ['guest', 'user', 'admin'] as Role[]) {
   test.describe(role, () => {
     for (const route of ROUTES.filter((r) => r.roles.includes(role))) {
@@ -100,7 +118,7 @@ for (const role of ['guest', 'user', 'admin'] as Role[]) {
         await page.addStyleTag({ content: FREEZE_CSS });
         await settle(page);
 
-        await redact(page, new URL(page.url()).pathname);
+        await redact(page, new URL(page.url()).pathname, [info.project.name, role, route.slug].join(' '));
         const masks = [...GLOBAL_MASKS, ...(route.mask ?? [])].map((s) => page.locator(s));
         const file = path.join(OUT, info.project.name, `${role}__${route.slug}.png`);
         await page.screenshot({
