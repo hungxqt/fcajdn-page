@@ -376,6 +376,10 @@ describe('EventsCalendar', () => {
       .spyOn(eventCalendarApi, 'fetchCalendarEvents')
       .mockReturnValueOnce(pending);
 
+    // Freeze the clock before mounting: the calendar captures Date.now() when it mounts,
+    // so mocking it afterwards made the test depend on the real date.
+    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-20T03:00:00Z'));
+
     const onMonthChange = vi.fn();
     const { container } = renderCalendar({ onMonthChange });
 
@@ -386,7 +390,6 @@ describe('EventsCalendar', () => {
     expect(onMonthChange).not.toHaveBeenCalled();
 
     // Cancelled event during its scheduled interval must display Đã hủy, not Đang diễn ra.
-    const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-20T03:00:00Z'));
     await act(async () => {
       resolveLoad([
         makeEvent({
