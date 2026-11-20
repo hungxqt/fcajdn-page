@@ -587,3 +587,215 @@ async fn tc_sub_09_list_mine_filters_time_event_id_sort_status_and_paginates_in_
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn api21_save_as_default_bio_updates_users_default_speaker_bio_and_admin_applicant_view() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "f18-sub-admin@example.test").await;
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+        let speaker = create_user(&ctx, "f18-sub-spk@example.test", TEST_PASSWORD, true).await;
+        let spk_token = login(&request, &speaker.email, TEST_PASSWORD).await;
+
+        let ev_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("speaker_applications_enabled", "true")],
+        )
+        .await;
+
+        let patch_profile = request
+            .patch("/api/v1/me")
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "headline": "Systems Architect",
+                "github_url": "https://github.com/sysarch",
+                "linkedin_url": "https://linkedin.com/in/sysarch",
+                "website_url": "https://sysarch.dev"
+            }))
+            .await;
+        assert_eq!(patch_profile.status_code(), 200, "{}", patch_profile.text());
+
+        let create_res = request
+            .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "topic_title": "Zero-Copy Parsers in Rust",
+                "speaker_bio": "  Built parsers for 10 years.  ",
+                "save_as_default_bio": true
+            }))
+            .await;
+        assert_eq!(create_res.status_code(), 201, "{}", create_res.text());
+        let create_body = json_body(&create_res.text());
+        assert_eq!(create_body["speaker_bio"], "Built parsers for 10 years.");
+        let sub_pid = create_body["id"].as_str().unwrap();
+
+        let me_res = request
+            .get("/api/v1/me")
+            .authorization_bearer(&spk_token)
+            .await;
+        assert_eq!(me_res.status_code(), 200);
+        assert_eq!(
+            json_body(&me_res.text())["default_speaker_bio"],
+            "Built parsers for 10 years."
+        );
+
+        let admin_list = request
+            .get("/api/v1/admin/speaker-submissions")
+            .authorization_bearer(&admin_token)
+            .await;
+        assert_eq!(admin_list.status_code(), 200, "{}", admin_list.text());
+        let list_body = json_body(&admin_list.text());
+        let applicant = &list_body["data"][0]["applicant"];
+        assert_eq!(applicant["headline"], "Systems Architect");
+        assert_eq!(applicant["bio"], "Built parsers for 10 years.");
+        assert_eq!(applicant["github_url"], "https://github.com/sysarch");
+        assert_eq!(applicant["linkedin_url"], "https://linkedin.com/in/sysarch");
+        assert_eq!(applicant["website_url"], "https://sysarch.dev");
+
+        let admin_detail = request
+            .get(&format!("/api/v1/admin/speaker-submissions/{sub_pid}"))
+            .authorization_bearer(&admin_token)
+            .await;
+        assert_eq!(admin_detail.status_code(), 200, "{}", admin_detail.text());
+        let detail_app = &json_body(&admin_detail.text())["applicant"];
+        assert_eq!(detail_app["headline"], "Systems Architect");
+        assert_eq!(detail_app["bio"], "Built parsers for 10 years.");
+        assert_eq!(detail_app["github_url"], "https://github.com/sysarch");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn api21_save_as_default_bio_skips_blank_bio_and_false_flag() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "f18-sub-admin2@example.test").await;
+        let speaker = create_user(&ctx, "f18-sub-spk2@example.test", TEST_PASSWORD, true).await;
+        let spk_token = login(&request, &speaker.email, TEST_PASSWORD).await;
+
+        let ev_a = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("speaker_applications_enabled", "true")],
+        )
+        .await;
+        let ev_b = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("speaker_applications_enabled", "true")],
+        )
+        .await;
+
+        let set_default = request
+            .patch("/api/v1/me")
+            .authorization_bearer(&spk_token)
+            .json(&json!({ "default_speaker_bio": "Keep Existing Bio" }))
+            .await;
+        assert_eq!(set_default.status_code(), 200);
+
+        let res_false = request
+            .post(&format!("/api/v1/events/{ev_a}/speaker-submissions"))
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "topic_title": "One-off Event Talk",
+                "speaker_bio": "Temporary Event Bio",
+                "save_as_default_bio": false
+            }))
+            .await;
+        assert_eq!(res_false.status_code(), 201, "{}", res_false.text());
+
+        let me_after_false = json_body(
+            &request
+                .get("/api/v1/me")
+                .authorization_bearer(&spk_token)
+                .await
+                .text(),
+        );
+        assert_eq!(me_after_false["default_speaker_bio"], "Keep Existing Bio");
+
+        let res_blank = request
+            .post(&format!("/api/v1/events/{ev_b}/speaker-submissions"))
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "topic_title": "Blank Bio Talk",
+                "speaker_bio": "   ",
+                "save_as_default_bio": true
+            }))
+            .await;
+        assert_eq!(res_blank.status_code(), 201, "{}", res_blank.text());
+
+        let me_after_blank = json_body(
+            &request
+                .get("/api/v1/me")
+                .authorization_bearer(&spk_token)
+                .await
+                .text(),
+        );
+        assert_eq!(me_after_blank["default_speaker_bio"], "Keep Existing Bio");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn api21_concurrent_save_as_default_bio_submissions_do_not_deadlock() {
+    request::<App, _, _>(|request, ctx| async move {
+        let admin = create_admin(&ctx, "f18-sub-conc-admin@example.test").await;
+        let speaker = create_user(&ctx, "f18-sub-conc-spk@example.test", TEST_PASSWORD, true).await;
+        let spk_token = login(&request, &speaker.email, TEST_PASSWORD).await;
+
+        let ev_a = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("speaker_applications_enabled", "true")],
+        )
+        .await;
+        let ev_b = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[("speaker_applications_enabled", "true")],
+        )
+        .await;
+
+        let req_a = request
+            .post(&format!("/api/v1/events/{ev_a}/speaker-submissions"))
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "topic_title": "Concurrent Talk A",
+                "speaker_bio": "Concurrent Bio A",
+                "save_as_default_bio": true
+            }));
+        let req_b = request
+            .post(&format!("/api/v1/events/{ev_b}/speaker-submissions"))
+            .authorization_bearer(&spk_token)
+            .json(&json!({
+                "topic_title": "Concurrent Talk B",
+                "speaker_bio": "Concurrent Bio B",
+                "save_as_default_bio": true
+            }));
+
+        let (res_a, res_b) = tokio::join!(req_a, req_b);
+        assert_eq!(res_a.status_code(), 201, "{}", res_a.text());
+        assert_eq!(res_b.status_code(), 201, "{}", res_b.text());
+
+        let me_after = json_body(
+            &request
+                .get("/api/v1/me")
+                .authorization_bearer(&spk_token)
+                .await
+                .text(),
+        );
+        let saved = me_after["default_speaker_bio"].as_str().unwrap_or_default();
+        assert!(
+            saved == "Concurrent Bio A" || saved == "Concurrent Bio B",
+            "unexpected default_speaker_bio: {me_after}"
+        );
+    })
+    .await;
+}

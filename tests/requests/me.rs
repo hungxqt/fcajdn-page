@@ -343,3 +343,149 @@ async fn me_login_and_password_change_include_active_avatar_and_verification_bad
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+async fn patch_me_updates_clears_and_normalizes_speaker_profile_fields() {
+    request::<App, _, _>(|request, ctx| async move {
+        let user = create_user(&ctx, "speaker-profile@example.com", TEST_PASSWORD, true).await;
+        let token = login(&request, "speaker-profile@example.com", TEST_PASSWORD).await;
+
+        let (st, initial_me) = me(&request, &token).await;
+        assert_eq!(st, 200);
+        assert!(initial_me["headline"].is_null());
+        assert!(initial_me["default_speaker_bio"].is_null());
+        assert!(initial_me["github_url"].is_null());
+        assert!(initial_me["linkedin_url"].is_null());
+        assert!(initial_me["website_url"].is_null());
+
+        let patched = request
+            .patch("/api/v1/me")
+            .authorization_bearer(&token)
+            .json(&json!({
+                "headline": "  Principal Engineer \n  ",
+                "default_speaker_bio": " Line 1\r\nLine 2 ",
+                "github_url": "HTTPS://github.com/rustacean",
+                "linkedin_url": "  https://linkedin.com/in/rustacean  ",
+                "website_url": "https://rustacean.dev"
+            }))
+            .await;
+        assert_eq!(patched.status_code(), 200, "{}", patched.text());
+        let body = json_body(&patched.text());
+        assert_eq!(body["headline"], "Principal Engineer");
+        assert_eq!(body["default_speaker_bio"], "Line 1\nLine 2");
+        assert_eq!(body["github_url"], "https://github.com/rustacean");
+        assert_eq!(body["linkedin_url"], "https://linkedin.com/in/rustacean");
+        assert_eq!(body["website_url"], "https://rustacean.dev");
+        let saved_updated_at = {
+            use sea_orm::EntityTrait;
+            event_platform::models::_entities::users::Entity::find_by_id(user.id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .updated_at
+        };
+
+        // Empty `{}` patch is a true no-op (does not clear fields or bump updated_at).
+        let noop = request
+            .patch("/api/v1/me")
+            .authorization_bearer(&token)
+            .json(&json!({}))
+            .await;
+        assert_eq!(noop.status_code(), 200, "{}", noop.text());
+        let noop_body = json_body(&noop.text());
+        assert_eq!(noop_body["headline"], "Principal Engineer");
+        assert_eq!(noop_body["github_url"], "https://github.com/rustacean");
+        let after_noop_updated_at = {
+            use sea_orm::EntityTrait;
+            event_platform::models::_entities::users::Entity::find_by_id(user.id)
+                .one(&ctx.db)
+                .await
+                .unwrap()
+                .unwrap()
+                .updated_at
+        };
+        assert_eq!(saved_updated_at, after_noop_updated_at);
+
+        // Clearing via explicit null, empty string, and whitespace-only keeps untouched fields intact.
+        let cleared = request
+            .patch("/api/v1/me")
+            .authorization_bearer(&token)
+            .json(&json!({
+                "headline": null,
+                "github_url": "",
+                "website_url": "   "
+            }))
+            .await;
+        assert_eq!(cleared.status_code(), 200, "{}", cleared.text());
+        let cleared_body = json_body(&cleared.text());
+        assert!(cleared_body["headline"].is_null());
+        assert!(cleared_body["github_url"].is_null());
+        assert!(cleared_body["website_url"].is_null());
+        assert_eq!(cleared_body["default_speaker_bio"], "Line 1\nLine 2");
+        assert_eq!(
+            cleared_body["linkedin_url"],
+            "https://linkedin.com/in/rustacean"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn patch_me_rejects_invalid_speaker_profile_urls_and_lengths() {
+    request::<App, _, _>(|request, ctx| async move {
+        let _user = create_user(&ctx, "invalid-profile@example.com", TEST_PASSWORD, true).await;
+        let token = login(&request, "invalid-profile@example.com", TEST_PASSWORD).await;
+
+        let cases = [
+            (
+                json!({ "github_url": "http://github.com/insecure" }),
+                "github_url",
+            ),
+            (
+                json!({ "linkedin_url": "javascript:alert(1)" }),
+                "linkedin_url",
+            ),
+            (json!({ "website_url": "ftp://example.com" }), "website_url"),
+            (
+                json!({ "website_url": "https://not a valid url" }),
+                "website_url",
+            ),
+            (json!({ "headline": "a".repeat(161) }), "headline"),
+            (
+                json!({ "default_speaker_bio": "b".repeat(2001) }),
+                "default_speaker_bio",
+            ),
+            (
+                json!({ "github_url": format!("https://github.com/{}", "c".repeat(500)) }),
+                "github_url",
+            ),
+        ];
+
+        for (payload, field) in cases {
+            let res = request
+                .patch("/api/v1/me")
+                .authorization_bearer(&token)
+                .json(&payload)
+                .await;
+            assert_eq!(res.status_code(), 400, "{payload}: {}", res.text());
+            let body = json_body(&res.text());
+            assert_eq!(body["error"], "validation_failed", "{body}");
+            assert!(
+                body["errors"][field].is_array(),
+                "expected field error on {field}: {body}"
+            );
+        }
+
+        // NUL byte rejected with 400.
+        let nul = request
+            .patch("/api/v1/me")
+            .authorization_bearer(&token)
+            .json(&json!({ "headline": "bad\u{0000}headline" }))
+            .await;
+        assert_eq!(nul.status_code(), 400, "{}", nul.text());
+    })
+    .await;
+}

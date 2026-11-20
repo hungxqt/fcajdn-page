@@ -45,6 +45,8 @@ export function SubmissionForm({
   onSubmit,
   onCancel,
   fallback,
+  showSaveAsDefaultBio = false,
+  defaultBioPrefilled = false,
 }: {
   initialValues?: Partial<SubmissionFormInitialValues>;
   submitLabel: string;
@@ -54,11 +56,14 @@ export function SubmissionForm({
   onSubmit: (payload: SubmissionPayload) => Promise<void> | void;
   onCancel?: () => void;
   fallback?: SubmissionFallbackOptions;
+  showSaveAsDefaultBio?: boolean;
+  defaultBioPrefilled?: boolean;
 }) {
   const [topicTitle, setTopicTitle] = useState(initialValues?.topic_title ?? '');
   const [topicDescription, setTopicDescription] = useState(initialValues?.topic_description ?? '');
   const [speakerBio, setSpeakerBio] = useState(initialValues?.speaker_bio ?? '');
   const [tagsRaw, setTagsRaw] = useState(initialValues?.tagsRaw ?? '');
+  const [saveAsDefaultBio, setSaveAsDefaultBio] = useState(false);
   const [durationStr, setDurationStr] = useState(initialValues?.estimated_duration_minutes ?? '');
   const [notesToAdmin, setNotesToAdmin] = useState(initialValues?.notes_to_admin ?? '');
   const [speakerShareSlides, setSpeakerShareSlides] = useState(
@@ -124,6 +129,9 @@ export function SubmissionForm({
       estimated_duration_minutes: durationNum,
       notes_to_admin: notesToAdmin.trim() || null,
       speaker_share_slides: speakerShareSlides,
+      ...(showSaveAsDefaultBio && saveAsDefaultBio && speakerBio.trim()
+        ? { save_as_default_bio: true }
+        : {}),
       ...(fallback
         ? {
             attendee_fallback_requested: fallbackRequested,
@@ -166,8 +174,26 @@ export function SubmissionForm({
         value={speakerBio}
         onChange={(e) => setSpeakerBio(e.target.value)}
         error={mergedErrors.speaker_bio}
-        hint="Hiển thị công khai cạnh bài nói sau khi được duyệt."
+        hint={
+          defaultBioPrefilled
+            ? 'Đã điền sẵn từ hồ sơ diễn giả mặc định của bạn. Bạn có thể chỉnh riêng cho sự kiện này.'
+            : 'Hiển thị công khai cạnh bài nói sau khi được duyệt.'
+        }
       />
+
+      {showSaveAsDefaultBio ? (
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={saveAsDefaultBio}
+            disabled={!speakerBio.trim()}
+            onChange={(e) => setSaveAsDefaultBio(e.target.checked)}
+          />
+          <span className="text-sm">
+            Lưu tiểu sử này làm tiểu sử diễn giả mặc định cho các sự kiện sau
+          </span>
+        </label>
+      ) : null}
 
       <div className="grid-2">
         <TextInput

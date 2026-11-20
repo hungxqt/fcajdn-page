@@ -23,6 +23,7 @@ pub mod rate_limiter;
 pub mod registrations;
 pub mod seo;
 pub mod speaker_submissions;
+pub mod speakers;
 pub mod submission_files;
 pub mod tokens;
 pub mod totp_mfa;

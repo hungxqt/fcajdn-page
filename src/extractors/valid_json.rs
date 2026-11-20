@@ -292,6 +292,16 @@ pub fn single_line_double_option<'de, D: Deserializer<'de>>(
     single_line_opt(d).map(Some)
 }
 
+/// Optional [`single_line_nonempty_opt`] preserving absent (`None`) vs explicit clear (`Some(None)`).
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn single_line_nonempty_double_option<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    single_line_nonempty_opt(d).map(Some)
+}
+
 /// Every item of a list, [`single_line`].
 ///
 /// # Errors
@@ -341,6 +351,16 @@ pub fn multi_line_nonempty_opt<'de, D: Deserializer<'de>>(
     d: D,
 ) -> Result<Option<String>, D::Error> {
     Ok(multi_line_opt(d)?.filter(|s| !s.is_empty()))
+}
+
+/// Optional [`multi_line_nonempty_opt`] preserving absent (`None`) vs explicit clear (`Some(None)`).
+///
+/// # Errors
+/// Fails on a non-string or a NUL character.
+pub fn multi_line_nonempty_double_option<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Option<Option<String>>, D::Error> {
+    multi_line_nonempty_opt(d).map(Some)
 }
 
 /// [`multi_line`] for PATCH fields that cannot be cleared (`null` is an error).
@@ -544,5 +564,44 @@ mod tests {
     #[test]
     fn non_string_is_rejected() {
         assert!(serde_json::from_str::<Dto>(r#"{"email":1,"name":"x"}"#).is_err());
+    }
+
+    #[derive(Debug, Deserialize, PartialEq)]
+    struct NonemptyPatchDto {
+        #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+        headline: Option<Option<String>>,
+        #[serde(default, deserialize_with = "multi_line_nonempty_double_option")]
+        bio: Option<Option<String>>,
+    }
+
+    #[test]
+    fn nonempty_double_option_handles_absent_null_empty_control_and_values() {
+        let absent: NonemptyPatchDto = serde_json::from_str(r"{}").unwrap();
+        assert_eq!(absent.headline, None);
+        assert_eq!(absent.bio, None);
+
+        let nulls: NonemptyPatchDto =
+            serde_json::from_str(r#"{"headline":null,"bio":null}"#).unwrap();
+        assert_eq!(nulls.headline, Some(None));
+        assert_eq!(nulls.bio, Some(None));
+
+        let empties: NonemptyPatchDto =
+            serde_json::from_str(r#"{"headline":"","bio":""}"#).unwrap();
+        assert_eq!(empties.headline, Some(None));
+        assert_eq!(empties.bio, Some(None));
+
+        let blank_ctrl: NonemptyPatchDto =
+            serde_json::from_str(r#"{"headline":" \u0007\n\t ","bio":" \r\n\t "}"#).unwrap();
+        assert_eq!(blank_ctrl.headline, Some(None));
+        assert_eq!(blank_ctrl.bio, Some(None));
+
+        let valid: NonemptyPatchDto =
+            serde_json::from_str(r#"{"headline":"  Staff Eng\n  ","bio":" Line 1\r\nLine 2 "}"#)
+                .unwrap();
+        assert_eq!(valid.headline, Some(Some("Staff Eng".to_string())));
+        assert_eq!(valid.bio, Some(Some("Line 1\nLine 2".to_string())));
+
+        assert!(serde_json::from_str::<NonemptyPatchDto>(r#"{"headline":"a\u0000b"}"#).is_err());
+        assert!(serde_json::from_str::<NonemptyPatchDto>(r#"{"bio":"a\u0000b"}"#).is_err());
     }
 }

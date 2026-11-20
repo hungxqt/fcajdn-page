@@ -89,6 +89,7 @@ impl Hooks for App {
             .add_route(controllers::seo::routes())
             .add_route(controllers::announcements::admin_routes())
             .add_route(controllers::announcements::event_routes())
+            .add_route(controllers::speakers::routes())
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
             .add_route(controllers::event_banners::routes(ctx))

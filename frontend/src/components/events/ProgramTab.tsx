@@ -1,5 +1,8 @@
 import { useRef, useState } from 'react';
-import { Clock, Download, FileText, MapPin, Mic } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Clock, Download, ExternalLink, FileText, MapPin } from 'lucide-react';
+import { PublicSpeakerAvatar } from '../speakers/PublicSpeakerAvatar';
+import { toSafeHttpsHref } from '../../lib/validation';
 import { Badge, Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { EmptyState, LoadingState } from '../ui/Feedback';
@@ -150,9 +153,50 @@ export function ProgramTab({
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h3 className="program-item-title">{item.topic_title}</h3>
-            <div className="flex items-center gap-2 mt-2 text-sm font-medium">
-              <Mic size={14} aria-hidden="true" />
-              <span>{item.speaker.name}</span>
+            <div className="flex items-center gap-3 mt-2 text-sm font-medium flex-wrap">
+              <PublicSpeakerAvatar
+                name={item.speaker.name}
+                avatarUrl={item.speaker.avatar_url}
+                size="sm"
+              />
+              <div>
+                {item.speaker.has_portfolio ? (
+                  <Link
+                    to={`/speakers/${encodeURIComponent(item.speaker.id)}`}
+                    className="link-underline"
+                  >
+                    {item.speaker.name}
+                  </Link>
+                ) : (
+                  <span>{item.speaker.name}</span>
+                )}
+                {item.speaker.headline ? (
+                  <div className="text-xs text-subtle">{item.speaker.headline}</div>
+                ) : null}
+              </div>
+              {(() => {
+                const links = [
+                  { key: 'github', label: 'GitHub', href: toSafeHttpsHref(item.speaker.github_url) },
+                  { key: 'linkedin', label: 'LinkedIn', href: toSafeHttpsHref(item.speaker.linkedin_url) },
+                  { key: 'website', label: 'Website', href: toSafeHttpsHref(item.speaker.website_url) },
+                ].filter((l): l is { key: string; label: string; href: string } => Boolean(l.href));
+                return links.length > 0 ? (
+                  <div className="speaker-links-row">
+                    {links.map((l) => (
+                      <a
+                        key={l.key}
+                        href={l.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="speaker-link-pill"
+                      >
+                        {l.label}
+                        <ExternalLink size={11} aria-hidden="true" />
+                      </a>
+                    ))}
+                  </div>
+                ) : null;
+              })()}
             </div>
           </div>
         </div>

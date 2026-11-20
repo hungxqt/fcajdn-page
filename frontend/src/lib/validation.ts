@@ -115,3 +115,80 @@ export function validateReviewNote(note: string, required: boolean): string | nu
   }
   return null;
 }
+
+export const HEADLINE_MAX_LENGTH = 160;
+export const SPEAKER_BIO_MAX_LENGTH = 2000;
+export const PROFILE_URL_MAX_LENGTH = 512;
+
+export function validateHeadline(value: string): string | null {
+  if (value.includes('\0')) {
+    return 'Tiêu đề giới thiệu chứa ký tự không hợp lệ.';
+  }
+  const trimmed = value.trim();
+  if (trimmed && countChars(trimmed) > HEADLINE_MAX_LENGTH) {
+    return `Tiêu đề giới thiệu tối đa ${HEADLINE_MAX_LENGTH} ký tự.`;
+  }
+  return null;
+}
+
+export function validateSpeakerBio(value: string): string | null {
+  if (value.includes('\0')) {
+    return 'Tiểu sử diễn giả chứa ký tự không hợp lệ.';
+  }
+  const trimmed = value.trim();
+  if (trimmed && countChars(trimmed) > SPEAKER_BIO_MAX_LENGTH) {
+    return `Tiểu sử diễn giả tối đa ${SPEAKER_BIO_MAX_LENGTH} ký tự.`;
+  }
+  return null;
+}
+
+/**
+ * Validates an optional external profile URL requiring strict `https://` scheme and max length 512.
+ * Empty / whitespace-only input is considered cleared (valid).
+ */
+export function validateHttpsProfileUrl(value: string, label = 'Liên kết'): string | null {
+  if (value.includes('\0')) {
+    return `${label} chứa ký tự không hợp lệ.`;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (countChars(trimmed) > PROFILE_URL_MAX_LENGTH) {
+    return `${label} tối đa ${PROFILE_URL_MAX_LENGTH} ký tự.`;
+  }
+  if (/\s/.test(trimmed) || !/^https:\/\//i.test(trimmed)) {
+    return `${label} phải là URL hợp lệ bắt đầu bằng https://.`;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return `${label} phải là URL hợp lệ bắt đầu bằng https://.`;
+    }
+    return null;
+  } catch {
+    return `${label} không đúng định dạng URL https://.`;
+  }
+}
+
+/**
+ * Sanitizes external speaker profile URLs before rendering into `<a href>`.
+ * Returns `null` for non-https schemes (`http:`, `javascript:`, `data:`, malformed, or > 512 chars).
+ */
+export function toSafeHttpsHref(value: string | null | undefined): string | null {
+  if (typeof value !== 'string' || value.includes('\0')) return null;
+  const trimmed = value.trim();
+  if (!trimmed || countChars(trimmed) > PROFILE_URL_MAX_LENGTH || /\s/.test(trimmed)) {
+    return null;
+  }
+  if (!/^https:\/\//i.test(trimmed)) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' || !parsed.hostname) {
+      return null;
+    }
+    return parsed.href;
+  } catch {
+    return null;
+  }
+}

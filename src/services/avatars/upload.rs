@@ -744,44 +744,13 @@ pub async fn remove_avatar(
     })
 }
 
-/// Handle `GET /api/v1/users/{user_id}/avatar/{avatar_id}` (API-56, design 4.6, 8.13).
-pub async fn fetch_avatar_bytes(
+/// Read and validate stored avatar bytes for an already-authorized owner/avatar pair.
+pub(crate) async fn read_stored_avatar_bytes(
     ctx: &AppContext,
-    actor: &Actor,
-    actor_email_verified: bool,
-    target_user_pid_raw: &str,
-    avatar_pid_raw: &str,
+    settings: &AppSettings,
+    owner: &users::Model,
+    avatar: &user_avatars::Model,
 ) -> Result<AvatarDownload, AppError> {
-    let settings = AppSettings::get(ctx).map_err(|e| AppError::Internal(e.to_string()))?;
-    if actor.status != AccountStatus::Active {
-        return Err(AppError::AccountSuspended);
-    }
-    if !actor_email_verified {
-        return Err(AppError::EmailNotVerified);
-    }
-
-    let owner_pid = Uuid::parse_str(target_user_pid_raw).map_err(|_| AppError::NotFound)?;
-    let avatar_pid = Uuid::parse_str(avatar_pid_raw).map_err(|_| AppError::NotFound)?;
-
-    let owner = users::Model::find_by_pid(&ctx.db, &owner_pid.to_string()).await?;
-    if !actor.is_admin() && actor.id != owner.id {
-        return Err(AppError::NotFound);
-    }
-
-    let avatar = user_avatars::Model::find_by_pid_and_user(&ctx.db, avatar_pid, owner.id)
-        .await?
-        .ok_or(AppError::NotFound)?;
-
-    if !policies::can_view_avatar(
-        actor,
-        actor_email_verified,
-        owner.id,
-        avatar.user_id,
-        &avatar.status,
-    ) {
-        return Err(AppError::NotFound);
-    }
-
     let object_key = avatar.object_key.as_deref().ok_or_else(|| {
         AppError::Internal(format!(
             "active avatar row {} has NULL object_key",
@@ -851,6 +820,47 @@ pub async fn fetch_avatar_bytes(
     }
 
     Ok(AvatarDownload { bytes })
+}
+
+/// Handle `GET /api/v1/users/{user_id}/avatar/{avatar_id}` (API-56, design 4.6, 8.13).
+pub async fn fetch_avatar_bytes(
+    ctx: &AppContext,
+    actor: &Actor,
+    actor_email_verified: bool,
+    target_user_pid_raw: &str,
+    avatar_pid_raw: &str,
+) -> Result<AvatarDownload, AppError> {
+    let settings = AppSettings::get(ctx).map_err(|e| AppError::Internal(e.to_string()))?;
+    if actor.status != AccountStatus::Active {
+        return Err(AppError::AccountSuspended);
+    }
+    if !actor_email_verified {
+        return Err(AppError::EmailNotVerified);
+    }
+
+    let owner_pid = Uuid::parse_str(target_user_pid_raw).map_err(|_| AppError::NotFound)?;
+    let avatar_pid = Uuid::parse_str(avatar_pid_raw).map_err(|_| AppError::NotFound)?;
+
+    let owner = users::Model::find_by_pid(&ctx.db, &owner_pid.to_string()).await?;
+    if !actor.is_admin() && actor.id != owner.id {
+        return Err(AppError::NotFound);
+    }
+
+    let avatar = user_avatars::Model::find_by_pid_and_user(&ctx.db, avatar_pid, owner.id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+
+    if !policies::can_view_avatar(
+        actor,
+        actor_email_verified,
+        owner.id,
+        avatar.user_id,
+        &avatar.status,
+    ) {
+        return Err(AppError::NotFound);
+    }
+
+    read_stored_avatar_bytes(ctx, &settings, &owner, &avatar).await
 }
 
 /// Handle `POST /api/v1/me/avatar/uploads/{attempt_id}/abandon` (API-60, design 8.18.5).

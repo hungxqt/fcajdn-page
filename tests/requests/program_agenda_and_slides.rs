@@ -816,3 +816,270 @@ async fn api16_agenda_ordering_and_api75_confirmed_participant_slide_download_ma
     })
     .await;
 }
+
+#[tokio::test]
+#[serial]
+#[allow(clippy::too_many_lines)]
+async fn q45b_and_q61_program_filters_suspended_speakers_batches_avatars_and_protects_api75() {
+    let _guard = EnvGuard::minio_test();
+    request::<App, _, _>(|request, ctx| async move {
+        use axum::http::{header, HeaderName, HeaderValue};
+        use event_platform::models::_entities::user_avatars;
+        use image::{codecs::png::PngEncoder, ColorType, ImageEncoder};
+        use std::path::Path;
+
+        let http = reqwest::Client::new();
+        let admin = create_admin(&ctx, "f18-q45-adm@example.test").await;
+        let admin_token = login(&request, &admin.email, TEST_PASSWORD).await;
+
+        let s1 = create_user(&ctx, "f18-q45-s1@example.test", TEST_PASSWORD, true).await;
+        let s1_token = login(&request, &s1.email, TEST_PASSWORD).await;
+        let s2 = create_user(&ctx, "f18-q45-s2@example.test", TEST_PASSWORD, true).await;
+        let s2_token = login(&request, &s2.email, TEST_PASSWORD).await;
+        let s3 = create_user(&ctx, "f18-q45-s3@example.test", TEST_PASSWORD, true).await;
+        let s3_token = login(&request, &s3.email, TEST_PASSWORD).await;
+        let att = create_user(&ctx, "f18-q45-att@example.test", TEST_PASSWORD, true).await;
+        let att_token = login(&request, &att.email, TEST_PASSWORD).await;
+
+        // Upload avatar + profile defaults for s1.
+        let mut rgb = vec![120u8; 64 * 64 * 3];
+        rgb[0] = 240;
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png)
+            .write_image(&rgb, 64, 64, ColorType::Rgb8.into())
+            .unwrap();
+        let boundary = "----Q61AvatarBoundary";
+        let mut mp = Vec::new();
+        mp.extend_from_slice(
+            format!(
+                "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\nContent-Type: image/png\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        mp.extend_from_slice(&png);
+        mp.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+        let av_resp = request
+            .put("/api/v1/me/avatar")
+            .add_header(
+                header::AUTHORIZATION,
+                HeaderValue::from_str(&format!("Bearer {s1_token}")).unwrap(),
+            )
+            .add_header(header::IF_MATCH, HeaderValue::from_static("\"avatar-0\""))
+            .add_header(
+                HeaderName::from_static("upload-attempt-id"),
+                HeaderValue::from_str(&Uuid::new_v4().to_string()).unwrap(),
+            )
+            .content_type(&format!("multipart/form-data; boundary={boundary}"))
+            .bytes(axum::body::Bytes::from(mp))
+            .await;
+        assert_eq!(av_resp.status_code(), 200, "{}", av_resp.text());
+        let av_pid = json_body(&av_resp.text())["avatar"]["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        request
+            .patch("/api/v1/me")
+            .authorization_bearer(&s1_token)
+            .json(&json!({
+                "headline": "Staff Engineer",
+                "default_speaker_bio": "Fallback user default bio",
+                "github_url": "https://github.com/staff-eng",
+                "linkedin_url": "https://linkedin.com/in/staff-eng",
+                "website_url": "https://staff.dev"
+            }))
+            .await
+            .assert_status_ok();
+
+        let fmt = |t: chrono::DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
+        let now = Utc::now();
+        let ev_pid = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", &format!("'{}'", fmt(now + Duration::days(3)))),
+                ("ends_at", &format!("'{}'", fmt(now + Duration::days(4)))),
+                ("max_speakers", "10"),
+            ],
+        )
+        .await;
+        let ev_row = row(&ctx, &ev_pid).await;
+
+        // Second published event so s1 has another approved public talk even if `ev_pid` is cancelled.
+        let ev_other = insert_event(
+            &ctx,
+            admin.id,
+            "published",
+            &[
+                ("starts_at", &format!("'{}'", fmt(now + Duration::days(9)))),
+                ("ends_at", &format!("'{}'", fmt(now + Duration::days(10)))),
+                ("max_speakers", "5"),
+            ],
+        )
+        .await;
+        let s1_other_sub = request
+            .post(&format!("/api/v1/events/{ev_other}/speaker-submissions"))
+            .authorization_bearer(&s1_token)
+            .json(&json!({ "topic_title": "Other Conf Talk" }))
+            .await
+            .json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        request
+            .post(&format!(
+                "/api/v1/admin/speaker-submissions/{s1_other_sub}/approve"
+            ))
+            .authorization_bearer(&admin_token)
+            .json(&json!({}))
+            .await
+            .assert_status_ok();
+
+        execute(
+            &ctx,
+            &registration_insert_sql(ev_row.id, att.id, &[("status", "'registered'")]),
+            vec![],
+        )
+        .await;
+
+        // Submit s1 (no session bio -> falls back to user default bio), s3 (suspended later, display_order=2), s2 (display_order=3).
+        let sub1 = request
+            .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
+            .authorization_bearer(&s1_token)
+            .json(&json!({ "topic_title": "Talk 1" }))
+            .await
+            .json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let sub3 = request
+            .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
+            .authorization_bearer(&s3_token)
+            .json(&json!({ "topic_title": "Talk 3 (Suspended)", "speaker_share_slides": true }))
+            .await
+            .json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let sub2 = request
+            .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
+            .authorization_bearer(&s2_token)
+            .json(&json!({ "topic_title": "Talk 2", "speaker_bio": "Session-specific bio" }))
+            .await
+            .json::<Value>()["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        for (i, sub_pid) in [(&sub1, 1), (&sub3, 2), (&sub2, 3)].into_iter().map(|(s, o)| (o, s)) {
+            request
+                .post(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub_pid}/approve"
+                ))
+                .authorization_bearer(&admin_token)
+                .json(&json!({}))
+                .await
+                .assert_status_ok();
+            request
+                .patch(&format!(
+                    "/api/v1/admin/speaker-submissions/{sub_pid}/schedule"
+                ))
+                .authorization_bearer(&admin_token)
+                .json(&json!({
+                    "display_order": i,
+                    "admin_share_slides_approved": false
+                }))
+                .await
+                .assert_status_ok();
+        }
+        let _f3 = upload_active_pdf(&request, &http, &s3_token, &sub3, "s3.pdf", "S3-PDF").await;
+        request
+            .patch(&format!("/api/v1/admin/speaker-submissions/{sub3}/schedule"))
+            .authorization_bearer(&admin_token)
+            .json(&json!({ "display_order": 2, "admin_share_slides_approved": true }))
+            .await
+            .assert_status_ok();
+
+        // Start event and suspend s3.
+        execute(
+            &ctx,
+            "UPDATE events SET starts_at = now() - interval '1 hour', ends_at = now() + interval '5 hours' WHERE id = $1",
+            vec![ev_row.id.into()],
+        )
+        .await;
+        request
+            .post(&format!("/api/v1/admin/users/{}/suspend", s3.pid))
+            .authorization_bearer(&admin_token)
+            .json(&json!({ "reason": "suspend in program" }))
+            .await
+            .assert_status_ok();
+
+        // approved_speaker_count on events remains 3!
+        assert_eq!(row(&ctx, &ev_pid).await.approved_speaker_count, 3);
+
+        // Q45(b): SQL-level filtering before `fetch_page` -> page=1&page_size=2 returns BOTH active talks (s1, s2), total_items=2.
+        let prog = request
+            .get(&format!("/api/v1/events/{ev_pid}/program?page=1&page_size=2"))
+            .await;
+        assert_eq!(prog.status_code(), 200, "{}", prog.text());
+        let prog_body = json_body(&prog.text());
+        assert_eq!(prog_body["meta"]["total_items"], 2);
+        let items = prog_body["data"].as_array().unwrap();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["submission_id"], sub1);
+        assert_eq!(items[0]["speaker"]["headline"], "Staff Engineer");
+        assert_eq!(items[0]["speaker"]["bio"], "Fallback user default bio");
+        assert_eq!(
+            items[0]["speaker"]["avatar_url"],
+            format!("/api/v1/speakers/{}/avatar/{}", s1.pid, av_pid)
+        );
+        assert_eq!(items[0]["speaker"]["github_url"], "https://github.com/staff-eng");
+        assert_eq!(items[0]["speaker"]["has_portfolio"], true);
+
+        assert_eq!(items[1]["submission_id"], sub2);
+        assert_eq!(items[1]["speaker"]["bio"], "Session-specific bio");
+        assert!(items[1]["speaker"]["avatar_url"].is_null());
+        assert_eq!(items[1]["speaker"]["has_portfolio"], true);
+
+        // API-75 fails with 404 when the speaker (`s3`) is suspended!
+        for tok in [&att_token, &admin_token] {
+            let dl_susp = request
+                .get(&format!(
+                    "/api/v1/events/{ev_pid}/program/{sub3}/slides/download-url"
+                ))
+                .authorization_bearer(tok)
+                .await;
+            assert_eq!(dl_susp.status_code(), 404, "{}", dl_susp.text());
+        }
+
+        // On Cancelled event, `has_portfolio` is true only for s1 (has talk on `ev_other`), false for s2.
+        execute(
+            &ctx,
+            "UPDATE events SET status = 'cancelled', cancelled_at = now(), cancellation_reason = 'Cancelled for program test' WHERE id = $1",
+            vec![ev_row.id.into()],
+        )
+        .await;
+        let prog_canc = json_body(
+            &request
+                .get(&format!("/api/v1/events/{ev_pid}/program"))
+                .await
+                .text(),
+        );
+        assert_eq!(prog_canc["data"][0]["speaker"]["has_portfolio"], true);
+        assert_eq!(prog_canc["data"][1]["speaker"]["has_portfolio"], false);
+
+        for r in user_avatars::Entity::find()
+            .filter(user_avatars::Column::UserId.eq(s1.id))
+            .all(&ctx.db)
+            .await
+            .unwrap_or_default()
+        {
+            if let Some(key) = r.object_key {
+                let _ = ctx.storage.delete(Path::new(&key)).await;
+            }
+        }
+        cleanup_submission_objects(&ctx).await;
+    })
+    .await;
+}

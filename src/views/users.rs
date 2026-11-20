@@ -203,6 +203,11 @@ pub struct UserView {
     pub mfa_enabled_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mfa_recovery_codes_remaining: Option<u32>,
+    pub headline: Option<String>,
+    pub default_speaker_bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
 }
 
 /// Response of `POST /api/v1/me/email-change` (`API-87`).
@@ -249,6 +254,11 @@ impl UserView {
             mfa_enabled: user.mfa_enabled_at.is_some(),
             mfa_enabled_at: user.mfa_enabled_at.map(rfc3339),
             mfa_recovery_codes_remaining: None,
+            headline: user.headline.clone(),
+            default_speaker_bio: user.default_speaker_bio.clone(),
+            github_url: user.github_url.clone(),
+            linkedin_url: user.linkedin_url.clone(),
+            website_url: user.website_url.clone(),
         }
     }
 

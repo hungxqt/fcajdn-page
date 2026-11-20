@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use chrono::Utc;
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::NullOrdering, ColumnTrait, ConnectionTrait, EntityTrait, Order, QueryFilter,
-    QueryOrder,
+    sea_query::NullOrdering, ColumnTrait, ConnectionTrait, EntityTrait, JoinType, Order,
+    QueryFilter, QueryOrder, QuerySelect, RelationTrait,
 };
 use uuid::Uuid;
 
@@ -21,6 +21,7 @@ use crate::{
         event_participations::Model as ParticipationModel,
         events::{EventFilter, EventStatus, ListScope, Model},
         speaker_submission_files::Model as SubmissionFileModel,
+        speaker_submissions as speaker_submissions_model, user_avatars,
     },
     services::{
         fetch_page,
@@ -478,7 +479,13 @@ pub struct PublicProgramRow {
     pub display_order: i32,
     pub speaker_pid: Uuid,
     pub speaker_name: String,
+    pub speaker_headline: Option<String>,
     pub speaker_bio: Option<String>,
+    pub speaker_avatar_url: Option<String>,
+    pub speaker_github_url: Option<String>,
+    pub speaker_linkedin_url: Option<String>,
+    pub speaker_website_url: Option<String>,
+    pub speaker_has_portfolio: bool,
     pub shared_slide: Option<PublicProgramSharedSlide>,
 }
 
@@ -506,9 +513,14 @@ pub async fn public_program(
     use crate::models::_entities::{event_participations, speaker_submissions, users};
     let select = speaker_submissions::Entity::find()
         .inner_join(event_participations::Entity)
+        .join(
+            JoinType::InnerJoin,
+            event_participations::Relation::Users.def(),
+        )
         .filter(event_participations::Column::EventId.eq(event.id))
         .filter(event_participations::Column::ParticipationType.eq("speaker"))
         .filter(event_participations::Column::Status.eq("approved"))
+        .filter(users::Column::Status.eq(AccountStatus::Active.as_str()))
         .order_by_with_nulls(
             speaker_submissions::Column::SessionStartsAt,
             Order::Asc,
@@ -552,12 +564,19 @@ pub async fn public_program(
         .await?;
     let user_ids: Vec<i64> = participations.iter().map(|p| p.user_id).collect();
     let users_map: HashMap<i64, users::Model> = users::Entity::find()
-        .filter(users::Column::Id.is_in(user_ids))
+        .filter(users::Column::Id.is_in(user_ids.clone()))
         .all(&ctx.db)
         .await?
         .into_iter()
         .map(|u| (u.id, u))
         .collect();
+    let avatars_map = user_avatars::Model::find_active_map_for_users(&ctx.db, &user_ids).await?;
+    let portfolio_user_ids = if event_status == EventStatus::Cancelled {
+        speaker_submissions_model::Model::find_ids_with_approved_public_talks(&ctx.db, &user_ids)
+            .await?
+    } else {
+        std::collections::HashSet::new()
+    };
     let part_map: HashMap<i64, &event_participations::Model> =
         participations.iter().map(|p| (p.id, p)).collect();
 
@@ -570,6 +589,10 @@ pub async fn public_program(
         .filter_map(|sub| {
             let part = part_map.get(&sub.participation_id)?;
             let user = users_map.get(&part.user_id)?;
+            let user_status = user.account_status().ok()?;
+            if !policies::is_public_program_entry(event_status, &part.status, user_status) {
+                return None;
+            }
             let active_file = active_files.get(&sub.id);
             let shared_slide = if policies::is_slide_shared_on_program(
                 event_status,
@@ -605,6 +628,31 @@ pub async fn public_program(
                 None
             };
 
+            let speaker_bio = sub
+                .speaker_bio
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .or_else(|| {
+                    user.default_speaker_bio
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(ToString::to_string)
+                });
+            let speaker_headline = user
+                .headline
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let speaker_avatar_url = avatars_map
+                .get(&user.id)
+                .map(|av| format!("/api/v1/speakers/{}/avatar/{}", user.pid, av.pid));
+            let speaker_has_portfolio =
+                event_status != EventStatus::Cancelled || portfolio_user_ids.contains(&user.id);
+
             Some(PublicProgramRow {
                 submission_pid: sub.pid,
                 topic_title: sub.topic_title,
@@ -617,7 +665,13 @@ pub async fn public_program(
                 display_order: sub.display_order,
                 speaker_pid: user.pid,
                 speaker_name: user.name.clone(),
-                speaker_bio: sub.speaker_bio,
+                speaker_headline,
+                speaker_bio,
+                speaker_avatar_url,
+                speaker_github_url: user.github_url.clone(),
+                speaker_linkedin_url: user.linkedin_url.clone(),
+                speaker_website_url: user.website_url.clone(),
+                speaker_has_portfolio,
                 shared_slide,
             })
         })

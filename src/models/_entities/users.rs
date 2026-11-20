@@ -55,6 +55,11 @@ pub struct Model {
     pub mfa_enabled_at: Option<DateTimeWithTimeZone>,
     pub mfa_challenge_token_hash: Option<String>,
     pub mfa_challenge_expires_at: Option<DateTimeWithTimeZone>,
+    pub headline: Option<String>,
+    pub default_speaker_bio: Option<String>,
+    pub github_url: Option<String>,
+    pub linkedin_url: Option<String>,
+    pub website_url: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

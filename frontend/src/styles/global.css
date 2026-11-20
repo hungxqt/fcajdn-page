@@ -1953,3 +1953,94 @@ textarea {
   padding-top: var(--space-3);
   border-top: 1px solid var(--border-hairline);
 }
+
+/* Wave 3 Finding 18: Public speaker avatar, social link pills & portfolio layout (CSP-safe, zero inline styles) */
+.speaker-avatar-frame {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: 9999px;
+  background-color: var(--bg-subtle, #f1f5f9);
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  color: var(--text-secondary, #334155);
+  font-weight: 600;
+  user-select: none;
+}
+
+.speaker-avatar--sm {
+  inline-size: 2rem;
+  block-size: 2rem;
+  font-size: 0.75rem;
+}
+
+.speaker-avatar--md {
+  inline-size: 2.75rem;
+  block-size: 2.75rem;
+  font-size: 0.875rem;
+}
+
+.speaker-avatar--lg {
+  inline-size: 5rem;
+  block-size: 5rem;
+  font-size: 1.5rem;
+}
+
+.speaker-avatar-img {
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.speaker-avatar-fallback {
+  line-height: 1;
+}
+
+.speaker-links-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.speaker-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding-inline: 0.625rem;
+  padding-block: 0.25rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border-subtle, #e2e8f0);
+  background-color: var(--bg-surface, #ffffff);
+  color: var(--text-primary, #0f172a);
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.speaker-link-pill:hover {
+  border-color: var(--accent, #2563eb);
+  text-decoration: underline;
+}
+
+.speaker-portfolio-hero {
+  display: flex;
+  align-items: flex-start;
+  gap: 1.25rem;
+  flex-wrap: wrap;
+}
+
+.speaker-portfolio-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+.speaker-char-counter {
+  font-size: 0.75rem;
+  color: var(--text-subtle, #64748b);
+  text-align: end;
+}

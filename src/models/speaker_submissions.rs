@@ -369,6 +369,168 @@ impl ActiveModel {
     }
 }
 
+/// Approved public speaker submission paired with its parent event (`API-105`).
+#[derive(Debug, Clone)]
+pub struct PortfolioTalkRow {
+    pub submission: Model,
+    pub event: super::_entities::events::Model,
+}
+
+impl Model {
+    /// Returns `true` when `user_id` holds at least one `approved` speaker submission on any
+    /// non-draft event (`published`, `completed`, or `cancelled`) — gates `API-106`.
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn has_approved_non_draft_speaker_talk<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> ModelResult<bool> {
+        use std::collections::HashSet;
+        let _ = HashSet::<i64>::new;
+        use super::_entities::{event_participations, events};
+        use super::events::EventStatus;
+        use sea_orm::{JoinType, QuerySelect, RelationTrait};
+
+        let found: Option<i64> = Entity::find()
+            .select_only()
+            .column(Column::Id)
+            .join(
+                JoinType::InnerJoin,
+                speaker_submissions::Relation::EventParticipations.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                event_participations::Relation::Events.def(),
+            )
+            .filter(event_participations::Column::UserId.eq(user_id))
+            .filter(event_participations::Column::ParticipationType.eq("speaker"))
+            .filter(event_participations::Column::Status.eq("approved"))
+            .filter(events::Column::Status.ne(EventStatus::Draft.as_str()))
+            .limit(1)
+            .into_tuple()
+            .one(db)
+            .await?;
+        Ok(found.is_some())
+    }
+
+    /// Batch-returns the subset of `user_ids` who have at least one `approved` speaker submission
+    /// on a `published` or `completed` event (used for `has_portfolio` on `Cancelled` events).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn find_ids_with_approved_public_talks<C: ConnectionTrait>(
+        db: &C,
+        user_ids: &[i64],
+    ) -> ModelResult<std::collections::HashSet<i64>> {
+        if user_ids.is_empty() {
+            return Ok(std::collections::HashSet::new());
+        }
+        use super::_entities::{event_participations, events};
+        use super::events::EventStatus;
+        use sea_orm::{JoinType, QuerySelect, RelationTrait};
+
+        let ids: Vec<i64> = Entity::find()
+            .select_only()
+            .column(event_participations::Column::UserId)
+            .distinct()
+            .join(
+                JoinType::InnerJoin,
+                speaker_submissions::Relation::EventParticipations.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                event_participations::Relation::Events.def(),
+            )
+            .filter(event_participations::Column::UserId.is_in(user_ids.iter().copied()))
+            .filter(event_participations::Column::ParticipationType.eq("speaker"))
+            .filter(event_participations::Column::Status.eq("approved"))
+            .filter(events::Column::Status.is_in([
+                EventStatus::Published.as_str(),
+                EventStatus::Completed.as_str(),
+            ]))
+            .into_tuple()
+            .all(db)
+            .await?;
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Lists all `approved` speaker submissions for `user_id` on `published` or `completed` events,
+    /// ordered newest event/session first (`events.starts_at DESC, COALESCE(session_starts_at, events.starts_at) DESC, id DESC`).
+    ///
+    /// # Errors
+    /// A database error.
+    pub async fn list_approved_public_portfolio_talks<C: ConnectionTrait>(
+        db: &C,
+        user_id: i64,
+    ) -> ModelResult<Vec<PortfolioTalkRow>> {
+        use std::collections::HashMap;
+
+        use super::_entities::{event_participations, events};
+        use super::events::EventStatus;
+        use sea_orm::{
+            sea_query::{Expr, Func},
+            JoinType, Order, QueryOrder, RelationTrait,
+        };
+
+        let effective_session_ts = Func::coalesce([
+            Expr::col((Entity, Column::SessionStartsAt)),
+            Expr::col((events::Entity, events::Column::StartsAt)),
+        ]);
+
+        let rows = Entity::find()
+            .join(
+                JoinType::InnerJoin,
+                speaker_submissions::Relation::EventParticipations.def(),
+            )
+            .join(
+                JoinType::InnerJoin,
+                event_participations::Relation::Events.def(),
+            )
+            .select_also(event_participations::Entity)
+            .filter(event_participations::Column::UserId.eq(user_id))
+            .filter(event_participations::Column::ParticipationType.eq("speaker"))
+            .filter(event_participations::Column::Status.eq("approved"))
+            .filter(events::Column::Status.is_in([
+                EventStatus::Published.as_str(),
+                EventStatus::Completed.as_str(),
+            ]))
+            .order_by_desc(events::Column::StartsAt)
+            .order_by(effective_session_ts, Order::Desc)
+            .order_by_desc(Column::Id)
+            .all(db)
+            .await?;
+
+        let event_ids: Vec<i64> = rows
+            .iter()
+            .filter_map(|(_, p)| p.as_ref().map(|part| part.event_id))
+            .collect();
+        if event_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let events_map: HashMap<i64, events::Model> = events::Entity::find()
+            .filter(events::Column::Id.is_in(event_ids))
+            .all(db)
+            .await?
+            .into_iter()
+            .map(|e| (e.id, e))
+            .collect();
+
+        Ok(rows
+            .into_iter()
+            .filter_map(|(sub, part)| {
+                let part = part?;
+                let event = events_map.get(&part.event_id)?.clone();
+                Some(PortfolioTalkRow {
+                    submission: sub,
+                    event,
+                })
+            })
+            .collect())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

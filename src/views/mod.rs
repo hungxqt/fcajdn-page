@@ -10,6 +10,7 @@ pub mod notifications;
 pub mod registrations;
 pub mod roster_csv;
 pub mod speaker_submissions;
+pub mod speakers;
 pub mod tickets;
 pub mod users;
 pub mod waitlist;

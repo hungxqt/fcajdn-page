@@ -108,6 +108,25 @@ function installFetchMock(role: 'guest' | 'user' | 'admin') {
     if (url === '/api/v1/events/ev-missing') {
       return jsonResp({ error: 'not_found', description: 'Không tìm thấy' }, 404);
     }
+    if (url === '/api/v1/speakers/spk-1') {
+      return jsonResp({
+        speaker: {
+          id: 'spk-1',
+          name: 'Lê Minh Khôi',
+          headline: 'Staff Systems Engineer',
+          bio: null,
+          avatar_url: null,
+          github_url: null,
+          linkedin_url: null,
+          website_url: null,
+        },
+        talks: [],
+        total_talks: 0,
+      });
+    }
+    if (url === '/api/v1/speakers/spk-missing') {
+      return jsonResp({ error: 'not_found', description: 'Không tìm thấy' }, 404);
+    }
     if (url.includes('/program')) return jsonResp(paginatedEmpty());
 
     if (url === '/api/v1/me/notification-preferences') {
@@ -415,6 +434,8 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     ['/events/ev-pub-1', 'Workshop Rust Cơ Bản — FCAJ Sharing'],
     ['/events/ev-canc-1', '[Đã hủy] Hội thảo Tạm Hoãn — FCAJ Sharing'],
     ['/events/ev-missing', 'Không tìm thấy sự kiện — FCAJ Sharing'],
+    ['/speakers/spk-1', 'Diễn giả: Lê Minh Khôi — FCAJ Sharing'],
+    ['/speakers/spk-missing', 'Không tìm thấy diễn giả — FCAJ Sharing'],
     ['/login', 'Đăng nhập — FCAJ Sharing'],
     ['/register', 'Đăng ký tài khoản — FCAJ Sharing'],
     ['/verify-email', 'Xác nhận email — FCAJ Sharing'],

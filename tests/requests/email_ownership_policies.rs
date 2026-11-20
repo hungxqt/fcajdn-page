@@ -221,10 +221,14 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
                 "avatar",
                 "avatar_version",
                 "created_at",
+                "default_speaker_bio",
                 "email",
                 "email_ownership",
                 "email_verified",
+                "github_url",
+                "headline",
                 "id",
+                "linkedin_url",
                 "mfa_enabled",
                 "mfa_enabled_at",
                 "name",
@@ -232,6 +236,7 @@ async fn api62_api63_api64_defaults_authz_and_cache_control() {
                 "role",
                 "status",
                 "verification",
+                "website_url",
             ]
         );
 

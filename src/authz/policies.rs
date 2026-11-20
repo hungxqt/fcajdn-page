@@ -218,10 +218,37 @@ pub fn can_revoke_extra_slot(admin: &Actor, beneficiary_user_id: i64) -> bool {
         && admin.id != beneficiary_user_id
 }
 
-/// Public program entries: non-draft event and approved speaker participation.
+/// Public program entries: non-draft event, approved speaker participation, and active speaker (`Q45(b)`).
 #[must_use]
-pub fn is_public_program_entry(event_status: EventStatus, participation_status: &str) -> bool {
-    event_status != EventStatus::Draft && participation_status == "approved"
+pub fn is_public_program_entry(
+    event_status: EventStatus,
+    participation_status: &str,
+    speaker_status: AccountStatus,
+) -> bool {
+    event_status != EventStatus::Draft
+        && participation_status == "approved"
+        && speaker_status == AccountStatus::Active
+}
+
+/// Public speaker portfolio (`API-105`): active account with at least one approved talk on a
+/// `published` or `completed` event.
+#[must_use]
+pub fn can_view_public_speaker_portfolio(
+    user_status: AccountStatus,
+    has_approved_public_talk: bool,
+) -> bool {
+    user_status == AccountStatus::Active && has_approved_public_talk
+}
+
+/// Public speaker avatar (`API-106`): active account, active avatar row, and at least one approved
+/// talk on a non-draft event (`published`, `completed`, or `cancelled`).
+#[must_use]
+pub fn can_view_public_speaker_avatar(
+    user_status: AccountStatus,
+    avatar_status: &str,
+    has_approved_non_draft_talk: bool,
+) -> bool {
+    user_status == AccountStatus::Active && avatar_status == "active" && has_approved_non_draft_talk
 }
 
 /// Managing presentation files (init, complete, delete): active owner while submission is
@@ -728,12 +755,46 @@ mod tests {
     fn public_program_entry_approved_and_non_draft() {
         for status in EVENT_STATUSES {
             for part_status in ["pending", "approved", "rejected", "withdrawn"] {
-                let expected = status != EventStatus::Draft && part_status == "approved";
+                for speaker_status in STATUSES {
+                    let expected = status != EventStatus::Draft
+                        && part_status == "approved"
+                        && speaker_status == AccountStatus::Active;
+                    assert_eq!(
+                        is_public_program_entry(status, part_status, speaker_status),
+                        expected,
+                        "{status:?} {part_status} {speaker_status:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn public_speaker_portfolio_and_avatar_truth_tables() {
+        for user_status in STATUSES {
+            for has_public_talk in [false, true] {
+                let expected = user_status == AccountStatus::Active && has_public_talk;
                 assert_eq!(
-                    is_public_program_entry(status, part_status),
+                    can_view_public_speaker_portfolio(user_status, has_public_talk),
                     expected,
-                    "{status:?} {part_status}"
+                    "portfolio {user_status:?} {has_public_talk}"
                 );
+            }
+            for avatar_status in ["pending", "active", "retired"] {
+                for has_non_draft_talk in [false, true] {
+                    let expected = user_status == AccountStatus::Active
+                        && avatar_status == "active"
+                        && has_non_draft_talk;
+                    assert_eq!(
+                        can_view_public_speaker_avatar(
+                            user_status,
+                            avatar_status,
+                            has_non_draft_talk
+                        ),
+                        expected,
+                        "avatar {user_status:?} {avatar_status} {has_non_draft_talk}"
+                    );
+                }
             }
         }
     }

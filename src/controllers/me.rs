@@ -14,11 +14,18 @@ use crate::{
     errors::AppError,
     extractors::{
         current_user::CurrentUser,
-        valid_json::{normalized_email, single_line_nonempty_opt, single_line_opt, ValidJson},
+        valid_json::{
+            https_required, multi_line_nonempty_double_option, normalized_email,
+            single_line_nonempty_double_option, single_line_nonempty_opt, single_line_opt,
+            ValidJson,
+        },
     },
     models::{
         user_avatars, user_recovery_codes,
-        users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
+        users::{
+            DEFAULT_SPEAKER_BIO_MAX_LENGTH, HEADLINE_MAX_LENGTH, NAME_MAX_LENGTH, NAME_MIN_LENGTH,
+            PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, PROFILE_URL_MAX_LENGTH,
+        },
     },
     services::{email_ownership_policies, identity, totp_mfa},
     settings::AppSettings,
@@ -36,15 +43,82 @@ const EMAIL_OWNERSHIP_REQUEST_MESSAGE: &str =
 const EMAIL_CHANGE_REQUEST_MESSAGE: &str =
     "Hướng dẫn xác nhận thay đổi email đã được gửi tới địa chỉ email mới của bạn.";
 
-#[derive(Deserialize, Validate)]
+#[derive(Debug, Default, Deserialize)]
 pub struct UpdateMeParams {
     #[serde(default, deserialize_with = "single_line_opt")]
+    pub name: Option<String>,
+    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+    pub headline: Option<Option<String>>,
+    #[serde(default, deserialize_with = "multi_line_nonempty_double_option")]
+    pub default_speaker_bio: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+    pub github_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+    pub linkedin_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_nonempty_double_option")]
+    pub website_url: Option<Option<String>>,
+}
+
+#[derive(Validate)]
+struct ValidatedUpdateMe<'a> {
     #[validate(length(
         min = NAME_MIN_LENGTH,
         max = NAME_MAX_LENGTH,
         message = "Tên phải từ 2 đến 100 ký tự."
     ))]
-    pub name: Option<String>,
+    name: Option<&'a str>,
+    #[validate(length(
+        min = 1,
+        max = HEADLINE_MAX_LENGTH,
+        message = "Tiêu đề giới thiệu không được vượt quá 160 ký tự."
+    ))]
+    headline: Option<&'a str>,
+    #[validate(length(
+        min = 1,
+        max = DEFAULT_SPEAKER_BIO_MAX_LENGTH,
+        message = "Tiểu sử diễn giả mặc định không được vượt quá 2000 ký tự."
+    ))]
+    default_speaker_bio: Option<&'a str>,
+    #[validate(
+        length(
+            max = PROFILE_URL_MAX_LENGTH,
+            message = "Liên kết GitHub không được vượt quá 512 ký tự."
+        ),
+        url(message = "Liên kết GitHub phải là một URL hợp lệ."),
+        custom(function = "https_required")
+    )]
+    github_url: Option<&'a str>,
+    #[validate(
+        length(
+            max = PROFILE_URL_MAX_LENGTH,
+            message = "Liên kết LinkedIn không được vượt quá 512 ký tự."
+        ),
+        url(message = "Liên kết LinkedIn phải là một URL hợp lệ."),
+        custom(function = "https_required")
+    )]
+    linkedin_url: Option<&'a str>,
+    #[validate(
+        length(
+            max = PROFILE_URL_MAX_LENGTH,
+            message = "Liên kết trang web không được vượt quá 512 ký tự."
+        ),
+        url(message = "Liên kết trang web phải là một URL hợp lệ."),
+        custom(function = "https_required")
+    )]
+    website_url: Option<&'a str>,
+}
+
+impl Validate for UpdateMeParams {
+    fn validate(&self) -> std::result::Result<(), validator::ValidationErrors> {
+        validator::Validate::validate(&ValidatedUpdateMe {
+            name: self.name.as_deref(),
+            headline: self.headline.as_ref().and_then(|v| v.as_deref()),
+            default_speaker_bio: self.default_speaker_bio.as_ref().and_then(|v| v.as_deref()),
+            github_url: self.github_url.as_ref().and_then(|v| v.as_deref()),
+            linkedin_url: self.linkedin_url.as_ref().and_then(|v| v.as_deref()),
+            website_url: self.website_url.as_ref().and_then(|v| v.as_deref()),
+        })
+    }
 }
 
 /// No `Debug` derive: holds passwords.
@@ -175,7 +249,19 @@ async fn update(
     ValidJson(params): ValidJson<UpdateMeParams>,
 ) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
-    let user = identity::update_profile(&ctx, &current.actor, params.name).await?;
+    let user = identity::update_profile(
+        &ctx,
+        &current.actor,
+        identity::ProfilePatch {
+            name: params.name,
+            headline: params.headline,
+            default_speaker_bio: params.default_speaker_bio,
+            github_url: params.github_url,
+            linkedin_url: params.linkedin_url,
+            website_url: params.website_url,
+        },
+    )
+    .await?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
     format::json(UserView::with_avatar_and_ttl(
         &user,

@@ -28,9 +28,11 @@ import type {
   ParticipantAnnouncementView,
   SendTestEmailPayload,
   SendTestEmailView,
+  SpeakerPortfolioView,
   SpeakerSubmissionView,
   TotpEnableResponse,
   TotpSetupResponse,
+  UpdateMeProfilePayload,
   UserView,
 } from '../types/api';
 
@@ -1076,6 +1078,17 @@ export function disableTotpMfa(payload: {
 }
 
 // ============================================================================
+// Wave 3 Finding 18: Speaker Profile Defaults & Public Portfolio
+// ============================================================================
+
+export function updateMyProfile(payload: UpdateMeProfilePayload): Promise<UserView> {
+  return apiFetch<UserView>('/api/v1/me', {
+    method: 'PATCH',
+    body: payload,
+  });
+}
+
+// ============================================================================
 // Wave 3: Targeted Organizer Event Announcements & Participant Broadcasts (Finding 15)
 // ============================================================================
 
@@ -1117,5 +1130,15 @@ export function listEventAnnouncements(
       query: { page: params?.page, page_size: params?.page_size },
       signal: params?.signal,
     },
+  );
+}
+
+export function getSpeakerPortfolio(
+  speakerId: string,
+  signal?: AbortSignal,
+): Promise<SpeakerPortfolioView> {
+  return apiFetch<SpeakerPortfolioView>(
+    `/api/v1/speakers/${encodeURIComponent(speakerId)}`,
+    { signal },
   );
 }

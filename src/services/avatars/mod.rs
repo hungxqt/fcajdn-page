@@ -15,6 +15,7 @@ pub use cleanup::{run_cleanup, run_inventory_sweep};
 pub use headers::{
     avatar_etag, ensure_avatars_enabled, parse_if_match_header, parse_upload_attempt_id_header,
 };
+pub(crate) use upload::read_stored_avatar_bytes;
 pub use upload::{
     abandon_upload, fetch_avatar_bytes, get_upload_status, remove_avatar, upload_avatar,
 };

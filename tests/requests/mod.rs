@@ -45,3 +45,4 @@ pub mod program_agenda_and_slides;
 
 pub mod announcements;
 pub mod seo;
+pub mod speakers;

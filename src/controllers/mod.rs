@@ -25,3 +25,4 @@ pub mod feedback;
 
 pub mod announcements;
 pub mod seo;
+pub mod speakers;

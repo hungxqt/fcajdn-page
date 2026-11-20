@@ -10,6 +10,7 @@ import {
   Share2,
   Trash2,
   X,
+  ExternalLink,
 } from 'lucide-react';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
@@ -26,7 +27,7 @@ import {
   revokeAdminSpeakerSubmission,
 } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { countChars } from '../../lib/validation';
+import { countChars, toSafeHttpsHref } from '../../lib/validation';
 import {
   computeEffectiveSubmissionStatus,
   DEFAULT_DISPLAY_TIME_ZONE,
@@ -513,6 +514,39 @@ export function AdminSubmissionDetailPage() {
             <div className="text-xs font-semibold text-subtle uppercase">Ứng viên diễn giả</div>
             <div className="font-semibold mt-1">{submission.applicant.name}</div>
             <div className="text-sm text-muted">{submission.applicant.email}</div>
+            {submission.applicant.headline ? (
+              <div className="text-sm text-muted mt-1">{submission.applicant.headline}</div>
+            ) : null}
+            {submission.applicant.bio ? (
+              <p className="text-sm mt-2">{submission.applicant.bio}</p>
+            ) : null}
+            {(() => {
+              const safeGithub = toSafeHttpsHref(submission.applicant.github_url);
+              const safeLinkedin = toSafeHttpsHref(submission.applicant.linkedin_url);
+              const safeWebsite = toSafeHttpsHref(submission.applicant.website_url);
+              const links = [
+                safeGithub ? { href: safeGithub, label: 'GitHub' } : null,
+                safeLinkedin ? { href: safeLinkedin, label: 'LinkedIn' } : null,
+                safeWebsite ? { href: safeWebsite, label: 'Website' } : null,
+              ].filter((item): item is { href: string; label: string } => item !== null);
+              if (links.length === 0) return null;
+              return (
+                <div className="speaker-links-row mt-2">
+                  {links.map((item) => (
+                    <a
+                      key={item.label}
+                      href={item.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="speaker-link-pill"
+                    >
+                      <span>{item.label}</span>
+                      <ExternalLink size={12} aria-hidden="true" />
+                    </a>
+                  ))}
+                </div>
+              );
+            })()}
           </div>
           <div className="text-xs text-subtle tabular-nums">
             <div>Nộp lúc: {formatEventDateTime(submission.submitted_at)}</div>

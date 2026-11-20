@@ -4,6 +4,7 @@ import { AppShell } from './components/layout/AppShell';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
 import { EventsDiscoveryPage } from './pages/public/EventsDiscoveryPage';
 import { EventDetailPage } from './pages/public/EventDetailPage';
+import { SpeakerPortfolioPage } from './pages/public/SpeakerPortfolioPage';
 import { UnsubscribePage } from './pages/public/UnsubscribePage';
 import { LoginPage } from './pages/auth/LoginPage';
 import { RegisterPage } from './pages/auth/RegisterPage';
@@ -42,6 +43,7 @@ export function AppRoutes() {
         <Route path="/" element={<Navigate to="/events" replace />} />
         <Route path="/events" element={<EventsDiscoveryPage />} />
         <Route path="/events/:eventId" element={<EventDetailPage />} />
+        <Route path="/speakers/:speakerId" element={<SpeakerPortfolioPage />} />
 
         <Route
           path="/login"
