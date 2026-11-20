@@ -6,9 +6,9 @@ import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { Alert } from '../../components/ui/Alert';
 import { Pagination } from '../../components/ui/Pagination';
 import { Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
+import { Toggle } from '../../components/ui/Toggle';
 import { Input } from '../../components/ui/Input';
-import { NativeSelect } from '../../components/ui/Select';
+import { NativeSelect } from '../../components/ui/NativeSelect';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -279,26 +279,22 @@ export function EventsDiscoveryPage() {
         </div>
 
         <div className="tabs" role="group" aria-label="Chế độ xem sự kiện">
-          <Button
-            variant="secondary"
+          <Toggle
+            pressed={!isCalendarMode}
             type="button"
-            className={`tab-btn flex items-center gap-2 ${!isCalendarMode ? 'active' : ''}`}
-            aria-pressed={!isCalendarMode}
             onClick={() => handleViewSwitch('cards')}
           >
             <LayoutGrid size={14} aria-hidden="true" />
             <span>Thẻ</span>
-          </Button>
-          <Button
-            variant="secondary"
+          </Toggle>
+          <Toggle
+            pressed={isCalendarMode}
             type="button"
-            className={`tab-btn flex items-center gap-2 ${isCalendarMode ? 'active' : ''}`}
-            aria-pressed={isCalendarMode}
             onClick={() => handleViewSwitch('calendar')}
           >
             <CalendarIcon size={14} aria-hidden="true" />
             <span>Lịch</span>
-          </Button>
+          </Toggle>
         </div>
       </div>
 
@@ -322,7 +318,7 @@ export function EventsDiscoveryPage() {
 
           <NativeSelect
             aria-label="Lọc trạng thái sự kiện"
-            className="select-min-160"
+            className="w-auto select-min-160"
             value={urlState.status}
             onChange={(e) => handleStatusChange(e.target.value as PublicEventStatus)}
           >
@@ -334,7 +330,7 @@ export function EventsDiscoveryPage() {
 
           <NativeSelect
             aria-label="Lọc hình thức tổ chức"
-            className="select-min-160"
+            className="w-auto select-min-160"
             value={urlState.locationType}
             onChange={(e) => handleLocationChange(e.target.value as '' | LocationType)}
           >
@@ -348,7 +344,7 @@ export function EventsDiscoveryPage() {
             <NativeSelect
               aria-label="Lọc thời điểm"
               aria-describedby="calendar-period-hint"
-              className="select-min-170"
+              className="w-auto select-min-170"
               value={urlState.period}
               disabled={isCancelledFilter}
               onChange={(e) => handlePeriodChange(e.target.value as CalendarPeriod)}
@@ -361,7 +357,7 @@ export function EventsDiscoveryPage() {
           ) : (
             <NativeSelect
               aria-label="Sắp xếp sự kiện"
-              className="select-min-170"
+              className="w-auto select-min-170"
               value={sort}
               onChange={(e) => handleSortChange(e.target.value)}
             >

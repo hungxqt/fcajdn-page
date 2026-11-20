@@ -1,11 +1,6 @@
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { Check, ChevronDown, ChevronUp } from 'lucide-react';
-import {
-  forwardRef,
-  type ComponentPropsWithoutRef,
-  type ElementRef,
-  type SelectHTMLAttributes,
-} from 'react';
+import { forwardRef, type ComponentPropsWithoutRef, type ElementRef } from 'react';
 import { cn } from '@/lib/utils';
 
 export const Select = SelectPrimitive.Root;
@@ -20,7 +15,7 @@ export const SelectTrigger = forwardRef<
     <SelectPrimitive.Trigger
       ref={ref}
       className={cn(
-        'm-0! flex! box-border w-full! appearance-none items-center! justify-between! gap-2! rounded-md border border-solid border-border-default bg-surface-base px-4! py-2! font-sans! text-sm! leading-body-sm text-text-strong! shadow-ring outline-none! transition-shadow duration-instant data-[placeholder]:text-text-subtle focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
+        'flex box-border w-full appearance-none items-center justify-between gap-2 rounded-md border border-solid border-border-default bg-surface-base px-4 py-2 font-sans text-sm leading-body-sm text-text-strong shadow-ring outline-none transition-shadow duration-instant data-[placeholder]:text-text-subtle focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
         className,
       )}
       data-slot="select-trigger"
@@ -28,7 +23,7 @@ export const SelectTrigger = forwardRef<
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className="size-ext-16 shrink-0! text-text-muted" aria-hidden="true" />
+        <ChevronDown className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -52,19 +47,19 @@ export const SelectContent = forwardRef<
         data-slot="select-content"
         {...props}
       >
-        <SelectPrimitive.ScrollUpButton className="flex! items-center! justify-center! py-1! text-text-muted">
+        <SelectPrimitive.ScrollUpButton className="flex items-center justify-center py-1 text-text-muted">
           <ChevronUp className="size-ext-16" aria-hidden="true" />
         </SelectPrimitive.ScrollUpButton>
         <SelectPrimitive.Viewport
           className={cn(
-            'p-1!',
+            'p-1',
             position === 'popper' &&
-              'w-full! min-w-[var(--radix-select-trigger-width)] scroll-my-1!',
+              'w-full min-w-[var(--radix-select-trigger-width)] scroll-my-1',
           )}
         >
           {children}
         </SelectPrimitive.Viewport>
-        <SelectPrimitive.ScrollDownButton className="flex! items-center! justify-center! py-1! text-text-muted">
+        <SelectPrimitive.ScrollDownButton className="flex items-center justify-center py-1 text-text-muted">
           <ChevronDown className="size-ext-16" aria-hidden="true" />
         </SelectPrimitive.ScrollDownButton>
       </SelectPrimitive.Content>
@@ -79,7 +74,7 @@ export const SelectLabel = forwardRef<
   return (
     <SelectPrimitive.Label
       ref={ref}
-      className={cn('px-4! py-2! text-sm! font-medium! leading-label text-text-default', className)}
+      className={cn('px-4 py-2 text-sm font-medium leading-label text-text-default', className)}
       {...props}
     />
   );
@@ -93,13 +88,13 @@ export const SelectItem = forwardRef<
     <SelectPrimitive.Item
       ref={ref}
       className={cn(
-        'relative flex! min-h-ext-32 cursor-default select-none items-center! rounded-sm py-1! pr-7! pl-4! text-sm! leading-body-sm text-text-default outline-none! focus:bg-surface-muted focus:text-text-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+        'relative flex min-h-ext-32 cursor-default select-none items-center rounded-sm py-1 pr-7 pl-4 text-sm leading-body-sm text-text-default outline-none focus:bg-surface-muted focus:text-text-strong data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
         className,
       )}
       data-slot="select-item"
       {...props}
     >
-      <span className="absolute right-2! flex! size-ext-16 items-center! justify-center!">
+      <span className="absolute right-2 flex size-ext-16 items-center justify-center">
         <SelectPrimitive.ItemIndicator>
           <Check className="size-ext-16" aria-hidden="true" />
         </SelectPrimitive.ItemIndicator>
@@ -116,29 +111,8 @@ export const SelectSeparator = forwardRef<
   return (
     <SelectPrimitive.Separator
       ref={ref}
-      className={cn('my-1! h-px bg-border-hairline', className)}
+      className={cn('my-1 h-px bg-border-hairline', className)}
       {...props}
     />
-  );
-});
-
-export type NativeSelectProps = SelectHTMLAttributes<HTMLSelectElement>;
-
-export const NativeSelect = forwardRef<HTMLSelectElement, NativeSelectProps>(function NativeSelect(
-  { className, children, ...props },
-  ref,
-) {
-  return (
-    <select
-      ref={ref}
-      className={cn(
-        'm-0! box-border w-full! appearance-auto rounded-md border border-solid border-border-default bg-surface-base px-4! py-2! font-sans! text-sm! leading-body-sm text-text-strong! shadow-ring outline-none! transition-shadow duration-instant focus-visible:shadow-focus disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-text-muted disabled:opacity-50 aria-invalid:border-status-error-ring aria-invalid:shadow-ring-error motion-reduce:transition-none',
-        className,
-      )}
-      data-slot="native-select"
-      {...props}
-    >
-      {children}
-    </select>
   );
 });

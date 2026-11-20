@@ -91,6 +91,10 @@
   --spacing-ext-32: 32px;
   --spacing-ext-48: 48px;
   --spacing-ext-64: 64px;
+  /* Component heights composed from approved spacing tokens. */
+  --spacing-control-sm: calc(var(--spacing-7) + var(--spacing-2));
+  --spacing-control-md: calc(var(--spacing-7) + var(--spacing-4));
+  --spacing-control-lg: calc(var(--spacing-ext-32) + var(--spacing-4));
   --radius-xs: 2px;
   --radius-sm: 4px;
   --radius-md: 6px;

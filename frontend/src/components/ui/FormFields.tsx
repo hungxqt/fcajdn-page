@@ -1,9 +1,9 @@
-import type { ComponentPropsWithoutRef, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
-import { Checkbox } from './Checkbox';
+import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
 import { Input } from './Input';
 import { Label } from './Label';
-import { NativeSelect } from './Select';
+import { NativeSelect } from './NativeSelect';
 import { Textarea } from './Textarea';
+import { cn } from '@/lib/utils';
 
 interface FieldWrapperProps {
   id: string;
@@ -16,21 +16,21 @@ interface FieldWrapperProps {
 
 export function Field({ id, label, error, hint, required, children }: FieldWrapperProps) {
   return (
-    <div className="flex! flex-col! gap-1!" data-slot="field">
+    <div className="flex flex-col gap-1" data-slot="field">
       <Label htmlFor={id}>
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
       </Label>
       {children}
       {hint && !error ? (
-        <span id={`${id}-hint`} className="text-xs! leading-body-sm text-text-subtle">
+        <span id={`${id}-hint`} className="text-xs leading-body-sm text-text-subtle">
           {hint}
         </span>
       ) : null}
       {error ? (
         <span
           id={`${id}-error`}
-          className="text-xs! font-medium! leading-body-sm text-status-error-text"
+          className="text-xs font-medium leading-body-sm text-status-error-text"
           role="alert"
         >
           {error}
@@ -121,6 +121,7 @@ export function SelectField({
   hint,
   required,
   children,
+  className,
   'aria-describedby': ariaDescribedBy,
   ...rest
 }: SelectFieldProps) {
@@ -135,65 +136,11 @@ export function SelectField({
         required={required}
         aria-invalid={Boolean(error) || undefined}
         aria-describedby={describedBy}
+        className={cn('w-full', className)}
         {...rest}
       >
         {children}
       </NativeSelect>
     </Field>
-  );
-}
-
-interface CheckboxFieldProps extends ComponentPropsWithoutRef<typeof Checkbox> {
-  id: string;
-  label: string;
-  error?: string;
-  hint?: string;
-  required?: boolean;
-}
-
-export function CheckboxField({
-  id,
-  label,
-  error,
-  hint,
-  required,
-  'aria-describedby': ariaDescribedBy,
-  ...rest
-}: CheckboxFieldProps) {
-  const describedBy =
-    [ariaDescribedBy, error ? `${id}-error` : hint ? `${id}-hint` : undefined]
-      .filter(Boolean)
-      .join(' ') || undefined;
-
-  return (
-    <div className="flex! flex-col! gap-1!" data-slot="field">
-      <div className="flex! items-center! gap-2!">
-        <Checkbox
-          id={id}
-          required={required}
-          aria-invalid={Boolean(error) || undefined}
-          aria-describedby={describedBy}
-          {...rest}
-        />
-        <Label htmlFor={id}>
-          {label}
-          {required ? <span aria-hidden="true"> *</span> : null}
-        </Label>
-      </div>
-      {hint && !error ? (
-        <span id={`${id}-hint`} className="text-xs! leading-body-sm text-text-subtle">
-          {hint}
-        </span>
-      ) : null}
-      {error ? (
-        <span
-          id={`${id}-error`}
-          className="text-xs! font-medium! leading-body-sm text-status-error-text"
-          role="alert"
-        >
-          {error}
-        </span>
-      ) : null}
-    </div>
   );
 }
