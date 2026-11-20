@@ -481,8 +481,12 @@ async fn tc_mig_03_m3_roles_token_version_and_jwt_revocation() {
             3
         );
 
-        // Apply remaining M4..M6 so full v1.3 schema aligns with App handlers.
-        migrate_to_pre_curated(&db).await.expect("M4..M6 succeed");
+        // Apply every remaining migration (the app now needs the curated columns on `users`;
+        // the wipe keeps users, which is all this part of the test uses).
+        std::env::set_var("EVENT_DATA_WIPE_CONFIRM", "yes");
+        let applied = Migrator::up(&db, None).await;
+        std::env::remove_var("EVENT_DATA_WIPE_CONFIRM");
+        applied.expect("remaining migrations succeed");
 
         let boot = boot_for_db(&db_url).await;
         let routes = boot.router.expect("router present");
