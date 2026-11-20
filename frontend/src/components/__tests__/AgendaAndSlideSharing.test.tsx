@@ -208,7 +208,8 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     fireEvent.click(downloadBtn);
     fireEvent.click(downloadBtn);
     expect(downloadCalls).toBe(1);
-    expect(downloadBtn).toBeDisabled();
+    expect(downloadBtn).toHaveAttribute('aria-disabled', 'true');
+    expect(downloadBtn).not.toBeDisabled();
 
     resolveDownload(
       new Response(

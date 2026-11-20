@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { Shield } from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
+import { Toggle } from '../../components/ui/Toggle';
 import { Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
@@ -460,37 +460,37 @@ export function EventDetailPage() {
           />
 
           <div className="tabs" role="tablist" aria-label="Thông tin sự kiện">
-            <Button
-              variant="secondary"
+            <Toggle
+              variant="tab"
+              selected={resolvedTab === 'overview'}
               type="button"
               role="tab"
               aria-selected={resolvedTab === 'overview'}
-              className={`tab-btn ${resolvedTab === 'overview' ? 'active' : ''}`}
               onClick={() => selectTab('overview')}
             >
               Tổng quan sự kiện
-            </Button>
-            <Button
-              variant="secondary"
+            </Toggle>
+            <Toggle
+              variant="tab"
+              selected={resolvedTab === 'program'}
               type="button"
               role="tab"
               aria-selected={resolvedTab === 'program'}
-              className={`tab-btn ${resolvedTab === 'program' ? 'active' : ''}`}
               onClick={() => selectTab('program')}
             >
               Chương trình &amp; Diễn giả ({programCount})
-            </Button>
+            </Toggle>
             {canAccessFeedback ? (
-              <Button
-              variant="secondary"
+              <Toggle
+                variant="tab"
+                selected={resolvedTab === 'feedback'}
                 type="button"
                 role="tab"
                 aria-selected={resolvedTab === 'feedback'}
-                className={`tab-btn ${resolvedTab === 'feedback' ? 'active' : ''}`}
                 onClick={() => selectTab('feedback')}
               >
                 Đánh giá sự kiện
-              </Button>
+              </Toggle>
             ) : null}
           </div>
 

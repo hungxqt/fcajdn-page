@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Button } from '../../components/ui/Button';
+import { Toggle } from '../../components/ui/Toggle';
 import { Mic, Ticket } from 'lucide-react';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import {
@@ -240,32 +240,32 @@ export function MyParticipationsPage({
       </div>
 
       <div className="tabs" role="tablist" aria-label="Loại hình tham gia">
-        <Button
-          variant="secondary"
+        <Toggle
+          variant="tab"
+          selected={activeTab === 'registrations'}
           type="button"
           role="tab"
           aria-selected={activeTab === 'registrations'}
-          className={`tab-btn ${activeTab === 'registrations' ? 'active' : ''}`}
           onClick={() => switchTab('registrations')}
         >
           <span className="flex items-center gap-2">
             <Ticket size={14} />
             Đăng ký tham dự ({regs?.meta.total_items ?? 0})
           </span>
-        </Button>
-        <Button
-          variant="secondary"
+        </Toggle>
+        <Toggle
+          variant="tab"
+          selected={activeTab === 'submissions'}
           type="button"
           role="tab"
           aria-selected={activeTab === 'submissions'}
-          className={`tab-btn ${activeTab === 'submissions' ? 'active' : ''}`}
           onClick={() => switchTab('submissions')}
         >
           <span className="flex items-center gap-2">
             <Mic size={14} />
             Đề xuất diễn giả ({subs?.meta.total_items ?? 0})
           </span>
-        </Button>
+        </Toggle>
       </div>
 
       {activeTab === 'registrations' ? (

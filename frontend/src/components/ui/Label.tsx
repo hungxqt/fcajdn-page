@@ -10,7 +10,7 @@ export const Label = forwardRef<
     <LabelPrimitive.Root
       ref={ref}
       className={cn(
-        'font-sans! text-sm! font-medium! leading-label text-text-default peer-disabled:cursor-not-allowed peer-disabled:opacity-50',
+        'font-sans text-sm font-medium leading-label text-text-default peer-disabled:cursor-not-allowed peer-disabled:opacity-50',
         className,
       )}
       data-slot="label"

@@ -141,7 +141,7 @@ export function StatusBadge({
   return (
     <span
       className={cn(
-        'inline-flex! box-border items-center! gap-1! rounded-lg border border-solid px-3! py-1! font-sans! text-xs! font-medium! leading-label',
+        'inline-flex box-border items-center gap-1 rounded-lg border border-solid px-3 py-1 font-sans text-xs font-medium leading-label',
         config.className,
         className,
       )}
@@ -149,7 +149,7 @@ export function StatusBadge({
       data-state={resolvedState}
       {...rest}
     >
-      <Icon className="size-ext-16 shrink-0!" aria-hidden="true" />
+      <Icon className="size-ext-16 shrink-0" aria-hidden="true" />
       {resolvedLabel}
     </span>
   );
