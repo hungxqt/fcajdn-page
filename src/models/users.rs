@@ -38,6 +38,147 @@ impl VerificationPurpose {
     }
 }
 
+/// `users.occupation_status` allowlist (`ck_users_occupation_status`).
+pub const OCCUPATION_STATUSES: [&str; 2] = ["student", "working"];
+/// `users.cloud_experience_band` allowlist (`ck_users_cloud_experience_band`).
+pub const CLOUD_EXPERIENCE_BANDS: [&str; 4] = ["lt_1", "1_3", "3_5", "gt_5"];
+/// Maximum length of `linkedin_url` and `facebook_url` (`VARCHAR(512)`).
+pub const PROFILE_LINK_MAX_LENGTH: usize = 512;
+/// Maximum length of `school_name`, `job_title` and `company_name` (`VARCHAR(200)`).
+pub const PROFILE_TEXT_MAX_LENGTH: usize = 200;
+
+/// The profile columns of `users` as borrowed values. Columns are nullable in the database and
+/// validated here only, so signup, fixtures and tests keep working with an empty profile.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProfileFields<'a> {
+    pub occupation_status: Option<&'a str>,
+    pub school_name: Option<&'a str>,
+    pub cloud_experience_band: Option<&'a str>,
+    pub job_title: Option<&'a str>,
+    pub company_name: Option<&'a str>,
+    pub linkedin_url: Option<&'a str>,
+    pub facebook_url: Option<&'a str>,
+}
+
+/// One broken profile rule. `code` is `required`, `invalid`, `invalid_url` or `too_long`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileViolation {
+    pub field: &'static str,
+    pub code: &'static str,
+}
+
+fn present(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn check_text(
+    out: &mut Vec<ProfileViolation>,
+    field: &'static str,
+    value: Option<&str>,
+    required: bool,
+) {
+    match present(value) {
+        None if required => out.push(ProfileViolation {
+            field,
+            code: "required",
+        }),
+        Some(v) if v.chars().count() > PROFILE_TEXT_MAX_LENGTH => out.push(ProfileViolation {
+            field,
+            code: "too_long",
+        }),
+        _ => {}
+    }
+}
+
+/// `https://` (any case), a non-empty host and no whitespace or control characters.
+fn is_https_link(value: &str) -> bool {
+    let Some(rest) = value
+        .get(..8)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        .map(|_| &value[8..])
+    else {
+        return false;
+    };
+    let host_start = rest.chars().next();
+    !rest.is_empty()
+        && host_start.is_some_and(|c| !matches!(c, '/' | '?' | '#'))
+        && !rest.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn check_link(out: &mut Vec<ProfileViolation>, field: &'static str, value: Option<&str>) {
+    match present(value) {
+        None => out.push(ProfileViolation {
+            field,
+            code: "required",
+        }),
+        Some(v) if v.chars().count() > PROFILE_LINK_MAX_LENGTH => out.push(ProfileViolation {
+            field,
+            code: "too_long",
+        }),
+        Some(v) if !is_https_link(v) => out.push(ProfileViolation {
+            field,
+            code: "invalid_url",
+        }),
+        Some(_) => {}
+    }
+}
+
+/// Validate the applicant profile (plan 2.9): `occupation_status` and `cloud_experience_band`
+/// are always required, `school_name` for students, `job_title` for working people, both links
+/// are required `https://` URLs of at most 512 characters, `company_name` is optional.
+#[must_use]
+pub fn validate_profile(profile: &ProfileFields<'_>) -> Vec<ProfileViolation> {
+    let mut out = Vec::new();
+    let occupation = present(profile.occupation_status);
+    match occupation {
+        None => out.push(ProfileViolation {
+            field: "occupation_status",
+            code: "required",
+        }),
+        Some(v) if !OCCUPATION_STATUSES.contains(&v) => out.push(ProfileViolation {
+            field: "occupation_status",
+            code: "invalid",
+        }),
+        Some(_) => {}
+    }
+    match present(profile.cloud_experience_band) {
+        None => out.push(ProfileViolation {
+            field: "cloud_experience_band",
+            code: "required",
+        }),
+        Some(v) if !CLOUD_EXPERIENCE_BANDS.contains(&v) => out.push(ProfileViolation {
+            field: "cloud_experience_band",
+            code: "invalid",
+        }),
+        Some(_) => {}
+    }
+    check_text(
+        &mut out,
+        "school_name",
+        profile.school_name,
+        occupation == Some("student"),
+    );
+    check_text(
+        &mut out,
+        "job_title",
+        profile.job_title,
+        occupation == Some("working"),
+    );
+    check_text(&mut out, "company_name", profile.company_name, false);
+    check_link(&mut out, "linkedin_url", profile.linkedin_url);
+    check_link(&mut out, "facebook_url", profile.facebook_url);
+    out
+}
+
+/// Fields reported as `required` (the `409 profile_incomplete` missing-field list).
+#[must_use]
+pub fn missing_profile_fields(violations: &[ProfileViolation]) -> Vec<&'static str> {
+    violations
+        .iter()
+        .filter(|v| v.code == "required")
+        .map(|v| v.field)
+        .collect()
+}
 /// Body of `POST /api/v1/auth/register`. No `Debug` derive: it holds a password.
 #[derive(Deserialize, Validate)]
 pub struct RegisterParams {

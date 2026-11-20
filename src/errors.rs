@@ -1093,14 +1093,16 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23505", "uq_speaker_applications_one_pending", || {
         AppError::ApplicationAlreadyPending
     }),
-    ("23505", "uq_event_registrations_event_user", || {
-        AppError::AlreadyRegistered {
+    // Curated registration: one active attendee row and one active speaker row per (event, user).
+    // A race-induced violation is a stable 409.
+    ("23505", "uq_ep_active_attendee_per_event_user", || {
+        AppError::AlreadyApplied {
             registration_id: None,
         }
     }),
-    ("23505", "uq_event_participations_active", || {
+    ("23505", "uq_ep_active_speaker_per_event_user", || {
         AppError::ParticipationConflict {
-            participation_type: None,
+            participation_type: Some("speaker"),
             registration_id: None,
             submission_id: None,
         }
@@ -1132,15 +1134,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             submission_id: None,
         },
     ),
-    ("23514", "ck_events_registered_count_range", || {
-        AppError::EventFull {
-            capacity: None,
-            waitlist_available: None,
-        }
-    }),
-    ("23514", "ck_events_approved_speaker_count_range", || {
-        AppError::SpeakerQuotaExceeded
-    }),
     ("23505", "uq_speaker_submission_files_one_active", || {
         AppError::UploadNotPending
     }),
@@ -1227,20 +1220,126 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "Nhận xét phiên trình bày phải từ 1 đến 1000 ký tự.",
         )
     }),
-    ("23514", "ck_events_general_registered_range", || {
-        AppError::EventFull {
-            capacity: None,
-            waitlist_available: None,
-        }
-    }),
     ("23514", "ck_events_venue_capacity_limit", || {
-        AppError::CapacityExceedsVenueLimit {
-            requested_capacity: None,
-            active_extra_capacity: None,
-            effective_capacity: None,
-            venue_capacity_limit: None,
-            global_max_venue_capacity: None,
-        }
+        AppError::validation(
+            "venue_capacity_limit",
+            "below_capacity",
+            "Giới hạn sức chứa phòng không được nhỏ hơn số lượng mục tiêu.",
+        )
+    }),
+    ("23514", "ck_events_venue_capacity_limit_range", || {
+        AppError::validation(
+            "venue_capacity_limit",
+            "range",
+            "Giới hạn sức chứa phòng phải từ 1 đến 100000.",
+        )
+    }),
+    ("23514", "ck_events_registration_window", || {
+        AppError::validation(
+            "registration_opens_at",
+            "not_before_registration_closes_at",
+            "Thời điểm mở đăng ký phải trước thời điểm đóng đăng ký.",
+        )
+    }),
+    ("23514", "ck_events_speaker_deadline_order", || {
+        AppError::validation(
+            "speaker_application_closes_at",
+            "after_registration_closes_at",
+            "Hạn nhận đề xuất diễn giả không được sau hạn đóng đăng ký tham dự.",
+        )
+    }),
+    ("23514", "ck_events_selection_criteria_note", || {
+        AppError::validation(
+            "selection_criteria_note",
+            "length",
+            "Ghi chú tiêu chí chọn phải tối đa 2000 ký tự.",
+        )
+    }),
+    ("23514", "ck_events_general_registered_nonneg", || {
+        AppError::Internal("events.general_registered_count became negative".into())
+    }),
+    ("23514", "ck_events_registered_count_nonneg", || {
+        AppError::Internal("events.registered_count became negative".into())
+    }),
+    ("23514", "ck_events_approved_speaker_count_nonneg", || {
+        AppError::Internal("events.approved_speaker_count became negative".into())
+    }),
+    ("23514", "ck_events_finalized_pair", || {
+        AppError::Internal("events.finalized_at/finalized_by pairing violated".into())
+    }),
+    ("23514", "ck_speaker_submissions_private_notes", || {
+        AppError::validation(
+            "private_notes",
+            "length",
+            "Ghi chú riêng phải tối đa 4000 ký tự.",
+        )
+    }),
+    ("23514", "ck_event_participations_cancel_reason", || {
+        AppError::validation("reason", "length", "Lý do hủy phải từ 1 đến 500 ký tự.")
+    }),
+    (
+        "23514",
+        "ck_event_participations_cancelled_from_status",
+        || {
+            AppError::Internal(
+                "event_participations.cancelled_from_status invariant violated".into(),
+            )
+        },
+    ),
+    ("23514", "ck_event_participations_cancelled_by", || {
+        AppError::Internal("event_participations.cancelled_by invariant violated".into())
+    }),
+    ("23514", "ck_event_participations_cancel_log_status", || {
+        AppError::Internal("event_participations cancel log set on a non-cancelled row".into())
+    }),
+    ("23514", "ck_attendee_applications_source_type", || {
+        AppError::Internal("attendee_applications.source_type invariant violated".into())
+    }),
+    ("23514", "ck_attendee_applications_source_pair", || {
+        AppError::Internal("attendee_applications source_type/source submission mismatch".into())
+    }),
+    ("23514", "ck_outbox_events_type", || {
+        AppError::Internal("outbox_events.event_type is not in the allowlist".into())
+    }),
+    ("23514", "ck_outbox_events_fanout_bound", || {
+        AppError::Internal("outbox_events fan-out type without fanout_upper_bound".into())
+    }),
+    ("23514", "ck_email_notifications_type", || {
+        AppError::Internal("email_notifications.notification_type is not in the allowlist".into())
+    }),
+    ("23514", "ck_admin_audit_logs_action", || {
+        AppError::Internal("admin_audit_logs.action is not in the allowlist".into())
+    }),
+    ("23514", "ck_admin_audit_logs_action_target_pair", || {
+        AppError::Internal("admin_audit_logs action/target_type pairing violated".into())
+    }),
+    ("23514", "ck_users_occupation_status", || {
+        AppError::validation(
+            "occupation_status",
+            "invalid",
+            "Tình trạng nghề nghiệp phải là sinh viên hoặc đi làm.",
+        )
+    }),
+    ("23514", "ck_users_cloud_experience_band", || {
+        AppError::validation(
+            "cloud_experience_band",
+            "invalid",
+            "Số năm kinh nghiệm cloud không hợp lệ.",
+        )
+    }),
+    ("23514", "ck_users_linkedin_url", || {
+        AppError::validation(
+            "linkedin_url",
+            "invalid_url",
+            "Liên kết LinkedIn phải là địa chỉ https hợp lệ.",
+        )
+    }),
+    ("23514", "ck_users_facebook_url", || {
+        AppError::validation(
+            "facebook_url",
+            "invalid_url",
+            "Liên kết Facebook phải là địa chỉ https hợp lệ.",
+        )
     }),
     ("23505", "uq_extra_slot_active_participation", || {
         AppError::ExtraSlotAlreadyAllocated {
@@ -2053,6 +2152,8 @@ mod tests {
                 | "ck_events_allocated_extra_nonneg"
                 | "ck_event_participations_capacity_source"
                 | "ck_events_approved_speaker_count_nonneg"
+                | "ck_events_general_registered_nonneg"
+                | "ck_events_registered_count_nonneg"
                 | "ck_events_finalized_pair"
                 | "ck_event_participations_cancelled_from_status"
                 | "ck_event_participations_cancelled_by"
@@ -2159,6 +2260,8 @@ mod tests {
         }
         for name in [
             "ck_events_approved_speaker_count_nonneg",
+            "ck_events_general_registered_nonneg",
+            "ck_events_registered_count_nonneg",
             "ck_events_finalized_pair",
             "ck_event_participations_capacity_source",
             "ck_event_participations_cancelled_from_status",

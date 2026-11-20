@@ -13,7 +13,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 pub use super::_entities::attendee_applications::{ActiveModel, Column, Entity, Model};
-use super::events::EventStatus;
+use super::{event_participations::RegistrationStatus, events::EventStatus};
 use crate::errors::AppError;
 
 pub const REASON_MIN_LENGTH: usize = 10;
@@ -28,6 +28,53 @@ pub const APPROVAL_OVERRIDE_REASON_MAX_LENGTH: usize = 500;
 /// `attendee_applications.source_type` (design 6.5.1, `ck_attendee_applications_source_type`).
 pub const SOURCE_TYPE_DIRECT: &str = "direct";
 pub const SOURCE_TYPE_SPEAKER_FALLBACK: &str = "speaker_fallback";
+pub const SOURCE_TYPE_ADMIN_ADDED: &str = "admin_added";
+/// Every value `ck_attendee_applications_source_type` allows.
+pub const SOURCE_TYPES: [&str; 3] = [
+    SOURCE_TYPE_DIRECT,
+    SOURCE_TYPE_SPEAKER_FALLBACK,
+    SOURCE_TYPE_ADMIN_ADDED,
+];
+
+/// Fixed `reason` stored for an application an Admin adds by hand (`T-02`); satisfies
+/// `ck_attendee_applications_reason` (10 to 1000 characters). The Admin's note goes to `review_note`.
+pub const MANUAL_ADD_REASON: &str = "Thêm thủ công bởi Ban tổ chức";
+
+/// Whether the row is a rejection the applicant has not been told about yet (`INV-08`).
+#[must_use]
+pub fn is_masked_rejection(
+    status: RegistrationStatus,
+    rejection_notified_at: Option<DateTimeWithTimeZone>,
+) -> bool {
+    status == RegistrationStatus::Rejected && rejection_notified_at.is_none()
+}
+
+/// The one masking helper for every applicant-facing surface: a rejection whose e-mail has not
+/// been sent is reported as `pending`; every other status is returned unchanged.
+#[must_use]
+pub fn applicant_visible_status(
+    status: RegistrationStatus,
+    rejection_notified_at: Option<DateTimeWithTimeZone>,
+) -> RegistrationStatus {
+    if is_masked_rejection(status, rejection_notified_at) {
+        RegistrationStatus::Pending
+    } else {
+        status
+    }
+}
+
+/// [`applicant_visible_status`] for the raw status string of a row.
+#[must_use]
+pub fn applicant_visible_status_str(
+    status: &str,
+    rejection_notified_at: Option<DateTimeWithTimeZone>,
+) -> &str {
+    if status == RegistrationStatus::Rejected.as_str() && rejection_notified_at.is_none() {
+        RegistrationStatus::Pending.as_str()
+    } else {
+        status
+    }
+}
 
 /// `attendee_applications.promotion_mode` (`ck_aa_promotion_mode`, v1.10).
 pub const PROMOTION_MODE_AUTO_FIFO: &str = "auto_fifo";

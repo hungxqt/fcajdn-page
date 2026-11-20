@@ -82,10 +82,13 @@ pub enum AuditAction {
     EventDraftDeleted,
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
+    EventFinalized,
+    AttendeeManuallyAdded,
+    AttendeeRevoked,
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 9] = [
+    pub const ALL: [&'static str; 12] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -95,6 +98,9 @@ impl AuditAction {
         "event.draft_deleted",
         "waitlist.promoted",
         "policy.email_ownership_updated",
+        "event.finalized",
+        "attendee.manually_added",
+        "attendee.revoked",
     ];
 
     #[must_use]
@@ -109,6 +115,9 @@ impl AuditAction {
             Self::EventDraftDeleted => "event.draft_deleted",
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
+            Self::EventFinalized => "event.finalized",
+            Self::AttendeeManuallyAdded => "attendee.manually_added",
+            Self::AttendeeRevoked => "attendee.revoked",
         }
     }
 
@@ -119,12 +128,25 @@ impl AuditAction {
             | Self::UserSuspended
             | Self::UserReactivated
             | Self::UserVerifiedByAdmin => AuditTargetType::User,
-            Self::EventPublished | Self::EventCancelled | Self::EventDraftDeleted => {
-                AuditTargetType::Event
+            Self::EventPublished
+            | Self::EventCancelled
+            | Self::EventDraftDeleted
+            | Self::EventFinalized => AuditTargetType::Event,
+            Self::WaitlistPromoted | Self::AttendeeManuallyAdded | Self::AttendeeRevoked => {
+                AuditTargetType::Registration
             }
-            Self::WaitlistPromoted => AuditTargetType::Registration,
             Self::PolicyEmailOwnershipUpdated => AuditTargetType::Policy,
         }
+    }
+}
+
+impl AuditAction {
+    /// Actions written only by code the curated registration model removes. The table is
+    /// append-only, so they stay in the CHECK and in `from_str` (the audit viewer must still
+    /// parse old rows); nothing new may write them.
+    #[must_use]
+    pub const fn is_legacy(self) -> bool {
+        matches!(self, Self::WaitlistPromoted)
     }
 }
 
@@ -142,6 +164,9 @@ impl FromStr for AuditAction {
             "event.draft_deleted" => Ok(Self::EventDraftDeleted),
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
+            "event.finalized" => Ok(Self::EventFinalized),
+            "attendee.manually_added" => Ok(Self::AttendeeManuallyAdded),
+            "attendee.revoked" => Ok(Self::AttendeeRevoked),
             _ => Err("unknown admin audit action"),
         }
     }
@@ -181,6 +206,21 @@ pub enum AuditPayload {
         promoted_mode: &'static str,
         reason: Option<String>,
     },
+    EventFinalized {
+        reject_all_pending: bool,
+        rejected_count: i64,
+        notified_count: i64,
+    },
+    AttendeeManuallyAdded {
+        event_pid: Uuid,
+        applicant_user_id: Uuid,
+        approved_existing_pending: bool,
+        confirmed_over_limit: bool,
+    },
+    AttendeeRevoked {
+        event_pid: Uuid,
+        applicant_user_id: Uuid,
+    },
     PolicyEmailOwnershipUpdated {
         reset_change: Option<(bool, bool)>,
         event_change: Option<(bool, bool)>,
@@ -200,6 +240,9 @@ impl AuditPayload {
             Self::EventDraftDeleted { .. } => AuditAction::EventDraftDeleted,
             Self::WaitlistPromoted { .. } => AuditAction::WaitlistPromoted,
             Self::PolicyEmailOwnershipUpdated { .. } => AuditAction::PolicyEmailOwnershipUpdated,
+            Self::EventFinalized { .. } => AuditAction::EventFinalized,
+            Self::AttendeeManuallyAdded { .. } => AuditAction::AttendeeManuallyAdded,
+            Self::AttendeeRevoked { .. } => AuditAction::AttendeeRevoked,
         }
     }
 
@@ -267,6 +310,33 @@ impl AuditPayload {
                 }
                 Value::Object(map)
             }
+            Self::EventFinalized {
+                reject_all_pending,
+                rejected_count,
+                notified_count,
+            } => json!({
+                "reject_all_pending": reject_all_pending,
+                "rejected_count": rejected_count,
+                "notified_count": notified_count,
+            }),
+            Self::AttendeeManuallyAdded {
+                event_pid,
+                applicant_user_id,
+                approved_existing_pending,
+                confirmed_over_limit,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "applicant_user_id": applicant_user_id.to_string(),
+                "approved_existing_pending": approved_existing_pending,
+                "confirmed_over_limit": confirmed_over_limit,
+            }),
+            Self::AttendeeRevoked {
+                event_pid,
+                applicant_user_id,
+            } => json!({
+                "event_pid": event_pid.to_string(),
+                "applicant_user_id": applicant_user_id.to_string(),
+            }),
             Self::PolicyEmailOwnershipUpdated {
                 reset_change,
                 event_change,

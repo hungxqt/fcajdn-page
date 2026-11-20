@@ -19,8 +19,10 @@ pub use super::_entities::event_participations::{
 use super::events::EventStatus;
 use crate::errors::AppError;
 
-/// Statuses that occupy the `uq_event_participations_active` slot of an `(event, user)`
-/// (v1.7 adds `waitlisted`, v1.10 adds `revision_requested`).
+/// Legacy union of all active statuses across both participation types. The database now keeps
+/// one active row per type (`uq_ep_active_*_per_event_user`); callers that assumed a single active
+/// row per `(event, user)` are migrated to [`active_statuses_for`] in Task 3 (v1.7 added
+/// `waitlisted`, v1.10 `revision_requested`).
 pub const ACTIVE_STATUSES: [&str; 5] = [
     "registered",
     "pending",
@@ -28,6 +30,57 @@ pub const ACTIVE_STATUSES: [&str; 5] = [
     "revision_requested",
     "approved",
 ];
+
+/// Active attendee statuses (`uq_ep_active_attendee_per_event_user`).
+pub const ACTIVE_ATTENDEE_STATUSES: [&str; 2] = ["registered", "pending"];
+
+/// Active speaker statuses (`uq_ep_active_speaker_per_event_user`).
+pub const ACTIVE_SPEAKER_STATUSES: [&str; 3] = ["pending", "revision_requested", "approved"];
+
+/// The active statuses of one participation type (at most one active row per type, `INV-03`).
+#[must_use]
+pub fn active_statuses_for(participation_type: ParticipationType) -> &'static [&'static str] {
+    match participation_type {
+        ParticipationType::Attendee => &ACTIVE_ATTENDEE_STATUSES,
+        ParticipationType::Speaker => &ACTIVE_SPEAKER_STATUSES,
+    }
+}
+
+/// Who cancelled an attendee row (`event_participations.cancelled_by`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelledBy {
+    User,
+    Admin,
+    System,
+}
+
+impl CancelledBy {
+    pub const ALL: [Self; 3] = [Self::User, Self::Admin, Self::System];
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Admin => "admin",
+            Self::System => "system",
+        }
+    }
+}
+
+impl FromStr for CancelledBy {
+    type Err = AppError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "user" => Ok(Self::User),
+            "admin" => Ok(Self::Admin),
+            "system" => Ok(Self::System),
+            other => Err(AppError::Internal(format!(
+                "unknown event_participations.cancelled_by in database: {other}"
+            ))),
+        }
+    }
+}
 
 pub const CAPACITY_SOURCE_GENERAL: &str = "general";
 pub const CAPACITY_SOURCE_TARGETED_EXTRA: &str = "targeted_extra";
@@ -209,6 +262,22 @@ pub enum RegistrationStatus {
 }
 
 impl RegistrationStatus {
+    pub const ALL: [Self; 5] = [
+        Self::Waitlisted,
+        Self::Pending,
+        Self::Registered,
+        Self::Rejected,
+        Self::Cancelled,
+    ];
+
+    /// Statuses that occupy the attendee slot of an `(event, user)`; mirrored by the predicate of
+    /// `uq_ep_active_attendee_per_event_user`. `waitlisted` is a legacy status (Phase 2 removes it)
+    /// and no longer holds the slot.
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(self, Self::Pending | Self::Registered)
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -249,6 +318,25 @@ pub enum SpeakerParticipationStatus {
 }
 
 impl SpeakerParticipationStatus {
+    pub const ALL: [Self; 6] = [
+        Self::Pending,
+        Self::RevisionRequested,
+        Self::Approved,
+        Self::Rejected,
+        Self::Withdrawn,
+        Self::Revoked,
+    ];
+
+    /// Statuses that occupy the speaker slot of an `(event, user)`; mirrored by the predicate of
+    /// `uq_ep_active_speaker_per_event_user`.
+    #[must_use]
+    pub const fn is_active(self) -> bool {
+        matches!(
+            self,
+            Self::Pending | Self::RevisionRequested | Self::Approved
+        )
+    }
+
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {

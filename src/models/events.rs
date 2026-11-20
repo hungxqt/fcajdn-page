@@ -260,6 +260,181 @@ use crate::{
 pub const MAX_OVERLAP_DAYS: i64 = 62;
 pub const CAPACITY_MIN: i32 = 1;
 pub const CAPACITY_MAX: i32 = 100_000;
+/// Room limits share the capacity range (`ck_events_venue_capacity_limit_range`).
+pub const VENUE_CAPACITY_LIMIT_MIN: i32 = 1;
+pub const VENUE_CAPACITY_LIMIT_MAX: i32 = 100_000;
+/// `selection_criteria_note` is free text, reference only (`ck_events_selection_criteria_note`).
+pub const SELECTION_CRITERIA_NOTE_MAX_LENGTH: usize = 2000;
+
+/// The time fields whose relations the curated model constrains (plan 2.1):
+/// `registration_opens_at < registration_closes_at <= starts_at`, and, while speakers are
+/// enabled, `speaker_application_closes_at <= registration_closes_at`. The same rules are
+/// enforced by `ck_events_registration_window`, `ck_events_deadlines` and
+/// `ck_events_speaker_deadline_order`.
+#[derive(Debug, Clone, Copy)]
+pub struct EventSchedule {
+    pub registration_opens_at: Option<DateTime<Utc>>,
+    pub registration_closes_at: Option<DateTime<Utc>>,
+    pub starts_at: DateTime<Utc>,
+    pub speaker_applications_enabled: bool,
+    pub speaker_application_closes_at: Option<DateTime<Utc>>,
+}
+
+/// Check the schedule relations.
+///
+/// # Errors
+/// `validation_failed` listing every broken relation under its field, each with a specific code:
+/// `not_before_registration_closes_at`, `deadline_after_start`, `after_registration_closes_at`.
+pub fn validate_schedule(schedule: &EventSchedule) -> Result<(), AppError> {
+    let mut fields = serde_json::Map::new();
+    let mut push = |field: &str, code: &str, message: &str| {
+        fields
+            .entry(field.to_string())
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .expect("array")
+            .push(json!({ "code": code, "message": message }));
+    };
+    if let (Some(opens), Some(closes)) = (
+        schedule.registration_opens_at,
+        schedule.registration_closes_at,
+    ) {
+        if opens >= closes {
+            push(
+                "registration_opens_at",
+                "not_before_registration_closes_at",
+                "Thời điểm mở đăng ký phải trước thời điểm đóng đăng ký.",
+            );
+        }
+    }
+    if schedule
+        .registration_closes_at
+        .is_some_and(|closes| closes > schedule.starts_at)
+    {
+        push(
+            "registration_closes_at",
+            "deadline_after_start",
+            "Mốc đóng đăng ký không được sau thời gian bắt đầu.",
+        );
+    }
+    if schedule.speaker_applications_enabled {
+        if let (Some(speaker), Some(closes)) = (
+            schedule.speaker_application_closes_at,
+            schedule.registration_closes_at,
+        ) {
+            if speaker > closes {
+                push(
+                    "speaker_application_closes_at",
+                    "after_registration_closes_at",
+                    "Hạn nhận đề xuất diễn giả không được sau hạn đóng đăng ký tham dự.",
+                );
+            }
+        }
+    }
+    if fields.is_empty() {
+        Ok(())
+    } else {
+        Err(AppError::ValidationFailed(serde_json::Value::Object(
+            fields,
+        )))
+    }
+}
+
+/// `venue_capacity_limit` is required and must cover the public target `capacity`.
+///
+/// # Errors
+/// `validation_failed` on `venue_capacity_limit` with code `range` or `below_capacity`.
+pub fn validate_venue_capacity_limit(capacity: i32, limit: i32) -> Result<(), AppError> {
+    if !(VENUE_CAPACITY_LIMIT_MIN..=VENUE_CAPACITY_LIMIT_MAX).contains(&limit) {
+        return Err(AppError::validation(
+            "venue_capacity_limit",
+            "range",
+            "Giới hạn sức chứa phòng phải từ 1 đến 100000.",
+        ));
+    }
+    if limit < capacity {
+        return Err(AppError::validation(
+            "venue_capacity_limit",
+            "below_capacity",
+            "Giới hạn sức chứa phòng không được nhỏ hơn số lượng mục tiêu.",
+        ));
+    }
+    Ok(())
+}
+
+/// The counters a capacity warning needs. Capacity is advisory: approvals are never blocked,
+/// the API answers `409 confirmation_required` with these warnings instead (`INV-07`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapacityCounts {
+    /// Public target `N` (`events.capacity`).
+    pub capacity: i32,
+    pub registered_count: i32,
+    pub venue_capacity_limit: i32,
+    pub approved_speaker_count: i32,
+    pub max_speakers: Option<i32>,
+}
+
+/// Soft limits an action would exceed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CapacityWarnings {
+    pub over_target: bool,
+    pub over_room: bool,
+    pub over_speaker_limit: bool,
+}
+
+impl CapacityWarnings {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        !(self.over_target || self.over_room || self.over_speaker_limit)
+    }
+
+    /// Stable warning codes in API order: `over_target`, `over_room`, `over_speaker_limit`.
+    #[must_use]
+    pub fn codes(&self) -> Vec<&'static str> {
+        let mut codes = Vec::new();
+        if self.over_target {
+            codes.push("over_target");
+        }
+        if self.over_room {
+            codes.push("over_room");
+        }
+        if self.over_speaker_limit {
+            codes.push("over_speaker_limit");
+        }
+        codes
+    }
+}
+
+/// Shared warnings helper for approve, manual add and speaker approval (plan 2.1).
+///
+/// `incoming_attendees` may be negative (a speaker approval frees the person's registered
+/// seat); `incoming_speakers` is `1` for a speaker approval.
+/// - `over_target`: `incoming_attendees > 0` and `registered + incoming > capacity`.
+/// - `over_room`: the room total grows (`incoming_attendees + incoming_speakers > 0`) and
+///   `registered + incoming_attendees + approved_speakers + incoming_speakers > limit`.
+/// - `over_speaker_limit`: `incoming_speakers > 0`, a maximum is set and
+///   `approved_speakers + incoming_speakers > max_speakers`.
+#[must_use]
+pub fn capacity_warnings(
+    counts: &CapacityCounts,
+    incoming_attendees: i32,
+    incoming_speakers: i32,
+) -> CapacityWarnings {
+    let registered = i64::from(counts.registered_count);
+    let attendees = i64::from(incoming_attendees);
+    let speakers = i64::from(incoming_speakers);
+    let approved = i64::from(counts.approved_speaker_count);
+    CapacityWarnings {
+        over_target: incoming_attendees > 0 && registered + attendees > i64::from(counts.capacity),
+        over_room: attendees + speakers > 0
+            && registered + attendees + approved + speakers
+                > i64::from(counts.venue_capacity_limit),
+        over_speaker_limit: incoming_speakers > 0
+            && counts
+                .max_speakers
+                .is_some_and(|max| approved + speakers > i64::from(max)),
+    }
+}
 
 /// Reconciliation counts for §19.3.10 two-ledger capacity, targeted extra-slot, and approval
 /// priority audit invariants (v1.10). Every count must be `0` on a healthy database.
