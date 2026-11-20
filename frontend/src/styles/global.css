@@ -32,7 +32,7 @@ textarea {
   color: inherit;
 }
 
-:focus-visible {
+:focus-visible:not([data-slot]) {
   outline: 2px solid var(--border-focus);
   outline-offset: 2px;
 }
@@ -1261,8 +1261,8 @@ textarea {
   text-transform: uppercase;
 }
 
-.font-mono {
-  font-family: var(--font-mono);
+.font-mono:not([data-slot]) {
+  font-family: var(--font-mono-legacy);
 }
 
 .outline-none {
