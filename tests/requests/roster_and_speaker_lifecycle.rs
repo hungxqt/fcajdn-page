@@ -1,8 +1,8 @@
 //! Integration tests for Finding 10:
-//! - `API-92`: `GET /api/v1/admin/events/{event_id}/roster.csv`
-//! - `API-93`: `POST /api/v1/admin/speaker-submissions/{id}/revoke`
-//! - `API-94`: `POST /api/v1/admin/speaker-submissions/{id}/request-changes`
-//! - `API-95`: `POST /api/v1/me/speaker-submissions/{id}/resubmit`
+//! - `API-97`: `GET /api/v1/admin/events/{event_id}/roster.csv`
+//! - `API-98`: `POST /api/v1/admin/speaker-submissions/{id}/revoke`
+//! - `API-99`: `POST /api/v1/admin/speaker-submissions/{id}/request-changes`
+//! - `API-100`: `POST /api/v1/me/speaker-submissions/{id}/resubmit`
 //! - Revision-requested editing & withdrawal (`API-24`, `API-25`) and revoked terminal guards.
 
 use axum::http::header;
@@ -355,7 +355,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             409
         );
 
-        // 1. API-94 Request changes on pending proposal -> revision_requested, revision_count=1, notification sent.
+        // 1. API-99 Request changes on pending proposal -> revision_requested, revision_count=1, notification sent.
         let req_chg = request
             .post(&format!(
                 "/api/v1/admin/speaker-submissions/{sub_a_pid}/request-changes"
@@ -496,7 +496,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             "{fb_b:?}"
         );
 
-        // 3. API-93 Revoke approved submission C: decrements speaker counter, sends email, removes from public program, blocks withdraw/resubmit.
+        // 3. API-98 Revoke approved submission C: decrements speaker counter, sends email, removes from public program, blocks withdraw/resubmit.
         assert_eq!(
             request
                 .post(&format!(

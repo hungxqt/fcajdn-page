@@ -155,7 +155,7 @@ impl EmailOwnershipPolicyView {
 
 const DEFAULT_EMAIL_VERIFICATION_TTL_HOURS: i64 = 24;
 
-/// Pending verified email-change challenge surfaced to the signed-in owner (API-08, API-87).
+/// Pending verified email-change challenge surfaced to the signed-in owner (API-08, API-92).
 /// Never exposes `email_change_token_hash`, `email_change_generation`, or `email_change_request_tv`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingEmailChangeView {
@@ -199,7 +199,7 @@ pub struct UserView {
     pub avatar: Option<AvatarView>,
 }
 
-/// Response of `POST /api/v1/me/email-change` (`API-87`).
+/// Response of `POST /api/v1/me/email-change` (`API-92`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmailChangeRequestResponse {
     pub message: String,

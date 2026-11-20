@@ -131,7 +131,7 @@ pub async fn admin_increase_capacity(
 }
 
 /// Clone any existing event (`draft`, `published`, `completed`, or `cancelled`) into a fresh
-/// `draft` (`API-91`, Finding 9).
+/// `draft` (`API-96`, Finding 9).
 pub async fn clone_event(
     ctx: &AppContext,
     actor: &Actor,

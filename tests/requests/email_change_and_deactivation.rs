@@ -1,8 +1,8 @@
 //! Integration tests for Finding 8:
-//! - `API-87`: `POST /api/v1/me/email-change`
-//! - `API-88`: `POST /api/v1/me/email-change/confirm`
-//! - `API-89`: `DELETE /api/v1/me/email-change`
-//! - `API-90`: `POST /api/v1/me/deactivate`
+//! - `API-92`: `POST /api/v1/me/email-change`
+//! - `API-93`: `POST /api/v1/me/email-change/confirm`
+//! - `API-94`: `DELETE /api/v1/me/email-change`
+//! - `API-95`: `POST /api/v1/me/deactivate`
 //! - Deactivated status enforcement across auth (`API-02`), extractor (`API-11`),
 //!   admin user actions (`API-43`, `API-45`, `API-46`, `API-49`, `API-57`), waitlist (`API-66`),
 //!   waitlist promotion, speaker withdrawal + fallback cancellation, avatar retirement,
@@ -198,7 +198,7 @@ async fn api87_88_89_verified_email_change_lifecycle_cancel_rate_limit_and_audit
         assert_eq!(cross_confirm.status_code(), 400, "{}", cross_confirm.text());
         assert_eq!(json_body(&cross_confirm.text())["error"], "invalid_token");
 
-        // 8. API-89 cancel clears pending email change; old token becomes invalid.
+        // 8. API-94 cancel clears pending email change; old token becomes invalid.
         let cancel_res = request
             .delete("/api/v1/me/email-change")
             .authorization_bearer(&alice_tok)

@@ -1131,7 +1131,7 @@ impl ActiveModel {
             .await
     }
 
-    /// Transition an `approved` speaker participation to `revoked` (`API-93`).
+    /// Transition an `approved` speaker participation to `revoked` (`API-98`).
     ///
     /// # Errors
     /// A database error.
@@ -1144,7 +1144,7 @@ impl ActiveModel {
             .await
     }
 
-    /// Transition a `pending` speaker participation to `revision_requested` (`API-94`).
+    /// Transition a `pending` speaker participation to `revision_requested` (`API-99`).
     ///
     /// # Errors
     /// A database error.
@@ -1157,7 +1157,7 @@ impl ActiveModel {
             .await
     }
 
-    /// Transition a `revision_requested` speaker participation back to `pending` (`API-95`).
+    /// Transition a `revision_requested` speaker participation back to `pending` (`API-100`).
     ///
     /// # Errors
     /// A database error.

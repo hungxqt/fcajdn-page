@@ -1,4 +1,4 @@
-//! Attendee withdrawal, registration cancellation (`API-20`), and deactivation cleanup (`API-90`).
+//! Attendee withdrawal, registration cancellation (`API-20`), and deactivation cleanup (`API-95`).
 
 use std::str::FromStr;
 
@@ -251,7 +251,7 @@ async fn cancel_attendee_after_locks_in_tx(
     Ok((updated_part, promoted_ids))
 }
 
-/// Shared deactivation primitive for `identity::deactivate_account` (`API-90`).
+/// Shared deactivation primitive for `identity::deactivate_account` (`API-95`).
 /// Caller must already hold `events FOR UPDATE` and `part FOR UPDATE` on `event`.
 /// Locks `attendee_applications` and `event_extra_slot_allocations` before transitioning,
 /// freeing v1.10 two-ledger counters / extra slots and auto-promoting eligible general waitlist rows.

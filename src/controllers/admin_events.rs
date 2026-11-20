@@ -531,7 +531,7 @@ async fn remove(
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// `POST /api/v1/admin/events/{event_id}/clone` (API-91).
+/// `POST /api/v1/admin/events/{event_id}/clone` (API-96).
 #[debug_handler]
 async fn clone_event(
     State(ctx): State<AppContext>,
@@ -723,7 +723,7 @@ async fn attendees(
     })
 }
 
-/// `GET /api/v1/admin/events/{event_id}/roster.csv` (API-92).
+/// `GET /api/v1/admin/events/{event_id}/roster.csv` (API-97).
 #[debug_handler]
 async fn roster_csv(
     State(ctx): State<AppContext>,

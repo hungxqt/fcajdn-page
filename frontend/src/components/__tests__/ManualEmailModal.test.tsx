@@ -290,7 +290,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     });
   });
 
-  it('displays skipped_reason labels and enables "Gửi lại" via API-101 across sent, failed, and skipped rows on AdminNotificationsPage', async () => {
+  it('displays skipped_reason labels and enables "Gửi lại" via API-106 across sent, failed, and skipped rows on AdminNotificationsPage', async () => {
     const rows: AdminEmailView[] = [
       {
         id: 'em-sent',
@@ -382,7 +382,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     expect(within(failedRow).getByRole('button', { name: /Gửi lại/i })).toBeInTheDocument();
     expect(within(pendingRow).queryByRole('button', { name: /Gửi lại/i })).toBeNull();
 
-    // Clicking "Gửi lại" on sent row hits API-101 (/resend)
+    // Clicking "Gửi lại" on sent row hits API-106 (/resend)
     fireEvent.click(within(sentRow).getByRole('button', { name: /Gửi lại/i }));
     await waitFor(() => {
       expect(resendUrls[0]).toContain('/api/v1/admin/email-notifications/em-sent/resend');

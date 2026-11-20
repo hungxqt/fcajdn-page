@@ -226,7 +226,7 @@ async fn reject(
     )
 }
 
-/// `POST /api/v1/admin/speaker-submissions/{id}/revoke` (`API-93`, `Q42`).
+/// `POST /api/v1/admin/speaker-submissions/{id}/revoke` (`API-98`, `Q42`).
 #[debug_handler]
 async fn revoke(
     State(ctx): State<AppContext>,
@@ -255,7 +255,7 @@ async fn revoke(
     )
 }
 
-/// `POST /api/v1/admin/speaker-submissions/{id}/request-changes` (`API-94`).
+/// `POST /api/v1/admin/speaker-submissions/{id}/request-changes` (`API-99`).
 #[debug_handler]
 async fn request_changes(
     State(ctx): State<AppContext>,

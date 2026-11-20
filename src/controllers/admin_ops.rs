@@ -1,4 +1,4 @@
-//! Admin System Health Dashboard endpoint (`API-96`, Finding 11).
+//! Admin System Health Dashboard endpoint (`API-101`, Finding 11).
 //! Always returns `200 OK` JSON (even when `healthy == false`) with `Cache-Control: no-store`.
 
 use chrono::Utc;
@@ -10,7 +10,7 @@ use crate::{
     views::{admin::AdminOpsHealthView, tickets::with_no_store},
 };
 
-/// `GET /api/v1/admin/ops/health` (`API-96`).
+/// `GET /api/v1/admin/ops/health` (`API-101`).
 #[debug_handler]
 async fn health(
     State(ctx): State<AppContext>,

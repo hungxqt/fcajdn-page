@@ -35,7 +35,7 @@ pub fn can_demote_active_admin(
         && active_admin_count <= 1)
 }
 
-/// Last-active-admin protection for self-service deactivation (`API-90`, `V52`):
+/// Last-active-admin protection for self-service deactivation (`API-95`, `V52`):
 /// an active `Admin` may close their own account only when at least one other active
 /// `Admin` exists (`active_admin_count > 1`). Inactive admins and ordinary users are not blocked.
 #[must_use]
