@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
-import { Mic, Ticket } from 'lucide-react';
+import { Mic, Ticket, History } from 'lucide-react';
+import { AccountFrame } from '../../components/me/AccountFrame';
+import { ParticipationHistory } from '../../components/me/ParticipationHistory';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import {
   RegistrationsTab,
@@ -25,8 +27,11 @@ export function MyParticipationsPage({
   defaultTab?: 'registrations' | 'submissions';
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab =
-    (searchParams.get('tab') as 'registrations' | 'submissions' | null) || defaultTab;
+  const requestedTab = searchParams.get('tab');
+  const activeTab: 'registrations' | 'submissions' | 'history' =
+    requestedTab === 'submissions' || requestedTab === 'history' || requestedTab === 'registrations'
+      ? requestedTab
+      : defaultTab;
 
   // Attendee registrations filters & state
   const [regStatus, setRegStatus] = useState<RegistrationFilterStatus>('all');
@@ -219,19 +224,20 @@ export function MyParticipationsPage({
     }
   };
 
-  const switchTab = (tab: 'registrations' | 'submissions') => {
+  const switchTab = (tab: 'registrations' | 'submissions' | 'history') => {
     const next = new URLSearchParams(searchParams);
     next.set('tab', tab);
     setSearchParams(next, { replace: true });
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <AccountFrame>
+      <div className="ui-flex-col ui-gap-6">
       <div className="page-header mb-0">
         <div>
-          <h1 className="page-title">Tham gia của tôi</h1>
-          <p className="page-subtitle">
-            Theo dõi lịch sử đơn đăng ký tham dự, kết quả xét duyệt và đề xuất diễn giả bạn đã gửi.
+          <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Đăng ký &amp; Bài nộp</h1>
+          <p className="ui-m-0 ui-mt-2 text-base text-text-muted">
+            Theo dõi đơn đăng ký, bài nộp diễn giả và lịch sử tham gia.
           </p>
         </div>
         <Link to="/events" className="btn btn-primary">
@@ -239,31 +245,45 @@ export function MyParticipationsPage({
         </Link>
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Loại hình tham gia">
+      <div className="ui-flex max-w-full ui-gap-1 overflow-x-auto rounded-md bg-surface-muted p-1" role="tablist" aria-label="Loại hình tham gia">
         <Button
-          variant="secondary"
+          variant={activeTab === 'registrations' ? 'primary' : 'secondary'}
           type="button"
           role="tab"
           aria-selected={activeTab === 'registrations'}
-          className={`tab-btn ${activeTab === 'registrations' ? 'active' : ''}`}
+          className="shrink-0"
           onClick={() => switchTab('registrations')}
         >
-          <span className="flex items-center gap-2">
+          <span className="ui-flex ui-items-center ui-gap-2">
             <Ticket size={14} />
             Đăng ký tham dự ({regs?.meta.total_items ?? 0})
           </span>
         </Button>
         <Button
-          variant="secondary"
+          variant={activeTab === 'submissions' ? 'primary' : 'secondary'}
           type="button"
           role="tab"
+          aria-label={`Bài nộp — Đề xuất diễn giả (${subs?.meta.total_items ?? 0})`}
           aria-selected={activeTab === 'submissions'}
-          className={`tab-btn ${activeTab === 'submissions' ? 'active' : ''}`}
+          className="shrink-0"
           onClick={() => switchTab('submissions')}
         >
-          <span className="flex items-center gap-2">
+          <span className="ui-flex ui-items-center ui-gap-2">
             <Mic size={14} />
-            Đề xuất diễn giả ({subs?.meta.total_items ?? 0})
+            Bài nộp ({subs?.meta.total_items ?? 0})
+          </span>
+        </Button>
+        <Button
+          variant={activeTab === 'history' ? 'primary' : 'secondary'}
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'history'}
+          className="shrink-0"
+          onClick={() => switchTab('history')}
+        >
+          <span className="ui-flex ui-items-center ui-gap-2">
+            <History size={14} />
+            Lịch sử
           </span>
         </Button>
       </div>
@@ -304,7 +324,7 @@ export function MyParticipationsPage({
             void handleDownloadRowIcs(rowId, eventId, 'registrations')
           }
         />
-      ) : (
+      ) : activeTab === 'submissions' ? (
         <SubmissionsTab
           subs={subs}
           subsLoading={subsLoading}
@@ -342,6 +362,8 @@ export function MyParticipationsPage({
             void handleDownloadRowIcs(rowId, eventId, 'submissions')
           }
         />
+      ) : (
+        <ParticipationHistory registrations={regs?.data ?? []} />
       )}
 
       <CancelRegistrationModal
@@ -350,6 +372,7 @@ export function MyParticipationsPage({
         onClose={() => setCancelTarget(null)}
         onConfirm={() => void handleConfirmCancelRegistration()}
       />
-    </div>
+      </div>
+    </AccountFrame>
   );
 }

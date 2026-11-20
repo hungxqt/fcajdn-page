@@ -1149,7 +1149,7 @@ describe('Role guards & slide uploader security', () => {
       expect(screen.getByText('Submission Page 1')).toBeInTheDocument();
     });
     expect(screen.getByText('Sự kiện đã kết thúc')).toBeInTheDocument();
-    expect(screen.getByText(/Đề xuất diễn giả \(25\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Bài nộp \(25\)/)).toBeInTheDocument();
     expect(screen.getByText(/Trang 1 \/ 2 · Tổng 25 mục/)).toBeInTheDocument();
 
     // Navigate to page 2.
@@ -1169,7 +1169,7 @@ describe('Role guards & slide uploader security', () => {
     expect(
       requestedUrls.some((u) => u.includes('time=upcoming') && u.includes('page=1')),
     ).toBe(true);
-    expect(screen.getByText(/Đề xuất diễn giả \(1\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Bài nộp \(1\)/)).toBeInTheDocument();
 
     // Switch time filter to past -> empty filtered state rendered cleanly.
     fireEvent.change(screen.getByLabelText('Lọc thời gian sự kiện'), {
@@ -1181,7 +1181,7 @@ describe('Role guards & slide uploader security', () => {
       ).toBeInTheDocument();
     });
     expect(requestedUrls.some((u) => u.includes('time=past') && u.includes('page=1'))).toBe(true);
-    expect(screen.getByText(/Đề xuất diễn giả \(0\)/)).toBeInTheDocument();
+    expect(screen.getByText(/Bài nộp \(0\)/)).toBeInTheDocument();
   });
 
   it('renders effective_status badges and tones on AdminReviewQueuePage for completed/cancelled events (V39)', async () => {

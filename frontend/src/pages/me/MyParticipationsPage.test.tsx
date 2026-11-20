@@ -139,7 +139,7 @@ describe('MyParticipationsPage characterization suite', () => {
     expect(await screen.findByText('Hội thảo Tokio Async')).toBeInTheDocument();
 
     // Switch to submissions tab -> updates ?tab=submissions and renders speaker ticket link
-    fireEvent.click(screen.getByRole('tab', { name: /Đề xuất diễn giả/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /Bài nộp/i }));
     await waitFor(() => {
       expect(screen.getByTestId('search-echo')).toHaveTextContent('tab=submissions');
     });

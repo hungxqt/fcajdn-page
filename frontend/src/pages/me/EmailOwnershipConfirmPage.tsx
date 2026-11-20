@@ -72,14 +72,14 @@ export function EmailOwnershipConfirmPage() {
   return (
     <div className="auth-container">
       <Card>
-        <div className="flex items-center gap-2">
+        <div className="ui-flex ui-items-center ui-gap-2">
           <ShieldCheck size={20} aria-hidden="true" />
           <h1 className="page-title" style={{ fontSize: 22 }}>
             Xác minh quyền sở hữu hộp thư
           </h1>
         </div>
 
-        <div className="mt-4 flex flex-col gap-3">
+        <div className="mt-4 ui-flex-col ui-gap-3">
           <div className="text-sm text-muted">
             Tài khoản đang đăng nhập: <strong>{user.name}</strong> ({user.email})
           </div>
@@ -98,7 +98,7 @@ export function EmailOwnershipConfirmPage() {
         </div>
 
         {status === 'confirmed' ? (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="mt-4 ui-flex-col ui-gap-4">
             <Alert tone="success">
               Đã chứng minh quyền sở hữu hộp thư thành công
               {confirmedAt ? ` vào ${formatEventDateTime(confirmedAt)}` : ''}.
@@ -110,7 +110,7 @@ export function EmailOwnershipConfirmPage() {
             </div>
           </div>
         ) : alreadyProven ? (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="mt-4 ui-flex-col ui-gap-4">
             <Alert tone="info">
               Tài khoản này đã chứng minh quyền sở hữu hộp thư trước đó
               {user.email_ownership?.verified_at
@@ -125,7 +125,7 @@ export function EmailOwnershipConfirmPage() {
             </div>
           </div>
         ) : !token ? (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="mt-4 ui-flex-col ui-gap-4">
             <Alert tone="warning">
               Liên kết không chứa mã xác nhận hoặc mã đã được xử lý. Vui lòng mở lại liên kết từ
               email hoặc yêu cầu liên kết mới trong phần Cài đặt tài khoản.
@@ -137,7 +137,7 @@ export function EmailOwnershipConfirmPage() {
             </div>
           </div>
         ) : (
-          <div className="mt-4 flex flex-col gap-4">
+          <div className="mt-4 ui-flex-col ui-gap-4">
             {status === 'error' && errorMsg ? (
               <Alert tone="destructive">{errorMsg}</Alert>
             ) : null}
@@ -147,7 +147,7 @@ export function EmailOwnershipConfirmPage() {
               soát của phiên đăng nhập hiện tại.
             </p>
 
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="ui-flex ui-items-center ui-gap-3 ui-flex-wrap">
               <Button
                 variant="primary"
                 loading={status === 'submitting'}

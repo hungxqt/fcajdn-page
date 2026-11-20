@@ -54,7 +54,7 @@ export function EmailChangeConfirmPage() {
             Địa chỉ email tài khoản đã được cập nhật thành <strong>{confirmedEmail}</strong>. Phiên
             đăng nhập mới đã được kích hoạt và các phiên cũ đã bị thu hồi.
           </Alert>
-          <div className="mt-5 flex gap-3 flex-wrap">
+          <div className="mt-5 ui-flex ui-gap-3 ui-flex-wrap">
             <Link to="/me" className="btn btn-primary">
               Quay lại trang tài khoản
             </Link>
@@ -84,7 +84,7 @@ export function EmailChangeConfirmPage() {
             </div>
           </>
         ) : (
-          <div className="flex flex-col gap-4 mt-4">
+          <div className="ui-flex-col ui-gap-4 mt-4">
             {user ? (
               <div className="text-sm text-muted">
                 <div>
@@ -112,7 +112,7 @@ export function EmailChangeConfirmPage() {
 
             {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="ui-flex ui-items-center ui-gap-3 ui-flex-wrap">
               <Button type="button" loading={confirming} onClick={() => void handleConfirm()}>
                 Xác nhận đổi email
               </Button>
