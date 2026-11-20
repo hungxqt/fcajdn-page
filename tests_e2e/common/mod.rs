@@ -70,6 +70,12 @@ pub async fn create_user(ctx: &AppContext, role: &str) -> (UserModel, String) {
         role: Set(role.to_string()),
         status: Set("active".to_string()),
         email_verified_at: Set(Some(now)),
+        // Complete applicant profile: API-17 and API-21 answer 409 profile_incomplete otherwise.
+        occupation_status: Set(Some("working".to_string())),
+        cloud_experience_band: Set(Some("1_3".to_string())),
+        job_title: Set(Some("Cloud Engineer".to_string())),
+        linkedin_url: Set(Some("https://www.linkedin.com/in/test-user".to_string())),
+        facebook_url: Set(Some("https://www.facebook.com/test.user".to_string())),
         ..Default::default()
     };
 
