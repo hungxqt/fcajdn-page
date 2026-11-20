@@ -10,9 +10,7 @@ pub struct Model {
     pub id: i64,
     #[sea_orm(unique)]
     pub pid: Uuid,
-    #[sea_orm(unique_key = "uq_account_verification_audits_target_kind")]
     pub target_user_id: i64,
-    #[sea_orm(unique_key = "uq_account_verification_audits_target_kind")]
     pub event_kind: String,
     pub actor_user_id: Option<i64>,
     pub method: String,

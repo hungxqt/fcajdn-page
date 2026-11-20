@@ -7,6 +7,7 @@ pub use super::attendee_approval_priority_audits::Entity as AttendeeApprovalPrio
 pub use super::email_notifications::Entity as EmailNotifications;
 pub use super::email_ownership_policies::Entity as EmailOwnershipPolicies;
 pub use super::email_ownership_policy_audits::Entity as EmailOwnershipPolicyAudits;
+pub use super::event_announcements::Entity as EventAnnouncements;
 pub use super::event_banners::Entity as EventBanners;
 pub use super::event_capacity_audits::Entity as EventCapacityAudits;
 pub use super::event_check_ins::Entity as EventCheckIns;

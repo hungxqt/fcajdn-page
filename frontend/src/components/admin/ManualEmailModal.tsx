@@ -240,7 +240,7 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     optionalSubmission: true,
     hasTopicVariant: true,
   },
-  // 4. Thông báo hệ thống tự động (2 — chỉ xem trước / gửi thử)
+  // 4. Thông báo hệ thống tự động (3 — chỉ xem trước / gửi thử)
   {
     value: 'extra_slot_allocated',
     group: 'system',
@@ -260,6 +260,17 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
     requiresEvent: true,
     supportsAudience: false,
     previewOnly: true,
+  },
+  {
+    value: 'event_announcement',
+    group: 'system',
+    label: 'Thông báo ban tổ chức (event_announcement)',
+    precondition:
+      'Email phát từ mục Thông báo của sự kiện (API-102); ở đây chỉ hỗ trợ xem trước và gửi thử.',
+    requiresEvent: true,
+    supportsAudience: false,
+    previewOnly: true,
+    hasLocationVariant: true,
   },
 ];
 

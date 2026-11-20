@@ -250,6 +250,7 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "attendee_approval_priority_audits",
         "event_extra_slot_allocations",
         "smtp_rate_limits",
+        "event_announcements",
     ] {
         assert!(
             harden_sql.contains(table),
@@ -535,6 +536,18 @@ async fn postgres17_role_boundaries_and_loco_queue_isolation_hold() {
             &runtime_db,
             "DELETE FROM public.speaker_session_feedbacks WHERE id = -1",
             "app_runtime deleting from speaker_session_feedbacks",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "UPDATE public.event_announcements SET subject = 'tampered' WHERE id = -1",
+            "app_runtime updating event_announcements",
+        )
+        .await;
+        assert_permission_denied(
+            &runtime_db,
+            "DELETE FROM public.event_announcements WHERE id = -1",
+            "app_runtime deleting from event_announcements",
         )
         .await;
         assert_permission_denied(

@@ -53,6 +53,8 @@ pub enum Relation {
     AttendeeApprovalPriorityAudits,
     #[sea_orm(has_many = "super::email_notifications::Entity")]
     EmailNotifications,
+    #[sea_orm(has_many = "super::event_announcements::Entity")]
+    EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
     EventBanners,
     #[sea_orm(has_many = "super::event_capacity_audits::Entity")]
@@ -97,6 +99,18 @@ impl Related<super::email_notifications::Entity> for Entity {
     }
 }
 
+impl Related<super::event_announcements::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventAnnouncements.def()
+    }
+}
+
+impl Related<super::event_banners::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventBanners.def()
+    }
+}
+
 impl Related<super::event_capacity_audits::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EventCapacityAudits.def()
@@ -130,11 +144,5 @@ impl Related<super::event_participations::Entity> for Entity {
 impl Related<super::speaker_session_feedbacks::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::SpeakerSessionFeedbacks.def()
-    }
-}
-
-impl Related<super::event_banners::Entity> for Entity {
-    fn to() -> RelationDef {
-        Relation::EventBanners.def()
     }
 }

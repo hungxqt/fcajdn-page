@@ -10,7 +10,6 @@ pub struct Model {
     pub id: i64,
     #[sea_orm(unique)]
     pub pid: Uuid,
-    #[sea_orm(unique_key = "uq_event_banners_attempt")]
     pub event_id: Option<i64>,
     #[sea_orm(unique_key = "uq_event_banners_attempt")]
     pub event_pid: Uuid,

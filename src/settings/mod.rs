@@ -1,5 +1,6 @@
 //! Application settings read from the `settings:` block of `config/<env>.yaml` (design 13.4).
 
+mod announcements;
 mod notifications;
 mod participation;
 mod production_guard;
@@ -10,6 +11,7 @@ use std::sync::Arc;
 use loco_rs::{app::AppContext, config::Config, Error, Result};
 use serde::Deserialize;
 
+pub use announcements::AnnouncementSettings;
 pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
     MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN, MIN_UNSUBSCRIBE_SECRET_LEN,
@@ -56,6 +58,8 @@ pub struct AppSettings {
     pub admin_manual_email: AdminManualEmailSettings,
     #[serde(default)]
     pub seo: SeoSettings,
+    #[serde(default)]
+    pub announcements: AnnouncementSettings,
 }
 
 /// `settings.seo` (Wave 3 Finding 17 §2.2).
@@ -340,6 +344,10 @@ impl AppSettings {
             .seo
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .announcements
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         Ok(settings)
     }
 
@@ -401,6 +409,9 @@ mod tests {
         assert_eq!(s.auth.mfa_issuer, "EventHub");
         assert_eq!(s.auth.mfa_challenge_ttl_seconds, 300);
         assert_eq!(s.auth.mfa_setup_ttl_minutes, 30);
+        assert!(s.announcements.enabled);
+        assert_eq!(s.announcements.max_per_event_24h, 3);
+        assert_eq!(s.announcements.min_interval_seconds, 300);
     }
 
     #[test]

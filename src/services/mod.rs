@@ -4,6 +4,7 @@ pub mod admin_audit_logs;
 pub mod admin_manual_emails;
 pub mod admin_notifications;
 pub mod admin_users;
+pub mod announcements;
 pub mod auth_email;
 pub mod avatar_codec;
 pub mod avatars;

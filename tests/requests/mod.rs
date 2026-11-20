@@ -43,4 +43,5 @@ pub mod feedback;
 pub mod lifecycle_emails;
 pub mod program_agenda_and_slides;
 
+pub mod announcements;
 pub mod seo;

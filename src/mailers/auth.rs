@@ -173,6 +173,7 @@ mod tests {
             feedback: Default::default(),
             admin_manual_email: Default::default(),
             seo: Default::default(),
+            announcements: Default::default(),
         }
     }
 

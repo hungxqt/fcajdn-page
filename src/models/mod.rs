@@ -6,6 +6,7 @@ pub mod attendee_approval_priority_audits;
 pub mod email_notifications;
 pub mod email_ownership_policies;
 pub mod email_ownership_policy_audits;
+pub mod event_announcements;
 pub mod event_banners;
 pub mod event_capacity_audits;
 pub mod event_check_ins;

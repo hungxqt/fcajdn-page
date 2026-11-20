@@ -23,6 +23,11 @@ REVOKE DELETE ON event_feedbacks, speaker_session_feedbacks FROM app_runtime;
 -- targeted extra-slot allocations transition state in place and are never physically deleted (design 6.20.5).
 GRANT SELECT, INSERT ON event_capacity_audits, attendee_approval_priority_audits TO app_runtime;
 REVOKE UPDATE, DELETE ON event_capacity_audits, attendee_approval_priority_audits FROM app_runtime;
+
+-- Finding 15: organizer event announcements are append-only; outbox purge detaches via ON DELETE SET NULL.
+GRANT SELECT, INSERT ON event_announcements TO app_runtime;
+GRANT USAGE, SELECT ON SEQUENCE event_announcements_id_seq TO app_runtime;
+REVOKE UPDATE, DELETE ON event_announcements FROM app_runtime;
 GRANT SELECT, INSERT, UPDATE ON event_extra_slot_allocations TO app_runtime;
 REVOKE DELETE ON event_extra_slot_allocations FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_capacity_audits_id_seq, attendee_approval_priority_audits_id_seq, event_extra_slot_allocations_id_seq TO app_runtime;

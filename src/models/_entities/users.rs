@@ -67,6 +67,8 @@ pub enum Relation {
     EmailOwnershipPolicies,
     #[sea_orm(has_many = "super::email_ownership_policy_audits::Entity")]
     EmailOwnershipPolicyAudits,
+    #[sea_orm(has_many = "super::event_announcements::Entity")]
+    EventAnnouncements,
     #[sea_orm(has_many = "super::event_banners::Entity")]
     EventBanners,
     #[sea_orm(has_many = "super::event_capacity_audits::Entity")]
@@ -122,6 +124,12 @@ impl Related<super::email_ownership_policies::Entity> for Entity {
 impl Related<super::email_ownership_policy_audits::Entity> for Entity {
     fn to() -> RelationDef {
         Relation::EmailOwnershipPolicyAudits.def()
+    }
+}
+
+impl Related<super::event_announcements::Entity> for Entity {
+    fn to() -> RelationDef {
+        Relation::EventAnnouncements.def()
     }
 }
 

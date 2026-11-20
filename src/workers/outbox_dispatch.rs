@@ -13,10 +13,11 @@ use uuid::Uuid;
 use crate::{
     models::outbox_events::{
         ADMIN_STALLED_PENDING_ALERT, ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
-        EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED,
-        EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED,
-        SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
-        SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED, WAITLIST_PROMOTED,
+        EVENT_ANNOUNCEMENT, EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H,
+        EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE,
+        SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
+        SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED,
+        WAITLIST_PROMOTED,
     },
     services::outbox::{self, Claimed, FanOutResult},
     settings::AppSettings,
@@ -176,6 +177,9 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
             EVENT_PUBLISHED => Some(outbox::fan_out_event_published(&self.ctx, s, id, token).await),
             EVENT_CANCELLED | EVENT_SCHEDULE_CHANGED | EVENT_REMINDER_24H => {
                 Some(outbox::fan_out_event_participants(&self.ctx, s, id, token).await)
+            }
+            EVENT_ANNOUNCEMENT => {
+                Some(outbox::fan_out_event_announcement(&self.ctx, s, id, token).await)
             }
             ADMIN_STALLED_PENDING_ALERT => Some(
                 outbox::fan_out_admin_stalled_alert(

@@ -272,3 +272,7 @@ settings:
     default_title: "FCAJ Sharing — Cộng đồng chia sẻ kỹ thuật"
     default_description: "Khám phá, đăng ký tham dự và gửi đề xuất diễn giả cho các sự kiện chia sẻ kỹ thuật của cộng đồng FCAJ."
     sitemap_max_events: 1000
+  announcements:
+    enabled: true
+    max_per_event_24h: 3
+    min_interval_seconds: 300

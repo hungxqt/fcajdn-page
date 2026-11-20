@@ -5,6 +5,7 @@ import { AdminEventAttendeesTab } from '../../components/admin/AdminEventAttende
 import { AdminEventHeaderStats } from '../../components/admin/AdminEventHeaderStats';
 import { AdminEventLifecycleModals } from '../../components/admin/AdminEventLifecycleModals';
 import { AdminEventNotificationsTab } from '../../components/admin/AdminEventNotificationsTab';
+import { AdminEventAnnouncementsSection } from '../../components/announcements/AdminEventAnnouncementsSection';
 import { AdminEventSubmissionsTab } from '../../components/admin/AdminEventSubmissionsTab';
 import { CloneEventModal } from '../../components/admin/CloneEventModal';
 import { ManualEmailModal } from '../../components/admin/ManualEmailModal';
@@ -678,11 +679,14 @@ export function AdminEventDetailPage() {
       ) : null}
 
       {activeTab === 'notifications' ? (
-        <AdminEventNotificationsTab
-          event={event}
-          notifSummary={notifSummary}
-          onOpenManualEmail={() => setManualEmailOpen(true)}
-        />
+        <div className="flex flex-col gap-5">
+          <AdminEventNotificationsTab
+            event={event}
+            notifSummary={notifSummary}
+            onOpenManualEmail={() => setManualEmailOpen(true)}
+          />
+          <AdminEventAnnouncementsSection event={event} />
+        </div>
       ) : null}
 
       {activeTab === 'feedback' ? (

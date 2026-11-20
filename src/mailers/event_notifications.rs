@@ -33,7 +33,10 @@ use uuid::Uuid;
 
 use crate::{
     errors::AppError,
-    models::email_notifications::{ApplicationDecision, SpeakerReviewDecision},
+    models::{
+        email_notifications::{ApplicationDecision, SpeakerReviewDecision},
+        event_announcements::AnnouncementAudience,
+    },
     services::unsubscribe_tokens,
     settings::AppSettings,
 };
@@ -76,6 +79,8 @@ static extra_slot_allocated: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/extra_slot_allocated");
 static admin_stalled_pending_alert: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_stalled_pending_alert");
+static event_announcement: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_announcement");
 
 pub struct EventNotificationMailer {}
 
@@ -332,6 +337,26 @@ pub struct AdminStalledPendingAlertMail<'a> {
     pub timezone: &'a str,
     pub stalled_pending_count: i64,
     pub oldest_pending_hours: i64,
+}
+
+/// Transactional organizer announcement broadcast (`event_announcement`, Wave 3 Finding 15).
+/// Never includes `online_url`; every interpolated value is HTML-escaped in `html.t`.
+#[derive(Debug)]
+pub struct EventAnnouncementMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub starts_at: DateTimeWithTimeZone,
+    pub ends_at: DateTimeWithTimeZone,
+    pub timezone: &'a str,
+    pub location_type: &'a str,
+    pub venue_name: Option<&'a str>,
+    pub venue_address: Option<&'a str>,
+    pub audience: AnnouncementAudience,
+    pub announcement_subject: &'a str,
+    pub body_markdown: &'a str,
 }
 
 /// `<en-<pid>@<domain>>`, the header value (angle brackets included).
@@ -889,6 +914,55 @@ impl EventNotificationMailer {
             input.email_pid,
         )
     }
+
+    /// Render an organizer event announcement email (`event_announcement`, Wave 3 Finding 15).
+    /// Never includes `online_url`; every user-supplied value is escaped via Tera `escape_html`.
+    ///
+    /// # Errors
+    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
+    pub fn build_event_announcement(
+        settings: &AppSettings,
+        input: &EventAnnouncementMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+
+        let mut context = Context::new();
+        context.insert("recipient_name", input.recipient_name);
+        // `online_url` is deliberately omitted from announcement emails.
+        context.insert(
+            "event",
+            &json!({
+                "title": input.event_title,
+                "starts_at_local": format_starts_at_local(input.starts_at, input.timezone)?,
+                "ends_at_local": format_starts_at_local(input.ends_at, input.timezone)?,
+                "location_type": input.location_type,
+                "location_label": location_label(input.location_type),
+                "venue_name": input.venue_name,
+                "venue_address": input.venue_address,
+            }),
+        );
+        context.insert("audience_label", input.audience.label_vi());
+        context.insert("announcement_subject", input.announcement_subject);
+        context.insert("body_markdown", input.body_markdown);
+        let body_lines: Vec<&str> = input.body_markdown.lines().collect();
+        context.insert("body_lines", &body_lines);
+        context.insert(
+            "announcements_url",
+            &format!("{frontend}/events/{}?tab=announcements", input.event_pid),
+        );
+        context.insert(
+            "event_url",
+            &format!("{frontend}/events/{}", input.event_pid),
+        );
+
+        render_from_dir(
+            settings,
+            &event_announcement,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
 }
 
 fn render_from_dir(
@@ -1136,6 +1210,7 @@ mod tests {
             event_banners: Default::default(),
             admin_manual_email: Default::default(),
             seo: Default::default(),
+            announcements: Default::default(),
         }
     }
 
@@ -2007,5 +2082,50 @@ mod tests {
         let raw = String::from_utf8(msg.formatted()).expect("utf8");
         assert!(!raw.contains("\r\nBcc: evil@example.test"), "{raw}");
         assert!(!raw.contains("\nX-Evil: 1"), "{raw}");
+    }
+
+    #[test]
+    fn event_announcement_escapes_html_omits_online_url_and_links_tab() {
+        let s = settings();
+        let email_pid = Uuid::new_v4();
+        let event_pid = Uuid::new_v4();
+        let starts_at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 12, 0, 0)
+            .unwrap()
+            .fixed_offset();
+        let ends_at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 14, 15, 0, 0)
+            .unwrap()
+            .fixed_offset();
+        let mail = EventNotificationMailer::build_event_announcement(
+            &s,
+            &EventAnnouncementMail {
+                to: "lan@example.test",
+                recipient_name: "Lan <script>",
+                email_pid,
+                event_pid,
+                event_title: "Rust & AI <b>Night</b>",
+                starts_at,
+                ends_at,
+                timezone: "Asia/Ho_Chi_Minh",
+                location_type: "hybrid",
+                venue_name: Some("Hall <A>"),
+                venue_address: Some("123 Street"),
+                audience: AnnouncementAudience::AllConfirmed,
+                announcement_subject: "Lịch <check-in> mới",
+                body_markdown: "Dòng 1 <script>alert(1)</script>\n\nDòng 2 **in đậm**",
+            },
+        )
+        .unwrap();
+
+        assert!(mail.subject.contains("Lịch <check-in> mới"));
+        assert!(!mail.html.contains("<script>"), "{}", mail.html);
+        assert!(mail.html.contains("&lt;script&gt;"), "{}", mail.html);
+        assert!(!mail.html.contains("style="), "{}", mail.html);
+        assert!(!mail.html.contains("online_url"), "{}", mail.html);
+        assert!(!mail.text.contains("online_url"), "{}", mail.text);
+        let tab_url = format!("https://app.example.test/events/{event_pid}?tab=announcements");
+        assert!(mail.text.contains(&tab_url), "{}", mail.text);
+        assert!(mail.html.contains(&tab_url), "{}", mail.html);
     }
 }

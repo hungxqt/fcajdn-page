@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod announcements;
 pub mod auth;
 pub mod check_ins;
 pub mod common;
