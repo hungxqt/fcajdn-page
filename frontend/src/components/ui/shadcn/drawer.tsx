@@ -6,7 +6,7 @@ function Drawer(props: React.ComponentProps<typeof DrawerPrimitive.Root>) { retu
 function DrawerTrigger(props: React.ComponentProps<typeof DrawerPrimitive.Trigger>) { return <DrawerPrimitive.Trigger data-slot="drawer-trigger" {...props} />; }
 function DrawerPortal(props: React.ComponentProps<typeof DrawerPrimitive.Portal>) { return <DrawerPrimitive.Portal data-slot="drawer-portal" {...props} />; }
 function DrawerClose(props: React.ComponentProps<typeof DrawerPrimitive.Close>) { return <DrawerPrimitive.Close data-slot="drawer-close" {...props} />; }
-function DrawerOverlay({ className, ...props }: React.ComponentProps<typeof DrawerPrimitive.Overlay>) { return <DrawerPrimitive.Overlay className={cn('fixed inset-0 z-50 bg-glass-scrim', className)} data-slot="drawer-overlay" {...props} />; }
+function DrawerOverlay({ className, ...props }: React.ComponentProps<typeof DrawerPrimitive.Overlay>) { return <DrawerPrimitive.Overlay className={cn('glass-scrim fixed inset-0 z-50', className)} data-slot="drawer-overlay" {...props} />; }
 function DrawerContent({ className, children, ...props }: React.ComponentProps<typeof DrawerPrimitive.Content>) {
   return (
     <DrawerPortal>
