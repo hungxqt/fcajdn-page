@@ -35,6 +35,7 @@ import { getFriendlyErrorMessage } from '../../lib/errors';
 import type { EventSummaryView } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { Toggle } from '../ui/Toggle';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 
 export interface EventsCalendarProps {
@@ -466,28 +467,22 @@ export function EventsCalendar({
 
         {!isNarrow ? (
           <div className="events-cal-subview-switch" role="group" aria-label="Kiểu hiển thị lịch">
-            <Button
-              variant="secondary"
-              size="sm"
+            <Toggle
+              pressed={desktopView === 'dayGridMonth'}
               type="button"
-              className="events-cal-subview-btn"
-              aria-pressed={desktopView === 'dayGridMonth'}
               onClick={() => setDesktopView('dayGridMonth')}
             >
               <CalendarIcon size={14} aria-hidden="true" />
               <span>Tháng</span>
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
+            </Toggle>
+            <Toggle
+              pressed={desktopView === 'listMonth'}
               type="button"
-              className="events-cal-subview-btn"
-              aria-pressed={desktopView === 'listMonth'}
               onClick={() => setDesktopView('listMonth')}
             >
               <List size={14} aria-hidden="true" />
               <span>Danh sách</span>
-            </Button>
+            </Toggle>
           </div>
         ) : null}
       </div>

@@ -5,13 +5,14 @@ import { adminNavGroups } from './adminNav';
 
 interface AdminSidebarProps {
   onNavigate?: MouseEventHandler<HTMLAnchorElement>;
+  labelled?: boolean;
 }
 
-export function AdminSidebar({ onNavigate }: AdminSidebarProps) {
+export function AdminSidebar({ onNavigate, labelled = true }: AdminSidebarProps) {
   const { pathname } = useLocation();
 
   return (
-    <nav aria-label="Điều hướng quản trị" className="ui-flex ui-flex-col ui-gap-6">
+    <nav aria-label={labelled ? 'Điều hướng quản trị' : undefined} className="ui-flex ui-flex-col ui-gap-6">
       {adminNavGroups.map((group, groupIndex) => (
         <section key={group.label} aria-labelledby={`admin-nav-group-${groupIndex}`}>
           <h2
@@ -31,7 +32,7 @@ export function AdminSidebar({ onNavigate }: AdminSidebarProps) {
                     to={item.path}
                     aria-current={isActive ? 'page' : undefined}
                     className={cn(
-                      'ui-flex min-h-11 box-border ui-items-center ui-gap-3 rounded-md border border-transparent px-4 py-2 font-sans text-sm font-medium text-text-muted no-underline outline-none transition-colors duration-instant hover:bg-surface-hover hover:text-text-strong focus-visible:shadow-focus active:bg-action-secondary-hover active:text-text-strong motion-reduce:transition-none',
+                      'ui-flex min-h-11 box-border ui-items-center ui-gap-3 rounded-md border border-transparent px-4 py-2 font-sans text-sm font-medium text-text-muted no-underline outline-hidden transition-colors duration-instant hover:bg-surface-hover hover:text-text-strong focus-visible:shadow-focus active:bg-action-secondary-hover active:text-text-strong motion-reduce:transition-none',
                       isActive && 'bg-action-primary text-text-inverse! hover:bg-action-primary-hover hover:text-text-inverse! active:bg-action-primary-hover active:text-text-inverse!',
                     )}
                     onClick={onNavigate}

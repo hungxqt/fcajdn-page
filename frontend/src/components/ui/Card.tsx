@@ -7,8 +7,8 @@ const cardVariants = cva(
   {
     variants: {
       compact: {
-        true: 'px-5! py-4!',
-        false: 'p-7!',
+        true: 'px-5 py-4',
+        false: 'p-7',
       },
       interactive: {
         true: 'transition-shadow duration-instant hover:shadow-ring focus-within:shadow-focus motion-reduce:transition-none',
@@ -52,14 +52,14 @@ export function Card({
 export type BadgeTone = 'neutral' | 'ink' | 'outline' | 'destructive';
 
 const badgeVariants = cva(
-  'inline-flex! box-border items-center! gap-1! rounded-lg border border-solid px-3! py-1! font-sans! text-xs! font-medium! leading-label',
+  'inline-flex box-border items-center gap-1 rounded-lg border border-solid px-3 py-1 font-sans text-xs font-medium leading-label',
   {
     variants: {
       tone: {
-        neutral: 'border-border-hairline! bg-surface-muted! text-text-default!',
-        ink: 'border-action-primary! bg-action-primary! text-text-inverse!',
-        outline: 'border-border-default! bg-surface-base! text-text-default!',
-        destructive: 'border-status-error-ring! bg-status-error-surface! text-status-error-text!',
+        neutral: 'border-border-hairline bg-surface-muted text-text-default',
+        ink: 'border-action-primary bg-action-primary text-text-inverse',
+        outline: 'border-border-default bg-surface-base text-text-default',
+        destructive: 'border-status-error-ring bg-status-error-surface text-status-error-text',
       },
     },
     defaultVariants: {

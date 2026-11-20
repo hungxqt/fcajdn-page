@@ -174,8 +174,8 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Vietnam Rust Meetup')).toBeInTheDocument();
-    const sidebarNav = screen.getByLabelText('Điều hướng quản trị');
+    expect(await screen.findByRole('heading', { name: 'Vietnam Rust Meetup', level: 1 })).toBeInTheDocument();
+    const sidebarNav = screen.getByRole('complementary', { name: 'Điều hướng quản trị' });
     expect(sidebarNav.querySelector('a[href="/admin/check-in"]')).not.toBeNull();
 
     const detailCheckInLinks = screen

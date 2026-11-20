@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronRight } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { ApiError, apiFetch } from '@/lib/api';
 import type { EventView } from '@/types/api';
@@ -32,6 +33,7 @@ function withEventQuery(
 export function EventSubNav({ eventId }: { eventId: string }) {
   const { pathname, search } = useLocation();
   const currentKey = getEventSubNavKey(pathname);
+  const scrollRef = useRef<HTMLElement>(null);
   const [title, setTitle] = useState<string | null>(null);
   const [loadError, setLoadError] = useState(false);
 
@@ -85,10 +87,12 @@ export function EventSubNav({ eventId }: { eventId: string }) {
           {title ?? (loadError ? 'Không tải được tên sự kiện' : 'Đang tải sự kiện…')}
         </p>
       </div>
-      <nav
-        aria-label="Điều hướng sự kiện quản trị"
-        className="mt-3 overflow-x-auto px-ext-16 pb-1 md:px-7 lg:px-ext-32"
-      >
+      <div className="relative">
+        <nav
+          ref={scrollRef}
+          aria-label="Điều hướng sự kiện quản trị"
+          className="mt-3 overflow-x-auto px-ext-16 pb-1 pr-ext-64! md:px-7 lg:px-ext-32"
+        >
         <ul className="ui-m-0 ui-flex w-max min-w-full list-none ui-gap-1 p-0">
           {items.map((item) => {
             const isCurrent = currentKey === item.key;
@@ -103,7 +107,7 @@ export function EventSubNav({ eventId }: { eventId: string }) {
                   to={to}
                   aria-current={isCurrent ? 'page' : undefined}
                   className={cn(
-                    'ui-flex min-h-11 box-border ui-items-center whitespace-nowrap rounded-lg border border-transparent px-4 py-2 font-sans text-sm font-medium text-text-muted no-underline outline-none transition-colors duration-instant hover:bg-surface-hover hover:text-text-strong focus-visible:shadow-focus active:bg-action-secondary-hover active:text-text-strong motion-reduce:transition-none',
+                    'ui-flex min-h-11 box-border ui-items-center whitespace-nowrap rounded-lg border border-transparent px-4 py-2 font-sans text-sm font-medium text-text-muted no-underline outline-hidden transition-colors duration-instant hover:bg-surface-hover hover:text-text-strong focus-visible:shadow-focus active:bg-action-secondary-hover active:text-text-strong motion-reduce:transition-none',
                     isCurrent && 'bg-action-primary text-text-inverse! hover:bg-action-primary-hover hover:text-text-inverse! active:bg-action-primary-hover active:text-text-inverse!',
                   )}
                 >
@@ -113,7 +117,25 @@ export function EventSubNav({ eventId }: { eventId: string }) {
             );
           })}
         </ul>
-      </nav>
+        </nav>
+        <button
+          type="button"
+          aria-label="Xem thêm mục điều hướng sự kiện"
+          className="absolute bottom-1 right-ext-16 inline-flex h-ext-48 w-ext-48 items-center justify-center rounded-l-md border-0 border-l border-solid border-border-hairline bg-surface-base text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none md:hidden!"
+          onClick={() => {
+            const nav = scrollRef.current;
+            if (!nav) return;
+            nav.scrollBy({
+              left: nav.clientWidth * 0.75,
+              behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches
+                ? 'auto'
+                : 'smooth',
+            });
+          }}
+        >
+          <ChevronRight aria-hidden="true" className="size-5" />
+        </button>
+      </div>
     </section>
   );
 }

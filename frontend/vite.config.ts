@@ -36,11 +36,32 @@ function collectAllowedHosts(env: Record<string, string>): string[] | true {
   return Array.from(hosts);
 }
 
+function resolvePublicImageUrl(rawOrigin: string | undefined): string {
+  const origin = rawOrigin?.trim();
+  if (!origin) return '/brand/fcaj-danang-og.png';
+
+  const parsed = new URL(origin);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('VITE_PUBLIC_ORIGIN must use http:// or https://');
+  }
+  return new URL('/brand/fcaj-danang-og.png', parsed).toString();
+}
+
 export default defineConfig(({ mode }) => {
-  // Load repo-root .env so FRONTEND_URL / VITE_ALLOWED_HOSTS stay centralized.
-  const env = loadEnv(mode, '..', '');
+  // Load repo-root settings, then allow frontend-specific VITE_* overrides.
+  const env = { ...loadEnv(mode, '..', ''), ...loadEnv(mode, '.', '') };
+  const publicImageUrl = resolvePublicImageUrl(env.VITE_PUBLIC_ORIGIN);
   return {
-    plugins: [react(), tailwindcss()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: 'public-origin-meta',
+        transformIndexHtml(html) {
+          return html.replaceAll('__PUBLIC_OG_IMAGE__', publicImageUrl);
+        },
+      },
+    ],
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),

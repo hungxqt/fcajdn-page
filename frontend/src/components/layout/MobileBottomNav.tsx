@@ -66,7 +66,7 @@ export function MobileBottomNav() {
               key={item.label}
               to={destination}
               aria-current={active ? 'page' : undefined}
-              className="mx-1 my-1 flex min-w-0 flex-col items-center justify-center gap-0-5 rounded-md px-1 py-1 text-xs font-medium leading-none text-text-muted outline-none transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover active:text-text-strong motion-reduce:transition-none aria-[current=page]:font-semibold aria-[current=page]:text-text-strong"
+              className="mx-1 my-1 flex min-w-0 flex-col items-center justify-center gap-0-5 rounded-md px-1 py-1 text-xs font-medium leading-none text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover active:text-text-strong motion-reduce:transition-none aria-[current=page]:font-semibold aria-[current=page]:text-text-strong"
             >
               <Icon aria-hidden={true} className="size-5 shrink-0" />
               <span className="max-w-full truncate">{item.label}</span>

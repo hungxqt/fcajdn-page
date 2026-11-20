@@ -21,9 +21,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="mx-auto w-full max-w-layout-container-max lg:flex!">
-      <aside className="hidden w-(--layout-sidebar-width) shrink-0 border-r border-border-hairline bg-surface-base px-4 py-6 lg:block!">
+      <aside aria-label="Điều hướng quản trị" className="hidden w-(--layout-sidebar-width) shrink-0 border-r border-border-hairline bg-surface-base px-4 py-6 lg:block!">
         <div className="sticky top-(--layout-header-height)">
-          <AdminSidebar />
+          <AdminSidebar labelled={false} />
         </div>
       </aside>
 

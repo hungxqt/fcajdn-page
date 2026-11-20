@@ -23,10 +23,10 @@ a {
   text-decoration: none;
 }
 
-button,
-input,
-select,
-textarea {
+button:not([data-slot]),
+input:not([data-slot]),
+select:not([data-slot]),
+textarea:not([data-slot]) {
   font-family: inherit;
   font-size: inherit;
   color: inherit;
@@ -278,7 +278,7 @@ textarea {
 }
 
 /* Badges & Tags */
-.badge {
+.badge:not([data-slot]) {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -290,24 +290,24 @@ textarea {
   white-space: nowrap;
 }
 
-.badge-neutral {
+.badge-neutral:not([data-slot]) {
   background: var(--bg-subtle);
   color: var(--text-secondary);
   border: 1px solid var(--border-hairline);
 }
 
-.badge-ink {
+.badge-ink:not([data-slot]) {
   background: var(--btn-primary-bg);
   color: var(--btn-primary-text);
 }
 
-.badge-outline {
+.badge-outline:not([data-slot]) {
   background: var(--bg-surface);
   color: var(--text-muted);
   border: 1px solid var(--border-strong);
 }
 
-.badge-destructive {
+.badge-destructive:not([data-slot]) {
   background: var(--destructive-bg);
   color: var(--destructive);
   border: 1px solid var(--destructive-border);
@@ -446,6 +446,8 @@ textarea {
 .tabs {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  overflow-x: auto;
   gap: var(--space-1);
   padding: 4px;
   background: var(--bg-subtle);

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useLocation } from 'react-router-dom';
+import { useAuth } from '@/context/AuthContext';
 import AdminLayout from './admin/AdminLayout';
 import { MobileBottomNav } from './MobileBottomNav';
 import { SkipLink } from './SkipLink';
@@ -7,7 +8,8 @@ import { TopNav } from './TopNav';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const inAdminArea = pathname.startsWith('/admin');
+  const { isAdmin } = useAuth();
+  const inAdminArea = isAdmin && pathname.startsWith('/admin');
   const hasMobileBottomNav =
     new Set([
       '/',
