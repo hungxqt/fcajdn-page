@@ -153,7 +153,7 @@ export function SpeakerWizardStepper({
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 border-b border-border-hairline pb-5">
         <div>
           <p className="ui-m-0 font-mono text-sm font-medium tabular-nums">Bước {step}/3</p>
-          <h2 className="ui-mt-2 mb-0! text-xl font-semibold text-text-strong">
+          <h2 className="ui-mt-2 ui-m-0 text-xl font-semibold text-text-strong">
             {step === 1 ? 'Nội dung bài nói' : step === 2 ? 'Hồ sơ diễn giả' : 'Xác nhận'}
           </h2>
         </div>

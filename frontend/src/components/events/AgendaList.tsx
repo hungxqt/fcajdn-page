@@ -90,7 +90,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
               </div>
               <div>
                 <h3 className="ui-m-0 break-words text-xl font-semibold tracking-heading-md text-text-strong">{item.topic_title}</h3>
-                <p className="ui-mt-2 mb-0! text-sm font-medium text-text-default">{item.speaker.name}</p>
+                <p className="ui-mt-2 ui-m-0 text-sm font-medium text-text-default">{item.speaker.name}</p>
               </div>
               {item.topic_description ? <SafeMarkdown content={item.topic_description} /> : null}
               {item.tags.length ? (

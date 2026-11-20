@@ -65,12 +65,12 @@ export function ApplyToSpeakPage() {
   const quotaFull = event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
 
   return (
-    <div data-slot="speaker-apply-page" className="mx-auto grid w-full max-w-container-max grid-cols-4 gap-ext-16 px-ext-16 pb-ext-64 pt-7 md:grid-cols-8 md:px-7 lg:grid-cols-12 lg:px-ext-32">
+    <div data-slot="speaker-apply-page" className="mx-auto grid w-full max-w-container-max grid-cols-4 ui-gap-6 px-ext-16 pb-ext-64 pt-7 md:grid-cols-8 md:px-7 lg:grid-cols-12 lg:px-ext-32">
       <div className="col-span-4 ui-flex ui-flex-col ui-gap-6 md:col-span-6 md:col-start-2 lg:col-span-6 lg:col-start-4">
         <header>
           <Link to={`/events/${event.id}`} className="ui-flex min-h-8 ui-items-center rounded-sm text-sm text-text-muted underline underline-offset-4 focus-visible:shadow-focus">Quay lại chi tiết sự kiện</Link>
-          <h1 className="ui-mt-4 mb-0! text-[length:var(--typography-heading-lg-font-size)] font-semibold leading-heading-lg tracking-heading-lg text-text-strong sm:text-[length:var(--typography-display-lg-font-size)] sm:leading-display-lg sm:tracking-display-lg">Gửi đề xuất diễn giả</h1>
-          <p className="ui-mt-4 mb-0! break-words text-text-muted">{event.title}</p>
+          <h1 className="ui-mt-4 ui-m-0 text-[length:var(--typography-heading-lg-font-size)] font-semibold leading-heading-lg tracking-heading-lg text-text-strong sm:text-[length:var(--typography-display-lg-font-size)] sm:leading-display-lg sm:tracking-display-lg">Gửi đề xuất diễn giả</h1>
+          <p className="ui-mt-4 ui-m-0 break-words text-text-muted">{event.title}</p>
         </header>
 
         {activeAttendee ? (
