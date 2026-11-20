@@ -10,8 +10,8 @@ use tokio::sync::Barrier;
 use uuid::Uuid;
 
 use super::v17_kit::{
-    admin, assert_invariant, event_row, exec, outbox_count, post, published, scalar, status_of,
-    suspend, user, REASON,
+    admin, assert_invariant, email_count, event_row, exec, outbox_count, post, published, scalar,
+    status_of, suspend, user, REASON,
 };
 use crate::support::{app_server, create_user, log_capture, login, TEST_PASSWORD};
 
@@ -248,6 +248,9 @@ async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_
     assert_eq!(status_of(ctx, &w2).await, "pending");
     assert_eq!(status_of(ctx, &w3).await, "waitlisted");
 
+    let promoted_outbox_before = outbox_count(ctx, "waitlist.promoted").await;
+    let promoted_emails_before = email_count(ctx, "waitlist_promoted").await;
+
     // Batch reject [w1, w2] -> frees 2 general staging slots -> single pass promotes w3 & w4; w5 stays waitlisted!
     let rej = post(
         &server,
@@ -273,6 +276,22 @@ async fn batch_reject_promotes_waitlist_once_handles_extra_slots_and_post_start_
     assert_eq!(status_of(ctx, &w3).await, "pending");
     assert_eq!(status_of(ctx, &w4).await, "pending");
     assert_eq!(status_of(ctx, &w5).await, "waitlisted");
+    assert_eq!(
+        outbox_count(ctx, "waitlist.promoted").await,
+        promoted_outbox_before + 2
+    );
+    assert_eq!(
+        scalar(
+            ctx,
+            "SELECT count(*)::bigint FROM outbox_events WHERE event_type = 'waitlist.promoted' AND status = 'pending'"
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        email_count(ctx, "waitlist_promoted").await,
+        promoted_emails_before + 2
+    );
     assert_all_clean(ctx).await;
 
     // Release targeted extra slot on batch reject without triggering spurious waitlist promotion:
@@ -390,6 +409,17 @@ async fn batch_review_idempotency_mixed_pending_target_and_atomic_conflict_rollb
     assert_eq!(first.status, 200);
     let outbox_after_first = outbox_count(ctx, "attendee_application.reviewed").await;
 
+    // Simulate a legacy/pre-ticket `registered` row on `p1`, then run mixed batch `[p1, p2]`:
+    // `p1` gets an issued ticket idempotently while keeping `outcome = "already_registered"`!
+    exec(
+        ctx,
+        &format!(
+            "DELETE FROM event_tickets WHERE participation_id = \
+             (SELECT id FROM event_participations WHERE pid = '{p1}')"
+        ),
+    )
+    .await;
+
     // Mixed [p1 (already registered), p2 (pending)] -> approves p2 ONLY, leaves total seats 2/2!
     let mixed_approve = post(
         &server,
@@ -413,8 +443,29 @@ async fn batch_review_idempotency_mixed_pending_target_and_atomic_conflict_rollb
         outbox_count(ctx, "attendee_application.reviewed").await,
         outbox_after_first + 1
     );
+    assert_eq!(
+        scalar(
+            ctx,
+            &format!(
+                "SELECT count(*)::bigint FROM event_tickets et \
+                 JOIN event_participations ep ON ep.id = et.participation_id \
+                 WHERE ep.pid = '{p1}'"
+            )
+        )
+        .await,
+        1
+    );
 
-    // Pure idempotent replay of [p1, p2] even when event is FULL (`2/2`) -> succeeds `200`, 0 outbox added!
+    // Simulate missing ticket on `p2`, then run 100%-idempotent replay of `[p1, p2]` on full event (`2/2`):
+    // succeeds `200`, restores `p2`'s ticket, 0 outbox rows added!
+    exec(
+        ctx,
+        &format!(
+            "DELETE FROM event_tickets WHERE participation_id = \
+             (SELECT id FROM event_participations WHERE pid = '{p2}')"
+        ),
+    )
+    .await;
     let replay = post(
         &server,
         Some(&admin_tok),
@@ -425,9 +476,23 @@ async fn batch_review_idempotency_mixed_pending_target_and_atomic_conflict_rollb
     assert_eq!(replay.status, 200, "{}", replay.body);
     assert_eq!(replay.body["approved_count"], 0);
     assert_eq!(replay.body["already_target_count"], 2);
+    assert_eq!(replay.body["items"][1]["outcome"], "already_registered");
+    assert_eq!(replay.body["items"][1]["ticket_issued"], false);
     assert_eq!(
         outbox_count(ctx, "attendee_application.reviewed").await,
         outbox_after_first + 1
+    );
+    assert_eq!(
+        scalar(
+            ctx,
+            &format!(
+                "SELECT count(*)::bigint FROM event_tickets et \
+                 JOIN event_participations ep ON ep.id = et.participation_id \
+                 WHERE ep.pid = '{p2}'"
+            )
+        )
+        .await,
+        1
     );
 
     // Atomic conflict: reject `[p3 (pending), p1 (registered)]` -> 409 invalid_state_transition,
@@ -636,6 +701,29 @@ async fn batch_review_precedence_and_validation_guards() {
     .await;
     assert_eq!(inactive_reject.status, 200, "{}", inactive_reject.body);
     assert_eq!(status_of(ctx, &p2).await, "rejected");
+
+    // Draft event precedence: 404 NotFound MUST beat 403 self-review (`p_self`) & 409 invalid_state_transition (`p2`).
+    exec(
+        ctx,
+        &format!("UPDATE events SET status = 'draft', published_at = NULL WHERE pid = '{event_a}'"),
+    )
+    .await;
+    let draft_precedence = post(
+        &server,
+        Some(&admin_tok),
+        &format!("/api/v1/admin/events/{event_a}/registrations/batch-review"),
+        Some(json!({ "decision": "approve", "registration_ids": [p_self, p2] })),
+    )
+    .await;
+    assert_eq!(draft_precedence.status, 404, "{}", draft_precedence.body);
+    exec(
+        ctx,
+        &format!(
+            "UPDATE events SET status = 'published', published_at = now() WHERE pid = '{event_a}'"
+        ),
+    )
+    .await;
+
     assert_all_clean(ctx).await;
 }
 

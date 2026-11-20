@@ -926,10 +926,14 @@ pub async fn batch_review_in_tx_with_outbox(
     let normalized_note =
         validate_batch_review_args(admin, settings, decision, registration_ids, review_note)?;
 
-    // (1) Lock event FOR UPDATE
+    // (1) Lock event FOR UPDATE (missing or Draft returns 404 before child locks / 403 / 409).
     let mut event = events::Model::find_by_pid_for_update(tx, event_pid)
         .await?
         .ok_or(AppError::NotFound)?;
+    let event_status = event.status_enum()?;
+    if event_status == EventStatus::Draft {
+        return Err(AppError::NotFound);
+    }
 
     // (2) Lock all attendee participations for this event FOR UPDATE ORDER BY id ASC
     let locked_parts = event_participations::Model::find_event_attendees_by_pids_for_update(
@@ -1003,7 +1007,6 @@ pub async fn batch_review_in_tx_with_outbox(
 
     let now_utc = Utc::now();
     let now = now_utc.fixed_offset();
-    let event_status = event.status_enum()?;
 
     // (6) 409 invalid_state_transition: every item must be pending or already target_status.
     let target_status = decision.target_status();
@@ -1024,10 +1027,6 @@ pub async fn batch_review_in_tx_with_outbox(
         });
     }
 
-    if event_status == EventStatus::Draft {
-        return Err(AppError::NotFound);
-    }
-
     let pending_part_ids: HashSet<i64> = locked_parts
         .iter()
         .filter(|p| p.status == RegistrationStatus::Pending.as_str())
@@ -1036,6 +1035,12 @@ pub async fn batch_review_in_tx_with_outbox(
 
     // Idempotent replay when every requested row is already in target_status.
     if pending_part_ids.is_empty() {
+        if decision == BatchDecision::Approve {
+            // Ensure ticket existence across idempotent replays without altering metadata/counters.
+            for part in &locked_parts {
+                event_tickets::Model::issue_in_tx(tx, part).await?;
+            }
+        }
         let items = registration_ids
             .iter()
             .map(|pid| {
@@ -1163,6 +1168,7 @@ pub async fn batch_review_in_tx_with_outbox(
         BatchDecision::Approve => {
             for part in &locked_parts {
                 if !pending_part_ids.contains(&part.id) {
+                    event_tickets::Model::issue_in_tx(tx, part).await?;
                     let status_enum = part.registration_status_enum()?;
                     let effective_status = event_participations::effective_attendee_status(
                         status_enum,
@@ -1390,9 +1396,10 @@ pub async fn batch_review_in_tx_with_outbox(
 
             // Run a single FIFO promotion pass only when general pending slots were freed.
             let waitlist_promoted_count = if general_pending_count > 0 {
-                waitlist::promote_eligible_in_tx(tx, &mut event)
-                    .await?
-                    .len()
+                let promoted_outbox_ids = waitlist::promote_eligible_in_tx(tx, &mut event).await?;
+                let count = promoted_outbox_ids.len();
+                outbox_ids.extend(promoted_outbox_ids);
+                count
             } else {
                 0
             };
