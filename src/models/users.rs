@@ -38,6 +38,147 @@ impl VerificationPurpose {
     }
 }
 
+/// `users.occupation_status` allowlist (`ck_users_occupation_status`).
+pub const OCCUPATION_STATUSES: [&str; 2] = ["student", "working"];
+/// `users.cloud_experience_band` allowlist (`ck_users_cloud_experience_band`).
+pub const CLOUD_EXPERIENCE_BANDS: [&str; 4] = ["lt_1", "1_3", "3_5", "gt_5"];
+/// Maximum length of `linkedin_url` and `facebook_url` (`VARCHAR(512)`).
+pub const PROFILE_LINK_MAX_LENGTH: usize = 512;
+/// Maximum length of `school_name`, `job_title` and `company_name` (`VARCHAR(200)`).
+pub const PROFILE_TEXT_MAX_LENGTH: usize = 200;
+
+/// The profile columns of `users` as borrowed values. Columns are nullable in the database and
+/// validated here only, so signup, fixtures and tests keep working with an empty profile.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ProfileFields<'a> {
+    pub occupation_status: Option<&'a str>,
+    pub school_name: Option<&'a str>,
+    pub cloud_experience_band: Option<&'a str>,
+    pub job_title: Option<&'a str>,
+    pub company_name: Option<&'a str>,
+    pub linkedin_url: Option<&'a str>,
+    pub facebook_url: Option<&'a str>,
+}
+
+/// One broken profile rule. `code` is `required`, `invalid`, `invalid_url` or `too_long`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProfileViolation {
+    pub field: &'static str,
+    pub code: &'static str,
+}
+
+fn present(value: Option<&str>) -> Option<&str> {
+    value.map(str::trim).filter(|v| !v.is_empty())
+}
+
+fn check_text(
+    out: &mut Vec<ProfileViolation>,
+    field: &'static str,
+    value: Option<&str>,
+    required: bool,
+) {
+    match present(value) {
+        None if required => out.push(ProfileViolation {
+            field,
+            code: "required",
+        }),
+        Some(v) if v.chars().count() > PROFILE_TEXT_MAX_LENGTH => out.push(ProfileViolation {
+            field,
+            code: "too_long",
+        }),
+        _ => {}
+    }
+}
+
+/// `https://` (any case), a non-empty host and no whitespace or control characters.
+fn is_https_link(value: &str) -> bool {
+    let Some(rest) = value
+        .get(..8)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("https://"))
+        .map(|_| &value[8..])
+    else {
+        return false;
+    };
+    let host_start = rest.chars().next();
+    !rest.is_empty()
+        && host_start.is_some_and(|c| !matches!(c, '/' | '?' | '#'))
+        && !rest.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
+fn check_link(out: &mut Vec<ProfileViolation>, field: &'static str, value: Option<&str>) {
+    match present(value) {
+        None => out.push(ProfileViolation {
+            field,
+            code: "required",
+        }),
+        Some(v) if v.chars().count() > PROFILE_LINK_MAX_LENGTH => out.push(ProfileViolation {
+            field,
+            code: "too_long",
+        }),
+        Some(v) if !is_https_link(v) => out.push(ProfileViolation {
+            field,
+            code: "invalid_url",
+        }),
+        Some(_) => {}
+    }
+}
+
+/// Validate the applicant profile (plan 2.9): `occupation_status` and `cloud_experience_band`
+/// are always required, `school_name` for students, `job_title` for working people, both links
+/// are required `https://` URLs of at most 512 characters, `company_name` is optional.
+#[must_use]
+pub fn validate_profile(profile: &ProfileFields<'_>) -> Vec<ProfileViolation> {
+    let mut out = Vec::new();
+    let occupation = present(profile.occupation_status);
+    match occupation {
+        None => out.push(ProfileViolation {
+            field: "occupation_status",
+            code: "required",
+        }),
+        Some(v) if !OCCUPATION_STATUSES.contains(&v) => out.push(ProfileViolation {
+            field: "occupation_status",
+            code: "invalid",
+        }),
+        Some(_) => {}
+    }
+    match present(profile.cloud_experience_band) {
+        None => out.push(ProfileViolation {
+            field: "cloud_experience_band",
+            code: "required",
+        }),
+        Some(v) if !CLOUD_EXPERIENCE_BANDS.contains(&v) => out.push(ProfileViolation {
+            field: "cloud_experience_band",
+            code: "invalid",
+        }),
+        Some(_) => {}
+    }
+    check_text(
+        &mut out,
+        "school_name",
+        profile.school_name,
+        occupation == Some("student"),
+    );
+    check_text(
+        &mut out,
+        "job_title",
+        profile.job_title,
+        occupation == Some("working"),
+    );
+    check_text(&mut out, "company_name", profile.company_name, false);
+    check_link(&mut out, "linkedin_url", profile.linkedin_url);
+    check_link(&mut out, "facebook_url", profile.facebook_url);
+    out
+}
+
+/// Fields reported as `required` (the `409 profile_incomplete` missing-field list).
+#[must_use]
+pub fn missing_profile_fields(violations: &[ProfileViolation]) -> Vec<&'static str> {
+    violations
+        .iter()
+        .filter(|v| v.code == "required")
+        .map(|v| v.field)
+        .collect()
+}
 /// Body of `POST /api/v1/auth/register`. No `Debug` derive: it holds a password.
 #[derive(Deserialize, Validate)]
 pub struct RegisterParams {
@@ -386,5 +527,222 @@ impl Model {
         jwt::JWT::new(secret)
             .generate_token(expiration, self.pid.to_string(), claims)
             .map_err(ModelError::from)
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use super::*;
+
+    fn student() -> ProfileFields<'static> {
+        ProfileFields {
+            occupation_status: Some("student"),
+            school_name: Some("Đại học Bách Khoa"),
+            cloud_experience_band: Some("lt_1"),
+            job_title: None,
+            company_name: None,
+            linkedin_url: Some("https://www.linkedin.com/in/someone"),
+            facebook_url: Some("https://www.facebook.com/someone"),
+        }
+    }
+
+    fn working() -> ProfileFields<'static> {
+        ProfileFields {
+            occupation_status: Some("working"),
+            school_name: None,
+            cloud_experience_band: Some("3_5"),
+            job_title: Some("Cloud engineer"),
+            company_name: None,
+            linkedin_url: Some("https://www.linkedin.com/in/someone"),
+            facebook_url: Some("https://www.facebook.com/someone"),
+        }
+    }
+
+    fn fields(violations: &[ProfileViolation]) -> Vec<(&'static str, &'static str)> {
+        let mut v: Vec<_> = violations.iter().map(|x| (x.field, x.code)).collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn complete_profiles_pass_and_company_is_optional() {
+        assert!(validate_profile(&student()).is_empty());
+        assert!(validate_profile(&working()).is_empty());
+        let mut p = working();
+        p.company_name = Some("FCAJ");
+        assert!(validate_profile(&p).is_empty());
+        // A student may also give a job title and a working person a school.
+        let mut p = student();
+        p.job_title = Some("Intern");
+        assert!(validate_profile(&p).is_empty());
+        let mut p = working();
+        p.school_name = Some("Old school");
+        assert!(validate_profile(&p).is_empty());
+    }
+
+    #[test]
+    fn an_empty_profile_lists_every_always_required_field() {
+        let v = validate_profile(&ProfileFields::default());
+        assert_eq!(
+            fields(&v),
+            vec![
+                ("cloud_experience_band", "required"),
+                ("facebook_url", "required"),
+                ("linkedin_url", "required"),
+                ("occupation_status", "required"),
+            ]
+        );
+    }
+
+    #[test]
+    fn occupation_status_is_student_or_working() {
+        let mut p = student();
+        p.occupation_status = Some("retired");
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("occupation_status", "invalid")]
+        );
+        p.occupation_status = Some("Student");
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("occupation_status", "invalid")]
+        );
+    }
+
+    #[test]
+    fn school_name_is_required_for_students_only() {
+        let mut p = student();
+        p.school_name = None;
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("school_name", "required")]
+        );
+        p.school_name = Some("   ");
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("school_name", "required")]
+        );
+        let mut p = working();
+        p.school_name = None;
+        assert!(validate_profile(&p).is_empty());
+    }
+
+    #[test]
+    fn job_title_is_required_for_working_people_only() {
+        let mut p = working();
+        p.job_title = None;
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("job_title", "required")]
+        );
+        p.job_title = Some("\t ");
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("job_title", "required")]
+        );
+        let mut p = student();
+        p.job_title = None;
+        assert!(validate_profile(&p).is_empty());
+    }
+
+    #[test]
+    fn cloud_experience_band_allowlist() {
+        for band in ["lt_1", "1_3", "3_5", "gt_5"] {
+            let mut p = student();
+            p.cloud_experience_band = Some(band);
+            assert!(validate_profile(&p).is_empty(), "{band}");
+        }
+        for band in ["0", "lt1", "gt_10", "", "LT_1"] {
+            let mut p = student();
+            p.cloud_experience_band = Some(band);
+            let v = fields(&validate_profile(&p));
+            let expected = if band.is_empty() {
+                "required"
+            } else {
+                "invalid"
+            };
+            assert_eq!(v, vec![("cloud_experience_band", expected)], "{band:?}");
+        }
+    }
+
+    #[test]
+    fn links_must_be_https_and_at_most_512_characters() {
+        for url in [
+            "http://www.linkedin.com/in/x",
+            "ftp://example.test/x",
+            "javascript:alert(1)",
+            "www.linkedin.com/in/x",
+            "https://",
+            "https:///path",
+            "https://exa mple.test/x",
+            "https://example.test/x\ny",
+        ] {
+            let mut p = student();
+            p.linkedin_url = Some(url);
+            assert_eq!(
+                fields(&validate_profile(&p)),
+                vec![("linkedin_url", "invalid_url")],
+                "{url:?}"
+            );
+            let mut p = student();
+            p.facebook_url = Some(url);
+            assert_eq!(
+                fields(&validate_profile(&p)),
+                vec![("facebook_url", "invalid_url")],
+                "{url:?}"
+            );
+        }
+        let prefix = "https://example.test/";
+        let exact = format!("{prefix}{}", "a".repeat(512 - prefix.len()));
+        assert_eq!(exact.chars().count(), 512);
+        let mut p = student();
+        p.linkedin_url = Some(&exact);
+        assert!(validate_profile(&p).is_empty());
+        let too_long = format!("{exact}a");
+        p.linkedin_url = Some(&too_long);
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("linkedin_url", "too_long")]
+        );
+        // The scheme check is case-insensitive.
+        let mut p = student();
+        p.facebook_url = Some("HTTPS://Example.test/x");
+        assert!(validate_profile(&p).is_empty());
+    }
+
+    #[test]
+    fn free_text_fields_have_a_length_cap() {
+        let long = "a".repeat(PROFILE_TEXT_MAX_LENGTH + 1);
+        let mut p = student();
+        p.school_name = Some(&long);
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("school_name", "too_long")]
+        );
+        let mut p = working();
+        p.job_title = Some(&long);
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("job_title", "too_long")]
+        );
+        let mut p = working();
+        p.company_name = Some(&long);
+        assert_eq!(
+            fields(&validate_profile(&p)),
+            vec![("company_name", "too_long")]
+        );
+        let ok = "a".repeat(PROFILE_TEXT_MAX_LENGTH);
+        let mut p = working();
+        p.company_name = Some(&ok);
+        assert!(validate_profile(&p).is_empty());
+    }
+
+    #[test]
+    fn missing_fields_helper_lists_only_required_codes() {
+        let mut p = working();
+        p.job_title = None;
+        p.linkedin_url = Some("http://x.test");
+        let v = validate_profile(&p);
+        assert_eq!(missing_profile_fields(&v), vec!["job_title"]);
     }
 }

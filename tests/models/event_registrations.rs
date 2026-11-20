@@ -134,16 +134,16 @@ async fn unique_constraints_map_to_domain_errors() {
         .await
         .unwrap();
 
-    // Same (event, user): 23505 on the active partial unique index -> ParticipationConflict.
+    // Same (event, user): 23505 on the active partial unique index -> AlreadyApplied.
     let err = db_error(db, &registration_insert_sql(event.id, a.id, &[])).await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23505"));
     assert_eq!(
         db_constraint(&err).as_deref(),
-        Some("uq_event_participations_active")
+        Some("uq_ep_active_attendee_per_event_user")
     );
     assert!(matches!(
         AppError::from(err),
-        AppError::ParticipationConflict { .. }
+        AppError::AlreadyApplied { .. }
     ));
 
     // The same through the ActiveModel path the service uses.
@@ -159,7 +159,7 @@ async fn unique_constraints_map_to_domain_errors() {
     .expect_err("duplicate must fail");
     assert!(matches!(
         AppError::from(dup),
-        AppError::ParticipationConflict { .. }
+        AppError::AlreadyApplied { .. }
     ));
 
     // A different user, and the same user on another event, are fine.
@@ -204,7 +204,7 @@ async fn unique_constraints_map_to_domain_errors() {
 
 #[tokio::test]
 #[serial]
-async fn counter_bump_past_capacity_maps_to_event_full() {
+async fn counter_bump_past_capacity_is_allowed_but_below_zero_is_an_internal_error() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let db = &ctx.db;
@@ -215,19 +215,14 @@ async fn counter_bump_past_capacity_maps_to_event_full() {
     ))
     .await
     .unwrap();
-    let err = db_error(
-        db,
+    // Capacity is advisory (curated registration): the counter may pass the public target.
+    db.execute_unprepared(
         "UPDATE events SET registered_count = registered_count + 1, general_registered_count = general_registered_count + 1",
     )
-    .await;
-    assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
-    assert_eq!(
-        db_constraint(&err).as_deref(),
-        Some("ck_events_general_registered_range")
-    );
-    assert!(matches!(AppError::from(err), AppError::EventFull { .. }));
+    .await
+    .expect("registered_count above capacity is not a database error");
 
-    // Going below zero violates the same constraint; that is the same domain mapping.
+    // Going below zero is still a bug, never a user error.
     db.execute_unprepared("UPDATE events SET registered_count = 0, general_registered_count = 0")
         .await
         .unwrap();
@@ -237,9 +232,12 @@ async fn counter_bump_past_capacity_maps_to_event_full() {
     )
     .await;
     assert_eq!(db_sqlstate(&err).as_deref(), Some("23514"));
-    assert!(matches!(AppError::from(err), AppError::EventFull { .. }));
+    assert_eq!(
+        db_constraint(&err).as_deref(),
+        Some("ck_events_general_registered_nonneg")
+    );
+    assert!(matches!(AppError::from(err), AppError::Internal(_)));
 }
-
 #[tokio::test]
 #[serial]
 async fn registration_hooks_set_pid_and_updated_at() {
@@ -327,7 +325,7 @@ async fn multiple_terminated_rows_coexist_with_one_active_and_keep_separate_pids
         3
     );
 
-    // Another active row on the same (event, user) still collides on uq_event_participations_active.
+    // Another active row on the same (event, user) still collides on uq_ep_active_attendee_per_event_user.
     let dup = event_participations::ActiveModel {
         event_id: Set(event.id),
         user_id: Set(a.id),
@@ -340,7 +338,7 @@ async fn multiple_terminated_rows_coexist_with_one_active_and_keep_separate_pids
     .expect_err("duplicate active row must fail");
     assert!(matches!(
         AppError::from(dup),
-        AppError::ParticipationConflict { .. }
+        AppError::AlreadyApplied { .. }
     ));
 
     // Another user gets their own pending row.

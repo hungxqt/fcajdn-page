@@ -8,6 +8,7 @@ use migration::{Migrator, MigratorTrait};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serial_test::serial;
 
+use crate::migration::harness::migrate_to_pre_curated;
 use crate::migration::harness::{
     create_fresh_db, query_all, query_scalar_i64, with_isolated_migration_db, DbCleanupGuard,
     MIGRATION_PARITY_DB,
@@ -58,7 +59,7 @@ async fn expect_state(db: &DatabaseConnection, sql: &str, expected_sqlstate: &st
 #[allow(clippy::too_many_lines)]
 async fn tc_mig_17_lifecycle_and_reminder_notifications_constraints_and_round_trip() {
     with_isolated_migration_db(|db, _db_url, admin_url| async move {
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("full Wave 1 schema succeeds");
         assert_eq!(
@@ -224,7 +225,7 @@ async fn tc_mig_17_lifecycle_and_reminder_notifications_constraints_and_round_tr
             "ck_email_notifications_type"
         );
 
-        // 4. Disposable-DB down(5) + up(None) round-trip matches fresh Migrator::up(&parity_db, None).
+        // 4. Disposable-DB down(5) + up(None) round-trip matches fresh migrate_to_pre_curated(&parity_db).
         db.execute_unprepared("DELETE FROM email_notifications; DELETE FROM outbox_events;")
             .await
             .unwrap();
@@ -235,7 +236,7 @@ async fn tc_mig_17_lifecycle_and_reminder_notifications_constraints_and_round_tr
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
             26
         );
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("re-up Wave 1 migrations succeeds");
         assert_eq!(
@@ -245,7 +246,7 @@ async fn tc_mig_17_lifecycle_and_reminder_notifications_constraints_and_round_tr
 
         let mut guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_to_pre_curated(&parity_db)
             .await
             .expect("fresh parity up succeeds");
         assert_eq!(schema_sigs(&db).await, schema_sigs(&parity_db).await);

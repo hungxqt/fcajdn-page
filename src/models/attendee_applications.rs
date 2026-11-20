@@ -13,7 +13,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 pub use super::_entities::attendee_applications::{ActiveModel, Column, Entity, Model};
-use super::events::EventStatus;
+use super::{event_participations::RegistrationStatus, events::EventStatus};
 use crate::errors::AppError;
 
 pub const REASON_MIN_LENGTH: usize = 10;
@@ -28,6 +28,53 @@ pub const APPROVAL_OVERRIDE_REASON_MAX_LENGTH: usize = 500;
 /// `attendee_applications.source_type` (design 6.5.1, `ck_attendee_applications_source_type`).
 pub const SOURCE_TYPE_DIRECT: &str = "direct";
 pub const SOURCE_TYPE_SPEAKER_FALLBACK: &str = "speaker_fallback";
+pub const SOURCE_TYPE_ADMIN_ADDED: &str = "admin_added";
+/// Every value `ck_attendee_applications_source_type` allows.
+pub const SOURCE_TYPES: [&str; 3] = [
+    SOURCE_TYPE_DIRECT,
+    SOURCE_TYPE_SPEAKER_FALLBACK,
+    SOURCE_TYPE_ADMIN_ADDED,
+];
+
+/// Fixed `reason` stored for an application an Admin adds by hand (`T-02`); satisfies
+/// `ck_attendee_applications_reason` (10 to 1000 characters). The Admin's note goes to `review_note`.
+pub const MANUAL_ADD_REASON: &str = "Thêm thủ công bởi Ban tổ chức";
+
+/// Whether the row is a rejection the applicant has not been told about yet (`INV-08`).
+#[must_use]
+pub fn is_masked_rejection(
+    status: RegistrationStatus,
+    rejection_notified_at: Option<DateTimeWithTimeZone>,
+) -> bool {
+    status == RegistrationStatus::Rejected && rejection_notified_at.is_none()
+}
+
+/// The one masking helper for every applicant-facing surface: a rejection whose e-mail has not
+/// been sent is reported as `pending`; every other status is returned unchanged.
+#[must_use]
+pub fn applicant_visible_status(
+    status: RegistrationStatus,
+    rejection_notified_at: Option<DateTimeWithTimeZone>,
+) -> RegistrationStatus {
+    if is_masked_rejection(status, rejection_notified_at) {
+        RegistrationStatus::Pending
+    } else {
+        status
+    }
+}
+
+/// [`applicant_visible_status`] for the raw status string of a row.
+#[must_use]
+pub fn applicant_visible_status_str(
+    status: &str,
+    rejection_notified_at: Option<DateTimeWithTimeZone>,
+) -> &str {
+    if status == RegistrationStatus::Rejected.as_str() && rejection_notified_at.is_none() {
+        RegistrationStatus::Pending.as_str()
+    } else {
+        status
+    }
+}
 
 /// `attendee_applications.promotion_mode` (`ck_aa_promotion_mode`, v1.10).
 pub const PROMOTION_MODE_AUTO_FIFO: &str = "auto_fifo";
@@ -717,5 +764,70 @@ mod tests {
         assert!(since_reg.is_none());
         assert!(age_reg.is_none());
         assert!(!stalled_reg);
+    }
+
+    fn notified() -> Option<DateTimeWithTimeZone> {
+        Some(Utc::now().into())
+    }
+
+    #[test]
+    fn unnotified_rejection_is_reported_to_the_applicant_as_pending() {
+        assert!(is_masked_rejection(RegistrationStatus::Rejected, None));
+        assert_eq!(
+            applicant_visible_status(RegistrationStatus::Rejected, None),
+            RegistrationStatus::Pending
+        );
+        assert_eq!(applicant_visible_status_str("rejected", None), "pending");
+    }
+
+    #[test]
+    fn notified_rejection_is_reported_as_rejected() {
+        assert!(!is_masked_rejection(
+            RegistrationStatus::Rejected,
+            notified()
+        ));
+        assert_eq!(
+            applicant_visible_status(RegistrationStatus::Rejected, notified()),
+            RegistrationStatus::Rejected
+        );
+        assert_eq!(
+            applicant_visible_status_str("rejected", notified()),
+            "rejected"
+        );
+    }
+
+    #[test]
+    fn masking_never_touches_other_statuses() {
+        for status in [
+            RegistrationStatus::Pending,
+            RegistrationStatus::Registered,
+            RegistrationStatus::Cancelled,
+            RegistrationStatus::Waitlisted,
+        ] {
+            for n in [None, notified()] {
+                assert!(!is_masked_rejection(status, n));
+                assert_eq!(applicant_visible_status(status, n), status);
+                assert_eq!(
+                    applicant_visible_status_str(status.as_str(), n),
+                    status.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn source_type_allowlist_includes_admin_added() {
+        assert_eq!(SOURCE_TYPE_ADMIN_ADDED, "admin_added");
+        assert_eq!(SOURCE_TYPES, ["direct", "speaker_fallback", "admin_added"]);
+    }
+
+    #[test]
+    fn manual_add_reason_satisfies_the_reason_length_rule() {
+        let len = MANUAL_ADD_REASON.trim().chars().count();
+        assert!(
+            (REASON_MIN_LENGTH..=REASON_MAX_LENGTH).contains(&len),
+            "{len}"
+        );
+        assert_eq!(MANUAL_ADD_REASON, "Thêm thủ công bởi Ban tổ chức");
     }
 }

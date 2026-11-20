@@ -203,6 +203,20 @@ pub async fn create_admin(ctx: &AppContext, email: &str) -> users::Model {
 /// tomorrow). `overrides` replaces a column's SQL literal or adds a column, so a test states only
 /// what it cares about. Raw SQL on purpose: it bypasses model hooks and API rules.
 pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
+    build_event_insert_sql(created_by, overrides, true)
+}
+
+/// [`event_insert_sql`] without the `venue_capacity_limit` default, for migration suites that run
+/// against a schema older than `m20261901` (the column does not exist there yet).
+pub fn event_insert_sql_without_venue_limit(created_by: i64, overrides: &[(&str, &str)]) -> String {
+    build_event_insert_sql(created_by, overrides, false)
+}
+
+fn build_event_insert_sql(
+    created_by: i64,
+    overrides: &[(&str, &str)],
+    default_venue_limit: bool,
+) -> String {
     let created = created_by.to_string();
     let mut cols: Vec<(String, String)> = [
         ("pid", "gen_random_uuid()"),
@@ -225,6 +239,11 @@ pub fn event_insert_sql(created_by: i64, overrides: &[(&str, &str)]) -> String {
         } else {
             cols.push(((*col).to_string(), (*value).to_string()));
         }
+    }
+    // `venue_capacity_limit` is NOT NULL (curated registration). The column maximum keeps the
+    // behaviour the old NULL had: the global `max_venue_capacity` setting is the effective limit.
+    if default_venue_limit && !cols.iter().any(|(c, _)| c == "venue_capacity_limit") {
+        cols.push(("venue_capacity_limit".to_string(), "100000".to_string()));
     }
     let has_reg = cols.iter().any(|(c, _)| c == "registered_count");
     let has_gen = cols.iter().any(|(c, _)| c == "general_registered_count");

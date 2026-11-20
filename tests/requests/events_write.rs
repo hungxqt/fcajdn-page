@@ -186,7 +186,8 @@ async fn admin_creates_a_draft() {
         assert_eq!(body["registered_count"], 0);
         assert_eq!(body["seats_remaining"], 50);
         // v1.10 new fields on a fresh draft.
-        assert_eq!(body["venue_capacity_limit"], Value::Null);
+        // NOT NULL since the curated registration migration: no explicit limit stores the global maximum.
+        assert_eq!(body["venue_capacity_limit"], 100_000);
         assert_eq!(body["general_registered_count"], 0);
         assert_eq!(body["extra_registered_count"], 0);
         assert_eq!(body["total_registered_count"], 0);

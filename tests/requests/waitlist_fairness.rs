@@ -60,6 +60,7 @@ fn id(r: &Reply) -> String {
 #[tokio::test]
 #[serial]
 #[allow(clippy::too_many_lines)]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_fair_01_to_04_two_step_lifecycle_entry_guards_and_zero_premature_privileges() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, _, admin_token) = admin(&request, &ctx, "fair01-adm@example.com").await;
@@ -577,6 +578,7 @@ async fn tc_fair_05_to_12_approval_priority_fairness_audit_and_self_action_guard
 #[tokio::test]
 #[serial]
 #[allow(clippy::too_many_lines)]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_fair_13_to_23_two_ledger_isolation_batch_caps_and_speaker_fallback() {
     fn set_waitlist_cap(ctx: &AppContext, max_over: i64, max_outstanding: i64) {
         let mut next = (*AppSettings::get(ctx).expect("settings")).clone();

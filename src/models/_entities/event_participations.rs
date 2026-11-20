@@ -20,6 +20,10 @@ pub struct Model {
     #[sea_orm(unique_key = "uq_event_participations_id_type")]
     pub participation_type: String,
     pub capacity_source: Option<String>,
+    pub cancelled_from_status: Option<String>,
+    #[sea_orm(column_type = "Text", nullable)]
+    pub cancel_reason: Option<String>,
+    pub cancelled_by: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

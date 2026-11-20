@@ -243,7 +243,8 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         venue_address: Set(location.venue_address),
         online_url: Set(location.online_url),
         capacity: Set(p.capacity),
-        venue_capacity_limit: Set(p.venue_capacity_limit),
+        // NOT NULL since the curated registration migration: no explicit limit means the global maximum.
+        venue_capacity_limit: Set(p.venue_capacity_limit.unwrap_or(global_max)),
         registered_count: Set(0),
         general_registered_count: Set(0),
         extra_registered_count: Set(0),
@@ -300,7 +301,7 @@ pub async fn apply_capacity_adjustment_in_tx(
     )?;
 
     let previous_capacity = event.capacity;
-    let previous_venue_limit = event.venue_capacity_limit;
+    let previous_venue_limit = Some(event.venue_capacity_limit);
     if new_capacity == previous_capacity && new_venue_limit == previous_venue_limit {
         return Ok((event, 0, Vec::new()));
     }
@@ -311,7 +312,7 @@ pub async fn apply_capacity_adjustment_in_tx(
 
     let mut am = event.into_active_model();
     am.capacity = Set(new_capacity);
-    am.venue_capacity_limit = Set(new_venue_limit);
+    am.venue_capacity_limit = Set(new_venue_limit.unwrap_or(settings.waitlist.max_venue_capacity));
     let updated_event = am.update(tx).await?;
 
     let promoted_ids = if updated_event.is_live_published(Utc::now()) {
@@ -393,7 +394,7 @@ pub async fn update(
         .unwrap_or_else(|| g.event.speaker_materials_closes_at.map(|d| d.to_utc()));
 
     let previous_capacity = g.event.capacity;
-    let previous_venue_limit = g.event.venue_capacity_limit;
+    let previous_venue_limit = Some(g.event.venue_capacity_limit);
     let new_capacity = patch.capacity.unwrap_or(previous_capacity);
     let new_venue_limit = patch.venue_capacity_limit.unwrap_or(previous_venue_limit);
     let capacity_or_venue_changed =
@@ -520,7 +521,7 @@ pub async fn update(
         am.timezone = Set(timezone);
     }
     am.capacity = Set(new_capacity);
-    am.venue_capacity_limit = Set(new_venue_limit);
+    am.venue_capacity_limit = Set(new_venue_limit.unwrap_or(settings.waitlist.max_venue_capacity));
     am.starts_at = Set(starts_at.fixed_offset());
     am.ends_at = Set(ends_at.fixed_offset());
     am.registration_closes_at = Set(registration_closes_at.map(|d| d.fixed_offset()));
@@ -815,7 +816,7 @@ pub async fn adjust_capacity(
 
     let tx = begin_locking_tx(&ctx.db).await?;
     let g = lock_and_guard(&tx, actor, event_pid).await?;
-    let merged_venue_limit = venue_capacity_limit.unwrap_or(g.event.venue_capacity_limit);
+    let merged_venue_limit = venue_capacity_limit.unwrap_or(Some(g.event.venue_capacity_limit));
     let (updated_event, auto_promoted_count, promoted_ids) = apply_capacity_adjustment_in_tx(
         &tx,
         &settings,

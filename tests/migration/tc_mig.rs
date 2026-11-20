@@ -11,6 +11,7 @@ use sea_orm::{ConnectionTrait, DbBackend, Statement, TransactionTrait};
 use serde_json::{Map, Value};
 use serial_test::serial;
 
+use crate::migration::harness::migrate_to_pre_curated;
 use crate::migration::harness::{
     boot_for_db, create_fresh_db, query_all, query_one, query_scalar_bool, query_scalar_i64,
     query_scalar_string, repo_path, seed_v12_fixture, with_isolated_migration_db, DbCleanupGuard,
@@ -384,7 +385,7 @@ async fn tc_mig_02_m2_backfill_collision_and_non_replay() {
         .await
         .unwrap();
 
-        Migrator::up(&db, None).await.expect("remaining M3..M6 migrations succeed");
+        migrate_to_pre_curated(&db).await.expect("remaining M3..M6 migrations succeed");
         assert_eq!(
             query_scalar_i64(
                 &db,
@@ -480,8 +481,12 @@ async fn tc_mig_03_m3_roles_token_version_and_jwt_revocation() {
             3
         );
 
-        // Apply remaining M4..M6 so full v1.3 schema aligns with App handlers.
-        Migrator::up(&db, None).await.expect("M4..M6 succeed");
+        // Apply every remaining migration (the app now needs the curated columns on `users`;
+        // the wipe keeps users, which is all this part of the test uses).
+        std::env::set_var("EVENT_DATA_WIPE_CONFIRM", "yes");
+        let applied = Migrator::up(&db, None).await;
+        std::env::remove_var("EVENT_DATA_WIPE_CONFIRM");
+        applied.expect("remaining migrations succeed");
 
         let boot = boot_for_db(&db_url).await;
         let routes = boot.router.expect("router present");
@@ -603,7 +608,7 @@ async fn tc_mig_04_m4_speaker_submission_files_and_m6_index() {
         assert!(dup_active.is_err(), "uq_speaker_submission_files_one_active must block second active file in same submission");
 
         // Apply M5 and M6 (`m20261306_000001_add_participation_user_event_index`).
-        Migrator::up(&db, None).await.expect("M5..M6 succeed");
+        migrate_to_pre_curated(&db).await.expect("M5..M6 succeed");
         let idx_def = query_scalar_string(
             &db,
             "SELECT indexdef FROM pg_indexes \
@@ -661,7 +666,7 @@ async fn tc_mig_05_m5_precheck_and_non_destructive_state() {
         )
         .await
         .unwrap();
-        Migrator::up(&db, None).await.expect("M5..M6 succeed once reconciliation passes");
+        migrate_to_pre_curated(&db).await.expect("M5..M6 succeed once reconciliation passes");
 
         // Q50 / V50 Non-Destructive Invariant: legacy columns & tables stay physically intact.
         assert!(query_scalar_bool(
@@ -689,11 +694,11 @@ async fn tc_mig_05_m5_precheck_and_non_destructive_state() {
 async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
     with_isolated_migration_db(|db, db_url, admin_url| async move {
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None).await.expect("v1.2 + M1..M6 succeed");
+        migrate_to_pre_curated(&db).await.expect("v1.2 + M1..M6 succeed");
 
         let mut parity_guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_to_pre_curated(&parity_db)
             .await
             .expect("fresh empty M0..M6 succeed");
 
@@ -805,7 +810,7 @@ async fn tc_mig_06_fresh_vs_migrated_schema_parity_and_truncate() {
 async fn tc_mig_07_and_08_monitoring_queries_and_ops_tasks() {
     with_isolated_migration_db(|db, db_url, _admin_url| async move {
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None).await.expect("all migrations succeed");
+        migrate_to_pre_curated(&db).await.expect("all migrations succeed");
 
         let boot = boot_for_db(&db_url).await;
         run_task::<App>(
@@ -1251,7 +1256,7 @@ async fn tc_mig_11_pre_v14_data_compatibility_and_reconciliation_v60() {
         .unwrap();
 
         // Apply `m20261401_000001_attendee_applications`.
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("m20261401 succeeds");
 
@@ -1354,14 +1359,14 @@ async fn tc_mig_12_schema_parity_harden_delete_revoke_and_forward_only() {
     with_isolated_migration_db(|db, _db_url, admin_url| async move {
         // Path A: v1.2 -> M1..M6 -> v1.4 (m20261401, m20261402)
         seed_v12_fixture(&db).await;
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("v1.2 + v1.3 + v1.4 migrations succeed");
 
         // Path B: fresh empty DB -> full Migrator::up(None)
         let mut parity_guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);
         let parity_db = create_fresh_db(&admin_url, MIGRATION_PARITY_DB).await;
-        Migrator::up(&parity_db, None)
+        migrate_to_pre_curated(&parity_db)
             .await
             .expect("fresh empty M0..v1.4 migrations succeed");
 
@@ -1714,7 +1719,7 @@ async fn tc_v15_mig_01_cutover_constraints_audits_and_avatars() {
         .await
         .unwrap();
 
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("v1.5 N1 and N2 migrations succeed");
 
@@ -1887,7 +1892,7 @@ async fn tc_v15_mig_01_cutover_constraints_audits_and_avatars() {
 #[serial]
 async fn tc_v16_mig_01_email_ownership_policies_schema_and_constraints() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
-        Migrator::up(&db, None)
+        migrate_to_pre_curated(&db)
             .await
             .expect("all v1.6 migrations succeed");
 

@@ -32,6 +32,7 @@ use super::v17_kit::{
 #[tokio::test]
 #[serial]
 #[allow(clippy::too_many_lines)]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_fair_29_to_32_started_and_completed_write_gates_reschedule_revival_and_lifecycle_filters(
 ) {
     request::<App, _, _>(|request, ctx| async move {
@@ -435,6 +436,7 @@ async fn tc_fair_29_to_32_started_and_completed_write_gates_reschedule_revival_a
 #[tokio::test]
 #[serial]
 #[allow(clippy::too_many_lines)]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_fair_33_confirmed_targeted_extra_attendee_post_event_full_parity() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, _, admin_token) = admin(&request, &ctx, "parity-adm@example.com").await;

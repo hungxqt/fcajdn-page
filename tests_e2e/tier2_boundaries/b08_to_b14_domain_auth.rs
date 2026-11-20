@@ -244,7 +244,7 @@ async fn test_b10_01_registration_past_deadline_fails_409() {
         let past = Utc::now() - chrono::Duration::hours(1);
         let update_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE events SET registration_closes_at = $1 WHERE pid = $2",
+            "UPDATE events SET registration_closes_at = $1, speaker_application_closes_at = LEAST(speaker_application_closes_at, $1) WHERE pid = $2",
             vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
         );
         ctx.db

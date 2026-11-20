@@ -36,6 +36,7 @@ pub struct Model {
     pub approval_override_reason: Option<String>,
     pub approval_skipped_head_participation_id: Option<i64>,
     pub approval_priority_rank_at_decision: Option<i64>,
+    pub rejection_notified_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

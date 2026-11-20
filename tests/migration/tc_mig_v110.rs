@@ -23,6 +23,7 @@ use super::harness::{
     query_one, query_scalar_bool, query_scalar_i64, query_scalar_string, repo_path,
     with_isolated_migration_db,
 };
+use crate::migration::harness::migrate_to_pre_curated;
 
 #[tokio::test]
 #[serial]
@@ -111,8 +112,8 @@ async fn tc_mig_17_to_19_v110_backfill_constraints_and_runtime_role_hardening() 
         .await
         .expect("seed pre-v1.10 historical rows");
 
-        // 3. Apply `m20261901` + `m20261902` (`Migrator::up(&db, None)`).
-        Migrator::up(&db, None)
+        // 3. Apply `m20261901` + `m20261902` (`migrate_to_pre_curated(&db)`).
+        migrate_to_pre_curated(&db)
             .await
             .expect("apply m20261901 and m20261902 cleanly on historical data");
 

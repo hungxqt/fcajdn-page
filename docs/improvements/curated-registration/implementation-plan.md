@@ -300,6 +300,17 @@ Effort figures are **estimates** for one engineer who knows the repo, not commit
 - [ ] **Step 2b (from the Task 0 report):** verify the production compose `migrate` service runs as `app_owner` and that `harden.sql` runs after it; add the new audit actions and target pairs to `ck_admin_audit_logs_action_target_pair`; add `CONSTRAINT_ERRORS` entries for every CHECK this migration changes; remove the dead `CONSTRAINT_ERRORS` entries and their tests.
 - [ ] **Step 3:** Implement model code; run `cargo test --lib` and the model/migration suites; add migration tests for the wipe (guard refuses without the variable; kept tables untouched; deleted tables empty; foreign keys intact); assert an over-capacity approval and an over-speaker-limit approval are no longer rejected by the database.
 
+**Task 1 implementation notes (deviations from the text above, recorded during implementation):**
+- **Wipe guard refinement:** the wipe aborts only when it would delete at least one row **and** `EVENT_DATA_WIPE_CONFIRM` is not exactly `yes`. Empty event domains (fresh dev, test and CI databases) migrate without the variable. The production compose `migrate` service now passes `EVENT_DATA_WIPE_CONFIRM` through (default empty).
+- **Storage keys:** instead of a file, the migration logs every `event_banners.object_key` and `speaker_submission_files.object_key` with `tracing` target `event_data_wipe` before deleting (documented in the migration header; capture with `grep event_data_wipe`).
+- **Down:** the migration is forward-only (`down` returns an error); existing round-trip migration suites stop at the pre-curated tip through `harness::migrate_to_pre_curated`.
+- **Extra constraints kept:** `ck_events_general_registered_nonneg` and `ck_events_registered_count_nonneg` replace the non-negativity half of the dropped range checks; `ck_events_approved_speaker_count_range` is replaced by `ck_events_approved_speaker_count_nonneg`; `ck_events_venue_capacity_limit` (`>= capacity`) is split from `ck_events_venue_capacity_limit_range` (`BETWEEN 1 AND 100000`).
+- **New time CHECKs:** `ck_events_registration_window` (`opens < closes`) and `ck_events_speaker_deadline_order` (speaker deadline `<= registration_closes_at` while speakers are enabled); `ck_events_deadlines` already covers `closes <= starts_at`.
+- **Profile columns:** `VARCHAR(200)` for `school_name`, `job_title`, `company_name`; `VARCHAR(512)` links; value-set CHECKs and an `https://` CHECK on the links (NULL allowed); completeness is validated only in `models::users::validate_profile`.
+- **Cancel log:** `cancelled_from_status IN ('pending','registered')`, `cancelled_by IN ('user','admin','system')`, `cancel_reason` 1 to 500 characters, and all three must be NULL unless the row is a cancelled attendee (`ck_event_participations_cancel_log_status`).
+- **Active attendee set** is `registered, pending` (`waitlisted` stays in the status CHECK until Phase 2 but no longer holds the active slot).
+- **Production compose (Step 2b):** `migrate` runs as `app_owner` (`DATABASE_URL` uses `app_owner`), and `db-grants` (`harden.sql`, also as `app_owner`) `depends_on: migrate: service_completed_successfully`; `release.sh` runs `compose run --rm migrate` and replays `harden.sql` afterwards.
+
 ### Task 2: Profile (~2 days)
 
 - [ ] **Step 1: Failing tests:** `PATCH /me` validation, `409 profile_incomplete` on `API-17` and `API-21` with the missing-field list, visibility (other users never see links), fixtures/signup/`create_admin` still work with nullable columns.

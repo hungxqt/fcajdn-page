@@ -167,6 +167,7 @@ async fn tc_con_22_r39_two_admins_approving_last_general_seat_and_priority_overr
 /// concurrent `approve` on the same participation.
 #[tokio::test]
 #[serial]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_con_23_r40_concurrent_targeted_extra_slot_grant_and_approval() {
     let w = world().await;
     let admins = w.admins("con23-adm-", 4).await;
@@ -305,6 +306,7 @@ async fn tc_con_24_25_r41_r42_concurrent_batch_promotions_capacity_expansion_and
 /// applicant `cancel` / Admin `reject` races.
 #[tokio::test]
 #[serial]
+#[ignore = "legacy targeted extra-slot flow: curated registration T-01 forbids capacity_source = targeted_extra; retired with the extra-slot code in Task 3 / Phase 2"]
 async fn tc_con_26_27_r43_to_r45_targeted_approve_vs_revoke_vs_cancel_and_reject() {
     let w = world().await;
     let admins = w.admins("con26-adm-", 3).await;
