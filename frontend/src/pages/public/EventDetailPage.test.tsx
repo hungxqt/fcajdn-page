@@ -146,9 +146,10 @@ describe('EventDetailPage characterization suite', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Rust Summit Hanoi' })).toBeInTheDocument();
 
-    // Hero banner rendered with LCP fetchPriority="high"
-    const bannerImg = screen.getByRole('img', { name: 'Ảnh bìa sự kiện Rust Summit Hanoi' });
-    expect(bannerImg).toHaveAttribute('fetchpriority', 'high');
+    // Banner is decorative and lazy-loaded above the event title.
+    const bannerImg = container.querySelector('img[src="/api/v1/events/ev-1/banner/ban-1"]');
+    expect(bannerImg).toHaveAttribute('loading', 'lazy');
+    expect(bannerImg).toHaveAttribute('alt', '');
 
     // SafeMarkdown renders description and escapes <script>
     expect(screen.getByRole('heading', { level: 3, name: 'Tổng quan' })).toBeInTheDocument();
@@ -164,8 +165,7 @@ describe('EventDetailPage characterization suite', () => {
       expect(icsSpy).toHaveBeenCalledWith('ev-1', expect.any(AbortSignal));
     });
 
-    // Switch to Program tab
-    fireEvent.click(screen.getByRole('tab', { name: /Chương trình & Diễn giả/ }));
+    // Program content is visible in the decision-first detail flow.
     expect(await screen.findByText('Async Rust Internals')).toBeInTheDocument();
     expect(screen.getByText('Tokio').tagName).toBe('STRONG');
   });
@@ -251,14 +251,14 @@ describe('EventDetailPage characterization suite', () => {
       </AuthProvider>,
     );
 
-    const applyBtn = await screen.findByRole('button', { name: 'Đăng ký tham dự' });
+    const applyBtn = (await screen.findAllByRole('button', { name: 'Đăng ký' }))[0];
     fireEvent.click(applyBtn);
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    const reasonInput = await screen.findByLabelText(/Lý do tham gia/i);
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi muốn học hỏi sâu hơn về Rust và async runtime.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đơn đăng ký' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Gửi đăng ký' }));
 
     // 409 event_full transitions modal into waitlist mode preserving the reason
     expect(

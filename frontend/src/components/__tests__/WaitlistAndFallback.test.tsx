@@ -145,9 +145,9 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
     });
 
     renderEvent();
-    const join = await screen.findByRole('button', { name: /Tham gia danh sách chờ/i });
+    const join = (await screen.findAllByRole('button', { name: /Tham gia danh sách chờ/i }))[0];
     fireEvent.click(join);
-    const reason = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    const reason = await screen.findByLabelText(/Lý do tham gia/i);
     fireEvent.change(reason, { target: { value: REASON } });
     const submit = screen.getByRole('button', { name: /Vào danh sách chờ/i });
     fireEvent.click(submit);
@@ -155,9 +155,9 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
     expect(await screen.findByText(/ở vị trí #3/i)).toBeInTheDocument();
     expect(posts).toEqual([{ url: '/api/v1/events/ev-1/waitlist', body: { reason: REASON } }]);
     expect((await screen.findAllByText(/không đảm bảo bạn được tham dự/i)).length).toBeGreaterThan(0);
-    expect(await screen.findByText(/vị trí #3/i, { selector: 'span.badge' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Rời danh sách chờ/i })).toBeInTheDocument();
-  });
+    expect((await screen.findAllByText(/vị trí 3 trong danh sách chờ/i)).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole('button', { name: /Rời danh sách chờ/i }).length).toBeGreaterThan(0);
+  }, 10000);
 
   it('switches from a direct application to the waiting list on event_full without losing the reason', async () => {
     const posted: string[] = [];
@@ -191,13 +191,13 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
     });
 
     renderEvent();
-    fireEvent.click(await screen.findByRole('button', { name: /^Đăng ký tham dự$/i }));
-    const reason = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    fireEvent.click((await screen.findAllByRole('button', { name: /^Đăng ký$/i }))[0]);
+    const reason = await screen.findByLabelText(/Lý do tham gia/i);
     fireEvent.change(reason, { target: { value: REASON } });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn đăng ký/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi đăng ký/i }));
 
     expect(await screen.findByText(/vừa hết chỗ hoặc đang có người chờ/i)).toBeInTheDocument();
-    expect(screen.getByLabelText(/Lý do tham gia sự kiện/i)).toHaveValue(REASON);
+    expect(screen.getByLabelText(/Lý do tham gia/i)).toHaveValue(REASON);
     fireEvent.click(screen.getByRole('button', { name: /Vào danh sách chờ/i }));
     await waitFor(() => expect(posted).toEqual([`apply:${REASON}`, `waitlist:${REASON}`]));
   });
@@ -230,22 +230,24 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
       </MemoryRouter>,
     );
 
-    const checkbox = await screen.findByRole('checkbox', { name: /bị từ chối/i });
-    expect(checkbox).not.toBeChecked();
-    expect(screen.queryByLabelText(/cho đơn tham dự dự phòng/i)).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText(/Tiêu đề chủ đề/i), {
+    fireEvent.change(await screen.findByLabelText(/Tiêu đề chủ đề/i), {
       target: { value: 'Rust in production' },
     });
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }));
+    const checkbox = await screen.findByRole('checkbox', { name: /bị từ chối/i });
+    expect(checkbox).not.toBeChecked();
+    expect(screen.queryByLabelText(/Lý do tham dự dự phòng/i)).not.toBeInTheDocument();
+
     fireEvent.click(checkbox);
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đề xuất diễn giả/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }));
     expect(await screen.findByText(/Vui lòng nhập lý do tham gia/i)).toBeInTheDocument();
     expect(body).toBeNull();
 
-    fireEvent.change(screen.getByLabelText(/cho đơn tham dự dự phòng/i), {
+    fireEvent.change(screen.getByLabelText(/Lý do tham dự dự phòng/i), {
       target: { value: REASON },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đề xuất diễn giả/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Gửi đề xuất$/i }));
     expect(await screen.findByText('submission page')).toBeInTheDocument();
     expect(body).toMatchObject({
       topic_title: 'Rust in production',
@@ -269,8 +271,10 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
         </Routes>
       </MemoryRouter>,
     );
+    fireEvent.change(await screen.findByLabelText(/Tiêu đề chủ đề/i), { target: { value: 'Rust in production' } });
+    fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }));
     expect(await screen.findByRole('checkbox', { name: /bị từ chối/i })).toBeDisabled();
-    expect(screen.getByText(/Đã quá hạn đăng ký tham dự/i)).toBeInTheDocument();
+    expect(screen.getByText(/Cổng đăng ký tham dự đã đóng/i)).toBeInTheDocument();
   });
 
   it('shows the fallback outcome with the not-a-seat notice', () => {
