@@ -7,7 +7,8 @@ use loco_rs::{
 use super::{
     notifications::MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN,
     storage_assets::{parse_endpoint_host_port, parse_origin},
-    AppSettings,
+    wipe_bytes, AppSettings, DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER, MFA_KEY_BYTES,
+    TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
 };
 
 /// Production minimum of the decoded `auth.jwt.secret` (design 11.2: 64 random bytes).
@@ -19,13 +20,15 @@ pub const MIN_PRODUCTION_JWT_SECRET_BYTES: usize = 64;
 pub fn production_findings(
     jwt_secret: Option<&str>,
     unsubscribe_secret: &str,
+    mfa_encryption_key: &str,
     frontend_url: &str,
     cors_origins: &[String],
 ) -> Vec<&'static str> {
     use base64::{engine::general_purpose::STANDARD, Engine};
 
     let mut findings = Vec::new();
-    match jwt_secret.map(|s| STANDARD.decode(s.trim())) {
+    let decoded_jwt = jwt_secret.map(|s| STANDARD.decode(s.trim()));
+    match &decoded_jwt {
         Some(Ok(bytes)) if bytes.len() >= MIN_PRODUCTION_JWT_SECRET_BYTES => {}
         Some(Ok(_)) => findings.push("JWT_SECRET decodes to fewer than 64 bytes"),
         Some(Err(_)) => findings.push("JWT_SECRET is not valid base64"),
@@ -33,6 +36,62 @@ pub fn production_findings(
     }
     if unsubscribe_secret.len() < MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN {
         findings.push("UNSUBSCRIBE_TOKEN_SECRET is shorter than 32 bytes");
+    }
+    let mfa_trimmed = mfa_encryption_key.trim();
+    if mfa_trimmed.is_empty() {
+        findings.push("MFA_ENCRYPTION_KEY is not configured");
+    } else {
+        match STANDARD.decode(mfa_trimmed) {
+            Ok(mut mfa_bytes) if mfa_bytes.len() == MFA_KEY_BYTES => {
+                let dev_bytes = STANDARD.decode(DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER).ok();
+                let test_bytes = STANDARD.decode(TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER).ok();
+                if mfa_trimmed == DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER
+                    || mfa_trimmed == TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER
+                    || dev_bytes.as_deref() == Some(mfa_bytes.as_slice())
+                    || test_bytes.as_deref() == Some(mfa_bytes.as_slice())
+                {
+                    findings.push("MFA_ENCRYPTION_KEY uses a known dev or test placeholder key");
+                }
+                let shares_jwt = jwt_secret.is_some_and(|raw_jwt| {
+                    let jwt_trimmed = raw_jwt.trim();
+                    jwt_trimmed == mfa_trimmed
+                        || jwt_trimmed.as_bytes() == mfa_bytes.as_slice()
+                        || matches!(
+                            &decoded_jwt,
+                            Some(Ok(jwt_bytes))
+                                if jwt_bytes.as_slice() == mfa_bytes.as_slice()
+                                    || (jwt_bytes.len() >= MFA_KEY_BYTES
+                                        && jwt_bytes[..MFA_KEY_BYTES] == mfa_bytes[..])
+                        )
+                });
+                if shares_jwt {
+                    findings.push("MFA_ENCRYPTION_KEY shares key material with JWT_SECRET");
+                }
+                let unsub_trimmed = unsubscribe_secret.trim();
+                let unsub_decoded = STANDARD.decode(unsub_trimmed).ok();
+                let shares_unsub = unsub_trimmed == mfa_trimmed
+                    || unsubscribe_secret.as_bytes() == mfa_bytes.as_slice()
+                    || (unsubscribe_secret.len() >= MFA_KEY_BYTES
+                        && unsubscribe_secret.as_bytes()[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    || unsub_decoded.as_ref().is_some_and(|ub| {
+                        ub.as_slice() == mfa_bytes.as_slice()
+                            || (ub.len() >= MFA_KEY_BYTES && ub[..MFA_KEY_BYTES] == mfa_bytes[..])
+                    });
+                if shares_unsub {
+                    findings.push(
+                        "MFA_ENCRYPTION_KEY shares key material with UNSUBSCRIBE_TOKEN_SECRET",
+                    );
+                }
+                wipe_bytes(&mut mfa_bytes);
+            }
+            Ok(mut mfa_bytes) => {
+                wipe_bytes(&mut mfa_bytes);
+                findings.push("MFA_ENCRYPTION_KEY does not decode to 32 bytes");
+            }
+            Err(_) => {
+                findings.push("MFA_ENCRYPTION_KEY is not valid base64");
+            }
+        }
     }
     if !frontend_url.starts_with("https://") {
         findings.push("FRONTEND_URL does not start with https://");
@@ -124,6 +183,7 @@ pub fn enforce_production(
     let mut findings = production_findings(
         config.get_jwt_config().ok().map(|j| j.secret.as_str()),
         settings.notifications.unsubscribe_token_secret.expose(),
+        settings.auth.mfa_encryption_key.expose(),
         &settings.frontend_url,
         &cors_origins,
     );
@@ -171,6 +231,7 @@ mod tests {
 
     const GOOD_JWT: &str = "dGVzdC1vbmx5LWZha2Utand0LXNlY3JldC1mb3ItdW5pdC10ZXN0cy0wMTIzNDU2Nzg5LWFiY2RlZmdoaWprbG1ub3Bxcg==";
     const GOOD_UNSUB: &str = "test-only-fake-unsubscribe-secret-0123456789";
+    const GOOD_MFA_KEY: &str = "cHJvZC10ZXN0LW9ubHktbWZhLWFlczI1NmdjbS1rZXk=";
     const GOOD_URL: &str = "https://events.example.com";
 
     fn good_origins() -> Vec<String> {
@@ -183,7 +244,7 @@ mod tests {
         url: &str,
         origins: &[String],
     ) -> Vec<&'static str> {
-        production_findings(jwt, unsub, url, origins)
+        production_findings(jwt, unsub, GOOD_MFA_KEY, url, origins)
     }
 
     #[test]
@@ -244,16 +305,91 @@ mod tests {
     }
 
     #[test]
+    fn production_refuses_weak_or_shared_mfa_encryption_key() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+
+        let f = production_findings(Some(GOOD_JWT), GOOD_UNSUB, "", GOOD_URL, &good_origins());
+        assert_eq!(f, vec!["MFA_ENCRYPTION_KEY is not configured"]);
+
+        let f = production_findings(
+            Some(GOOD_JWT),
+            GOOD_UNSUB,
+            "not base64 !!",
+            GOOD_URL,
+            &good_origins(),
+        );
+        assert_eq!(f, vec!["MFA_ENCRYPTION_KEY is not valid base64"]);
+
+        let f = production_findings(
+            Some(GOOD_JWT),
+            GOOD_UNSUB,
+            "c2hvcnQ=",
+            GOOD_URL,
+            &good_origins(),
+        );
+        assert_eq!(f, vec!["MFA_ENCRYPTION_KEY does not decode to 32 bytes"]);
+
+        for placeholder in [
+            DEV_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+            TEST_MFA_ENCRYPTION_KEY_PLACEHOLDER,
+        ] {
+            let f = production_findings(
+                Some(GOOD_JWT),
+                GOOD_UNSUB,
+                placeholder,
+                GOOD_URL,
+                &good_origins(),
+            );
+            assert_eq!(
+                f,
+                vec!["MFA_ENCRYPTION_KEY uses a known dev or test placeholder key"]
+            );
+        }
+
+        let jwt_prefix_32 = STANDARD.encode(&STANDARD.decode(GOOD_JWT).unwrap()[..32]);
+        let f = production_findings(
+            Some(GOOD_JWT),
+            GOOD_UNSUB,
+            &jwt_prefix_32,
+            GOOD_URL,
+            &good_origins(),
+        );
+        assert_eq!(
+            f,
+            vec!["MFA_ENCRYPTION_KEY shares key material with JWT_SECRET"]
+        );
+
+        let unsub_prefix_32 = STANDARD.encode(&GOOD_UNSUB.as_bytes()[..32]);
+        let f = production_findings(
+            Some(GOOD_JWT),
+            GOOD_UNSUB,
+            &unsub_prefix_32,
+            GOOD_URL,
+            &good_origins(),
+        );
+        assert_eq!(
+            f,
+            vec!["MFA_ENCRYPTION_KEY shares key material with UNSUBSCRIBE_TOKEN_SECRET"]
+        );
+    }
+
+    #[test]
     fn findings_never_echo_the_values() {
-        let f = findings(
+        let f = production_findings(
             Some("c2VjcmV0LXZhbHVl"),
             "hunter2-secret",
+            "bWZhLWxlYWstdmFsdWU=",
             "http://leak.example.com",
             &["http://leak.example.com".to_string()],
         );
-        assert_eq!(f.len(), 4);
+        assert_eq!(f.len(), 5);
         let all = f.join(" ");
-        for needle in ["c2VjcmV0LXZhbHVl", "hunter2", "leak.example.com"] {
+        for needle in [
+            "c2VjcmV0LXZhbHVl",
+            "hunter2",
+            "bWZhLWxlYWstdmFsdWU",
+            "leak.example.com",
+        ] {
             assert!(!all.contains(needle), "{all}");
         }
     }
@@ -288,6 +424,7 @@ mod tests {
         let mut strong = settings;
         strong.frontend_url = GOOD_URL.to_string();
         strong.notifications.unsubscribe_token_secret = Secret::new(GOOD_UNSUB);
+        strong.auth.mfa_encryption_key = Secret::new(GOOD_MFA_KEY);
         strong.submission_files.storage_public_origin = "https://storage.example.com".to_string();
         cfg.server.middlewares.cors = None;
         assert!(enforce_production(&Environment::Production, &cfg, &strong).is_ok());

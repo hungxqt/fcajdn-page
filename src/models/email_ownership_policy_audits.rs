@@ -21,6 +21,7 @@ pub const RECENT_AUDITS_LIMIT: u64 = 20;
 pub enum SettingKey {
     RequireEmailOwnershipForPasswordReset,
     RequireEmailOwnershipForEventEmails,
+    RequireMfaForAdmins,
 }
 
 impl SettingKey {
@@ -31,6 +32,7 @@ impl SettingKey {
                 "require_email_ownership_for_password_reset"
             }
             Self::RequireEmailOwnershipForEventEmails => "require_email_ownership_for_event_emails",
+            Self::RequireMfaForAdmins => "require_mfa_for_admins",
         }
     }
 }
@@ -46,6 +48,7 @@ impl FromStr for SettingKey {
             "require_email_ownership_for_event_emails" => {
                 Ok(Self::RequireEmailOwnershipForEventEmails)
             }
+            "require_mfa_for_admins" => Ok(Self::RequireMfaForAdmins),
             other => Err(AppError::Internal(format!(
                 "unknown email ownership policy setting_key: {other}"
             ))),

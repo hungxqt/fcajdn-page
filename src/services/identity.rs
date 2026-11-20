@@ -38,6 +38,8 @@ use crate::{
         notification_preferences::{Model as NotificationPreference, NotificationType},
         speaker_submission_fallbacks::{IntentStatus, OutcomeReason},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
+        user_recovery_codes,
+        user_totp_credentials::{self, TotpStatus},
         users::{Model, RegisterParams, VerificationPurpose},
     },
     services::{begin_locking_tx, email_ownership_policies, outbox, participation, tokens},
@@ -56,6 +58,15 @@ pub struct LoginResult {
     pub expires_in: u64,
 }
 
+#[derive(Debug)]
+pub enum LoginOutcome {
+    Authenticated(Box<LoginResult>),
+    MfaRequired {
+        mfa_challenge_token: String,
+        expires_in: u64,
+    },
+}
+
 /// Result of [`verify_account_manual_in_tx`] / [`verify_account_manual`] (API-57).
 #[derive(Debug, Clone)]
 pub struct ManualVerifyResult {
@@ -65,11 +76,11 @@ pub struct ManualVerifyResult {
     pub changed: bool,
 }
 
-fn now() -> chrono::DateTime<chrono::FixedOffset> {
+pub(crate) fn now() -> chrono::DateTime<chrono::FixedOffset> {
     Utc::now().fixed_offset()
 }
 
-async fn db_now(
+pub(crate) async fn db_now(
     tx: &DatabaseTransaction,
 ) -> Result<chrono::DateTime<chrono::FixedOffset>, AppError> {
     let row = tx
@@ -79,14 +90,14 @@ async fn db_now(
     Ok(row.try_get::<chrono::DateTime<chrono::FixedOffset>>("", "now")?)
 }
 
-fn checked_next_i32(value: i32, field: &str) -> Result<i32, AppError> {
+pub(crate) fn checked_next_i32(value: i32, field: &str) -> Result<i32, AppError> {
     value.checked_add(1).ok_or_else(|| {
         tracing::error!(field, "integer counter overflow reached i32::MAX");
         AppError::ServiceUnavailable("counter capacity reached".to_string())
     })
 }
 
-fn ensure_active_status(status: AccountStatus) -> Result<(), AppError> {
+pub(crate) fn ensure_active_status(status: AccountStatus) -> Result<(), AppError> {
     match status {
         AccountStatus::Active => Ok(()),
         AccountStatus::Suspended => Err(AppError::AccountSuspended),
@@ -196,7 +207,7 @@ async fn hash_blocking(password: String) -> Result<String, AppError> {
     .map_err(AppError::from)
 }
 
-async fn verify_blocking(password: String, hashed: String) -> Result<bool, AppError> {
+pub(crate) async fn verify_blocking(password: String, hashed: String) -> Result<bool, AppError> {
     let permit = acquire_permit(argon2_semaphore(), ARGON2_WAIT).await?;
     VERIFY_CALLS.fetch_add(1, Ordering::SeqCst);
     tokio::task::spawn_blocking(move || {
@@ -530,7 +541,7 @@ pub async fn verify_email(ctx: &AppContext, raw_token: &str) -> Result<(), AppEr
 // login
 // ---------------------------------------------------------------------------------------------
 
-async fn issue_session(ctx: &AppContext, user: Model) -> Result<LoginResult, AppError> {
+pub(crate) async fn issue_session(ctx: &AppContext, user: Model) -> Result<LoginResult, AppError> {
     let jwt = ctx.config.get_jwt_config()?;
     let access_token = user.generate_jwt(&jwt.secret, jwt.expiration)?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
@@ -544,7 +555,7 @@ async fn issue_session(ctx: &AppContext, user: Model) -> Result<LoginResult, App
 
 /// One atomic statement: increments the counter and, on reaching the limit, locks the account
 /// and resets the counter. Concurrent wrong passwords cannot lose updates.
-async fn record_failed_login(
+pub(crate) async fn record_failed_login(
     ctx: &AppContext,
     user_id: i64,
     max_attempts: i32,
@@ -573,7 +584,11 @@ async fn record_failed_login(
 /// # Errors
 /// `InvalidCredentials` (unknown email, wrong password, temporarily locked),
 /// `EmailNotVerified`, `AccountSuspended`.
-pub async fn login(ctx: &AppContext, email: &str, password: &str) -> Result<LoginResult, AppError> {
+pub async fn login(
+    ctx: &AppContext,
+    email: &str,
+    password: &str,
+) -> Result<LoginOutcome, AppError> {
     let settings = AppSettings::get(ctx)?;
 
     let user = match Model::find_by_email(&ctx.db, email).await {
@@ -606,12 +621,51 @@ pub async fn login(ctx: &AppContext, email: &str, password: &str) -> Result<Logi
     }
     ensure_active_status(user.account_status()?)?;
 
-    let mut am = user.into_active_model();
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let Some(locked) = Model::find_by_id_for_update(&tx, user.id).await? else {
+        return Err(AppError::InvalidCredentials);
+    };
+    let tx_now = db_now(&tx).await?;
+    if locked.locked_until.is_some_and(|until| until > tx_now) {
+        return Err(AppError::InvalidCredentials);
+    }
+    if locked.email_verified_at.is_none() {
+        return Err(AppError::EmailNotVerified);
+    }
+    ensure_active_status(locked.account_status()?)?;
+
+    let cred = user_totp_credentials::Model::find_for_user_for_share(&tx, locked.id).await?;
+    let mfa_active = locked.mfa_enabled_at.is_some()
+        && cred
+            .as_ref()
+            .and_then(user_totp_credentials::Model::parsed_status)
+            == Some(TotpStatus::Active);
+
+    if mfa_active {
+        let (raw, hash) = tokens::generate();
+        let ttl_seconds = settings.auth.mfa_challenge_ttl_seconds;
+        let mut am = locked.into_active_model();
+        am.mfa_challenge_token_hash = Set(Some(hash));
+        am.mfa_challenge_expires_at = Set(Some(tx_now + Duration::seconds(ttl_seconds)));
+        am.updated_at = Set(tx_now);
+        am.update(&tx).await?;
+        tx.commit().await?;
+        return Ok(LoginOutcome::MfaRequired {
+            mfa_challenge_token: raw.expose().to_string(),
+            expires_in: u64::try_from(ttl_seconds).unwrap_or(300),
+        });
+    }
+
+    let mut am = locked.into_active_model();
     am.failed_login_attempts = Set(0);
     am.locked_until = Set(None);
-    am.last_login_at = Set(Some(now()));
-    let user = am.update(&ctx.db).await?;
-    issue_session(ctx, user).await
+    am.last_login_at = Set(Some(tx_now));
+    Model::clear_mfa_challenge(&mut am);
+    let user = am.update(&tx).await?;
+    tx.commit().await?;
+    Ok(LoginOutcome::Authenticated(Box::new(
+        issue_session(ctx, user).await?,
+    )))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -683,6 +737,7 @@ pub async fn reset_password(
     am.failed_login_attempts = Set(0);
     am.locked_until = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
     tx.commit().await?;
     Ok(())
@@ -751,6 +806,7 @@ pub async fn change_password(
     am.reset_token = Set(None);
     am.reset_sent_at = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
     let updated = am.update(&tx).await?;
     tx.commit().await?;
 
@@ -772,6 +828,7 @@ pub async fn logout_all(ctx: &AppContext, actor: &Actor) -> Result<(), AppError>
     let mut am = user.into_active_model();
     am.token_version = Set(next_tv);
     Model::clear_email_change_challenge(&mut am, next_ec_gen);
+    Model::clear_mfa_challenge(&mut am);
     am.update(&tx).await?;
     tx.commit().await?;
     Ok(())
@@ -842,6 +899,7 @@ pub async fn suspend_in_tx(
     am.reset_token = Set(None);
     am.reset_sent_at = Set(None);
     Model::clear_email_change_challenge(&mut am, email_change_generation);
+    Model::clear_mfa_challenge(&mut am);
     Ok(am.update(tx).await?)
 }
 
@@ -1406,6 +1464,7 @@ pub async fn confirm_email_change(
     am.reset_sent_at = Set(None);
     am.password_reset_generation = Set(next_reset_gen);
     Model::clear_email_change_challenge(&mut am, next_ec_gen);
+    Model::clear_mfa_challenge(&mut am);
     let updated = am.update(&tx).await?;
 
     account_verification_audits::Model::record_in_tx(
@@ -1694,6 +1753,15 @@ pub async fn deactivate_account(
         }
 
         NotificationPreference::disable_all_for_user(&tx, actor.id).await?;
+        if let Some(cred) =
+            user_totp_credentials::Model::find_for_user_for_update(&tx, actor.id).await?
+        {
+            if cred.parsed_status() != Some(TotpStatus::Disabled) {
+                cred.disable_in_tx(&tx, tx_now.with_timezone(&Utc)).await?;
+            }
+        }
+        user_recovery_codes::Model::revoke_unused_in_tx(&tx, actor.id, tx_now.with_timezone(&Utc))
+            .await?;
 
         let next_tv = checked_next_i32(locked_self.token_version, "token_version")?;
         let next_ver_gen = checked_next_i32(
@@ -1736,7 +1804,9 @@ pub async fn deactivate_account(
         am.reset_sent_at = Set(None);
         am.reset_requested_at = Set(None);
         am.password_reset_generation = Set(next_reset_gen);
+        am.mfa_enabled_at = Set(None);
         Model::clear_email_change_challenge(&mut am, next_ec_gen);
+        Model::clear_mfa_challenge(&mut am);
         am.update(&tx).await?;
 
         tx.commit().await?;

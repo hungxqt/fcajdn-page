@@ -26,6 +26,9 @@ REVOKE UPDATE, DELETE ON event_capacity_audits, attendee_approval_priority_audit
 GRANT SELECT, INSERT, UPDATE ON event_extra_slot_allocations TO app_runtime;
 REVOKE DELETE ON event_extra_slot_allocations FROM app_runtime;
 GRANT USAGE, SELECT ON SEQUENCE event_capacity_audits_id_seq, attendee_approval_priority_audits_id_seq, event_extra_slot_allocations_id_seq TO app_runtime;
+-- Wave 3 Finding 19: TOTP credentials transition in place (pending -> active -> disabled) and
+-- recovery codes close in place via used_at / revoked_at; the runtime never deletes either.
+REVOKE DELETE ON user_totp_credentials, user_recovery_codes FROM app_runtime;
 -- v1.3 M3+: legacy v1.2 speaker tables are frozen read-only for the runtime role (design 19.2.2, 19.3.4).
 REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime;
 -- Migration bookkeeping is read-only for the runtime role.

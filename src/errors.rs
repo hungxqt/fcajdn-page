@@ -21,6 +21,8 @@ pub enum AppError {
     Unauthorized,
     /// 401 `invalid_credentials`.
     InvalidCredentials,
+    /// 401 `invalid_mfa_code` (`API-107`, `API-109`, `API-110`).
+    InvalidMfaCode,
     /// 403 `email_not_verified`.
     EmailNotVerified,
     /// 403 `account_suspended`.
@@ -29,6 +31,8 @@ pub enum AppError {
     AccountDeactivated,
     /// 403 `test_recipient_restricted` (`API-99`).
     TestRecipientRestricted,
+    /// 403 `admin_mfa_enrollment_required` (`RequireAdmin` when `require_mfa_for_admins == true`).
+    AdminMfaEnrollmentRequired,
     /// 403 `forbidden`.
     Forbidden,
     /// 403 `cannot_review_own_submission`.
@@ -255,6 +259,18 @@ pub enum AppError {
     EmailAlreadyInFlight,
     /// 409 `outbox_already_in_flight` (`API-100`).
     OutboxAlreadyInFlight,
+    /// 409 `mfa_already_enabled` (`API-108`, `API-109`).
+    MfaAlreadyEnabled,
+    /// 409 `mfa_not_enabled` (`API-110`).
+    MfaNotEnabled,
+    /// 409 `mfa_setup_required` (`API-109`).
+    MfaSetupRequired,
+    /// 409 `mfa_setup_expired` (`API-109`).
+    MfaSetupExpired,
+    /// 409 `caller_mfa_required_first` (`API-63`).
+    CallerMfaRequiredFirst,
+    /// 409 `last_mfa_admin_protected` (`API-110`, `API-49`).
+    LastMfaAdminProtected,
     /// 429 `rate_limited` (`API-87`). Carries `errors.retry_after_seconds`.
     RateLimited { retry_after_seconds: u64 },
     /// 429 `too_many_requests` (`API-99`, `API-100`). Carries `errors.retry_after_seconds`.
@@ -277,11 +293,14 @@ impl AppError {
             Self::InvalidRequest(_) | Self::ValidationFailed(_) | Self::InvalidToken => {
                 StatusCode::BAD_REQUEST
             }
-            Self::Unauthorized | Self::InvalidCredentials => StatusCode::UNAUTHORIZED,
+            Self::Unauthorized | Self::InvalidCredentials | Self::InvalidMfaCode => {
+                StatusCode::UNAUTHORIZED
+            }
             Self::EmailNotVerified
             | Self::AccountSuspended
             | Self::AccountDeactivated
             | Self::TestRecipientRestricted
+            | Self::AdminMfaEnrollmentRequired
             | Self::Forbidden
             | Self::CannotReviewOwnSubmission
             | Self::FeedbackIneligible
@@ -364,7 +383,13 @@ impl AppError {
             | Self::ParticipationStatusMismatch
             | Self::FallbackNotUnavailable
             | Self::EmailAlreadyInFlight
-            | Self::OutboxAlreadyInFlight => StatusCode::CONFLICT,
+            | Self::OutboxAlreadyInFlight
+            | Self::MfaAlreadyEnabled
+            | Self::MfaNotEnabled
+            | Self::MfaSetupRequired
+            | Self::MfaSetupExpired
+            | Self::CallerMfaRequiredFirst
+            | Self::LastMfaAdminProtected => StatusCode::CONFLICT,
             Self::RateLimited { .. } | Self::TooManyRequests { .. } => {
                 StatusCode::TOO_MANY_REQUESTS
             }
@@ -383,10 +408,12 @@ impl AppError {
             Self::InvalidToken => "invalid_token",
             Self::Unauthorized => "unauthorized",
             Self::InvalidCredentials => "invalid_credentials",
+            Self::InvalidMfaCode => "invalid_mfa_code",
             Self::EmailNotVerified => "email_not_verified",
             Self::AccountSuspended => "account_suspended",
             Self::AccountDeactivated => "account_deactivated",
             Self::TestRecipientRestricted => "test_recipient_restricted",
+            Self::AdminMfaEnrollmentRequired => "admin_mfa_enrollment_required",
             Self::Forbidden => "forbidden",
             Self::CannotReviewOwnSubmission => "cannot_review_own_submission",
             Self::FeedbackIneligible => "feedback_ineligible",
@@ -473,6 +500,12 @@ impl AppError {
             Self::FallbackNotUnavailable => "fallback_not_unavailable",
             Self::EmailAlreadyInFlight => "email_already_in_flight",
             Self::OutboxAlreadyInFlight => "outbox_already_in_flight",
+            Self::MfaAlreadyEnabled => "mfa_already_enabled",
+            Self::MfaNotEnabled => "mfa_not_enabled",
+            Self::MfaSetupRequired => "mfa_setup_required",
+            Self::MfaSetupExpired => "mfa_setup_expired",
+            Self::CallerMfaRequiredFirst => "caller_mfa_required_first",
+            Self::LastMfaAdminProtected => "last_mfa_admin_protected",
             Self::RateLimited { .. } => "rate_limited",
             Self::TooManyRequests { .. } => "too_many_requests",
             Self::StoragePermissionDenied(_)
@@ -491,11 +524,15 @@ impl AppError {
             Self::InvalidToken => "Mã xác thực không hợp lệ hoặc đã hết hạn.",
             Self::Unauthorized => "You do not have permission to access this resource",
             Self::InvalidCredentials => "Email hoặc mật khẩu không đúng.",
+            Self::InvalidMfaCode => "Mã xác thực hai yếu tố hoặc mã khôi phục không đúng.",
             Self::EmailNotVerified => "Email chưa được xác minh.",
             Self::AccountSuspended => "Tài khoản đã bị khóa.",
             Self::AccountDeactivated => "Tài khoản đã được đóng.",
             Self::TestRecipientRestricted => {
                 "Môi trường hiện tại chỉ cho phép gửi email thử nghiệm đến địa chỉ của Quản trị viên đang hoạt động."
+            }
+            Self::AdminMfaEnrollmentRequired => {
+                "Hệ thống yêu cầu Quản trị viên bật xác thực hai yếu tố (2FA) trước khi truy cập khu vực quản trị."
             }
             Self::Forbidden => "Bạn không có quyền thực hiện thao tác này.",
             Self::CannotReviewOwnSubmission => {
@@ -666,6 +703,20 @@ impl AppError {
             }
             Self::OutboxAlreadyInFlight => {
                 "Đợt gửi thông báo sự kiện này đang nằm trong hàng đợi xử lý."
+            }
+            Self::MfaAlreadyEnabled => {
+                "Xác thực hai yếu tố (2FA) đã được bật trên tài khoản này."
+            }
+            Self::MfaNotEnabled => "Tài khoản hiện chưa bật xác thực hai yếu tố (2FA).",
+            Self::MfaSetupRequired => {
+                "Chưa có phiên thiết lập 2FA đang chờ xác nhận. Vui lòng tạo mã QR mới."
+            }
+            Self::MfaSetupExpired => "Phiên thiết lập 2FA đã hết hạn. Vui lòng tạo mã QR mới.",
+            Self::CallerMfaRequiredFirst => {
+                "Bạn cần bật xác thực hai yếu tố (2FA) cho tài khoản của chính mình trước khi bắt buộc chính sách này cho Quản trị viên."
+            }
+            Self::LastMfaAdminProtected => {
+                "Không thể tắt 2FA hoặc hạ quyền của Quản trị viên cuối cùng đang bật 2FA khi chính sách bắt buộc 2FA cho Admin đang bật."
             }
             Self::RateLimited { .. } => "Bạn thao tác quá nhanh. Vui lòng thử lại sau.",
             Self::TooManyRequests { .. } => {
@@ -2713,6 +2764,46 @@ mod tests {
                 AppError::OutboxAlreadyInFlight,
                 StatusCode::CONFLICT,
                 "outbox_already_in_flight",
+            ),
+            (
+                AppError::InvalidMfaCode,
+                StatusCode::UNAUTHORIZED,
+                "invalid_mfa_code",
+            ),
+            (
+                AppError::AdminMfaEnrollmentRequired,
+                StatusCode::FORBIDDEN,
+                "admin_mfa_enrollment_required",
+            ),
+            (
+                AppError::MfaAlreadyEnabled,
+                StatusCode::CONFLICT,
+                "mfa_already_enabled",
+            ),
+            (
+                AppError::MfaNotEnabled,
+                StatusCode::CONFLICT,
+                "mfa_not_enabled",
+            ),
+            (
+                AppError::MfaSetupRequired,
+                StatusCode::CONFLICT,
+                "mfa_setup_required",
+            ),
+            (
+                AppError::MfaSetupExpired,
+                StatusCode::CONFLICT,
+                "mfa_setup_expired",
+            ),
+            (
+                AppError::CallerMfaRequiredFirst,
+                StatusCode::CONFLICT,
+                "caller_mfa_required_first",
+            ),
+            (
+                AppError::LastMfaAdminProtected,
+                StatusCode::CONFLICT,
+                "last_mfa_admin_protected",
             ),
         ];
 

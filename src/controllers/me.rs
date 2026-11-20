@@ -17,13 +17,13 @@ use crate::{
         valid_json::{normalized_email, single_line_nonempty_opt, single_line_opt, ValidJson},
     },
     models::{
-        user_avatars,
+        user_avatars, user_recovery_codes,
         users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
     },
-    services::{email_ownership_policies, identity},
+    services::{email_ownership_policies, identity, totp_mfa},
     settings::AppSettings,
     views::{
-        auth::{LoginResponse, MessageResponse},
+        auth::{LoginResponse, MessageResponse, TotpEnableResponse, TotpSetupResponse},
         users::{
             EmailChangeRequestResponse, EmailOwnershipConfirmResponse, EmailOwnershipPolicyView,
             UserView,
@@ -99,6 +99,34 @@ pub struct DeactivateAccountParams {
     pub reason: Option<String>,
 }
 
+/// No `Debug` derive: holds `current_password`.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct SetupTotpParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+}
+
+/// No `Debug` derive: holds a TOTP code.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct EnableTotpParams {
+    #[validate(length(min = 1, max = 16))]
+    pub code: String,
+}
+
+/// No `Debug` derive: holds `current_password` and second-factor TOTP/recovery code.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct DisableTotpParams {
+    #[validate(length(min = 1, max = 128))]
+    pub current_password: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub recovery_code: Option<String>,
+}
+
 fn map_me_err(err: AppError) -> Result<Response> {
     if let AppError::RateLimited {
         retry_after_seconds,
@@ -126,11 +154,17 @@ fn map_me_err(err: AppError) -> Result<Response> {
 async fn show(State(ctx): State<AppContext>, current: CurrentUser) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, current.user.id).await?;
-    format::json(UserView::with_avatar_and_ttl(
+    let mut view = UserView::with_avatar_and_ttl(
         &current.user,
         avatar.as_ref(),
         settings.auth.email_verification_ttl_hours,
-    ))
+    );
+    if current.user.mfa_enabled_at.is_some() {
+        let remaining =
+            user_recovery_codes::Model::count_available_for_user(&ctx.db, current.user.id).await?;
+        view = view.with_mfa_recovery_codes_remaining(remaining);
+    }
+    format::json(view)
 }
 
 /// `PATCH /api/v1/me` (#9).
@@ -310,6 +344,65 @@ async fn deactivate_account(
         .json(MessageResponse::new("account_deactivated"))
 }
 
+/// `POST /api/v1/me/mfa/totp/setup` (`API-108`).
+#[debug_handler]
+async fn setup_totp(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<SetupTotpParams>,
+) -> Result<Response> {
+    let details = totp_mfa::setup_totp(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.current_password,
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(TotpSetupResponse::from(details))
+}
+
+/// `POST /api/v1/me/mfa/totp/enable` (`API-109`).
+#[debug_handler]
+async fn enable_totp(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<EnableTotpParams>,
+) -> Result<Response> {
+    let result = totp_mfa::enable_totp(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.code,
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(TotpEnableResponse::from_result(result))
+}
+
+/// `POST /api/v1/me/mfa/totp/disable` (`API-110`).
+#[debug_handler]
+async fn disable_totp(
+    State(ctx): State<AppContext>,
+    current: CurrentUser,
+    ValidJson(params): ValidJson<DisableTotpParams>,
+) -> Result<Response> {
+    let result = totp_mfa::disable_totp(
+        &ctx,
+        &current.actor,
+        current.user.token_version,
+        &params.current_password,
+        params.code.as_deref(),
+        params.recovery_code.as_deref(),
+    )
+    .await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(LoginResponse::new(&result))
+}
+
 pub fn routes() -> Routes {
     Routes::new()
         .prefix("/api/v1")
@@ -326,4 +419,7 @@ pub fn routes() -> Routes {
         .add("/me/email-change/confirm", post(confirm_email_change))
         .add("/me/email-change", delete(cancel_email_change))
         .add("/me/deactivate", post(deactivate_account))
+        .add("/me/mfa/totp/setup", post(setup_totp))
+        .add("/me/mfa/totp/enable", post(enable_totp))
+        .add("/me/mfa/totp/disable", post(disable_totp))
 }

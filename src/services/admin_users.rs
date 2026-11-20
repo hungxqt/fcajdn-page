@@ -27,9 +27,11 @@ use crate::{
         },
         event_participations::{ParticipationType, RegistrationStatus},
         events::EventStatus,
-        user_avatars as user_avatars_model,
+        user_avatars as user_avatars_model, user_totp_credentials,
     },
-    services::{begin_locking_tx, fetch_page, identity, outbox, waitlist},
+    services::{
+        begin_locking_tx, email_ownership_policies, fetch_page, identity, outbox, waitlist,
+    },
     views::admin::VerificationAuditView,
 };
 
@@ -753,6 +755,43 @@ pub async fn change_role_with_avatar(
         active_admin_count,
     ) {
         return Err(AppError::LastAdminProtected);
+    }
+
+    if previous_role == Role::Admin
+        && target_status == AccountStatus::Active
+        && new_role == Role::User
+    {
+        let active_admin_ids: Vec<i64> = locked_rows
+            .iter()
+            .filter(|u| {
+                u.role == Role::Admin.as_str() && u.status == AccountStatus::Active.as_str()
+            })
+            .map(|u| u.id)
+            .collect();
+        let active_mfa_ids =
+            user_totp_credentials::Model::find_active_user_ids_for_share(&tx, &active_admin_ids)
+                .await?;
+        let policy = email_ownership_policies::load_effective_for_share(&tx).await?;
+        let target_has_mfa = target.mfa_enabled_at.is_some() && active_mfa_ids.contains(&target.id);
+        let active_mfa_admin_count = locked_rows
+            .iter()
+            .filter(|u| {
+                u.role == Role::Admin.as_str()
+                    && u.status == AccountStatus::Active.as_str()
+                    && u.mfa_enabled_at.is_some()
+                    && active_mfa_ids.contains(&u.id)
+            })
+            .count();
+        if !policies::can_demote_active_mfa_admin(
+            policy.require_mfa_for_admins,
+            previous_role,
+            target_status,
+            target_has_mfa,
+            new_role,
+            active_mfa_admin_count,
+        ) {
+            return Err(AppError::LastMfaAdminProtected);
+        }
     }
 
     let token_version = target

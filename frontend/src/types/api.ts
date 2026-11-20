@@ -35,11 +35,13 @@ export interface EmailOwnershipConfirmResponse {
 
 export type EmailOwnershipPolicyKey =
   | 'require_email_ownership_for_password_reset'
-  | 'require_email_ownership_for_event_emails';
+  | 'require_email_ownership_for_event_emails'
+  | 'require_mfa_for_admins';
 
 export interface EmailOwnershipPolicyView {
   require_email_ownership_for_password_reset: boolean;
   require_email_ownership_for_event_emails: boolean;
+  require_mfa_for_admins?: boolean;
 }
 
 export interface EmailOwnershipPolicyAuditView {
@@ -62,6 +64,7 @@ export interface AdminEmailOwnershipSettingsView extends EmailOwnershipPolicyVie
 export interface AdminEmailOwnershipSettingsPatchPayload {
   require_email_ownership_for_password_reset?: boolean;
   require_email_ownership_for_event_emails?: boolean;
+  require_mfa_for_admins?: boolean;
 }
 
 export type AccountVerificationStatus = 'verified' | 'unverified';
@@ -119,6 +122,9 @@ export interface UserView {
   avatar_version?: string;
   avatar?: AvatarView | null;
   pending_email_change?: PendingEmailChangeView | null;
+  mfa_enabled?: boolean;
+  mfa_enabled_at?: string | null;
+  mfa_recovery_codes_remaining?: number;
 }
 
 export interface LoginResponse {
@@ -126,6 +132,37 @@ export interface LoginResponse {
   token_type: string;
   expires_in: number;
   user: UserView;
+}
+
+export interface LoginAuthenticatedResponse extends LoginResponse {
+  status?: 'authenticated';
+}
+
+export interface LoginMfaRequiredResponse {
+  status: 'mfa_required';
+  mfa_challenge_token: string;
+  expires_in: number;
+}
+
+export type LoginOutcomeResponse = LoginAuthenticatedResponse | LoginMfaRequiredResponse;
+
+export type LoginFlowOutcome =
+  | { status: 'authenticated'; user: UserView }
+  | { status: 'mfa_required'; mfaChallengeToken: string; expiresIn: number };
+
+export interface TotpSetupResponse {
+  otpauth_uri: string;
+  secret_base32: string;
+  manual_entry_key: string;
+  issuer: string;
+  account_name: string;
+  algorithm: string;
+  digits: number;
+  period: number;
+}
+
+export interface TotpEnableResponse extends LoginResponse {
+  recovery_codes: string[];
 }
 
 export interface MessageResponse {

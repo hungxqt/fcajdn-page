@@ -12,8 +12,8 @@ use crate::{
         valid_json::{normalized_email, ValidJson},
     },
     models::users::{RegisterParams, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
-    services::identity,
-    views::auth::{LoginResponse, MessageResponse},
+    services::{identity, totp_mfa},
+    views::auth::{LoginOutcomeResponse, LoginResponse, MessageResponse},
 };
 
 const REGISTER_MESSAGE: &str =
@@ -44,6 +44,18 @@ pub struct LoginParams {
     pub email: String,
     #[validate(length(min = 1, max = 128))]
     pub password: String,
+}
+
+/// No `Debug` derive: holds an MFA login challenge token and second-factor secret.
+#[derive(Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct LoginMfaParams {
+    #[validate(length(min = 1, max = 256))]
+    pub mfa_challenge_token: String,
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub recovery_code: Option<String>,
 }
 
 /// No `Debug` derive: holds a password.
@@ -103,8 +115,29 @@ async fn login(
     State(ctx): State<AppContext>,
     ValidJson(params): ValidJson<LoginParams>,
 ) -> Result<Response> {
-    let result = identity::login(&ctx, &params.email, &params.password).await?;
-    format::json(LoginResponse::new(&result))
+    let outcome = identity::login(&ctx, &params.email, &params.password).await?;
+    format::render()
+        .header("Cache-Control", "no-store")
+        .json(LoginOutcomeResponse::new(&outcome))
+}
+
+/// `POST /api/v1/auth/login/mfa` (`API-107`).
+#[debug_handler]
+async fn login_mfa(
+    State(ctx): State<AppContext>,
+    ValidJson(params): ValidJson<LoginMfaParams>,
+) -> Result<Response> {
+    let result = totp_mfa::login_mfa(
+        &ctx,
+        &params.mfa_challenge_token,
+        params.code.as_deref(),
+        params.recovery_code.as_deref(),
+    )
+    .await?;
+    format::render().header("Cache-Control", "no-store").json(
+        LoginResponse::new(&result.session)
+            .with_mfa_recovery_codes_remaining(result.recovery_codes_remaining),
+    )
 }
 
 /// `POST /api/v1/auth/forgot-password` (#5). Always `202`.
@@ -141,6 +174,7 @@ pub fn routes() -> Routes {
         .add("/verify-email", post(verify_email))
         .add("/resend-verification", post(resend_verification))
         .add("/login", post(login))
+        .add("/login/mfa", post(login_mfa))
         .add("/forgot-password", post(forgot_password))
         .add("/reset-password", post(reset_password))
         .add("/logout-all", post(logout_all))

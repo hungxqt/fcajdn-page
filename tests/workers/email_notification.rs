@@ -2539,6 +2539,7 @@ async fn v16_recheck_sends_when_policy_off_enforces_on_toggle_no_replay_and_fail
             PolicyPatch {
                 require_email_ownership_for_password_reset: None,
                 require_email_ownership_for_event_emails: Some(false),
+                require_mfa_for_admins: None,
             },
         )
         .await
@@ -2619,6 +2620,7 @@ async fn v16_recheck_sends_when_policy_off_enforces_on_toggle_no_replay_and_fail
             PolicyPatch {
                 require_email_ownership_for_password_reset: None,
                 require_email_ownership_for_event_emails: Some(true),
+                require_mfa_for_admins: None,
             },
         )
         .await
@@ -2641,6 +2643,7 @@ async fn v16_recheck_sends_when_policy_off_enforces_on_toggle_no_replay_and_fail
             PolicyPatch {
                 require_email_ownership_for_password_reset: None,
                 require_email_ownership_for_event_emails: Some(false),
+                require_mfa_for_admins: None,
             },
         )
         .await

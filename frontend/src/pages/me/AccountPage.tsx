@@ -4,6 +4,7 @@ import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
+import { TotpMfaSection } from '../../components/account/TotpMfaSection';
 import { Badge, Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
@@ -34,6 +35,12 @@ export function AccountPage() {
   useDocumentTitle(
     location.pathname === '/settings/notifications' ? 'Cài đặt thông báo' : 'Tài khoản của tôi',
   );
+
+  useEffect(() => {
+    if (location.hash === '#mfa-security') {
+      document.getElementById('mfa-security')?.scrollIntoView?.({ behavior: 'smooth' });
+    }
+  }, [location.hash]);
 
   const [name, setName] = useState(() => user?.name ?? '');
   const [nameSaving, setNameSaving] = useState(false);
@@ -271,6 +278,8 @@ export function AccountPage() {
         policyError={policyError}
         onRetryPolicy={() => void loadPolicy()}
       />
+
+      <TotpMfaSection />
 
       <EmailChangeSection />
 

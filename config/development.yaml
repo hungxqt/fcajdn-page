@@ -138,6 +138,11 @@ settings:
     password_reset_ttl_minutes: 30
     email_resend_cooldown_seconds: 60   # compared with *_requested_at, not *_sent_at
     auth_request_max_age_minutes: 60    # older auth jobs end without sending
+    # Fake, development-only 32-byte AES-256-GCM key (base64). Never use in production.
+    mfa_encryption_key: <%= get_env(name="MFA_ENCRYPTION_KEY", default="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=") %>
+    mfa_issuer: "EventHub"
+    mfa_challenge_ttl_seconds: 300
+    mfa_setup_ttl_minutes: 30
   auth_email:
     # AuthEmailWorker uses Loco retry (register_with_retry_policy)
     max_retries: 3              # at most 4 runs in total

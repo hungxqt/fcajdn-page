@@ -105,6 +105,14 @@ server {
         proxy_pass http://api_upstream;
     }
 
+    # TOTP/recovery-code MFA oracles (SEC-02): same budget as login, on top of per-account lockout.
+    location /api/v1/me/mfa/ {
+        limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
+        error_page 429 = @rate_limited;
+        include /etc/nginx/snippets/api-headers.conf;
+        proxy_pass http://api_upstream;
+    }
+
     # Verified email-change & self-deactivation password checks (API-87, API-90, SEC-02): zone=auth.
     location = /api/v1/me/email-change {
         limit_req zone=auth burst=${PROXY_AUTH_BURST} nodelay;
