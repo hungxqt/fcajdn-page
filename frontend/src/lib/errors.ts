@@ -36,6 +36,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   registration_not_pending: 'Đơn đăng ký này không còn ở trạng thái chờ duyệt.',
   registration_not_active: 'Đơn đăng ký đã bị từ chối nên không thể hủy hoặc rút.',
   application_limit_reached: 'Bạn đã đạt giới hạn số lần nộp đơn đăng ký cho sự kiện này.',
+  profile_incomplete: 'Vui lòng hoàn thiện hồ sơ cá nhân trước khi đăng ký.',
   participation_conflict:
     'Bạn chỉ có thể tham gia với một vai trò (Người tham dự hoặc Diễn giả) cho mỗi sự kiện.',
   already_cancelled: 'Đăng ký này đã được hủy trước đó.',

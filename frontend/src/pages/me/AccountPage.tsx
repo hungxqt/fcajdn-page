@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
@@ -254,6 +254,22 @@ export function AccountPage() {
         </div>
         <div className="text-xs text-subtle mt-3">
           Ngày tham gia: {formatEventDateTime(user.created_at)}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <div>
+            <div className="font-semibold">Hồ sơ đăng ký</div>
+            <div className="text-sm text-muted mt-1">
+              {user.profile?.complete
+                ? 'Hồ sơ đã đầy đủ.'
+                : 'Cần hoàn thiện hồ sơ trước khi đăng ký tham dự hoặc gửi đề xuất diễn giả.'}
+            </div>
+          </div>
+          <Link to="/me/profile" className="btn btn-secondary">
+            {user.profile?.complete ? 'Xem và sửa hồ sơ' : 'Hoàn thiện hồ sơ'}
+          </Link>
         </div>
       </Card>
 

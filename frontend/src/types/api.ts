@@ -106,6 +106,34 @@ export interface AvatarUploadErrorPayload {
   retry?: string;
 }
 
+export type OccupationStatus = 'student' | 'working';
+export type CloudExperienceBand = 'lt_1' | '1_3' | '3_5' | 'gt_5';
+
+/** Applicant profile of the signed-in user (owner and Admin only). */
+export interface ProfileView {
+  occupation_status: OccupationStatus | null;
+  school_name: string | null;
+  cloud_experience_band: CloudExperienceBand | null;
+  job_title: string | null;
+  company_name: string | null;
+  linkedin_url: string | null;
+  facebook_url: string | null;
+  /** True when attendee applications and speaker proposals are accepted. */
+  complete: boolean;
+  missing_fields: string[];
+}
+
+/** `PATCH /api/v1/me` profile fields: absent = unchanged, empty string or null = clear. */
+export interface ProfileUpdatePayload {
+  occupation_status?: OccupationStatus | null;
+  school_name?: string | null;
+  cloud_experience_band?: CloudExperienceBand | null;
+  job_title?: string | null;
+  company_name?: string | null;
+  linkedin_url?: string | null;
+  facebook_url?: string | null;
+}
+
 export interface UserView {
   id: string;
   email: string;
@@ -119,6 +147,7 @@ export interface UserView {
   avatar_version?: string;
   avatar?: AvatarView | null;
   pending_email_change?: PendingEmailChangeView | null;
+  profile?: ProfileView;
 }
 
 export interface LoginResponse {

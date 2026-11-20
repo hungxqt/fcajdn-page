@@ -97,9 +97,9 @@ impl World {
             .db
             .query_all_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "INSERT INTO users (pid, email, password, name, role, status, email_verified_at, api_key) \
+                "INSERT INTO users (pid, email, password, name, role, status, email_verified_at, api_key, occupation_status, cloud_experience_band, job_title, linkedin_url, facebook_url) \
                  SELECT gen_random_uuid(), $1 || g || '@example.test', $2, 'Bulk ' || $1 || g, $3, \
-                        'active', now(), 'bulk-' || gen_random_uuid() \
+                        'active', now(), 'bulk-' || gen_random_uuid(), 'working', '1_3', 'Engineer', 'https://www.linkedin.com/in/bulk', 'https://www.facebook.com/bulk' \
                  FROM generate_series(1, $4) AS g RETURNING id, pid",
                 [
                     tag.into(),

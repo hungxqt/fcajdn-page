@@ -122,6 +122,13 @@ pub async fn submit_proposal(
         return Err(AppError::EventNotOpenForSpeakerApplications { reason: "closed" });
     }
 
+    // 1b. Profile gate (plan 2.8): a complete applicant profile is required before any row exists.
+    let applicant = users::Entity::find_by_id(actor.id)
+        .one(&tx)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
+    applicant.ensure_profile_complete()?;
+
     // 2. Check active participation under event row lock
     let active_part = event_participations::Entity::find()
         .filter(event_participations::Column::EventId.eq(event.id))

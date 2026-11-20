@@ -14,11 +14,17 @@ use crate::{
     errors::AppError,
     extractors::{
         current_user::CurrentUser,
-        valid_json::{normalized_email, single_line_nonempty_opt, single_line_opt, ValidJson},
+        valid_json::{
+            normalized_email, single_line_double_option, single_line_nonempty_opt, single_line_opt,
+            ValidJson,
+        },
     },
     models::{
         user_avatars,
-        users::{NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH},
+        users::{
+            ProfilePatch, NAME_MAX_LENGTH, NAME_MIN_LENGTH, PASSWORD_MAX_LENGTH,
+            PASSWORD_MIN_LENGTH,
+        },
     },
     services::{email_ownership_policies, identity},
     settings::AppSettings,
@@ -45,6 +51,36 @@ pub struct UpdateMeParams {
         message = "Tên phải từ 2 đến 100 ký tự."
     ))]
     pub name: Option<String>,
+    /// Profile fields (plan 2.9). Absent leaves the column alone; `null` or an empty string
+    /// clears it. Shape rules live in `ProfilePatch::violations`.
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub occupation_status: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub school_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub cloud_experience_band: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub job_title: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub company_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub linkedin_url: Option<Option<String>>,
+    #[serde(default, deserialize_with = "single_line_double_option")]
+    pub facebook_url: Option<Option<String>>,
+}
+
+impl UpdateMeParams {
+    fn profile_patch(&self) -> ProfilePatch {
+        ProfilePatch {
+            occupation_status: self.occupation_status.clone(),
+            school_name: self.school_name.clone(),
+            cloud_experience_band: self.cloud_experience_band.clone(),
+            job_title: self.job_title.clone(),
+            company_name: self.company_name.clone(),
+            linkedin_url: self.linkedin_url.clone(),
+            facebook_url: self.facebook_url.clone(),
+        }
+    }
 }
 
 /// No `Debug` derive: holds passwords.
@@ -141,7 +177,8 @@ async fn update(
     ValidJson(params): ValidJson<UpdateMeParams>,
 ) -> Result<Response> {
     let settings = AppSettings::get(&ctx)?;
-    let user = identity::update_profile(&ctx, &current.actor, params.name).await?;
+    let patch = params.profile_patch();
+    let user = identity::update_profile(&ctx, &current.actor, params.name, &patch).await?;
     let avatar = user_avatars::Model::find_active_for_user(&ctx.db, user.id).await?;
     format::json(UserView::with_avatar_and_ttl(
         &user,

@@ -16,6 +16,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
+import { isProfileIncompleteError, profileRedirectPath } from '../../lib/profile';
 import {
   computeEffectiveRegistrationStatus,
   formatEventDateTime,
@@ -240,6 +241,11 @@ export function EventDetailPage() {
       }
       await loadEvent();
     } catch (err) {
+      if (isProfileIncompleteError(err)) {
+        setApplyModalOpen(false);
+        navigate(profileRedirectPath(`/events/${encodeURIComponent(event.id)}`));
+        return;
+      }
       if (
         err instanceof ApiError &&
         err.code === 'event_full' &&

@@ -38,7 +38,9 @@ use crate::{
         notification_preferences::{Model as NotificationPreference, NotificationType},
         speaker_submission_fallbacks::{IntentStatus, OutcomeReason},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
-        users::{Model, RegisterParams, VerificationPurpose},
+        users::{
+            profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
+        },
     },
     services::{begin_locking_tx, email_ownership_policies, outbox, participation, tokens},
     settings::AppSettings,
@@ -789,15 +791,23 @@ pub async fn update_profile(
     ctx: &AppContext,
     actor: &Actor,
     name: Option<String>,
+    profile: &ProfilePatch,
 ) -> Result<Model, AppError> {
     let Some(user) = users::Entity::find_by_id(actor.id).one(&ctx.db).await? else {
         return Err(AppError::Unauthorized);
     };
-    let Some(name) = name else {
+    let violations = profile.violations(&user);
+    if !violations.is_empty() {
+        return Err(profile_violations_error(&violations));
+    }
+    if name.is_none() && profile.is_empty() {
         return Ok(user);
-    };
+    }
     let mut am = user.into_active_model();
-    am.name = Set(name);
+    if let Some(name) = name {
+        am.name = Set(name);
+    }
+    profile.apply(&mut am);
     Ok(am.update(&ctx.db).await?)
 }
 
