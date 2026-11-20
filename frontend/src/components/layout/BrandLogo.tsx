@@ -9,16 +9,15 @@ export function BrandLogo({ className }: BrandLogoProps) {
   return (
     <Link
       to="/"
-      aria-label="FCAJ Đà Nẵng - Trang chủ"
+      aria-label="Trang chủ FCAJ"
       className={cn(
-        'inline-flex min-w-0 shrink items-center rounded-md text-text-strong outline-none transition-colors duration-instant hover:text-text-default focus-visible:shadow-focus active:text-text-muted motion-reduce:transition-none',
+        'inline-flex min-w-0 shrink items-center rounded-md text-text-strong outline-hidden transition-colors duration-instant hover:text-text-default focus-visible:shadow-focus active:text-text-muted motion-reduce:transition-none',
         className,
       )}
     >
       <img
         src="/brand/fcaj-danang-logo.svg"
-        alt=""
-        aria-hidden="true"
+        alt="AWS First Cloud AI Journey Đà Nẵng"
         className="shell-brand-logo block max-w-full shrink object-contain object-left"
       />
     </Link>

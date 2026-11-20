@@ -327,6 +327,10 @@
 }
 
 /* Phase 3 shell details composed only from design-system tokens. */
+html {
+  scroll-padding-block-start: calc(var(--layout-header-height-mobile) + var(--spacing-4));
+}
+
 .shell-brand-link {
   max-inline-size: calc(100vw - var(--spacing-ext-64) - var(--spacing-ext-48));
 }
@@ -353,6 +357,10 @@ html:has([data-bottom-nav-visible="true"]) {
 }
 
 @media (min-width: 768px) {
+  html {
+    scroll-padding-block-start: calc(var(--layout-header-height) + var(--spacing-4));
+  }
+
   .shell-brand-logo {
     block-size: var(--spacing-ext-32);
   }

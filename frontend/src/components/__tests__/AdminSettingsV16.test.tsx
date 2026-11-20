@@ -104,7 +104,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
     );
 
     const sidebar = await screen.findByRole('complementary', { name: /Điều hướng quản trị/i });
-    const settingsLink = within(sidebar).getByRole('link', { name: /Cài đặt hệ thống/i });
+    const settingsLink = within(sidebar).getByRole('link', { name: /^Cài đặt$/i });
     expect(settingsLink).toHaveAttribute('href', '/admin/settings');
     expect(
       await screen.findByRole('switch', {

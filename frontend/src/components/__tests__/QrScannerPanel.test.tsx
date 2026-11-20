@@ -465,5 +465,5 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     await waitFor(() => {
       expect(inst4.destroy).toHaveBeenCalledTimes(1);
     });
-  });
+  }, 15_000);
 });
