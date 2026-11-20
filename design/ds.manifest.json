@@ -1,0 +1,14 @@
+{
+  "changelog": [],
+  "compiledHash": "sha256-9ruC4ed2gYstx_Db4nq8EXGBeHe9kkJD7QHQlLM09RQ",
+  "createdAt": "2026-11-20T10:04:56.030Z",
+  "generation": 1,
+  "intent": "imported from C:\\Users\\Manh Cuong\\.kiro\\crew\\scratch\\b63e400b\\import.json",
+  "name": "imported-ds",
+  "persona": {
+    "family": "imported",
+    "slug": "imported"
+  },
+  "registryHash": "sha256-SSt6U5_2txSLRWCLIhVJ2XMsW2WODUBMKGFj44qhvZI",
+  "version": "1.0.0"
+}
