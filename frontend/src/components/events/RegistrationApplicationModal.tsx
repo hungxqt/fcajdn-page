@@ -48,8 +48,8 @@ export function RegistrationApplicationModal({
       onClose={() => !submitting && onClose()}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>Hủy</Button>
-          <Button type="submit" form="registration-apply-form" loading={submitting}>
+          <Button size="lg" variant="secondary" onClick={onClose} disabled={submitting}>Hủy</Button>
+          <Button size="lg" type="submit" form="registration-apply-form" loading={submitting}>
             {mode === 'waitlist' ? 'Vào danh sách chờ' : 'Gửi đăng ký'}
           </Button>
         </>
@@ -63,6 +63,7 @@ export function RegistrationApplicationModal({
         <TextInput id="registration-name" label="Họ tên" value={user.name} readOnly />
         <TextInput id="registration-email" label="Email" value={user.email} readOnly />
         <TextareaField
+          autoFocus
           id="registration-reason"
           label="Lý do tham gia"
           required

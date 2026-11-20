@@ -5,7 +5,7 @@ import type { PublicSpeakerView } from '../../types/api';
 export function SpeakerCard({ speaker }: { speaker: PublicSpeakerView }) {
   return (
     <Card compact className="ui-flex ui-items-start ui-gap-4" data-slot="speaker-card">
-      <span data-slot="speaker-icon" className="ui-flex size-10 shrink-0 ui-items-center justify-center! rounded-lg bg-surface-muted" aria-hidden="true">
+      <span data-slot="speaker-icon" className="ui-flex size-8 shrink-0 ui-items-center justify-center rounded-lg bg-surface-muted" aria-hidden="true">
         <Mic className="size-ext-16" />
       </span>
       <div className="min-w-0">

@@ -50,11 +50,6 @@ export function EventDetailPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const loadReqIdRef = useRef(0);
 
-  useEffect(() => {
-    const previous = document.documentElement.style.scrollPaddingBottom;
-    document.documentElement.style.scrollPaddingBottom = 'calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16))';
-    return () => { document.documentElement.style.scrollPaddingBottom = previous; };
-  }, []);
   useEffect(() => () => icsAbortRef.current?.abort(), []);
 
   const loadEvent = useCallback(async () => {
@@ -163,7 +158,7 @@ export function EventDetailPage() {
   };
 
   if (loading && !event) return (
-    <div className="mx-auto grid w-full max-w-container-max grid-cols-4 ui-gap-6 px-ext-16 py-7 md:grid-cols-8 md:px-7 lg:grid-cols-12 lg:px-ext-32" aria-label="Đang tải thông tin sự kiện" data-slot="event-detail-loading">
+    <div className="mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-6 py-7 md:grid-cols-8 lg:grid-cols-12" aria-label="Đang tải thông tin sự kiện" data-slot="event-detail-loading">
       <div className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
         <div className="h-8 w-1/3 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
         <div className="h-16 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
@@ -194,22 +189,22 @@ export function EventDetailPage() {
   const pendingEffectiveStatus = hasPendingAttendee ? computeEffectiveRegistrationStatus('pending', event.status, event.starts_at, participation.effective_status, nowMs) : 'pending';
   const eventEnded = event.status === 'completed' || new Date(event.ends_at).getTime() <= nowMs;
   const canAccessFeedback = Boolean(user) && hasConfirmedAttendee && ['published', 'completed'].includes(event.status) && eventEnded;
+  const feedbackOnly = canAccessFeedback && new URLSearchParams(location.search).get('tab') === 'feedback';
   const cancelModalMode = hasWaitlisted ? 'waitlisted' : hasPendingAttendee ? 'pending' : 'registered';
   const uniqueSpeakers = Array.from(new Map((program?.data ?? []).map((item) => [item.speaker.id, item.speaker])).values());
 
   let mobileStatus = 'Đăng ký tham dự';
-  let mobileAction = user ? <Button className="min-h-11" onClick={() => openApplyModal(canJoinWaitlist ? 'waitlist' : 'apply')}>{canJoinWaitlist ? 'Tham gia danh sách chờ' : 'Đăng ký'}</Button> : <Button asChild className="text-text-inverse!"><Link to="/login" state={{ from: `${location.pathname}${location.search}` }}>Đăng nhập</Link></Button>;
-  if (hasConfirmedAttendee) { mobileStatus = 'Đã duyệt'; mobileAction = <Button asChild className="text-text-inverse!"><Link to="/me/participations">Mở vé QR</Link></Button>; }
-  else if (hasPendingAttendee) { mobileStatus = 'Đang chờ duyệt'; mobileAction = <Button disabled aria-disabled="true">Đang chờ duyệt</Button>; }
-  else if (hasWaitlisted) { mobileStatus = `Vị trí ${participation?.waitlist_position ?? '—'} trong danh sách chờ`; mobileAction = <Button variant="outline" onClick={() => setCancelConfirmOpen(true)}>Rời danh sách chờ</Button>; }
-  else if (hasActiveSpeaker && participation?.submission_id) { mobileStatus = participation.status === 'approved' ? 'Bài nói đã duyệt' : 'Bài nộp của bạn'; mobileAction = <Button asChild className="text-text-inverse!"><Link to={`/me/submissions/${participation.submission_id}`}>{participation.status === 'approved' ? 'Mở vé QR' : participation.status === 'revision_requested' ? 'Chỉnh sửa bài nộp' : participation.status === 'rejected' ? 'Xem phản hồi' : 'Bài nộp đang chờ duyệt'}</Link></Button>; }
-  else if (!canAttend && !canJoinWaitlist) { mobileStatus = event.status === 'cancelled' ? 'Sự kiện đã hủy' : eventEnded ? 'Sự kiện đã kết thúc' : 'Đã đóng'; mobileAction = <Button disabled aria-disabled="true">{mobileStatus}</Button>; }
+  let mobileAction = user ? <Button size="lg" onClick={() => openApplyModal(canJoinWaitlist ? 'waitlist' : 'apply')}>{canJoinWaitlist ? 'Tham gia danh sách chờ' : 'Đăng ký'}</Button> : <Button asChild size="lg"><Link to="/login" state={{ from: `${location.pathname}${location.search}` }}>Đăng nhập</Link></Button>;
+  if (hasConfirmedAttendee) { mobileStatus = 'Đã duyệt'; mobileAction = <Button asChild size="lg"><Link to="/me/participations">Mở vé QR</Link></Button>; }
+  else if (hasPendingAttendee) { mobileStatus = 'Đang chờ duyệt'; mobileAction = <Button size="lg" disabled aria-disabled="true">Đang chờ duyệt</Button>; }
+  else if (hasWaitlisted) { mobileStatus = `Bạn đang ở vị trí ${participation?.waitlist_position ?? '—'} trong danh sách chờ`; mobileAction = <Button size="lg" variant="outline" onClick={() => setCancelConfirmOpen(true)}>Rời danh sách chờ</Button>; }
+  else if (hasActiveSpeaker && participation?.submission_id) { mobileStatus = participation.status === 'approved' ? 'Bài nói đã duyệt' : 'Bài nộp của bạn'; mobileAction = <Button asChild size="lg"><Link to={`/me/submissions/${participation.submission_id}`}>{participation.status === 'approved' ? 'Mở vé QR' : participation.status === 'revision_requested' ? 'Chỉnh sửa bài nộp' : participation.status === 'rejected' ? 'Xem phản hồi' : 'Bài nộp đang chờ duyệt'}</Link></Button>; }
+  else if (!canAttend && !canJoinWaitlist) { mobileStatus = event.status === 'cancelled' ? 'Sự kiện đã hủy' : eventEnded ? 'Sự kiện đã kết thúc' : 'Đã đóng'; mobileAction = <Button size="lg" disabled aria-disabled="true">{mobileStatus}</Button>; }
 
   return (
     <div
       data-slot="event-detail-page"
-      className="mx-auto grid w-full max-w-container-max grid-cols-4 ui-gap-4 px-ext-16 pt-7 md:grid-cols-8 md:px-7 lg:grid-cols-12 lg:px-ext-32"
-      style={{ paddingBottom: 'calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16))' }}
+      className="event-detail-scroll-safe mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-4 pt-7 md:grid-cols-8 lg:grid-cols-12"
     >
       <header className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
@@ -246,11 +241,13 @@ export function EventDetailPage() {
         {event.status === 'completed' ? <Alert tone="info">Sự kiện này đã kết thúc.</Alert> : null}
         {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
         {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
-        <section aria-labelledby="event-description"><h2 id="event-description" className="ui-mb-4 text-xl font-semibold tracking-heading text-text-strong">Giới thiệu sự kiện</h2><SafeMarkdown content={event.description} /></section>
-        <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-xl font-semibold tracking-heading text-text-strong">Chương trình</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
-        <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-xl font-semibold tracking-heading text-text-strong">Diễn giả</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">Chương trình sẽ được cập nhật.</p>}</section>
-        <section aria-labelledby="event-venue"><h2 id="event-venue" className="ui-mb-4 text-xl font-semibold tracking-heading text-text-strong">Địa điểm</h2><Card compact><p className="ui-m-0 font-medium text-text-strong">{event.location.type === 'online' ? 'Online' : event.location.venue_name || 'Địa điểm sẽ được cập nhật'}</p><p className="ui-mt-2 ui-m-0 break-words text-sm text-text-muted">{event.location.type === 'online' ? (event.location.online_url ? 'Liên kết tham dự hiển thị trong thẻ hành động.' : 'Online — link hiện sau khi được duyệt') : event.location.venue_address || 'Địa chỉ sẽ được cập nhật.'}</p></Card></section>
-        {canAccessFeedback ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-xl font-semibold tracking-heading text-text-strong">Đánh giá sự kiện &amp; Phiên trình bày</h2><div role="tablist" aria-label="Đánh giá sự kiện"><Button role="tab" aria-selected="true" variant="secondary">Đánh giá sự kiện</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
+        {!feedbackOnly ? <>
+          <section aria-labelledby="event-description"><h2 id="event-description" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Giới thiệu sự kiện</h2><SafeMarkdown content={event.description} /></section>
+          <section aria-labelledby="event-agenda"><h2 id="event-agenda" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Chương trình</h2><ProgramTab eventId={event.id} eventStartsAt={event.starts_at} eventEndsAt={event.ends_at} program={program} loading={programLoading} error={programError} onRetry={() => void loadProgram()} onPageChange={setProgramPage} /></section>
+          <section aria-labelledby="event-speakers"><h2 id="event-speakers" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Diễn giả</h2>{programLoading && !program ? <div className="h-24 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" /> : uniqueSpeakers.length ? <div className="grid ui-gap-4 sm:grid-cols-2">{uniqueSpeakers.map((speaker) => <SpeakerCard key={speaker.id} speaker={speaker} />)}</div> : <p className="ui-m-0 text-text-muted">Chương trình sẽ được cập nhật.</p>}</section>
+          <section aria-labelledby="event-venue"><h2 id="event-venue" className="ui-mb-4 text-lg font-semibold tracking-heading text-text-strong">Địa điểm</h2><Card compact><p className="ui-m-0 font-medium text-text-strong">{event.location.type === 'online' ? 'Online' : event.location.venue_name || 'Địa điểm sẽ được cập nhật'}</p><p className="ui-mt-2 ui-m-0 break-words text-sm text-text-muted">{event.location.type === 'online' ? (event.location.online_url ? 'Liên kết tham dự hiển thị trong thẻ hành động.' : 'Online — link hiện sau khi được duyệt') : event.location.venue_address || 'Địa chỉ sẽ được cập nhật.'}</p></Card></section>
+        </> : null}
+        {canAccessFeedback && (!feedbackOnly || program) ? <section aria-labelledby="event-feedback"><div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3"><h2 id="event-feedback" className="ui-m-0 text-lg font-semibold tracking-heading text-text-strong">Đánh giá sự kiện &amp; Phiên trình bày</h2><div role="tablist" aria-label="Đánh giá sự kiện"><Button role="tab" aria-selected="true" variant="secondary">Đánh giá sự kiện</Button></div></div><EventFeedbackPanel eventId={event.id} programItems={program?.data} currentUserId={user?.id ?? null} /></section> : null}
       </div>
 
       <StickyRegisterBar status={mobileStatus}>{mobileAction}</StickyRegisterBar>

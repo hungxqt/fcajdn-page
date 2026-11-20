@@ -247,7 +247,16 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
       target: { value: REASON },
     });
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /^Gửi đề xuất$/i }));
+    const consent = await screen.findByRole('checkbox', { name: /xác nhận nội dung trên là chính xác/i });
+    for (const label of ['Chủ đề', 'Mô tả', 'Thẻ', 'Thời lượng', 'Hồ sơ diễn giả', 'Chia sẻ slide', 'Tham dự dự phòng', 'Ghi chú cho ban tổ chức']) {
+      expect(screen.getByText(label)).toBeInTheDocument();
+    }
+    expect(consent).not.toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: /^Gửi đề xuất$/i }));
+    expect(await screen.findByText(/cần xác nhận trước khi gửi/i)).toBeInTheDocument();
+    expect(body).toBeNull();
+    fireEvent.click(consent);
+    fireEvent.click(screen.getByRole('button', { name: /^Gửi đề xuất$/i }));
     expect(await screen.findByText('submission page')).toBeInTheDocument();
     expect(body).toMatchObject({
       topic_title: 'Rust in production',
@@ -275,6 +284,26 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
     fireEvent.click(screen.getByRole('button', { name: /Tiếp tục/i }));
     expect(await screen.findByRole('checkbox', { name: /bị từ chối/i })).toBeDisabled();
     expect(screen.getByText(/Cổng đăng ký tham dự đã đóng/i)).toBeInTheDocument();
+  });
+
+  it('reports local draft autosave failures and offers a copy fallback', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Quota exceeded', 'QuotaExceededError');
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/events/ev-1') return json(event({ seats_remaining: 5 }));
+      return json({ error: 'not_found' }, 404);
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/events/ev-1/apply']}>
+        <Routes><Route path="/events/:eventId/apply" element={<ApplyToSpeakPage />} /></Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByText(/Không thể lưu nháp trên thiết bị này/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sao chép nháp' })).toBeInTheDocument();
   });
 
   it('shows the fallback outcome with the not-a-seat notice', () => {

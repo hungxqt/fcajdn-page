@@ -352,6 +352,36 @@ html {
   padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
 }
 
+.event-detail-scroll-safe {
+  padding-block-end: calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16));
+}
+
+.sticky-register-bar-layout {
+  display: flex;
+}
+
+[data-slot="capacity-meter"] progress {
+  appearance: none;
+  border: 0;
+  background: var(--color-surface-muted);
+}
+
+[data-slot="capacity-meter"] progress::-webkit-progress-bar {
+  background: var(--color-surface-muted);
+}
+
+[data-slot="capacity-meter"] progress::-webkit-progress-value {
+  background: var(--color-action-primary);
+}
+
+[data-slot="capacity-meter"] progress::-moz-progress-bar {
+  background: var(--color-action-primary);
+}
+
+html:has([data-slot="event-detail-page"]) {
+  scroll-padding-block-end: calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16));
+}
+
 html:has([data-bottom-nav-visible="true"]) {
   scroll-padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
 }
@@ -367,5 +397,9 @@ html:has([data-bottom-nav-visible="true"]) {
 
   .shell-main-with-bottom-nav {
     padding-block-end: var(--spacing-8);
+  }
+
+  .sticky-register-bar-layout {
+    display: none;
   }
 }

@@ -311,7 +311,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     expect(screen.getByText(EXTRA_SLOT_PENDING_NOTICE)).toBeInTheDocument();
     expect(screen.getByText('Còn 0/50 chỗ')).toBeInTheDocument();
     expect(screen.queryByText(/Xem vé trong Tham gia của tôi/i)).not.toBeInTheDocument();
-    expect(firstRender.container.querySelector('[role="progressbar"]')).toHaveAttribute('aria-valuenow', '50');
+    expect(firstRender.container.querySelector('[style]')).toBeNull();
     firstRender.unmount();
 
     // Fallback preservation when API-17 races into 409 event_full
@@ -337,7 +337,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     await waitFor(() => {
       expect(submittedWaitlistBodies).toEqual([{ reason: enteredReason }]);
     });
-  }, 10000);
+  });
 
   it('TC-UI-WL2-03: MyParticipationsPage distinguishes targeted extra-slot pending vs expired states and preserves .ics + QR + feedback parity for confirmed extra-slot attendees on completed/cancelled events', async () => {
     mockUseAuth.mockReturnValue({

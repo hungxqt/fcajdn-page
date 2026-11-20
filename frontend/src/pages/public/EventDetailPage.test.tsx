@@ -255,6 +255,7 @@ describe('EventDetailPage characterization suite', () => {
     fireEvent.click(applyBtn);
 
     const reasonInput = await screen.findByLabelText(/Lý do tham gia/i);
+    expect(reasonInput).toHaveFocus();
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi muốn học hỏi sâu hơn về Rust và async runtime.' },
     });

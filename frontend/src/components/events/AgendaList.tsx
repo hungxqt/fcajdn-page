@@ -89,8 +89,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
                 ) : null}
               </div>
               <div>
-                <h3 className="ui-m-0 break-words text-xl font-semibold tracking-heading-md text-text-strong">{item.topic_title}</h3>
-                <p className="ui-mt-2 ui-m-0 text-sm font-medium text-text-default">{item.speaker.name}</p>
+                <h3 className="ui-m-0 break-words text-lg font-semibold tracking-heading text-text-strong">{item.topic_title}</h3>
               </div>
               {item.topic_description ? <SafeMarkdown content={item.topic_description} /> : null}
               {item.tags.length ? (

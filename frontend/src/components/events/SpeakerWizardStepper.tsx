@@ -64,6 +64,8 @@ export function SpeakerWizardStepper({
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
   const [saveStatus, setSaveStatus] = useState('');
   const [saveFailed, setSaveFailed] = useState(false);
+  const [consent, setConsent] = useState(false);
+  const [attemptedSubmit, setAttemptedSubmit] = useState(false);
   const isClosed = !windowOpen;
 
   const update = <K extends keyof DraftState>(key: K, value: DraftState[K]) => {
@@ -109,6 +111,7 @@ export function SpeakerWizardStepper({
       }
     }
     if ((targetStep === 3) && draft.notes_to_admin.trim().length > 2000) errors.notes_to_admin = 'Ghi chú tối đa 2000 ký tự.';
+    if (targetStep === 3 && !consent) errors.consent = 'Bạn cần xác nhận trước khi gửi đề xuất.';
     return errors;
   };
 
@@ -123,10 +126,11 @@ export function SpeakerWizardStepper({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
+    setAttemptedSubmit(true);
     const errors = validate(3);
     setLocalErrors(errors);
     const first = firstErrorId(errors);
-    if (first) { setStep(first === 'notes_to_admin' ? 3 : first.startsWith('topic') || first === 'tagsRaw' || first === 'estimated_duration_minutes' ? 1 : 2); window.setTimeout(() => document.getElementById(first)?.focus()); return; }
+    if (first) { setStep(first === 'notes_to_admin' || first === 'consent' ? 3 : first.startsWith('topic') || first === 'tagsRaw' || first === 'estimated_duration_minutes' ? 1 : 2); window.setTimeout(() => document.getElementById(first)?.focus()); return; }
     if (isClosed) return;
     const submitted = await onSubmit({
       topic_title: draft.topic_title.trim(),
@@ -153,17 +157,19 @@ export function SpeakerWizardStepper({
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 border-b border-border-hairline pb-5">
         <div>
           <p className="ui-m-0 font-mono text-sm font-medium tabular-nums">Bước {step}/3</p>
-          <h2 className="ui-mt-2 ui-m-0 text-xl font-semibold text-text-strong">
+          <h2 className="ui-mt-2 ui-m-0 text-lg font-semibold text-text-strong">
             {step === 1 ? 'Nội dung bài nói' : step === 2 ? 'Hồ sơ diễn giả' : 'Xác nhận'}
           </h2>
         </div>
         <Button variant="outline" size="sm" onClick={saveDraft}><Save className="size-ext-16" aria-hidden="true" />Lưu nháp</Button>
       </div>
 
-      <p className="ui-m-0 font-mono text-sm tabular-nums text-text-muted">Nhận đề xuất đến {formatDeadline(deadline)} GMT+7</p>
+      <p className="ui-m-0 font-mono text-sm tabular-nums text-text-muted">
+        {deadline ? `Nhận đề xuất đến ${formatDeadline(deadline)} GMT+7` : 'Nhận đề xuất đến khi sự kiện bắt đầu.'}
+      </p>
       {isClosed ? <Alert tone="destructive">Đợt nhận đề xuất đã đóng. Bạn vẫn có thể đọc và sao chép bản nháp.</Alert> : null}
       {formError ? <Alert tone="destructive">{formError}</Alert> : null}
-      {saveStatus ? <p className={`ui-m-0 text-sm ${saveFailed ? 'text-status-error-text' : 'text-text-muted'}`} role="status">{saveStatus}</p> : null}
+      <p className={`ui-m-0 text-sm ${saveFailed ? 'text-status-error-text' : 'text-text-muted'}`} role="status" aria-live="polite">{saveStatus}</p>
       {saveFailed ? <Button variant="outline" size="sm" className="self-start" onClick={() => void copyDraft()}><Copy className="size-ext-16" aria-hidden="true" />Sao chép nháp</Button> : null}
 
       {step === 1 ? (
@@ -177,8 +183,8 @@ export function SpeakerWizardStepper({
         <div className="ui-flex ui-flex-col ui-gap-4">
           <TextareaField id="speaker_bio" label="Giới thiệu diễn giả" rows={6} maxLength={2000} value={draft.speaker_bio} onChange={(event) => update('speaker_bio', event.target.value)} error={errors.speaker_bio} />
           <Card compact className="ui-flex ui-flex-col ui-gap-4">
-            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7! min-w-7! shrink-0! p-0!" id="speaker_share_slides" checked={draft.speaker_share_slides} onChange={(event) => update('speaker_share_slides', event.target.checked)} /><Label htmlFor="speaker_share_slides">Cho phép chia sẻ slide với người tham dự đã xác nhận</Label></div>
-            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7! min-w-7! shrink-0! p-0!" id="attendee_fallback_requested" checked={draft.attendee_fallback_requested} disabled={!registrationOpen} onChange={(event) => update('attendee_fallback_requested', event.target.checked)} /><Label htmlFor="attendee_fallback_requested">Đăng ký tham dự dự phòng nếu bài nói của tôi bị từ chối</Label></div>
+            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="speaker_share_slides" checked={draft.speaker_share_slides} onChange={(event) => update('speaker_share_slides', event.target.checked)} /><Label htmlFor="speaker_share_slides">Cho phép chia sẻ slide với người tham dự đã xác nhận</Label></div>
+            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="attendee_fallback_requested" checked={draft.attendee_fallback_requested} disabled={!registrationOpen} onChange={(event) => update('attendee_fallback_requested', event.target.checked)} /><Label htmlFor="attendee_fallback_requested">Đăng ký tham dự dự phòng nếu bài nói của tôi bị từ chối</Label></div>
             {!registrationOpen ? <p className="ui-m-0 text-sm text-text-muted">Cổng đăng ký tham dự đã đóng nên không thể chọn dự phòng.</p> : null}
             {draft.attendee_fallback_requested ? <TextareaField id="attendee_fallback_reason" label="Lý do tham dự dự phòng" required rows={3} value={draft.attendee_fallback_reason} onChange={(event) => update('attendee_fallback_reason', event.target.value)} error={errors.attendee_fallback_reason} /> : null}
           </Card>
@@ -187,16 +193,42 @@ export function SpeakerWizardStepper({
         <div className="ui-flex ui-flex-col ui-gap-4">
           <Card compact className="ui-flex ui-flex-col ui-gap-3">
             <p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-medium"><Check className="size-ext-16" aria-hidden="true" />Kiểm tra trước khi gửi</p>
-            <dl className="ui-m-0 grid ui-gap-3 text-sm"><div><dt className="font-medium">Chủ đề</dt><dd className="ui-m-0 break-words text-text-muted">{draft.topic_title || 'Chưa nhập'}</dd></div><div><dt className="font-medium">Thẻ</dt><dd className="ui-m-0 break-words text-text-muted">{parsedTags.tags.join(', ') || 'Không có'}</dd></div><div><dt className="font-medium">Hồ sơ</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.speaker_bio || 'Chưa nhập'}</dd></div></dl>
+            <dl className="ui-m-0 grid ui-gap-3 text-sm">
+              <div><dt className="font-medium">Chủ đề</dt><dd className="ui-m-0 break-words text-text-muted">{draft.topic_title || 'Chưa nhập'}</dd></div>
+              <div><dt className="font-medium">Mô tả</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.topic_description || 'Không có'}</dd></div>
+              <div><dt className="font-medium">Thẻ</dt><dd className="ui-m-0 break-words text-text-muted">{parsedTags.tags.join(', ') || 'Không có'}</dd></div>
+              <div><dt className="font-medium">Thời lượng</dt><dd className="ui-m-0 text-text-muted">{draft.estimated_duration_minutes ? `${draft.estimated_duration_minutes} phút` : 'Chưa chọn'}</dd></div>
+              <div><dt className="font-medium">Hồ sơ diễn giả</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.speaker_bio || 'Không có'}</dd></div>
+              <div><dt className="font-medium">Chia sẻ slide</dt><dd className="ui-m-0 text-text-muted">{draft.speaker_share_slides ? 'Có' : 'Không'}</dd></div>
+              <div><dt className="font-medium">Tham dự dự phòng</dt><dd className="ui-m-0 text-text-muted">{draft.attendee_fallback_requested ? `Có — ${draft.attendee_fallback_reason}` : 'Không'}</dd></div>
+              <div><dt className="font-medium">Ghi chú cho ban tổ chức</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.notes_to_admin || 'Không có'}</dd></div>
+            </dl>
           </Card>
           <TextareaField id="notes_to_admin" label="Ghi chú cho ban tổ chức (không bắt buộc)" rows={4} maxLength={2000} value={draft.notes_to_admin} onChange={(event) => update('notes_to_admin', event.target.value)} error={errors.notes_to_admin} />
-          <p className="ui-m-0 text-sm text-text-muted">Khi gửi, bạn xác nhận nội dung trên là chính xác và đồng ý để ban tổ chức xét duyệt.</p>
+          <div className="ui-flex ui-flex-col ui-gap-1">
+            <div className="ui-flex ui-items-start ui-gap-3">
+              <Input
+                type="checkbox"
+                className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary"
+                id="consent"
+                checked={consent}
+                aria-invalid={(attemptedSubmit && Boolean(errors.consent)) || undefined}
+                aria-describedby={attemptedSubmit && errors.consent ? 'consent-error' : undefined}
+                onChange={(event) => {
+                  setConsent(event.target.checked);
+                  setLocalErrors((current) => { const next = { ...current }; delete next.consent; return next; });
+                }}
+              />
+              <Label htmlFor="consent">Tôi xác nhận nội dung trên là chính xác và đồng ý để ban tổ chức xét duyệt.</Label>
+            </div>
+            {attemptedSubmit && errors.consent ? <p id="consent-error" className="ui-m-0 text-sm font-medium text-status-error-text" role="alert">{errors.consent}</p> : null}
+          </div>
         </div>
       )}
 
       <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-3 border-t border-border-hairline pt-5">
-        <Button variant="secondary" onClick={step === 1 ? onCancel : () => setStep((current) => current - 1)}>{step === 1 ? 'Hủy' : 'Quay lại'}</Button>
-        {step < 3 ? <Button onClick={continueStep}>Tiếp tục</Button> : <Button type="submit" loading={submitting} disabled={isClosed} aria-disabled={isClosed || undefined}>Gửi đề xuất</Button>}
+        <Button size="lg" variant="secondary" onClick={step === 1 ? onCancel : () => setStep((current) => current - 1)}>{step === 1 ? 'Hủy' : 'Quay lại'}</Button>
+        {step < 3 ? <Button size="lg" onClick={continueStep}>Tiếp tục</Button> : <Button size="lg" type="submit" loading={submitting} disabled={isClosed} aria-disabled={isClosed || undefined}>Gửi đề xuất</Button>}
       </div>
     </form>
   );

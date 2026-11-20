@@ -146,8 +146,8 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     failIcs = true;
     fireEvent.click(readyBtn);
     expect(await screen.findByText(/tạm thời bận/i)).toBeInTheDocument();
-    expect(pubView.container.querySelector('[role="progressbar"]')).toBeInTheDocument();
-  }, 10000);
+    expect(pubView.container.querySelector('[style]')).toBeNull();
+  });
 
   it('renders per-row "Tải lịch (.ics)" on MyParticipationsPage ONLY for registered attendees and approved speakers across published, completed, and cancelled events', async () => {
     saveSession('participant-token', 3600);
