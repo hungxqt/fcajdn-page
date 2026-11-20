@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test, type Page } from '@playwright/test';
 import type { VisualState } from './global-setup';
-import { AGE_TEXT_MASKS, GLOBAL_MASKS, ROUTES, type Role } from './routes';
+import { GLOBAL_MASKS, REDACTIONS, ROUTES, type Redaction, type Role } from './routes';
 
 /** Fixed instant for Date.now()/new Date() in the page: 2026-11-21 10:00 (UTC+7). */
 const FIXED_TIME = new Date('2026-11-21T03:00:00Z');
@@ -52,6 +52,58 @@ async function settle(page: Page) {
   await page.waitForTimeout(250);
 }
 
+interface RedactionReport {
+  id: string;
+  inScope: boolean;
+  matched: number;
+  changed: number;
+}
+
+/**
+ * Rewrites server-computed ages/timestamps to fixed text so the layout is identical on every run.
+ * Returns one report per rule. Rules outside their routes only count matches (nothing is changed).
+ * The shot fails when a rule matches on a route it is not scoped to, or changes more than `max`.
+ */
+async function redact(page: Page, pathname: string, label: string) {
+  const reports = await page.evaluate(
+    ([rules, current]: [Redaction[], string]) => {
+      const squash = (s: string | null | undefined) => (s ?? '').replace(/\s+/g, ' ').trim();
+      return rules.map((rule) => {
+        const inScope = new RegExp(rule.routes).test(current);
+        const re = new RegExp(rule.pattern);
+        const labelRe = rule.label ? new RegExp(rule.label.pattern) : null;
+        let matched = 0;
+        let changed = 0;
+        for (const el of Array.from(document.querySelectorAll(rule.selector))) {
+          if (rule.label && labelRe) {
+            const lab = rule.label.selector === ':scope' ? el : el.querySelector(rule.label.selector);
+            if (!lab || !labelRe.test(squash(lab.textContent))) continue;
+          }
+          const node = rule.target ? el.querySelector(rule.target) : el;
+          if (!node || !re.test(squash(node.textContent))) continue;
+          matched += 1;
+          if (!inScope) continue;
+          const before = node.textContent ?? '';
+          const after = squash(before).replace(re, rule.replacement);
+          if (after !== before) {
+            node.textContent = after;
+            changed += 1;
+          }
+        }
+        return { id: rule.id, inScope, matched, changed };
+      });
+    },
+    [REDACTIONS, pathname] as [Redaction[], string],
+  );
+  const problems: string[] = [];
+  for (const r of reports as RedactionReport[]) {
+    const rule = REDACTIONS.find((x) => x.id === r.id)!;
+    if (r.inScope || r.matched > 0) console.log(`redact ${label} ${pathname} ${r.id} matched=${r.matched} changed=${r.changed}`);
+    if (!r.inScope && r.matched > 0) problems.push(`${r.id} matches ${r.matched} node(s) outside its routes`);
+    if (r.inScope && r.changed > rule.max) problems.push(`${r.id} changed ${r.changed} nodes, max ${rule.max}`);
+  }
+  if (problems.length) throw new Error(`redaction scope violated on ${pathname}: ${problems.join('; ')}`);
+}
 for (const role of ['guest', 'user', 'admin'] as Role[]) {
   test.describe(role, () => {
     for (const route of ROUTES.filter((r) => r.roles.includes(role))) {
@@ -66,10 +118,8 @@ for (const role of ['guest', 'user', 'admin'] as Role[]) {
         await page.addStyleTag({ content: FREEZE_CSS });
         await settle(page);
 
-        const masks = [
-          ...[...GLOBAL_MASKS, ...(route.mask ?? [])].map((s) => page.locator(s)),
-          ...AGE_TEXT_MASKS.map((re) => page.getByText(re)),
-        ];
+        await redact(page, new URL(page.url()).pathname, [info.project.name, role, route.slug].join(' '));
+        const masks = [...GLOBAL_MASKS, ...(route.mask ?? [])].map((s) => page.locator(s));
         const file = path.join(OUT, info.project.name, `${role}__${route.slug}.png`);
         await page.screenshot({
           path: file,

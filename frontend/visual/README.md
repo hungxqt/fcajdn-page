@@ -25,4 +25,22 @@ npm run visual:diff -- C:\path\to\baseline C:\path\to\new   # exit 1 if any shot
 
 The data must match the baseline: seeded events, dev.user pending registration on the in-person event, an approved registration with a ticket, and a speaker submission. Routes needing an emailed token are not shot (see `SKIPPED` in `routes.ts`).
 
-Stability: the page clock is fixed, animations are off, and server-computed ages/timestamps are masked (the ticket QR is stable once issued and is not masked) (`routes.ts`: `AGE_TEXT_MASKS`, `GLOBAL_MASKS`). Login tokens are cached in `visual/.cache` (git-ignored) and reused while more than 2 h remain.
+## Stability
+
+The page clock is fixed and animations are off.
+
+Server-computed ages and timestamps still change every minute. They are not covered with an overlay, because an overlay changes size with the text. Instead the rules in `REDACTIONS` (`routes.ts`) rewrite them in the page to fixed text (`00 phút`, `00/00/0000, 00:00`) before the screenshot. Other text, for example the `30 phút` duration badge, is untouched.
+
+Each rule has:
+
+- `routes`: regex for the page pathname where it applies.
+- `selector`: the element that owns the text (a row, or the text node's element).
+- `label`: for rows, the whole label text (anchored regex) that must match before the value is rewritten.
+- `target`: the value node inside the row.
+- `max`: most nodes the rule may change on one page.
+
+`pages.shot.ts` prints one line per rule and shot (`redact <project> <role> <slug> <path> <rule> matched=N changed=N`). It fails the shot when a rule matches a node on a route outside its `routes`, or changes more than `max` nodes. Rows that hold plain counts are not rewritten.
+
+When a later phase renames an element or label that a rule uses, the age text reappears and the diff shows it: update the rule. A new age element needs a new rule.
+
+`[data-visual-mask]` is an opt-in overlay selector; no page uses it now. Login tokens are cached in `visual/.cache` (git-ignored) and reused while more than 2 h remain.

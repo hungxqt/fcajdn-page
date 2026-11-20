@@ -49,7 +49,7 @@ export const ROUTES: RouteSpec[] = [
   { slug: 'admin-user-detail', path: '/admin/users/{user}', roles: ['admin'] },
   { slug: 'admin-notifications', path: '/admin/notifications', roles: ['admin'] },
   { slug: 'admin-settings', path: '/admin/settings', roles: ['admin'] },
-  { slug: 'admin-health', path: '/admin/health', roles: ['admin'], mask: ['.page-subtitle strong'] },
+  { slug: 'admin-health', path: '/admin/health', roles: ['admin'] },
   { slug: 'admin-audit-logs', path: '/admin/audit-logs', roles: ['admin'] },
 ];
 
@@ -64,11 +64,99 @@ export const SKIPPED: { path: string; reason: string }[] = [
   { path: '/events/:id/apply as guest', reason: 'redirects to /login, covered there' },
 ];
 
-/** Server-computed ages/timestamps (differ every minute even with a frozen client clock). Masked on every shot by text. */
-export const AGE_TEXT_MASKS: RegExp[] = [
-  /^\d+ (gi\u00e2y|ph\u00fat|gi\u1edd|ng\u00e0y)( \d+ (ph\u00fat|gi\u1edd))?$/,
-  /(Ch\u1edd duy\u1ec7t|Th\u1eddi gian ch\u1edd duy\u1ec7t):/,
+
+/**
+ * Server-computed ages and timestamps change every minute even with a frozen client clock.
+ * They are rewritten in the DOM to a fixed placeholder (not covered by an overlay, because an
+ * overlay is sized by the text and its size changes with the text).
+ *
+ * Every rule is scoped:
+ *  - `routes`: regex source tested against the page pathname. Outside these routes the rule must
+ *    match nothing; `pages.shot.ts` fails the shot if it does.
+ *  - `selector`: the component-owned element (a row, or the node that holds the text).
+ *  - `label` (optional): the row is only used when its label element's whole text (whitespace
+ *    collapsed) matches the anchored `pattern`.
+ *  - `target` (optional): selector, relative to the matched element, of the value node to rewrite.
+ *    Default is the matched element itself.
+ *  - `pattern`/`replacement`: regex applied to the target's text.
+ *  - `max`: most nodes this rule may change on one page; more fails the shot.
+ *
+ * Each rule says which API field it hides. Rows whose value is a plain count are not listed.
+ */
+export interface Redaction {
+  id: string;
+  routes: string;
+  selector: string;
+  label?: { selector: string; pattern: string };
+  target?: string;
+  pattern: string;
+  replacement: string;
+  max: number;
+}
+
+export const REDACTIONS: Redaction[] = [
+  {
+    // registration.pending_age_seconds, AdminRegistrationDetailPage header line
+    id: 'reg-detail-pending-age',
+    routes: '^/admin/registrations/[^/]+$',
+    selector: 'div.flex.flex-wrap.text-xs.tabular-nums > span',
+    pattern: '^Thời gian chờ duyệt: .+$',
+    replacement: 'Thời gian chờ duyệt: 00 phút',
+    max: 1,
+  },
+  {
+    // item.pending_age_seconds, AdminRegistrationsQueuePage applied-at cell
+    id: 'queue-pending-age',
+    routes: '^/admin/registrations$',
+    selector: 'td.tabular-nums > div.mt-1',
+    pattern: '^Chờ duyệt: .+$',
+    replacement: 'Chờ duyệt: 00 phút',
+    max: 1,
+  },
+  {
+    // waitlisted_at vs now, AdminWaitlistPage line "Vào danh sách chờ lúc <fixed> · Đã chờ <age>"
+    id: 'waitlist-wait-age',
+    routes: '^/admin/waitlist$',
+    selector: 'div.text-xs.tabular-nums.mt-1',
+    pattern: ' · Đã chờ .+$',
+    replacement: ' · Đã chờ 00 phút',
+    max: 0,
+  },
+  {
+    // capacityBreakdown.oldest_pending_age_seconds, AdminEventHeaderStats ledger row
+    id: 'event-detail-oldest-pending',
+    routes: '^/admin/events/(?!new$)[^/]+$',
+    selector: '.capacity-metric-row',
+    label: { selector: ':scope > span', pattern: '^Tuổi đơn chờ lâu nhất \\(ngưỡng \\d+\\s*h\\)$' },
+    target: ':scope > strong',
+    pattern: '^.+$',
+    replacement: '00 phút',
+    max: 1,
+  },
+  {
+    // outbox.oldest_unfinished_age_secs and invariants.pending_oldest_age_secs (seconds since the
+    // oldest record was created, so it grows with the clock), AdminHealthPage ledgers
+    id: 'health-oldest-age',
+    routes: '^/admin/health$',
+    selector: '.capacity-metric-row',
+    label: { selector: ':scope > span', pattern: '^(Bản ghi cũ nhất chưa xong|Đơn chờ lâu nhất)$' },
+    target: ':scope > strong',
+    pattern: '^.+$',
+    replacement: '00 phút',
+    max: 2,
+  },
+  {
+    // data.generated_at, AdminHealthPage subtitle
+    id: 'health-generated-at',
+    routes: '^/admin/health$',
+    selector: 'p.page-subtitle',
+    label: { selector: ':scope', pattern: '^Kiểm tra gần nhất: .+$' },
+    target: ':scope > strong',
+    pattern: '^.+$',
+    replacement: '00/00/0000, 00:00',
+    max: 1,
+  },
 ];
 
-/** Selectors masked on every shot. The ticket QR is stable once issued (checked over two runs), so it is not masked. */
+/** Selectors masked with an overlay on every shot (opt-in only). */
 export const GLOBAL_MASKS = ['[data-visual-mask]'];
