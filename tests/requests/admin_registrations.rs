@@ -191,6 +191,8 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body["applicant_attendance"]),
             [
+                "admin_revoked",
+                "cancelled_after_approval",
                 "checked_in_count",
                 "no_show_count",
                 "tracked_completed_registered_count",

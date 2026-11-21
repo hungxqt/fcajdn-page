@@ -95,7 +95,7 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 26] = [
+const VIEW_KEYS: [&str; 27] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
@@ -112,6 +112,7 @@ const VIEW_KEYS: [&str; 26] = [
     "published_at",
     "registered_count",
     "registration_closes_at",
+    "registration_opens_at",
     "registration_window",
     "seats_remaining",
     "speaker_application_window",
@@ -240,7 +241,6 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                     "attendee_participation": null,
                     "speaker_participation": null,
                     "can_manage": false,
-                    "can_join_waitlist": false
                 })
             );
             assert!(!body.to_string().contains("meet.example.com"));
@@ -261,7 +261,6 @@ async fn tc_az_08_online_url_for_managers_and_not_for_unregistered() {
                     "attendee_participation": null,
                     "speaker_participation": null,
                     "can_manage": true,
-                    "can_join_waitlist": false
                 })
             );
         }
@@ -298,10 +297,11 @@ async fn event_view_has_the_documented_shape() {
         );
         assert_eq!(
             keys(&body["registration_window"]),
-            ["closes_at", "is_open", "waitlist_available"]
+            ["closes_at", "is_open", "opens_at"]
         );
         assert_eq!(body["registration_window"]["is_open"], true);
         assert!(body["registration_window"]["closes_at"].is_null());
+        assert!(body["registration_window"]["opens_at"].is_null());
         assert_eq!(
             keys(&body["speaker_application_window"]),
             ["closes_at", "enabled", "is_open"]
@@ -313,8 +313,8 @@ async fn event_view_has_the_documented_shape() {
         assert!(body["max_speakers"].is_null());
         assert_eq!(body["description"], "Description");
         assert_eq!(body["capacity"], 10);
-        assert_eq!(body["registered_count"], 3);
-        assert_eq!(body["seats_remaining"], 7);
+        assert!(body["registered_count"].is_null());
+        assert!(body["seats_remaining"].is_null());
         assert_eq!(body["timezone"], "Asia/Ho_Chi_Minh");
         assert_eq!(body["location"]["venue_name"], "Venue");
         assert!(body["location"]["venue_address"].is_null());

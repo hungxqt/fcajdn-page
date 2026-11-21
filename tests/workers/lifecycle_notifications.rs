@@ -112,7 +112,7 @@ async fn seed_submission(w: &World, user_id: i64, status: &str, title: &str) -> 
         "NULL"
     };
     let review_note = if status == "rejected" {
-        format!("'REJECT-NOTE {MARKER}'")
+        "'REJECT-NOTE shared with the applicant'".to_string()
     } else if status == "approved" {
         format!("'APPROVE-NOTE {MARKER}'")
     } else {
@@ -312,6 +312,9 @@ async fn speaker_submission_received_and_reviewed_idempotent_dispatch_recheck_an
         ] {
             let mail = ready(&w.ctx, em_id).await;
             assert!(mail.text.contains(expected_snippet), "{}", mail.text);
+            if em_id == em_rej {
+                assert!(mail.text.contains("REJECT-NOTE shared with the applicant"));
+            }
             assert!(!mail.text.contains(MARKER), "leaked marker in text: {}", mail.text);
             assert!(!mail.html.contains(MARKER), "leaked marker in html: {}", mail.html);
             assert!(!mail.text.contains("unsubscribe"));

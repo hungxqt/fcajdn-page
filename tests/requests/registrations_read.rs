@@ -865,7 +865,6 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 },
                 "speaker_participation": null,
                 "can_manage": false,
-                "can_join_waitlist": false
             })
         );
         let (_, body) = get(&request, Some(&t_cancelled), &path, &[]).await;
@@ -875,8 +874,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
-                "can_manage": false,
-                "can_join_waitlist": false
+                "can_manage": false
             })
         );
         let (_, body) = get(&request, Some(&t_none), &path, &[]).await;
@@ -886,8 +884,7 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                 "participation": null,
                 "attendee_participation": null,
                 "speaker_participation": null,
-                "can_manage": false,
-                "can_join_waitlist": false
+                "can_manage": false
             })
         );
         let (_, body) = get(&request, None, &path, &[]).await;

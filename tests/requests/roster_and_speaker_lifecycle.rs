@@ -292,7 +292,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         .await;
         let ev = row(&ctx, &ev_pid).await;
 
-        // Create submissions A, B (with fallback), C (to be approved & revoked).
+        // Create submissions A, B, C (to be approved & revoked).
         let sub_a_res = request
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
             .authorization_bearer(&spk_a_tok)
@@ -309,9 +309,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .post(&format!("/api/v1/events/{ev_pid}/speaker-submissions"))
             .authorization_bearer(&spk_b_tok)
             .json(&json!({
-                "topic_title": "Withdrawable Revision Talk",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Attend if unable to present"
+                "topic_title": "Withdrawable Revision Talk"
             }))
             .await;
         assert_eq!(sub_b_res.status_code(), 201, "{}", sub_b_res.text());
@@ -461,7 +459,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
         );
         assert_eq!(row(&ctx, &ev_pid).await.approved_speaker_count, 1);
 
-        // 2. Withdrawing a `revision_requested` proposal succeeds & resolves fallback (`speaker_withdrawn`).
+        // 2. Withdrawing a `revision_requested` proposal succeeds without creating fallback artifacts.
         assert_eq!(
             request
                 .post(&format!(
@@ -492,12 +490,7 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .all(&ctx.db)
             .await
             .unwrap();
-        assert!(
-            fb_b.iter()
-                .any(|f| f.intent_status == "cancelled"
-                    && f.outcome_reason.as_deref() == Some("speaker_withdrawn")),
-            "{fb_b:?}"
-        );
+        assert!(fb_b.is_empty(), "withdrawal leaves no legacy fallback rows");
 
         // 3. API-98 Revoke approved submission C: decrements speaker counter, sends email, removes from public program, blocks withdraw/resubmit.
         assert_eq!(

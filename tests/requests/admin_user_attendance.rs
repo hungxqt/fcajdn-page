@@ -192,7 +192,7 @@ async fn api_44_and_api_77_user_attendance_authz_filters_pagination_and_privacy(
         assert_eq!(detail["attendance_summary"]["checked_in_speaker_count"], 1);
         assert_eq!(
             detail["attendance_summary"]["tracked_completed_registered_count"],
-            2
+            3
         );
         assert_eq!(detail["attendance_summary"]["no_show_count"], 1);
         assert!(detail["attendance_summary"]["last_checked_in_at"]
@@ -392,6 +392,8 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
             "checked_in_count": 0,
             "tracked_completed_registered_count": 1,
             "no_show_count": 1,
+            "admin_revoked": 0,
+            "cancelled_after_approval": 0,
         });
         let q_resp = request
             .get("/api/v1/admin/registrations")

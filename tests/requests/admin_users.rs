@@ -349,6 +349,8 @@ async fn list_and_detail_never_expose_secrets() {
                 "checked_in_speaker_count": 0,
                 "tracked_completed_registered_count": 0,
                 "no_show_count": 0,
+                "admin_revoked": 0,
+                "cancelled_after_approval": 0,
                 "last_checked_in_at": null,
             })
         );

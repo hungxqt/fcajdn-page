@@ -257,8 +257,8 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             .await;
         assert_eq!(ev_resp.status_code(), 200);
         let ev_body = json_body(&ev_resp.text());
-        assert_eq!(ev_body["registered_count"], 0);
-        assert_eq!(ev_body["seats_remaining"], 5);
+        assert!(ev_body["registered_count"].is_null());
+        assert!(ev_body["seats_remaining"].is_null());
         assert_eq!(ev_body["viewer"]["participation"]["status"], "pending");
         assert_eq!(ev_body["viewer"]["participation"]["registration_id"], id);
 
@@ -666,10 +666,10 @@ async fn tc_app_14_reapplication_limit_blocks_sixth_application() {
     .await;
 }
 
-/// TC-APP-15: cross-role conflicts with speaker submissions while rejected speaker submissions do not block.
+/// TC-APP-15: attendee applications and speaker proposals are independent while pending.
 #[tokio::test]
 #[serial]
-async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() {
+async fn tc_app_15_attendee_and_speaker_applications_are_independent() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, t1) = user(&request, &ctx, "sp1@example.com").await;
         let (_, t2) = user(&request, &ctx, "att2@example.com").await;
@@ -698,7 +698,7 @@ async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() 
         assert_eq!(both.body["status"], "pending");
         let _ = &sub_pid;
 
-        // u2 applies as attendee -> cannot submit a speaker proposal while pending.
+        // A pending attendee application does not block a speaker proposal.
         let reg2 = apply(&request, &t2, &event).await;
         assert_eq!(reg2.status, 201);
         let reg2_pid = reg2.body["id"].as_str().unwrap();
@@ -713,11 +713,9 @@ async fn tc_app_15_speaker_attendee_conflict_and_nonblocking_rejected_speaker() 
                 "estimated_duration_minutes": 30
             }))
             .await;
-        assert_eq!(conflict2.status_code(), 409, "{}", conflict2.text());
-        let c2_body = json_body(&conflict2.text());
-        assert_eq!(c2_body["error"], "participation_conflict");
-        assert_eq!(c2_body["errors"]["participation_type"], "attendee");
-        assert_eq!(c2_body["errors"]["registration_id"], reg2_pid);
+        assert_eq!(conflict2.status_code(), 201, "{}", conflict2.text());
+        assert_eq!(json_body(&conflict2.text())["status"], "pending");
+        assert_ne!(json_body(&conflict2.text())["participation_id"], reg2_pid);
 
         // u3 with rejected speaker submission can apply as attendee.
         execute(
