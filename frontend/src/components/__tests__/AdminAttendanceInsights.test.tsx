@@ -241,10 +241,10 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     // Initial API-77 load (outcome=all, page=1) + link to /admin/events/:eventId
     const evLink = await screen.findByRole('link', { name: 'PostgreSQL Tuning Day' });
     expect(evLink).toHaveAttribute('href', '/admin/events/ev-ci-1');
-    expect(screen.getByText(/10\/11\/2026, 19:15 · QR/)).toBeInTheDocument();
+    expect(screen.getByText(/11\/10\/2026, 07:15 PM · QR/)).toBeInTheDocument();
 
     // Navigate to page 2
-    fireEvent.click(screen.getByRole('button', { name: /Sau/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
     expect(await screen.findByRole('link', { name: 'Rust Systems Night #4' })).toHaveAttribute(
       'href',
       '/admin/events/ev-ns-1',
