@@ -1,51 +1,14 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Keyboard } from 'lucide-react';
 import { Button } from '../../../components/ui/Button';
-import { Input } from '../../../components/ui/Input';
-import {
-  Drawer,
-  DrawerContent,
-  DrawerDescription,
-  DrawerHeader,
-  DrawerTitle,
-  DrawerTrigger,
-} from '../../../components/ui/shadcn/drawer';
+import { ManualEntryForm } from './ManualEntryForm';
 import type { AdminCheckInModel } from './useAdminCheckIn';
 
-function ManualEntryForm({ model }: { model: AdminCheckInModel }) {
-  const { manualInputRef, manualFieldError, describedByIds, manualInput, setManualInput,
-    setManualFieldError, submitting, handleManualSubmit, availability } = model;
-  return (
-    <form className="ui-flex ui-flex-col ui-gap-3" onSubmit={handleManualSubmit} noValidate>
-      <label className="ui-flex ui-flex-col ui-gap-2 ui-font-medium text-text-default" htmlFor="manual-ticket-id">
-        Mã vé
-        <Input
-          ref={manualInputRef}
-          id="manual-ticket-id"
-          type="text"
-          className="min-h-control-lg font-mono tracking-wide"
-          placeholder="7A2F-9C10-BD63-E084-52AC"
-          maxLength={64}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="characters"
-          spellCheck={false}
-          disabled={availability.hardBlocked}
-          aria-invalid={Boolean(manualFieldError) || undefined}
-          aria-describedby={describedByIds || undefined}
-          value={manualInput}
-          onChange={(event) => { setManualInput(event.target.value); if (manualFieldError) setManualFieldError(null); }}
-        />
-      </label>
-      <p id="manual-ticket-id-hint" className="ui-m-0 ui-text-xs text-text-muted">Nhập 20 ký tự 0–9, A–F. Có thể giữ hoặc bỏ dấu gạch ngang.</p>
-      {manualFieldError ? <p id="manual-ticket-id-error" className="ui-m-0 ui-text-sm text-status-error-text" role="alert">{manualFieldError}</p> : null}
-      <Button type="submit" aria-label="Check-in" size="lg" loading={submitting} disabled={availability.hardBlocked}>Xác nhận check-in</Button>
-    </form>
-  );
-}
+const MobileManualDrawer = lazy(() => import('./MobileManualDrawer'));
 
 export function ManualEntryPanel({ model }: { model: AdminCheckInModel }) {
   const [desktop, setDesktop] = useState(() => typeof window !== 'undefined' && window.innerWidth >= 768);
+  const mobileTriggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return undefined;
     const media = window.matchMedia('(min-width: 768px)');
@@ -68,19 +31,15 @@ export function ManualEntryPanel({ model }: { model: AdminCheckInModel }) {
   }
 
   return (
-    <Drawer open={model.manualOpen} onOpenChange={model.setManualOpen}>
-      <DrawerTrigger asChild>
-        <Button variant="outline" size="lg" className="w-full">
-          <Keyboard className="size-ext-16" aria-hidden="true" /> Nhập mã vé thủ công
-        </Button>
-      </DrawerTrigger>
-      <DrawerContent>
-        <DrawerHeader>
-          <DrawerTitle>Nhập mã vé thủ công</DrawerTitle>
-          <DrawerDescription>Dùng khi camera không khả dụng hoặc mã QR bị hỏng.</DrawerDescription>
-        </DrawerHeader>
-        <div className="ui-mt-4"><ManualEntryForm model={model} /></div>
-      </DrawerContent>
-    </Drawer>
+    <>
+      <Button ref={mobileTriggerRef} variant="outline" size="lg" className="w-full" onClick={() => model.setManualOpen(true)}>
+        <Keyboard className="size-ext-16" aria-hidden="true" /> Nhập mã vé thủ công
+      </Button>
+      {model.manualOpen ? (
+        <Suspense fallback={<span className="sr-only" role="status">Đang mở biểu mẫu nhập mã vé</span>}>
+          <MobileManualDrawer model={model} triggerRef={mobileTriggerRef} />
+        </Suspense>
+      ) : null}
+    </>
   );
 }

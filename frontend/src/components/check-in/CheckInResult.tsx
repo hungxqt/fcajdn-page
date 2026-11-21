@@ -1,3 +1,4 @@
+import type { Ref } from 'react';
 import { AlertCircle, AlertTriangle, CheckCircle2, RotateCcw } from 'lucide-react';
 import { Badge } from '../ui/Card';
 import { Button } from '../ui/Button';
@@ -16,12 +17,14 @@ export function CheckInResult({
   onRetry,
   nextScanAction,
   compact = false,
+  focusRef,
 }: {
   outcome: CheckInSubmissionOutcome | null;
   submitting: boolean;
   onRetry: (credential: CheckInCredential) => void;
   nextScanAction?: React.ReactNode;
   compact?: boolean;
+  focusRef?: Ref<HTMLElement>;
 }) {
   if (!outcome) return null;
 
@@ -36,7 +39,9 @@ export function CheckInResult({
     if (compact) {
       return (
         <aside
-          className="glass-strong fixed bottom-7 right-7 z-40 max-w-modal rounded-md border border-solid border-border-default p-4 shadow-overlay"
+          ref={focusRef}
+          tabIndex={-1}
+          className="glass-strong fixed inset-x-ext-16 bottom-4 z-40 rounded-md border border-solid border-border-default p-4 shadow-overlay sm:inset-x-auto sm:right-7 sm:max-w-modal"
           role="status"
           aria-live="polite"
         >
@@ -50,6 +55,8 @@ export function CheckInResult({
 
     return (
       <section
+        ref={focusRef}
+        tabIndex={-1}
         className={`ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid bg-surface-base p-6 shadow-card ${isNew ? 'border-border-focus' : 'border-border-default bg-surface-muted'}`}
         role="status"
         aria-live="polite"
@@ -79,7 +86,7 @@ export function CheckInResult({
 
   if (outcome.kind === 'uncertain') {
     return (
-      <section className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-focus bg-surface-muted p-6" role="alert">
+      <section ref={focusRef} tabIndex={-1} className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-focus bg-surface-muted p-6" role="alert">
         <div className="ui-flex ui-items-start ui-gap-3">
           <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />
           <div className="min-w-0 ui-flex-1">
@@ -99,7 +106,7 @@ export function CheckInResult({
   }
 
   return (
-    <section className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-6 text-status-error-text" role="alert">
+    <section ref={focusRef} tabIndex={-1} className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-6 text-status-error-text" role="alert">
       <div className="ui-flex ui-items-start ui-gap-3">
         <AlertCircle className="size-6 shrink-0" aria-hidden="true" />
         <div className="min-w-0 ui-flex-1">

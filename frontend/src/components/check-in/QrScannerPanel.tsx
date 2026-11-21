@@ -103,6 +103,10 @@ export function QrScannerPanel({
   const generationRef = useRef(0);
   const disposedRef = useRef(false);
   const acceptedLockRef = useRef(false);
+  const lastContinuousPayloadRef = useRef<{ payload: string; acceptedAt: number } | null>(null);
+  const stopControlRef = useRef<HTMLButtonElement | null>(null);
+  const startControlRef = useRef<HTMLButtonElement | null>(null);
+  const focusAfterRestartRef = useRef(false);
   const enabledRef = useRef(enabled);
   const continuousRef = useRef(continuous);
   const onDecodedRef = useRef(onDecoded);
@@ -178,6 +182,17 @@ export function QrScannerPanel({
         return;
       }
 
+      const permissionStream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' } },
+      });
+      for (const track of permissionStream.getTracks()) track.stop();
+
+      // Guard after the permission probe and before loading the decoder.
+      if (disposedRef.current || !enabledRef.current || myGen !== generationRef.current) {
+        return;
+      }
+
       const { default: QrScanner } = await import('qr-scanner');
 
       // Guard after await #1 & before await #2
@@ -201,6 +216,15 @@ export function QrScannerPanel({
             setScanFeedbackError('Mã QR không hợp lệ');
             return;
           }
+          const previous = lastContinuousPayloadRef.current;
+          if (
+            continuousRef.current &&
+            previous?.payload === rawPayload &&
+            Date.now() - previous.acceptedAt < 2500
+          ) {
+            return;
+          }
+          lastContinuousPayloadRef.current = { payload: rawPayload, acceptedAt: Date.now() };
 
           acceptedLockRef.current = true;
           setScanFeedbackError(null);
@@ -242,6 +266,10 @@ export function QrScannerPanel({
       }
 
       setPhase('scanning');
+      if (focusAfterRestartRef.current) {
+        focusAfterRestartRef.current = false;
+        window.setTimeout(() => stopControlRef.current?.focus(), 0);
+      }
     } catch (err) {
       const partial = scannerRef.current;
       if (partial) {
@@ -255,6 +283,10 @@ export function QrScannerPanel({
       }
       setPhase('idle');
       setCameraError(classifyCameraError(err));
+      if (focusAfterRestartRef.current) {
+        focusAfterRestartRef.current = false;
+        window.setTimeout(() => startControlRef.current?.focus(), 0);
+      }
     }
   }, [disposeActiveScanner]);
   useEffect(() => {
@@ -264,8 +296,15 @@ export function QrScannerPanel({
   useEffect(() => {
     if (restartToken === undefined || restartToken === previousRestartTokenRef.current) return;
     previousRestartTokenRef.current = restartToken;
+    focusAfterRestartRef.current = true;
     void startCamera();
   }, [restartToken, startCamera]);
+
+  useEffect(() => {
+    if (phase === 'requesting' && focusAfterRestartRef.current) {
+      stopControlRef.current?.focus();
+    }
+  }, [phase]);
 
   // Mount / unmount lifecycle guard
   useEffect(() => {
@@ -344,6 +383,7 @@ export function QrScannerPanel({
       <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3">
         {effectivePhase === 'idle' ? (
           <Button
+            ref={startControlRef}
             aria-label="Bật camera để quét QR"
             variant="primary"
             className="min-h-control-lg"
@@ -358,6 +398,7 @@ export function QrScannerPanel({
         {effectivePhase === 'requesting' || effectivePhase === 'scanning' ? (
           <>
             <Button
+              ref={stopControlRef}
               variant="secondary"
               className="min-h-control-lg"
               onClick={() => stopAndResetToIdle(false)}

@@ -39,6 +39,7 @@ export function useAdminCheckIn() {
   const [feedbackEnabled, setFeedbackEnabled] = useState(true);
   const [manualOpen, setManualOpen] = useState(false);
   const [scannerRestartToken, setScannerRestartToken] = useState(0);
+  const [sessionLog, setSessionLog] = useState<CheckInResponse[]>([]);
 
   // History state for currently selected event
   const [historyRoleFilter, setHistoryRoleFilter] = useState<'all' | ViewerParticipationType>(
@@ -234,6 +235,7 @@ export function useAdminCheckIn() {
     setHistoryRoleFilter('all');
     setManualFieldError(null);
     setManualOpen(false);
+    setSessionLog([]);
     setChooserOpen(false);
     const next = new URLSearchParams();
     next.set('event_id', eventId);
@@ -274,12 +276,14 @@ export function useAdminCheckIn() {
           ...prev,
           [eventId]: { kind: 'response', response: result, credential },
         }));
+        if (credential.method === 'qr') {
+          setSessionLog((prev) => [result, ...prev].slice(0, 10));
+        }
 
         if (selectedEventIdRef.current === eventId) {
           if (credential.method === 'manual') {
             setManualInput('');
             setManualOpen(false);
-            manualInputRef.current?.focus();
           }
           void fetchHistory(eventId, historyPage, historyRoleFilter);
         }
@@ -342,13 +346,14 @@ export function useAdminCheckIn() {
 
   const prepareNextScan = useCallback(() => {
     if (!selectedEventId) return;
+    const restartCamera = outcomesByEvent[selectedEventId]?.credential.method === 'qr';
     setOutcomesByEvent((prev) => {
       const next = { ...prev };
       delete next[selectedEventId];
       return next;
     });
-    setScannerRestartToken((token) => token + 1);
-  }, [selectedEventId]);
+    if (restartCamera) setScannerRestartToken((token) => token + 1);
+  }, [outcomesByEvent, selectedEventId]);
 
   const availability = selectedEvent
     ? describeEventAdmissionAvailability(selectedEvent)
@@ -386,7 +391,7 @@ export function useAdminCheckIn() {
     setHistoryPage, history, historyLoading, historyError, manualInputRef, handleSelectEvent,
     submitCredential, handleManualSubmit, availability, windowBounds, currentOutcome,
     describedByIds, fetchHistory, scanMode, setScanMode, feedbackEnabled, setFeedbackEnabled,
-    manualOpen, setManualOpen, scannerRestartToken, prepareNextScan,
+    manualOpen, setManualOpen, scannerRestartToken, prepareNextScan, sessionLog,
   };
 }
 

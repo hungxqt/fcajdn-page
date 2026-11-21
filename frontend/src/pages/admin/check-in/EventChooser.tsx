@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import { AlertCircle, CalendarDays, Search } from 'lucide-react';
 import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
@@ -13,10 +14,33 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
   const { selectedEvent, selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput,
     statusFilter, setStatusFilter, eventsResult, eventsLoading, eventsError, setEventsPage,
     handleSelectEvent } = model;
+  const chooserSearchRef = useRef<HTMLInputElement | null>(null);
+  const selectedSummaryRef = useRef<HTMLElement | null>(null);
+  const previousChooserOpenRef = useRef(chooserOpen);
+  const focusSummaryPendingRef = useRef(false);
+
+  useEffect(() => {
+    const wasOpen = previousChooserOpenRef.current;
+    previousChooserOpenRef.current = chooserOpen;
+    if (!chooserOpen && wasOpen) {
+      focusSummaryPendingRef.current = true;
+    }
+    const timer = window.setTimeout(() => {
+      if (chooserOpen && !wasOpen && selectedEvent) {
+        focusSummaryPendingRef.current = false;
+        chooserSearchRef.current?.focus();
+      }
+      if (!chooserOpen && selectedEvent && focusSummaryPendingRef.current) {
+        focusSummaryPendingRef.current = false;
+        selectedSummaryRef.current?.focus();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [chooserOpen, selectedEvent]);
 
   if (selectedEvent && !chooserOpen) {
     return (
-      <section className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-label="Sự kiện đang check-in">
+      <section ref={selectedSummaryRef} tabIndex={-1} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-label="Sự kiện đang check-in">
         <div className="min-w-0 ui-flex-1">
           <p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-subtle">Sự kiện đang chọn</p>
           <p className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">{selectedEvent.title}</p>
@@ -40,7 +64,7 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
         <label className="relative block">
           <span className="sr-only">Tìm kiếm sự kiện check-in</span>
           <Search className="pointer-events-none absolute left-4 top-1/2 size-ext-16 -translate-y-1/2 text-text-subtle" aria-hidden="true" />
-          <Input type="search" className="min-h-control-lg pl-8" placeholder="Tìm theo tên sự kiện..." value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
+          <Input ref={chooserSearchRef} type="search" className="min-h-control-lg pl-8" placeholder="Tìm theo tên sự kiện..." value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
         </label>
         <NativeSelect
           aria-label="Lọc trạng thái sự kiện"
@@ -76,7 +100,7 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
                   aria-label={`Chọn ${event.title}`}
                   aria-pressed={selected}
                   data-slot="event-option"
-                  className="ui-flex min-h-control-lg w-full appearance-none ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-4 text-left font-sans text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"
+                  className="ui-flex min-h-control-lg w-full appearance-none ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-4 text-left font-sans text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"
                   data-selected={selected}
                   onClick={() => handleSelectEvent(event.id)}
                 >
@@ -92,7 +116,7 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
               );
             })}
           </div>
-          <Pagination meta={eventsResult.meta} onPageChange={setEventsPage} />
+          <Pagination meta={eventsResult.meta} buttonSize="lg" onPageChange={setEventsPage} />
         </>
       )}
     </section>
