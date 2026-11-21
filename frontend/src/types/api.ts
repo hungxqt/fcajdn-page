@@ -202,10 +202,9 @@ export interface SpeakerApplicationWindowView {
 }
 
 export interface RegistrationWindowView {
+  opens_at: string | null;
   closes_at: string | null;
   is_open: boolean;
-  /** v1.7: full event or someone is waiting — offer the waiting list instead of API-17. */
-  waitlist_available?: boolean;
 }
 
 export type ViewerParticipationType = 'attendee' | 'speaker';
@@ -228,7 +227,6 @@ export interface EventViewerView {
   speaker_participation?: ViewerParticipationView | null;
   can_manage: boolean;
   can_register_as_attendee?: boolean;
-  can_join_waitlist?: boolean;
 }
 
 export interface EventBannerView {
@@ -256,8 +254,9 @@ export interface EventSummaryView {
   timezone: string;
   location: LocationView;
   capacity: number;
-  registered_count: number;
-  seats_remaining: number;
+  registered_count: number | null;
+  seats_remaining: number | null;
+  registration_opens_at: string | null;
   registration_closes_at: string | null;
   cancellation_deadline: string | null;
   registration_window?: RegistrationWindowView;

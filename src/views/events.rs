@@ -66,26 +66,27 @@ pub struct SpeakerApplicationWindowView {
 
 #[derive(Debug, Serialize)]
 pub struct RegistrationWindowView {
+    pub opens_at: Option<String>,
     pub closes_at: Option<String>,
     pub is_open: bool,
-    /// v1.7: the window is open and the event is full or has an eligible waiting list (never a
-    /// waiting-list size).
-    pub waitlist_available: bool,
 }
 
 fn build_registration_window(
     event: &events::Model,
     now: chrono::DateTime<Utc>,
-    waitlist_available: bool,
+    _waitlist_available: bool,
 ) -> RegistrationWindowView {
     let deadline = event
         .registration_closes_at
         .unwrap_or(event.starts_at)
         .to_utc();
+    let opens_at = event.registration_opens_at.map(|v| v.to_utc());
     RegistrationWindowView {
+        opens_at: event.registration_opens_at.map(rfc3339),
         closes_at: event.registration_closes_at.map(rfc3339),
-        is_open: event.status == "published" && now < deadline,
-        waitlist_available,
+        is_open: event.status == "published"
+            && opens_at.is_none_or(|open| now >= open)
+            && now < deadline,
     }
 }
 
@@ -154,8 +155,6 @@ pub struct ViewerView {
     pub attendee_participation: Option<ViewerParticipationView>,
     pub speaker_participation: Option<ViewerParticipationView>,
     pub can_manage: bool,
-    /// v1.7: `waitlist_available`, no active participation and an active actor.
-    pub can_join_waitlist: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -169,8 +168,9 @@ pub struct EventView {
     pub timezone: String,
     pub location: LocationView,
     pub capacity: i32,
-    pub registered_count: i32,
-    pub seats_remaining: i32,
+    pub registered_count: Option<i32>,
+    pub seats_remaining: Option<i32>,
+    pub registration_opens_at: Option<String>,
     pub registration_closes_at: Option<String>,
     pub registration_window: RegistrationWindowView,
     pub cancellation_deadline: Option<String>,
@@ -196,7 +196,7 @@ impl EventView {
         viewer_participations: ViewerParticipations,
         is_guest: bool,
         waitlist_available: bool,
-        can_join_waitlist: bool,
+        _can_join_waitlist: bool,
     ) -> Self {
         let show_online_url =
             policies::can_view_online_url_any(viewer_is_admin, &viewer_participations.pairs());
@@ -213,7 +213,6 @@ impl EventView {
                 attendee_participation: viewer_participations.attendee.clone(),
                 speaker_participation: viewer_participations.speaker.clone(),
                 can_manage: viewer_is_admin,
-                can_join_waitlist,
             })
         };
 
@@ -232,8 +231,9 @@ impl EventView {
                 online_url: event.online_url.clone().filter(|_| show_online_url),
             },
             capacity: event.capacity,
-            registered_count: event.general_registered_count,
-            seats_remaining: event.general_seats_remaining(),
+            registered_count: viewer_is_admin.then_some(event.general_registered_count),
+            registration_opens_at: event.registration_opens_at.map(rfc3339),
+            seats_remaining: viewer_is_admin.then_some(event.general_seats_remaining()),
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             registration_window,
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),
@@ -279,8 +279,9 @@ pub struct EventSummaryView {
     pub timezone: String,
     pub location: LocationView,
     pub capacity: i32,
-    pub registered_count: i32,
-    pub seats_remaining: i32,
+    pub registered_count: Option<i32>,
+    pub seats_remaining: Option<i32>,
+    pub registration_opens_at: Option<String>,
     pub registration_closes_at: Option<String>,
     pub registration_window: RegistrationWindowView,
     pub cancellation_deadline: Option<String>,
@@ -318,8 +319,9 @@ impl EventSummaryView {
                 online_url: None,
             },
             capacity: event.capacity,
-            registered_count: event.general_registered_count,
-            seats_remaining: event.general_seats_remaining(),
+            registered_count: None,
+            registration_opens_at: event.registration_opens_at.map(rfc3339),
+            seats_remaining: None,
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             registration_window,
             cancellation_deadline: event.cancellation_deadline.map(rfc3339),

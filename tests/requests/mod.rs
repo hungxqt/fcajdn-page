@@ -13,6 +13,7 @@ mod email_ownership_policies;
 mod errors;
 mod event_banners;
 mod event_cloning;
+mod event_public_payload;
 mod events_read;
 mod events_write;
 mod jwt;
