@@ -102,7 +102,7 @@ describe('HeroVideoSection', () => {
   it('uses the signed-out registration action and secure Facebook link', () => {
     renderHero();
 
-    expect(screen.getByRole('link', { name: 'Sign up' })).toHaveAttribute('href', '/register');
+    expect(screen.getByRole('link', { name: 'Create account' })).toHaveAttribute('href', '/register');
     const facebook = screen.getByRole('link', { name: /FCAJ Da Nang.*opens in a new tab/i });
     expect(facebook).toHaveAttribute('href', 'https://www.facebook.com/groups/1829595901579920');
     expect(facebook).toHaveAttribute('target', '_blank');

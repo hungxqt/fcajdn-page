@@ -105,7 +105,7 @@ export function HeroVideoSection() {
         </p>
         <div className="hero-actions">
           <Link className="hero-action hero-action-primary" to={user ? '/events' : '/register'} data-slot="hero-primary-action">
-            {user ? 'Browse events' : 'Sign up'}
+            {user ? 'Browse events' : 'Create account'}
           </Link>
           <a
             className="hero-action hero-action-secondary"
