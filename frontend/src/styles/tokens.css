@@ -93,11 +93,11 @@
   --layout-reading-max: 960px;
   --layout-section-gap: 40px;
   --layout-section-gap-mobile: 24px;
-  --layout-hero-height: 76dvh;
+  --layout-hero-height: 62dvh;
   --layout-hero-height-mobile: 500px;
-  --layout-hero-height-min: 480px;
-  --layout-hero-height-max: 760px;
-  --layout-hero-panel-max: 560px;
+  --layout-hero-height-min: 440px;
+  --layout-hero-height-max: 620px;
+  --layout-hero-panel-max: 600px;
 
   --motion-instant: 150ms;
 
