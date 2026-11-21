@@ -28,7 +28,7 @@ export function WhatWeDoSection() {
             </h2>
           </div>
           <p className="ui-m-0 self-end text-base leading-body-md text-text-inverse lg:col-span-5">
-            FCAJ Da Nang is part of AWS First Cloud AI Journey. We meet, build and learn together, from your first AWS account to production-ready projects
+            FCAJ Da Nang is part of AWS First Cloud AI Journey. We meet, build and learn together, from your first AWS account to production
           </p>
         </div>
 
