@@ -165,7 +165,7 @@ function RouteFallback() {
   return (
     <div className="route-loading-fallback" role="status" aria-live="polite">
       <span className="route-loading-indicator" aria-hidden="true" />
-      <span>Đang tải trang…</span>
+      <span>Loading page…</span>
     </div>
   );
 }

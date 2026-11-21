@@ -6,7 +6,7 @@ import { formatEventDateTime } from '../../lib/format';
 import type { EventView } from '../../types/api';
 
 function formatDateTime(value: string): string {
-  return new Intl.DateTimeFormat('vi-VN', {
+  return new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Ho_Chi_Minh',
     weekday: 'long',
     day: '2-digit',

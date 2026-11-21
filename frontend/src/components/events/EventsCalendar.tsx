@@ -11,7 +11,6 @@ import FullCalendar, {
 import monarchThemePlugin from '@fullcalendar/react/themes/monarch';
 import dayGridPlugin from '@fullcalendar/react/daygrid';
 import listPlugin from '@fullcalendar/react/list';
-import viLocale from '@fullcalendar/react/locales/vi';
 import '@fullcalendar/react/skeleton.css';
 import '@fullcalendar/react/themes/monarch/theme.css';
 import './events-calendar.css';
@@ -510,7 +509,7 @@ export function EventsCalendar({
           initialView={activeView}
           initialDate={`${month}-01`}
           timeZone={DEFAULT_DISPLAY_TIME_ZONE}
-          locale={viLocale}
+          locale="en"
           firstDay={1}
           editable={false}
           selectable={false}

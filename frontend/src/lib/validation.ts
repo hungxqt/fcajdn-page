@@ -11,60 +11,46 @@ const ALLOWED_SLIDE_MIME_TYPES = new Set([
 
 export function validateEmail(email: string): string | null {
   const trimmed = email.trim();
-  if (!trimmed) return 'Vui lòng nhập email.';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
-    return 'Email không đúng định dạng.';
-  }
+  if (!trimmed) return 'Enter your email address.';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) return 'Enter a valid email address.';
   return null;
 }
 
 export function validatePassword(password: string): string | null {
-  if (!password) return 'Vui lòng nhập mật khẩu.';
-  if (password.length < 12) return 'Mật khẩu cần tối thiểu 12 ký tự.';
-  if (password.length > 128) return 'Mật khẩu tối đa 128 ký tự.';
+  if (!password) return 'Enter your password.';
+  if (password.length < 12) return 'The password must be at least 12 characters.';
+  if (password.length > 128) return 'The password must be no more than 128 characters.';
   return null;
 }
 
 export function validateName(name: string): string | null {
   const trimmed = name.trim();
-  if (trimmed.length < 2) return 'Họ tên cần tối thiểu 2 ký tự.';
-  if (trimmed.length > 100) return 'Họ tên tối đa 100 ký tự.';
+  if (trimmed.length < 2) return 'The name must be at least 2 characters.';
+  if (trimmed.length > 100) return 'The name must be no more than 100 characters.';
   return null;
 }
 
 export function parseTagsInput(raw: string): { tags: string[]; error: string | null } {
-  const parts = raw
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const parts = raw.split(',').map((s) => s.trim()).filter(Boolean);
   const unique = Array.from(new Set(parts));
-  if (unique.length > 10) {
-    return { tags: unique, error: 'Tối đa 10 thẻ (tags).' };
-  }
+  if (unique.length > 10) return { tags: unique, error: 'Enter no more than 10 tags.' };
   for (const tag of unique) {
     if (tag.length < 2 || tag.length > 50) {
-      return { tags: unique, error: `Thẻ "${tag}" phải có từ 2 đến 50 ký tự.` };
+      return { tags: unique, error: `The tag "${tag}" must be between 2 and 50 characters.` };
     }
   }
   return { tags: unique, error: null };
 }
 
 export function validateSlideFile(file: File): string | null {
-  if (file.size <= 0) {
-    return 'Tệp không hợp lệ (dung lượng 0 bytes).';
-  }
-  if (file.size > MAX_SLIDE_SIZE_BYTES) {
-    return 'Tệp vượt quá giới hạn dung lượng 25 MB.';
-  }
+  if (file.size <= 0) return 'Select a non-empty file.';
+  if (file.size > MAX_SLIDE_SIZE_BYTES) return 'The file exceeds the 25 MB size limit.';
   const lowerName = file.name.toLowerCase();
   const hasAllowedExtension = ALLOWED_SLIDE_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
-  if (!hasAllowedExtension) {
-    return 'Chỉ chấp nhận tệp .pdf hoặc .pptx.';
-  }
+  if (!hasAllowedExtension) return 'Only .pdf and .pptx files are accepted.';
   if (file.type && !ALLOWED_SLIDE_MIME_TYPES.has(file.type)) {
-    // Allow empty or generic octet-stream when browser cannot infer .pptx MIME reliably.
     if (file.type !== 'application/octet-stream') {
-      return 'Định dạng MIME của tệp không được hỗ trợ (.pdf hoặc .pptx).';
+      return 'The file MIME type is not supported. Select a .pdf or .pptx file.';
     }
   }
   return null;
@@ -84,34 +70,26 @@ export function countChars(value: string): number {
 }
 
 export function validateRegistrationReason(reason: string): string | null {
-  if (reason.includes('\0')) {
-    return 'Lý do tham gia chứa ký tự không hợp lệ.';
-  }
-  const trimmed = reason.trim();
-  const length = countChars(trimmed);
-  if (length === 0) {
-    return 'Vui lòng nhập lý do tham gia sự kiện.';
-  }
+  if (reason.includes('\0')) return 'The participation reason contains an invalid character.';
+  const length = countChars(reason.trim());
+  if (length === 0) return 'Enter why you want to attend this event.';
   if (length < REGISTRATION_REASON_MIN) {
-    return `Lý do tham gia cần tối thiểu ${REGISTRATION_REASON_MIN} ký tự.`;
+    return `The participation reason must be at least ${REGISTRATION_REASON_MIN} characters.`;
   }
   if (length > REGISTRATION_REASON_MAX) {
-    return `Lý do tham gia tối đa ${REGISTRATION_REASON_MAX} ký tự.`;
+    return `The participation reason must be no more than ${REGISTRATION_REASON_MAX} characters.`;
   }
   return null;
 }
 
 export function validateReviewNote(note: string, required: boolean): string | null {
-  if (note.includes('\0')) {
-    return 'Ghi chú xét duyệt chứa ký tự không hợp lệ.';
-  }
-  const trimmed = note.trim();
-  const length = countChars(trimmed);
+  if (note.includes('\0')) return 'The review note contains an invalid character.';
+  const length = countChars(note.trim());
   if (required && length === 0) {
-    return `Vui lòng nhập lý do từ chối (tối đa ${REVIEW_NOTE_MAX} ký tự).`;
+    return `Enter a rejection reason of no more than ${REVIEW_NOTE_MAX} characters.`;
   }
   if (length > REVIEW_NOTE_MAX) {
-    return `Ghi chú xét duyệt tối đa ${REVIEW_NOTE_MAX} ký tự.`;
+    return `The review note must be no more than ${REVIEW_NOTE_MAX} characters.`;
   }
   return null;
 }

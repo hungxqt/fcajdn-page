@@ -175,7 +175,7 @@ export function parseInlineMarkdown(
       } else {
         const safeHref = sanitizeMarkdownHref(parsed.rawUrl);
         const cleanAlt = parsed.label.trim();
-        const displayLabel = cleanAlt ? `Xem hình: ${cleanAlt}` : 'Xem hình';
+        const displayLabel = cleanAlt ? `View image: ${cleanAlt}` : 'View image';
         if (safeHref && safeHref.startsWith('https://')) {
           nodes.push({
             type: 'link',

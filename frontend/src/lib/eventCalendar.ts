@@ -54,17 +54,17 @@ const vietnamMonthFormatter = new Intl.DateTimeFormat('en-CA', {
 
 function parseEventInterval(event: CalendarEventSource): { startsMs: number; endsMs: number } {
   if (typeof event.starts_at !== 'string' || typeof event.ends_at !== 'string') {
-    throw new Error('Dữ liệu thời gian sự kiện không hợp lệ.');
+    throw new Error('The event time data is invalid.');
   }
   const startsRaw = event.starts_at.trim();
   const endsRaw = event.ends_at.trim();
   if (!ISO_DATE_TIME_PREFIX_RE.test(startsRaw) || !ISO_DATE_TIME_PREFIX_RE.test(endsRaw)) {
-    throw new Error('Dữ liệu thời gian sự kiện không hợp lệ.');
+    throw new Error('The event time data is invalid.');
   }
   const startsMs = Date.parse(startsRaw);
   const endsMs = Date.parse(endsRaw);
   if (!Number.isFinite(startsMs) || !Number.isFinite(endsMs) || endsMs <= startsMs) {
-    throw new Error('Dữ liệu thời gian sự kiện không hợp lệ.');
+    throw new Error('The event time data is invalid.');
   }
   return { startsMs, endsMs };
 }
@@ -118,7 +118,7 @@ export function normalizeCalendarSearchQuery(raw: string): string {
  */
 export function getEventPhase(event: CalendarEventSource, nowMs: number): EventPhase {
   if (!Number.isFinite(nowMs)) {
-    throw new Error('Thời điểm tham chiếu không hợp lệ.');
+    throw new Error('The reference time is invalid.');
   }
   const { startsMs, endsMs } = parseEventInterval(event);
   if (event.status === 'cancelled') {
@@ -149,13 +149,13 @@ export function matchesCalendarPeriod(
 /** Format `now` as `YYYY-MM` in `DEFAULT_DISPLAY_TIME_ZONE` (`Asia/Ho_Chi_Minh`). */
 export function getCalendarMonth(now: Date): string {
   if (!now || typeof now.getTime !== 'function' || !Number.isFinite(now.getTime())) {
-    throw new Error('Thời điểm tham chiếu không hợp lệ.');
+    throw new Error('The reference time is invalid.');
   }
   const parts = vietnamMonthFormatter.formatToParts(now);
   const year = parts.find((part) => part.type === 'year')?.value;
   const month = parts.find((part) => part.type === 'month')?.value;
   if (!year || !month) {
-    throw new Error('Không thể xác định tháng theo múi giờ Việt Nam.');
+    throw new Error('Could not determine the month in the configured time zone.');
   }
   return `${year.padStart(4, '0')}-${month.padStart(2, '0')}`;
 }
@@ -235,7 +235,7 @@ export function writeCalendarUrl(
 /** Adapt a validated event record into a FullCalendar item preserving original ISO instants. */
 export function toCalendarEvent(event: CalendarEventSource): CalendarEventItem {
   if (typeof event.id !== 'string' || !event.id.trim()) {
-    throw new Error('Sự kiện thiếu mã định danh hợp lệ.');
+    throw new Error('The event is missing a valid ID.');
   }
   parseEventInterval(event);
   return {

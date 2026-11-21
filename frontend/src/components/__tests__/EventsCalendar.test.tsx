@@ -106,7 +106,6 @@ function parseYearMonth(dateStr: string): { year: number; monthZero: number } {
 vi.mock('@fullcalendar/react/themes/monarch', () => ({ default: { name: 'monarch' } }));
 vi.mock('@fullcalendar/react/daygrid', () => ({ default: { name: 'daygrid' } }));
 vi.mock('@fullcalendar/react/list', () => ({ default: { name: 'list' } }));
-vi.mock('@fullcalendar/react/locales/vi', () => ({ default: { code: 'vi' } }));
 vi.mock('@fullcalendar/react/skeleton.css', () => ({}));
 vi.mock('@fullcalendar/react/themes/monarch/theme.css', () => ({}));
 
