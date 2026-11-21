@@ -557,12 +557,12 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     // Explicit click triggers attempt #3 -> 412 -> refetches /me (version 4) and asks confirmation, NO silent retry!
     fireEvent.click(screen.getByRole('button', { name: /Try again now/i }));
     await waitFor(() => {
-      expect(screen.getByText(/updated elsewhere/i)).toBeInTheDocument();
+      expect(screen.getByText(/changed elsewhere/i)).toBeInTheDocument();
     });
     expect(MockXMLHttpRequest.instances).toHaveLength(3);
 
     // Now user explicitly confirms with new version 4
-    fireEvent.click(screen.getByRole('button', { name: /Confirm save photo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm save/i }));
     await waitFor(() => {
       expect(MockXMLHttpRequest.instances).toHaveLength(4);
     });
@@ -611,7 +611,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
       </MemoryRouter>,
     );
 
-    const fileInput = await screen.findByLabelText(/Change photo/i);
+    const fileInput = await screen.findByLabelText(/Replace photo/i);
     const file = new File([new Uint8Array([1, 2, 3])], 'new.jpg', { type: 'image/jpeg' });
     fireEvent.change(fileInput, { target: { files: [file] } });
     fireEvent.click(screen.getByRole('button', { name: /Save photo/i }));
@@ -650,7 +650,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
 
     fireEvent.click(screen.getByRole('button', { name: /Save photo/i }));
 
-    expect(await screen.findByText(/You have an unfinished photo upload/i)).toBeInTheDocument();
+    expect(await screen.findByText(/photo upload from another session or tab is still incomplete/i)).toBeInTheDocument();
     // Must NOT have auto-abandoned the other tab's attempt!
     expect(abandonCalls).toHaveLength(1);
 
@@ -870,14 +870,14 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Email not verified/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Email ownership not verified/i)).toBeInTheDocument();
 
     const pwInput = screen.getByLabelText(/Current password to verify this request/i);
     fireEvent.change(pwInput, { target: { value: 'wrong-password' } });
     fireEvent.click(screen.getByRole('button', { name: /Send email ownership verification link/i }));
 
     // 401 invalid_credentials shows error AND keeps user signed in!
-    expect(await screen.findByText(/Incorrect email or password/i)).toBeInTheDocument();
+    expect(await screen.findByText(/email or password is incorrect/i)).toBeInTheDocument();
     expect(screen.getByText('Nguyễn Lan')).toBeInTheDocument();
 
     fireEvent.change(pwInput, { target: { value: 'correct-password-123' } });
@@ -916,10 +916,10 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
       expect(confirmBodies).toEqual([{ token: 'tok_43_chars_secret_value' }]);
     });
     expect(
-      await screen.findByText(/Email ownership verified/i),
-    ).toBeInTheDocument();
+      (await screen.findAllByText(/Email ownership verified/i)).length,
+    ).toBeGreaterThan(0);
     // Timestamp formatted in Vietnam time with no raw timezone label
-    expect(document.body.textContent).toContain('16/11/2026, 13:30');
+    expect(document.body.textContent).toContain('11/16/2026, 01:30 PM');
     expect(document.body.textContent).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
   });
 

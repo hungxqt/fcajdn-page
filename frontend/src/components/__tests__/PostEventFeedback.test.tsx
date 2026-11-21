@@ -25,7 +25,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     clearSession();
   });
 
-  it('formats Feature 5 domain & contextual errors in Vietnamese', () => {
+  it('formats Feature 5 domain & contextual errors in English', () => {
     expect(
       getFriendlyErrorMessage(
         new ApiError({
@@ -35,7 +35,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
           errors: { reason: 'event_not_ended' },
         }),
       ),
-    ).toMatch(/has not ended/i);
+    ).toMatch(/after the event ends/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -46,19 +46,19 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
           errors: { reason: 'event_cancelled' },
         }),
       ),
-    ).toMatch(/has been canceled/i);
+    ).toMatch(/event was canceled/i);
 
     expect(
       getFriendlyErrorMessage(
         new ApiError({ status: 409, code: 'feedback_window_closed', description: '' }),
       ),
-    ).toMatch(/closed/i);
+    ).toMatch(/deadline to submit or edit feedback has passed/i);
 
     expect(
       getFriendlyErrorMessage(
         new ApiError({ status: 403, code: 'feedback_ineligible', description: '' }),
       ),
-    ).toMatch(/confirmed attendees/i);
+    ).toMatch(/approved attendees/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -70,7 +70,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
       getFriendlyErrorMessage(
         new ApiError({ status: 403, code: 'attendance_required_for_feedback', description: '' }),
       ),
-    ).toMatch(/check-in/i);
+    ).toMatch(/checked in/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -233,8 +233,8 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     const feedbackLinks = screen.getAllByRole('link', { name: /Rate event/i });
     expect(feedbackLinks).toHaveLength(1);
     expect(feedbackLinks[0]).toHaveAttribute('href', '/events/ev-ended?tab=feedback');
-    // v1.10 .ics parity: all 3 registered rows (upcoming published + completed events) expose .ics download
-    expect(screen.getAllByRole('button', { name: /Download calendar \(\.ics\)/i })).toHaveLength(3);
+    // Past registration cards intentionally omit calendar actions; only the upcoming row exposes one.
+    expect(screen.getAllByRole('button', { name: /Add to calendar/i })).toHaveLength(1);
     expect(partRender.container.querySelector('[style]')).toBeNull();
     partRender.unmount();
 
@@ -491,14 +491,14 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     ).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Comments for each talk are sent anonymously to the speaker and shown to the organizers/i,
+        /Comments on each session are sent anonymously to the speaker and are visible to organizers/i,
       ),
     ).toBeInTheDocument();
 
     // Overall feedback (API-79) with synchronous double-submit protection
-    const overallGroup = screen.getByRole('group', { name: 'Overall event satisfaction' });
+    const overallGroup = screen.getByRole('group', { name: 'Overall satisfaction with the event' });
     fireEvent.click(within(overallGroup).getByRole('radio', { name: '5-star' }));
-    fireEvent.change(screen.getByLabelText(/Event comments/i), {
+    fireEvent.change(screen.getByLabelText(/Event comment/i), {
       target: { value: '  Nội dung thực chiến rất chất lượng!  ' },
     });
 
@@ -526,7 +526,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     // Session feedback (API-80)
     const sessionGroup = screen.getByRole('group', { name: 'Session rating: Lock Ordering in Loco' });
     fireEvent.click(within(sessionGroup).getByRole('radio', { name: '4-star' }));
-    fireEvent.change(screen.getByLabelText(/Comments for session "Lock Ordering in Loco"/i), {
+    fireEvent.change(screen.getByLabelText(/Comment on session "Lock Ordering in Loco"/i), {
       target: { value: 'Giải thích FOR SHARE rất rõ ràng.' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Submit session rating' }));
@@ -655,7 +655,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     );
 
     expect(
-      await screen.findByRole('heading', { name: /Anonymous attendee feedback/i }),
+      await screen.findByRole('heading', { name: /Anonymous feedback from attendees/i }),
     ).toBeInTheDocument();
     // Preserves Stage 1 slide-sharing card
     expect(screen.getByText('Share slides with attendees')).toBeInTheDocument();
@@ -692,7 +692,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     );
     expect(await screen.findByText('5.00 / 5')).toBeInTheDocument();
     expect(
-      screen.getByText(/Text comments are hidden until the minimum feedback threshold is reached/i),
+      screen.getByText(/Written comments stay hidden until enough feedback has been received/i),
     ).toBeInTheDocument();
     expect(thresholdRender.container.querySelector('[style]')).toBeNull();
     thresholdRender.unmount();
@@ -717,7 +717,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
       </MemoryRouter>,
     );
     expect(
-      await screen.findByText('No feedback yet for this talk'),
+      await screen.findByText('No ratings for this talk yet'),
     ).toBeInTheDocument();
     expect(emptyRender.container.querySelector('[style]')).toBeNull();
   });
@@ -885,10 +885,10 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
     // Summary stats (API-82)
     expect(await screen.findByText('18 / 40')).toBeInTheDocument();
-    expect(screen.getByText(/45% of attendees confirmed/i)).toBeInTheDocument();
+    expect(screen.getByText(/45% of confirmed attendees/i)).toBeInTheDocument();
     expect(screen.getByText('4.56 / 5')).toBeInTheDocument();
     expect(screen.getByText('Zero-Downtime Migrations')).toBeInTheDocument();
-    expect(screen.getByText('No feedback yet')).toBeInTheDocument();
+    expect(screen.getByText('No ratings yet')).toBeInTheDocument();
 
     // Paginated list (API-83) page 1 -> page 2
     expect(await screen.findByText('Tổ chức rất chu đáo (trang 1).')).toBeInTheDocument();
@@ -913,7 +913,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
     fireEvent.change(screen.getByLabelText('Filter by session'), {
       target: { value: 'sub-a' },
     });
-    fireEvent.change(screen.getByLabelText('Filter by rating'), {
+    fireEvent.change(screen.getByLabelText('Filter by star rating'), {
       target: { value: '4' },
     });
 

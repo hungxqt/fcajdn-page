@@ -32,7 +32,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           errors: { out_of_bounds_count: 2 },
         }),
       ),
-    ).toMatch(/2 sessions/);
+    ).toMatch(/2 approved sessions/);
 
     expect(
       getFriendlyErrorMessage(
@@ -65,7 +65,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           errors: { reason: 'event_not_started' },
         }),
       ),
-    ).toMatch(/started/i);
+    ).toMatch(/after the event starts/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -189,9 +189,9 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       />,
     );
 
-    // Multi-day event renders Vietnam dates + HH:mm – HH:mm without raw IANA zone labels
-    expect(screen.getByText(/20\/12\/2026.*09:00 – 09:45/)).toBeInTheDocument();
-    expect(screen.getByText(/21\/12\/2026.*10:00 – 10:30/)).toBeInTheDocument();
+    // Multi-day event renders en-US Vietnam dates and 12-hour times without raw IANA zone labels
+    expect(container.textContent).toContain('12/20/2026, 09:00 AM – 09:45 AM');
+    expect(container.textContent).toContain('12/21/2026, 10:00 AM – 10:30 AM');
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
     expect(screen.getByText('Phòng B')).toBeInTheDocument();
     expect(screen.getAllByText('Time not scheduled').length).toBeGreaterThan(0);
@@ -367,19 +367,19 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     );
 
     expect(await screen.findByText('Share slides with attendees')).toBeInTheDocument();
-    expect(screen.getByText(/20\/12\/2026, 09:00 – 09:45/)).toBeInTheDocument();
+    expect(detailRender.container.textContent).toContain('12/20/2026, 09:00 AM – 09:45 AM');
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
-    expect(screen.getByText(/Speaker consent/i)).toBeInTheDocument();
-    expect(screen.getByText(/Admin approves the file/i)).toBeInTheDocument();
-    expect(screen.getByText(/reset the admin file approval status/i)).toBeInTheDocument();
+    expect(screen.getByText(/Speaker approval/i)).toBeInTheDocument();
+    expect(screen.getByText(/^Admin file approval$/i)).toBeInTheDocument();
+    expect(screen.getByText(/automatically resets admin file approval/i)).toBeInTheDocument();
 
-    const enableBtn = screen.getByRole('button', { name: /Enable slide sharing/i });
+    const enableBtn = screen.getByRole('button', { name: /Turn on slide sharing/i });
     fireEvent.click(enableBtn);
 
     await waitFor(() => {
       expect(patchCalls).toEqual([{ speaker_share_slides: true }]);
     });
-    expect(await screen.findByRole('button', { name: /Disable slide sharing/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Turn off slide sharing/i })).toBeInTheDocument();
     expect(detailRender.container.querySelector('[style]')).toBeNull();
   });
 
@@ -577,10 +577,10 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Session agenda & material sharing/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Session schedule & material sharing/i)).toBeInTheDocument();
     const selfApproveBtn = screen.getByRole('button', { name: /Approve slide sharing/i });
     expect(selfApproveBtn).toBeDisabled();
-    expect(screen.getByText(/cannot approve your own slide sharing/i)).toBeInTheDocument();
+    expect(screen.getByText(/cannot approve slide sharing yourself/i)).toBeInTheDocument();
     selfRender.unmount();
 
     // 2. Another admin, but submission.file === null -> slide approval disabled
@@ -596,7 +596,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Session agenda & material sharing/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Session schedule & material sharing/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Approve slide sharing/i })).toBeDisabled();
     noFileRender.unmount();
 
@@ -670,7 +670,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     fireEvent.click(subsTab);
 
     expect(await screen.findByText('Lock-Free Queues in Rust')).toBeInTheDocument();
-    expect(screen.getByText(/20\/12\/2026, 09:00 – 09:45/)).toBeInTheDocument();
+    expect(eventDetailRender.container.textContent).toContain('12/20/2026, 09:00 AM – 09:45 AM');
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Schedule/i })).toHaveAttribute(
       'href',
