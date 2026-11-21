@@ -1,55 +1,67 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Card } from '../../components/ui/Card';
-import { MarkdownEditorField } from '../../components/ui/MarkdownEditorField';
-import { SelectField, TextInput, TextareaField } from '../../components/ui/FormFields';
-import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
-import { EventBannerManager } from '../../components/admin/EventBannerManager';
-import { Button } from '../../components/ui/Button';
-import { Alert } from '../../components/ui/Alert';
-import { LoadingState } from '../../components/ui/Feedback';
-import { apiFetch } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { DEFAULT_DISPLAY_TIME_ZONE, toDatetimeLocalValue, toIsoUtcOrNull } from '../../lib/format';
-import { countChars } from '../../lib/validation';
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { Card } from "../../components/ui/Card";
+import { MarkdownEditorField } from "../../components/ui/MarkdownEditorField";
+import {
+  SelectField,
+  TextInput,
+  TextareaField,
+} from "../../components/ui/FormFields";
+import { AdminPage, AdminPageHeader } from "../../components/admin/AdminPage";
+import { EventBannerManager } from "../../components/admin/EventBannerManager";
+import { Button } from "../../components/ui/Button";
+import { Alert } from "../../components/ui/Alert";
+import { LoadingState } from "../../components/ui/Feedback";
+import { apiFetch } from "../../lib/api";
+import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
+import {
+  DEFAULT_DISPLAY_TIME_ZONE,
+  toDatetimeLocalValue,
+  toIsoUtcOrNull,
+} from "../../lib/format";
+import { countChars } from "../../lib/validation";
 import type {
   AdminEventCapacityView,
   AdminEventView,
   EventMutationPayload,
   EventView,
   LocationType,
-} from '../../types/api';
+} from "../../types/api";
 
-export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
+export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
+  const formRef = useRef<HTMLFormElement | null>(null);
 
   const [originalEvent, setOriginalEvent] = useState<EventView | null>(null);
-  const [originalVenueLimit, setOriginalVenueLimit] = useState<number | null>(null);
+  const [originalVenueLimit, setOriginalVenueLimit] = useState<number | null>(
+    null,
+  );
   const [activeExtraCapacity, setActiveExtraCapacity] = useState(0);
   const [generalRegisteredCount, setGeneralRegisteredCount] = useState(0);
-  const [loading, setLoading] = useState(mode === 'edit');
+  const [loading, setLoading] = useState(mode === "edit");
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [startsAt, setStartsAt] = useState('');
-  const [endsAt, setEndsAt] = useState('');
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [startsAt, setStartsAt] = useState("");
+  const [endsAt, setEndsAt] = useState("");
   const [timezone, setTimezone] = useState(DEFAULT_DISPLAY_TIME_ZONE);
-  const [locationType, setLocationType] = useState<LocationType>('in_person');
-  const [venueName, setVenueName] = useState('');
-  const [venueAddress, setVenueAddress] = useState('');
-  const [onlineUrl, setOnlineUrl] = useState('');
-  const [capacity, setCapacity] = useState('100');
-  const [venueCapacityLimit, setVenueCapacityLimit] = useState('');
-  const [capacityChangeReason, setCapacityChangeReason] = useState('');
-  const [registrationClosesAt, setRegistrationClosesAt] = useState('');
-  const [cancellationDeadline, setCancellationDeadline] = useState('');
+  const [locationType, setLocationType] = useState<LocationType>("in_person");
+  const [venueName, setVenueName] = useState("");
+  const [venueAddress, setVenueAddress] = useState("");
+  const [onlineUrl, setOnlineUrl] = useState("");
+  const [capacity, setCapacity] = useState("100");
+  const [venueCapacityLimit, setVenueCapacityLimit] = useState("");
+  const [capacityChangeReason, setCapacityChangeReason] = useState("");
+  const [registrationClosesAt, setRegistrationClosesAt] = useState("");
+  const [cancellationDeadline, setCancellationDeadline] = useState("");
 
-  const [speakerApplicationsEnabled, setSpeakerApplicationsEnabled] = useState(false);
-  const [speakerAppClosesAt, setSpeakerAppClosesAt] = useState('');
-  const [speakerMaterialsClosesAt, setSpeakerMaterialsClosesAt] = useState('');
-  const [maxSpeakers, setMaxSpeakers] = useState('');
+  const [speakerApplicationsEnabled, setSpeakerApplicationsEnabled] =
+    useState(false);
+  const [speakerAppClosesAt, setSpeakerAppClosesAt] = useState("");
+  const [speakerMaterialsClosesAt, setSpeakerMaterialsClosesAt] = useState("");
+  const [maxSpeakers, setMaxSpeakers] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -57,14 +69,14 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (mode !== 'edit' || !eventId) return;
+    if (mode !== "edit" || !eventId) return;
     let active = true;
     const encodedId = encodeURIComponent(eventId);
     Promise.all([
       apiFetch<AdminEventView>(`/api/v1/events/${encodedId}`),
-      apiFetch<AdminEventCapacityView>(`/api/v1/admin/events/${encodedId}/capacity`).catch(
-        () => null,
-      ),
+      apiFetch<AdminEventCapacityView>(
+        `/api/v1/admin/events/${encodedId}/capacity`,
+      ).catch(() => null),
     ])
       .then(([ev, capView]) => {
         if (!active) return;
@@ -72,19 +84,35 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
         setOriginalEvent(ev);
         setTitle(ev.title);
         setDescription(ev.description);
-        setStartsAt(toDatetimeLocalValue(ev.starts_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
-        setEndsAt(toDatetimeLocalValue(ev.ends_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE));
+        setStartsAt(
+          toDatetimeLocalValue(
+            ev.starts_at,
+            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+          ),
+        );
+        setEndsAt(
+          toDatetimeLocalValue(
+            ev.ends_at,
+            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+          ),
+        );
         setTimezone(ev.timezone || DEFAULT_DISPLAY_TIME_ZONE);
         setLocationType(ev.location.type);
-        setVenueName(ev.location.venue_name ?? '');
-        setVenueAddress(ev.location.venue_address ?? '');
-        setOnlineUrl(ev.location.online_url ?? '');
+        setVenueName(ev.location.venue_name ?? "");
+        setVenueAddress(ev.location.venue_address ?? "");
+        setOnlineUrl(ev.location.online_url ?? "");
         setCapacity(String(ev.capacity));
         setRegistrationClosesAt(
-          toDatetimeLocalValue(ev.registration_closes_at, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE),
+          toDatetimeLocalValue(
+            ev.registration_closes_at,
+            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+          ),
         );
         setCancellationDeadline(
-          toDatetimeLocalValue(ev.cancellation_deadline, ev.timezone || DEFAULT_DISPLAY_TIME_ZONE),
+          toDatetimeLocalValue(
+            ev.cancellation_deadline,
+            ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
+          ),
         );
         setSpeakerApplicationsEnabled(ev.speaker_application_window.enabled);
         setSpeakerAppClosesAt(
@@ -99,18 +127,23 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             ev.timezone || DEFAULT_DISPLAY_TIME_ZONE,
           ),
         );
-        setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : '');
+        setMaxSpeakers(ev.max_speakers !== null ? String(ev.max_speakers) : "");
 
-        const hasValidCapView = Boolean(capView && typeof capView.base_capacity === 'number');
+        const hasValidCapView = Boolean(
+          capView && typeof capView.base_capacity === "number",
+        );
         const resolvedVenueLimit = hasValidCapView
           ? capView!.venue_capacity_limit
           : (ev.venue_capacity_limit ?? null);
         setOriginalVenueLimit(resolvedVenueLimit);
-        setVenueCapacityLimit(resolvedVenueLimit !== null ? String(resolvedVenueLimit) : '');
+        setVenueCapacityLimit(
+          resolvedVenueLimit !== null ? String(resolvedVenueLimit) : "",
+        );
         setActiveExtraCapacity(
           hasValidCapView
-            ? (capView!.allocated_extra_count + capView!.consumed_extra_count)
-            : ((ev.allocated_extra_count ?? 0) + (ev.extra_registered_count ?? 0)),
+            ? capView!.allocated_extra_count + capView!.consumed_extra_count
+            : (ev.allocated_extra_count ?? 0) +
+                (ev.extra_registered_count ?? 0),
         );
         setGeneralRegisteredCount(
           hasValidCapView
@@ -133,8 +166,16 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
     const fields = [
       [startsAt, setStartsAt, originalEvent?.starts_at],
       [endsAt, setEndsAt, originalEvent?.ends_at],
-      [registrationClosesAt, setRegistrationClosesAt, originalEvent?.registration_closes_at],
-      [cancellationDeadline, setCancellationDeadline, originalEvent?.cancellation_deadline],
+      [
+        registrationClosesAt,
+        setRegistrationClosesAt,
+        originalEvent?.registration_closes_at,
+      ],
+      [
+        cancellationDeadline,
+        setCancellationDeadline,
+        originalEvent?.cancellation_deadline,
+      ],
       [
         speakerAppClosesAt,
         setSpeakerAppClosesAt,
@@ -150,7 +191,9 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       value ? toIsoUtcOrNull(value, timezone, original) : null,
     );
     if (fields.some(([value], index) => value && !instants[index])) {
-      setFieldErrors({ timezone: 'Hãy sửa thời gian không hợp lệ trước khi đổi múi giờ.' });
+      setFieldErrors({
+        timezone: "Hãy sửa thời gian không hợp lệ trước khi đổi múi giờ.",
+      });
       return;
     }
     fields.forEach(([, setter], index) =>
@@ -165,24 +208,35 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
     : null;
   const nowCheckMs = nowMs;
   const eventAlreadyStarted =
-    mode === 'edit' &&
-    originalEvent?.status === 'published' &&
+    mode === "edit" &&
+    originalEvent?.status === "published" &&
     Boolean(originalEvent.starts_at) &&
     new Date(originalEvent.starts_at).getTime() <= nowCheckMs;
   const rescheduledToFuture = Boolean(
-    parsedStartPreviewIso && new Date(parsedStartPreviewIso).getTime() > nowCheckMs,
+    parsedStartPreviewIso &&
+      new Date(parsedStartPreviewIso).getTime() > nowCheckMs,
   );
-  const capacityLockedByStartedEvent = eventAlreadyStarted && !rescheduledToFuture;
+  const capacityLockedByStartedEvent =
+    eventAlreadyStarted && !rescheduledToFuture;
 
   const trimmedVenueInput = venueCapacityLimit.trim();
   const draftVenueLimitNum =
-    trimmedVenueInput === '' ? null : Number(trimmedVenueInput);
+    trimmedVenueInput === "" ? null : Number(trimmedVenueInput);
   const draftCapacityNum = Number(capacity);
   const hasCapacityOrVenueChange =
-    mode === 'edit' &&
+    mode === "edit" &&
     Boolean(originalEvent) &&
     !capacityLockedByStartedEvent &&
-    (draftCapacityNum !== originalEvent!.capacity || draftVenueLimitNum !== originalVenueLimit);
+    (draftCapacityNum !== originalEvent!.capacity ||
+      draftVenueLimitNum !== originalVenueLimit);
+
+  const focusFirstInvalidField = () => {
+    window.setTimeout(() => {
+      formRef.current
+        ?.querySelector<HTMLElement>('[aria-invalid="true"]')
+        ?.focus();
+    }, 0);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -191,47 +245,63 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
 
     const cleanTitle = title.trim();
     if (cleanTitle.length < 3 || cleanTitle.length > 200) {
-      errs.title = 'Tiêu đề sự kiện cần từ 3 đến 200 ký tự.';
+      errs.title = "Tiêu đề sự kiện cần từ 3 đến 200 ký tự.";
     }
     const cleanDesc = description.trim();
     const descLen = countChars(cleanDesc);
     if (descLen < 1 || descLen > 20000) {
-      errs.description = 'Mô tả sự kiện cần từ 1 đến 20000 ký tự.';
+      errs.description = "Mô tả sự kiện cần từ 1 đến 20000 ký tự.";
     }
 
-    const startIso = toIsoUtcOrNull(startsAt, timezone, originalEvent?.starts_at);
+    const startIso = toIsoUtcOrNull(
+      startsAt,
+      timezone,
+      originalEvent?.starts_at,
+    );
     const endIso = toIsoUtcOrNull(endsAt, timezone, originalEvent?.ends_at);
     if (!startIso) {
       errs.starts_at =
-        'Vui lòng chọn thời gian bắt đầu hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
+        "Vui lòng chọn thời gian bắt đầu hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.";
     }
     if (!endIso) {
       errs.ends_at =
-        'Vui lòng chọn thời gian kết thúc hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.';
+        "Vui lòng chọn thời gian kết thúc hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.";
     }
     if (startIso && endIso && new Date(endIso) <= new Date(startIso)) {
-      errs.ends_at = 'Thời gian kết thúc phải sau thời gian bắt đầu.';
+      errs.ends_at = "Thời gian kết thúc phải sau thời gian bắt đầu.";
     }
 
     const lockedOnSubmit =
-      mode === 'edit' &&
-      originalEvent?.status === 'published' &&
+      mode === "edit" &&
+      originalEvent?.status === "published" &&
       Boolean(originalEvent.starts_at) &&
       new Date(originalEvent.starts_at).getTime() <= Date.now() &&
       !(startIso && new Date(startIso).getTime() > Date.now());
 
-    const capNum = lockedOnSubmit && originalEvent ? originalEvent.capacity : Number(capacity);
+    const capNum =
+      lockedOnSubmit && originalEvent
+        ? originalEvent.capacity
+        : Number(capacity);
     if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
-      errs.capacity = 'Sức chứa phải là số nguyên từ 1 đến 100000.';
-    } else if (mode === 'edit' && !lockedOnSubmit && capNum < generalRegisteredCount) {
+      errs.capacity = "Sức chứa phải là số nguyên từ 1 đến 100000.";
+    } else if (
+      mode === "edit" &&
+      !lockedOnSubmit &&
+      capNum < generalRegisteredCount
+    ) {
       errs.capacity = `Sức chứa thường không được thấp hơn số người tham dự thường đã xác nhận (${generalRegisteredCount}).`;
     }
 
     let venueLimitNum: number | null = null;
-    if (!lockedOnSubmit && venueCapacityLimit.trim() !== '') {
+    if (!lockedOnSubmit && venueCapacityLimit.trim() !== "") {
       const parsedLimit = Number(venueCapacityLimit.trim());
-      if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100000) {
-        errs.venue_capacity_limit = 'Trần sức chứa địa điểm phải là số nguyên từ 1 đến 100000.';
+      if (
+        !Number.isInteger(parsedLimit) ||
+        parsedLimit < 1 ||
+        parsedLimit > 100000
+      ) {
+        errs.venue_capacity_limit =
+          "Trần sức chứa địa điểm phải là số nguyên từ 1 đến 100000.";
       } else if (
         Number.isInteger(capNum) &&
         capNum + activeExtraCapacity > parsedLimit
@@ -243,39 +313,57 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
     }
 
     const cleanReason = capacityChangeReason.trim();
-    if (!lockedOnSubmit && cleanReason.length > 0 && countChars(cleanReason) > 500) {
-      errs.capacity_change_reason = 'Lý do thay đổi sức chứa tối đa 500 ký tự.';
+    if (
+      !lockedOnSubmit &&
+      cleanReason.length > 0 &&
+      countChars(cleanReason) > 500
+    ) {
+      errs.capacity_change_reason = "Lý do thay đổi sức chứa tối đa 500 ký tự.";
     }
 
-    if ((locationType === 'in_person' || locationType === 'hybrid') && !venueName.trim()) {
-      errs.venue_name = 'Vui lòng nhập tên địa điểm.';
+    if (
+      (locationType === "in_person" || locationType === "hybrid") &&
+      !venueName.trim()
+    ) {
+      errs.venue_name = "Vui lòng nhập tên địa điểm.";
     }
-    if ((locationType === 'online' || locationType === 'hybrid') && !onlineUrl.trim()) {
-      errs.online_url = 'Vui lòng nhập liên kết trực tuyến.';
+    if (
+      (locationType === "online" || locationType === "hybrid") &&
+      !onlineUrl.trim()
+    ) {
+      errs.online_url = "Vui lòng nhập liên kết trực tuyến.";
     }
 
     let maxSpeakersNum: number | null = null;
-    if (maxSpeakers.trim() !== '') {
+    if (maxSpeakers.trim() !== "") {
       const parsed = Number(maxSpeakers.trim());
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
-        errs.max_speakers = 'Số diễn giả tối đa phải từ 1 đến 1000.';
+        errs.max_speakers = "Số diễn giả tối đa phải từ 1 đến 1000.";
       } else {
         maxSpeakersNum = parsed;
       }
     }
 
     for (const [key, value, original] of [
-      ['registration_closes_at', registrationClosesAt, originalEvent?.registration_closes_at],
-      ['cancellation_deadline', cancellationDeadline, originalEvent?.cancellation_deadline],
+      [
+        "registration_closes_at",
+        registrationClosesAt,
+        originalEvent?.registration_closes_at,
+      ],
+      [
+        "cancellation_deadline",
+        cancellationDeadline,
+        originalEvent?.cancellation_deadline,
+      ],
       ...(speakerApplicationsEnabled
         ? [
             [
-              'speaker_application_closes_at',
+              "speaker_application_closes_at",
               speakerAppClosesAt,
               originalEvent?.speaker_application_window.closes_at,
             ],
             [
-              'speaker_materials_closes_at',
+              "speaker_materials_closes_at",
               speakerMaterialsClosesAt,
               originalEvent?.speaker_materials_closes_at,
             ],
@@ -283,12 +371,16 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
         : []),
     ]) {
       if (value && !toIsoUtcOrNull(value, timezone, original)) {
-        errs[key!] = 'Thời gian không hợp lệ hoặc không xác định duy nhất trong múi giờ đã chọn.';
+        errs[key!] =
+          "Thời gian không hợp lệ hoặc không xác định duy nhất trong múi giờ đã chọn.";
       }
     }
 
     setFieldErrors(errs);
-    if (Object.keys(errs).length > 0 || !startIso || !endIso) return;
+    if (Object.keys(errs).length > 0 || !startIso || !endIso) {
+      focusFirstInvalidField();
+      return;
+    }
 
     const payload: EventMutationPayload = {
       title: cleanTitle,
@@ -298,9 +390,11 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       timezone: timezone.trim() || DEFAULT_DISPLAY_TIME_ZONE,
       location: {
         type: locationType,
-        venue_name: locationType === 'online' ? null : venueName.trim() || null,
-        venue_address: locationType === 'online' ? null : venueAddress.trim() || null,
-        online_url: locationType === 'in_person' ? null : onlineUrl.trim() || null,
+        venue_name: locationType === "online" ? null : venueName.trim() || null,
+        venue_address:
+          locationType === "online" ? null : venueAddress.trim() || null,
+        online_url:
+          locationType === "in_person" ? null : onlineUrl.trim() || null,
       },
       capacity: capNum,
       registration_closes_at: toIsoUtcOrNull(
@@ -331,14 +425,15 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       max_speakers: speakerApplicationsEnabled ? maxSpeakersNum : null,
     };
 
-    if (mode === 'create' && venueLimitNum !== null) {
+    if (mode === "create" && venueLimitNum !== null) {
       payload.venue_capacity_limit = venueLimitNum;
-    } else if (mode === 'edit' && !lockedOnSubmit && originalEvent) {
+    } else if (mode === "edit" && !lockedOnSubmit && originalEvent) {
       if (venueLimitNum !== originalVenueLimit) {
         payload.venue_capacity_limit = venueLimitNum;
       }
       if (
-        (capNum !== originalEvent.capacity || venueLimitNum !== originalVenueLimit) &&
+        (capNum !== originalEvent.capacity ||
+          venueLimitNum !== originalVenueLimit) &&
         cleanReason.length > 0
       ) {
         payload.capacity_change_reason = cleanReason;
@@ -348,22 +443,26 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
     setSubmitting(true);
     try {
       const saved =
-        mode === 'create'
-          ? await apiFetch<AdminEventView>('/api/v1/admin/events', {
-              method: 'POST',
+        mode === "create"
+          ? await apiFetch<AdminEventView>("/api/v1/admin/events", {
+              method: "POST",
               body: payload,
             })
           : await apiFetch<AdminEventView>(
               `/api/v1/admin/events/${encodeURIComponent(eventId!)}`,
               {
-                method: 'PATCH',
+                method: "PATCH",
                 body: payload,
               },
             );
       navigate(`/admin/events/${saved.id}`);
     } catch (err) {
-      setFieldErrors(extractFieldErrors(err));
+      const apiFieldErrors = extractFieldErrors(err);
+      setFieldErrors(apiFieldErrors);
       setErrorMsg(getFriendlyErrorMessage(err));
+      if (Object.keys(apiFieldErrors).length > 0) {
+        focusFirstInvalidField();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -377,7 +476,8 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
     return <Alert tone="destructive">{loadError}</Alert>;
   }
 
-  const backHref = mode === 'edit' && eventId ? `/admin/events/${eventId}` : '/admin/events';
+  const backHref =
+    mode === "edit" && eventId ? `/admin/events/${eventId}` : "/admin/events";
 
   return (
     <AdminPage>
@@ -385,15 +485,25 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
         <Button asChild variant="outline" size="sm" className="w-fit">
           <Link to={backHref}>← Quay lại</Link>
         </Button>
-        <AdminPageHeader title={mode === 'create' ? 'Tạo sự kiện mới' : 'Chỉnh sửa sự kiện'} />
+        <AdminPageHeader
+          title={mode === "create" ? "Tạo sự kiện mới" : "Chỉnh sửa sự kiện"}
+        />
       </div>
 
-      {mode === 'edit' && originalEvent ? (
-        <EventBannerManager event={originalEvent} onEventUpdated={setOriginalEvent} />
+      {mode === "edit" && originalEvent ? (
+        <EventBannerManager
+          event={originalEvent}
+          onEventUpdated={setOriginalEvent}
+        />
       ) : null}
 
       <Card>
-        <form className="ui-flex-col ui-gap-6" onSubmit={handleSubmit} noValidate>
+        <form
+          ref={formRef}
+          className="ui-flex-col ui-gap-6"
+          onSubmit={handleSubmit}
+          noValidate
+        >
           {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
           <TextInput
@@ -452,12 +562,14 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             >
               <option value="Asia/Ho_Chi_Minh">Asia/Ho_Chi_Minh (GMT+7)</option>
               {![
-                'Asia/Ho_Chi_Minh',
-                'UTC',
-                'Asia/Tokyo',
-                'Asia/Singapore',
-                'America/Los_Angeles',
-              ].includes(timezone) && <option value={timezone}>{timezone}</option>}
+                "Asia/Ho_Chi_Minh",
+                "UTC",
+                "Asia/Tokyo",
+                "Asia/Singapore",
+                "America/Los_Angeles",
+              ].includes(timezone) && (
+                <option value={timezone}>{timezone}</option>
+              )}
               <option value="UTC">UTC</option>
               <option value="Asia/Tokyo">Asia/Tokyo (GMT+9)</option>
               <option value="Asia/Singapore">Asia/Singapore (GMT+8)</option>
@@ -467,12 +579,14 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
 
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
-          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">Địa điểm &amp; Sức chứa</h2>
+          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+            Địa điểm &amp; Sức chứa
+          </h2>
 
           {capacityLockedByStartedEvent ? (
             <Alert tone="info">
-              Sự kiện đã bắt đầu — chỉ có thể sửa thông tin chung hoặc dời giờ bắt đầu sang tương
-              lai trước khi đổi sức chứa.
+              Sự kiện đã bắt đầu — chỉ có thể sửa thông tin chung hoặc dời giờ
+              bắt đầu sang tương lai trước khi đổi sức chứa.
             </Alert>
           ) : null}
 
@@ -530,7 +644,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             />
           ) : null}
 
-          {locationType !== 'online' ? (
+          {locationType !== "online" ? (
             <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
               <TextInput
                 id="ev-venue-name"
@@ -550,7 +664,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             </div>
           ) : null}
 
-          {locationType !== 'in_person' ? (
+          {locationType !== "in_person" ? (
             <TextInput
               id="ev-online-url"
               type="url"
@@ -597,9 +711,13 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
               data-slot="checkbox"
               className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
               checked={speakerApplicationsEnabled}
-              onChange={(event) => setSpeakerApplicationsEnabled(event.target.checked)}
+              onChange={(event) =>
+                setSpeakerApplicationsEnabled(event.target.checked)
+              }
             />
-            <span>Cho phép người dùng gửi đề xuất diễn giả cho sự kiện này</span>
+            <span>
+              Cho phép người dùng gửi đề xuất diễn giả cho sự kiện này
+            </span>
           </label>
 
           {speakerApplicationsEnabled ? (
@@ -639,9 +757,11 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
           ) : null}
 
           <div className="ui-flex ui-flex-wrap ui-justify-end ui-gap-2">
-            <Button asChild variant="secondary"><Link to={backHref}>Hủy</Link></Button>
-            <Button type="submit" loading={submitting}>
-              {mode === 'create' ? 'Tạo bản nháp sự kiện' : 'Lưu thay đổi'}
+            <Button asChild variant="secondary">
+              <Link to={backHref}>Hủy</Link>
+            </Button>
+            <Button type="submit" size="lg" loading={submitting}>
+              {mode === "create" ? "Tạo bản nháp sự kiện" : "Lưu thay đổi"}
             </Button>
           </div>
         </form>

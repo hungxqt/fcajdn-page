@@ -32,11 +32,11 @@
   --color-status-error-text: #c10007;
   --color-status-error-hover: #9f0712;
   --color-status-error-surface: #fef2f2;
-  --color-glass-bg: rgba(255,255,255,0.80);
-  --color-glass-bg-strong: rgba(255,255,255,0.90);
-  --color-glass-fallback: rgba(255,255,255,0.95);
-  --color-glass-border: rgba(0,0,0,0.06);
-  --color-glass-scrim: rgba(0,0,0,0.40);
+  --color-glass-bg: rgba(255, 255, 255, 0.8);
+  --color-glass-bg-strong: rgba(255, 255, 255, 0.9);
+  --color-glass-fallback: rgba(255, 255, 255, 0.95);
+  --color-glass-border: rgba(0, 0, 0, 0.06);
+  --color-glass-scrim: rgba(0, 0, 0, 0.4);
   --font-family: Geist;
   --typography-display-xl-font-family: Geist;
   --typography-display-xl-font-size: 72px;
@@ -104,8 +104,8 @@
   --shadow-ring: inset 0 0 0 1px #d4d4d4;
   --shadow-ring-error: inset 0 0 0 1px #fb2c36;
   --shadow-focus: 0 0 0 2px #000000;
-  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0,0,0,0.06);
-  --shadow-overlay: 0 12px 32px rgba(0,0,0,0.12);
+  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.12);
   --motion-instant: 150ms;
   --blur-sm: 4px;
   --blur-md: 8px;
@@ -125,7 +125,8 @@
 
   /* Natural Tailwind utility names backed by generated tokens. */
   --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Monaco,
+    Consolas, monospace;
   --text-xs: 12px;
   --text-xs--line-height: 1.5;
   --text-sm: 14px;
@@ -236,33 +237,111 @@
 }
 
 /* Phase 2 primitives use scoped helpers so unlayered legacy utilities cannot win. */
-.ui-flex { display: flex; }
-.ui-flex-col { display: flex; flex-direction: column; }
-.ui-flex-wrap { flex-wrap: wrap; }
-.ui-flex-1 { flex: 1 1 0%; }
-.ui-items-center { align-items: center; }
-.ui-items-start { align-items: flex-start; }
-.ui-justify-between { justify-content: space-between; }
-.ui-justify-center { justify-content: center; }
-.ui-justify-end { justify-content: flex-end; }
-.ui-gap-1 { gap: var(--spacing-1); }
-.ui-gap-2 { gap: var(--spacing-2); }
-.ui-gap-3 { gap: var(--spacing-3); }
-.ui-gap-4 { gap: var(--spacing-4); }
-.ui-gap-6 { gap: var(--spacing-6); }
-.ui-m-0 { margin: 0; }
-.ui-mt-2 { margin-top: var(--spacing-2); }
-.ui-mt-4 { margin-top: var(--spacing-4); }
-.ui-mt-6 { margin-top: var(--spacing-6); }
-.ui-mb-2 { margin-bottom: var(--spacing-2); }
-.ui-mb-4 { margin-bottom: var(--spacing-4); }
-.ui-mb-ext-16 { margin-bottom: var(--spacing-ext-16); }
-.ui-w-full { width: 100%; }
-.ui-dialog-max-height { max-height: calc(100dvh - 2 * var(--layout-gutter)); }
-.ui-text-sm { font-size: var(--typography-body-sm-font-size); line-height: var(--typography-body-sm-line-height); }
-.ui-text-xs { font-size: var(--typography-caption-font-size); line-height: var(--typography-caption-line-height); }
-.ui-font-medium { font-weight: var(--typography-label-md-font-weight); }
-.ui-font-semibold { font-weight: var(--typography-heading-md-font-weight); }
+.ui-flex {
+  display: flex;
+}
+.ui-flex-col {
+  display: flex;
+  flex-direction: column;
+}
+.ui-flex-wrap {
+  flex-wrap: wrap;
+}
+.ui-flex-1 {
+  flex: 1 1 0%;
+}
+.ui-items-center {
+  align-items: center;
+}
+.ui-items-start {
+  align-items: flex-start;
+}
+.ui-items-end {
+  align-items: flex-end;
+}
+.ui-justify-between {
+  justify-content: space-between;
+}
+.ui-justify-start {
+  justify-content: flex-start;
+}
+.ui-justify-center {
+  justify-content: center;
+}
+.ui-justify-end {
+  justify-content: flex-end;
+}
+.ui-gap-1 {
+  gap: var(--spacing-1);
+}
+.ui-gap-2 {
+  gap: var(--spacing-2);
+}
+.ui-gap-3 {
+  gap: var(--spacing-3);
+}
+.ui-gap-4 {
+  gap: var(--spacing-4);
+}
+.ui-gap-6 {
+  gap: var(--spacing-6);
+}
+.ui-m-0 {
+  margin: 0;
+}
+.ui-mt-2 {
+  margin-top: var(--spacing-2);
+}
+.ui-mt-4 {
+  margin-top: var(--spacing-4);
+}
+.ui-mt-6 {
+  margin-top: var(--spacing-6);
+}
+.ui-mb-2 {
+  margin-bottom: var(--spacing-2);
+}
+.ui-mb-4 {
+  margin-bottom: var(--spacing-4);
+}
+.ui-mb-ext-16 {
+  margin-bottom: var(--spacing-ext-16);
+}
+.ui-w-full {
+  width: 100%;
+}
+.ui-dialog-max-height {
+  max-height: calc(100dvh - 2 * var(--layout-gutter));
+}
+.ui-text-sm {
+  font-size: var(--typography-body-sm-font-size);
+  line-height: var(--typography-body-sm-line-height);
+}
+.ui-text-xs {
+  font-size: var(--typography-caption-font-size);
+  line-height: var(--typography-caption-line-height);
+}
+.ui-font-medium {
+  font-weight: var(--typography-label-md-font-weight);
+}
+.ui-font-semibold {
+  font-weight: var(--typography-heading-md-font-weight);
+}
+.ui-focus-region {
+  outline: none;
+}
+.ui-focus-region:focus-visible {
+  outline: var(--radius-xs) solid var(--color-border-focus);
+  outline-offset: var(--radius-xs);
+  box-shadow: var(--shadow-focus);
+}
+
+@media (forced-colors: active) {
+  .ui-focus-region:focus-visible {
+    outline-color: CanvasText;
+    box-shadow: none;
+  }
+}
 
 /* Functional glass materials. Keep these off content surfaces. */
 .glass {
@@ -333,7 +412,9 @@
 
 /* Phase 3 shell details composed only from design-system tokens. */
 html {
-  scroll-padding-block-start: calc(var(--layout-header-height-mobile) + var(--spacing-4));
+  scroll-padding-block-start: calc(
+    var(--layout-header-height-mobile) + var(--spacing-4)
+  );
 }
 
 .shell-brand-link {
@@ -358,7 +439,9 @@ html {
 }
 
 .event-detail-scroll-safe {
-  padding-block-end: calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16));
+  padding-block-end: calc(
+    var(--layout-sticky-bar-height) + var(--spacing-ext-16)
+  );
 }
 
 .sticky-register-bar-layout {
@@ -384,16 +467,22 @@ html {
 }
 
 html:has([data-slot="event-detail-page"]) {
-  scroll-padding-block-end: calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16));
+  scroll-padding-block-end: calc(
+    var(--layout-sticky-bar-height) + var(--spacing-ext-16)
+  );
 }
 
 html:has([data-bottom-nav-visible="true"]) {
-  scroll-padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
+  scroll-padding-block-end: calc(
+    var(--layout-bottom-nav-height) + var(--spacing-4)
+  );
 }
 
 @media (min-width: 768px) {
   html {
-    scroll-padding-block-start: calc(var(--layout-header-height) + var(--spacing-4));
+    scroll-padding-block-start: calc(
+      var(--layout-header-height) + var(--spacing-4)
+    );
   }
 
   .shell-brand-logo {
