@@ -62,8 +62,12 @@ export function HeroVideoSection() {
     if (!video) return;
 
     if (paused) {
-      await video.play();
-      setPaused(false);
+      try {
+        await video.play();
+        setPaused(false);
+      } catch {
+        setPaused(true);
+      }
     } else {
       video.pause();
       setPaused(true);
@@ -121,6 +125,7 @@ export function HeroVideoSection() {
         <button
           type="button"
           className="hero-playback-toggle"
+          data-slot="hero-playback-toggle"
           aria-label={paused ? 'Play background video' : 'Pause background video'}
           aria-pressed={paused}
           onClick={() => void togglePlayback()}
