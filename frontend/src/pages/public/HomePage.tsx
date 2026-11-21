@@ -20,14 +20,14 @@ type HomeData = {
 
 function HomeSkeleton() {
   return (
-    <div role="status" aria-label="Đang tải sự kiện" className="ui-flex ui-flex-col ui-gap-6 animate-pulse motion-reduce:animate-none">
+    <div role="status" aria-label="Loading events" className="ui-flex ui-flex-col ui-gap-6 animate-pulse motion-reduce:animate-none">
       <div className="h-ext-64 rounded-md bg-surface-muted" />
       <div className="grid grid-cols-2 ui-gap-2">
         <div className="h-ext-64 rounded-md bg-surface-muted" />
         <div className="h-ext-64 rounded-md bg-surface-muted" />
       </div>
       <div className="h-ext-64 rounded-md bg-surface-muted" />
-      <span className="sr-only">Đang tải sự kiện…</span>
+      <span className="sr-only">Loading events…</span>
     </div>
   );
 }
@@ -70,10 +70,10 @@ export function HomePage() {
         <CommunityHeaderBar />
         {error ? (
           <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
-            <p className="ui-m-0 ui-mb-ext-16">Chưa tải được sự kiện. Thử lại.</p>
+            <p className="ui-m-0 ui-mb-ext-16">Could not load events. Please try again.</p>
             <Button variant="destructive-outline" onClick={() => setRetry((value) => value + 1)}>
               <RotateCcw className="size-ext-16" aria-hidden="true" />
-              Tải lại
+              Try again
             </Button>
           </div>
         ) : !data ? (
@@ -81,23 +81,23 @@ export function HomePage() {
         ) : (
           <>
             <KpiStrip items={[
-              { label: 'Sự kiện sắp tới', value: data.upcoming.meta.total_items },
-              { label: 'Sự kiện đã tổ chức', value: data.completed.meta.total_items },
+              { label: 'Upcoming events', value: data.upcoming.meta.total_items },
+              { label: 'Past events', value: data.completed.meta.total_items },
             ]} />
             <section aria-labelledby="upcoming-events-title">
               <div className="grid grid-cols-2 ui-gap-4 pb-5">
                 <h2 id="upcoming-events-title" className="ui-m-0 self-center text-balance text-lg font-semibold leading-heading tracking-heading text-text-strong">
-                  Sắp diễn ra
+                  Coming up
                 </h2>
                 <Link to="/events" className="ui-flex ui-items-center ui-gap-2 min-h-ext-48 justify-self-end rounded-lg px-3 text-sm font-medium text-text-strong hover:bg-surface-muted focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover" data-slot="view-all-events">
-                  Xem tất cả <ArrowRight className="size-ext-16" aria-hidden="true" />
+                  View all <ArrowRight className="size-ext-16" aria-hidden="true" />
                 </Link>
               </div>
               {data.upcoming.data.length > 0 ? (
                 <DateGroupedEventList events={data.upcoming.data} headingLevel={3} />
               ) : (
                 <div className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
-                  <p className="ui-m-0 text-text-muted">Chưa có sự kiện sắp tới.</p>
+                  <p className="ui-m-0 text-text-muted">No upcoming events yet.</p>
                 </div>
               )}
             </section>

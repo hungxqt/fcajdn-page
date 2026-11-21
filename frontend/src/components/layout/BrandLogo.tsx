@@ -17,7 +17,7 @@ export function BrandLogo({ className }: BrandLogoProps) {
     >
       <img
         src="/brand/fcaj-danang-logo.svg"
-        alt="AWS First Cloud AI Journey Đà Nẵng"
+        alt="AWS First Cloud AI Journey Da Nang"
         className="shell-brand-logo block max-w-full shrink object-contain object-left"
       />
     </Link>
