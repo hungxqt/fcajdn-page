@@ -114,7 +114,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
         setGeneralRegisteredCount(
           hasValidCapView
             ? capView!.general_registered_count
-            : (ev.general_registered_count ?? ev.registered_count),
+            : (ev.general_registered_count ?? ev.registered_count ?? 0),
         );
       })
       .catch((err) => {
