@@ -10,6 +10,7 @@ import { CfpBand } from '@/components/events/CfpBand';
 import { FaqSection } from '@/components/events/FaqSection';
 import { faqItems } from '@/content/faq';
 import { Button } from '@/components/ui/Button';
+import { HomeUpcomingTicket } from '@/components/tickets/HomeUpcomingTicket';
 
 type HomeData = {
   upcoming: ListResponse<EventSummaryView>;
@@ -60,7 +61,9 @@ export function HomePage() {
   return (
     <div className="grid grid-cols-4 ui-gap-4 md:grid-cols-8 lg:grid-cols-12">
       <div className="col-span-4 ui-flex ui-flex-col ui-gap-6 min-w-0 md:col-span-8 lg:col-span-8 lg:col-start-3">
-        <div data-slot="upcoming-ticket-banner" aria-hidden="true" />
+        <div data-slot="upcoming-ticket-banner">
+          <HomeUpcomingTicket />
+        </div>
         <CommunityHeaderBar />
         {error ? (
           <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">

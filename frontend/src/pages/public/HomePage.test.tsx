@@ -4,6 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import type { EventSummaryView, ListResponse } from '../../types/api';
 import { HomePage } from './HomePage';
 
+// Guest visitor: the member-only upcoming-ticket banner must stay empty.
+vi.mock('../../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
+
 function event(): EventSummaryView {
   return {
     id: 'event-1', title: 'Cloud Day Đà Nẵng', status: 'published',
