@@ -1870,7 +1870,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 16);
+        assert_eq!(EmailNotificationType::ALL.len(), 17);
 
         for notif_type in EmailNotificationType::ALL {
             let parsed = ManualEmailKind::parse(notif_type.as_str())

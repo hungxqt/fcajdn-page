@@ -694,7 +694,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 16);
+        assert_eq!(EmailNotificationType::ALL.len(), 17);
         assert!("newsletter".parse::<EmailNotificationType>().is_err());
 
         assert_eq!(
