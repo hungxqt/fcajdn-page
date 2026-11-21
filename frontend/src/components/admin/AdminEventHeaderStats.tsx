@@ -1,13 +1,32 @@
-import { type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
-import { Copy, Edit3, Globe, QrCode, Sliders, Trash2, XCircle } from 'lucide-react';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { Badge, Card } from '../ui/Card';
-import { LoadingState } from '../ui/Feedback';
-import { TextInput, TextareaField } from '../ui/FormFields';
-import { Modal } from '../ui/Modal';
-import { Pagination } from '../ui/Pagination';
+import { type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import {
+  Copy,
+  Edit3,
+  Globe,
+  QrCode,
+  Sliders,
+  Trash2,
+  XCircle,
+} from "lucide-react";
+import { AdminMobileCard, AdminTableRegion } from "./AdminPage";
+import { useAdminMobileLayout } from "./useAdminMobileLayout";
+import { Alert } from "../ui/Alert";
+import { buttonVariants, Button } from "../ui/Button";
+import { Badge, Card } from "../ui/Card";
+import { LoadingState } from "../ui/Feedback";
+import { TextInput, TextareaField } from "../ui/FormFields";
+import { Modal } from "../ui/Modal";
+import { NativeSelect } from "../ui/NativeSelect";
+import { Pagination } from "../ui/Pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../ui/shadcn/table";
 import {
   capacityAuditSourceLabel,
   eventStatusBadgeTone,
@@ -20,7 +39,7 @@ import {
   formatPendingAge,
   registrationStatusBadgeTone,
   registrationStatusLabel,
-} from '../../lib/format';
+} from "../../lib/format";
 import type {
   AdminEventCapacityView,
   AttendeeSummaryView,
@@ -29,7 +48,7 @@ import type {
   ExtraSlotStatusFilter,
   ListResponse,
   UserView,
-} from '../../types/api';
+} from "../../types/api";
 
 export function AdminEventHeaderStats({
   event,
@@ -91,7 +110,7 @@ export function AdminEventHeaderStats({
   revokeReason: string;
   revokeError: string | null;
   revoking: boolean;
-  onOpenClone: () => void;
+  onOpenClone: (trigger: HTMLButtonElement) => void;
   onOpenPublish: () => void;
   onOpenDelete: () => void;
   onOpenCancel: () => void;
@@ -108,21 +127,22 @@ export function AdminEventHeaderStats({
   onRevokeReasonChange: (val: string) => void;
   onSubmitRevoke: (e: FormEvent) => void;
 }) {
+  const mobile = useAdminMobileLayout();
   const eventStartedByClock = new Date(event.starts_at).getTime() <= nowMs;
   const isCapacityWriteLocked =
-    event.status === 'completed' ||
-    event.status === 'cancelled' ||
+    event.status === "completed" ||
+    event.status === "cancelled" ||
     (capacityBreakdown
       ? capacityBreakdown.is_expired
-      : event.status === 'published' && eventStartedByClock);
+      : event.status === "published" && eventStartedByClock);
 
   const capacityLockReason =
-    event.status === 'completed'
-      ? 'Sự kiện đã kết thúc — không thể điều chỉnh sức chứa.'
-      : event.status === 'cancelled'
-        ? 'Sự kiện đã hủy — không thể điều chỉnh sức chứa.'
+    event.status === "completed"
+      ? "Sự kiện đã kết thúc — không thể điều chỉnh sức chứa."
+      : event.status === "cancelled"
+        ? "Sự kiện đã hủy — không thể điều chỉnh sức chứa."
         : isCapacityWriteLocked
-          ? 'Sự kiện đã bắt đầu — không thể điều chỉnh sức chứa thường.'
+          ? "Sự kiện đã bắt đầu — không thể điều chỉnh sức chứa thường."
           : null;
 
   const oldestPendingAgeLabel = formatPendingAge(
@@ -132,44 +152,53 @@ export function AdminEventHeaderStats({
   return (
     <>
       <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
           <div>
             <Badge tone={eventStatusBadgeTone(event.status)}>
               {eventStatusLabel(event.status)}
             </Badge>
-            <h1 className="page-title mt-3">{event.title}</h1>
-            <div className="text-sm text-muted mt-2 tabular-nums">
-              {formatDateRange(event.starts_at, event.ends_at)} ·{' '}
+            <h1 className="ui-m-0 pt-3 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+              {event.title}
+            </h1>
+            <div className="ui-mt-2 text-sm text-text-muted tabular-nums">
+              {formatDateRange(event.starts_at, event.ends_at)} ·{" "}
               {formatLocationLabel(event.location)}
             </div>
             {event.location.online_url ? (
-              <div className="text-xs text-subtle mt-1">
+              <div className="pt-1 text-xs text-text-subtle">
                 URL trực tuyến: {event.location.online_url}
               </div>
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <Link
               to={`/admin/check-in?event_id=${encodeURIComponent(event.id)}`}
-              className="btn btn-secondary btn-sm"
+              className={buttonVariants({ variant: "secondary", size: "sm" })}
             >
               <QrCode size={14} aria-hidden="true" />
               Check-in
             </Link>
-            <Button variant="outline" size="sm" onClick={onOpenClone}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={(event) => onOpenClone(event.currentTarget)}
+            >
               <Copy size={14} aria-hidden="true" />
               Nhân bản sự kiện
             </Button>
-            {event.status === 'draft' || event.status === 'published' ? (
-              <Link to={`/admin/events/${event.id}/edit`} className="btn btn-outline btn-sm">
+            {event.status === "draft" || event.status === "published" ? (
+              <Link
+                to={`/admin/events/${event.id}/edit`}
+                className={buttonVariants({ variant: "outline", size: "sm" })}
+              >
                 <Edit3 size={14} />
                 Chỉnh sửa
               </Link>
             ) : null}
-            {event.status === 'draft' ? (
+            {event.status === "draft" ? (
               <>
-                <Button size="sm" onClick={onOpenPublish}>
+                <Button size="lg" onClick={onOpenPublish}>
                   <Globe size={14} />
                   Công bố
                 </Button>
@@ -183,7 +212,7 @@ export function AdminEventHeaderStats({
                 </Button>
               </>
             ) : null}
-            {event.status === 'published' ? (
+            {event.status === "published" ? (
               <Button
                 variant="destructive-outline"
                 size="sm"
@@ -196,59 +225,73 @@ export function AdminEventHeaderStats({
           </div>
         </div>
 
-        <div className="mt-5 stats-auto-grid">
-          <div className="stat-card">
-            <div className="stat-label">Đơn chờ duyệt</div>
-            <div className="stat-value">
+        <div className="ui-mt-6 grid grid-cols-2 ui-gap-4 lg:grid-cols-4">
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Đơn chờ duyệt
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
               {attendeeSummary?.pending ?? event.pending_application_count ?? 0}
             </div>
             <Link
               to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
-              className="text-xs link-underline mt-1 inline-block"
+              className="inline-block pt-1 text-xs underline underline-offset-4"
             >
               Mở hàng chờ duyệt
             </Link>
           </div>
-          <div className="stat-card">
-            <div className="stat-label">Đã xác nhận</div>
-            <div className="stat-value">
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Đã xác nhận
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
               {event.registered_count} / {event.capacity}
             </div>
           </div>
-          <div className="stat-card">
-            <div className="stat-label">Chỗ còn lại</div>
-            <div className="stat-value">{event.seats_remaining}</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">Diễn giả đã duyệt</div>
-            <div className="stat-value">
-              {event.approved_speaker_count}
-              {event.max_speakers ? ` / ${event.max_speakers}` : ''}
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Chỗ còn lại
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
+              {event.seats_remaining}
             </div>
           </div>
-          <div className="stat-card">
-            <div className="stat-label">Cổng diễn giả</div>
-            <div className="stat-value stat-value-sm">
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Diễn giả đã duyệt
+            </div>
+            <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
+              {event.approved_speaker_count}
+              {event.max_speakers ? ` / ${event.max_speakers}` : ""}
+            </div>
+          </div>
+          <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
+            <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
+              Cổng diễn giả
+            </div>
+            <div className="text-lg font-semibold text-text-strong tabular-nums">
               {event.speaker_application_window.enabled
                 ? event.speaker_application_window.is_open
-                  ? 'Đang mở'
-                  : 'Đã đóng'
-                : 'Tắt'}
+                  ? "Đang mở"
+                  : "Đã đóng"
+                : "Tắt"}
             </div>
           </div>
         </div>
       </Card>
 
       <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4 ui-mb-4">
           <div>
-            <h2 className="section-title mb-1">Quản lý sức chứa &amp; Suất bổ sung đích danh</h2>
+            <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+              Quản lý sức chứa &amp; Suất bổ sung đích danh
+            </h2>
             <p className="text-xs text-subtle m-0">
-              Sức chứa thường (công khai) và suất bổ sung đích danh được hạch toán độc lập trên hai
-              sổ cái riêng biệt.
+              Sức chứa thường (công khai) và suất bổ sung đích danh được hạch
+              toán độc lập trên hai sổ cái riêng biệt.
             </p>
           </div>
-          <div className="flex flex-col items-end gap-1">
+          <div className="ui-flex-col ui-items-end ui-gap-1">
             <Button
               size="sm"
               variant="outline"
@@ -259,79 +302,103 @@ export function AdminEventHeaderStats({
               Điều chỉnh sức chứa
             </Button>
             {capacityLockReason ? (
-              <span className="text-xs text-subtle">{capacityLockReason}</span>
+              <span className="text-xs text-text-subtle">
+                {capacityLockReason}
+              </span>
             ) : null}
           </div>
         </div>
 
-        {capacityError ? <Alert tone="destructive" className="mb-3">{capacityError}</Alert> : null}
+        {capacityError ? (
+          <Alert tone="destructive" className="pb-3">
+            {capacityError}
+          </Alert>
+        ) : null}
 
         {capacityBreakdown ? (
-          <div className="flex flex-col gap-4">
-            <div className="capacity-ledger-grid">
-              <div className="capacity-ledger-box tabular-nums">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="card-subtitle-inline">Sức chứa thường (Công khai)</h3>
+          <div className="ui-flex-col ui-gap-4">
+            <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
+              <div className="ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 tabular-nums">
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
+                  <h3 className="card-subtitle-inline">
+                    Sức chứa thường (Công khai)
+                  </h3>
                   {capacityBreakdown.stalled_pending_count > 0 ? (
                     <Badge tone="destructive">
                       {capacityBreakdown.stalled_pending_count} đơn quá hạn
                     </Badge>
                   ) : null}
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Sức chứa gốc (Base capacity)</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Sức chứa gốc (Base capacity)
+                  </span>
                   <strong>{capacityBreakdown.base_capacity}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Trần sức chứa địa điểm</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Trần sức chứa địa điểm
+                  </span>
                   <strong>
                     {capacityBreakdown.venue_capacity_limit !== null
                       ? capacityBreakdown.venue_capacity_limit
                       : `Hệ thống (${capacityBreakdown.effective_venue_limit})`}
                   </strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Đã xác nhận ghế thường</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Đã xác nhận ghế thường
+                  </span>
                   <strong>
-                    {capacityBreakdown.general_registered_count} / {capacityBreakdown.base_capacity}{' '}
-                    ghế thường
+                    {capacityBreakdown.general_registered_count} /{" "}
+                    {capacityBreakdown.base_capacity} ghế thường
                   </strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Chỗ thường còn trống</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">Chỗ thường còn trống</span>
                   <strong>{capacityBreakdown.general_seats_remaining}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Đơn chờ duyệt chung hợp lệ</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Đơn chờ duyệt chung hợp lệ
+                  </span>
                   <span>
-                    <strong>{capacityBreakdown.eligible_general_pending_count}</strong> (còn{' '}
-                    {capacityBreakdown.open_general_review_slots} slot xem xét trống)
+                    <strong>
+                      {capacityBreakdown.eligible_general_pending_count}
+                    </strong>{" "}
+                    (còn {capacityBreakdown.open_general_review_slots} slot xem
+                    xét trống)
                   </span>
                 </div>
                 {capacityBreakdown.over_staged_general_pending_count > 0 ? (
-                  <div className="capacity-metric-row">
-                    <span className="text-destructive">Đơn chờ duyệt vượt chỗ trống hiện tại</span>
+                  <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                    <span className="text-destructive">
+                      Đơn chờ duyệt vượt chỗ trống hiện tại
+                    </span>
                     <strong className="text-destructive">
                       {capacityBreakdown.over_staged_general_pending_count}
                     </strong>
                   </div>
                 ) : null}
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Ứng viên danh sách chờ hợp lệ</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Ứng viên danh sách chờ hợp lệ
+                  </span>
                   <span>
-                    <strong>{capacityBreakdown.eligible_waitlist_count}</strong>{' '}
+                    <strong>{capacityBreakdown.eligible_waitlist_count}</strong>{" "}
                     <Link
                       to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
-                      className="text-xs link-underline"
+                      className="text-xs underline underline-offset-4"
                     >
                       (Xem danh sách chờ)
                     </Link>
                   </span>
                 </div>
                 {!capacityBreakdown.is_expired && oldestPendingAgeLabel ? (
-                  <div className="capacity-metric-row">
-                    <span className="text-muted">
-                      Tuổi đơn chờ lâu nhất (ngưỡng {capacityBreakdown.pending_review_threshold_hours}
+                  <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                    <span className="text-text-muted">
+                      Tuổi đơn chờ lâu nhất (ngưỡng{" "}
+                      {capacityBreakdown.pending_review_threshold_hours}
                       h)
                     </span>
                     <strong>{oldestPendingAgeLabel}</strong>
@@ -339,76 +406,110 @@ export function AdminEventHeaderStats({
                 ) : null}
               </div>
 
-              <div className="capacity-ledger-box tabular-nums">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="card-subtitle-inline">Suất bổ sung đích danh &amp; Tổng hợp</h3>
+              <div className="ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 tabular-nums">
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
+                  <h3 className="card-subtitle-inline">
+                    Suất bổ sung đích danh &amp; Tổng hợp
+                  </h3>
                   {capacityBreakdown.is_expired ? (
                     <Badge tone="outline">Đã khóa phân bổ mới</Badge>
                   ) : null}
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Đang mở chờ duyệt (Active allocated)</span>
-                  <strong>{capacityBreakdown.active_allocated_extra_count}</strong>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Đang mở chờ duyệt (Active allocated)
+                  </span>
+                  <strong>
+                    {capacityBreakdown.active_allocated_extra_count}
+                  </strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Đã xác nhận / tiêu thụ (Consumed)</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Đã xác nhận / tiêu thụ (Consumed)
+                  </span>
                   <strong>{capacityBreakdown.consumed_extra_count}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Hết hạn chưa sử dụng (Expired)</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Hết hạn chưa sử dụng (Expired)
+                  </span>
                   <strong>{capacityBreakdown.expired_extra_count}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Đã thu hồi / giải phóng (Released)</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Đã thu hồi / giải phóng (Released)
+                  </span>
                   <strong>{capacityBreakdown.released_extra_count}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Tổng sức chứa hiệu lực (Effective capacity)</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Tổng sức chứa hiệu lực (Effective capacity)
+                  </span>
                   <strong>{capacityBreakdown.effective_capacity}</strong>
                 </div>
-                <div className="capacity-metric-row">
-                  <span className="text-muted">Tổng người tham dự đã xác nhận</span>
+                <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                  <span className="text-text-muted">
+                    Tổng người tham dự đã xác nhận
+                  </span>
                   <strong>{capacityBreakdown.total_registered_count}</strong>
                 </div>
               </div>
             </div>
 
-            {capacityBreakdown.is_expired && capacityBreakdown.expired_extra_count > 0 ? (
+            {capacityBreakdown.is_expired &&
+            capacityBreakdown.expired_extra_count > 0 ? (
               <Alert tone="info">
-                Các phân bổ suất bổ sung chưa duyệt ({capacityBreakdown.expired_extra_count}) nằm ở
-                mục <strong>Hết hạn chưa sử dụng</strong> và không cộng vào tổng sức chứa hiệu lực.
+                Các phân bổ suất bổ sung chưa duyệt (
+                {capacityBreakdown.expired_extra_count}) nằm ở mục{" "}
+                <strong>Hết hạn chưa sử dụng</strong> và không cộng vào tổng sức
+                chứa hiệu lực.
               </Alert>
             ) : null}
 
             {capacityBreakdown.recent_audits.length > 0 ? (
               <div>
-                <h3 className="card-subtitle">Nhật ký điều chỉnh sức chứa gần đây</h3>
-                <ul className="audit-trail-list">
+                <h3 className="card-subtitle">
+                  Nhật ký điều chỉnh sức chứa gần đây
+                </h3>
+                <ul className="ui-flex-col ui-gap-3">
                   {capacityBreakdown.recent_audits.map((audit) => (
-                    <li key={audit.id} className="audit-trail-item tabular-nums">
-                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <li
+                      key={audit.id}
+                      className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4 tabular-nums"
+                    >
+                      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
                         <span>
-                          <strong>{audit.actor.name}</strong> ·{' '}
+                          <strong>{audit.actor.name}</strong> ·{" "}
                           <Badge tone="outline">
                             {capacityAuditSourceLabel(audit.source_endpoint)}
-                          </Badge>{' '}
-                          · Sức chứa: <strong>{audit.previous_capacity}</strong> →{' '}
-                          <strong>{audit.new_capacity}</strong>
-                          {audit.previous_venue_limit !== audit.new_venue_limit ? (
+                          </Badge>{" "}
+                          · Sức chứa: <strong>{audit.previous_capacity}</strong>{" "}
+                          → <strong>{audit.new_capacity}</strong>
+                          {audit.previous_venue_limit !==
+                          audit.new_venue_limit ? (
                             <>
-                              {' '}
-                              · Trần địa điểm:{' '}
-                              <strong>{audit.previous_venue_limit ?? 'Không giới hạn'}</strong> →{' '}
-                              <strong>{audit.new_venue_limit ?? 'Không giới hạn'}</strong>
+                              {" "}
+                              · Trần địa điểm:{" "}
+                              <strong>
+                                {audit.previous_venue_limit ?? "Không giới hạn"}
+                              </strong>{" "}
+                              →{" "}
+                              <strong>
+                                {audit.new_venue_limit ?? "Không giới hạn"}
+                              </strong>
                             </>
                           ) : null}
                           {audit.auto_promoted_count > 0
                             ? ` · Tự động chuyển ${audit.auto_promoted_count} đơn chờ`
-                            : ''}
+                            : ""}
                         </span>
-                        <span className="text-subtle">{formatEventDateTime(audit.created_at)}</span>
+                        <span className="text-text-subtle">
+                          {formatEventDateTime(audit.created_at)}
+                        </span>
                       </div>
-                      <div className="text-secondary pre-wrap-break">Lý do: {audit.reason}</div>
+                      <div className="text-secondary pre-wrap-break">
+                        Lý do: {audit.reason}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -417,14 +518,15 @@ export function AdminEventHeaderStats({
           </div>
         ) : null}
 
-        <hr className="divider" />
+        <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
-        <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-          <h3 className="card-subtitle-inline">Danh sách phân bổ suất bổ sung đích danh</h3>
-          <div className="flex items-center gap-2 flex-wrap">
-            <select
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 pb-3">
+          <h3 className="card-subtitle-inline">
+            Danh sách phân bổ suất bổ sung đích danh
+          </h3>
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+            <NativeSelect
               aria-label="Lọc trạng thái suất bổ sung"
-              className="select select-inline"
               value={extraSlotFilter}
               onChange={(e) =>
                 onExtraSlotFilterChange(e.target.value as ExtraSlotStatusFilter)
@@ -436,14 +538,20 @@ export function AdminEventHeaderStats({
               <option value="expired">Đã hết hạn</option>
               <option value="revoked">Đã thu hồi</option>
               <option value="released_rejected">Đã giải phóng (từ chối)</option>
-              <option value="released_withdrawn">Đã giải phóng (rút đơn)</option>
-              <option value="released_cancelled">Đã giải phóng (hủy đăng ký)</option>
-              <option value="voided_event_cancelled">Vô hiệu (sự kiện hủy)</option>
-            </select>
-            {event.status === 'published' && !isCapacityWriteLocked ? (
+              <option value="released_withdrawn">
+                Đã giải phóng (rút đơn)
+              </option>
+              <option value="released_cancelled">
+                Đã giải phóng (hủy đăng ký)
+              </option>
+              <option value="voided_event_cancelled">
+                Vô hiệu (sự kiện hủy)
+              </option>
+            </NativeSelect>
+            {event.status === "published" && !isCapacityWriteLocked ? (
               <Link
                 to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
-                className="btn btn-secondary btn-sm"
+                className={buttonVariants({ variant: "secondary", size: "sm" })}
               >
                 Cấp suất từ danh sách chờ
               </Link>
@@ -452,7 +560,7 @@ export function AdminEventHeaderStats({
         </div>
 
         {extraSlotsError ? (
-          <Alert tone="destructive" className="mb-3">
+          <Alert tone="destructive" className="pb-3">
             {extraSlotsError}
           </Alert>
         ) : null}
@@ -460,94 +568,184 @@ export function AdminEventHeaderStats({
         {extraSlotsLoading && !extraSlots ? (
           <LoadingState label="Đang tải danh sách phân bổ suất bổ sung..." />
         ) : !extraSlots || extraSlots.data.length === 0 ? (
-          <p className="text-sm text-muted m-0">
+          <p className="ui-m-0 text-sm text-text-muted">
             Chưa có phân bổ suất bổ sung đích danh nào trong mục này.
           </p>
         ) : (
-          <div className="flex flex-col gap-3">
-            <div className="table-wrap">
-              <table className="table" aria-label="Bảng phân bổ suất bổ sung đích danh">
-                <thead>
-                  <tr>
-                    <th scope="col">Ứng viên</th>
-                    <th scope="col">Trạng thái suất</th>
-                    <th scope="col">Trạng thái đơn</th>
-                    <th scope="col">Thông tin cấp &amp; Kiểm toán</th>
-                    <th scope="col">Thao tác</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {extraSlots.data.map((alloc) => {
-                    const allocKey = alloc.id || alloc.allocation_id || alloc.registration_id;
-                    const isSelf = Boolean(user && alloc.beneficiary.id === user.id);
-                    const canRevoke =
-                      alloc.effective_status === 'allocated' &&
-                      event.status === 'published' &&
-                      !isCapacityWriteLocked &&
-                      !isSelf;
-                    const revokeDisabledNote = isSelf
-                      ? 'Bạn không thể tự thu hồi suất của chính mình'
-                      : alloc.status === 'allocated' &&
-                          (alloc.effective_status === 'expired' || isCapacityWriteLocked)
-                        ? 'Suất bổ sung đã hết hạn khi sự kiện bắt đầu'
-                        : alloc.effective_status === 'consumed'
-                          ? 'Suất đã tiêu thụ để xác nhận chỗ'
-                          : null;
-
-                    return (
-                      <tr key={allocKey}>
-                        <td>
-                          <div className="font-medium">{alloc.beneficiary.name}</div>
-                          <div className="text-xs text-muted">{alloc.beneficiary.email}</div>
-                          <Link
-                            to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
-                            className="text-xs link-underline mt-1 inline-block"
-                          >
-                            Xem hồ sơ đơn
-                          </Link>
-                        </td>
-                        <td>
-                          <Badge tone={extraSlotStatusBadgeTone(alloc.effective_status)}>
-                            {extraSlotStatusLabel(alloc.effective_status)}
-                          </Badge>
+          <div className="ui-flex-col ui-gap-4">
+            {mobile ? (
+              <div className="ui-flex-col ui-gap-4">
+                {extraSlots.data.map((alloc) => {
+                  const key =
+                    alloc.id || alloc.allocation_id || alloc.registration_id;
+                  const isSelf = Boolean(
+                    user && alloc.beneficiary.id === user.id,
+                  );
+                  const canRevoke =
+                    alloc.effective_status === "allocated" &&
+                    event.status === "published" &&
+                    !isCapacityWriteLocked &&
+                    !isSelf;
+                  return (
+                    <AdminMobileCard
+                      key={key}
+                      title={alloc.beneficiary.name}
+                      subtitle={alloc.beneficiary.email}
+                      status={
+                        <Badge
+                          tone={extraSlotStatusBadgeTone(
+                            alloc.effective_status,
+                          )}
+                        >
+                          {extraSlotStatusLabel(alloc.effective_status)}
+                        </Badge>
+                      }
+                      summary={
+                        <span>
+                          Đơn:{" "}
+                          {registrationStatusLabel(
+                            alloc.participation_status,
+                            alloc.participation_status,
+                          )}
+                        </span>
+                      }
+                      details={
+                        <div className="ui-flex-col ui-gap-2">
+                          <div>
+                            <strong>Cấp bởi:</strong> {alloc.granted_by.name}
+                          </div>
+                          <div>
+                            <strong>Lý do:</strong> {alloc.grant_reason}
+                          </div>
                           {alloc.original_fifo_position ? (
-                            <div className="text-xs text-subtle mt-1 tabular-nums">
+                            <div>
                               Vị trí chờ gốc: #{alloc.original_fifo_position}
                             </div>
                           ) : null}
-                        </td>
-                        <td>
-                          <Badge tone={registrationStatusBadgeTone(alloc.participation_status)}>
-                            {registrationStatusLabel(
-                              alloc.participation_status,
-                              alloc.participation_status,
-                            )}
-                          </Badge>
-                        </td>
-                        <td className="text-xs text-muted cell-max-280">
-                          <div>
-                            <strong>Cấp bởi:</strong> {alloc.granted_by.name} (
-                            {formatEventDateTime(alloc.created_at)})
-                          </div>
-                          <div className="mt-1 pre-wrap-break">
-                            <strong>Lý do cấp:</strong> {alloc.grant_reason}
-                          </div>
-                          {alloc.fifo_override && alloc.fifo_override_reason ? (
-                            <div className="mt-1 pre-wrap-break">
-                              <strong>Lý do bỏ qua FIFO:</strong> {alloc.fifo_override_reason}
-                            </div>
+                        </div>
+                      }
+                      actions={
+                        <>
+                          <Button asChild variant="outline" size="lg">
+                            <Link
+                              to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
+                            >
+                              Xem hồ sơ đơn
+                            </Link>
+                          </Button>
+                          {alloc.status === "allocated" ||
+                          alloc.effective_status === "allocated" ? (
+                            <Button
+                              size="lg"
+                              variant="destructive-outline"
+                              disabled={!canRevoke}
+                              onClick={() => onOpenRevokeModal(alloc)}
+                            >
+                              Thu hồi suất
+                            </Button>
                           ) : null}
-                          {alloc.revoked_by && alloc.revoked_reason ? (
-                            <div className="mt-1 text-destructive pre-wrap-break">
-                              <strong>Thu hồi bởi {alloc.revoked_by.name}:</strong>{' '}
-                              {alloc.revoked_reason}
+                        </>
+                      }
+                    />
+                  );
+                })}
+              </div>
+            ) : null}
+            {!mobile ? (
+              <AdminTableRegion label="Bảng phân bổ suất bổ sung đích danh">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Ứng viên</TableHead>
+                      <TableHead>Trạng thái suất</TableHead>
+                      <TableHead>Trạng thái đơn</TableHead>
+                      <TableHead>Thông tin cấp & Kiểm toán</TableHead>
+                      <TableHead>Thao tác</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {extraSlots.data.map((alloc) => {
+                      const key =
+                        alloc.id ||
+                        alloc.allocation_id ||
+                        alloc.registration_id;
+                      const isSelf = Boolean(
+                        user && alloc.beneficiary.id === user.id,
+                      );
+                      const canRevoke =
+                        alloc.effective_status === "allocated" &&
+                        event.status === "published" &&
+                        !isCapacityWriteLocked &&
+                        !isSelf;
+                      return (
+                        <TableRow key={key}>
+                          <TableCell className="whitespace-normal">
+                            <div className="font-medium">
+                              {alloc.beneficiary.name}
                             </div>
-                          ) : null}
-                        </td>
-                        <td>
-                          <div className="flex flex-col gap-1">
-                            {alloc.status === 'allocated' ||
-                            alloc.effective_status === 'allocated' ? (
+                            <div className="text-xs text-text-muted">
+                              {alloc.beneficiary.email}
+                            </div>
+                            <Link
+                              to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
+                              className="text-xs underline underline-offset-4"
+                            >
+                              Xem hồ sơ đơn
+                            </Link>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              tone={extraSlotStatusBadgeTone(
+                                alloc.effective_status,
+                              )}
+                            >
+                              {extraSlotStatusLabel(alloc.effective_status)}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              tone={registrationStatusBadgeTone(
+                                alloc.participation_status,
+                              )}
+                            >
+                              {registrationStatusLabel(
+                                alloc.participation_status,
+                                alloc.participation_status,
+                              )}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="whitespace-normal text-xs text-text-muted">
+                            <div>
+                              <strong>Cấp bởi:</strong> {alloc.granted_by.name}{" "}
+                              ({formatEventDateTime(alloc.created_at)})
+                            </div>
+                            <div className="pt-1">
+                              <strong>Lý do cấp:</strong> {alloc.grant_reason}
+                            </div>
+                            {alloc.original_fifo_position ? (
+                              <div className="pt-1">
+                                Vị trí chờ gốc: #{alloc.original_fifo_position}
+                              </div>
+                            ) : null}
+                            {alloc.fifo_override &&
+                            alloc.fifo_override_reason ? (
+                              <div className="pt-1">
+                                <strong>Lý do bỏ qua FIFO:</strong>{" "}
+                                {alloc.fifo_override_reason}
+                              </div>
+                            ) : null}
+                            {alloc.revoked_by && alloc.revoked_reason ? (
+                              <div className="pt-1 text-status-error-text">
+                                <strong>
+                                  Thu hồi bởi {alloc.revoked_by.name}:
+                                </strong>{" "}
+                                {alloc.revoked_reason}
+                              </div>
+                            ) : null}
+                          </TableCell>
+                          <TableCell>
+                            {alloc.status === "allocated" ||
+                            alloc.effective_status === "allocated" ? (
                               <Button
                                 size="sm"
                                 variant="destructive-outline"
@@ -557,20 +755,20 @@ export function AdminEventHeaderStats({
                                 Thu hồi suất
                               </Button>
                             ) : (
-                              <span className="text-xs text-subtle">—</span>
+                              "—"
                             )}
-                            {revokeDisabledNote ? (
-                              <span className="text-xs text-subtle">{revokeDisabledNote}</span>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <Pagination meta={extraSlots.meta} onPageChange={onExtraSlotsPageChange} />
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              </AdminTableRegion>
+            ) : null}
+            <Pagination
+              meta={extraSlots.meta}
+              onPageChange={onExtraSlotsPageChange}
+            />
           </div>
         )}
       </Card>
@@ -604,11 +802,13 @@ export function AdminEventHeaderStats({
           onSubmit={onSubmitAdjustCapacity}
           noValidate
         >
-          {adjustFormError ? <Alert tone="destructive">{adjustFormError}</Alert> : null}
+          {adjustFormError ? (
+            <Alert tone="destructive">{adjustFormError}</Alert>
+          ) : null}
           <Alert tone="info">
-            Tăng sức chứa thường trên sự kiện đang mở sẽ tự động chuyển tối đa số ứng viên danh sách
-            chờ tương ứng sang chờ duyệt (vẫn cần Admin phê duyệt cuối cùng). Mọi suất bổ sung đích
-            danh giữ nguyên độc lập.
+            Tăng sức chứa thường trên sự kiện đang mở sẽ tự động chuyển tối đa
+            số ứng viên danh sách chờ tương ứng sang chờ duyệt (vẫn cần Admin
+            phê duyệt cuối cùng). Mọi suất bổ sung đích danh giữ nguyên độc lập.
           </Alert>
           <TextInput
             id="adjust-base-capacity"
@@ -683,8 +883,10 @@ export function AdminEventHeaderStats({
           noValidate
         >
           <Alert tone="warning">
-            Thu hồi suất bổ sung của <strong>{revokeTarget?.beneficiary.name}</strong> sẽ đưa đơn về
-            hàng chờ xét duyệt chung theo mốc nộp gốc mà không giải phóng thêm chỗ công khai.
+            Thu hồi suất bổ sung của{" "}
+            <strong>{revokeTarget?.beneficiary.name}</strong> sẽ đưa đơn về hàng
+            chờ xét duyệt chung theo mốc nộp gốc mà không giải phóng thêm chỗ
+            công khai.
           </Alert>
           <TextareaField
             id="revoke-extra-slot-reason"

@@ -1,25 +1,31 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react';
-import { RefreshCw, Trash2, UploadCloud } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ChangeEvent } from "react";
+import { RefreshCw, Trash2, UploadCloud } from "lucide-react";
 import {
   ApiError,
   apiFetch,
   deleteEventBanner,
   uploadEventBanner,
-} from '../../lib/api';
-import { generateUploadAttemptId } from '../../lib/avatarCache';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatFileSize } from '../../lib/format';
-import type { AdminEventView, EventView } from '../../types/api';
-import { EventBannerImage } from '../events/EventBannerImage';
-import { Alert } from '../ui/Alert';
-import { Button } from '../ui/Button';
-import { Card } from '../ui/Card';
+} from "../../lib/api";
+import { generateUploadAttemptId } from "../../lib/avatarCache";
+import { getFriendlyErrorMessage } from "../../lib/errors";
+import { formatFileSize } from "../../lib/format";
+import type { AdminEventView, EventView } from "../../types/api";
+import { EventBannerImage } from "../events/EventBannerImage";
+import { Alert } from "../ui/Alert";
+import { Button } from "../ui/Button";
+import { Card } from "../ui/Card";
+import { Input } from "../ui/Input";
+import { Label } from "../ui/Label";
 
 const MAX_BANNER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
 const MIN_BANNER_WIDTH = 320;
 const MIN_BANNER_HEIGHT = 180;
-const ALLOWED_BANNER_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
-const ALLOWED_BANNER_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
+const ALLOWED_BANNER_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+]);
+const ALLOWED_BANNER_EXTENSIONS = [".jpg", ".jpeg", ".png", ".webp"];
 
 interface DecodedDimensions {
   width: number;
@@ -27,7 +33,7 @@ interface DecodedDimensions {
 }
 
 function safeCreatePreviewUrl(file: File): string | null {
-  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
     return null;
   }
   try {
@@ -39,7 +45,7 @@ function safeCreatePreviewUrl(file: File): string | null {
 
 function safeRevokePreviewUrl(url: string | null): void {
   if (!url) return;
-  if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+  if (typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
     try {
       URL.revokeObjectURL(url);
     } catch {
@@ -50,20 +56,20 @@ function safeRevokePreviewUrl(url: string | null): void {
 
 function validateBasicBannerFile(file: File): string | null {
   if (file.size <= 0) {
-    return 'Tệp ảnh bìa không hợp lệ (dung lượng 0 byte).';
+    return "Tệp ảnh bìa không hợp lệ (dung lượng 0 byte).";
   }
   if (file.size > MAX_BANNER_SIZE_BYTES) {
-    return 'Ảnh bìa vượt quá dung lượng tối đa 5 MiB.';
+    return "Ảnh bìa vượt quá dung lượng tối đa 5 MiB.";
   }
   if (file.type) {
     if (!ALLOWED_BANNER_MIME_TYPES.has(file.type.toLowerCase())) {
-      return 'Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.';
+      return "Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.";
     }
     return null;
   }
   const lower = file.name.toLowerCase();
   if (!ALLOWED_BANNER_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return 'Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.';
+    return "Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.";
   }
   return null;
 }
@@ -72,7 +78,7 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
   error: string | null;
   dimensions: DecodedDimensions | null;
 }> {
-  if (typeof createImageBitmap !== 'function') {
+  if (typeof createImageBitmap !== "function") {
     return { error: null, dimensions: null };
   }
   let bitmap: ImageBitmap | null = null;
@@ -90,7 +96,8 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
     };
   } catch {
     return {
-      error: 'Không thể đọc tệp ảnh bìa. Vui lòng chọn tệp JPEG, PNG hoặc WebP hợp lệ.',
+      error:
+        "Không thể đọc tệp ảnh bìa. Vui lòng chọn tệp JPEG, PNG hoặc WebP hợp lệ.",
       dimensions: null,
     };
   } finally {
@@ -113,7 +120,9 @@ export function EventBannerManager({
   const selectionEpochRef = useRef(0);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [previewDims, setPreviewDims] = useState<DecodedDimensions | null>(null);
+  const [previewDims, setPreviewDims] = useState<DecodedDimensions | null>(
+    null,
+  );
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -142,7 +151,7 @@ export function EventBannerManager({
     setPreviewDims(null);
     attemptIdRef.current = null;
     if (inputRef.current) {
-      inputRef.current.value = '';
+      inputRef.current.value = "";
     }
   };
 
@@ -165,7 +174,8 @@ export function EventBannerManager({
       return;
     }
 
-    const { error: dimErr, dimensions } = await readBannerDimensionsIfSupported(file);
+    const { error: dimErr, dimensions } =
+      await readBannerDimensionsIfSupported(file);
     if (epoch !== selectionEpochRef.current) return;
     if (dimErr) {
       clearSelection();
@@ -199,7 +209,7 @@ export function EventBannerManager({
       const updated = await uploadEventBanner({
         eventId: event.id,
         file: selectedFile,
-        bannerVersion: event.banner_version ?? '0',
+        bannerVersion: event.banner_version ?? "0",
         attemptId,
         signal: controller.signal,
       });
@@ -209,17 +219,17 @@ export function EventBannerManager({
       setPreviewDims(null);
       attemptIdRef.current = null;
       if (inputRef.current) {
-        inputRef.current.value = '';
+        inputRef.current.value = "";
       }
       onEventUpdated(updated);
-      setSuccessMsg('Đã cập nhật ảnh bìa sự kiện thành công.');
+      setSuccessMsg("Đã cập nhật ảnh bìa sự kiện thành công.");
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
+      if (err instanceof DOMException && err.name === "AbortError") return;
       if (
         err instanceof ApiError &&
         (err.status === 412 ||
-          err.code === 'precondition_failed' ||
-          err.code === 'banner_version_conflict')
+          err.code === "precondition_failed" ||
+          err.code === "banner_version_conflict")
       ) {
         setConflictStale(true);
         attemptIdRef.current = generateUploadAttemptId();
@@ -242,16 +252,19 @@ export function EventBannerManager({
     setConflictStale(false);
 
     try {
-      const updated = await deleteEventBanner(event.id, event.banner_version ?? '0');
+      const updated = await deleteEventBanner(
+        event.id,
+        event.banner_version ?? "0",
+      );
       clearSelection();
       onEventUpdated(updated);
-      setSuccessMsg('Đã xóa ảnh bìa sự kiện.');
+      setSuccessMsg("Đã xóa ảnh bìa sự kiện.");
     } catch (err) {
       if (
         err instanceof ApiError &&
         (err.status === 412 ||
-          err.code === 'precondition_failed' ||
-          err.code === 'banner_version_conflict')
+          err.code === "precondition_failed" ||
+          err.code === "banner_version_conflict")
       ) {
         setConflictStale(true);
       }
@@ -271,7 +284,9 @@ export function EventBannerManager({
       );
       setConflictStale(false);
       onEventUpdated(fresh);
-      setSuccessMsg('Đã đồng bộ phiên bản ảnh bìa mới nhất. Bạn có thể tiếp tục thao tác.');
+      setSuccessMsg(
+        "Đã đồng bộ phiên bản ảnh bìa mới nhất. Bạn có thể tiếp tục thao tác.",
+      );
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -283,20 +298,27 @@ export function EventBannerManager({
 
   return (
     <Card>
-      <div role="region" aria-labelledby={headingId} className="flex flex-col gap-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
+      <div
+        role="region"
+        aria-labelledby={headingId}
+        className="ui-flex-col ui-gap-4"
+      >
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
           <div>
-            <h2 id={headingId} className="section-title mb-0">
+            <h2
+              id={headingId}
+              className="ui-m-0 text-lg font-semibold leading-heading text-text-strong"
+            >
               Ảnh bìa sự kiện (16:9)
             </h2>
-            <p className="text-xs text-subtle mt-1 mb-0">
-              Định dạng JPEG, PNG hoặc WebP • Tối đa 5 MiB • Tối thiểu 320×180 pixel. Ảnh bìa lưu
-              ngay khi tải lên hoặc xóa.
+            <p className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
+              Định dạng JPEG, PNG hoặc WebP • Tối đa 5 MiB • Tối thiểu 320×180
+              pixel. Ảnh bìa lưu ngay khi tải lên hoặc xóa.
             </p>
           </div>
           {event.banner ? (
-            <span className="text-xs text-muted tabular-nums">
-              {event.banner.width}×{event.banner.height} px •{' '}
+            <span className="text-xs text-text-muted tabular-nums">
+              {event.banner.width}×{event.banner.height} px •{" "}
               {formatFileSize(event.banner.size_bytes)}
             </span>
           ) : null}
@@ -347,23 +369,20 @@ export function EventBannerManager({
           />
         )}
 
-        <div className="field">
-          <label className="field-label" htmlFor={fileInputId}>
-            Chọn tệp ảnh bìa
-          </label>
-          <input
+        <div className="ui-flex-col ui-gap-2">
+          <Label htmlFor={fileInputId}>Chọn tệp ảnh bìa</Label>
+          <Input
             ref={inputRef}
             id={fileInputId}
             type="file"
             accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-            className="input"
             disabled={busy}
             onChange={(e) => void handleFileChange(e)}
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             {selectedFile ? (
               <>
                 <Button

@@ -1,8 +1,9 @@
-import { Button } from '../ui/Button';
-import { Card } from '../ui/Card';
-import { TextareaField } from '../ui/FormFields';
-import { Modal } from '../ui/Modal';
-import type { AdminUserDetailView, UserRole } from '../../types/api';
+import { Button } from "../ui/Button";
+import { NativeSelect } from "../ui/NativeSelect";
+import { Card } from "../ui/Card";
+import { TextareaField } from "../ui/FormFields";
+import { Modal } from "../ui/Modal";
+import type { AdminUserDetailView, UserRole } from "../../types/api";
 
 export function UserRoleStatusCard({
   detail,
@@ -40,45 +41,51 @@ export function UserRoleStatusCard({
   return (
     <>
       <Card>
-        <h2 className="section-title">Quản trị vai trò &amp; trạng thái tài khoản</h2>
-        <div className="flex flex-col gap-4">
-          <div className="field">
-            <label className="field-label" htmlFor="detail-user-role">
+        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+          Quản trị vai trò &amp; trạng thái tài khoản
+        </h2>
+        <div className="ui-flex-col ui-gap-4">
+          <div className="ui-flex-col ui-gap-2">
+            <label
+              className="text-sm font-medium text-text-default"
+              htmlFor="detail-user-role"
+            >
               Vai trò toàn cục
             </label>
-            <select
+            <NativeSelect
               id="detail-user-role"
               aria-label={`Vai trò của ${detail.name}`}
-              className="select"
               value={detail.role}
               disabled={isSelf || isDeactivated || roleBusy}
               title={
                 isSelf
-                  ? 'Không thể tự đổi vai trò của chính mình'
+                  ? "Không thể tự đổi vai trò của chính mình"
                   : isDeactivated
-                    ? 'Không thể đổi vai trò của tài khoản đã đóng'
-                    : 'Đổi vai trò người dùng'
+                    ? "Không thể đổi vai trò của tài khoản đã đóng"
+                    : "Đổi vai trò người dùng"
               }
               onChange={(e) => onRoleChange(e.target.value as UserRole)}
             >
               <option value="user">Thành viên (user)</option>
               <option value="admin">Quản trị viên (admin)</option>
-            </select>
+            </NativeSelect>
             {isSelf ? (
-              <span className="field-hint">Bạn không thể tự thay đổi vai trò của chính mình.</span>
+              <span className="text-xs text-text-muted">
+                Bạn không thể tự thay đổi vai trò của chính mình.
+              </span>
             ) : isDeactivated ? (
-              <span className="field-hint">
+              <span className="text-xs text-text-muted">
                 Không thể thay đổi vai trò của tài khoản đã tự đóng.
               </span>
             ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             {canChangeStatus ? (
-              detail.status === 'active' ? (
+              detail.status === "active" ? (
                 <Button
                   variant="destructive-outline"
-                  size="sm"
+                  size="lg"
                   disabled={statusBusy}
                   onClick={onOpenSuspend}
                 >
@@ -87,7 +94,7 @@ export function UserRoleStatusCard({
               ) : (
                 <Button
                   variant="primary"
-                  size="sm"
+                  size="lg"
                   loading={statusBusy}
                   disabled={statusBusy}
                   onClick={onReactivate}
@@ -98,10 +105,10 @@ export function UserRoleStatusCard({
             ) : (
               <span className="text-xs text-subtle">
                 {isSelf
-                  ? 'Không thể tự khóa tài khoản của chính mình.'
+                  ? "Không thể tự khóa tài khoản của chính mình."
                   : isDeactivated
-                    ? 'Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn và không thể kích hoạt lại.'
-                    : 'Không thể khóa hoặc mở khóa tài khoản Admin khác qua giao diện.'}
+                    ? "Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn và không thể kích hoạt lại."
+                    : "Không thể khóa hoặc mở khóa tài khoản Admin khác qua giao diện."}
               </span>
             )}
           </div>
