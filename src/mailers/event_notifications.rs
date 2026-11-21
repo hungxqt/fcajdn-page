@@ -32,6 +32,9 @@ static attendee_application_received: Dir<'_> = include_dir!(
 static attendee_application_reviewed: Dir<'_> = include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_application_reviewed"
 );
+static attendee_registration_revoked: Dir<'_> = include_dir!(
+    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_registration_revoked"
+);
 static waitlist_joined: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/waitlist_joined");
 static waitlist_promoted: Dir<'_> =
@@ -423,6 +426,24 @@ impl EventNotificationMailer {
         render_from_dir(
             settings,
             &attendee_application_reviewed,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
+    pub fn build_attendee_registration_revoked(
+        settings: &AppSettings,
+        input: &AttendeeApplicationReceivedMail<'_>,
+    ) -> Result<Email, AppError> {
+        let frontend = settings.frontend_url.trim_end_matches('/');
+        let mut context = Context::new();
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("event", &json!({ "title": input.event_title }));
+        context.insert("registration_url", &format!("{frontend}/me/participations"));
+        render_from_dir(
+            settings,
+            &attendee_registration_revoked,
             &context,
             input.to,
             input.email_pid,

@@ -15,6 +15,7 @@ use crate::{
     models::event_participations::{self, RegistrationStatus},
 };
 
+mod admin_actions;
 mod apply;
 mod cancel;
 mod finalize;
@@ -22,6 +23,7 @@ mod queries;
 mod review;
 mod validation;
 
+pub use admin_actions::{manual_add, revoke};
 pub(crate) use apply::check_curated_attendee_conflicts;
 pub use apply::{apply, apply_in_tx, apply_in_tx_with_outbox};
 pub(crate) use cancel::deactivate_attendee_participation_in_tx;

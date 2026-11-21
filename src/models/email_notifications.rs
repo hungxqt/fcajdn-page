@@ -14,6 +14,7 @@ use crate::errors::AppError;
 pub const TYPE_EVENT_PUBLISHED: &str = "event_published";
 pub const TYPE_ATTENDEE_APPLICATION_RECEIVED: &str = "attendee_application_received";
 pub const TYPE_ATTENDEE_APPLICATION_REVIEWED: &str = "attendee_application_reviewed";
+pub const TYPE_ATTENDEE_REGISTRATION_REVOKED: &str = "attendee_registration_revoked";
 pub const TYPE_WAITLIST_JOINED: &str = "waitlist_joined";
 pub const TYPE_WAITLIST_PROMOTED: &str = "waitlist_promoted";
 pub const TYPE_SPEAKER_FALLBACK_UNAVAILABLE: &str = "speaker_fallback_unavailable";
@@ -35,6 +36,7 @@ pub enum EmailNotificationType {
     EventPublished,
     AttendeeApplicationReceived,
     AttendeeApplicationReviewed,
+    AttendeeRegistrationRevoked,
     WaitlistJoined,
     WaitlistPromoted,
     SpeakerFallbackUnavailable,
@@ -51,10 +53,11 @@ pub enum EmailNotificationType {
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
+        Self::AttendeeRegistrationRevoked,
         Self::WaitlistJoined,
         Self::WaitlistPromoted,
         Self::SpeakerFallbackUnavailable,
@@ -76,6 +79,7 @@ impl EmailNotificationType {
             Self::EventPublished => TYPE_EVENT_PUBLISHED,
             Self::AttendeeApplicationReceived => TYPE_ATTENDEE_APPLICATION_RECEIVED,
             Self::AttendeeApplicationReviewed => TYPE_ATTENDEE_APPLICATION_REVIEWED,
+            Self::AttendeeRegistrationRevoked => TYPE_ATTENDEE_REGISTRATION_REVOKED,
             Self::WaitlistJoined => TYPE_WAITLIST_JOINED,
             Self::WaitlistPromoted => TYPE_WAITLIST_PROMOTED,
             Self::SpeakerFallbackUnavailable => TYPE_SPEAKER_FALLBACK_UNAVAILABLE,
@@ -101,6 +105,7 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_PUBLISHED => Ok(Self::EventPublished),
             TYPE_ATTENDEE_APPLICATION_RECEIVED => Ok(Self::AttendeeApplicationReceived),
             TYPE_ATTENDEE_APPLICATION_REVIEWED => Ok(Self::AttendeeApplicationReviewed),
+            TYPE_ATTENDEE_REGISTRATION_REVOKED => Ok(Self::AttendeeRegistrationRevoked),
             TYPE_WAITLIST_JOINED => Ok(Self::WaitlistJoined),
             TYPE_WAITLIST_PROMOTED => Ok(Self::WaitlistPromoted),
             TYPE_SPEAKER_FALLBACK_UNAVAILABLE => Ok(Self::SpeakerFallbackUnavailable),
@@ -335,6 +340,13 @@ pub fn parse_attendee_application_dedupe_key(
             let id = id_str.parse::<i64>().ok()?;
             let decision = dec_str.parse::<ApplicationDecision>().ok()?;
             Some((id, Some(decision)))
+        }
+        TYPE_ATTENDEE_REGISTRATION_REVOKED => {
+            let id = dedupe_key
+                .strip_prefix("attendee_registration_revoked:")?
+                .parse::<i64>()
+                .ok()?;
+            Some((id, None))
         }
         _ => None,
     }
@@ -682,7 +694,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 16);
+        assert_eq!(EmailNotificationType::ALL.len(), 17);
         assert!("newsletter".parse::<EmailNotificationType>().is_err());
 
         assert_eq!(

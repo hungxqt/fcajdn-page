@@ -507,6 +507,18 @@ fn build_preview_email(
                     },
                 )
             }
+            EmailNotificationType::AttendeeRegistrationRevoked => {
+                EventNotificationMailer::build_attendee_registration_revoked(
+                    settings,
+                    &AttendeeApplicationReceivedMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_title,
+                        fallback_source: false,
+                    },
+                )
+            }
         },
     }
 }
@@ -1210,6 +1222,16 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
             };
             Ok(attendee_application_reviewed_dedupe_key(app.id, decision))
         }
+        EmailNotificationType::AttendeeRegistrationRevoked => {
+            let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
+            if part.status != "rejected"
+                || part.cancelled_by.as_deref() != Some("admin")
+                || part.cancelled_from_status.as_deref() != Some("registered")
+            {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+            Ok(format!("attendee_registration_revoked:{}", app.id))
+        }
         EmailNotificationType::WaitlistJoined => {
             let (part, app) = find_latest_attendee_with_app(db, event.id, user.id).await?;
             if part.status != "waitlisted" {
@@ -1602,6 +1624,7 @@ async fn validate_existing_row_eligibility(
         }
         EmailNotificationType::AttendeeApplicationReceived
         | EmailNotificationType::AttendeeApplicationReviewed
+        | EmailNotificationType::AttendeeRegistrationRevoked
         | EmailNotificationType::WaitlistJoined
         | EmailNotificationType::WaitlistPromoted => {
             let app_id_and_dec =
@@ -1634,6 +1657,14 @@ async fn validate_existing_row_eligibility(
                 }
                 (EmailNotificationType::AttendeeApplicationReviewed, Some(dec)) => {
                     if part.status != dec.expected_participation_status() {
+                        return Err(AppError::ParticipationStatusMismatch);
+                    }
+                }
+                (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
+                    if part.status != "rejected"
+                        || part.cancelled_by.as_deref() != Some("admin")
+                        || part.cancelled_from_status.as_deref() != Some("registered")
+                    {
                         return Err(AppError::ParticipationStatusMismatch);
                     }
                 }
@@ -1839,7 +1870,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 16);
+        assert_eq!(EmailNotificationType::ALL.len(), 17);
 
         for notif_type in EmailNotificationType::ALL {
             let parsed = ManualEmailKind::parse(notif_type.as_str())

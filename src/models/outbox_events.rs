@@ -22,6 +22,7 @@ pub const EVENT_PUBLISHED: &str = "event.published";
 pub const ATTENDEE_APPLICATION_RECEIVED: &str = "attendee_application.received";
 /// Event type for attendee application reviewed notifications (`ck_outbox_events_type`).
 pub const ATTENDEE_APPLICATION_REVIEWED: &str = "attendee_application.reviewed";
+pub const ATTENDEE_REGISTRATION_REVOKED: &str = "attendee_registration.revoked";
 /// Event type for an attendee joining the waiting list (`ck_outbox_events_type`, v1.7).
 pub const WAITLIST_JOINED: &str = "waitlist.joined";
 /// Event type for a waiting-list row promoted to `pending` (`ck_outbox_events_type`, v1.7).
@@ -330,6 +331,13 @@ RETURNING id",
         insert_attendee_application_reviewed(db, application_id, decision).await
     }
 
+    pub async fn insert_attendee_registration_revoked<C: ConnectionTrait>(
+        db: &C,
+        application_id: i64,
+    ) -> Result<Option<i64>, DbErr> {
+        insert_attendee_registration_revoked(db, application_id).await
+    }
+
     /// Insert a `waitlist.joined` outbox row (`ON CONFLICT DO NOTHING`).
     pub async fn insert_waitlist_joined<C: ConnectionTrait>(
         db: &C,
@@ -401,6 +409,26 @@ RETURNING id",
             application_id.into(),
             dedupe_key.into(),
             decision.as_str().into(),
+        ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+pub async fn insert_attendee_registration_revoked<C: ConnectionTrait>(
+    db: &C,
+    application_id: i64,
+) -> Result<Option<i64>, DbErr> {
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
+VALUES ($1::text, $2::text, $3::bigint, $4::text, jsonb_build_object('application_id', $3::bigint))
+ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
+        vec![
+            ATTENDEE_REGISTRATION_REVOKED.into(),
+            AGGREGATE_ATTENDEE_APPLICATION.into(),
+            application_id.into(),
+            format!("attendee_registration_revoked:{application_id}").into(),
         ],
     ))
     .await?
