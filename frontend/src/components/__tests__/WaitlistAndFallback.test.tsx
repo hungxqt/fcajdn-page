@@ -154,8 +154,8 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
 
     expect(await screen.findByText(/at position #3/i)).toBeInTheDocument();
     expect(posts).toEqual([{ url: '/api/v1/events/ev-1/waitlist', body: { reason: REASON } }]);
-    expect((await screen.findAllByText(/does not guarantee you can attend/i)).length).toBeGreaterThan(0);
-    expect((await screen.findAllByText(/position 3 on the waitlist/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/does not guarantee attendance/i)).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(/Your waitlist position is 3/i)).length).toBeGreaterThan(0);
     expect(screen.getAllByRole('button', { name: /Leave waitlist/i }).length).toBeGreaterThan(0);
   }, 10000);
 
@@ -196,7 +196,7 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
     fireEvent.change(reason, { target: { value: REASON } });
     fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
-    expect(await screen.findByText(/just filled up or has a waitlist/i)).toBeInTheDocument();
+    expect(await screen.findByText(/event just filled up or already has a waitlist/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Reason for attending/i)).toHaveValue(REASON);
     fireEvent.click(screen.getByRole('button', { name: /Join waitlist/i }));
     await waitFor(() => expect(posted).toEqual([`apply:${REASON}`, `waitlist:${REASON}`]));
@@ -236,27 +236,27 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
     fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
     const checkbox = await screen.findByRole('checkbox', { name: /rejected/i });
     expect(checkbox).not.toBeChecked();
-    expect(screen.queryByLabelText(/Fallback attendance reason/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Attendee fallback reason/i)).not.toBeInTheDocument();
 
     fireEvent.click(checkbox);
     fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
-    expect(await screen.findByText(/Enter your reason for attending/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Enter why you want to attend this event/i)).toBeInTheDocument();
     expect(body).toBeNull();
 
-    fireEvent.change(screen.getByLabelText(/Fallback attendance reason/i), {
+    fireEvent.change(screen.getByLabelText(/Attendee fallback reason/i), {
       target: { value: REASON },
     });
     fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
-    const consent = await screen.findByRole('checkbox', { name: /confirm the information above is accurate/i });
-    for (const label of ['Topic', 'Description', 'Tags', 'Duration', 'Speaker profile', 'Slide sharing', 'Attendee fallback', 'Notes for organizers']) {
+    const consent = await screen.findByRole('checkbox', { name: /I confirm that this information is accurate/i });
+    for (const label of ['Topic', 'Description', 'Tags', 'Duration', 'Speaker profile', 'Share slides', 'Attendee fallback', 'Notes to organizers']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(consent).not.toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: /^Submit proposal$/i }));
-    expect(await screen.findByText(/confirm before submitting/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Submit a talk$/i }));
+    expect(await screen.findByText(/Confirm the information before submitting/i)).toBeInTheDocument();
     expect(body).toBeNull();
     fireEvent.click(consent);
-    fireEvent.click(screen.getByRole('button', { name: /^Submit proposal$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Submit a talk$/i }));
     expect(await screen.findByText('submission page')).toBeInTheDocument();
     expect(body).toMatchObject({
       topic_title: 'Rust in production',
@@ -326,7 +326,7 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('Waitlisted')).toBeInTheDocument();
-    expect(screen.getByText(/does not guarantee you can attend/i)).toBeInTheDocument();
+    expect(screen.getByText(/place is not guaranteed while you are waitlisted/i)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /View registration application/i })).toHaveAttribute(
       'href',
       '/me/participations',
@@ -389,17 +389,17 @@ describe('v1.7 Waiting List & Attendee Fallback', () => {
     const promoteButtons = screen.getAllByRole('button', { name: /Move to review/i });
     expect(promoteButtons[1]).toBeDisabled();
     fireEvent.click(promoteButtons[0]);
-    expect(await screen.findByText(/spot is not confirmed/i)).toBeInTheDocument();
+    expect(await screen.findByText(/does not reserve a place/i)).toBeInTheDocument();
     expect(calls[0]).toEqual({ url: '/api/v1/admin/waitlist/w1/promote', body: {} });
 
     fireEvent.click(screen.getByRole('button', { name: /Priority override/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Confirm priority/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm override/i }));
     expect(await screen.findByText(/Enter a priority override reason/i)).toBeInTheDocument();
     expect(calls).toHaveLength(1);
     fireEvent.change(screen.getByLabelText(/Priority override reason/i), {
       target: { value: 'Khách mời đặc biệt' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Confirm priority/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm override/i }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[1]).toEqual({
       url: '/api/v1/admin/waitlist/w2/promote',

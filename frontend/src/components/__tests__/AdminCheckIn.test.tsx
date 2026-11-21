@@ -317,7 +317,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     fireEvent.submit(input.closest('form')!);
 
     expect(await screen.findByText('Checked in')).toBeInTheDocument();
-    expect(within(screen.getByRole('status')).getByText(/20\/12\/2026, 08:15/)).toBeInTheDocument();
+    expect(within(screen.getByRole('status')).getByText(/12\/20\/2026, 08:15 AM/)).toBeInTheDocument();
 
     // Unknown / wrong-event ticket shows generic error without leaking another event/person
     fireEvent.change(input, { target: { value: 'FFFF-FFFF-FFFF-FFFF-FFFF' } });
