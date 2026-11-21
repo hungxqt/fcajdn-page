@@ -1,113 +1,124 @@
-import { AlertCircle, Search } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import { AlertCircle, CalendarDays, Search } from 'lucide-react';
 import { Badge } from '../../../components/ui/Card';
 import { Button } from '../../../components/ui/Button';
 import { EmptyState, LoadingState } from '../../../components/ui/Feedback';
+import { Input } from '../../../components/ui/Input';
+import { NativeSelect } from '../../../components/ui/NativeSelect';
 import { Pagination } from '../../../components/ui/Pagination';
 import { eventStatusBadgeTone, eventStatusLabel, formatDateRange } from '../../../lib/format';
 import type { EventStatus } from '../../../types/api';
 import type { AdminCheckInModel } from './useAdminCheckIn';
 
 export function EventChooser({ model }: { model: AdminCheckInModel }) {
-  const { selectedEvent, selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput, statusFilter,
-    setStatusFilter, eventsResult, eventsLoading, eventsError, setEventsPage, handleSelectEvent } = model;
-  return (
-<>
-      {/* 1. Event Chooser */}
-      <section className="checkin-card" aria-labelledby="checkin-event-chooser-heading">
-        <div className="checkin-section-header">
-          <h2 id="checkin-event-chooser-heading" className="checkin-section-title">
-            1. Sự kiện
-          </h2>
-          {selectedEvent ? (
-            <Button
-              variant="secondary"
-              className="checkin-btn-compact"
-              onClick={() => setChooserOpen((prev) => !prev)}
-            >
-              {chooserOpen ? 'Thu gọn danh sách' : 'Đổi sự kiện'}
-            </Button>
-          ) : null}
+  const { selectedEvent, selectedEventId, chooserOpen, setChooserOpen, searchInput, setSearchInput,
+    statusFilter, setStatusFilter, eventsResult, eventsLoading, eventsError, setEventsPage,
+    handleSelectEvent } = model;
+  const chooserSearchRef = useRef<HTMLInputElement | null>(null);
+  const selectedSummaryRef = useRef<HTMLElement | null>(null);
+  const previousChooserOpenRef = useRef(chooserOpen);
+  const focusSummaryPendingRef = useRef(false);
+
+  useEffect(() => {
+    const wasOpen = previousChooserOpenRef.current;
+    previousChooserOpenRef.current = chooserOpen;
+    if (!chooserOpen && wasOpen) {
+      focusSummaryPendingRef.current = true;
+    }
+    const timer = window.setTimeout(() => {
+      if (chooserOpen && !wasOpen && selectedEvent) {
+        focusSummaryPendingRef.current = false;
+        chooserSearchRef.current?.focus();
+      }
+      if (!chooserOpen && selectedEvent && focusSummaryPendingRef.current) {
+        focusSummaryPendingRef.current = false;
+        selectedSummaryRef.current?.focus();
+      }
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [chooserOpen, selectedEvent]);
+
+  if (selectedEvent && !chooserOpen) {
+    return (
+      <section ref={selectedSummaryRef} tabIndex={-1} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-label="Sự kiện đang check-in">
+        <div className="min-w-0 ui-flex-1">
+          <p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-subtle">Sự kiện đang chọn</p>
+          <p className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">{selectedEvent.title}</p>
         </div>
-
-        {chooserOpen ? (
-          <>
-            <div className="checkin-chooser-filters">
-              <div className="checkin-search-wrap">
-                <Search size={16} className="checkin-search-icon" aria-hidden="true" />
-                <input
-                  type="search"
-                  aria-label="Tìm kiếm sự kiện check-in"
-                  className="input checkin-control checkin-search-input"
-                  placeholder="Tìm theo tên sự kiện..."
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                />
-              </div>
-
-              <select
-                aria-label="Lọc trạng thái sự kiện"
-                className="select checkin-control"
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value as EventStatus | 'all');
-                  setEventsPage(1);
-                }}
-              >
-                <option value="all">Tất cả trạng thái</option>
-                <option value="published">Đang mở</option>
-                <option value="completed">Đã kết thúc</option>
-                <option value="cancelled">Đã hủy</option>
-                <option value="draft">Bản nháp</option>
-              </select>
-            </div>
-
-            {eventsError ? (
-              <div className="checkin-notice checkin-notice-error" role="alert">
-                <AlertCircle size={18} className="checkin-notice-icon" aria-hidden="true" />
-                <div className="checkin-notice-body">{eventsError}</div>
-              </div>
-            ) : null}
-
-            {eventsLoading && !eventsResult ? (
-              <LoadingState label="Đang tải danh sách sự kiện..." />
-            ) : !eventsResult || eventsResult.data.length === 0 ? (
-              <EmptyState
-                title="Không tìm thấy sự kiện phù hợp"
-                description="Thử từ khóa khác hoặc điều chỉnh bộ lọc trạng thái sự kiện."
-              />
-            ) : (
-              <>
-                <div className="checkin-event-list">
-                  {eventsResult.data.map((ev) => {
-                    const isSelected = ev.id === selectedEventId;
-                    return (
-                      <button
-                        key={ev.id}
-                        type="button"
-                        aria-label={`Chọn ${ev.title}`}
-                        aria-pressed={isSelected}
-                        className={`checkin-event-option ${isSelected ? 'selected' : ''}`}
-                        onClick={() => handleSelectEvent(ev.id)}
-                      >
-                        <div className="checkin-event-option-info">
-                          <span className="checkin-event-option-title">{ev.title}</span>
-                          <span className="checkin-event-option-meta tabular-nums">
-                            {formatDateRange(ev.starts_at, ev.ends_at)}
-                          </span>
-                        </div>
-                        <Badge tone={eventStatusBadgeTone(ev.status)}>
-                          {eventStatusLabel(ev.status)}
-                        </Badge>
-                      </button>
-                    );
-                  })}
-                </div>
-                <Pagination meta={eventsResult.meta} onPageChange={setEventsPage} />
-              </>
-            )}
-          </>
-        ) : null}
+        <Button variant="outline" size="lg" onClick={() => setChooserOpen(true)}>Đổi sự kiện</Button>
       </section>
-</>
+    );
+  }
+
+  return (
+    <section className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-labelledby="checkin-event-chooser-heading">
+      <div className="ui-flex ui-items-start ui-justify-between ui-gap-4">
+        <div>
+          <h2 id="checkin-event-chooser-heading" className="ui-m-0 text-lg ui-font-semibold text-text-strong">Chọn sự kiện</h2>
+          <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Chọn đúng sự kiện trước khi mở camera hoặc nhập mã vé.</p>
+        </div>
+        {selectedEvent ? <Button variant="secondary" onClick={() => setChooserOpen(false)}>Thu gọn</Button> : null}
+      </div>
+
+      <div className="grid gap-x-4 gap-y-3 md:grid-cols-2">
+        <label className="relative block">
+          <span className="sr-only">Tìm kiếm sự kiện check-in</span>
+          <Search className="pointer-events-none absolute left-4 top-1/2 size-ext-16 -translate-y-1/2 text-text-subtle" aria-hidden="true" />
+          <Input ref={chooserSearchRef} type="search" className="min-h-control-lg pl-8" placeholder="Tìm theo tên sự kiện..." value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
+        </label>
+        <NativeSelect
+          aria-label="Lọc trạng thái sự kiện"
+          className="min-h-control-lg w-full md:w-auto"
+          value={statusFilter}
+          onChange={(event) => { setStatusFilter(event.target.value as EventStatus | 'all'); setEventsPage(1); }}
+        >
+          <option value="all">Tất cả trạng thái</option>
+          <option value="published">Đang mở</option>
+          <option value="completed">Đã kết thúc</option>
+          <option value="cancelled">Đã hủy</option>
+          <option value="draft">Bản nháp</option>
+        </NativeSelect>
+      </div>
+
+      {eventsError ? (
+        <div className="ui-flex ui-gap-3 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-4 ui-text-sm text-status-error-text" role="alert">
+          <AlertCircle className="size-6 shrink-0" aria-hidden="true" /><span>{eventsError}</span>
+        </div>
+      ) : null}
+
+      {eventsLoading && !eventsResult ? <LoadingState label="Đang tải danh sách sự kiện..." /> : !eventsResult || eventsResult.data.length === 0 ? (
+        <EmptyState title="Không tìm thấy sự kiện phù hợp" description="Thử từ khóa khác hoặc điều chỉnh bộ lọc trạng thái sự kiện." />
+      ) : (
+        <>
+          <div className="ui-flex ui-flex-col ui-gap-2">
+            {eventsResult.data.map((event) => {
+              const selected = event.id === selectedEventId;
+              return (
+                <button
+                  key={event.id}
+                  type="button"
+                  aria-label={`Chọn ${event.title}`}
+                  aria-pressed={selected}
+                  data-slot="event-option"
+                  className="ui-flex min-h-control-lg w-full appearance-none ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-4 text-left font-sans text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"
+                  data-selected={selected}
+                  onClick={() => handleSelectEvent(event.id)}
+                >
+                  <span className="ui-flex min-w-0 ui-flex-1 ui-items-center ui-gap-3">
+                    <CalendarDays className="size-6 shrink-0 text-text-muted" aria-hidden="true" />
+                    <span className="min-w-0">
+                      <span className="block truncate ui-font-semibold text-text-strong" title={event.title}>{event.title}</span>
+                      <span className="block font-mono ui-text-xs tabular-nums text-text-muted">{formatDateRange(event.starts_at, event.ends_at)}</span>
+                    </span>
+                  </span>
+                  <Badge tone={eventStatusBadgeTone(event.status)}>{eventStatusLabel(event.status)}</Badge>
+                </button>
+              );
+            })}
+          </div>
+          <Pagination meta={eventsResult.meta} buttonSize="lg" onPageChange={setEventsPage} />
+        </>
+      )}
+    </section>
   );
 }

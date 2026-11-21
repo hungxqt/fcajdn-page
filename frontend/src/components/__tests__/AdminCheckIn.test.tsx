@@ -304,8 +304,13 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
         { method: 'manual', ticket_id: '00129C10BD63E08452AC' },
       ]);
     });
-    expect(await screen.findByText('Check-in thành công')).toBeInTheDocument();
+    const successHeading = await screen.findByText('Check-in thành công');
+    expect(successHeading).toBeInTheDocument();
+    await waitFor(() => expect(successHeading.closest('section')).toHaveFocus());
     expect(screen.getAllByText('Lê Minh Khoa').length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Quét mã tiếp theo' }));
+    await waitFor(() => expect(input).toHaveFocus());
 
     // Duplicate submission shows Đã check-in with original time
     fireEvent.change(input, { target: { value: '00129C10BD63E08452AC' } });
@@ -638,6 +643,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Đổi sự kiện/i }));
     fireEvent.click(await screen.findByRole('button', { name: /Chọn Event Beta/i }));
     expect(await screen.findByRole('heading', { name: 'Event Beta' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText('Sự kiện đang check-in')).toHaveFocus());
     expect(await screen.findByText('Người Của Beta')).toBeInTheDocument();
 
     // Late history response from Event Alpha arrives -> must NOT overwrite Event Beta

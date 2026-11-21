@@ -106,14 +106,11 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
   });
 
   it('does not request camera until clicking Bật camera, explains local QR decoding, configures playsInline + muted + environment camera, and handles permission denial with recoverable restart', async () => {
-    installMediaDevicesStub();
+    const media = installMediaDevicesStub();
     const onDecoded = vi.fn();
 
-    // First attempt rejects with NotAllowedError
-    scannerMocks.setNextStartImpl(async () => {
-      const err = new DOMException('Permission denied', 'NotAllowedError');
-      throw err;
-    });
+    // The app probes getUserMedia itself so qr-scanner cannot swallow a real denial.
+    media.getUserMedia.mockRejectedValueOnce(new DOMException('Permission denied', 'NotAllowedError'));
 
     const { container } = render(<QrScannerPanel enabled={true} onDecoded={onDecoded} />);
 
@@ -128,21 +125,20 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
 
     // Click Bật camera -> permission denied -> concise explanation, no repeated auto-prompts
     fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
-    expect(await screen.findByText(/Quyền truy cập camera đã bị từ chối/i)).toBeInTheDocument();
+    expect(await screen.findByText('Cần quyền camera để quét QR. Bạn có thể nhập mã vé thủ công.')).toBeInTheDocument();
+    expect(scannerMocks.instances).toHaveLength(0);
+    expect(media.getUserMedia).toHaveBeenCalledTimes(1);
+
+    // Recoverable restart: next click succeeds
+    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
     expect(scannerMocks.instances).toHaveLength(1);
-    expect(scannerMocks.instances[0].destroy).toHaveBeenCalledTimes(1);
+    expect(scannerMocks.instances[0].start).toHaveBeenCalledTimes(1);
     expect(scannerMocks.instances[0].options).toMatchObject({
       preferredCamera: 'environment',
       returnDetailedScanResult: true,
       maxScansPerSecond: 5,
     });
-
-    // Recoverable restart: next click succeeds
-    scannerMocks.setNextStartImpl(null);
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
-    expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
-    expect(scannerMocks.instances).toHaveLength(2);
-    expect(scannerMocks.instances[1].start).toHaveBeenCalledTimes(1);
   });
 
   it('handles unsupported camera and insecure context gracefully without breaking manual flow', async () => {
@@ -437,7 +433,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     expect(screen.getByText('Hoàng Minh')).toBeInTheDocument();
 
     // Resume scanner, then switch to manual mode -> destroys active scanner
-    fireEvent.click(screen.getByRole('button', { name: /Quét vé tiếp theo/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét mã tiếp theo/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
     const inst2 = scannerMocks.instances[1];
 

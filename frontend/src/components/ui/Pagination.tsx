@@ -1,13 +1,15 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Button } from './Button';
+import { Button, type ButtonSize } from './Button';
 import type { PageMeta } from '../../types/api';
 
 export function Pagination({
   meta,
   onPageChange,
+  buttonSize = 'sm',
 }: {
   meta: PageMeta;
   onPageChange: (nextPage: number) => void;
+  buttonSize?: ButtonSize;
 }) {
   if (meta.total_pages <= 1) return null;
   return (
@@ -21,7 +23,7 @@ export function Pagination({
       <div className="flex items-center gap-2">
         <Button
           variant="outline"
-          size="sm"
+          size={buttonSize}
           disabled={meta.page <= 1}
           onClick={() => onPageChange(meta.page - 1)}
         >
@@ -30,7 +32,7 @@ export function Pagination({
         </Button>
         <Button
           variant="outline"
-          size="sm"
+          size={buttonSize}
           disabled={meta.page >= meta.total_pages}
           onClick={() => onPageChange(meta.page + 1)}
         >
