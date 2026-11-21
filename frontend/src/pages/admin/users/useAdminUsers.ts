@@ -133,7 +133,7 @@ export function useAdminUsers() {
   const handleSuspend = async () => {
     if (!selectedUser) return;
     if (!suspendReason.trim()) {
-      setSuspendErr('Vui lòng nhập lý do khóa tài khoản.');
+      setSuspendErr('Enter a reason for suspending the account.');
       return;
     }
     setSuspendErr(null);
@@ -205,7 +205,7 @@ export function useAdminUsers() {
       );
       mutationSeqRef.current += 1;
       setActionSuccessMsg(
-        `Đã đổi vai trò của ${updated.name} thành ${updated.role === 'admin' ? 'Admin' : 'User'}.`,
+        `Changed role for ${updated.name} to ${updated.role === 'admin' ? 'Admin' : 'User'}.`,
       );
       setResult((prev) =>
         prev
@@ -296,7 +296,7 @@ export function useAdminUsers() {
         });
       }
       setVerifyTarget(null);
-      setActionSuccessMsg(`Đã xác minh tài khoản cho ${updated.name} (${updated.email}).`);
+      setActionSuccessMsg(`Verified account for ${updated.name} (${updated.email}).`);
       window.setTimeout(() => {
         if (verifyTriggerRef.current?.isConnected) {
           verifyTriggerRef.current.focus();

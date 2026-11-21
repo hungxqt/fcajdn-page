@@ -68,7 +68,7 @@ export function AdminFilterBar({
 }) {
   return (
     <section
-      aria-label="Bộ lọc"
+      aria-label="Filters"
       className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card"
       data-slot="admin-filter-bar"
     >
@@ -164,7 +164,7 @@ export function AdminMobileCard({
       {details ? (
         <details className="rounded-md border border-solid border-border-hairline bg-surface-muted px-4 py-3 text-sm text-text-muted">
           <summary className="ui-flex ui-items-center min-h-7 cursor-pointer font-medium text-text-default outline-none focus-visible:shadow-focus">
-            Xem thêm chi tiết
+            More details
           </summary>
           <div className="pt-3">{details}</div>
         </details>

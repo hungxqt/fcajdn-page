@@ -9,23 +9,23 @@ export function describeEventAdmissionAvailability(event: EventSummaryView): {
   if (event.status === 'draft') {
     return {
       hardBlocked: true,
-      notice: 'Sự kiện đang ở trạng thái bản nháp — chưa mở cổng check-in.',
+      notice: 'Event is a draft. Check-in is not open yet.',
     };
   }
   if (event.status === 'cancelled') {
     return {
       hardBlocked: true,
       notice:
-        'Sự kiện đã bị hủy — không thể thực hiện check-in mới.' +
-        ' Lịch sử điểm danh vẫn được lưu giữ bên dưới.',
+        'Event was canceled. New check-ins are not possible.' +
+        ' Check-in history is kept below.',
     };
   }
   if (event.status === 'completed') {
     return {
       hardBlocked: true,
       notice:
-        'Sự kiện đã kết thúc — cổng check-in đã đóng.' +
-        ' Bạn vẫn có thể xem lại lịch sử điểm danh.',
+        'Event has ended. Check-in is closed.' +
+        ' You can still review the check-in history.',
     };
   }
 
@@ -35,16 +35,16 @@ export function describeEventAdmissionAvailability(event: EventSummaryView): {
     return {
       hardBlocked: false,
       notice:
-        `Cổng check-in dự kiến mở lúc ${formatEventDateTime(opensAtIso)}` +
-        ' (2 giờ trước khi bắt đầu). Máy chủ đối chiếu theo giờ chuẩn UTC.',
+        `Check-in is scheduled to open at ${formatEventDateTime(opensAtIso)}` +
+        ' (2 hours before the start). The server checks against UTC.',
     };
   }
   if (closesAtIso && nowMs >= new Date(closesAtIso).getTime()) {
     return {
       hardBlocked: false,
       notice:
-        `Khung giờ check-in đã qua mốc kết thúc (${formatEventDateTime(closesAtIso)}).` +
-        ' Máy chủ sẽ từ chối lượt check-in mới.',
+        `The check-in window ended at ${formatEventDateTime(closesAtIso)}.` +
+        ' The server will reject new check-ins.',
     };
   }
   return { hardBlocked: false, notice: null };

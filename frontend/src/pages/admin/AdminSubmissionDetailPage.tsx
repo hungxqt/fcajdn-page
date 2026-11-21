@@ -16,11 +16,11 @@ export function AdminSubmissionDetailPage() {
   const { loading, submission, loadError } = controller;
 
   if (loading && !submission) {
-    return <LoadingState label="Đang tải hồ sơ đề xuất diễn giả..." />;
+    return <LoadingState label="Loading speaker proposal..." />;
   }
 
   if (loadError || !submission) {
-    return <Alert tone="destructive">{loadError || 'Không tìm thấy đề xuất.'}</Alert>;
+    return <Alert tone="destructive">{loadError || 'Proposal could not be found.'}</Alert>;
   }
 
   const derived = getSubmissionDetailDerived(controller, submission);
@@ -30,7 +30,7 @@ export function AdminSubmissionDetailPage() {
       <Button asChild size="sm" variant="outline" className="w-fit">
         <Link to="/admin/review">
           <ArrowLeft className="size-ext-16" aria-hidden="true" />
-          Quay lại hàng chờ
+          Back to queue
         </Link>
       </Button>
       <ApplicantInspectorPanel
@@ -38,11 +38,11 @@ export function AdminSubmissionDetailPage() {
         subtitle={submission.applicant.email}
         warning={submission.review_note ?? undefined}
         fields={[
-          { label: 'Chủ đề', value: `Bài nộp: ${submission.topic_title}` },
-          { label: 'Sự kiện', value: submission.event.title },
-          { label: 'Trạng thái', value: submission.effective_status || submission.status },
-          { label: 'Thẻ', value: submission.tags.length ? submission.tags.join(', ') : 'Không có thẻ' },
-          { label: 'Thời gian nộp', value: submission.submitted_at, mono: true },
+          { label: 'Topic', value: `Submission: ${submission.topic_title}` },
+          { label: 'Event', value: submission.event.title },
+          { label: 'Status', value: submission.effective_status || submission.status },
+          { label: 'Tags', value: submission.tags.length ? submission.tags.join(', ') : 'No tags' },
+          { label: 'Submitted', value: submission.submitted_at, mono: true },
         ]}
       />
       <SubmissionOverview controller={controller} derived={derived} />

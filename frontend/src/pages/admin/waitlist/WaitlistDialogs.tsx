@@ -39,12 +39,12 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
     setGrantFifoReason,
   } = c;
   const activeFilterSummary = [
-    eventId ? `Sự kiện: ${grantTargets?.[0]?.event_title ?? eventId}` : 'Mọi sự kiện',
-    `Vòng đời: ${lifecycle}`,
-    sourceType ? `Nguồn: ${sourceType}` : 'Mọi nguồn',
-    applicantStatus ? `Tài khoản: ${applicantStatus}` : 'Mọi tài khoản',
-    searchDraft.trim() ? `Tìm kiếm: ${searchDraft.trim()}` : null,
-    `Sắp xếp: ${sort}`,
+    eventId ? `Event: ${grantTargets?.[0]?.event_title ?? eventId}` : 'All events',
+    `Lifecycle: ${lifecycle}`,
+    sourceType ? `Source: ${sourceType}` : 'All sources',
+    applicantStatus ? `Account: ${applicantStatus}` : 'All accounts',
+    searchDraft.trim() ? `Search: ${searchDraft.trim()}` : null,
+    `Sort: ${sort}`,
   ].filter(Boolean).join(' · ');
   return (
     <>
@@ -52,14 +52,14 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
         open={dialog !== null}
         title={
           dialog?.kind === 'override'
-            ? 'Ưu tiên ngoại lệ (bỏ qua FIFO)'
-            : 'Từ chối mục danh sách chờ'
+            ? 'Priority override (skip FIFO)'
+            : 'Reject waitlist entry'
         }
         onClose={() => busyId === null && setDialog(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setDialog(null)} disabled={busyId !== null}>
-              Hủy
+              Cancel
             </Button>
             <Button
               type="submit"
@@ -67,7 +67,7 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
               variant={dialog?.kind === 'reject' ? 'destructive' : 'primary'}
               loading={busyId !== null}
             >
-              {dialog?.kind === 'override' ? 'Xác nhận ưu tiên' : 'Xác nhận từ chối'}
+              {dialog?.kind === 'override' ? 'Confirm override' : 'Confirm rejection'}
             </Button>
           </>
         }
@@ -75,13 +75,13 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
         <form id="waitlist-dialog-form" className="form-stack" onSubmit={submitDialog} noValidate>
           {dialog?.kind === 'override' ? (
             <Alert tone="warning">
-              Người này không đứng đầu danh sách chờ. Lý do sẽ được lưu vào nhật ký kiểm toán.{' '}
+              This person is not first on the waitlist. The reason is saved to the audit log.{' '}
               {PROMOTION_NOTICE}
             </Alert>
           ) : null}
           <TextareaField
             id="waitlist-dialog-text"
-            label={dialog?.kind === 'override' ? 'Lý do ưu tiên ngoại lệ' : 'Lý do từ chối'}
+            label={dialog?.kind === 'override' ? 'Priority override reason' : 'Rejection reason'}
             required
             rows={3}
             value={dialogText}
@@ -90,14 +90,14 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
               if (dialogError) setDialogError(null);
             }}
             error={dialogError ?? undefined}
-            hint={dialog?.kind === 'override' ? 'Từ 1 đến 500 ký tự.' : 'Từ 1 đến 1000 ký tự.'}
+            hint={dialog?.kind === 'override' ? 'From 1 to 500 characters.' : 'From 1 to 1000 characters.'}
           />
         </form>
       </Modal>
 
       <Modal
         open={overCapacityPrompt !== null}
-        title="Xác nhận chuyển vượt chỗ xem xét trống"
+        title="Confirm promotion beyond open review slots"
         onClose={() => busyId === null && setOverCapacityPrompt(null)}
         footer={
           <>
@@ -106,7 +106,7 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
               onClick={() => setOverCapacityPrompt(null)}
               disabled={busyId !== null}
             >
-              Hủy
+              Cancel
             </Button>
             <Button
               loading={busyId === 'batch'}
@@ -115,7 +115,7 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
                 void executePromoteNext(overCapacityPrompt.requestedCount, true)
               }
             >
-              Xác nhận chuyển vượt chỗ trống
+              Confirm promotion beyond open slots
             </Button>
           </>
         }
@@ -123,20 +123,20 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
         {overCapacityPrompt ? (
           <div className="form-stack">
             <Alert tone="warning">
-              Bạn đang yêu cầu chuyển <strong>{overCapacityPrompt.candidatePromoteCount}</strong>{' '}
-              ứng viên lên chờ duyệt, nhưng sự kiện hiện chỉ còn{' '}
-              <strong>{overCapacityPrompt.openGeneralReviewSlots}</strong> chỗ xem xét thường trống
-              (vượt <strong>{overCapacityPrompt.overCapacityCount}</strong> đơn so với số chỗ trống
-              hiện tại).
+              You are asking to move <strong>{overCapacityPrompt.candidatePromoteCount}</strong>{' '}
+              applicants to pending review, but the event currently has only{' '}
+              <strong>{overCapacityPrompt.openGeneralReviewSlots}</strong> general review slots open
+              (<strong>{overCapacityPrompt.overCapacityCount}</strong> more than the open slots
+              right now).
             </Alert>
             <p className="text-sm text-muted m-0">
               {overCapacityPrompt.baseCapacity !== null &&
                 overCapacityPrompt.generalRegisteredCount !== null ? (
                 <>
-                  Sức chứa thường hiện tại: {overCapacityPrompt.generalRegisteredCount}/
-                  {overCapacityPrompt.baseCapacity} đã xác nhận
+                  Current general capacity: {overCapacityPrompt.generalRegisteredCount}/
+                  {overCapacityPrompt.baseCapacity} confirmed
                   {overCapacityPrompt.eligibleGeneralPendingCount !== null
-                    ? ` · ${overCapacityPrompt.eligibleGeneralPendingCount} đơn đang chờ duyệt`
+                    ? ` · ${overCapacityPrompt.eligibleGeneralPendingCount} applications pending review`
                     : ''}
                   .{' '}
                 </>
@@ -149,14 +149,14 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
 
       <OutboxConfirmDialog
         open={grantTargets !== null}
-        action="cấp suất bổ sung đích danh"
+        action="allocate targeted extra slots"
         recipientCount={grantTargets?.length ?? 0}
         activeFilter={activeFilterSummary}
         recipients={(grantTargets ?? []).map((target) => target.user.name)}
         preview={EXTRA_SLOT_PENDING_NOTICE}
         error={grantFormError}
         busy={grantSubmitting}
-        finalLabel="Xác nhận cấp suất bổ sung"
+        finalLabel="Confirm extra slot"
         confirmForm="grant-extra-slots-form"
         onClose={() => !grantSubmitting && setGrantTargets(null)}
       >
@@ -169,7 +169,7 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
           {grantFormError ? <Alert tone="destructive">{grantFormError}</Alert> : null}
           {grantTargets ? (
             <div className="text-xs text-muted">
-              <strong>Ứng viên được chọn ({grantTargets.length}):</strong>{' '}
+              <strong>Selected applicants ({grantTargets.length}):</strong>{' '}
               {grantTargets
                 .map((t) =>
                   t.fifo_position ? `${t.user.name} (#${t.fifo_position})` : t.user.name,
@@ -180,10 +180,10 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
 
           <TextareaField
             id="grant-extra-reason"
-            label="Lý do cấp suất bổ sung"
+            label="Reason for allocating extra slot"
             required
             rows={3}
-            placeholder="VD: Bổ sung suất đại diện ban chủ nhiệm CLB đối tác..."
+            placeholder="e.g. Extra slot for a representative of the partner club board..."
             value={grantReason}
             onChange={(e) => {
               setGrantReason(e.target.value);
@@ -192,21 +192,21 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
               }
             }}
             error={grantFieldErrors.grant_reason || undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự (chỉ lưu nội bộ cho Admin kiểm toán, không gửi cho ứng viên)."
+            hint="Required, 1 to 500 characters (internal admin audit only, not sent to the applicant)."
           />
 
           {batchNeedsFifoOverride ? (
             <>
               <Alert tone="warning">
-                Lựa chọn hiện tại bỏ qua ít nhất một ứng viên hợp lệ đứng trước trong danh sách chờ.
-                Vui lòng nêu rõ lý do bỏ qua thứ tự FIFO để ghi vào nhật ký kiểm toán.
+                The current selection skips at least one eligible applicant ahead in the waitlist.
+                State the reason for skipping the FIFO order so it can be recorded in the audit log.
               </Alert>
               <TextareaField
                 id="grant-fifo-override-reason"
-                label="Lý do bỏ qua thứ tự FIFO"
+                label="Reason for skipping FIFO order"
                 required
                 rows={3}
-                placeholder="VD: Ưu tiên đại diện đối tác đồng tổ chức theo biên bản hợp tác..."
+                placeholder="e.g. Priority for a co-organizing partner representative per the cooperation agreement..."
                 value={grantFifoReason}
                 onChange={(e) => {
                   setGrantFifoReason(e.target.value);
@@ -215,7 +215,7 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
                   }
                 }}
                 error={grantFieldErrors.fifo_override_reason || undefined}
-                hint="Bắt buộc từ 1 đến 500 ký tự khi không chọn liền mạch từ đầu danh sách chờ."
+                hint="Required, 1 to 500 characters when the selection does not start from the top of the waitlist."
               />
             </>
           ) : null}

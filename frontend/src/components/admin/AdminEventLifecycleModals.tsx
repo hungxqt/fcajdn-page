@@ -36,45 +36,45 @@ export function AdminEventLifecycleModals({
     <>
       <Modal
         open={publishOpen}
-        title="Công bố sự kiện"
+        title="Publish event"
         onClose={() => !busyAction && onClosePublish()}
         footer={
           <>
             <Button variant="secondary" onClick={onClosePublish} disabled={busyAction}>
-              Hủy
+              Cancel
             </Button>
             <Button loading={busyAction} onClick={onConfirmPublish}>
-              Xác nhận công bố
+              Confirm publish
             </Button>
           </>
         }
       >
         <p className="text-muted m-0">
-          Sau khi công bố <strong>{event.title}</strong>, sự kiện sẽ hiển thị công khai và hệ thống
-          sẽ gửi email thông báo tới người dùng đã đăng ký nhận tin.
+          After you publish <strong>{event.title}</strong>, the event becomes public and the system
+          sends notification emails to users who subscribed for updates.
         </p>
       </Modal>
 
       <Modal
         open={cancelOpen}
-        title="Hủy sự kiện"
+        title="Cancel event"
         onClose={() => !busyAction && onCloseCancel()}
         footer={
           <>
             <Button variant="secondary" onClick={onCloseCancel} disabled={busyAction}>
-              Quay lại
+              Back
             </Button>
             <Button variant="destructive" loading={busyAction} onClick={onConfirmCancel}>
-              Xác nhận hủy sự kiện
+              Confirm cancellation
             </Button>
           </>
         }
       >
         <TextareaField
           id="cancel-event-reason"
-          label="Lý do hủy sự kiện"
+          label="Cancellation reason"
           required
-          placeholder="Nhập lý do hiển thị cho người tham dự và diễn giả..."
+          placeholder="Enter a reason to show to attendees and speakers..."
           value={cancelReason}
           onChange={(e) => onCancelReasonChange(e.target.value)}
         />
@@ -82,22 +82,22 @@ export function AdminEventLifecycleModals({
 
       <Modal
         open={deleteOpen}
-        title="Xóa bản nháp sự kiện"
+        title="Delete event draft"
         onClose={() => !busyAction && onCloseDelete()}
         footer={
           <>
             <Button variant="secondary" onClick={onCloseDelete} disabled={busyAction}>
-              Giữ lại
+              Keep
             </Button>
             <Button variant="destructive" loading={busyAction} onClick={onConfirmDelete}>
-              Xóa vĩnh viễn
+              Delete permanently
             </Button>
           </>
         }
       >
         <p className="text-muted m-0">
-          Bạn có chắc chắn muốn xóa bản nháp <strong>{event.title}</strong>? Thao tác này không thể
-          hoàn tác.
+          Are you sure you want to delete the draft <strong>{event.title}</strong>? This cannot be
+          undone.
         </p>
       </Modal>
     </>

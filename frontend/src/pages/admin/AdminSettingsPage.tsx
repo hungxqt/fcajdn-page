@@ -35,18 +35,18 @@ import type {
 
 const SETTING_LABELS: Record<EmailOwnershipPolicyKey, string> = {
   require_email_ownership_for_password_reset:
-    "Yêu cầu xác minh email khi khôi phục mật khẩu",
+    "Require email verification for password recovery",
   require_email_ownership_for_event_emails:
-    "Yêu cầu xác minh email để nhận thông báo sự kiện",
+    "Require email verification to receive event notifications",
 };
 const SETTING_DESCRIPTIONS: Record<EmailOwnershipPolicyKey, string> = {
   require_email_ownership_for_password_reset:
-    "Khi bật, chỉ tài khoản đang hoạt động, đã xác minh và đã chứng minh quyền sở hữu hộp thư mới có thể đặt lại mật khẩu qua email.",
+    "When on, only active, verified accounts that have proven email ownership can reset their password by email.",
   require_email_ownership_for_event_emails:
-    "Khi bật, email sự kiện chỉ được gửi cho tài khoản đủ điều kiện và đã chứng minh quyền sở hữu hộp thư.",
+    "When on, event emails are sent only to eligible accounts that have proven email ownership.",
 };
 function formatToggleTransition(oldValue: boolean, newValue: boolean): string {
-  return `${oldValue ? "Đang bật" : "Đang tắt"} → ${newValue ? "Đang bật" : "Đang tắt"}`;
+  return `${oldValue ? "On" : "Off"} → ${newValue ? "On" : "Off"}`;
 }
 
 export function AdminSettingsPage() {
@@ -125,7 +125,7 @@ export function AdminSettingsPage() {
       mutationSeqRef.current += 1;
       setSettings(updated);
       setSaveSuccess(
-        `Đã cập nhật "${SETTING_LABELS[key]}" thành ${updated[key] ? "Đang bật" : "Đang tắt"}.`,
+        `Updated "${SETTING_LABELS[key]}" to ${updated[key] ? "On" : "Off"}.`,
       );
     } catch (err) {
       setSaveError(getFriendlyErrorMessage(err));
@@ -138,28 +138,28 @@ export function AdminSettingsPage() {
   };
 
   if (loading && !settings)
-    return <LoadingState label="Đang tải cài đặt hệ thống..." />;
+    return <LoadingState label="Loading system settings..." />;
   if (!settings)
     return (
       <AdminPage>
         <AdminPageHeader
-          title="Cài đặt hệ thống"
-          description="Cấu hình chính sách chứng minh quyền sở hữu hộp thư trên toàn hệ thống."
+          title="Settings"
+          description="Configure the system-wide email ownership verification policy."
         />
         <Alert
           tone="destructive"
-          title="Không tải được cài đặt hệ thống"
+          title="Could not load settings"
           action={
             <Button
               size="sm"
               variant="secondary"
               onClick={() => void loadSettings()}
             >
-              Thử lại
+              Try again
             </Button>
           }
         >
-          {loadError ?? "Không thể đọc cấu hình hiện tại từ máy chủ."}
+          {loadError ?? "Could not read the current configuration from the server."}
         </Alert>
       </AdminPage>
     );
@@ -188,11 +188,11 @@ export function AdminSettingsPage() {
                 ) : (
                   <ShieldAlert size={13} aria-hidden="true" />
                 )}
-                <span>{enabled ? "Đang bật" : "Đang tắt"}</span>
+                <span>{enabled ? "On" : "Off"}</span>
               </Badge>
               {saving ? (
                 <span className="text-xs text-text-muted" role="status">
-                  Đang lưu...
+                  Saving...
                 </span>
               ) : null}
             </div>
@@ -214,7 +214,7 @@ export function AdminSettingsPage() {
             onClick={() => void handleToggle(key)}
             className="min-h-control-lg w-ext-48 min-w-ext-48 border-transparent bg-transparent p-0 data-[state=off]:justify-start data-[state=on]:justify-end data-[state=on]:border-transparent data-[state=on]:bg-transparent"
           >
-            <span className="sr-only">{enabled ? "Tắt" : "Bật"}</span>
+            <span className="sr-only">{enabled ? "Turn off" : "Turn on"}</span>
             <span
               aria-hidden="true"
               className={`ui-flex ui-items-center h-control-sm w-ext-48 rounded-lg p-1 ${enabled ? "ui-justify-end bg-action-primary" : "ui-justify-start bg-surface-hover"}`}
@@ -226,16 +226,16 @@ export function AdminSettingsPage() {
         {key === "require_email_ownership_for_password_reset" ? (
           <Alert
             tone={enabled ? "info" : "warning"}
-            title={enabled ? "Hệ quả khi tắt yêu cầu này" : "Cảnh báo bảo mật"}
+            title={enabled ? "What happens when this requirement is off" : "Security warning"}
           >
-            Khi tắt, bất kỳ ai kiểm soát địa chỉ email đã đăng ký đều có thể đặt
-            lại mật khẩu tài khoản đó, kể cả khi quyền sở hữu hộp thư chưa từng
-            được xác minh.
+            When off, anyone who controls a registered email address can reset
+            the password of that account, even if email ownership has never been
+            verified.
           </Alert>
         ) : (
           <p className="ui-m-0 text-sm text-text-muted">
-            Các email đã bị bỏ qua trước đó không tự động gửi lại khi đổi cài
-            đặt.
+            Emails that were skipped earlier are not resent automatically when
+            the setting changes.
           </p>
         )}
       </Card>
@@ -245,19 +245,19 @@ export function AdminSettingsPage() {
   return (
     <AdminPage>
       <AdminPageHeader
-        title="Cài đặt hệ thống"
-        description="Quản lý hai chính sách sở hữu hộp thư độc lập. Thay đổi được lưu tập trung và áp dụng ngay."
+        title="Settings"
+        description="Manage two independent email ownership policies. Changes are saved centrally and take effect immediately."
         meta={
           settings.updated_at ? (
             <>
-              Cập nhật gần nhất:{" "}
+              Last updated:{" "}
               <strong>{formatEventDateTime(settings.updated_at)}</strong>
             </>
           ) : undefined
         }
       />
       {saveError ? (
-        <Alert tone="destructive" title="Không thể lưu cài đặt">
+        <Alert tone="destructive" title="Could not save settings">
           {saveError}
         </Alert>
       ) : null}
@@ -267,7 +267,7 @@ export function AdminSettingsPage() {
       {settings.recent_audits.length > 0 ? (
         <section className="ui-flex-col ui-gap-4">
           <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-            Lịch sử thay đổi gần đây
+            Recent changes
           </h2>
           {mobile ? (
             <div className="ui-flex-col ui-gap-4">
@@ -288,14 +288,14 @@ export function AdminSettingsPage() {
             </div>
           ) : null}
           {!mobile ? (
-            <AdminTableRegion label="Lịch sử thay đổi cài đặt">
+            <AdminTableRegion label="Settings change history">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Cài đặt</TableHead>
-                    <TableHead>Thay đổi</TableHead>
-                    <TableHead>Người thực hiện</TableHead>
-                    <TableHead>Thời gian</TableHead>
+                    <TableHead>Setting</TableHead>
+                    <TableHead>Change</TableHead>
+                    <TableHead>Changed by</TableHead>
+                    <TableHead>Time</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>

@@ -129,25 +129,25 @@ export function AdminEventsPage() {
     <>
       <Button asChild variant="secondary" size={mobile ? "lg" : "sm"}>
         <Link to={`/admin/events/${ev.id}`}>
-          {mobile ? "Mở trang sự kiện" : "Chi tiết"}
+          {mobile ? "Open event page" : "Details"}
         </Link>
       </Button>
       {ev.status === "draft" || ev.status === "published" ? (
         <Button asChild variant="outline" size={mobile ? "lg" : "sm"}>
-          <Link to={`/admin/events/${ev.id}/edit`}>Sửa</Link>
+          <Link to={`/admin/events/${ev.id}/edit`}>Edit</Link>
         </Button>
       ) : null}
       <Button
         variant="outline"
         size={mobile ? "lg" : "sm"}
-        aria-label={`Nhân bản ${ev.title}`}
+        aria-label={`Duplicate ${ev.title}`}
         onClick={(event) => {
           cloneTriggerRef.current = event.currentTarget;
           setCloneTarget(ev);
         }}
       >
         <Copy size={13} aria-hidden="true" />
-        Nhân bản
+        Duplicate
       </Button>
     </>
   );
@@ -155,16 +155,16 @@ export function AdminEventsPage() {
   return (
     <AdminPage>
       <AdminPageHeader
-        title="Quản lý sự kiện"
-        description="Tạo, chỉnh sửa, công bố, hủy sự kiện và cấu hình diễn giả."
+        title="Manage events"
+        description="Create, edit, publish, and cancel events, and configure speakers."
         meta={
           result ? (
             <>
-              Tổng cộng:{" "}
+              Total:{" "}
               <strong className="text-text-strong">
                 {result.meta.total_items}
               </strong>{" "}
-              sự kiện
+              events
             </>
           ) : undefined
         }
@@ -172,7 +172,7 @@ export function AdminEventsPage() {
           <Button asChild size="lg">
             <Link to="/admin/events/new">
               <Plus size={15} aria-hidden="true" />
-              Tạo sự kiện mới
+              Create event
             </Link>
           </Button>
         }
@@ -180,7 +180,7 @@ export function AdminEventsPage() {
 
       <AdminFilterBar>
         <AdminFilterField
-          label="Tìm kiếm"
+          label="Search"
           htmlFor="admin-events-search"
           className="md:col-span-2"
         >
@@ -191,52 +191,52 @@ export function AdminEventsPage() {
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="Tiêu đề, địa điểm, diễn giả hoặc chủ đề"
+            placeholder="Title, location, speaker, or topic"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
           />
         </AdminFilterField>
-        <AdminFilterField label="Trạng thái" htmlFor="admin-events-status">
+        <AdminFilterField label="Status" htmlFor="admin-events-status">
           <NativeSelect
             id="admin-events-status"
             value={status}
             onChange={(e) => updateParam("status", e.target.value)}
           >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="draft">Bản nháp</option>
-            <option value="published">Đang mở</option>
-            <option value="completed">Đã kết thúc</option>
-            <option value="cancelled">Đã hủy</option>
+            <option value="all">All statuses</option>
+            <option value="draft">Draft</option>
+            <option value="published">Published</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Canceled</option>
           </NativeSelect>
         </AdminFilterField>
-        <AdminFilterField label="Sắp xếp" htmlFor="admin-events-sort">
+        <AdminFilterField label="Sort by" htmlFor="admin-events-sort">
           <NativeSelect
             id="admin-events-sort"
             value={sort}
             onChange={(e) => updateParam("sort", e.target.value)}
           >
-            <option value="-starts_at">Mới nhất theo ngày bắt đầu</option>
-            <option value="starts_at">Cũ nhất theo ngày bắt đầu</option>
-            <option value="-published_at">Mới công bố</option>
+            <option value="-starts_at">Start date, newest first</option>
+            <option value="starts_at">Start date, oldest first</option>
+            <option value="-published_at">Recently published</option>
           </NativeSelect>
         </AdminFilterField>
       </AdminFilterBar>
 
       {errorMsg ? (
-        <Alert tone="destructive" title="Không tải được. Thử lại.">
+        <Alert tone="destructive" title="Could not load. Try again.">
           {errorMsg}
         </Alert>
       ) : null}
 
       {loading && !result ? (
-        <LoadingState label="Đang tải danh sách sự kiện..." />
+        <LoadingState label="Loading events..." />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
-          title="Chưa có sự kiện."
-          description="Tạo bản nháp đầu tiên hoặc điều chỉnh bộ lọc hiện tại."
+          title="No events yet."
+          description="Create the first draft or adjust the current filters."
           action={
             <Button asChild>
-              <Link to="/admin/events/new">Tạo sự kiện mới</Link>
+              <Link to="/admin/events/new">Create event</Link>
             </Button>
           }
         />
@@ -266,7 +266,7 @@ export function AdminEventsPage() {
                     }
                     summary={
                       <span className="tabular-nums">
-                        Tham dự:{" "}
+                        Attendees:{" "}
                         <strong>
                           {generalReg} / {ev.capacity}
                         </strong>
@@ -276,21 +276,21 @@ export function AdminEventsPage() {
                       <dl className="ui-m-0 ui-flex-col ui-gap-2">
                         <div>
                           <dt className="font-medium text-text-default">
-                            Diễn giả
+                            Speakers
                           </dt>
                           <dd className="ui-m-0">
                             {ev.speaker_application_window.enabled
                               ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ""}`
-                              : "Tắt"}
+                              : "Off"}
                           </dd>
                         </div>
                         <div>
                           <dt className="font-medium text-text-default">
-                            Hàng chờ
+                            Queue
                           </dt>
                           <dd className="ui-m-0">
-                            {ev.pending_application_count ?? 0} chờ duyệt ·{" "}
-                            {ev.waitlisted_count ?? 0} danh sách chờ
+                            {ev.pending_application_count ?? 0} pending review ·{" "}
+                            {ev.waitlisted_count ?? 0} waitlisted
                           </dd>
                         </div>
                       </dl>
@@ -302,16 +302,16 @@ export function AdminEventsPage() {
             </div>
           ) : null}
           {!mobile ? (
-            <AdminTableRegion label="Danh sách sự kiện">
+            <AdminTableRegion label="Event list">
               <Table className="min-w-full">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Sự kiện</TableHead>
-                    <TableHead>Trạng thái</TableHead>
-                    <TableHead>Thời gian</TableHead>
-                    <TableHead>Tham dự</TableHead>
-                    <TableHead>Diễn giả</TableHead>
-                    <TableHead>Thao tác</TableHead>
+                    <TableHead>Event</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Attendees</TableHead>
+                    <TableHead>Speakers</TableHead>
+                    <TableHead>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -349,35 +349,35 @@ export function AdminEventsPage() {
                           </strong>
                           {extraReg > 0 ? (
                             <div className="pt-1 text-xs text-text-muted">
-                              +{extraReg} bổ sung
+                              +{extraReg} extra
                             </div>
                           ) : null}
                           {activeAllocExtra > 0 ? (
                             <div className="pt-1">
                               <Badge tone="outline">
-                                {activeAllocExtra} suất bổ sung chờ duyệt
+                                {activeAllocExtra} extra slots pending review
                               </Badge>
                             </div>
                           ) : null}
                           {ev.venue_capacity_limit ? (
                             <div className="pt-1 text-xs text-text-subtle">
-                              Trần địa điểm: {ev.venue_capacity_limit}
+                              Venue limit: {ev.venue_capacity_limit}
                             </div>
                           ) : null}
                           {(ev.pending_application_count ?? 0) > 0 ? (
                             <div className="pt-1 text-xs text-text-muted">
-                              {ev.pending_application_count} chờ duyệt
+                              {ev.pending_application_count} pending review
                             </div>
                           ) : null}
                           {(ev.waitlisted_count ?? 0) > 0 ? (
                             <div className="pt-1 text-xs text-text-muted">
-                              {ev.waitlisted_count} danh sách chờ
+                              {ev.waitlisted_count} waitlisted
                             </div>
                           ) : null}
                           {stalledCount > 0 ? (
                             <div className="pt-1">
                               <Badge tone="destructive">
-                                {stalledCount} đơn quá hạn
+                                {stalledCount} expired applications
                               </Badge>
                             </div>
                           ) : null}
@@ -385,7 +385,7 @@ export function AdminEventsPage() {
                         <TableCell className="tabular-nums">
                           {ev.speaker_application_window.enabled
                             ? `${ev.approved_speaker_count}${ev.max_speakers ? ` / ${ev.max_speakers}` : ""}`
-                            : "Tắt"}
+                            : "Off"}
                         </TableCell>
                         <TableCell>
                           <div className="ui-flex ui-flex-wrap ui-gap-2">

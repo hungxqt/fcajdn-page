@@ -107,8 +107,8 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
         </AuthProvider>
       </MemoryRouter>,
     );
-    expect(await screen.findByText('Không có quyền truy cập')).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Mã vé/i)).toBeNull();
+    expect(await screen.findByText('Access denied')).toBeInTheDocument();
+    expect(screen.queryByLabelText(/Ticket code/i)).toBeNull();
     userRender.unmount();
 
     // 2. Admin sees Check-in link in AdminEventDetailPage and AppShell sidebar
@@ -175,7 +175,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Vietnam Rust Meetup', level: 1 })).toBeInTheDocument();
-    const sidebarNav = screen.getByRole('complementary', { name: 'Điều hướng quản trị' });
+    const sidebarNav = screen.getByRole('complementary', { name: 'Admin navigation' });
     expect(sidebarNav.querySelector('a[href="/admin/check-in"]')).not.toBeNull();
 
     const detailCheckInLinks = screen
@@ -283,7 +283,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     expect(await screen.findByRole('heading', { name: 'Vietnam Rust Meetup' })).toBeInTheDocument();
     expect(postBodies).toHaveLength(0);
 
-    const input = screen.getByLabelText(/Mã vé/i) as HTMLInputElement;
+    const input = screen.getByLabelText(/Ticket code/i) as HTMLInputElement;
     expect(input.maxLength).toBe(64);
     expect(input.getAttribute('autocorrect')).toBe('off');
     expect(input.getAttribute('spellcheck')).toBe('false');
@@ -304,19 +304,19 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
         { method: 'manual', ticket_id: '00129C10BD63E08452AC' },
       ]);
     });
-    const successHeading = await screen.findByText('Check-in thành công');
+    const successHeading = await screen.findByText('Check-in successful');
     expect(successHeading).toBeInTheDocument();
     await waitFor(() => expect(successHeading.closest('section')).toHaveFocus());
     expect(screen.getAllByText('Lê Minh Khoa').length).toBeGreaterThanOrEqual(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Quét mã tiếp theo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Scan next code' }));
     await waitFor(() => expect(input).toHaveFocus());
 
-    // Duplicate submission shows Đã check-in with original time
+    // Duplicate submission shows Checked in with original time
     fireEvent.change(input, { target: { value: '00129C10BD63E08452AC' } });
     fireEvent.submit(input.closest('form')!);
 
-    expect(await screen.findByText('Đã check-in')).toBeInTheDocument();
+    expect(await screen.findByText('Checked in')).toBeInTheDocument();
     expect(within(screen.getByRole('status')).getByText(/20\/12\/2026, 08:15/)).toBeInTheDocument();
 
     // Unknown / wrong-event ticket shows generic error without leaking another event/person
@@ -324,18 +324,18 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     fireEvent.submit(input.closest('form')!);
 
     expect(
-      await screen.findByText(/Không tìm thấy vé hợp lệ cho sự kiện đã chọn/i),
+      await screen.findByText(/No valid ticket was found for the selected event/i),
     ).toBeInTheDocument();
 
     // Filter history by speaker role & manual refresh
-    const filterSelect = screen.getByLabelText(/Lọc vai trò check-in/i);
+    const filterSelect = screen.getByLabelText(/Filter check-ins by role/i);
     fireEvent.change(filterSelect, { target: { value: 'speaker' } });
     await waitFor(() => {
       expect(historyUrls.some((u) => u.includes('type=speaker'))).toBe(true);
     });
 
     const beforeRefreshCount = historyUrls.length;
-    fireEvent.click(screen.getByRole('button', { name: /Làm mới danh sách/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Refresh list/i }));
     await waitFor(() => {
       expect(historyUrls.length).toBeGreaterThan(beforeRefreshCount);
     });
@@ -417,7 +417,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Cancelled Summit' })).toBeInTheDocument();
-    expect(screen.getByText(/Sự kiện đã bị hủy/i)).toBeInTheDocument();
+    expect(screen.getByText(/Event was canceled/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Check-in$/i })).toBeDisabled();
     // Attendance history summary remains viewable on closed events
     expect(screen.getByText('3')).toBeInTheDocument();
@@ -432,12 +432,12 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Early Future Conf' })).toBeInTheDocument();
-    const input = screen.getByLabelText(/Mã vé/i);
+    const input = screen.getByLabelText(/Ticket code/i);
     fireEvent.change(input, { target: { value: '7A2F-9C10-BD63-E084-52AC' } });
     fireEvent.submit(input.closest('form')!);
 
     expect(
-      await screen.findByText(/Chưa đến thời gian mở cổng check-in/i),
+      await screen.findByText(/Check-in opens two hours before the event starts/i),
     ).toBeInTheDocument();
   });
 
@@ -504,7 +504,7 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     );
 
     expect(await screen.findByRole('heading', { name: 'Vietnam Rust Meetup' })).toBeInTheDocument();
-    const input = screen.getByLabelText(/Mã vé/i) as HTMLInputElement;
+    const input = screen.getByLabelText(/Ticket code/i) as HTMLInputElement;
     const form = input.closest('form')!;
 
     fireEvent.change(input, { target: { value: '7A2F-9C10-BD63-E084-52AC' } });
@@ -524,16 +524,16 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
 
     expect(postCalls).toBe(1);
     expect(
-      await screen.findByText('Chưa xác nhận kết quả. Thử lại cùng mã vé.'),
+      await screen.findByText('Result not confirmed. Retry with the same ticket code.'),
     ).toBeInTheDocument();
     expect(input.value).toBe('7A2F-9C10-BD63-E084-52AC');
 
     // Explicit retry resolves via idempotent endpoint
-    fireEvent.click(screen.getByRole('button', { name: /Thử lại cùng mã vé/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Retry with the same ticket code/i }));
     await waitFor(() => {
       expect(postCalls).toBe(2);
     });
-    expect(await screen.findByText('Đã check-in')).toBeInTheDocument();
+    expect(await screen.findByText('Checked in')).toBeInTheDocument();
     expect(screen.getByText('Phạm Thu Hà')).toBeInTheDocument();
   });
 
@@ -635,15 +635,15 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     expect(await screen.findByRole('heading', { name: 'Event Alpha' })).toBeInTheDocument();
 
     // Start write on Event Alpha
-    const input = screen.getByLabelText(/Mã vé/i);
+    const input = screen.getByLabelText(/Ticket code/i);
     fireEvent.change(input, { target: { value: '7A2F-9C10-BD63-E084-52AC' } });
     fireEvent.submit(input.closest('form')!);
 
     // Switch to Event Beta while Event Alpha history GET and POST are still in flight
-    fireEvent.click(screen.getByRole('button', { name: /Đổi sự kiện/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Chọn Event Beta/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Change event/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Select Event Beta/i }));
     expect(await screen.findByRole('heading', { name: 'Event Beta' })).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByLabelText('Sự kiện đang check-in')).toHaveFocus());
+    await waitFor(() => expect(screen.getByLabelText('Event being checked in')).toHaveFocus());
     expect(await screen.findByText('Người Của Beta')).toBeInTheDocument();
 
     // Late history response from Event Alpha arrives -> must NOT overwrite Event Beta
@@ -693,10 +693,10 @@ describe('Admin Manual Check-in & Attendance History (Task 5)', () => {
     expect(screen.queryByText('Người Của Alpha')).toBeNull();
 
     // Switching back to Event Alpha shows its preserved check-in result AND refreshes Event Alpha history
-    fireEvent.click(screen.getByRole('button', { name: /Đổi sự kiện/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Chọn Event Alpha/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Change event/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Select Event Alpha/i }));
     expect(await screen.findByRole('heading', { name: 'Event Alpha' })).toBeInTheDocument();
-    expect(await screen.findByText('Check-in thành công')).toBeInTheDocument();
+    expect(await screen.findByText('Check-in successful')).toBeInTheDocument();
     expect((await screen.findAllByText('Người Của Alpha')).length).toBeGreaterThanOrEqual(1);
     expect(ev1HistoryCalls).toBeGreaterThanOrEqual(2);
   });

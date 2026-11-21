@@ -16,7 +16,7 @@ export function AdminRegistrationDetailPage() {
   const { loading, registration, loadError, load } = controller;
 
   if (loading && !registration) {
-    return <LoadingState label="Đang tải chi tiết đơn đăng ký..." />;
+    return <LoadingState label="Loading registration details..." />;
   }
 
   if (loadError) {
@@ -24,14 +24,14 @@ export function AdminRegistrationDetailPage() {
       <div className="flex flex-col gap-4">
         <Link to="/admin/registrations" className="btn btn-outline btn-sm w-fit">
           <ArrowLeft size={14} />
-          <span>Quay lại hàng chờ duyệt</span>
+          <span>Back to review queue</span>
         </Link>
         <Alert
           tone="destructive"
-          title="Không tải được chi tiết đơn đăng ký"
+          title="Could not load registration details"
           action={
             <Button size="sm" variant="secondary" onClick={load}>
-              Thử lại
+              Try again
             </Button>
           }
         >
@@ -42,7 +42,7 @@ export function AdminRegistrationDetailPage() {
   }
 
   if (!registration) {
-    return <EmptyState title="Không tìm thấy đơn đăng ký" />;
+    return <EmptyState title="Registration not found" />;
   }
 
   const derived = getRegistrationDetailDerived(controller, registration);
@@ -51,7 +51,7 @@ export function AdminRegistrationDetailPage() {
       <Button asChild size="sm" variant="outline" className="w-fit">
         <Link to="/admin/registrations">
           <ArrowLeft className="size-ext-16" aria-hidden="true" />
-          Quay lại hàng chờ
+          Back to queue
         </Link>
       </Button>
       <ApplicantInspectorPanel
@@ -59,12 +59,12 @@ export function AdminRegistrationDetailPage() {
         subtitle={registration.applicant.email}
         warning={derived.blockedLabel ?? undefined}
         fields={[
-          { label: 'Sự kiện', value: registration.event.title },
-          { label: 'Trạng thái', value: registration.effective_status || registration.status },
-          { label: 'Lý do tham gia', value: registration.application?.reason || 'Không có lý do được lưu.' },
-          { label: 'Thời gian nộp', value: registration.applied_at, mono: true },
-          { label: 'Sức chứa', value: `${registration.event.registered_count}/${registration.event.capacity} đã duyệt · còn ${registration.event.seats_remaining} chỗ`, mono: true },
-          { label: 'Lịch sử tham dự', value: registration.applicant_attendance ? `${registration.applicant_attendance.checked_in_count} check-in · ${registration.applicant_attendance.no_show_count} vắng mặt` : 'Chưa có dữ liệu' },
+          { label: 'Event', value: registration.event.title },
+          { label: 'Status', value: registration.effective_status || registration.status },
+          { label: 'Reason for attending', value: registration.application?.reason || 'No reason saved.' },
+          { label: 'Submitted', value: registration.applied_at, mono: true },
+          { label: 'Capacity', value: `${registration.event.registered_count}/${registration.event.capacity} approved · ${registration.event.seats_remaining} seats left`, mono: true },
+          { label: 'Attendance history', value: registration.applicant_attendance ? `${registration.applicant_attendance.checked_in_count} check-ins · ${registration.applicant_attendance.no_show_count} no-shows` : 'No data yet' },
         ]}
       />
       <RegistrationOverview controller={controller} derived={derived} />

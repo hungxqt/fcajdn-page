@@ -27,7 +27,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     try {
       const res = await getAdminSubmissionFileDownloadUrl(submission.id, submission.file.id);
       const url = extractPresignedDownloadUrl(res);
-      if (!url) throw new Error('Không nhận được liên kết tải xuống.');
+      if (!url) throw new Error('Could not get the download link.');
       setDownloadUrl(url);
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (err) {
@@ -55,7 +55,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       setSubmission(updated);
       setNowMs(Date.now());
       syncScheduleFields(updated, eventTimezone);
-      setActionSuccess('Đã phê duyệt đề xuất diễn giả. Bài nói đã được đưa lên chương trình công khai.');
+      setActionSuccess('Speaker proposal approved. The talk is now on the public agenda.');
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
     } finally {
@@ -66,13 +66,13 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
   const handleRequestChanges = async () => {
     if (!submission) return;
     if (changesNote.includes('\0')) {
-      setChangesNoteError('Nội dung yêu cầu chỉnh sửa chứa ký tự không hợp lệ.');
+      setChangesNoteError('The change request contains invalid characters.');
       return;
     }
     const note = changesNote.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
-      setChangesNoteError('Vui lòng nhập nội dung yêu cầu chỉnh sửa (từ 1 đến 1000 ký tự).');
+      setChangesNoteError('Enter the requested changes (1 to 1000 characters).');
       return;
     }
     setChangesNoteError(null);
@@ -84,7 +84,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       setSubmission(updated);
       setNowMs(Date.now());
       setChangesNote('');
-      setActionSuccess('Đã gửi yêu cầu chỉnh sửa tới ứng viên diễn giả.');
+      setActionSuccess('Change request sent to the speaker applicant.');
     } catch (err) {
       const fields = extractFieldErrors(err);
       if (fields.review_note) {
@@ -99,13 +99,13 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
   const handleReject = async () => {
     if (!submission) return;
     if (rejectNote.includes('\0')) {
-      setRejectNoteError('Lý do từ chối chứa ký tự không hợp lệ.');
+      setRejectNoteError('The rejection reason contains invalid characters.');
       return;
     }
     const note = rejectNote.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
-      setRejectNoteError('Vui lòng nhập lý do từ chối (từ 1 đến 1000 ký tự).');
+      setRejectNoteError('Enter a rejection reason (1 to 1000 characters).');
       return;
     }
     setRejectNoteError(null);
@@ -122,7 +122,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       );
       setSubmission(updated);
       setNowMs(Date.now());
-      setActionSuccess('Đã từ chối đề xuất diễn giả và lưu phản hồi cho ứng viên.');
+      setActionSuccess('Speaker proposal rejected and feedback saved for the applicant.');
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
     } finally {
@@ -134,13 +134,13 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     e.preventDefault();
     if (!submission) return;
     if (revokeNote.includes('\0')) {
-      setRevokeNoteError('Lý do thu hồi chứa ký tự không hợp lệ.');
+      setRevokeNoteError('The revocation reason contains invalid characters.');
       return;
     }
     const note = revokeNote.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
-      setRevokeNoteError('Vui lòng nhập lý do thu hồi bài trình bày (từ 1 đến 1000 ký tự).');
+      setRevokeNoteError('Enter a reason for revoking the talk (1 to 1000 characters).');
       return;
     }
     setRevokeNoteError(null);
@@ -154,7 +154,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       setRevokeOpen(false);
       setRevokeNote('');
       setActionSuccess(
-        'Đã thu hồi bài trình bày. Chủ đề đã được gỡ khỏi chương trình sự kiện và vé diễn giả không còn hiệu lực.',
+        'Talk revoked. The topic was removed from the event agenda and the speaker ticket is no longer valid.',
       );
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -181,27 +181,27 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
     let endIso: string | null = null;
 
     if (hasStart !== hasEnd) {
-      const msg = 'Cần nhập đầy đủ cả giờ bắt đầu và giờ kết thúc phiên (hoặc để trống cả hai).';
+      const msg = 'Enter both the session start and end times (or leave both blank).';
       if (!hasStart) errs.session_starts_at = msg;
       if (!hasEnd) errs.session_ends_at = msg;
     } else if (hasStart && hasEnd) {
       startIso = toIsoUtcOrNull(sessionStartsAt, eventTimezone, submission.session_starts_at);
       endIso = toIsoUtcOrNull(sessionEndsAt, eventTimezone, submission.session_ends_at);
       if (!startIso) {
-        errs.session_starts_at = 'Giờ bắt đầu phiên không hợp lệ trong múi giờ sự kiện.';
+        errs.session_starts_at = 'Session start time is invalid in the event time zone.';
       }
       if (!endIso) {
-        errs.session_ends_at = 'Giờ kết thúc phiên không hợp lệ trong múi giờ sự kiện.';
+        errs.session_ends_at = 'Session end time is invalid in the event time zone.';
       }
       if (startIso && endIso) {
         if (new Date(endIso) <= new Date(startIso)) {
-          errs.session_ends_at = 'Giờ kết thúc phiên phải sau giờ bắt đầu phiên.';
+          errs.session_ends_at = 'Session end time must be after the session start time.';
         } else {
           if (eventStartsAt && new Date(startIso) < new Date(eventStartsAt)) {
-            errs.session_starts_at = 'Giờ bắt đầu phiên không được trước lúc sự kiện bắt đầu.';
+            errs.session_starts_at = 'Session start time cannot be before the event starts.';
           }
           if (eventEndsAt && new Date(endIso) > new Date(eventEndsAt)) {
-            errs.session_ends_at = 'Giờ kết thúc phiên không được sau lúc sự kiện kết thúc.';
+            errs.session_ends_at = 'Session end time cannot be after the event ends.';
           }
         }
       }
@@ -209,12 +209,12 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
 
     const cleanRoom = sessionRoom.trim();
     if (cleanRoom.length > 120) {
-      errs.session_room = 'Tên phòng/sân khấu tối đa 120 ký tự.';
+      errs.session_room = 'Room/stage name must be no more than 120 characters.';
     }
 
     const parsedOrder = Number(displayOrderStr.trim() === '' ? '0' : displayOrderStr.trim());
     if (!Number.isInteger(parsedOrder) || parsedOrder < 0 || parsedOrder > 10000) {
-      errs.display_order = 'Thứ tự hiển thị phải là số nguyên từ 0 đến 10000.';
+      errs.display_order = 'Display order must be a whole number from 0 to 10000.';
     }
 
     setScheduleFieldErrors(errs);
@@ -230,7 +230,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       });
       setSubmission(updated);
       syncScheduleFields(updated, eventTimezone);
-      setActionSuccess('Đã lưu lịch trình phiên trình bày.');
+      setActionSuccess('Session schedule saved.');
     } catch (err) {
       setScheduleFieldErrors(extractFieldErrors(err));
       setActionError(getFriendlyErrorMessage(err));
@@ -252,7 +252,7 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       });
       setSubmission(updated);
       syncScheduleFields(updated, eventTimezone);
-      setActionSuccess('Đã xóa khung giờ phiên trình bày.');
+      setActionSuccess('Session time slot cleared.');
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
     } finally {
@@ -272,8 +272,8 @@ export function useSubmissionDetailActions(data: SubmissionDetailData) {
       setSubmission(updated);
       setActionSuccess(
         approve
-          ? 'Đã phê duyệt chia sẻ tệp slide cho người tham dự đã xác nhận.'
-          : 'Đã thu hồi phê duyệt chia sẻ tệp slide.',
+          ? 'Slide file sharing approved for confirmed attendees.'
+          : 'Slide file sharing approval revoked.',
       );
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));

@@ -192,7 +192,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     );
     if (fields.some(([value], index) => value && !instants[index])) {
       setFieldErrors({
-        timezone: "Hãy sửa thời gian không hợp lệ trước khi đổi múi giờ.",
+        timezone: "Fix the invalid times before changing the time zone.",
       });
       return;
     }
@@ -245,12 +245,12 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
     const cleanTitle = title.trim();
     if (cleanTitle.length < 3 || cleanTitle.length > 200) {
-      errs.title = "Tiêu đề sự kiện cần từ 3 đến 200 ký tự.";
+      errs.title = "Event title must be 3 to 200 characters.";
     }
     const cleanDesc = description.trim();
     const descLen = countChars(cleanDesc);
     if (descLen < 1 || descLen > 20000) {
-      errs.description = "Mô tả sự kiện cần từ 1 đến 20000 ký tự.";
+      errs.description = "Event description must be 1 to 20000 characters.";
     }
 
     const startIso = toIsoUtcOrNull(
@@ -261,14 +261,14 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     const endIso = toIsoUtcOrNull(endsAt, timezone, originalEvent?.ends_at);
     if (!startIso) {
       errs.starts_at =
-        "Vui lòng chọn thời gian bắt đầu hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.";
+        "Select a valid start time that is not duplicated or skipped by a daylight saving change.";
     }
     if (!endIso) {
       errs.ends_at =
-        "Vui lòng chọn thời gian kết thúc hợp lệ, không trùng hoặc thiếu giờ do đổi giờ mùa hè.";
+        "Select a valid end time that is not duplicated or skipped by a daylight saving change.";
     }
     if (startIso && endIso && new Date(endIso) <= new Date(startIso)) {
-      errs.ends_at = "Thời gian kết thúc phải sau thời gian bắt đầu.";
+      errs.ends_at = "End time must be after start time.";
     }
 
     const lockedOnSubmit =
@@ -283,13 +283,13 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         ? originalEvent.capacity
         : Number(capacity);
     if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
-      errs.capacity = "Sức chứa phải là số nguyên từ 1 đến 100000.";
+      errs.capacity = "Capacity must be a whole number from 1 to 100000.";
     } else if (
       mode === "edit" &&
       !lockedOnSubmit &&
       capNum < generalRegisteredCount
     ) {
-      errs.capacity = `Sức chứa thường không được thấp hơn số người tham dự thường đã xác nhận (${generalRegisteredCount}).`;
+      errs.capacity = `General capacity cannot be lower than the confirmed general attendees (${generalRegisteredCount}).`;
     }
 
     let venueLimitNum: number | null = null;
@@ -301,12 +301,12 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
         parsedLimit > 100000
       ) {
         errs.venue_capacity_limit =
-          "Trần sức chứa địa điểm phải là số nguyên từ 1 đến 100000.";
+          "Venue capacity limit must be a whole number from 1 to 100000.";
       } else if (
         Number.isInteger(capNum) &&
         capNum + activeExtraCapacity > parsedLimit
       ) {
-        errs.venue_capacity_limit = `Trần sức chứa địa điểm (${parsedLimit}) không được nhỏ hơn tổng sức chứa hiệu lực (${capNum + activeExtraCapacity}).`;
+        errs.venue_capacity_limit = `Venue capacity limit (${parsedLimit}) cannot be lower than the total effective capacity (${capNum + activeExtraCapacity}).`;
       } else {
         venueLimitNum = parsedLimit;
       }
@@ -318,27 +318,27 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
       cleanReason.length > 0 &&
       countChars(cleanReason) > 500
     ) {
-      errs.capacity_change_reason = "Lý do thay đổi sức chứa tối đa 500 ký tự.";
+      errs.capacity_change_reason = "Capacity change reason must be no more than 500 characters.";
     }
 
     if (
       (locationType === "in_person" || locationType === "hybrid") &&
       !venueName.trim()
     ) {
-      errs.venue_name = "Vui lòng nhập tên địa điểm.";
+      errs.venue_name = "Enter a venue name.";
     }
     if (
       (locationType === "online" || locationType === "hybrid") &&
       !onlineUrl.trim()
     ) {
-      errs.online_url = "Vui lòng nhập liên kết trực tuyến.";
+      errs.online_url = "Enter an online link.";
     }
 
     let maxSpeakersNum: number | null = null;
     if (maxSpeakers.trim() !== "") {
       const parsed = Number(maxSpeakers.trim());
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > 1000) {
-        errs.max_speakers = "Số diễn giả tối đa phải từ 1 đến 1000.";
+        errs.max_speakers = "Maximum speakers must be from 1 to 1000.";
       } else {
         maxSpeakersNum = parsed;
       }
@@ -372,7 +372,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     ]) {
       if (value && !toIsoUtcOrNull(value, timezone, original)) {
         errs[key!] =
-          "Thời gian không hợp lệ hoặc không xác định duy nhất trong múi giờ đã chọn.";
+          "Time is invalid or ambiguous in the selected time zone.";
       }
     }
 
@@ -469,7 +469,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
   };
 
   if (loading) {
-    return <LoadingState label="Đang tải thông tin sự kiện..." />;
+    return <LoadingState label="Loading event..." />;
   }
 
   if (loadError) {
@@ -483,10 +483,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
     <AdminPage>
       <div className="ui-flex-col ui-gap-2">
         <Button asChild variant="outline" size="sm" className="w-fit">
-          <Link to={backHref}>← Quay lại</Link>
+          <Link to={backHref}>← Back</Link>
         </Button>
         <AdminPageHeader
-          title={mode === "create" ? "Tạo sự kiện mới" : "Chỉnh sửa sự kiện"}
+          title={mode === "create" ? "Create event" : "Edit event"}
         />
       </div>
 
@@ -508,7 +508,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
           <TextInput
             id="ev-title"
-            label="Tên sự kiện"
+            label="Event name"
             required
             value={title}
             onChange={(e) => setTitle(e.target.value)}
@@ -517,7 +517,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
           <MarkdownEditorField
             id="ev-description"
-            label="Mô tả chi tiết sự kiện"
+            label="Event description"
             required
             maxLength={20000}
             rows={8}
@@ -531,7 +531,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               id="ev-starts-at"
               type="datetime-local"
               step="any"
-              label="Thời gian bắt đầu"
+              label="Start time"
               required
               value={startsAt}
               onChange={(e) => {
@@ -545,7 +545,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               id="ev-ends-at"
               type="datetime-local"
               step="any"
-              label="Thời gian kết thúc"
+              label="End time"
               required
               value={endsAt}
               onChange={(e) => setEndsAt(e.target.value)}
@@ -554,8 +554,8 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
             <SelectField
               id="ev-timezone"
-              label="Múi giờ sự kiện"
-              hint="Các giờ nhập dùng múi giờ này. Đổi lựa chọn giữ nguyên thời điểm diễn ra."
+              label="Event time zone"
+              hint="Entered times use this time zone. Changing it keeps the same moment in time."
               value={timezone}
               onChange={(e) => changeTimezone(e.target.value)}
               error={fieldErrors.timezone}
@@ -580,26 +580,26 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
           <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-            Địa điểm &amp; Sức chứa
+            Location &amp; capacity
           </h2>
 
           {capacityLockedByStartedEvent ? (
             <Alert tone="info">
-              Sự kiện đã bắt đầu — chỉ có thể sửa thông tin chung hoặc dời giờ
-              bắt đầu sang tương lai trước khi đổi sức chứa.
+              Event has started. You can only edit general details or move the start
+              time into the future before changing capacity.
             </Alert>
           ) : null}
 
           <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
             <SelectField
               id="ev-location-type"
-              label="Hình thức tổ chức"
+              label="Format"
               value={locationType}
               onChange={(e) => setLocationType(e.target.value as LocationType)}
             >
-              <option value="in_person">Trực tiếp (In-person)</option>
-              <option value="online">Trực tuyến (Online)</option>
-              <option value="hybrid">Kết hợp (Hybrid)</option>
+              <option value="in_person">In person</option>
+              <option value="online">Online</option>
+              <option value="hybrid">Hybrid</option>
             </SelectField>
 
             <TextInput
@@ -607,13 +607,13 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               type="number"
               min={1}
               max={100000}
-              label="Sức chứa tối đa"
+              label="Maximum capacity"
               required
               disabled={capacityLockedByStartedEvent}
               value={capacity}
               onChange={(e) => setCapacity(e.target.value)}
               error={fieldErrors.capacity}
-              hint="Sức chứa thường (công khai)."
+              hint="General capacity (public)."
             />
 
             <TextInput
@@ -621,26 +621,26 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               type="number"
               min={1}
               max={100000}
-              label="Trần sức chứa địa điểm (tùy chọn)"
-              placeholder="Không giới hạn riêng"
+              label="Venue capacity limit (optional)"
+              placeholder="No separate limit"
               disabled={capacityLockedByStartedEvent}
               value={venueCapacityLimit}
               onChange={(e) => setVenueCapacityLimit(e.target.value)}
               error={fieldErrors.venue_capacity_limit}
-              hint="Giới hạn vật lý tối đa (gồm cả suất bổ sung đích danh)."
+              hint="Maximum physical limit (including targeted extra slots)."
             />
           </div>
 
           {hasCapacityOrVenueChange ? (
             <TextareaField
               id="ev-capacity-reason"
-              label="Lý do thay đổi sức chứa"
+              label="Capacity change reason"
               rows={2}
-              placeholder="VD: Mở thêm khu vực ghế phụ dãy sau..."
+              placeholder="e.g. Opened extra seating at the back..."
               value={capacityChangeReason}
               onChange={(e) => setCapacityChangeReason(e.target.value)}
               error={fieldErrors.capacity_change_reason}
-              hint="Tùy chọn (tối đa 500 ký tự). Được ghi nhận vào nhật ký kiểm toán sức chứa."
+              hint="Optional (up to 500 characters). Recorded in the capacity audit log."
             />
           ) : null}
 
@@ -648,7 +648,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
               <TextInput
                 id="ev-venue-name"
-                label="Tên địa điểm"
+                label="Venue name"
                 required
                 value={venueName}
                 onChange={(e) => setVenueName(e.target.value)}
@@ -656,7 +656,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               />
               <TextInput
                 id="ev-venue-address"
-                label="Địa chỉ cụ thể"
+                label="Address"
                 value={venueAddress}
                 onChange={(e) => setVenueAddress(e.target.value)}
                 error={fieldErrors.venue_address}
@@ -668,13 +668,13 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
             <TextInput
               id="ev-online-url"
               type="url"
-              label="Liên kết tham dự trực tuyến"
+              label="Online attendance link"
               required
               placeholder="https://meet.example.com/room"
               value={onlineUrl}
               onChange={(e) => setOnlineUrl(e.target.value)}
               error={fieldErrors.online_url}
-              hint="Chỉ hiển thị cho người đã đăng ký tham dự, diễn giả được duyệt và Admin."
+              hint="Only shown to registered attendees, approved speakers, and admins."
             />
           ) : null}
 
@@ -683,7 +683,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               id="ev-reg-close"
               type="datetime-local"
               step="any"
-              label="Hạn đóng đăng ký tham dự (tùy chọn)"
+              label="Registration deadline (optional)"
               value={registrationClosesAt}
               onChange={(e) => setRegistrationClosesAt(e.target.value)}
               error={fieldErrors.registration_closes_at}
@@ -692,7 +692,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               id="ev-cancel-close"
               type="datetime-local"
               step="any"
-              label="Hạn chót hủy đăng ký (tùy chọn)"
+              label="Registration cancellation deadline (optional)"
               value={cancellationDeadline}
               onChange={(e) => setCancellationDeadline(e.target.value)}
               error={fieldErrors.cancellation_deadline}
@@ -702,7 +702,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
           <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-            Cấu hình diễn giả (Call for Speakers)
+            Speaker settings (call for proposals)
           </h2>
 
           <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
@@ -716,7 +716,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               }
             />
             <span>
-              Cho phép người dùng gửi đề xuất diễn giả cho sự kiện này
+              Allow users to submit speaker proposals for this event
             </span>
           </label>
 
@@ -726,29 +726,29 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
                 id="ev-spk-close"
                 type="datetime-local"
                 step="any"
-                label="Hạn đóng nộp đề xuất diễn giả"
+                label="Speaker proposal deadline"
                 value={speakerAppClosesAt}
                 onChange={(e) => setSpeakerAppClosesAt(e.target.value)}
                 error={fieldErrors.speaker_application_closes_at}
-                hint="Để trống sẽ tự mở tới lúc sự kiện bắt đầu."
+                hint="Leave blank to stay open until the event starts."
               />
               <TextInput
                 id="ev-mat-close"
                 type="datetime-local"
                 step="any"
-                label="Hạn chót nộp & sửa slide"
+                label="Slide submission and edit deadline"
                 value={speakerMaterialsClosesAt}
                 onChange={(e) => setSpeakerMaterialsClosesAt(e.target.value)}
                 error={fieldErrors.speaker_materials_closes_at}
-                hint="Mặc định tới khi sự kiện bắt đầu."
+                hint="Defaults to the event start."
               />
               <TextInput
                 id="ev-max-speakers"
                 type="number"
                 min={1}
                 max={1000}
-                label="Số diễn giả được duyệt tối đa"
-                placeholder="Không giới hạn"
+                label="Maximum approved speakers"
+                placeholder="No limit"
                 value={maxSpeakers}
                 onChange={(e) => setMaxSpeakers(e.target.value)}
                 error={fieldErrors.max_speakers}
@@ -758,10 +758,10 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
           <div className="ui-flex ui-flex-wrap ui-justify-end ui-gap-2">
             <Button asChild variant="secondary">
-              <Link to={backHref}>Hủy</Link>
+              <Link to={backHref}>Cancel</Link>
             </Button>
             <Button type="submit" size="lg" loading={submitting}>
-              {mode === "create" ? "Tạo bản nháp sự kiện" : "Lưu thay đổi"}
+              {mode === "create" ? "Create event draft" : "Save changes"}
             </Button>
           </div>
         </form>

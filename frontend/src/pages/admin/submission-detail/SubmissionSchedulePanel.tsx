@@ -32,19 +32,19 @@ export function SubmissionSchedulePanel({
     <>
     {submission.status === 'approved' ? (
       <Card id="schedule">
-        <h2 className="section-title">Lịch trình phiên &amp; Chia sẻ tài liệu</h2>
+        <h2 className="section-title">Session schedule &amp; material sharing</h2>
         <p className="text-sm text-subtle m-0">
-          Xếp khung giờ và phòng trình bày trên chương trình sự kiện công khai.
+          Set the time slot and room for the talk in the public event agenda.
           {eventStartsAt && eventEndsAt ? (
             <>
               {' '}
-              Khung thời gian sự kiện: <strong>{formatDateRange(eventStartsAt, eventEndsAt)}</strong>{' '}
-              (múi giờ nhập liệu: <strong>{eventTimezone}</strong>).
+              Event time range: <strong>{formatDateRange(eventStartsAt, eventEndsAt)}</strong>{' '}
+              (input time zone: <strong>{eventTimezone}</strong>).
             </>
           ) : (
             <>
               {' '}
-              Múi giờ nhập liệu: <strong>{eventTimezone}</strong>.
+              Input time zone: <strong>{eventTimezone}</strong>.
             </>
           )}
         </p>
@@ -55,7 +55,7 @@ export function SubmissionSchedulePanel({
               id="session-starts-at"
               type="datetime-local"
               step="any"
-              label="Giờ bắt đầu phiên"
+              label="Session start time"
               disabled={!isEventPublished || savingSchedule}
               value={sessionStartsAt}
               onChange={(e) => {
@@ -69,7 +69,7 @@ export function SubmissionSchedulePanel({
               id="session-ends-at"
               type="datetime-local"
               step="any"
-              label="Giờ kết thúc phiên"
+              label="Session end time"
               disabled={!isEventPublished || savingSchedule}
               value={sessionEndsAt}
               onChange={(e) => {
@@ -83,9 +83,9 @@ export function SubmissionSchedulePanel({
           <div className="grid-2">
             <TextInput
               id="session-room"
-              label="Phòng / Sân khấu (tùy chọn)"
+              label="Room / stage (optional)"
               maxLength={120}
-              placeholder="VD: Hội trường A"
+              placeholder="e.g. Hall A"
               disabled={!isEventPublished || savingSchedule}
               value={sessionRoom}
               onChange={(e) => {
@@ -100,7 +100,7 @@ export function SubmissionSchedulePanel({
               type="number"
               min={0}
               max={10000}
-              label="Thứ tự hiển thị"
+              label="Display order"
               disabled={!isEventPublished || savingSchedule}
               value={displayOrderStr}
               onChange={(e) => {
@@ -108,7 +108,7 @@ export function SubmissionSchedulePanel({
                 markScheduleEdited();
               }}
               error={scheduleFieldErrors.display_order}
-              hint="Từ 0 đến 10000 (sắp xếp các phiên trùng giờ hoặc chưa xếp giờ)."
+              hint="From 0 to 10000 (orders sessions with the same time or no time)."
             />
           </div>
 
@@ -118,7 +118,7 @@ export function SubmissionSchedulePanel({
               disabled={!isEventPublished || savingSchedule}
               loading={savingSchedule}
             >
-              Lưu lịch phiên
+              Save session schedule
             </Button>
             <Button
               type="button"
@@ -127,7 +127,7 @@ export function SubmissionSchedulePanel({
               onClick={handleClearScheduleSlot}
             >
               <Trash2 size={14} aria-hidden="true" />
-              Xóa khung giờ
+              Clear time slot
             </Button>
           </div>
         </form>
@@ -135,35 +135,35 @@ export function SubmissionSchedulePanel({
         <hr className="divider" />
 
         <div>
-          <h3 className="section-title mb-1">Phê duyệt chia sẻ slide cho người tham dự</h3>
+          <h3 className="section-title mb-1">Approve slide sharing with attendees</h3>
           <p className="text-sm text-subtle m-0">
-            Cần cả diễn giả đồng ý và một Quản trị viên khác tác giả kiểm tra, phê duyệt tệp đang
-            hoạt động trước khi người tham dự đã xác nhận có thể tải xuống.
+            Both the speaker's consent and a review by another admin (not the author) are required to approve the active file
+            before confirmed attendees can download it.
           </p>
 
           <div className="slide-gates-grid mt-3">
             <div className="slide-gate-box">
               <span className="text-xs font-semibold text-subtle uppercase">
-                Tùy chọn của diễn giả
+                Speaker's preference
               </span>
               <div>
                 <Badge tone={speakerOptIn ? 'ink' : 'neutral'}>
                   {speakerOptIn
-                    ? 'Diễn giả đã đồng ý chia sẻ slide'
-                    : 'Diễn giả chưa bật chia sẻ slide'}
+                    ? 'Speaker agreed to share slides'
+                    : 'Speaker has not enabled slide sharing'}
                 </Badge>
               </div>
             </div>
 
             <div className="slide-gate-box">
               <span className="text-xs font-semibold text-subtle uppercase">
-                Phê duyệt của Quản trị viên
+                Admin approval
               </span>
               <div>
                 <Badge tone={adminSlideApproved ? 'ink' : 'outline'}>
                   {adminSlideApproved
-                    ? 'Đã phê duyệt chia sẻ tệp'
-                    : 'Chưa phê duyệt chia sẻ tệp'}
+                    ? 'File sharing approved'
+                    : 'File sharing not approved'}
                 </Badge>
               </div>
             </div>
@@ -171,12 +171,12 @@ export function SubmissionSchedulePanel({
 
           {isSelfSubmission && !adminSlideApproved ? (
             <Alert tone="warning" className="mt-3">
-              Bạn là tác giả của đề xuất này nên không thể tự phê duyệt chia sẻ slide. Vui lòng
-              nhờ một Quản trị viên khác kiểm tra tệp và phê duyệt.
+              You authored this proposal, so you cannot approve slide sharing yourself. Ask
+              another admin to check the file and approve it.
             </Alert>
           ) : !hasActiveFile && !adminSlideApproved ? (
             <p className="text-xs text-subtle mt-3 m-0">
-              Cần có tệp slide đang hoạt động trên đề xuất này trước khi phê duyệt chia sẻ.
+              An active slide file is required on this proposal before sharing can be approved.
             </p>
           ) : null}
 
@@ -189,7 +189,7 @@ export function SubmissionSchedulePanel({
                 loading={savingSlideApproval}
                 onClick={() => handleToggleAdminSlideApproval(false)}
               >
-                Thu hồi phê duyệt chia sẻ
+                Revoke sharing approval
               </Button>
             ) : (
               <Button
@@ -200,7 +200,7 @@ export function SubmissionSchedulePanel({
                 onClick={() => handleToggleAdminSlideApproval(true)}
               >
                 <Share2 size={14} aria-hidden="true" />
-                Phê duyệt chia sẻ slide
+                Approve slide sharing
               </Button>
             )}
           </div>

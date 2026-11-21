@@ -19,7 +19,7 @@ export function UserDialogs({ model }: { model: AdminUsersModel }) {
 <>
       <Modal
         open={Boolean(selectedUser)}
-        title={selectedUser ? `Tài khoản: ${selectedUser.name}` : 'Chi tiết tài khoản'}
+        title={selectedUser ? `Account: ${selectedUser.name}` : 'Account details'}
         onClose={() => !actionBusy && setSelectedUser(null)}
         footer={
           selectedUser ? (
@@ -28,22 +28,22 @@ export function UserDialogs({ model }: { model: AdminUsersModel }) {
                 to={`/admin/users/${encodeURIComponent(selectedUser.id)}`}
                 className="btn btn-outline btn-sm"
               >
-                Trang hồ sơ đầy đủ
+                Full profile page
               </Link>
               <Button
                 variant="secondary"
                 onClick={() => setSelectedUser(null)}
                 disabled={actionBusy}
               >
-                Đóng
+                Close
               </Button>
               {selectedUser.status === 'active' ? (
                 <Button variant="destructive" loading={actionBusy} onClick={handleSuspend}>
-                  Khóa tài khoản
+                  Suspend account
                 </Button>
               ) : selectedUser.status === 'suspended' ? (
                 <Button loading={actionBusy} onClick={handleReactivate}>
-                  Mở khóa tài khoản
+                  Reactivate account
                 </Button>
               ) : null}
             </>
@@ -66,41 +66,41 @@ export function UserDialogs({ model }: { model: AdminUsersModel }) {
               </div>
             </div>
             <div className="text-sm flex flex-wrap items-center gap-2">
-              <strong>Vai trò:</strong>
+              <strong>Role:</strong>
               <Badge tone={selectedUser.role === 'admin' ? 'ink' : 'neutral'}>
                 {selectedUser.role === 'admin' ? 'Admin' : 'User'}
               </Badge>
               <Badge tone={isAccountVerified(selectedUser) ? 'ink' : 'neutral'}>
-                {isAccountVerified(selectedUser) ? 'Đã xác minh' : 'Chưa xác minh'}
+                {isAccountVerified(selectedUser) ? 'Verified' : 'Not verified'}
               </Badge>
             </div>
             <div className="text-sm tabular-nums">
-              <strong>Lượt đăng ký tham dự:</strong> {selectedUser.registration_count}
+              <strong>Registrations:</strong> {selectedUser.registration_count}
               {selectedUser.pending_application_count !== undefined
-                ? ` · Đơn chờ duyệt: ${selectedUser.pending_application_count}`
+                ? ` · Pending applications: ${selectedUser.pending_application_count}`
                 : ''}
               {selectedUser.speaker_submission_count !== undefined
-                ? ` · Đề xuất diễn giả: ${selectedUser.speaker_submission_count}`
+                ? ` · Speaker proposals: ${selectedUser.speaker_submission_count}`
                 : ''}
             </div>
             {selectedUser.status === 'deactivated' ? (
               <Alert tone="info">
-                Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn
+                Account was permanently deactivated by its owner
                 {selectedUser.deactivated_at
-                  ? ` lúc ${formatEventDateTime(selectedUser.deactivated_at)}`
+                  ? ` at ${formatEventDateTime(selectedUser.deactivated_at)}`
                   : ''}
-                {selectedUser.status_reason ? ` (lý do: ${selectedUser.status_reason})` : ''}.
+                {selectedUser.status_reason ? ` (reason: ${selectedUser.status_reason})` : ''}.
               </Alert>
             ) : selectedUser.status === 'suspended' ? (
               <Alert tone="destructive">
-                Đã bị khóa{selectedUser.status_reason ? `: ${selectedUser.status_reason}` : '.'}
+                Suspended{selectedUser.status_reason ? `: ${selectedUser.status_reason}` : '.'}
               </Alert>
             ) : (
               <TextareaField
                 id="suspend-reason"
-                label="Lý do tạm khóa tài khoản"
+                label="Suspension reason"
                 required
-                placeholder="Nhập lý do khóa tài khoản..."
+                placeholder="Enter the reason for suspending the account..."
                 value={suspendReason}
                 onChange={(e) => setSuspendReason(e.target.value)}
                 error={suspendErr ?? undefined}

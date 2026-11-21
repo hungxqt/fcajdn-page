@@ -331,7 +331,7 @@ export function useAdminCheckIn() {
     const normalized = normalizeTicketIdInput(manualInput);
     if (!normalized) {
       setManualFieldError(
-        'Mã vé không hợp lệ. Vui lòng nhập đúng 20 ký tự hệ thập lục phân (ví dụ: 7A2F-9C10-BD63-E084-52AC).',
+        'Invalid ticket code. Enter exactly 20 hexadecimal characters (for example: 7A2F-9C10-BD63-E084-52AC).',
       );
       manualInputRef.current?.focus();
       return;

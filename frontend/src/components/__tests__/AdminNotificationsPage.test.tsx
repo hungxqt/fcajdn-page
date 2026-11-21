@@ -85,28 +85,28 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
     expect(initialUrl.searchParams.get('notification_type')).toBeNull();
 
     // Filter select exposes default + all 11 notification types
-    const typeSelect = screen.getByLabelText('Lọc loại thông báo') as HTMLSelectElement;
+    const typeSelect = screen.getByLabelText('Filter by notification type') as HTMLSelectElement;
     const optionValues = Array.from(typeSelect.options).map((opt) => opt.value);
     expect(optionValues).toEqual(['', ...ALL_NOTIFICATION_TYPES]);
-    expect(typeSelect.options[0].textContent).toBe('Tất cả loại email');
+    expect(typeSelect.options[0].textContent).toBe('All email types');
 
     const reminderOpt = Array.from(typeSelect.options).find(
       (opt) => opt.value === 'event_reminder_24h',
     );
-    expect(reminderOpt?.textContent).toBe('Nhắc lịch sự kiện (24h)');
+    expect(reminderOpt?.textContent).toBe('Event reminder (24 hr)');
 
     const extraSlotOpt = Array.from(typeSelect.options).find(
       (opt) => opt.value === 'extra_slot_allocated',
     );
-    expect(extraSlotOpt?.textContent).toBe('Cấp suất xét duyệt bổ sung');
+    expect(extraSlotOpt?.textContent).toBe('Extra review slot assigned');
 
     const stalledAlertOpt = Array.from(typeSelect.options).find(
       (opt) => opt.value === 'admin_stalled_pending_alert',
     );
-    expect(stalledAlertOpt?.textContent).toBe('Cảnh báo đơn chờ duyệt quá hạn (Admin)');
+    expect(stalledAlertOpt?.textContent).toBe('Overdue applications alert (admin)');
 
-    // Every row renders a clear Vietnamese label in the "Loại" column, never raw snake_case
-    expect(screen.getByText('Nhắc lịch sự kiện (24h)', { selector: 'td * , td' })).toBeInTheDocument();
+    // Every row renders a clear English label in the "Type" column, never raw snake_case
+    expect(screen.getByText('Event reminder (24 hr)', { selector: 'td * , td' })).toBeInTheDocument();
     for (const rawType of ALL_NOTIFICATION_TYPES) {
       expect(screen.queryByText(rawType)).not.toBeInTheDocument();
     }
@@ -167,7 +167,7 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
     expect(requestedUrls[0]).toContain('status=all');
     expect(requestedUrls[0]).toContain('page=3');
 
-    const typeSelect = screen.getByLabelText('Lọc loại thông báo');
+    const typeSelect = screen.getByLabelText('Filter by notification type');
     fireEvent.change(typeSelect, { target: { value: 'speaker_submission_reviewed' } });
 
     await waitFor(() => {
@@ -185,7 +185,7 @@ describe('AdminNotificationsPage (Features 1 & 3)', () => {
     expect(searchAfterSelect).toContain('notification_type=speaker_submission_reviewed');
     expect(searchAfterSelect).toContain('page=1');
 
-    // Clearing back to "Tất cả loại email" removes notification_type
+    // Clearing back to "All email types" removes notification_type
     fireEvent.change(typeSelect, { target: { value: '' } });
 
     await waitFor(() => {

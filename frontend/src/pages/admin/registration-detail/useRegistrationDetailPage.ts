@@ -50,7 +50,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
       setRegistration(updated);
       setApproveNote('');
       setActionSuccess(
-        'Đã phê duyệt đơn đăng ký tham dự. Người nộp đã được ghi nhận giữ chỗ và thông báo email đã được gửi.',
+        'Attendance application approved. The seat is confirmed and a notification email was sent.',
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'approval_priority_violation') {
@@ -82,7 +82,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
     const cleanOverride = overrideReason.trim();
     const overrideLen = countChars(cleanOverride);
     if (overrideLen < 1 || overrideLen > 500) {
-      setOverrideReasonError('Vui lòng nhập lý do duyệt vượt thứ tự ưu tiên (1 đến 500 ký tự).');
+      setOverrideReasonError('Enter a reason for the priority override (1 to 500 characters).');
       return;
     }
 
@@ -111,7 +111,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
       setApproveNote('');
       setPriorityModalOpen(false);
       setActionSuccess(
-        'Đã phê duyệt vượt thứ tự ưu tiên và lưu vào nhật ký kiểm toán. Vé tham dự đã được phát hành.',
+        'Approved with priority override and saved to the audit log. The ticket has been issued.',
       );
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -153,7 +153,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
       );
       setRegistration(updated);
       setRejectNote('');
-      setActionSuccess('Đã từ chối đơn đăng ký tham dự.');
+      setActionSuccess('Attendance application rejected.');
     } catch (err) {
       const fields = extractFieldErrors(err);
       if (fields.review_note) {
@@ -174,7 +174,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
     const cleanReason = grantReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setGrantError('Vui lòng nhập lý do cấp suất bổ sung (1 đến 500 ký tự).');
+      setGrantError('Enter a reason for allocating the extra slot (1 to 500 characters).');
       return;
     }
 
@@ -194,7 +194,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
       setGrantModalOpen(false);
       setGrantReason('');
       setActionSuccess(
-        'Đã cấp suất bổ sung đích danh cho đơn đang chờ duyệt. Hãy nhấn Phê duyệt đơn bên dưới để xác nhận chỗ và cấp vé.',
+        'Targeted extra slot allocated to the pending application. Select Approve application below to confirm the seat and issue the ticket.',
       );
       await load();
     } catch (err) {
@@ -215,7 +215,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
     const cleanReason = revokeReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setRevokeError('Vui lòng nhập lý do thu hồi suất bổ sung (1 đến 500 ký tự).');
+      setRevokeError('Enter a reason for revoking the extra slot (1 to 500 characters).');
       return;
     }
 
@@ -232,7 +232,7 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
       setRevokeModalOpen(false);
       setRevokeReason('');
       setActionSuccess(
-        'Đã thu hồi suất bổ sung đích danh. Đơn vẫn giữ trạng thái chờ duyệt và quay lại thứ tự ưu tiên trên sức chứa chung.',
+        'Targeted extra slot revoked. The application stays pending review and returns to the general-capacity priority order.',
       );
       await load();
     } catch (err) {

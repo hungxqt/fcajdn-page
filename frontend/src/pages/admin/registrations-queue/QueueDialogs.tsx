@@ -15,7 +15,7 @@ export function QueueDialogs({ model }: { model: AdminRegistrationsQueueModel })
 <>
       <Modal
         open={priorityModal !== null}
-        title="Xác nhận duyệt vượt thứ tự ưu tiên"
+        title="Confirm priority override approval"
         onClose={() => !overrideSubmitting && setPriorityModal(null)}
         footer={
           <>
@@ -24,14 +24,14 @@ export function QueueDialogs({ model }: { model: AdminRegistrationsQueueModel })
               onClick={() => setPriorityModal(null)}
               disabled={overrideSubmitting}
             >
-              Hủy
+              Cancel
             </Button>
             <Button
               type="submit"
               form="priority-override-queue-form"
               loading={overrideSubmitting}
             >
-              Xác nhận phê duyệt vượt thứ tự
+              Confirm out-of-order approval
             </Button>
           </>
         }
@@ -44,19 +44,19 @@ export function QueueDialogs({ model }: { model: AdminRegistrationsQueueModel })
         >
           {overrideFormError ? <Alert tone="destructive">{overrideFormError}</Alert> : null}
           <Alert tone="warning">
-            Ứng viên <strong>{priorityModal?.item.applicant.name}</strong>
-            {priorityModal?.priorityRank ? ` đang ở hạng #${priorityModal.priorityRank}` : ''}
+            Applicant <strong>{priorityModal?.item.applicant.name}</strong>
+            {priorityModal?.priorityRank ? ` is ranked #${priorityModal.priorityRank}` : ''}
             {priorityModal?.aheadCount
-              ? ` (còn ${priorityModal.aheadCount} ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt)`
+              ? ` (${priorityModal.aheadCount} eligible applicants who applied earlier are still pending review)`
               : ''}
-            . Quyết định này và lý do bắt buộc sẽ được lưu vĩnh viễn vào nhật ký kiểm toán ưu tiên.
+            . This decision and the required reason are saved permanently in the priority audit log.
           </Alert>
           <TextareaField
             id="queue-override-reason"
-            label="Lý do duyệt vượt thứ tự ưu tiên"
+            label="Reason for priority override"
             required
             rows={3}
-            placeholder="VD: Diễn giả khách mời từ đối tác học thuật cần xác nhận lịch bay trước..."
+            placeholder="e.g. Guest speaker from an academic partner needs to confirm the flight schedule first..."
             value={overrideReason}
             onChange={(e) => {
               setOverrideReason(e.target.value);
@@ -65,11 +65,11 @@ export function QueueDialogs({ model }: { model: AdminRegistrationsQueueModel })
               }
             }}
             error={overrideFieldErrors.override_reason || undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự."
+            hint="Required, 1 to 500 characters."
           />
           <TextareaField
             id="queue-override-review-note"
-            label="Ghi chú phê duyệt gửi người nộp (tùy chọn)"
+            label="Approval note for the applicant (optional)"
             rows={2}
             value={overrideReviewNote}
             onChange={(e) => {
@@ -79,14 +79,14 @@ export function QueueDialogs({ model }: { model: AdminRegistrationsQueueModel })
               }
             }}
             error={overrideFieldErrors.review_note || undefined}
-            hint={`Tối đa ${REVIEW_NOTE_MAX} ký tự.`}
+            hint={`Up to ${REVIEW_NOTE_MAX} characters.`}
           />
         </form>
       </Modal>
 
       <Modal
         open={grantTarget !== null}
-        title="Cấp suất bổ sung đích danh"
+        title="Allocate targeted extra slot"
         onClose={() => !grantSubmitting && setGrantTarget(null)}
         footer={
           <>
@@ -95,14 +95,14 @@ export function QueueDialogs({ model }: { model: AdminRegistrationsQueueModel })
               onClick={() => setGrantTarget(null)}
               disabled={grantSubmitting}
             >
-              Hủy
+              Cancel
             </Button>
             <Button
               type="submit"
               form="queue-grant-extra-form"
               loading={grantSubmitting}
             >
-              Xác nhận cấp suất bổ sung
+              Confirm extra slot
             </Button>
           </>
         }
@@ -116,23 +116,23 @@ export function QueueDialogs({ model }: { model: AdminRegistrationsQueueModel })
           <Alert tone="info">{EXTRA_SLOT_PENDING_NOTICE}</Alert>
           {grantTarget ? (
             <p className="text-sm text-muted m-0">
-              Ứng viên: <strong>{grantTarget.applicant.name}</strong> ({grantTarget.applicant.email})
-              · Sự kiện: <strong>{grantTarget.event.title}</strong>
+              Applicant: <strong>{grantTarget.applicant.name}</strong> ({grantTarget.applicant.email})
+              · Event: <strong>{grantTarget.event.title}</strong>
             </p>
           ) : null}
           <TextareaField
             id="queue-grant-extra-reason"
-            label="Lý do cấp suất bổ sung"
+            label="Reason for allocating extra slot"
             required
             rows={3}
-            placeholder="Nhập lý do cấp suất bổ sung riêng (1 đến 500 ký tự)..."
+            placeholder="Enter the reason for allocating a targeted extra slot (1 to 500 characters)..."
             value={grantReason}
             onChange={(e) => {
               setGrantReason(e.target.value);
               if (grantError) setGrantError(null);
             }}
             error={grantError ?? undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự (chỉ lưu nội bộ cho Admin)."
+            hint="Required, 1 to 500 characters (admin-only, internal)."
           />
         </form>
       </Modal>

@@ -16,7 +16,7 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
     <>
     <Modal
       open={priorityModalOpen}
-      title="Xác nhận duyệt vượt thứ tự ưu tiên"
+      title="Confirm priority override approval"
       onClose={() => submitting === null && setPriorityModalOpen(false)}
       footer={
         <>
@@ -25,14 +25,14 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
             onClick={() => setPriorityModalOpen(false)}
             disabled={submitting !== null}
           >
-            Hủy
+            Cancel
           </Button>
           <Button
             type="submit"
             form="detail-priority-override-form"
             loading={submitting === 'approve'}
           >
-            Xác nhận phê duyệt vượt thứ tự
+            Confirm out-of-order approval
           </Button>
         </>
       }
@@ -45,33 +45,33 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
       >
         {overrideModalError ? <Alert tone="destructive">{overrideModalError}</Alert> : null}
         <Alert tone="warning">
-          Ứng viên <strong>{registration.applicant.name}</strong>
-          {overrideRankHint.rank ? ` đang xếp hạng #${overrideRankHint.rank}` : ''}
+          Applicant <strong>{registration.applicant.name}</strong>
+          {overrideRankHint.rank ? ` is ranked #${overrideRankHint.rank}` : ''}
           {overrideRankHint.ahead
-            ? ` (còn ${overrideRankHint.ahead} ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt)`
+            ? ` (${overrideRankHint.ahead} eligible applicants who applied earlier are still pending review)`
             : ''}
-          . Lý do duyệt vượt thứ tự sẽ được lưu bất biến vào nhật ký kiểm toán.
+          . The override reason is saved permanently in the audit log.
         </Alert>
         <TextareaField
           id="detail-priority-override-reason"
-          label="Lý do duyệt vượt thứ tự ưu tiên"
+          label="Reason for priority override"
           required
           rows={3}
-          placeholder="Nhập lý do duyệt vượt thứ tự ưu tiên (1 đến 500 ký tự)..."
+          placeholder="Enter the reason for the priority override (1 to 500 characters)..."
           value={overrideReason}
           onChange={(e) => {
             setOverrideReason(e.target.value);
             if (overrideReasonError) setOverrideReasonError(null);
           }}
           error={overrideReasonError ?? undefined}
-          hint="Bắt buộc từ 1 đến 500 ký tự."
+          hint="Required, 1 to 500 characters."
         />
       </form>
     </Modal>
 
     <Modal
       open={grantModalOpen}
-      title="Cấp suất bổ sung đích danh"
+      title="Allocate targeted extra slot"
       onClose={() => !grantSubmitting && setGrantModalOpen(false)}
       footer={
         <>
@@ -80,14 +80,14 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
             onClick={() => setGrantModalOpen(false)}
             disabled={grantSubmitting}
           >
-            Hủy
+            Cancel
           </Button>
           <Button
             type="submit"
             form="detail-grant-extra-form"
             loading={grantSubmitting}
           >
-            Xác nhận cấp suất bổ sung
+            Confirm extra slot
           </Button>
         </>
       }
@@ -101,24 +101,24 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
         <Alert tone="info">{EXTRA_SLOT_PENDING_NOTICE}</Alert>
         <TextareaField
           id="detail-grant-extra-reason"
-          label="Lý do cấp suất bổ sung"
+          label="Reason for allocating extra slot"
           required
           rows={3}
-          placeholder="Nhập lý do cấp suất bổ sung riêng cho ứng viên (1 đến 500 ký tự)..."
+          placeholder="Enter the reason for allocating a targeted extra slot to this applicant (1 to 500 characters)..."
           value={grantReason}
           onChange={(e) => {
             setGrantReason(e.target.value);
             if (grantError) setGrantError(null);
           }}
           error={grantError ?? undefined}
-          hint="Bắt buộc từ 1 đến 500 ký tự (lưu kiểm toán nội bộ)."
+          hint="Required, 1 to 500 characters (kept in the internal audit log)."
         />
       </form>
     </Modal>
 
     <Modal
       open={revokeModalOpen}
-      title="Thu hồi suất bổ sung đích danh"
+      title="Revoke targeted extra slot"
       onClose={() => !revokeSubmitting && setRevokeModalOpen(false)}
       footer={
         <>
@@ -127,7 +127,7 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
             onClick={() => setRevokeModalOpen(false)}
             disabled={revokeSubmitting}
           >
-            Hủy
+            Cancel
           </Button>
           <Button
             type="submit"
@@ -135,7 +135,7 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
             variant="destructive"
             loading={revokeSubmitting}
           >
-            Xác nhận thu hồi suất
+            Confirm revoke slot
           </Button>
         </>
       }
@@ -147,22 +147,22 @@ export function RegistrationDetailDialogs({ controller: c }: { controller: Regis
         noValidate
       >
         <Alert tone="warning">
-          Thu hồi suất bổ sung sẽ giữ đơn của <strong>{registration.applicant.name}</strong> ở
-          trạng thái chờ duyệt và đưa đơn về tranh sức chứa thường theo mốc nộp gốc.
+          Revoking the extra slot keeps the application of <strong>{registration.applicant.name}</strong> in
+          pending review and returns it to general capacity by its original submission time.
         </Alert>
         <TextareaField
           id="detail-revoke-extra-reason"
-          label="Lý do thu hồi suất bổ sung"
+          label="Reason for revoking extra slot"
           required
           rows={3}
-          placeholder="Nhập lý do thu hồi suất bổ sung (1 đến 500 ký tự)..."
+          placeholder="Enter the reason for revoking the extra slot (1 to 500 characters)..."
           value={revokeReason}
           onChange={(e) => {
             setRevokeReason(e.target.value);
             if (revokeError) setRevokeError(null);
           }}
           error={revokeError ?? undefined}
-          hint="Bắt buộc từ 1 đến 500 ký tự."
+          hint="Required, 1 to 500 characters."
         />
       </form>
     </Modal>

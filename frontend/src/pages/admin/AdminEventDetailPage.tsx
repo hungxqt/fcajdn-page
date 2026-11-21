@@ -6,10 +6,10 @@ import { useAdminEventDetail } from './event-detail/useAdminEventDetail';
 export function AdminEventDetailPage() {
   const model = useAdminEventDetail();
   if (model.loading && !model.event) {
-    return <LoadingState label="Đang tải chi tiết sự kiện..." />;
+    return <LoadingState label="Loading event details..." />;
   }
   if (model.loadError || !model.event) {
-    return <Alert tone="destructive">{model.loadError || 'Không tìm thấy sự kiện.'}</Alert>;
+    return <Alert tone="destructive">{model.loadError || 'Event could not be found.'}</Alert>;
   }
   return <AdminEventDetailView model={model} />;
 }

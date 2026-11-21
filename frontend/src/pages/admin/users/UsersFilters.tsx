@@ -28,7 +28,7 @@ export function UsersFilters({ model }: { model: AdminUsersModel }) {
   return (
     <AdminFilterBar gridClassName="xl:grid-cols-5">
       <AdminFilterField
-        label="Tìm kiếm"
+        label="Search"
         htmlFor="admin-users-search"
         className="md:col-span-2 xl:col-span-1"
       >
@@ -39,69 +39,69 @@ export function UsersFilters({ model }: { model: AdminUsersModel }) {
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder="Tìm tên hoặc email"
+          placeholder="Search by name or email"
           value={qInput}
           onChange={(e) => setQInput(e.target.value)}
         />
       </AdminFilterField>
-      <AdminFilterField label="Vai trò" htmlFor="admin-users-role">
+      <AdminFilterField label="Role" htmlFor="admin-users-role">
         <NativeSelect
           id="admin-users-role"
-          aria-label="Lọc vai trò"
+          aria-label="Filter by role"
           value={role}
           onChange={(e) => {
             setRole(e.target.value as UserRole | "all");
             setPage(1);
           }}
         >
-          <option value="all">Mọi vai trò</option>
-          <option value="user">Thành viên (user)</option>
-          <option value="admin">Quản trị viên (admin)</option>
+          <option value="all">All roles</option>
+          <option value="user">User</option>
+          <option value="admin">Admin</option>
         </NativeSelect>
       </AdminFilterField>
-      <AdminFilterField label="Trạng thái" htmlFor="admin-users-status">
+      <AdminFilterField label="Status" htmlFor="admin-users-status">
         <NativeSelect
           id="admin-users-status"
-          aria-label="Lọc trạng thái"
+          aria-label="Filter by status"
           value={status}
           onChange={(e) => {
             setStatus(e.target.value as UserStatus | "all");
             setPage(1);
           }}
         >
-          <option value="all">Mọi trạng thái</option>
-          <option value="active">Đang hoạt động</option>
-          <option value="suspended">Bị khóa</option>
-          <option value="deactivated">Đã đóng</option>
+          <option value="all">All statuses</option>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+          <option value="deactivated">Deactivated</option>
         </NativeSelect>
       </AdminFilterField>
-      <AdminFilterField label="Xác minh" htmlFor="admin-users-verification">
+      <AdminFilterField label="Verification" htmlFor="admin-users-verification">
         <NativeSelect
           id="admin-users-verification"
-          aria-label="Lọc xác minh"
+          aria-label="Filter by verification"
           value={verification}
           onChange={(e) => {
             setVerification(e.target.value as AdminVerificationFilter);
             setPage(1);
           }}
         >
-          <option value="all">Tất cả xác minh</option>
-          <option value="verified">Đã xác minh</option>
-          <option value="unverified">Chưa xác minh</option>
+          <option value="all">All verification</option>
+          <option value="verified">Verified</option>
+          <option value="unverified">Not verified</option>
         </NativeSelect>
       </AdminFilterField>
-      <AdminFilterField label="Sắp xếp" htmlFor="admin-users-sort">
+      <AdminFilterField label="Sort by" htmlFor="admin-users-sort">
         <NativeSelect
           id="admin-users-sort"
-          aria-label="Sắp xếp người dùng"
+          aria-label="Sort users"
           value={sort}
           onChange={(e) => {
             setSort(e.target.value as UserSortValue);
             setPage(1);
           }}
         >
-          <option value="-created_at">Mới tạo nhất</option>
-          <option value="created_at">Cũ nhất</option>
+          <option value="-created_at">Newest first</option>
+          <option value="created_at">Oldest first</option>
           <option value="email">Email (A–Z)</option>
         </NativeSelect>
       </AdminFilterField>

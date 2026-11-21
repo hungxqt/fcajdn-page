@@ -29,7 +29,7 @@ interface SelectionCellContextValue {
 
 const SelectionCellContext = createContext<SelectionCellContextValue>({
   canSelect: () => true,
-  getLabel: (_row, index) => `Chọn hàng ${index + 1}`,
+  getLabel: (_row, index) => `Select row ${index + 1}`,
   getGroup: () => undefined,
   toggle: () => undefined,
   isSelected: () => false,
@@ -88,7 +88,7 @@ export function DataTable<TData extends RowData>({
   selectionGroupKey,
   selectAllChecked,
   onSelectAll,
-  selectAllLabel = 'Chọn tất cả hàng trên trang',
+  selectAllLabel = 'Select all rows on this page',
   showSelectAll = true,
   sorting,
   onSortingChange,
@@ -164,7 +164,7 @@ export function DataTable<TData extends RowData>({
       if (!baseAllowed || !selectionGroupKey || !selectedGroupValue) return baseAllowed;
       return Boolean(activeSelection[getRowId(typedRow)]) || selectionGroupKey(typedRow) === selectedGroupValue;
     },
-    getLabel: (row, index) => getSelectionLabel?.(row as TData) ?? `Chọn hàng ${index + 1}`,
+    getLabel: (row, index) => getSelectionLabel?.(row as TData) ?? `Select row ${index + 1}`,
     getGroup: (row) => selectionGroupKey?.(row as TData),
     isSelected: (row) => Boolean(activeSelection[getRowId(row as TData)]),
     toggle: (row, checked) => {
@@ -247,13 +247,13 @@ export function DataTable<TData extends RowData>({
       ) : null}
 
       {meta && onPageChange ? (
-        <nav className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3" aria-label="Phân trang">
+        <nav className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3" aria-label="Pagination">
           <p className="ui-m-0 font-mono text-sm text-text-muted tabular-nums">
-            Trang {meta.page}/{Math.max(1, meta.total_pages)} · {meta.total_items} hồ sơ
+            Page {meta.page}/{Math.max(1, meta.total_pages)} · {meta.total_items} records
           </p>
           <div className="ui-flex ui-items-center ui-gap-2">
             <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page <= 1} onClick={() => onPageChange(meta.page - 1)}>
-              <ChevronLeft className="size-ext-16" aria-hidden="true" /> Trước
+              <ChevronLeft className="size-ext-16" aria-hidden="true" /> Previous
             </Button>
             <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page >= meta.total_pages} onClick={() => onPageChange(meta.page + 1)}>
               Sau <ChevronRight className="size-ext-16" aria-hidden="true" />

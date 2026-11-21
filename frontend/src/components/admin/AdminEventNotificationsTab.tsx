@@ -16,21 +16,21 @@ export function AdminEventNotificationsTab({
   return (
     <Card className="ui-flex-col ui-gap-4">
       <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-        Tiến độ gửi thông báo email công bố
+        Publish notification email progress
       </h2>
       {notifSummary ? (
         <dl className="ui-m-0 grid grid-cols-2 ui-gap-4 lg:grid-cols-4">
           <div className="rounded-md bg-surface-muted p-4">
             <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Trạng thái Outbox
+              Outbox status
             </dt>
             <dd className="ui-m-0 ui-mt-2 text-lg font-semibold text-text-strong">
-              {notifSummary.outbox_status ?? "Chưa kích hoạt"}
+              {notifSummary.outbox_status ?? "Not triggered"}
             </dd>
           </div>
           <div className="rounded-md bg-surface-muted p-4">
             <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Tổng người nhận
+              Total recipients
             </dt>
             <dd className="ui-m-0 ui-mt-2 text-2xl font-semibold tabular-nums">
               {notifSummary.total}
@@ -38,7 +38,7 @@ export function AdminEventNotificationsTab({
           </div>
           <div className="rounded-md bg-surface-muted p-4">
             <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Đã gửi
+              Sent
             </dt>
             <dd className="ui-m-0 ui-mt-2 text-2xl font-semibold tabular-nums">
               {notifSummary.sent}
@@ -46,7 +46,7 @@ export function AdminEventNotificationsTab({
           </div>
           <div className="rounded-md bg-surface-muted p-4">
             <dt className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Thất bại / Bỏ qua
+              Failed / Skipped
             </dt>
             <dd className="ui-m-0 ui-mt-2 text-2xl font-semibold tabular-nums">
               {notifSummary.failed} / {notifSummary.skipped}
@@ -55,17 +55,17 @@ export function AdminEventNotificationsTab({
         </dl>
       ) : (
         <p className="ui-m-0 text-text-muted">
-          Chưa có thống kê gửi email (sự kiện ở trạng thái bản nháp).
+          No email delivery stats yet (event is a draft).
         </p>
       )}
       <div className="ui-flex ui-flex-wrap ui-gap-2">
         <Button size="lg" onClick={onOpenManualEmail}>
           <MailPlus size={14} aria-hidden="true" />
-          Gửi email thủ công
+          Send email manually
         </Button>
         <Button asChild variant="outline" size="lg">
           <Link to={`/admin/notifications?event_id=${event.id}`}>
-            Xem chi tiết nhật ký gửi email
+            View email log details
           </Link>
         </Button>
       </div>

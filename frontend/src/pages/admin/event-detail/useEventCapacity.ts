@@ -138,7 +138,7 @@ export function useEventCapacity({
     const errs: Record<string, string> = {};
     const capNum = Number(adjustCapacityInput);
     if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
-      errs.capacity = 'Sức chứa thường phải là số nguyên từ 1 đến 100000.';
+      errs.capacity = 'General capacity must be a whole number from 1 to 100000.';
     }
 
     let venueLimitPayload: number | null | undefined = undefined;
@@ -151,7 +151,7 @@ export function useEventCapacity({
     } else {
       const parsedLimit = Number(trimmedVenue);
       if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100000) {
-        errs.venue_capacity_limit = 'Trần sức chứa địa điểm phải là số nguyên từ 1 đến 100000.';
+        errs.venue_capacity_limit = 'Venue capacity limit must be a whole number from 1 to 100000.';
       } else {
         venueLimitPayload = parsedLimit;
       }
@@ -160,7 +160,7 @@ export function useEventCapacity({
     const trimmedReason = adjustReasonInput.trim();
     const reasonLen = countChars(trimmedReason);
     if (reasonLen < 1 || reasonLen > 500) {
-      errs.reason = 'Vui lòng nhập lý do điều chỉnh sức chứa (1 đến 500 ký tự).';
+      errs.reason = 'Enter a reason for the capacity change (1 to 500 characters).';
     }
 
     if (Object.keys(errs).length > 0) {
@@ -185,10 +185,10 @@ export function useEventCapacity({
       setAdjustOpen(false);
       const promotedNote =
         updatedBreakdown.auto_promoted_count > 0
-          ? ` Đã tự động chuyển ${updatedBreakdown.auto_promoted_count} ứng viên từ danh sách chờ sang chờ duyệt (chưa xác nhận chỗ).`
+          ? ` Automatically moved ${updatedBreakdown.auto_promoted_count} applicants from the waitlist to pending review (slots not yet confirmed).`
           : '';
       setActionSuccess(
-        `Đã cập nhật sức chứa thường thành ${updatedBreakdown.base_capacity}.${promotedNote}`,
+        `Updated general capacity to ${updatedBreakdown.base_capacity}.${promotedNote}`,
       );
       void refreshEvent();
       void refreshAttendees();
@@ -216,7 +216,7 @@ export function useEventCapacity({
     const cleanReason = revokeReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setRevokeError('Vui lòng nhập lý do thu hồi suất bổ sung (1 đến 500 ký tự).');
+      setRevokeError('Enter a reason for revoking the extra slot (1 to 500 characters).');
       return;
     }
 
@@ -235,7 +235,7 @@ export function useEventCapacity({
       setRevokeTarget(null);
       setRevokeReason('');
       setActionSuccess(
-        `Đã thu hồi suất bổ sung của ${beneficiaryName}. Đơn vẫn giữ trạng thái chờ duyệt trên sức chứa chung.`,
+        `Revoked the extra slot for ${beneficiaryName}. The application stays pending review on general capacity.`,
       );
       await Promise.all([
         loadCapacityBreakdown(),

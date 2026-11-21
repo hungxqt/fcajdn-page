@@ -60,9 +60,9 @@ describe('waitlist workbench regressions', () => {
     });
     renderPage();
     await screen.findByText('User w1');
-    fireEvent.change(screen.getByLabelText('Vòng đời sự kiện'), { target: { value: 'expired' } });
+    fireEvent.change(screen.getByLabelText('Event lifecycle'), { target: { value: 'expired' } });
     await waitFor(() => expect(gets.some((url) => url.includes('lifecycle=expired'))).toBe(true));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Chuyển sang chờ duyệt' })[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Move to review' })[0]);
     await waitFor(() => expect(gets.at(-1)).toContain('lifecycle=expired'));
   });
 
@@ -70,13 +70,13 @@ describe('waitlist workbench regressions', () => {
     setMedia(false);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ data: rows, meta: { page: 1, page_size: 20, total_items: 3, total_pages: 1 } }));
     renderPage();
-    const first = await screen.findByLabelText('Chọn cấp suất bổ sung cho User w1');
+    const first = await screen.findByLabelText('Select extra slot for User w1');
     fireEvent.click(first);
-    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w3')).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn' }));
-    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w1')).not.toBeChecked();
-    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w3')).not.toBeDisabled();
-    expect(screen.queryByRole('checkbox', { name: /Chọn tất cả ứng viên hợp lệ trên trang/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Select extra slot for User w3')).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.getByLabelText('Select extra slot for User w1')).not.toBeChecked();
+    expect(screen.getByLabelText('Select extra slot for User w3')).not.toBeDisabled();
+    expect(screen.queryByRole('checkbox', { name: /Select all eligible applicants on this page/ })).not.toBeInTheDocument();
   });
 
   it('shows select-all for one event and toggles every eligible row', async () => {
@@ -84,20 +84,20 @@ describe('waitlist workbench regressions', () => {
     const oneEventRows = rows.filter((item) => item.event_id === 'e1');
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ data: oneEventRows, meta: { page: 1, page_size: 20, total_items: 2, total_pages: 1 } }));
     renderPage();
-    const selectAll = await screen.findByRole('checkbox', { name: /Chọn tất cả ứng viên hợp lệ trên trang/ });
+    const selectAll = await screen.findByRole('checkbox', { name: /Select all eligible applicants on this page/ });
     fireEvent.click(selectAll);
-    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w1')).toBeChecked();
-    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w2')).toBeChecked();
-    fireEvent.click(screen.getByRole('checkbox', { name: /Chọn tất cả ứng viên hợp lệ trên trang/ }));
-    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w1')).not.toBeChecked();
+    expect(screen.getByLabelText('Select extra slot for User w1')).toBeChecked();
+    expect(screen.getByLabelText('Select extra slot for User w2')).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Select all eligible applicants on this page/ }));
+    expect(screen.getByLabelText('Select extra slot for User w1')).not.toBeChecked();
   });
 
   it('allows selecting a waitlist card on mobile', async () => {
     setMedia(true);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ data: rows, meta: { page: 1, page_size: 20, total_items: 3, total_pages: 1 } }));
     renderPage();
-    const checkbox = await screen.findByLabelText('Chọn cấp suất bổ sung cho User w1');
+    const checkbox = await screen.findByLabelText('Select extra slot for User w1');
     fireEvent.click(checkbox);
-    expect(screen.getByText('Đã chọn 1 hồ sơ')).toBeInTheDocument();
+    expect(screen.getByText('1 selected')).toBeInTheDocument();
   });
 });

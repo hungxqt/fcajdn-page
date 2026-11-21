@@ -218,7 +218,7 @@ export function useAdminRegistrationsQueue() {
         },
       );
       setActionSuccess(
-        `─É├ú ph├¬ duyß╗çt ─æ╞ín tham dß╗▒ cß╗ºa ${item.applicant.name} cho sß╗▒ kiß╗çn "${item.event.title}".`,
+        `Approved the attendance application from ${item.applicant.name} for event "${item.event.title}".`,
       );
       await load();
     } catch (err) {
@@ -248,7 +248,7 @@ export function useAdminRegistrationsQueue() {
     const cleanReason = overrideReason.trim();
     const reasonLen = countChars(cleanReason);
     if (reasonLen < 1 || reasonLen > 500) {
-      errs.override_reason = 'Vui l├▓ng nhß║¡p l├╜ do duyß╗çt v╞░ß╗út thß╗⌐ tß╗▒ ╞░u ti├¬n (1 ─æß║┐n 500 k├╜ tß╗▒).';
+      errs.override_reason = 'Enter a reason for the priority override (1 to 500 characters).';
     }
     const noteErr = validateReviewNote(overrideReviewNote, false);
     if (noteErr) {
@@ -278,7 +278,7 @@ export function useAdminRegistrationsQueue() {
       const targetTitle = priorityModal.item.event.title;
       setPriorityModal(null);
       setActionSuccess(
-        `─É├ú ph├¬ duyß╗çt v╞░ß╗út thß╗⌐ tß╗▒ ╞░u ti├¬n cho ${targetName} tß║íi sß╗▒ kiß╗çn "${targetTitle}" (─æ├ú ghi nhß║¡t k├╜ kiß╗âm to├ín).`,
+        `Approved ${targetName} with priority override for event "${targetTitle}" (saved to the audit log).`,
       );
       await load();
     } catch (err) {
@@ -305,7 +305,7 @@ export function useAdminRegistrationsQueue() {
     const cleanReason = grantReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setGrantError('Vui l├▓ng nhß║¡p l├╜ do cß║Ñp suß║Ñt bß╗ò sung (1 ─æß║┐n 500 k├╜ tß╗▒).');
+      setGrantError('Enter a reason for allocating the extra slot (1 to 500 characters).');
       return;
     }
 
@@ -325,7 +325,7 @@ export function useAdminRegistrationsQueue() {
       const applicantName = grantTarget.applicant.name;
       setGrantTarget(null);
       setActionSuccess(
-        `─É├ú cß║Ñp suß║Ñt bß╗ò sung ri├¬ng cho ${applicantName}. ─É╞ín vß║½n ß╗ƒ trß║íng th├íi chß╗¥ duyß╗çt ΓÇö h├úy nhß║Ñn Ph├¬ duyß╗çt ─æß╗â x├íc nhß║¡n chß╗ù v├á cß║Ñp v├⌐.`,
+        `Allocated a targeted extra slot for ${applicantName}. The application stays pending review. Select Approve to confirm the seat and issue the ticket.`,
       );
       await load();
     } catch (err) {

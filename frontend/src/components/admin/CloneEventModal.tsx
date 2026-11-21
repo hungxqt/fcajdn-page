@@ -66,33 +66,33 @@ function CloneEventModalInner({
     const errs: Record<string, string> = {};
     const trimmedTitle = title.trim();
     if (title.includes("\0")) {
-      errs.title = "Tiêu đề chứa ký tự không hợp lệ.";
+      errs.title = "Title contains invalid characters.";
     } else if (trimmedTitle.length > 0) {
       const charCount = countChars(trimmedTitle);
       if (charCount < 3 || charCount > 200) {
-        errs.title = "Tiêu đề phải từ 3 đến 200 ký tự.";
+        errs.title = "Title must be 3 to 200 characters.";
       }
     }
 
     const startsAtIso = toIsoUtcOrNull(startsAt, tz);
     if (!startsAt.trim()) {
-      errs.starts_at = "Vui lòng chọn thời gian bắt đầu mới.";
+      errs.starts_at = "Select a new start time.";
     } else if (!startsAtIso) {
-      errs.starts_at = "Thời gian bắt đầu không hợp lệ trong múi giờ sự kiện.";
+      errs.starts_at = "Start time is invalid in the event time zone.";
     } else if (new Date(startsAtIso).getTime() <= Date.now()) {
-      errs.starts_at = "Thời gian bắt đầu phải ở tương lai.";
+      errs.starts_at = "Start time must be in the future.";
     }
 
     let endsAtIso: string | null = null;
     if (endsAt.trim() !== "") {
       endsAtIso = toIsoUtcOrNull(endsAt, tz);
       if (!endsAtIso) {
-        errs.ends_at = "Thời gian kết thúc không hợp lệ trong múi giờ sự kiện.";
+        errs.ends_at = "End time is invalid in the event time zone.";
       } else if (
         startsAtIso &&
         new Date(endsAtIso).getTime() <= new Date(startsAtIso).getTime()
       ) {
-        errs.ends_at = "Thời gian kết thúc phải sau thời gian bắt đầu.";
+        errs.ends_at = "End time must be after the start time.";
       }
     }
 
@@ -126,16 +126,16 @@ function CloneEventModalInner({
   return (
     <Modal
       open
-      title="Nhân bản sự kiện"
+      title="Duplicate event"
       onClose={() => !submitting && onClose()}
       footer={
         <>
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
-            Hủy
+            Cancel
           </Button>
           <Button type="submit" form="clone-event-form" loading={submitting}>
             <Copy size={14} aria-hidden="true" />
-            Tạo bản sao
+            Create copy
           </Button>
         </>
       }
@@ -149,15 +149,15 @@ function CloneEventModalInner({
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
 
         <Alert tone="info">
-          Bản sao mới sẽ được tạo ở trạng thái <strong>Bản nháp</strong> với bộ
-          đếm đăng ký đặt lại về 0 và không sao chép danh sách người tham dự hay
-          diễn giả cũ.
+          The new copy is created as a <strong>Draft</strong> with registration
+          counters reset to 0, and the old attendee and speaker lists are not
+          copied.
         </Alert>
 
         <TextInput
           id="clone-ev-title"
           name="title"
-          label="Tên sự kiện bản sao"
+          label="Copy event name"
           maxLength={200}
           autoFocus
           disabled={submitting}
@@ -169,7 +169,7 @@ function CloneEventModalInner({
             }
           }}
           error={fieldErrors.title || undefined}
-          hint="Để trống sẽ tự đặt tên kèm (Bản sao)."
+          hint="Leave blank to name it automatically with (Copy)."
         />
 
         <TextInput
@@ -178,7 +178,7 @@ function CloneEventModalInner({
           type="datetime-local"
           step="any"
           required
-          label="Thời gian bắt đầu mới"
+          label="New start time"
           disabled={submitting}
           value={startsAt}
           onChange={(e) => {
@@ -188,7 +188,7 @@ function CloneEventModalInner({
             }
           }}
           error={fieldErrors.starts_at || undefined}
-          hint={`Theo múi giờ sự kiện gốc (${tz}).`}
+          hint={`In the original event time zone (${tz}).`}
         />
 
         <TextInput
@@ -196,7 +196,7 @@ function CloneEventModalInner({
           name="ends_at"
           type="datetime-local"
           step="any"
-          label="Thời gian kết thúc mới (tùy chọn)"
+          label="New end time (optional)"
           disabled={submitting}
           value={endsAt}
           onChange={(e) => {
@@ -206,7 +206,7 @@ function CloneEventModalInner({
             }
           }}
           error={fieldErrors.ends_at || undefined}
-          hint={`Để trống để giữ nguyên thời lượng gốc (${durationLabel}). Các mốc hạn đăng ký và diễn giả sẽ tự dịch chuyển tương ứng.`}
+          hint={`Leave blank to keep the original duration (${durationLabel}). Registration and speaker deadlines shift accordingly.`}
         />
       </form>
     </Modal>

@@ -106,16 +106,16 @@ export function VerifyAccountModal({
         <DialogHeader>
           <div className="ui-flex ui-items-start ui-justify-between ui-gap-3">
             <DialogTitle id="verify-account-modal-title">
-              Xác minh tài khoản thủ công
+              Verify account manually
             </DialogTitle>
             <DialogClose asChild>
               <Button
                 variant="secondary"
                 size="sm"
                 disabled={submitting}
-                aria-label="Đóng hộp thoại xác minh tài khoản"
+                aria-label="Close verify account dialog"
               >
-                Đóng
+                Close
               </Button>
             </DialogClose>
           </div>
@@ -133,45 +133,45 @@ export function VerifyAccountModal({
               {target.email}
             </div>
           </Card>
-          <Alert tone="warning" title="Lưu ý phạm vi xác minh">
-            Thao tác này chỉ cập nhật trạng thái xác minh tài khoản.
+          <Alert tone="warning" title="Verification scope note">
+            This action only updates the account verification status.
           </Alert>
           {target.status === "deactivated" ? (
-            <Alert tone="info" title="Tài khoản đã tự đóng vĩnh viễn">
-              Tài khoản này đã bị chủ sở hữu tự đóng vĩnh viễn và không thể xác
-              minh hoặc kích hoạt lại.
+            <Alert tone="info" title="Account was permanently deactivated by its owner">
+              This account was permanently deactivated by its owner and cannot be
+              verified or reactivated.
             </Alert>
           ) : target.status === "suspended" ? (
-            <Alert tone="destructive" title="Tài khoản đang bị tạm khóa">
-              Tài khoản này vẫn bị khóa và không thể đăng nhập sau khi xác minh.
+            <Alert tone="destructive" title="Account is suspended">
+              This account stays suspended and cannot sign in after verification.
               {target.status_reason
-                ? ` Lý do khóa hiện tại: ${target.status_reason}`
+                ? ` Current suspension reason: ${target.status_reason}`
                 : ""}
             </Alert>
           ) : null}
           {submitError ? <Alert tone="destructive">{submitError}</Alert> : null}
           <TextareaField
             id="verify-account-reason"
-            label="Lý do xác minh (tùy chọn)"
+            label="Verification reason (optional)"
             rows={3}
-            placeholder="Đã đối chiếu thông tin người dùng qua kênh hỗ trợ nội bộ"
+            placeholder="Checked the user's details through the internal support channel"
             value={reason}
             disabled={submitting}
             error={reasonError ?? undefined}
-            hint={`Không bắt buộc · tối đa ${VERIFY_REASON_MAX} ký tự (${trimmedLength}/${VERIFY_REASON_MAX}).`}
+            hint={`Optional · up to ${VERIFY_REASON_MAX} characters (${trimmedLength}/${VERIFY_REASON_MAX}).`}
             onChange={(e) => onReasonChange(e.target.value)}
           />
         </div>
         <DialogFooter>
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
-            Hủy
+            Cancel
           </Button>
           <Button
             loading={submitting}
             disabled={submitting}
             onClick={onConfirm}
           >
-            Xác nhận xác minh
+            Confirm verification
           </Button>
         </DialogFooter>
       </DialogContent>

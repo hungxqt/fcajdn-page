@@ -40,12 +40,12 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
 
   if (selectedEvent && !chooserOpen) {
     return (
-      <section ref={selectedSummaryRef} tabIndex={-1} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-label="Sự kiện đang check-in">
+      <section ref={selectedSummaryRef} tabIndex={-1} className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-label="Event being checked in">
         <div className="min-w-0 ui-flex-1">
-          <p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-subtle">Sự kiện đang chọn</p>
+          <p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-subtle">Selected event</p>
           <p className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">{selectedEvent.title}</p>
         </div>
-        <Button variant="outline" size="lg" onClick={() => setChooserOpen(true)}>Đổi sự kiện</Button>
+        <Button variant="outline" size="lg" onClick={() => setChooserOpen(true)}>Change event</Button>
       </section>
     );
   }
@@ -54,29 +54,29 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
     <section className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-labelledby="checkin-event-chooser-heading">
       <div className="ui-flex ui-items-start ui-justify-between ui-gap-4">
         <div>
-          <h2 id="checkin-event-chooser-heading" className="ui-m-0 text-lg ui-font-semibold text-text-strong">Chọn sự kiện</h2>
-          <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Chọn đúng sự kiện trước khi mở camera hoặc nhập mã vé.</p>
+          <h2 id="checkin-event-chooser-heading" className="ui-m-0 text-lg ui-font-semibold text-text-strong">Choose event</h2>
+          <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Choose the correct event before opening the camera or entering a ticket code.</p>
         </div>
-        {selectedEvent ? <Button variant="secondary" onClick={() => setChooserOpen(false)}>Thu gọn</Button> : null}
+        {selectedEvent ? <Button variant="secondary" onClick={() => setChooserOpen(false)}>Collapse</Button> : null}
       </div>
 
       <div className="grid gap-x-4 gap-y-3 md:grid-cols-2">
         <label className="relative block">
-          <span className="sr-only">Tìm kiếm sự kiện check-in</span>
+          <span className="sr-only">Search check-in events</span>
           <Search className="pointer-events-none absolute left-4 top-1/2 size-ext-16 -translate-y-1/2 text-text-subtle" aria-hidden="true" />
-          <Input ref={chooserSearchRef} type="search" className="min-h-control-lg pl-8" placeholder="Tìm theo tên sự kiện..." value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
+          <Input ref={chooserSearchRef} type="search" className="min-h-control-lg pl-8" placeholder="Search by event name..." value={searchInput} onChange={(event) => setSearchInput(event.target.value)} />
         </label>
         <NativeSelect
-          aria-label="Lọc trạng thái sự kiện"
+          aria-label="Filter by event status"
           className="min-h-control-lg w-full md:w-auto"
           value={statusFilter}
           onChange={(event) => { setStatusFilter(event.target.value as EventStatus | 'all'); setEventsPage(1); }}
         >
-          <option value="all">Tất cả trạng thái</option>
-          <option value="published">Đang mở</option>
-          <option value="completed">Đã kết thúc</option>
-          <option value="cancelled">Đã hủy</option>
-          <option value="draft">Bản nháp</option>
+          <option value="all">All statuses</option>
+          <option value="published">Published</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Canceled</option>
+          <option value="draft">Draft</option>
         </NativeSelect>
       </div>
 
@@ -86,8 +86,8 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
         </div>
       ) : null}
 
-      {eventsLoading && !eventsResult ? <LoadingState label="Đang tải danh sách sự kiện..." /> : !eventsResult || eventsResult.data.length === 0 ? (
-        <EmptyState title="Không tìm thấy sự kiện phù hợp" description="Thử từ khóa khác hoặc điều chỉnh bộ lọc trạng thái sự kiện." />
+      {eventsLoading && !eventsResult ? <LoadingState label="Loading events..." /> : !eventsResult || eventsResult.data.length === 0 ? (
+        <EmptyState title="No matching events" description="Try a different keyword or adjust the event status filter." />
       ) : (
         <>
           <div className="ui-flex ui-flex-col ui-gap-2">
@@ -97,7 +97,7 @@ export function EventChooser({ model }: { model: AdminCheckInModel }) {
                 <button
                   key={event.id}
                   type="button"
-                  aria-label={`Chọn ${event.title}`}
+                  aria-label={`Select ${event.title}`}
                   aria-pressed={selected}
                   data-slot="event-option"
                   className="ui-flex min-h-control-lg w-full appearance-none ui-items-center ui-justify-between ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-4 text-left font-sans text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover data-[selected=true]:border-border-focus data-[selected=true]:bg-surface-muted motion-reduce:transition-none"

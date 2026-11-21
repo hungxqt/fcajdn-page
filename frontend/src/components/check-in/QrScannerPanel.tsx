@@ -59,7 +59,7 @@ function classifyCameraError(err: unknown): string {
     combined.includes('denied') ||
     combined.includes('not allowed')
   ) {
-    return 'Cần quyền camera để quét QR. Bạn có thể nhập mã vé thủ công.';
+    return 'Camera permission is needed to scan QR codes. You can enter the ticket code manually.';
   }
 
   if (
@@ -70,10 +70,10 @@ function classifyCameraError(err: unknown): string {
     combined.includes('device not found') ||
     combined.includes('no camera')
   ) {
-    return 'Không tìm thấy camera khả dụng trên thiết bị này. Vui lòng sử dụng mục nhập mã vé thủ công bên dưới.';
+    return 'No camera is available on this device. Use manual ticket code entry below.';
   }
 
-  return 'Không thể khởi tạo camera hoặc bộ giải mã QR. Vui lòng thử lại hoặc nhập mã vé thủ công bên dưới.';
+  return 'Could not start the camera or the QR decoder. Try again or enter the ticket code manually below.';
 }
 
 export function QrScannerPanel({
@@ -157,7 +157,7 @@ export function QrScannerPanel({
     if (window.isSecureContext === false) {
       setPhase('idle');
       setCameraError(
-        'Trình duyệt yêu cầu kết nối bảo mật HTTPS để sử dụng camera. Vui lòng nhập mã vé thủ công bên dưới.',
+        'The browser requires a secure HTTPS connection to use the camera. Enter the ticket code manually below.',
       );
       return;
     }
@@ -165,7 +165,7 @@ export function QrScannerPanel({
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       setPhase('idle');
       setCameraError(
-        'Thiết bị hoặc trình duyệt này không hỗ trợ camera. Vui lòng nhập mã vé thủ công bên dưới.',
+        'This device or browser does not support the camera. Enter the ticket code manually below.',
       );
       return;
     }
@@ -214,7 +214,7 @@ export function QrScannerPanel({
           }
           const rawPayload = typeof result?.data === 'string' ? result.data : '';
           if (!isValidTicketQrPayload(rawPayload)) {
-            setScanFeedbackError('Mã QR không hợp lệ');
+            setScanFeedbackError('Invalid QR code');
             return;
           }
           const previous = lastContinuousPayloadRef.current;
@@ -381,22 +381,22 @@ export function QrScannerPanel({
   return (
     <div className="ui-flex ui-flex-col ui-gap-4">
       <p className="ui-m-0 ui-text-sm text-text-muted">
-        Hình ảnh camera chỉ được giải mã mã QR ngay trên thiết bị của bạn, không tải lên máy chủ và
-        không thu âm.
+        Camera images are decoded for QR codes on your device only. They are not uploaded to the server and
+        no audio is recorded.
       </p>
 
       <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3">
         {effectivePhase === 'idle' ? (
           <Button
             ref={startControlRef}
-            aria-label="Quét QR bằng camera"
+            aria-label="Scan QR with camera"
             variant="primary"
             className="min-h-control-lg"
             disabled={!enabled}
             onClick={() => void startCamera()}
           >
             <Camera size={18} aria-hidden="true" />
-            <span>Quét QR</span>
+            <span>Scan QR</span>
           </Button>
         ) : null}
 
@@ -409,11 +409,11 @@ export function QrScannerPanel({
               onClick={() => stopAndResetToIdle(false)}
             >
               <CameraOff size={18} aria-hidden="true" />
-              <span>Dừng camera</span>
+              <span>Stop camera</span>
             </Button>
             <Button variant="outline" className="min-h-control-lg" onClick={handleSwitchToManual}>
               <Keyboard size={18} aria-hidden="true" />
-              <span>Chuyển sang nhập mã thủ công</span>
+              <span>Switch to manual entry</span>
             </Button>
           </>
         ) : null}
@@ -423,27 +423,27 @@ export function QrScannerPanel({
             {restartToken === undefined ? (
               <Button variant="primary" className="min-h-control-lg" disabled={!enabled} onClick={() => void startCamera()}>
                 <ScanLine size={18} aria-hidden="true" />
-                <span>Quét vé tiếp theo</span>
+                <span>Scan next ticket</span>
               </Button>
             ) : null}
             <Button variant="outline" className="min-h-control-lg" onClick={handleSwitchToManual}>
               <Keyboard size={18} aria-hidden="true" />
-              <span>Chuyển sang nhập mã thủ công</span>
+              <span>Switch to manual entry</span>
             </Button>
           </>
         ) : null}
 
         {effectivePhase === 'requesting' ? (
           <span className="ui-text-sm text-text-muted" role="status">
-            Đang khởi động camera...
+            Starting camera...
           </span>
         ) : effectivePhase === 'scanning' ? (
           <span className="ui-text-sm text-text-muted" role="status">
-            Đang quét mã QR...
+            Scanning for QR code...
           </span>
         ) : effectivePhase === 'accepted' ? (
           <span className="ui-text-sm text-text-muted" role="status">
-            Đã đọc mã QR — tạm dừng camera để đối chiếu kết quả.
+            QR code read. Camera paused so you can review the result.
           </span>
         ) : null}
       </div>
@@ -451,7 +451,7 @@ export function QrScannerPanel({
       {pausedByBackground && effectivePhase === 'idle' ? (
         <div className="ui-flex ui-gap-3 rounded-md border border-solid border-border-default bg-surface-muted p-4 ui-text-sm text-text-muted" role="status">
           <div className="min-w-0 ui-flex-1">
-            Camera đã tạm dừng khi rời màn hình. Nhấn <strong>Quét QR</strong> để tiếp tục quét.
+            Camera paused when you left the screen. Select <strong>Scan QR</strong> to continue scanning.
           </div>
         </div>
       ) : null}
@@ -476,7 +476,7 @@ export function QrScannerPanel({
           className="block size-full object-cover"
           playsInline
           muted
-          aria-label="Khung hình camera quét mã QR"
+          aria-label="Camera frame for scanning QR codes"
         />
         {effectivePhase === 'scanning' ? <div className="pointer-events-none absolute inset-8 rounded-sm border-2 border-solid border-text-inverse" aria-hidden="true" /> : null}
       </div>

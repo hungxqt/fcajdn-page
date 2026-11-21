@@ -37,37 +37,37 @@ export function RegistrationReviewPanels({
     <>
     {registration.status !== 'pending' ? (
       <Card>
-        <h2 className="card-subtitle">Kết quả xử lý</h2>
+        <h2 className="card-subtitle">Review outcome</h2>
         <div className="flex flex-col gap-2 text-sm">
           <div>
-            <strong>Trạng thái hiện tại:</strong>{' '}
+            <strong>Current status:</strong>{' '}
             {registrationStatusLabel(effectiveStatus, registration.status)}
           </div>
           {confirmedSourceText ? (
             <div>
-              <strong>Sổ cái ghi nhận:</strong> {confirmedSourceText}
+              <strong>Slot source:</strong> {confirmedSourceText}
             </div>
           ) : null}
           {registration.application?.reviewed_by ? (
             <div>
-              <strong>Người duyệt:</strong> {registration.application.reviewed_by.name}
+              <strong>Reviewer:</strong> {registration.application.reviewed_by.name}
             </div>
           ) : null}
           {registration.application?.reviewed_at ? (
             <div>
-              <strong>Thời gian xử lý:</strong>{' '}
+              <strong>Reviewed at:</strong>{' '}
               {formatEventDateTime(registration.application.reviewed_at)}
             </div>
           ) : null}
           {registration.application?.review_note ? (
             <div className="mt-2">
-              <strong>Ghi chú xét duyệt:</strong>
+              <strong>Review note:</strong>
               <p className="text-muted mt-1 m-0 pre-wrap-break">
                 {registration.application.review_note}
               </p>
             </div>
           ) : (
-            <div className="text-muted">Không có ghi chú xét duyệt.</div>
+            <div className="text-muted">No review note.</div>
           )}
         </div>
       </Card>
@@ -76,19 +76,19 @@ export function RegistrationReviewPanels({
         <Card>
           <div className="flex items-center gap-2 mb-3">
             <CheckCircle2 size={18} />
-            <h2 className="card-subtitle-inline">Phê duyệt đơn tham dự</h2>
+            <h2 className="card-subtitle-inline">Approve attendance application</h2>
           </div>
           <p className="text-xs text-muted mb-3">
             {hasActiveAllocatedExtraSlot
-              ? 'Phê duyệt sẽ tiêu thụ suất bổ sung riêng đã cấp cho ứng viên này, xác nhận chỗ tham dự và cấp vé QR.'
-              : `Phê duyệt sẽ giữ 1 chỗ tham dự thường cho người nộp (${registration.event.seats_remaining} chỗ còn lại) và gửi email xác nhận.`}
+              ? 'Approval will use the targeted extra slot allocated to this applicant, confirm their seat, and issue a QR ticket.'
+              : `Approval will hold 1 general seat for the applicant (${registration.event.seats_remaining} seats left) and send a confirmation email.`}
           </p>
           <div className="flex flex-col gap-3">
             <TextareaField
               id="approve-review-note"
-              label="Ghi chú phê duyệt (tùy chọn)"
+              label="Approval note (optional)"
               rows={4}
-              placeholder="VD: Rất vui được chào đón bạn tham gia sự kiện..."
+              placeholder="e.g. We look forward to welcoming you to the event..."
               value={approveNote}
               disabled={
                 (!registration.review.can_approve && !canApproveWithPriorityOverride) ||
@@ -96,7 +96,7 @@ export function RegistrationReviewPanels({
                 submitting !== null
               }
               error={approveNoteError ?? undefined}
-              hint={`Tối đa ${REVIEW_NOTE_MAX} ký tự (${approveCharCount}/${REVIEW_NOTE_MAX}).`}
+              hint={`Up to ${REVIEW_NOTE_MAX} characters (${approveCharCount}/${REVIEW_NOTE_MAX}).`}
               onChange={(e) => {
                 setApproveNote(e.target.value);
                 if (approveNoteError) setApproveNoteError(null);
@@ -116,7 +116,7 @@ export function RegistrationReviewPanels({
                 loading={submitting === 'approve' && !priorityModalOpen}
                 onClick={handleApprove}
               >
-                Phê duyệt đơn
+                Approve application
               </Button>
               {canApproveWithPriorityOverride ? (
                 <Button
@@ -124,7 +124,7 @@ export function RegistrationReviewPanels({
                   disabled={submitting !== null}
                   onClick={() => openPriorityModal()}
                 >
-                  Duyệt vượt thứ tự ưu tiên
+                  Approve with priority override
                 </Button>
               ) : null}
             </div>
@@ -134,22 +134,22 @@ export function RegistrationReviewPanels({
         <Card>
           <div className="flex items-center gap-2 mb-3">
             <XCircle size={18} />
-            <h2 className="card-subtitle-inline">Từ chối đơn tham dự</h2>
+            <h2 className="card-subtitle-inline">Reject attendance application</h2>
           </div>
           <p className="text-xs text-muted mb-3">
-            Vui lòng nêu rõ lý do từ chối để người nộp có thể điều chỉnh nếu muốn nộp lại sau.
+            Give a clear reason for rejection so the applicant can adjust if they want to apply again later.
           </p>
           <div className="flex flex-col gap-3">
             <TextareaField
               id="reject-review-note"
-              label="Lý do từ chối"
+              label="Rejection reason"
               required
               rows={4}
-              placeholder="VD: Số lượng chỗ cho nhóm chủ đề này đã đủ..."
+              placeholder="e.g. Seats for this topic group are full..."
               value={rejectNote}
               disabled={!registration.review.can_reject || submitting !== null}
               error={rejectNoteError ?? undefined}
-              hint={`Bắt buộc 1-${REVIEW_NOTE_MAX} ký tự (${rejectCharCount}/${REVIEW_NOTE_MAX}).`}
+              hint={`Required, 1-${REVIEW_NOTE_MAX} characters (${rejectCharCount}/${REVIEW_NOTE_MAX}).`}
               onChange={(e) => {
                 setRejectNote(e.target.value);
                 if (rejectNoteError) setRejectNoteError(null);
@@ -161,7 +161,7 @@ export function RegistrationReviewPanels({
               loading={submitting === 'reject'}
               onClick={handleReject}
             >
-              Từ chối đơn
+              Reject application
             </Button>
           </div>
         </Card>

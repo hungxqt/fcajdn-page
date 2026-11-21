@@ -18,8 +18,8 @@ export default function MobileManualDrawer({ model, triggerRef }: { model: Admin
     <Drawer open={model.manualOpen} onOpenChange={handleOpenChange}>
       <DrawerContent>
         <DrawerHeader>
-          <DrawerTitle>Nhập mã vé thủ công</DrawerTitle>
-          <DrawerDescription>Dùng khi camera không khả dụng hoặc mã QR bị hỏng.</DrawerDescription>
+          <DrawerTitle>Enter ticket code manually</DrawerTitle>
+          <DrawerDescription>Use when the camera is unavailable or the QR code is damaged.</DrawerDescription>
         </DrawerHeader>
         <div className="ui-mt-4"><ManualEntryForm model={model} autoFocus /></div>
       </DrawerContent>

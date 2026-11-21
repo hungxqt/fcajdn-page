@@ -102,7 +102,7 @@ export function AdminEventDetailView({
     <AdminPage>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
         <Button asChild variant="outline" size="sm">
-          <Link to="/admin/events">← Danh sách sự kiện Admin</Link>
+          <Link to="/admin/events">← Admin events</Link>
         </Button>
         <div className="ui-flex ui-flex-wrap ui-gap-2">
           <Button asChild variant="outline" size="sm">
@@ -110,11 +110,11 @@ export function AdminEventDetailView({
               to={`/admin/audit-logs?target_type=event&target_id=${encodeURIComponent(event.id)}`}
             >
               <ScrollText size={14} aria-hidden="true" />
-              Xem nhật ký quản trị
+              View audit log
             </Link>
           </Button>
           <Button asChild variant="secondary" size="sm">
-            <Link to={`/events/${event.id}`}>Xem trang công khai</Link>
+            <Link to={`/events/${event.id}`}>View public page</Link>
           </Button>
         </div>
       </div>
@@ -192,13 +192,13 @@ export function AdminEventDetailView({
       <div
         className="min-w-0 overflow-x-auto pb-1"
         role="region"
-        aria-label="Các khu vực quản lý sự kiện"
+        aria-label="Event management sections"
         tabIndex={0}
       >
         <div
           className="ui-flex ui-gap-1 w-max rounded-lg bg-surface-muted p-1"
           role="tablist"
-          aria-label="Nội dung quản lý sự kiện"
+          aria-label="Event management content"
         >
           <Toggle
             role="tab"
@@ -207,7 +207,7 @@ export function AdminEventDetailView({
             aria-selected={activeTab === "attendees"}
             onClick={() => setActiveTab("attendees")}
           >
-            Người tham dự ({attendees?.meta.total_items ?? 0})
+            Attendees ({attendees?.meta.total_items ?? 0})
           </Toggle>
           <Toggle
             role="tab"
@@ -216,7 +216,7 @@ export function AdminEventDetailView({
             aria-selected={activeTab === "submissions"}
             onClick={() => setActiveTab("submissions")}
           >
-            Đề xuất diễn giả ({submissions?.meta.total_items ?? 0})
+            Speaker proposals ({submissions?.meta.total_items ?? 0})
           </Toggle>
           <Toggle
             role="tab"
@@ -225,7 +225,7 @@ export function AdminEventDetailView({
             aria-selected={activeTab === "notifications"}
             onClick={() => setActiveTab("notifications")}
           >
-            Thông báo email
+            Email notifications
           </Toggle>
           <Toggle
             role="tab"
@@ -234,7 +234,7 @@ export function AdminEventDetailView({
             aria-selected={activeTab === "feedback"}
             onClick={() => setActiveTab("feedback")}
           >
-            Đánh giá
+            Feedback
           </Toggle>
         </div>
       </div>

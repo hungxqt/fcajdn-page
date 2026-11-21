@@ -102,7 +102,7 @@ export function SearchableEntityPicker<T extends { id: string; }>({
             }}
           >
             <X size={13} aria-hidden="true" />
-            Đổi lựa chọn
+            Change selection
           </Button>
         </div>
       ) : (
@@ -131,14 +131,14 @@ export function SearchableEntityPicker<T extends { id: string; }>({
               id={listboxId}
               className="picker-dropdown"
               role="listbox"
-              aria-label={`Kết quả ${label.toLowerCase()}`}
+              aria-label={`Results for ${label.toLowerCase()}`}
             >
               {trimmedLen > 0 && trimmedLen < 2 ? (
                 <div className="p-3 text-xs text-subtle">
-                  Nhập ít nhất 2 ký tự để lọc chính xác hơn.
+                  Enter at least 2 characters to narrow the results.
                 </div>
               ) : searching ? (
-                <div className="p-3 text-xs text-subtle">Đang tìm kiếm...</div>
+                <div className="p-3 text-xs text-subtle">Searching...</div>
               ) : searchError ? (
                 <div className="p-3 text-xs text-destructive">{searchError}</div>
               ) : results.length === 0 ? (
