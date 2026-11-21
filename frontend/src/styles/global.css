@@ -164,7 +164,8 @@ textarea:not([data-slot]) {
 
 @media (prefers-reduced-motion: reduce) {
   .btn,
-  .badge {
+  .badge,
+  .attendance-badge-link {
     transition: none;
   }
 }

@@ -66,6 +66,7 @@
   --shadow-ring: inset 0 0 0 1px #d4d4d4;
   --shadow-ring-error: inset 0 0 0 1px #fb2c36;
   --shadow-focus: 0 0 0 2px #000000;
+  --shadow-focus-inverse: 0 0 0 2px #ffffff;
   --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0, 0, 0, 0.06);
   --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.12);
 
@@ -75,6 +76,10 @@
   --color-glass-fallback: rgba(255, 255, 255, 0.95);
   --color-glass-border: rgba(0, 0, 0, 0.06);
   --color-glass-scrim: rgba(0, 0, 0, 0.4);
+  --color-glass-dark-bg: rgba(0, 0, 0, 0.62);
+  --color-glass-dark-fallback: #0a0a0a;
+  --color-glass-dark-border: rgba(255, 255, 255, 0.12);
+  --color-glass-dark-text: #ffffff;
   --blur-sm: 4px;
   --blur-md: 8px;
   --blur-lg: 12px;
@@ -88,6 +93,11 @@
   --layout-reading-max: 960px;
   --layout-section-gap: 40px;
   --layout-section-gap-mobile: 24px;
+  --layout-hero-height: 76dvh;
+  --layout-hero-height-mobile: 500px;
+  --layout-hero-height-min: 480px;
+  --layout-hero-height-max: 760px;
+  --layout-hero-panel-max: 560px;
 
   --motion-instant: 150ms;
 

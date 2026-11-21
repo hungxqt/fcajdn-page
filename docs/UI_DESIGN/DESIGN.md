@@ -229,13 +229,16 @@ Glass is a **functional** material: it exists only on layers that float above sc
 | Header (sticky), Bottom nav, Sticky register bar | `glass.bg` (white 80%) | `blur.lg` 12px | 1px `glass.border` on the content-facing side |
 | Popover, dropdown, select, tooltip, bulk action bar | `glass.bg-strong` (white 90%) | `blur.md` 8px | 1px `glass.border` + `shadow.overlay` |
 | Dialog / sheet backdrop | `glass.scrim` (black 40%) | `blur.sm` 4px | none |
+| Content panel over video | `glass.dark-bg` (black 62%) | `blur.lg` 12px | 1px `glass.dark-border` (white 12%) |
+
+`.glass` is the light, subtle material for the header, sticky bars and popovers. `.glass-dark` is reserved for readable content panels placed directly over photo or video media; use `glass.dark-text` (white) and the solid near-black `glass.dark-fallback`. Do not use `.glass-dark` as a general card treatment.
 
 Glass must not be used on: cards, event rows, tables, forms, inputs, buttons, badges, QR codes and tickets (QR needs a solid `#ffffff` quiet zone). Do not stack glass on glass.
 
 Rules (must):
 1. Text on glass must reach 4.5:1 against the **darkest** content that can scroll behind it. Do not rely on average luminance.
 2. Provide a solid fallback: wrap in `@supports not (backdrop-filter: blur(1px))` and use `glass.fallback` (white 95%).
-3. Under `prefers-reduced-transparency: reduce` remove the blur and use `glass.fallback`.
+3. Under `prefers-reduced-transparency: reduce` remove the blur and use the matching solid fallback: `glass.fallback` for light glass and `glass.dark-fallback` for `.glass-dark`.
 4. Focus rings (`shadow.focus`) must stay fully visible on glass; never clip them.
 5. Keep blur at or below 12px; avoid animating `backdrop-filter`.
 

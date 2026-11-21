@@ -11,6 +11,7 @@ import { FaqSection } from '@/components/events/FaqSection';
 import { faqItems } from '@/content/faq';
 import { Button } from '@/components/ui/Button';
 import { HomeUpcomingTicket } from '@/components/tickets/HomeUpcomingTicket';
+import { HeroVideoSection } from '@/components/home/HeroVideoSection';
 
 type HomeData = {
   upcoming: ListResponse<EventSummaryView>;
@@ -59,8 +60,10 @@ export function HomePage() {
   const cfpEvent = data?.upcoming.data.find((event) => event.speaker_application_window.is_open);
 
   return (
-    <div className="grid grid-cols-4 ui-gap-4 md:grid-cols-8 lg:grid-cols-12">
-      <div className="col-span-4 ui-flex ui-flex-col ui-gap-6 min-w-0 md:col-span-8 lg:col-span-8 lg:col-start-3">
+    <>
+      <HeroVideoSection />
+      <div className="grid grid-cols-4 ui-gap-4 md:grid-cols-8 lg:grid-cols-12">
+        <div className="col-span-4 ui-flex ui-flex-col ui-gap-6 min-w-0 md:col-span-8 lg:col-span-8 lg:col-start-3">
         <div data-slot="upcoming-ticket-banner">
           <HomeUpcomingTicket />
         </div>
@@ -102,7 +105,8 @@ export function HomePage() {
             <FaqSection items={faqItems} />
           </>
         )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

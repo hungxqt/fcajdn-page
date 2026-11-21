@@ -35,6 +35,8 @@ describe('HomePage', () => {
     });
     const { container } = render(<MemoryRouter><HomePage /></MemoryRouter>);
     expect(await screen.findByText('Cloud Day Đà Nẵng')).toBeInTheDocument();
+    expect(container.querySelectorAll('h1')).toHaveLength(1);
+    expect(screen.getByRole('heading', { level: 1, name: 'FCAJ Da Nang' })).toBeInTheDocument();
     expect(screen.getByText('12')).toBeInTheDocument();
     expect(screen.getByText('7')).toBeInTheDocument();
     expect(screen.getByText(/Chia sẻ câu chuyện của bạn/)).toBeInTheDocument();
