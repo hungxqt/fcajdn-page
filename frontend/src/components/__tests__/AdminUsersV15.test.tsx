@@ -336,7 +336,10 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     // Filter unverified & move to page 2 (only 1 item on page 2).
     await screen.findByText('Phạm Bị Khóa');
     fireEvent.change(screen.getByLabelText('Filter by verification'), { target: { value: 'unverified' } });
-    const nextBtn = await screen.findByRole('button', { name: /Sau/i });
+    await waitFor(() => {
+      expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
+    });
+    const nextBtn = screen.getByRole('button', { name: /Next/i });
     fireEvent.click(nextBtn);
     await screen.findByText('Phạm Bị Khóa');
 
@@ -376,7 +379,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
 
     fireEvent.change(reasonBox, { target: { value: 'a'.repeat(1001) } });
     fireEvent.click(within(activeDialog).getByRole('button', { name: 'Confirm verification' }));
-    expect(within(activeDialog).getByText(/up to 1000 characters/i)).toBeInTheDocument();
+    expect(within(activeDialog).getByText(/no more than 1000 characters/i)).toBeInTheDocument();
     expect(postBodies).toHaveLength(0);
 
     fireEvent.change(reasonBox, { target: { value: '  Đối chiếu qua hỗ trợ  ' } });

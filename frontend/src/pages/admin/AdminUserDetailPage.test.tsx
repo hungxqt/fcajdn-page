@@ -174,7 +174,7 @@ describe('AdminUserDetailPage characterization suite', () => {
       target: { value: 'bad\0reason' },
     });
     fireEvent.click(within(reopened).getByRole('button', { name: /Confirm verification/i }));
-    expect(within(reopened).getByText('Reason contains invalid characters.')).toBeInTheDocument();
+    expect(within(reopened).getByText('The reason contains an invalid character.')).toBeInTheDocument();
 
     fireEvent.change(within(reopened).getByLabelText(/Verification reason/i), {
       target: { value: '  Đối chiếu CCCD hợp lệ  ' },
