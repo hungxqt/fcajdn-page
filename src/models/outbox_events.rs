@@ -46,6 +46,7 @@ pub const SPEAKER_SUBMISSION_REVISION_REQUESTED: &str = "speaker_submission.revi
 pub const EXTRA_SLOT_ALLOCATED: &str = "extra_slot.allocated";
 /// Event type for operational stalled-pending admin alerts (`ck_outbox_events_type`, v1.10).
 pub const ADMIN_STALLED_PENDING_ALERT: &str = "admin.stalled_pending_alert";
+pub const ADMIN_FINALIZE_REMINDER: &str = "admin.finalize_reminder";
 /// `aggregate_type` of an event row.
 pub const AGGREGATE_EVENT: &str = "event";
 /// `aggregate_type` of an attendee application row.
@@ -729,6 +730,26 @@ RETURNING id",
             event_pid.to_string().into(),
             cooldown_bucket.into(),
         ],
+    ))
+    .await?
+    .map(|row| row.try_get::<i64>("", "id"))
+    .transpose()
+}
+
+pub async fn insert_admin_finalize_reminder<C: ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    event_pid: Uuid,
+) -> Result<Option<i64>, DbErr> {
+    db.query_one_raw(stmt(
+        r"INSERT INTO outbox_events
+       (event_type, aggregate_type, aggregate_id, dedupe_key, fanout_upper_bound, payload)
+VALUES ('admin.finalize_reminder', 'event', $1::bigint,
+        'admin.finalize_reminder:' || $1::bigint::text,
+        (SELECT COALESCE(max(id), 0) FROM users),
+        jsonb_build_object('event_pid', $2::text))
+ON CONFLICT (dedupe_key) DO NOTHING RETURNING id",
+        vec![event_id.into(), event_pid.to_string().into()],
     ))
     .await?
     .map(|row| row.try_get::<i64>("", "id"))

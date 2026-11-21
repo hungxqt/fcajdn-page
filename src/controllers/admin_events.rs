@@ -13,6 +13,11 @@ use loco_rs::prelude::{
 use serde::Deserialize;
 use validator::{Validate, ValidationError};
 
+#[derive(Debug, Deserialize, Validate)]
+struct FinalizeParams {
+    reject_all_pending: bool,
+}
+
 use crate::{
     authz::Actor,
     controllers::events::{EventListQuery, TITLE_MAX, TITLE_MIN},
@@ -478,6 +483,37 @@ async fn clone_event(
         .json(view)
 }
 
+/// `GET /api/v1/admin/events/{event_id}/finalize-preview` (API-213).
+#[debug_handler]
+async fn finalize_preview(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    format::json(
+        crate::services::registrations::finalize_preview(&ctx, &admin.actor, &event_id).await?,
+    )
+}
+
+/// `POST /api/v1/admin/events/{event_id}/finalize` (API-214).
+#[debug_handler]
+async fn finalize(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+    ValidJson(params): ValidJson<FinalizeParams>,
+) -> Result<Response> {
+    format::json(
+        crate::services::registrations::finalize(
+            &ctx,
+            &admin.actor,
+            &event_id,
+            params.reject_all_pending,
+        )
+        .await?,
+    )
+}
+
 /// `POST /api/v1/admin/events/{event_id}/publish` (API-34).
 #[debug_handler]
 async fn publish(
@@ -627,6 +663,14 @@ pub fn routes() -> Routes {
         .add(
             "/{event_id}/publish",
             post(publish).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/finalize-preview",
+            get(finalize_preview).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}/finalize",
+            post(finalize).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}/cancel",

@@ -19,10 +19,10 @@ use crate::{
     models::{
         email_notifications::{ApplicationDecision, SpeakerReviewDecision},
         outbox_events::{
-            self as outbox_model, ADMIN_STALLED_PENDING_ALERT, ATTENDEE_APPLICATION_RECEIVED,
-            ATTENDEE_APPLICATION_REVIEWED, EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H,
-            EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE,
-            SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
+            self as outbox_model, ADMIN_FINALIZE_REMINDER, ADMIN_STALLED_PENDING_ALERT,
+            ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED, EVENT_CANCELLED,
+            EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED,
+            SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
             SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED,
             WAITLIST_PROMOTED,
         },
@@ -248,6 +248,14 @@ pub async fn insert_admin_stalled_pending_alert<C: sea_orm::ConnectionTrait>(
     outbox_model::insert_admin_stalled_pending_alert(db, event_id, event_pid, cooldown_bucket).await
 }
 
+pub async fn insert_admin_finalize_reminder<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    event_id: i64,
+    event_pid: uuid::Uuid,
+) -> Result<Option<i64>, DbErr> {
+    outbox_model::insert_admin_finalize_reminder(db, event_id, event_pid).await
+}
+
 /// Event types the worker knows how to dispatch.
 #[must_use]
 pub fn is_known_event_type(event_type: &str) -> bool {
@@ -258,6 +266,7 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | EVENT_SCHEDULE_CHANGED
             | EVENT_REMINDER_24H
             | ADMIN_STALLED_PENDING_ALERT
+            | ADMIN_FINALIZE_REMINDER
             | ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED
             | WAITLIST_JOINED

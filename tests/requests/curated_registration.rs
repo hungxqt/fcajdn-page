@@ -12,8 +12,13 @@ use event_platform::{
         event_participations::{Model as ParticipationModel, RegistrationStatus},
         events::Model as EventModel,
     },
+    tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders,
+    workers::outbox_dispatch::{OutboxDispatchArgs, OutboxDispatchWorker},
 };
-use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
+use loco_rs::{
+    app::AppContext, bgworker::BackgroundWorker, prelude::Task, task, testing::prelude::*,
+    TestServer,
+};
 use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
 use serde_json::{json, Value};
 use serial_test::serial;
@@ -180,6 +185,197 @@ fn ids(list: &Reply) -> Vec<String> {
         .iter()
         .map(|i| i["id"].as_str().unwrap().to_string())
         .collect()
+}
+
+#[tokio::test]
+#[serial]
+async fn finalize_closes_intake_and_notifies_rejections_once() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, admin_token) = admin(&request, &ctx, "finalize-adm@example.com").await;
+        let (_, first_token) = user(&request, &ctx, "finalize-first@example.com").await;
+        let (_, second_token) = user(&request, &ctx, "finalize-second@example.com").await;
+        let event = published(
+            &ctx,
+            &[(
+                "speaker_application_closes_at",
+                "now() + interval '12 hours'",
+            )],
+        )
+        .await;
+        let first = apply(&request, &first_token, &event).await;
+        let second = apply(&request, &second_token, &event).await;
+        assert_eq!(first.status, 201, "{}", first.raw);
+        assert_eq!(second.status, 201, "{}", second.raw);
+        let first_id = first.body["id"].as_str().unwrap();
+        assert_eq!(reject(&request, &admin_token, first_id).await.status, 200);
+        let path = format!("/api/v1/admin/events/{event}/finalize-preview");
+        let preview = get(&request, &admin_token, &path).await;
+        assert_eq!(preview.status, 200, "{}", preview.raw);
+        assert_eq!(preview.body["pending_count"], 1);
+        assert_eq!(preview.body["unnotified_rejected_count"], 1);
+
+        let path = format!("/api/v1/admin/events/{event}/finalize");
+        let done = reply(
+            request
+                .post(&path)
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": true}))
+                .await,
+        )
+        .await;
+        assert_eq!(done.status, 200, "{}", done.raw);
+        assert_eq!(done.body["rejected_count"], 1);
+        assert_eq!(done.body["notified_count"], 2);
+        assert_eq!(outbox_count(&ctx, "attendee_application.reviewed").await, 2);
+        let finalized = row(&ctx, &event).await;
+        let closed_at = finalized.finalized_at.unwrap();
+        assert!(finalized.registration_closes_at.unwrap() <= closed_at);
+        assert!(finalized.speaker_application_closes_at.unwrap() <= closed_at);
+        assert_eq!(apply(&request, &first_token, &event).await.status, 409);
+        execute(&ctx, "UPDATE events SET registration_closes_at = now() + interval '6 hours' WHERE pid = $1::uuid",
+            vec![Uuid::parse_str(&event).unwrap().into()]).await;
+        let (_, late_token) = user(&request, &ctx, "finalize-late@example.com").await;
+        let refused = apply(&request, &late_token, &event).await;
+        assert_eq!(refused.status, 409);
+        assert_eq!(refused.code(), "event_not_open_for_registration");
+
+        let repeat = reply(
+            request
+                .post(&path)
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": true}))
+                .await,
+        )
+        .await;
+        assert_eq!(repeat.status, 200, "{}", repeat.raw);
+        assert_eq!(repeat.body["notified_count"], 0);
+        assert_eq!(outbox_count(&ctx, "attendee_application.reviewed").await, 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn finalize_keeps_pending_when_requested_and_later_sends_only_new_rejections() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, admin_token) =
+            admin(&request, &ctx, "finalize-later-admin@example.com").await;
+        let (_, token) = user(&request, &ctx, "finalize-later-user@example.com").await;
+        let event = published(&ctx, &[]).await;
+        let applied = apply(&request, &token, &event).await;
+        assert_eq!(applied.status, 201);
+        let registration_id = applied.body["id"].as_str().unwrap();
+        let path = format!("/api/v1/admin/events/{event}/finalize");
+        let first = reply(
+            request
+                .post(&path)
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": false}))
+                .await,
+        )
+        .await;
+        assert_eq!(first.status, 200, "{}", first.raw);
+        assert_eq!(first.body["rejected_count"], 0);
+        assert_eq!(first.body["notified_count"], 0);
+        assert_eq!(participation(&ctx, registration_id).await.status, "pending");
+        assert_eq!(
+            reject(&request, &admin_token, registration_id).await.status,
+            200
+        );
+        let second = reply(
+            request
+                .post(&path)
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": false}))
+                .await,
+        )
+        .await;
+        assert_eq!(second.status, 200, "{}", second.raw);
+        assert_eq!(second.body["already_finalized"], true);
+        assert_eq!(second.body["notified_count"], 1);
+        assert_eq!(outbox_count(&ctx, "attendee_application.reviewed").await, 1);
+
+        let completed = insert_event(&ctx, admin_id, "completed", &[]).await;
+        let refused = reply(
+            request
+                .post(&format!("/api/v1/admin/events/{completed}/finalize"))
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": true}))
+                .await,
+        )
+        .await;
+        assert_eq!(refused.status, 409, "{}", refused.raw);
+        assert!(row(&ctx, &completed).await.finalized_at.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn finalize_before_open_closes_both_application_windows() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, admin_token) = admin(&request, &ctx, "finalize-before-open@example.com").await;
+        let event = published(
+            &ctx,
+            &[
+                ("registration_opens_at", "now() + interval '2 hours'"),
+                ("registration_closes_at", "now() + interval '12 hours'"),
+                ("speaker_applications_enabled", "true"),
+            ],
+        )
+        .await;
+        let result = reply(
+            request
+                .post(&format!("/api/v1/admin/events/{event}/finalize"))
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": false}))
+                .await,
+        )
+        .await;
+        assert_eq!(result.status, 200, "{}", result.raw);
+        let event = row(&ctx, &event).await;
+        assert!(event.registration_opens_at.is_none());
+        assert!(event.registration_closes_at.unwrap() <= event.finalized_at.unwrap());
+        assert!(event.speaker_application_closes_at.unwrap() <= event.finalized_at.unwrap());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn finalize_reminder_fans_out_once_to_active_verified_admins() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, _) = admin(&request, &ctx, "reminder-adm-a@example.com").await;
+        let (_, _) = admin(&request, &ctx, "reminder-adm-b@example.com").await;
+        let suspended = create_admin(&ctx, "reminder-suspended@example.com").await;
+        let unverified = create_admin(&ctx, "reminder-unverified@example.com").await;
+        execute(&ctx, "UPDATE users SET status = 'suspended', status_reason = 'test exclusion' WHERE id = $1::bigint",
+            vec![suspended.id.into()]).await;
+        execute(&ctx, "UPDATE users SET email_verified_at = NULL, email_ownership_verified_at = NULL, account_verification_method = NULL WHERE id = $1::bigint",
+            vec![unverified.id.into()]).await;
+        let (_, token) = user(&request, &ctx, "reminder-applicant@example.com").await;
+        let event = published(&ctx, &[]).await;
+        assert_eq!(apply(&request, &token, &event).await.status, 201);
+        execute(&ctx, "UPDATE events SET registration_closes_at = now() - interval '1 minute', speaker_application_closes_at = LEAST(speaker_application_closes_at, now() - interval '1 minute') WHERE pid = $1::uuid", vec![Uuid::parse_str(&event).unwrap().into()]).await;
+        let vars = task::Vars::default();
+        EnqueueFinalizeReminders.run(&ctx, &vars).await.unwrap();
+        EnqueueFinalizeReminders.run(&ctx, &vars).await.unwrap();
+        assert_eq!(outbox_count(&ctx, "admin.finalize_reminder").await, 1);
+        assert!(row(&ctx, &event).await.finalize_reminder_sent_at.is_some());
+
+        let outbox_row = outbox_events::Entity::find()
+            .filter(outbox_events::Column::EventType.eq("admin.finalize_reminder"))
+            .one(&ctx.db).await.unwrap().unwrap();
+        OutboxDispatchWorker::build(&ctx)
+            .perform(OutboxDispatchArgs { outbox_event_id: outbox_row.id })
+            .await.unwrap();
+        let rows = event_platform::models::_entities::email_notifications::Entity::find()
+            .filter(event_platform::models::_entities::email_notifications::Column::NotificationType.eq("admin_finalize_reminder"))
+            .all(&ctx.db).await.unwrap();
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().any(|r| r.user_id == admin_id));
+        assert!(!rows.iter().any(|r| r.user_id == suspended.id || r.user_id == unverified.id));
+    }).await;
 }
 
 // ---------------------------------------------------------------------------------------------

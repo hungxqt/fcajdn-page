@@ -1,6 +1,6 @@
 use crate::{
     mailers::event_notifications::{
-        AdminStalledPendingAlertMail, AttendeeApplicationReceivedMail,
+        AdminFinalizeReminderMail, AdminStalledPendingAlertMail, AttendeeApplicationReceivedMail,
         AttendeeApplicationReviewedMail, EventCancelledMail, EventNotificationMailer,
         EventPublishedMail, EventReminderMail, EventScheduleChangedMail, ExtraSlotAllocatedMail,
         SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
@@ -98,7 +98,8 @@ fn resolve_application_target(
         | EmailNotificationType::EventScheduleChanged
         | EmailNotificationType::EventReminder24h
         | EmailNotificationType::ExtraSlotAllocated
-        | EmailNotificationType::AdminStalledPendingAlert => None,
+        | EmailNotificationType::AdminStalledPendingAlert
+        | EmailNotificationType::AdminFinalizeReminder => None,
     };
     Some((app_id, decision))
 }
@@ -203,8 +204,11 @@ async fn check_application_status<C: ConnectionTrait>(
 ) -> Result<Result<String, Prepared>, DbErr> {
     let app_row = db
         .query_one_raw(stmt(
-            r"SELECT p.user_id, p.event_id, p.status, a.source_type,
-       (a.promoted_at IS NOT NULL) AS promoted
+            r"SELECT p.user_id, p.event_id, p.status, a.source_type, a.rejection_notified_at,
+       (a.promoted_at IS NOT NULL) AS promoted,
+       EXISTS (SELECT 1 FROM event_participations live
+                WHERE live.event_id = p.event_id AND live.user_id = p.user_id
+                  AND live.participation_type = 'attendee' AND live.status = 'registered') AS readmitted
   FROM attendee_applications a
   JOIN event_participations p ON p.id = a.participation_id
  WHERE a.id = $1::bigint",
@@ -232,6 +236,14 @@ async fn check_application_status<C: ConnectionTrait>(
     let current_status: String = app_row.try_get("", "status")?;
     let promoted: bool = app_row.try_get("", "promoted")?;
     if current_status != expected_status || (require_promoted && !promoted) {
+        return Ok(Err(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED)));
+    }
+    if expected_status == "rejected"
+        && (app_row
+            .try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "rejection_notified_at")?
+            .is_none()
+            || app_row.try_get::<bool>("", "readmitted")?)
+    {
         return Ok(Err(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED)));
     }
     Ok(Ok(app_row.try_get("", "source_type")?))
@@ -840,6 +852,35 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     timezone: &timezone,
                     stalled_pending_count: stats.stalled_pending_count,
                     oldest_pending_hours,
+                },
+            )
+        }
+        EmailNotificationType::AdminFinalizeReminder => {
+            if user_role != "admin" {
+                return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
+            }
+            let (Some(event_id), Some(event_pid)) =
+                (row_event_id, r.try_get::<Option<Uuid>>("", "event_pid")?)
+            else {
+                return Ok(Prepared::Permanent("render_error"));
+            };
+            let row = db.query_one_raw(stmt("SELECT count(*) AS pending_count FROM event_participations p JOIN events e ON e.id = p.event_id WHERE e.id = $1::bigint AND e.status = 'published' AND e.finalized_at IS NULL AND e.registration_closes_at <= now() AND p.participation_type = 'attendee' AND p.status = 'pending'", vec![event_id.into()])).await?;
+            let pending_count = row
+                .map(|r| r.try_get::<i64>("", "pending_count"))
+                .transpose()?
+                .unwrap_or(0);
+            if pending_count == 0 {
+                return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
+            }
+            EventNotificationMailer::build_admin_finalize_reminder(
+                settings,
+                &AdminFinalizeReminderMail {
+                    to: &user_email,
+                    recipient_name: &user_name,
+                    email_pid: claimed.pid,
+                    event_pid,
+                    event_title: &event_title,
+                    pending_count,
                 },
             )
         }

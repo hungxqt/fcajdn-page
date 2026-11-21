@@ -149,6 +149,7 @@ impl Hooks for App {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
         tasks.register(tasks::reconcile_waitlist::ReconcileWaitlist);
+        tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);
         tasks.register(tasks::complete_past_events::CompletePastEvents);

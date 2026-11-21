@@ -6,3 +6,5 @@ mod create_admin;
 pub mod backfill_event_tickets;
 
 pub mod enqueue_event_reminders;
+
+pub mod enqueue_finalize_reminders;

@@ -27,12 +27,13 @@ use crate::{
     mailers::{
         auth::AuthMailer,
         event_notifications::{
-            AdminStalledPendingAlertMail, AttendeeApplicationReceivedMail,
-            AttendeeApplicationReviewedMail, EventCancelledMail, EventNotificationMailer,
-            EventPublishedMail, EventReminderMail, EventScheduleChangedMail,
-            ExtraSlotAllocatedMail, SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
-            SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
-            SpeakerSubmissionRevokedMail, WaitlistJoinedMail, WaitlistPromotedMail,
+            AdminFinalizeReminderMail, AdminStalledPendingAlertMail,
+            AttendeeApplicationReceivedMail, AttendeeApplicationReviewedMail, EventCancelledMail,
+            EventNotificationMailer, EventPublishedMail, EventReminderMail,
+            EventScheduleChangedMail, ExtraSlotAllocatedMail, SpeakerFallbackUnavailableMail,
+            SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+            SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
+            WaitlistJoinedMail, WaitlistPromotedMail,
         },
     },
     models::{
@@ -490,6 +491,19 @@ fn build_preview_email(
                         timezone,
                         stalled_pending_count: 3,
                         oldest_pending_hours: 48,
+                    },
+                )
+            }
+            EmailNotificationType::AdminFinalizeReminder => {
+                EventNotificationMailer::build_admin_finalize_reminder(
+                    settings,
+                    &AdminFinalizeReminderMail {
+                        to: to_address,
+                        recipient_name: &recipient_name,
+                        email_pid: sample_email_pid,
+                        event_pid,
+                        event_title,
+                        pending_count: 3,
                     },
                 )
             }
@@ -1261,7 +1275,8 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
             ))
         }
         EmailNotificationType::ExtraSlotAllocated
-        | EmailNotificationType::AdminStalledPendingAlert => Err(AppError::validation(
+        | EmailNotificationType::AdminStalledPendingAlert
+        | EmailNotificationType::AdminFinalizeReminder => Err(AppError::validation(
             "email_type",
             "invalid_email_type",
             "Loại email này được quản lý tự động bởi hệ thống.",
@@ -1722,6 +1737,21 @@ async fn validate_existing_row_eligibility(
             }
             let _ = parse_admin_stalled_pending_alert_dedupe_key(&row.dedupe_key);
         }
+        EmailNotificationType::AdminFinalizeReminder => {
+            let ev = event_opt.ok_or(AppError::EventStatusMismatch)?;
+            if ev.finalized_at.is_some() || ev.registration_closes_at.is_none_or(|at| at > now) {
+                return Err(AppError::EventStatusMismatch);
+            }
+            if user.role()? != Role::Admin {
+                return Err(AppError::UserNotActive);
+            }
+            let pending = tx.query_one_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+                "SELECT count(*) AS n FROM event_participations WHERE event_id = $1::bigint AND participation_type = 'attendee' AND status = 'pending'",
+                vec![ev.id.into()])).await?.ok_or(AppError::EventStatusMismatch)?;
+            if pending.try_get::<i64>("", "n")? == 0 {
+                return Err(AppError::ParticipationStatusMismatch);
+            }
+        }
     }
     Ok(())
 }
@@ -1809,7 +1839,7 @@ mod tests {
     #[test]
     fn preview_renders_every_notification_type_including_revoked_and_revision_requested() {
         let settings = test_settings();
-        assert_eq!(EmailNotificationType::ALL.len(), 15);
+        assert_eq!(EmailNotificationType::ALL.len(), 16);
 
         for notif_type in EmailNotificationType::ALL {
             let parsed = ManualEmailKind::parse(notif_type.as_str())

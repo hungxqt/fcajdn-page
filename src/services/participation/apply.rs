@@ -134,6 +134,11 @@ pub async fn apply_in_tx_with_outbox(
         }
         EventStatus::Published => {}
     }
+    if event.finalized_at.is_some() {
+        return Err(AppError::EventNotOpenForRegistration {
+            reason: "registration_closed",
+        });
+    }
 
     // Registration window: `registration_opens_at <= now < registration_closes_at`.
     let now_utc = Utc::now();
