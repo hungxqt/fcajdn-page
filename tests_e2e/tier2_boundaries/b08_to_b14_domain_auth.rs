@@ -276,7 +276,7 @@ async fn test_b10_02_registration_when_target_reached_still_creates_pending() {
 
         // User 1 applies and is approved -> capacity 1/1 reached
         let _reg1 = apply_and_approve(&server, &event_pid, &user1.token, &admin.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 1);
 
         // User 2 still applies when the target is already reached -> 201 pending (no capacity check)
         let _reg2 = apply_pending(&server, &event_pid, &user2.token).await;
@@ -430,7 +430,7 @@ async fn test_b11_01_pending_speaker_proposal_does_not_block_attendee_applicatio
 
 #[tokio::test]
 #[serial]
-async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
+async fn test_b11_02_active_attendee_can_submit_speaker_proposal() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -440,7 +440,7 @@ async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
         // User applies as attendee (`pending` is active)
         let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // User attempts to submit speaker proposal -> 409 participation_conflict
+        // An active attendee application does not block an independent speaker proposal.
         let client = TestClient::new(&server, Some(&user.token));
         let sub_res = client
             .post(
@@ -448,8 +448,7 @@ async fn test_b11_02_active_attendee_cannot_submit_speaker_proposal_409() {
                 &json!({ "topic_title": "Conflicting Proposal" }),
             )
             .await;
-        assert_status_code(&sub_res, 409);
-        assert_error_code(&sub_res, "participation_conflict");
+        assert_status_code(&sub_res, 201);
     })
     .await;
 }
@@ -949,7 +948,7 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
             .unwrap()
             .to_string();
 
-        // Admin attempts to approve 2nd proposal -> 409 speaker_limit_reached
+        // Admin sees an advisory warning, then confirms the over-limit approval.
         let app2 = admin_client
             .post::<Value>(
                 &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
@@ -957,7 +956,14 @@ async fn test_b13_05_approve_when_max_speakers_reached_fails_409() {
             )
             .await;
         assert_status_code(&app2, 409);
-        assert_error_code(&app2, "speaker_limit_reached");
+        assert_error_code(&app2, "confirmation_required");
+        let app2_confirmed = admin_client
+            .post::<Value>(
+                &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
+                &json!({ "confirm_over_limit": true }),
+            )
+            .await;
+        assert_status_code(&app2_confirmed, 200);
     })
     .await;
 }

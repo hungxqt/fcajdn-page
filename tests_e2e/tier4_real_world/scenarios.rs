@@ -204,7 +204,7 @@ async fn test_s02_attendee_journey_with_capacity_target_warnings() {
         let reg_a_id = apply_pending(&server, &event_pid, &user_a.token).await;
         let reg_b_id = apply_pending(&server, &event_pid, &user_b.token).await;
         let reg_c_id = apply_pending(&server, &event_pid, &user_c.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
 
         // 3. Admin approves A and B (capacity now 2/2)
         assert_status_code(
@@ -215,7 +215,7 @@ async fn test_s02_attendee_journey_with_capacity_target_warnings() {
             &approve_registration(&server, &reg_b_id, &admin.token).await,
             200,
         );
-        assert_eq!(registered_count(&server, &event_pid).await, 2);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 2);
 
         // 4. Approving C beyond the target needs confirmation; User D can still apply (pending)
         let app_c_fail = approve_registration(&server, &reg_c_id, &admin.token).await;
@@ -227,7 +227,7 @@ async fn test_s02_attendee_journey_with_capacity_target_warnings() {
         // 5. User A cancels confirmed registration -> count becomes 1/2, nobody is promoted
         let cancel_a = cancel_registration(&server, &reg_a_id, &user_a.token).await;
         assert_status_code(&cancel_a, 200);
-        assert_eq!(registered_count(&server, &event_pid).await, 1);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 1);
 
         // 6. Admin approves C without confirmation now that a seat is free -> 200 (2/2)
         let app_c_ok = approve_registration(&server, &reg_c_id, &admin.token).await;
@@ -239,13 +239,13 @@ async fn test_s02_attendee_journey_with_capacity_target_warnings() {
         assert_error_code(&app_d, "confirmation_required");
 
         // Verify final registered_count is exactly 2
-        assert_eq!(registered_count(&server, &event_pid).await, 2);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 2);
     })
     .await;
 }
 
 // =================================================================================================
-// Scenario 3: Participation Exclusivity & Type Switching
+// Scenario 3: Independent Attendee and Speaker Applications
 // =================================================================================================
 
 #[tokio::test]
@@ -262,25 +262,11 @@ async fn test_s03_attendee_and_speaker_rows_are_independent() {
         // 1. User applies as Attendee -> 201 pending
         let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // 2. User attempts to submit speaker proposal while active attendee -> 409 participation_conflict
-        let sub_fail = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
-                &json!({ "topic_title": "Conflicting Talk" }),
-            )
-            .await;
-        assert_status_code(&sub_fail, 409);
-        assert_error_code(&sub_fail, "participation_conflict");
-
-        // 3. User withdraws attendee application -> 200
-        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
-        assert_status_code(&cancel_res, 200);
-
-        // 4. User submits speaker proposal -> succeeds with 201
+        // 2. Speaker proposal succeeds while the attendee application remains pending.
         let sub_success = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
-                &json!({ "topic_title": "Now Allowed Talk" }),
+                &json!({ "topic_title": "Conflicting Talk" }),
             )
             .await;
         assert_status_code(&sub_success, 201);
@@ -289,7 +275,11 @@ async fn test_s03_attendee_and_speaker_rows_are_independent() {
             .unwrap()
             .to_string();
 
-        // 5. A pending proposal does not block a new attendee application (independent rows)
+        // 3. User withdraws attendee application -> 200
+        let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
+        assert_status_code(&cancel_res, 200);
+
+        // 5. A pending proposal does not block a new attendee application.
         let new_reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
         // 6. User withdraws proposal -> 200
@@ -823,7 +813,7 @@ async fn test_s10_multi_speaker_event_quota() {
             .await;
         assert_status_code(&a2, 200);
 
-        // Approve 3 -> 409 speaker_limit_reached
+        // Over the target asks for confirmation, then allows approval.
         let a3 = admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{id3}/approve"),
@@ -831,9 +821,16 @@ async fn test_s10_multi_speaker_event_quota() {
             )
             .await;
         assert_status_code(&a3, 409);
-        assert_error_code(&a3, "speaker_limit_reached");
+        assert_error_code(&a3, "confirmation_required");
+        let a3_confirmed = admin_client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{id3}/approve"),
+                &json!({ "confirm_over_limit": true }),
+            )
+            .await;
+        assert_status_code(&a3_confirmed, 200);
 
-        // Public program displays exactly 2 topics
+        // The confirmed over-limit approval appears in the public program.
         let prog = send_get(
             &server,
             &format!("/api/v1/events/{event_pid}/program"),
@@ -845,7 +842,7 @@ async fn test_s10_multi_speaker_event_quota() {
             .as_array()
             .unwrap()
             .clone();
-        assert_eq!(items.len(), 2);
+        assert_eq!(items.len(), 3);
     })
     .await;
 }
@@ -1148,7 +1145,7 @@ async fn test_s14_high_concurrency_registration_race_simulation() {
             assert_eq!(parsed["status"], "pending");
             reg_ids.push(parsed["id"].as_str().unwrap().to_string());
         }
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
 
         // 4. Two Admins concurrently approve all 20 pending applications (`TC-APP-09` / `TC-CON-07`)
         let approve_paths: Vec<String> = reg_ids
@@ -1549,9 +1546,7 @@ async fn test_s17_approved_speaker_never_gets_attendee_application() {
             &server,
             &format!("/api/v1/events/{event_pid}/speaker-submissions"),
             &json!({
-                "topic_title": "Async Rust",
-                "attendee_fallback_requested": true,
-                "attendee_fallback_reason": "Tôi vẫn muốn tham dự nếu không được chọn trình bày."
+                "topic_title": "Async Rust"
             }),
             Some(&speaker.token),
         )
@@ -1566,10 +1561,9 @@ async fn test_s17_approved_speaker_never_gets_attendee_application() {
         )
         .await;
         assert_status_code(&ok, 200);
-        assert_eq!(
-            json_of(&ok)["attendee_fallback"]["intent_status"],
-            "superseded_approved"
-        );
+        let attendee_attempt = apply_registration(&server, &event_pid, &speaker.token).await;
+        assert_status_code(&attendee_attempt, 409);
+        assert_error_code(&attendee_attempt, "participation_conflict");
         let attendee_rows = count_sql(
             &ctx,
             format!(
@@ -1580,7 +1574,7 @@ async fn test_s17_approved_speaker_never_gets_attendee_application() {
         )
         .await;
         assert_eq!(attendee_rows, 0);
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
     })
     .await;
 }

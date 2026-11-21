@@ -1,4 +1,4 @@
-//! Tier 3 Pairwise Combinatorial Interaction Tests (27 pairwise combination tests).
+﻿//! Tier 3 Pairwise Combinatorial Interaction Tests (27 pairwise combination tests).
 //!
 //! Covers:
 //! - Pair 1: F1 (Table Rename) + F10 (Attendee Registration)
@@ -246,7 +246,7 @@ async fn test_p03_f02_f13_proposal_approval_enforces_max_speakers_and_increments
             .unwrap();
         assert_eq!(count, 1);
 
-        // Approve proposal 2 -> fails with 409 speaker_limit_reached
+        // The speaker limit is advisory: first request asks for confirmation.
         let app2 = admin_client
             .post(
                 &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
@@ -254,7 +254,14 @@ async fn test_p03_f02_f13_proposal_approval_enforces_max_speakers_and_increments
             )
             .await;
         assert_status_code(&app2, 409);
-        assert_error_code(&app2, "speaker_limit_reached");
+        assert_error_code(&app2, "confirmation_required");
+        let app2_confirmed = admin_client
+            .post(
+                &format!("/api/v1/admin/speaker-submissions/{sub2_id}/approve"),
+                &json!({ "confirm_over_limit": true }),
+            )
+            .await;
+        assert_status_code(&app2_confirmed, 200);
     })
     .await;
 }
@@ -341,7 +348,7 @@ async fn test_p04_f03_f04_speaker_submission_linked_to_participation_unique_acti
 
 #[tokio::test]
 #[serial]
-async fn test_p05_f04_f11_partial_unique_index_enforces_cross_type_exclusivity() {
+async fn test_p05_f04_f11_partial_unique_index_allows_cross_type_but_blocks_duplicate_speaker() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -353,17 +360,16 @@ async fn test_p05_f04_f11_partial_unique_index_enforces_cross_type_exclusivity()
         // Submit attendee application -> status = pending (active in uq_ep_active_attendee_per_event_user)
         let _reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // Submit speaker proposal -> rejected with 409 participation_conflict
+        // One attendee and one speaker participation may coexist.
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
                 &json!({ "topic_title": "Exclusivity Check Topic" }),
             )
             .await;
-        assert_status_code(&sub_res, 409);
-        assert_error_code(&sub_res, "participation_conflict");
+        assert_status_code(&sub_res, 201);
 
-        // Direct SQL check: the per-type indexes let an active speaker row coexist with the attendee row
+        // Direct SQL check: one active row per participation type is allowed, but a duplicate speaker row is rejected.
         let get_event_id_stmt = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             "SELECT id FROM events WHERE pid = $1",
@@ -386,8 +392,8 @@ async fn test_p05_f04_f11_partial_unique_index_enforces_cross_type_exclusivity()
         );
         let db_err = ctx.db.execute_raw(dup_speaker).await;
         assert!(
-            db_err.is_ok(),
-            "Pair 5: the database allows one active attendee row and one active speaker row; only the service guard (Task 6) still refuses the cross-type submit: {db_err:?}"
+            db_err.is_err(),
+            "Pair 5: the per-type unique index rejects a duplicate active speaker row"
         );
     })
     .await;
@@ -676,7 +682,7 @@ async fn test_p10_f08_f10_platform_roles_can_register_as_attendees() {
 
         // Admin2 role applies as attendee -> 201 pending
         let a_reg_id = apply_pending(&server, &event_pid, &admin2.token).await;
-        assert_eq!(registered_count(&server, &event_pid).await, 0);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 0);
 
         // Co-admin approves both (admin2 self-approve is forbidden 403)
         assert_status_code(
@@ -693,7 +699,7 @@ async fn test_p10_f08_f10_platform_roles_can_register_as_attendees() {
         );
 
         // Both successfully registered
-        assert_eq!(registered_count(&server, &event_pid).await, 2);
+        assert_eq!(registered_count(&ctx, &event_pid).await, 2);
     })
     .await;
 }
@@ -800,7 +806,7 @@ async fn test_p12_f09_f14_admin_draft_event_hides_program_until_published() {
 
 #[tokio::test]
 #[serial]
-async fn test_p13_f10_f11_attendee_registration_blocks_subsequent_speaker_application() {
+async fn test_p13_f10_f11_attendee_registration_and_speaker_application_coexist() {
     run_test(|server, ctx| async move {
         let admin = create_test_user(&ctx, "admin").await;
         let user = create_test_user(&ctx, "user").await;
@@ -812,28 +818,29 @@ async fn test_p13_f10_f11_attendee_registration_blocks_subsequent_speaker_applic
         // 1. User applies as Attendee -> 201 pending
         let reg_id = apply_pending(&server, &event_pid, &user.token).await;
 
-        // 2. User attempts Speaker proposal -> 409 participation_conflict
+        // 2. A speaker proposal coexists with the pending attendee application.
         let sub_res = user_client
             .post(
                 &format!("/api/v1/events/{event_pid}/speaker-submissions"),
                 &json!({ "topic_title": "Exclusivity Check" }),
             )
             .await;
-        assert_status_code(&sub_res, 409);
-        assert_error_code(&sub_res, "participation_conflict");
+        assert_status_code(&sub_res, 201);
+        let sub_id = parse_json::<Value>(&sub_res)["id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // 3. User withdraws pending Attendee application -> 200
         let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
         assert_status_code(&cancel_res, 200);
 
-        // 4. Now Speaker proposal succeeds -> 201
-        let sub_success = user_client
-            .post(
-                &format!("/api/v1/events/{event_pid}/speaker-submissions"),
-                &json!({ "topic_title": "Exclusivity Check Unblocked" }),
-            )
+        // 4. Withdrawing the attendee side leaves the speaker application pending.
+        let speaker_res = user_client
+            .get(&format!("/api/v1/me/speaker-submissions/{sub_id}"))
             .await;
-        assert_status_code(&sub_success, 201);
+        assert_status_code(&speaker_res, 200);
+        assert_eq!(parse_json::<Value>(&speaker_res)["status"], "pending");
     })
     .await;
 }

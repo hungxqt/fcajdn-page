@@ -12,7 +12,7 @@ use event_platform::{
     models::users::{ActiveModel as UserActiveModel, Model as UserModel},
 };
 use loco_rs::{app::AppContext, testing::prelude::*};
-use sea_orm::{ActiveModelTrait, ActiveValue::Set};
+use sea_orm::{ActiveModelTrait, ActiveValue::Set, ConnectionTrait, DatabaseBackend, Statement};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
@@ -554,12 +554,26 @@ pub async fn apply_and_approve(
     id
 }
 
-/// Reads `registered_count` from the public event detail (API-15).
-pub async fn registered_count(server: &TestServer, event_pid: &str) -> i64 {
-    let res = send_get(server, &format!("/api/v1/events/{event_pid}"), None).await;
-    assert_status_code(&res, 200);
-    let body: Value = res.json();
-    body["registered_count"]
-        .as_i64()
-        .expect("registered_count in EventView")
+/// Reads the internal event counter directly because public API-15 deliberately masks it.
+pub async fn registered_count(ctx: &AppContext, event_pid: &str) -> i64 {
+    let stmt = Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "SELECT registered_count::bigint, general_registered_count::bigint FROM events WHERE pid = $1",
+        vec![Uuid::parse_str(event_pid).expect("event pid is a UUID").into()],
+    );
+    let row = ctx
+        .db
+        .query_one_raw(stmt)
+        .await
+        .expect("read event registration counters")
+        .expect("event exists");
+    let registered: i64 = row.try_get_by_index(0).expect("registered_count column");
+    let general_registered: i64 = row
+        .try_get_by_index(1)
+        .expect("general_registered_count column");
+    assert_eq!(
+        registered, general_registered,
+        "event counters stay in sync"
+    );
+    registered
 }
