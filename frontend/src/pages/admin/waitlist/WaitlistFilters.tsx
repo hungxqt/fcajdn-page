@@ -21,7 +21,7 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
 
       <Card>
         <form
-          className="grid-3"
+          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 [&_[data-slot=input]]:min-h-control-lg [&_[data-slot=native-select]]:min-h-control-lg"
           onSubmit={(e) => {
             e.preventDefault();
             setParam('q', searchDraft.trim());
@@ -88,8 +88,8 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
             <option value="waitlisted_at">Vào sớm nhất trước (FIFO)</option>
             <option value="-waitlisted_at">Vào gần nhất trước</option>
           </SelectField>
-          <div className="flex items-end">
-            <Button type="submit" variant="secondary">
+          <div className="ui-flex ui-items-end">
+            <Button type="submit" size="lg" variant="secondary">
               Lọc
             </Button>
           </div>

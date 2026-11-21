@@ -195,6 +195,11 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     fireEvent.click(userOption);
 
     fireEvent.click(screen.getByRole('button', { name: /Gửi email thực tế/i }));
+    expect(dispatchCalls).toHaveLength(0);
+    let confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thực tế/i });
+    expect(within(confirmDialog).getByText('1')).toBeInTheDocument();
+    expect(within(confirmDialog).getByText(/Người nhận: an\.le@example\.com/i)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi email thực tế' }));
     expect(await screen.findByText(/a\*\*\*@example\.com/i)).toBeInTheDocument();
     expect(dispatchCalls[0]).toEqual({
       email_type: 'verification',
@@ -216,6 +221,11 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     fireEvent.click(eventOption);
 
     fireEvent.click(screen.getByRole('button', { name: /Gửi email thực tế/i }));
+    expect(dispatchCalls).toHaveLength(1);
+    confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thực tế/i });
+    expect(within(confirmDialog).getByText('Toàn bộ người đủ điều kiện')).toBeInTheDocument();
+    expect(within(confirmDialog).getByText(/Tech Summit 2026/i)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi cho toàn bộ đối tượng' }));
     expect(await screen.findByText(/Outbox: pending/i)).toBeInTheDocument();
     expect(dispatchCalls[1]).toEqual({
       email_type: 'event_reminder_24h',
@@ -234,6 +244,9 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       target: { value: 'sub-rev-42' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Gửi email thực tế/i }));
+    expect(dispatchCalls).toHaveLength(2);
+    confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thực tế/i });
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi email thực tế' }));
     expect(
       await screen.findByText(/Đã đưa email thông báo tới a\*\*\*@example\.com vào hàng đợi gửi/i),
     ).toBeInTheDocument();
@@ -283,6 +296,10 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       target: { value: 'qa@example.com' },
     });
     fireEvent.click(screen.getByRole('button', { name: /Gửi email thử nghiệm/i }));
+    expect(testSendCalls).toHaveLength(0);
+    confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thử nghiệm/i });
+    expect(within(confirmDialog).getByText(/^Người nhận thử: qa@example\.com/)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi email thử nghiệm' }));
     expect(await screen.findByText(/q\*\*\*@example\.com/i)).toBeInTheDocument();
     expect(testSendCalls[0]).toMatchObject({
       email_type: 'speaker_submission_reviewed',

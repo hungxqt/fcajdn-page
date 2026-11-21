@@ -1,270 +1,53 @@
-import { Link } from 'react-router-dom';
-import { Alert } from '../../../components/ui/Alert';
+import type { RowSelectionState } from '@tanstack/react-table';
+import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy';
+import { ChevronRight, Gift } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { ApplicantAttendanceBadge } from '../../../components/admin/ApplicantAttendanceBadge';
+import { DataTable } from '../../../components/admin/data-table/DataTable';
+import { ApplicantInspectorPanel } from '../../../components/admin/workbench/ApplicantInspectorPanel';
+import { ApprovalSplitWorkbench } from '../../../components/admin/workbench/ApprovalSplitWorkbench';
+import { BulkActionBar } from '../../../components/admin/workbench/BulkActionBar';
+import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
-import { Badge, Card } from '../../../components/ui/Card';
+import { Checkbox } from '../../../components/ui/Checkbox';
 import { EmptyState, LoadingState } from '../../../components/ui/Feedback';
-import { Pagination } from '../../../components/ui/Pagination';
-import {
-  computeEffectiveRegistrationStatus, formatEventDateTime, formatPendingAge,
-  registrationStatusBadgeTone, registrationStatusLabel,
-} from '../../../lib/format';
+import { StatusBadge } from '../../../components/ui/status-badge';
+import { computeEffectiveRegistrationStatus, formatEventDateTime, registrationStatusLabel } from '../../../lib/format';
+import type { WaitlistItemView } from '../../../types/api';
 import type { WaitlistController } from './useWaitlistPage';
 
-export function WaitlistResults({ controller: c }: { controller: WaitlistController; }) {
-  const {
-    selectedItems,
-    selectedEventId,
-    setSelectedMap,
-    openGrantModal,
-    grantSubmitting,
-    success,
-    actionError,
-    loadError,
-    load,
-    loading,
-    result,
-    canSelectAllCurrentPage,
-    selectableCurrentPageRows,
-    allSelectableChecked,
-    toggleSelectAllOnPage,
-    nowMs,
-    isRowExpired,
-    isRowSelectableForExtraSlot,
-    selectedMap,
-    toggleSelectRow,
-    user,
-    busyId,
-    promote,
-    openDialog,
-    dialog,
-    setParam,
-  } = c;
-  return (
-    <>
-      {selectedItems.length > 0 ? (
-        <div className="batch-selection-bar" role="region" aria-label="Thao tác cấp suất bổ sung hàng loạt">
-          <div className="text-sm">
-            Đã chọn <strong>{selectedItems.length}</strong> ứng viên thuộc sự kiện{' '}
-            <strong>{selectedItems[0].event_title}</strong>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setSelectedMap(new Map())}
-              disabled={grantSubmitting}
-            >
-              Bỏ chọn
-            </Button>
-            <Button
-              size="sm"
-              onClick={() => openGrantModal(selectedItems)}
-              disabled={busyId !== null || grantSubmitting}
-            >
-              Cấp suất bổ sung ({selectedItems.length})
-            </Button>
-          </div>
-        </div>
-      ) : null}
+export function WaitlistResults({ controller: c }: { controller: WaitlistController }) {
+  const { selectedItems, selectedMap, selectedEventId, setSelectedMap, toggleSelectRow, allSelectableChecked, canSelectAllCurrentPage, toggleSelectAllOnPage, selectableCurrentPageRows, openGrantModal, grantSubmitting, success, actionError, loadError, load, loading, result, nowMs, isRowExpired, isRowSelectableForExtraSlot, user, busyId, promote, openDialog, setParam } = c;
+  const rows = result?.data ?? [];
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const active = rows.find((row) => row.id === activeId) ?? null;
+  const activeIndex = active ? rows.findIndex((row) => row.id === active.id) : -1;
+  const expired = active ? isRowExpired(active) : false;
+  const own = active ? user?.id === active.user.id : false;
 
-      <div role="status" aria-live="polite">
-        {success ? <Alert tone="success">{success}</Alert> : null}
-      </div>
-      {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
-      {loadError ? (
-        <Alert tone="destructive">
-          {loadError}{' '}
-          <Button variant="secondary" size="sm" onClick={() => void load()}>
-            Thử lại
-          </Button>
-        </Alert>
-      ) : null}
+  const rowSelection: RowSelectionState = Object.fromEntries([...selectedMap.keys()].map((id) => [id, true]));
+  const openRow = (item: WaitlistItemView) => { setActiveId(item.id); if (window.innerWidth < 1024) setDrawerOpen(true); };
+  const canPromote = Boolean(active && active.can_promote_fifo && !expired && !own && busyId === null);
+  const canOverride = Boolean(active && active.can_promote_with_override && !active.can_promote_fifo && !expired && !own && busyId === null);
+  const canReject = Boolean(active && !own && active.event_status === 'published' && busyId === null);
 
-      {loading && !result ? (
-        <LoadingState label="Đang tải danh sách chờ..." />
-      ) : result && result.data.length === 0 ? (
-        <EmptyState title="Không có ai trong danh sách chờ" description="Thử thay đổi bộ lọc." />
-      ) : result ? (
-        <div className="flex flex-col gap-3" aria-busy={loading}>
-          {canSelectAllCurrentPage ? (
-            <div className="flex items-center gap-2 text-xs text-muted">
-              <label className="checkbox-row">
-                <input
-                  type="checkbox"
-                  checked={allSelectableChecked}
-                  onChange={toggleSelectAllOnPage}
-                />
-                <span>
-                  Chọn tất cả ứng viên hợp lệ trên trang ({selectableCurrentPageRows.length})
-                </span>
-              </label>
-            </div>
-          ) : null}
+  const columns = useMemo<ColumnDef<WaitlistItemView>[]>(() => [
+    { accessorKey: 'user.name', header: 'Ứng viên', cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong>{row.original.user.name}</strong><div className="break-all text-xs text-text-muted">{row.original.user.email}</div><div className="ui-mt-2 font-mono text-xs text-text-muted">FIFO {row.original.fifo_position ? `#${row.original.fifo_position}` : '—'}</div><div className="ui-mt-2"><ApplicantAttendanceBadge compact applicantId={row.original.user.id} attendance={row.original.applicant_attendance} /></div></div> },
+    { accessorKey: 'event_title', header: 'Sự kiện', cell: ({ row }) => <div className="max-w-64 whitespace-normal"><strong>{row.original.event_title}</strong><div className="ui-mt-2 font-mono text-xs text-text-muted">{row.original.event_registered_count}/{row.original.event_capacity} đã duyệt · {row.original.active_pending_count} đang chờ</div></div> },
+    { accessorKey: 'status', header: 'Trạng thái', cell: ({ row }) => { const effective = computeEffectiveRegistrationStatus(row.original.status, row.original.event_status, row.original.event_starts_at, row.original.effective_status, nowMs); return <StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} label={registrationStatusLabel(effective, row.original.status)} />; } },
+    { id: 'action', header: 'Thao tác', enableSorting: false, cell: ({ row }) => { const item = row.original; const itemExpired = isRowExpired(item); const isOwn = user?.id === item.user.id; return <div className="ui-flex ui-flex-col ui-gap-2 [&_[data-slot=button]]:whitespace-nowrap" onClick={(event) => event.stopPropagation()}><Button size="sm" aria-label="Chuyển sang chờ duyệt" disabled={!item.can_promote_fifo || itemExpired || isOwn || busyId !== null} loading={busyId === item.id} onClick={() => void promote(item)}>Đưa lên chờ duyệt</Button>{item.can_promote_with_override && !item.can_promote_fifo ? <Button size="sm" variant="outline" disabled={itemExpired || isOwn || busyId !== null} onClick={() => openDialog({ kind: 'override', item })}>Ưu tiên ngoại lệ</Button> : null}<Button size="sm" variant="secondary" disabled={!isRowSelectableForExtraSlot(item) || busyId !== null} onClick={() => openGrantModal([item])}>Cấp suất bổ sung</Button><Button size="sm" variant="destructive-outline" disabled={isOwn || item.event_status !== 'published' || busyId !== null} onClick={() => openDialog({ kind: 'reject', item })}>Từ chối</Button></div>; } },
+  ], [busyId, isRowExpired, isRowSelectableForExtraSlot, nowMs, openDialog, openGrantModal, promote, user?.id]);
 
-          {result.data.map((item) => {
-            const own = user?.id === item.user.id;
-            const effectiveStatus = computeEffectiveRegistrationStatus(
-              item.status,
-              item.event_status,
-              item.event_starts_at,
-              item.effective_status,
-              nowMs,
-            );
-            const expired = isRowExpired(item);
-            const checked = selectedMap.has(item.id);
-            const differentSelectedEvent =
-              Boolean(selectedEventId) && selectedEventId !== item.event_id;
-            const canSelectRow =
-              isRowSelectableForExtraSlot(item) && (!differentSelectedEvent || checked);
-            const canGrantSingle = isRowSelectableForExtraSlot(item) && busyId === null;
-            const waitAgeSeconds = !expired
-              ? Math.max(0, Math.floor((nowMs - new Date(item.waitlisted_at).getTime()) / 1000))
-              : null;
-            const waitAgeLabel = formatPendingAge(waitAgeSeconds);
-            const stalledCount = expired ? 0 : (item.stalled_pending_count ?? 0);
+  const inspector = active ? <ApplicantInspectorPanel title={active.user.name} subtitle={active.user.email} warning={expired ? <><strong>Danh sách chờ đã hết hạn.</strong> Sự kiện đã bắt đầu hoặc không còn mở xử lý; hồ sơ này không thể được chuyển lên chờ duyệt.</> : !active.can_promote_fifo && active.can_promote_with_override ? 'Ứng viên không đứng đầu FIFO. Bạn phải nhập lý do ưu tiên ngoại lệ.' : undefined} fields={[{ label: 'Sự kiện', value: active.event_title }, { label: 'Vị trí FIFO', value: active.fifo_position ? `#${active.fifo_position}` : 'Chưa xác định', mono: true }, { label: 'Lý do tham gia', value: active.reason }, { label: 'Vào danh sách chờ', value: formatEventDateTime(active.waitlisted_at), mono: true }, { label: 'Sức chứa', value: `${active.event_registered_count}/${active.event_capacity} đã duyệt · còn ${active.seats_remaining} chỗ`, mono: true }, { label: 'Lịch sử tham dự', value: active.applicant_attendance ? `${active.applicant_attendance.checked_in_count} check-in · ${active.applicant_attendance.no_show_count} vắng mặt` : 'Chưa có dữ liệu' }]} actions={<>{canPromote ? <Button size="sm" onClick={() => void promote(active)}>Đưa lên chờ duyệt</Button> : null}{canOverride ? <Button size="sm" variant="outline" onClick={() => openDialog({ kind: 'override', item: active })}>Ưu tiên ngoại lệ</Button> : null}<Button size="sm" variant="secondary" disabled={!isRowSelectableForExtraSlot(active)} onClick={() => openGrantModal([active])}><Gift className="size-ext-16" aria-hidden="true" /> Cấp suất bổ sung</Button>{canReject ? <Button size="sm" variant="destructive-outline" onClick={() => openDialog({ kind: 'reject', item: active })}>Từ chối</Button> : null}</>} detailHref={`/admin/registrations/${active.id}`} /> : null;
 
-            const expiredRowExplanation =
-              effectiveStatus === 'event_completed'
-                ? 'Sự kiện đã kết thúc — không thể chuyển duyệt hoặc cấp suất bổ sung.'
-                : effectiveStatus === 'event_cancelled'
-                  ? 'Sự kiện đã hủy — danh sách chờ không còn hiệu lực.'
-                  : expired
-                    ? 'Sự kiện đã bắt đầu — danh sách chờ đã hết hạn (vẫn có thể Từ chối để đóng hồ sơ).'
-                    : null;
+  if (loading && !result) return <LoadingState label="Đang tải danh sách chờ..." />;
+  if (loadError) return <Alert tone="destructive" title="Không tải được danh sách chờ" action={<Button variant="secondary" size="sm" onClick={() => void load()}>Thử lại</Button>}>{loadError}</Alert>;
+  if (!result || rows.length === 0) return <EmptyState title="Không có ai trong danh sách chờ" description="Thử thay đổi bộ lọc." />;
 
-            return (
-              <Card key={item.id} compact>
-                <div className="flex items-start justify-between gap-4 flex-wrap">
-                  <div className="flex items-start gap-3 participation-item-main">
-                    <input
-                      type="checkbox"
-                      className="row-checkbox mt-1"
-                      aria-label={`Chọn cấp suất bổ sung cho ${item.user.name}`}
-                      checked={checked}
-                      disabled={!canSelectRow}
-                      title={
-                        differentSelectedEvent
-                          ? 'Chỉ có thể chọn nhiều ứng viên thuộc cùng một sự kiện'
-                          : expiredRowExplanation ?? undefined
-                      }
-                      onChange={() => toggleSelectRow(item)}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="pill-balance-row">
-                        <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
-                          {registrationStatusLabel(effectiveStatus, item.status)}
-                        </Badge>
-                        {item.fifo_position && !expired ? (
-                          <Badge tone="outline">Vị trí #{item.fifo_position}</Badge>
-                        ) : null}
-                        <Badge tone="outline">
-                          {item.source_type === 'speaker_fallback'
-                            ? 'Dự phòng từ đơn trình bày'
-                            : 'Đăng ký trực tiếp'}
-                        </Badge>
-                        {!expired && item.is_eligible_for_auto_promote ? (
-                          <Badge tone="neutral">Đủ điều kiện tự động chuyển</Badge>
-                        ) : null}
-                        {item.user.status !== 'active' ? (
-                          <Badge tone="destructive">
-                            {item.user.status === 'deactivated'
-                              ? 'Tài khoản đã đóng'
-                              : 'Tài khoản bị khóa'}
-                          </Badge>
-                        ) : null}
-                        {stalledCount > 0 ? (
-                          <Badge tone="destructive">{stalledCount} đơn quá hạn</Badge>
-                        ) : null}
-                      </div>
-                      <div className="mt-2 font-semibold">
-                        {item.user.name} ·{' '}
-                        <span className="text-sm text-muted">{item.user.email}</span>
-                      </div>
-                      <div className="mt-1">
-                        <ApplicantAttendanceBadge
-                          applicantId={item.user.id}
-                          attendance={item.applicant_attendance}
-                        />
-                      </div>
-                      <div className="text-sm text-muted mt-1 tabular-nums">
-                        <Link to={`/admin/events/${item.event_id}`} className="link-underline">
-                          {item.event_title}
-                        </Link>{' '}
-                        · {formatEventDateTime(item.event_starts_at)} · còn {item.seats_remaining}/
-                        {item.event_capacity} chỗ · {item.active_pending_count} đơn chờ duyệt
-                        {item.open_general_review_slots !== undefined
-                          ? ` · ${item.open_general_review_slots} slot xem xét trống`
-                          : ''}
-                        {(item.allocated_extra_count ?? 0) > 0
-                          ? ` · ${item.allocated_extra_count} suất bổ sung đang mở`
-                          : ''}
-                      </div>
-                      <div className="text-xs text-subtle mt-1 tabular-nums">
-                        Vào danh sách chờ lúc {formatEventDateTime(item.waitlisted_at)}
-                        {waitAgeLabel ? ` · Đã chờ ${waitAgeLabel}` : ''}
-                      </div>
-                      <div className="mt-2 text-xs pre-line">
-                        <strong>Lý do tham gia:</strong> {item.reason}
-                      </div>
-                      {expiredRowExplanation ? (
-                        <div className="mt-2 text-xs text-subtle">{expiredRowExplanation}</div>
-                      ) : null}
-                    </div>
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    {own ? (
-                      <span className="text-xs text-subtle">
-                        Bạn không thể tự xử lý mục của chính mình.
-                      </span>
-                    ) : null}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <Button
-                        size="sm"
-                        onClick={() => void promote(item)}
-                        disabled={!item.can_promote_fifo || expired || own || busyId !== null}
-                        loading={busyId === item.id && !dialog}
-                      >
-                        Chuyển sang chờ duyệt
-                      </Button>
-                      {item.can_promote_with_override &&
-                        !item.can_promote_fifo &&
-                        !expired &&
-                        !own ? (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={busyId !== null}
-                          onClick={() => openDialog({ kind: 'override', item })}
-                        >
-                          Ưu tiên ngoại lệ
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={!canGrantSingle}
-                        onClick={() => openGrantModal([item])}
-                      >
-                        Cấp suất bổ sung
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="destructive-outline"
-                        disabled={own || item.event_status !== 'published' || busyId !== null}
-                        onClick={() => openDialog({ kind: 'reject', item })}
-                      >
-                        Từ chối
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </Card>
-            );
-          })}
-          <Pagination meta={result.meta} onPageChange={(p) => setParam('page', String(p))} />
-        </div>
-      ) : null}
-    </>
-  );
+  return <>
+    <div role="status" aria-live="polite">{success ? <Alert tone="success">{success}</Alert> : null}</div>
+    {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
+    <ApprovalSplitWorkbench hasSelection={Boolean(active)} inspector={inspector} inspectorOpen={drawerOpen} onInspectorOpenChange={setDrawerOpen} announcement={undefined} shortcuts={{ waitlist: canPromote && active ? () => void promote(active) : canOverride && active ? () => openDialog({ kind: 'override', item: active }) : undefined, reject: canReject && active ? () => openDialog({ kind: 'reject', item: active }) : undefined, next: () => { const next = rows[Math.min(rows.length - 1, activeIndex + 1)]; if (next) setActiveId(next.id); }, previous: () => { const previous = rows[Math.max(0, activeIndex - 1)]; if (previous) setActiveId(previous.id); } }} list={<><DataTable ariaLabel="Danh sách chờ" columns={columns} data={rows} getRowId={(row) => row.id} enableSelection selection={rowSelection} onRowSelectionToggle={(row) => toggleSelectRow(row)} getSelectionLabel={(row) => `Chọn cấp suất bổ sung cho ${row.user.name}`} canSelectRow={(row) => isRowSelectableForExtraSlot(row) && (!selectedEventId || selectedEventId === row.event_id || selectedMap.has(row.id))} selectionGroupKey={(row) => row.event_id} selectAllChecked={allSelectableChecked} showSelectAll={canSelectAllCurrentPage} onSelectAll={toggleSelectAllOnPage} selectAllLabel={`Chọn tất cả ứng viên hợp lệ trên trang (${selectableCurrentPageRows.length})`} selectedId={active?.id} onRowOpen={openRow} meta={result.meta} onPageChange={(page) => setParam('page', String(page))} mobileCard={(item, selected) => { const itemExpired = isRowExpired(item); const isOwn = user?.id === item.user.id; return <article className={`ui-w-full rounded-md border border-solid bg-surface-base p-4 text-left shadow-card ${selected ? 'border-border-focus' : 'border-border-hairline'}`}><div className="ui-mb-3 ui-flex ui-items-center ui-gap-2"><Checkbox className="ui-touch-target" aria-label={`Chọn cấp suất bổ sung cho ${item.user.name}`} checked={selectedMap.has(item.id)} disabled={!isRowSelectableForExtraSlot(item) || Boolean(selectedEventId && selectedEventId !== item.event_id && !selectedMap.has(item.id))} onCheckedChange={() => toggleSelectRow(item)} /><span className="text-sm text-text-muted">Chọn hồ sơ</span></div><button type="button" className="ui-w-full border-0 bg-transparent p-0 text-left outline-hidden focus-visible:shadow-focus" onClick={() => openRow(item)}><div className="ui-flex ui-items-start ui-justify-between ui-gap-3"><div><strong>{item.user.name}</strong><div className="ui-mt-2 text-sm text-text-muted">{item.event_title}</div></div><ChevronRight className="size-ext-16" aria-hidden="true" /></div><div className="ui-mt-3 ui-flex ui-flex-wrap ui-items-center ui-gap-2"><StatusBadge status={item.status} effectiveStatus={item.effective_status} /><span className="font-mono text-xs text-text-muted">FIFO {item.fifo_position ? `#${item.fifo_position}` : '—'}</span></div></button><div className="ui-mt-3 ui-flex ui-flex-wrap ui-gap-2"><Button size="lg" aria-label="Chuyển sang chờ duyệt" disabled={!item.can_promote_fifo || itemExpired || isOwn || busyId !== null} onClick={() => void promote(item)}>Đưa lên chờ duyệt</Button><Button size="lg" variant="secondary" disabled={!isRowSelectableForExtraSlot(item)} onClick={() => openGrantModal([item])}>Cấp suất bổ sung</Button><Button size="lg" variant="destructive-outline" disabled={isOwn || item.event_status !== 'published'} onClick={() => openDialog({ kind: 'reject', item })}>Từ chối</Button></div></article>; }} /><BulkActionBar count={selectedItems.length} onClear={() => setSelectedMap(new Map())}><Button className="ui-touch-target" size="sm" onClick={() => openGrantModal(selectedItems)} disabled={grantSubmitting}>Cấp suất bổ sung ({selectedItems.length})</Button></BulkActionBar></>} />
+  </>;
 }

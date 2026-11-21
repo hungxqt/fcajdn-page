@@ -1,3 +1,4 @@
+import { OutboxConfirmDialog } from '../../../components/admin/workbench/OutboxConfirmDialog';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { TextareaField } from '../../../components/ui/FormFields';
@@ -28,9 +29,23 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
     grantFieldErrors,
     setGrantFieldErrors,
     batchNeedsFifoOverride,
+    eventId,
+    lifecycle,
+    sourceType,
+    applicantStatus,
+    searchDraft,
+    sort,
     grantFifoReason,
     setGrantFifoReason,
   } = c;
+  const activeFilterSummary = [
+    eventId ? `Sự kiện: ${grantTargets?.[0]?.event_title ?? eventId}` : 'Mọi sự kiện',
+    `Vòng đời: ${lifecycle}`,
+    sourceType ? `Nguồn: ${sourceType}` : 'Mọi nguồn',
+    applicantStatus ? `Tài khoản: ${applicantStatus}` : 'Mọi tài khoản',
+    searchDraft.trim() ? `Tìm kiếm: ${searchDraft.trim()}` : null,
+    `Sắp xếp: ${sort}`,
+  ].filter(Boolean).join(' · ');
   return (
     <>
       <Modal
@@ -132,32 +147,18 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
         ) : null}
       </Modal>
 
-      <Modal
+      <OutboxConfirmDialog
         open={grantTargets !== null}
-        title={
-          grantTargets && grantTargets.length > 1
-            ? `Cấp suất bổ sung đích danh (${grantTargets.length} ứng viên)`
-            : 'Cấp suất bổ sung đích danh'
-        }
+        action="cấp suất bổ sung đích danh"
+        recipientCount={grantTargets?.length ?? 0}
+        activeFilter={activeFilterSummary}
+        recipients={(grantTargets ?? []).map((target) => target.user.name)}
+        preview={EXTRA_SLOT_PENDING_NOTICE}
+        error={grantFormError}
+        busy={grantSubmitting}
+        finalLabel="Xác nhận cấp suất bổ sung"
+        confirmForm="grant-extra-slots-form"
         onClose={() => !grantSubmitting && setGrantTargets(null)}
-        footer={
-          <>
-            <Button
-              variant="secondary"
-              onClick={() => setGrantTargets(null)}
-              disabled={grantSubmitting}
-            >
-              Hủy
-            </Button>
-            <Button
-              type="submit"
-              form="grant-extra-slots-form"
-              loading={grantSubmitting}
-            >
-              Xác nhận cấp suất bổ sung
-            </Button>
-          </>
-        }
       >
         <form
           id="grant-extra-slots-form"
@@ -166,8 +167,6 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
           noValidate
         >
           {grantFormError ? <Alert tone="destructive">{grantFormError}</Alert> : null}
-          <Alert tone="info">{EXTRA_SLOT_PENDING_NOTICE}</Alert>
-
           {grantTargets ? (
             <div className="text-xs text-muted">
               <strong>Ứng viên được chọn ({grantTargets.length}):</strong>{' '}
@@ -221,7 +220,7 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
             </>
           ) : null}
         </form>
-      </Modal>
+      </OutboxConfirmDialog>
     </>
   );
 }

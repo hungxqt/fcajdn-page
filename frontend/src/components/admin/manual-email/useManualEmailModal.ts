@@ -63,6 +63,8 @@ export function useManualEmailModal({
   const [dispatching, setDispatching] = useState(false);
   const [dispatchError, setDispatchError] = useState<string | null>(null);
   const [dispatchSuccess, setDispatchSuccess] = useState<string | null>(null);
+  const [operationalConfirmOpen, setOperationalConfirmOpen] = useState(false);
+  const [pendingOperationalPayload, setPendingOperationalPayload] = useState<ManualDispatchPayload | null>(null);
 
   const userPickerInputRef = useRef<HTMLInputElement | null>(null);
   const eventPickerInputRef = useRef<HTMLInputElement | null>(null);
@@ -91,6 +93,7 @@ export function useManualEmailModal({
   const [testSending, setTestSending] = useState(false);
   const [testSendSuccess, setTestSendSuccess] = useState<string | null>(null);
   const [testSendError, setTestSendError] = useState<string | null>(null);
+  const [testConfirmOpen, setTestConfirmOpen] = useState(false);
   const testEmailRef = useRef<HTMLInputElement | null>(null);
 
   const opSpec = getSpec(opEmailType);
@@ -162,16 +165,31 @@ export function useManualEmailModal({
         opSpec.optionalSubmission && submissionId.trim().length > 0 ? submissionId.trim() : null,
     };
 
+    setPendingOperationalPayload(payload);
+    setOperationalConfirmOpen(true);
+  };
+
+  const confirmOperationalSend = async () => {
+    if (!pendingOperationalPayload) return;
     setDispatching(true);
+    setDispatchError(null);
     try {
-      const res = await dispatchAdminManualEmail(payload);
+      const res = await dispatchAdminManualEmail(pendingOperationalPayload);
       setDispatchSuccess(formatDispatchSuccessMessage(res));
+      setOperationalConfirmOpen(false);
+      setPendingOperationalPayload(null);
       onDispatched?.(res);
     } catch (err) {
       setDispatchError(getFriendlyErrorMessage(err));
     } finally {
       setDispatching(false);
     }
+  };
+
+  const closeOperationalConfirm = () => {
+    if (dispatching) return;
+    setOperationalConfirmOpen(false);
+    setPendingOperationalPayload(null);
   };
 
   const buildPreviewPayload = (): EmailPreviewPayload => {
@@ -227,6 +245,11 @@ export function useManualEmailModal({
       }
     }
 
+    setTestConfirmOpen(true);
+  };
+
+  const confirmTestSend = async () => {
+    const trimmedEmail = testToEmail.trim();
     setTestSending(true);
     try {
       const res = await sendAdminTestEmail({
@@ -236,6 +259,7 @@ export function useManualEmailModal({
       setTestSendSuccess(
         `Đã gửi email thử nghiệm [THỬ NGHIỆM] tới ${res.to_email_masked}. Tiêu đề: ${res.subject}`,
       );
+      setTestConfirmOpen(false);
     } catch (err) {
       setTestSendError(getFriendlyErrorMessage(err));
     } finally {
@@ -247,12 +271,14 @@ export function useManualEmailModal({
     baseId, activeMode, setActiveMode, opEmailType, opScope, setOpScope, selectedUser, setSelectedUser,
     selectedEvent, setSelectedEvent, submissionId, setSubmissionId, opUserError, setOpUserError,
     opEventError, setOpEventError, dispatching, dispatchError, setDispatchError, dispatchSuccess,
+    operationalConfirmOpen, pendingOperationalPayload, closeOperationalConfirm, confirmOperationalSend,
     previewEmailType, setPreviewEmailType, previewRecipientName, setPreviewRecipientName, previewEvent,
     setPreviewEvent, variantDecision, setVariantDecision, variantFallbackSource, setVariantFallbackSource,
     variantLocationType, setVariantLocationType, variantTopicTitle, setVariantTopicTitle,
     variantOutcomeReason, setVariantOutcomeReason, previewTab, setPreviewTab, previewResult,
     previewLoading, previewError, setPreviewError, testToEmail, setTestToEmail, testEmailError,
-    setTestEmailError, testSending, testSendSuccess, testSendError, setTestSendError, opSpec,
+    setTestEmailError, testSending, testSendSuccess, testSendError, setTestSendError, testConfirmOpen,
+    setTestConfirmOpen, confirmTestSend, opSpec,
     previewSpec, needsUserForOp, fetchUsers, fetchEvents, handleOpTypeChange, handleOperationalSubmit,
     handlePreview, handleSendTest,
   };

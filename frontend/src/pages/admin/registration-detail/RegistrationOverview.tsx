@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Calendar, Mail, User as UserIcon } from 'lucide-react';
+import { Calendar, Mail, User as UserIcon } from 'lucide-react';
 import { Alert } from '../../../components/ui/Alert';
 import { ApplicantAttendanceBadge } from '../../../components/admin/ApplicantAttendanceBadge';
 import { Button } from '../../../components/ui/Button';
@@ -27,11 +27,7 @@ export function RegistrationOverview({
   if (!registration) return null;
   return (
     <>
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <Link to="/admin/registrations" className="btn btn-outline btn-sm">
-        <ArrowLeft size={14} />
-        <span>Quay lại hàng chờ duyệt</span>
-      </Link>
+    <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-3">
       <Link to={`/admin/events/${registration.event.id}`} className="btn btn-outline btn-sm">
         Xem chi tiết sự kiện
       </Link>

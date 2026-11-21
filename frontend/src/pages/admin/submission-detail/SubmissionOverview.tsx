@@ -26,10 +26,7 @@ export function SubmissionOverview({
   if (!submission) return null;
   return (
     <>
-    <div className="flex items-center justify-between gap-3 flex-wrap">
-      <Link to="/admin/review" className="text-sm text-subtle link-underline">
-        ← Hàng chờ duyệt diễn giả
-      </Link>
+    <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-3">
       <Link
         to={`/admin/events/${submission.event.id}`}
         className="text-sm text-subtle link-underline"
