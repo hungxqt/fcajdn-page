@@ -101,6 +101,10 @@
   outline-offset: var(--spacing-0-5);
 }
 
+.events-cal-surface .fc-monarch-5JF {
+  margin-inline-end: var(--spacing-2);
+}
+
 .events-cal-event {
   display: flex;
   min-inline-size: 0;

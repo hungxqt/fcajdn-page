@@ -68,7 +68,7 @@ export function QuickFilterBar({
         aria-label="Xem thêm bộ lọc"
         disabled={!canScroll}
         onClick={scrollNext}
-        className="size-ext-48 shrink-0"
+        className="h-ext-48 w-ext-48 shrink-0"
       >
         <ChevronRight className="size-ext-16" aria-hidden="true" />
       </Button>

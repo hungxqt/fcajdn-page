@@ -28,7 +28,7 @@ export function EventRowCard({
 }) {
   const StatusIcon = event.status === 'cancelled' ? CircleX : event.status === 'completed' ? CircleCheck : CalendarClock;
   return (
-    <li className="ui-m-0 list-none">
+    <li className="list-none">
       <Link
         to={`/events/${event.id}`}
         className="group grid min-w-0 grid-cols-1 ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-5 text-text-default shadow-card transition-colors duration-instant hover:bg-surface-muted focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover md:grid-cols-4 md:p-7 motion-reduce:transition-none"
@@ -68,7 +68,7 @@ export function EventRowCard({
           </div>
         </div>
         <div className="grid min-w-0 grid-cols-2 ui-gap-4 border-0 border-t border-solid border-border-hairline pt-4 md:min-w-ext-64 md:grid-cols-1 md:border-t-0 md:border-l md:py-2 md:pl-6">
-          <span className="ui-flex ui-items-center ui-gap-2 text-sm font-medium text-text-default md:justify-self-end" data-slot="event-availability">
+          <span className="ui-flex ui-items-center ui-gap-2 whitespace-nowrap text-sm font-medium text-text-default md:justify-self-end" data-slot="event-availability">
             <StatusIcon className="size-ext-16 shrink-0" aria-hidden="true" />
             {availabilityText(event)}
           </span>

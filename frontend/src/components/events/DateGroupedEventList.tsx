@@ -10,18 +10,22 @@ interface EventGroup {
 }
 
 type HeadingLevel = 2 | 3;
+type SortDirection = 'ascending' | 'descending';
 
 export function DateGroupedEventList({
   events,
   headingLevel = 2,
+  sortDirection = 'ascending',
 }: {
   events: EventSummaryView[];
   headingLevel?: HeadingLevel;
+  sortDirection?: SortDirection;
 }) {
   const groups = useMemo(() => {
+    const direction = sortDirection === 'ascending' ? 1 : -1;
     const grouped = new Map<string, EventGroup>();
     [...events]
-      .sort((a, b) => new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime())
+      .sort((a, b) => direction * (new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()))
       .forEach((event) => {
         const key = eventDateKey(event.starts_at);
         const group = grouped.get(key);
@@ -29,7 +33,7 @@ export function DateGroupedEventList({
         else grouped.set(key, { key, startsAt: event.starts_at, events: [event] });
       });
     return [...grouped.values()];
-  }, [events]);
+  }, [events, sortDirection]);
 
   const eventHeadingLevel = headingLevel === 2 ? 3 : 4;
 
@@ -41,7 +45,7 @@ export function DateGroupedEventList({
         const mobileId = `event-date-${group.key}-mobile`;
         return (
           <section key={group.key} aria-labelledby={`${desktopId} ${mobileId}`} className="grid min-w-0 grid-cols-1 ui-gap-4 pb-7 last:pb-0 md:grid-cols-8 md:pb-8 lg:grid-cols-12">
-            <div className="hidden md:col-span-2 md:block">
+            <div className="hidden md:col-span-1 md:block lg:col-span-2">
               {createElement(
                 `h${headingLevel}`,
                 {
@@ -54,7 +58,7 @@ export function DateGroupedEventList({
                 </>,
               )}
             </div>
-            <div className="min-w-0 md:col-span-6 lg:col-span-10">
+            <div className="min-w-0 md:col-span-7 lg:col-span-10">
               {createElement(
                 `h${headingLevel}`,
                 {
@@ -63,7 +67,7 @@ export function DateGroupedEventList({
                 },
                 `${heading.weekday} ${heading.date}`,
               )}
-              <ul className="ui-m-0 min-w-0 list-none space-y-3 p-0">
+              <ul className="ui-m-0 ui-flex ui-flex-col ui-gap-4 min-w-0 list-none p-0">
                 {group.events.map((event) => (
                   <EventRowCard key={event.id} event={event} headingLevel={eventHeadingLevel} />
                 ))}

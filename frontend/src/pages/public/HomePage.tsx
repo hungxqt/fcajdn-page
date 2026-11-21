@@ -64,7 +64,7 @@ export function HomePage() {
         <CommunityHeaderBar />
         {error ? (
           <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
-            <p className="ui-m-0 ui-mb-4">Chưa tải được sự kiện. Thử lại.</p>
+            <p className="ui-m-0 ui-mb-ext-16">Chưa tải được sự kiện. Thử lại.</p>
             <Button variant="destructive-outline" onClick={() => setRetry((value) => value + 1)}>
               <RotateCcw className="size-ext-16" aria-hidden="true" />
               Tải lại

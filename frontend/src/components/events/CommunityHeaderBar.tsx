@@ -17,7 +17,7 @@ export function CommunityHeaderBar() {
         </p>
         <Button asChild size="lg" className="sm:col-span-1">
           <Link to="/events">
-            <span className="ui-flex ui-items-center ui-gap-2 text-text-inverse" data-slot="button-label">
+            <span className="ui-flex ui-items-center ui-gap-2 whitespace-nowrap text-text-inverse" data-slot="button-label">
               Xem lịch sự kiện
               <ArrowRight className="size-ext-16 text-text-inverse" aria-hidden="true" />
             </span>

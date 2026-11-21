@@ -77,6 +77,33 @@ describe('EventsDiscoveryPage', () => {
     expect(new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost').searchParams.get('status')).toBe('all');
   });
 
+  it('lists past events newest first even when the response is unsorted', async () => {
+    const older = makeEvent({
+      id: 'past-older',
+      title: 'Sự kiện cũ hơn',
+      status: 'completed',
+      starts_at: '2020-01-10T02:00:00Z',
+      ends_at: '2020-01-10T04:00:00Z',
+    });
+    const newer = makeEvent({
+      id: 'past-newer',
+      title: 'Sự kiện mới hơn',
+      status: 'completed',
+      starts_at: '2020-03-10T02:00:00Z',
+      ends_at: '2020-03-10T04:00:00Z',
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response([older, newer]));
+
+    render(<MemoryRouter initialEntries={['/events?tab=past']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+
+    expect(await screen.findByText('Sự kiện mới hơn')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent)).toEqual([
+      'Sự kiện mới hơn',
+      'Sự kiện cũ hơn',
+    ]);
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost').searchParams.get('sort')).toBe('-starts_at');
+  });
+
   it('restores tab, search and filters from a deep link and browser history', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([makeEvent()]));
     render(<MemoryRouter initialEntries={['/events', '/events?tab=cfp&q=cloud&location_type=in_person&available=1']} initialIndex={1}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);

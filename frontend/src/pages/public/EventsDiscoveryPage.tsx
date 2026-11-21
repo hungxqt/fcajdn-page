@@ -226,7 +226,7 @@ export function EventsDiscoveryPage() {
             </Suspense>
           ) : error ? (
             <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
-              <p className="ui-m-0 ui-mb-4">Không tải được. Thử lại.</p>
+              <p className="ui-m-0 ui-mb-ext-16">Không tải được. Thử lại.</p>
               <Button variant="destructive-outline" onClick={() => setRetry((value) => value + 1)}>
                 <RotateCcw className="size-ext-16" aria-hidden="true" /> Tải lại
               </Button>
@@ -238,7 +238,7 @@ export function EventsDiscoveryPage() {
               <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
                 {hasFilters ? 'Không có sự kiện phù hợp.' : tab === 'past' ? 'Chưa có sự kiện đã diễn ra.' : 'Chưa có sự kiện sắp tới.'}
               </h2>
-              <p className="ui-m-0 ui-mt-2 ui-mb-4 text-sm text-text-muted">
+              <p className="ui-m-0 ui-mt-2 ui-mb-ext-16 text-sm text-text-muted">
                 {hasFilters ? 'Xóa bộ lọc để xem lại.' : tab === 'past' ? 'Hãy quay lại sau để xem lịch sử sự kiện.' : 'Bạn có thể xem các sự kiện đã diễn ra.'}
               </p>
               {hasFilters ? (
@@ -251,10 +251,14 @@ export function EventsDiscoveryPage() {
             </div>
           ) : (
             <>
-              <p role="status" aria-live="polite" className="ui-m-0 ui-mb-4 text-xs text-text-muted">
+              <p role="status" aria-live="polite" className="ui-m-0 ui-mb-ext-16 text-xs text-text-muted">
                 Đang hiển thị {visibleEvents.length.toLocaleString('vi-VN')} sự kiện đã tải.
               </p>
-              <DateGroupedEventList events={visibleEvents} headingLevel={2} />
+              <DateGroupedEventList
+                events={visibleEvents}
+                headingLevel={2}
+                sortDirection={tab === 'past' ? 'descending' : 'ascending'}
+              />
               {meta && meta.page < meta.total_pages ? (
                 <div className="grid place-items-center pt-7">
                   <Button loading={loading} onClick={() => updateParams({ page: String(page + 1) })}>Tải thêm sự kiện</Button>

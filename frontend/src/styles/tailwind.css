@@ -247,11 +247,13 @@
 .ui-gap-3 { gap: var(--spacing-3); }
 .ui-gap-4 { gap: var(--spacing-4); }
 .ui-gap-6 { gap: var(--spacing-6); }
+.ui-m-0 { margin: 0; }
 .ui-mt-2 { margin-top: var(--spacing-2); }
 .ui-mt-4 { margin-top: var(--spacing-4); }
 .ui-mt-6 { margin-top: var(--spacing-6); }
+.ui-mb-2 { margin-bottom: var(--spacing-2); }
 .ui-mb-4 { margin-bottom: var(--spacing-4); }
-.ui-m-0 { margin: 0; }
+.ui-mb-ext-16 { margin-bottom: var(--spacing-ext-16); }
 .ui-w-full { width: 100%; }
 .ui-dialog-max-height { max-height: calc(100dvh - 2 * var(--layout-gutter)); }
 .ui-text-sm { font-size: var(--typography-body-sm-font-size); line-height: var(--typography-body-sm-line-height); }
