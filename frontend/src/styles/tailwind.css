@@ -242,6 +242,7 @@
 .ui-flex-1 { flex: 1 1 0%; }
 .ui-items-center { align-items: center; }
 .ui-items-start { align-items: flex-start; }
+.ui-items-end { align-items: flex-end; }
 .ui-justify-between { justify-content: space-between; }
 .ui-justify-center { justify-content: center; }
 .ui-justify-end { justify-content: flex-end; }
@@ -249,12 +250,15 @@
 .ui-gap-2 { gap: var(--spacing-2); }
 .ui-gap-3 { gap: var(--spacing-3); }
 .ui-gap-4 { gap: var(--spacing-4); }
+.ui-gap-5 { gap: var(--spacing-5); }
 .ui-gap-6 { gap: var(--spacing-6); }
 .ui-m-0 { margin: 0; }
 .ui-mt-2 { margin-top: var(--spacing-2); }
+.ui-mt-3 { margin-top: var(--spacing-3); }
 .ui-mt-4 { margin-top: var(--spacing-4); }
 .ui-mt-6 { margin-top: var(--spacing-6); }
 .ui-mb-2 { margin-bottom: var(--spacing-2); }
+.ui-mb-3 { margin-bottom: var(--spacing-3); }
 .ui-mb-4 { margin-bottom: var(--spacing-4); }
 .ui-mb-ext-16 { margin-bottom: var(--spacing-ext-16); }
 .ui-w-full { width: 100%; }
@@ -263,6 +267,17 @@
 .ui-text-xs { font-size: var(--typography-caption-font-size); line-height: var(--typography-caption-line-height); }
 .ui-font-medium { font-weight: var(--typography-label-md-font-weight); }
 .ui-font-semibold { font-weight: var(--typography-heading-md-font-weight); }
+.ui-touch-target {
+  min-height: var(--spacing-control-lg);
+  min-width: var(--spacing-control-lg);
+}
+
+@media (min-width: 1024px) {
+  .ui-touch-target {
+    min-height: var(--spacing-control-sm);
+    min-width: var(--spacing-control-sm);
+  }
+}
 
 /* Functional glass materials. Keep these off content surfaces. */
 .glass {

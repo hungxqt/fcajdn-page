@@ -40,7 +40,7 @@ function SelectionCell({ row, index, tableAllowsSelection, onClick }: { row: Row
   const handleChange = (next: boolean) => {
     context.toggle(row, next);
   };
-  return <Checkbox data-selection-group={context.getGroup(row)} aria-label={context.getLabel(row, index)} checked={context.isSelected(row)} disabled={!tableAllowsSelection || !context.canSelect(row)} onClick={onClick} onCheckedChange={(next) => handleChange(Boolean(next))} />;
+  return <Checkbox className="ui-touch-target" data-selection-group={context.getGroup(row)} aria-label={context.getLabel(row, index)} checked={context.isSelected(row)} disabled={!tableAllowsSelection || !context.canSelect(row)} onClick={onClick} onCheckedChange={(next) => handleChange(Boolean(next))} />;
 }
 
 export interface DataTableProps<TData extends RowData> {
@@ -62,6 +62,7 @@ export interface DataTableProps<TData extends RowData> {
   selectAllChecked?: boolean | 'indeterminate';
   onSelectAll?: (checked: boolean) => void;
   selectAllLabel?: string;
+  showSelectAll?: boolean;
   sorting?: SortingState;
   onSortingChange?: (sorting: SortingState) => void;
   mobileCard?: (row: TData, selected: boolean) => ReactNode;
@@ -88,6 +89,7 @@ export function DataTable<TData extends RowData>({
   selectAllChecked,
   onSelectAll,
   selectAllLabel = 'Chọn tất cả hàng trên trang',
+  showSelectAll = true,
   sorting,
   onSortingChange,
   mobileCard,
@@ -109,13 +111,14 @@ export function DataTable<TData extends RowData>({
     return [
       {
         id: 'select',
-        header: ({ table }) => (
+        header: ({ table }) => showSelectAll ? (
           <Checkbox
+            className="ui-touch-target"
             aria-label={selectAllLabel}
             checked={selectAllChecked ?? (table.getIsAllPageRowsSelected() ? true : table.getIsSomePageRowsSelected() ? 'indeterminate' : false)}
             onCheckedChange={(checked) => onSelectAll ? onSelectAll(Boolean(checked)) : table.toggleAllPageRowsSelected(Boolean(checked))}
           />
-        ),
+        ) : null,
         cell: ({ row }) => (
           <SelectionCell
             row={row.original}
@@ -128,7 +131,7 @@ export function DataTable<TData extends RowData>({
       },
       ...columns,
     ];
-  }, [columns, enableSelection, onSelectAll, selectAllChecked, selectAllLabel]);
+  }, [columns, enableSelection, onSelectAll, selectAllChecked, selectAllLabel, showSelectAll]);
 
   const table = useReactTable({
     data,
@@ -166,15 +169,12 @@ export function DataTable<TData extends RowData>({
     isSelected: (row) => Boolean(activeSelection[getRowId(row as TData)]),
     toggle: (row, checked) => {
       const id = getRowId(row as TData);
-      setInternalSelection((current) => {
-        const base = Object.keys(activeSelection).length >= Object.keys(current).length ? activeSelection : current;
-        const next: RowSelectionState = { ...base };
-        if (checked) next[id] = true;
-        else delete next[id];
-        onSelectionChange?.(next);
-        onRowSelectionToggle?.(row as TData, checked);
-        return next;
-      });
+      const next: RowSelectionState = { ...activeSelection };
+      if (checked) next[id] = true;
+      else delete next[id];
+      setInternalSelection(next);
+      onSelectionChange?.(next);
+      onRowSelectionToggle?.(row as TData, checked);
     },
   }), [activeSelection, canSelectRow, getRowId, getSelectionLabel, onRowSelectionToggle, onSelectionChange, selectedGroupValue, selectionGroupKey]);
 
@@ -252,10 +252,10 @@ export function DataTable<TData extends RowData>({
             Trang {meta.page}/{Math.max(1, meta.total_pages)} · {meta.total_items} hồ sơ
           </p>
           <div className="ui-flex ui-items-center ui-gap-2">
-            <Button size="sm" variant="outline" disabled={meta.page <= 1} onClick={() => onPageChange(meta.page - 1)}>
+            <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page <= 1} onClick={() => onPageChange(meta.page - 1)}>
               <ChevronLeft className="size-ext-16" aria-hidden="true" /> Trước
             </Button>
-            <Button size="sm" variant="outline" disabled={meta.page >= meta.total_pages} onClick={() => onPageChange(meta.page + 1)}>
+            <Button className="ui-touch-target" size="sm" variant="outline" disabled={meta.page >= meta.total_pages} onClick={() => onPageChange(meta.page + 1)}>
               Sau <ChevronRight className="size-ext-16" aria-hidden="true" />
             </Button>
           </div>

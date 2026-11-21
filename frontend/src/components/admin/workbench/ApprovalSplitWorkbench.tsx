@@ -20,6 +20,8 @@ export interface WorkbenchShortcuts {
 
 export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspectorOpen, onInspectorOpenChange, shortcuts, announcement }: { list: ReactNode; inspector: ReactNode; hasSelection: boolean; inspectorOpen: boolean; onInspectorOpenChange: (open: boolean) => void; shortcuts: WorkbenchShortcuts; announcement?: string }) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerOpenerRef = useRef<HTMLElement | null>(null);
+  const drawerWasOpenRef = useRef(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [enabled, setEnabled] = useState(() => typeof window === 'undefined' || window.localStorage.getItem(STORAGE_KEY) !== 'false');
 
@@ -34,9 +36,18 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
   }, [enabled, hasSelection, shortcuts]);
 
   useEffect(() => {
-    if (!inspectorOpen) return;
-    const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
-    return () => window.cancelAnimationFrame(frame);
+    if (inspectorOpen) {
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && active !== document.body && !active.closest('[role="dialog"]')) drawerOpenerRef.current = active;
+      drawerWasOpenRef.current = true;
+      const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+      return () => window.cancelAnimationFrame(frame);
+    }
+    if (drawerWasOpenRef.current) {
+      drawerWasOpenRef.current = false;
+      const timer = window.setTimeout(() => drawerOpenerRef.current?.focus(), 50);
+      return () => window.clearTimeout(timer);
+    }
   }, [inspectorOpen]);
 
   const toggleEnabled = () => {
@@ -46,8 +57,13 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
   };
 
   return (
-    <div className="ui-flex ui-flex-col ui-gap-4" data-slot="approval-workbench">
-      <div className="ui-flex ui-justify-end"><Button size="sm" variant="outline" onClick={() => setShortcutsOpen(true)}><Keyboard className="size-ext-16" aria-hidden="true" /> Phím tắt</Button></div>
+    <div
+      className="ui-flex ui-flex-col ui-gap-4"
+      data-slot="approval-workbench"
+      onFocusCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target; }}
+      onClickCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target.closest('button, tr, a') as HTMLElement | null; }}
+    >
+      <div className="ui-flex ui-justify-end"><Button className="ui-touch-target" size="sm" variant="outline" onClick={() => setShortcutsOpen(true)}><Keyboard className="size-ext-16" aria-hidden="true" /> Phím tắt</Button></div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="min-w-0 lg:col-span-9">{list}</div>
         <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{hasSelection ? inspector : <div className="rounded-md border border-dashed border-border-default bg-surface-base p-6 text-sm text-text-muted">Chọn một hồ sơ để xem chi tiết.</div>}</div></div>

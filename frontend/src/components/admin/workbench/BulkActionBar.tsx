@@ -9,7 +9,7 @@ export function BulkActionBar({ count, children, onClear }: { count: number; chi
       <strong className="font-sans text-sm text-text-strong">Đã chọn {count} hồ sơ</strong>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
         {children}
-        <Button size="sm" variant="outline" onClick={onClear}><X className="size-ext-16" aria-hidden="true" /> Bỏ chọn</Button>
+        <Button className="ui-touch-target" size="sm" variant="outline" onClick={onClear}><X className="size-ext-16" aria-hidden="true" /> Bỏ chọn</Button>
       </div>
     </div>
   );

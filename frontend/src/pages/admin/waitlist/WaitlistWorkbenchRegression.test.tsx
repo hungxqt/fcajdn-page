@@ -66,7 +66,7 @@ describe('waitlist workbench regressions', () => {
     await waitFor(() => expect(gets.at(-1)).toContain('lifecycle=expired'));
   });
 
-  it('clears controlled selection, re-enables other events, and restores select-all', async () => {
+  it('clears controlled selection, re-enables other events, and hides inapplicable select-all', async () => {
     setMedia(false);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ data: rows, meta: { page: 1, page_size: 20, total_items: 3, total_pages: 1 } }));
     renderPage();
@@ -76,7 +76,20 @@ describe('waitlist workbench regressions', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Bỏ chọn' }));
     expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w1')).not.toBeChecked();
     expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w3')).not.toBeDisabled();
-    expect(screen.getByRole('checkbox', { name: /Chọn tất cả ứng viên hợp lệ trên trang/ })).toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /Chọn tất cả ứng viên hợp lệ trên trang/ })).not.toBeInTheDocument();
+  });
+
+  it('shows select-all for one event and toggles every eligible row', async () => {
+    setMedia(false);
+    const oneEventRows = rows.filter((item) => item.event_id === 'e1');
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(json({ data: oneEventRows, meta: { page: 1, page_size: 20, total_items: 2, total_pages: 1 } }));
+    renderPage();
+    const selectAll = await screen.findByRole('checkbox', { name: /Chọn tất cả ứng viên hợp lệ trên trang/ });
+    fireEvent.click(selectAll);
+    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w1')).toBeChecked();
+    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w2')).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name: /Chọn tất cả ứng viên hợp lệ trên trang/ }));
+    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User w1')).not.toBeChecked();
   });
 
   it('allows selecting a waitlist card on mobile', async () => {

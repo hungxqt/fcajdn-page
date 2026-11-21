@@ -1,5 +1,6 @@
 import '@testing-library/jest-dom/vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalSplitWorkbench } from './ApprovalSplitWorkbench';
 import { OutboxConfirmDialog } from './OutboxConfirmDialog';
@@ -50,10 +51,19 @@ describe('admin approval workbench', () => {
     expect(window.localStorage.getItem('fcaj:admin-shortcuts-enabled')).toBe('false');
   });
 
-  it('moves focus into the mobile drawer when it opens', async () => {
-    const { rerender } = render(<ApprovalSplitWorkbench hasSelection inspector={<div>Hồ sơ</div>} inspectorOpen={false} onInspectorOpenChange={() => undefined} shortcuts={{}} list={<button type="button">Hàng</button>} />);
-    rerender(<ApprovalSplitWorkbench hasSelection inspector={<div>Hồ sơ</div>} inspectorOpen onInspectorOpenChange={() => undefined} shortcuts={{}} list={<button type="button">Hàng</button>} />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Đóng' })).toHaveFocus());
+  it('moves focus into the drawer and returns it to the opener', async () => {
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return <ApprovalSplitWorkbench hasSelection inspector={<div>Hồ sơ</div>} inspectorOpen={open} onInspectorOpenChange={setOpen} shortcuts={{}} list={<button type="button" onClick={() => setOpen(true)}>Hàng</button>} />;
+    }
+    render(<Harness />);
+    const opener = screen.getByRole('button', { name: 'Hàng' });
+    opener.focus();
+    fireEvent.click(opener);
+    const close = screen.getByRole('button', { name: 'Đóng' });
+    await waitFor(() => expect(close).toHaveFocus());
+    fireEvent.click(close);
+    await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it('shows recipient count, active filter, preview, and explicit final action', () => {
