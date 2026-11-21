@@ -176,7 +176,8 @@ pub struct SpeakerSubmissionReceivedMail<'a> {
 }
 
 /// Transactional "speaker submission reviewed" email (Wave 1 Feature 1).
-/// Never includes `review_note`, `notes_to_admin`, `online_url`, or unsubscribe links.
+/// Includes the rejection review reason; never includes applicant notes, private notes, online URLs,
+/// or unsubscribe links.
 #[derive(Debug)]
 pub struct SpeakerSubmissionReviewedMail<'a> {
     pub to: &'a str,
@@ -185,6 +186,8 @@ pub struct SpeakerSubmissionReviewedMail<'a> {
     pub event_title: &'a str,
     pub topic_title: &'a str,
     pub decision: SpeakerReviewDecision,
+    pub review_note: Option<&'a str>,
+    pub attendee_application_cancelled: bool,
     pub materials_closes_at: Option<DateTimeWithTimeZone>,
     pub timezone: &'a str,
     pub submission_pid: Uuid,
@@ -579,6 +582,11 @@ impl EventNotificationMailer {
         context.insert("topic_title", input.topic_title);
         context.insert("approved", &approved);
         context.insert("status_label", input.decision.status_label());
+        context.insert("review_note", &input.review_note);
+        context.insert(
+            "attendee_application_cancelled",
+            &input.attendee_application_cancelled,
+        );
         context.insert("materials_closes_at_local", &materials_closes_at_local);
         context.insert(
             "submission_url",
@@ -937,6 +945,7 @@ mod tests {
             submission_files: Default::default(),
             registration: Default::default(),
             waitlist: Default::default(),
+            ops: Default::default(),
             avatars: Default::default(),
             account_verification: Default::default(),
             feedback: Default::default(),
@@ -1377,6 +1386,8 @@ mod tests {
                 event_title: "Rust Night",
                 topic_title: "Zero-Downtime Migrations",
                 decision: SpeakerReviewDecision::Approved,
+                review_note: None,
+                attendee_application_cancelled: false,
                 materials_closes_at: Some(materials_at),
                 timezone: "Asia/Ho_Chi_Minh",
                 submission_pid,
@@ -1402,6 +1413,8 @@ mod tests {
                 event_title: "Rust Night",
                 topic_title: "Zero-Downtime Migrations",
                 decision: SpeakerReviewDecision::Approved,
+                review_note: None,
+                attendee_application_cancelled: false,
                 materials_closes_at: None,
                 timezone: "Asia/Ho_Chi_Minh",
                 submission_pid,
@@ -1419,6 +1432,8 @@ mod tests {
                 event_title: "Rust Night",
                 topic_title: "Zero-Downtime Migrations",
                 decision: SpeakerReviewDecision::Rejected,
+                review_note: Some("Chủ đề chưa phù hợp với chương trình."),
+                attendee_application_cancelled: false,
                 materials_closes_at: Some(materials_at),
                 timezone: "Asia/Ho_Chi_Minh",
                 submission_pid,
@@ -1428,7 +1443,10 @@ mod tests {
         for body in [&sub_rejected.text, &sub_rejected.html] {
             assert!(body.contains("không được chọn"), "{body}");
             assert!(!body.contains("Hạn nộp tài liệu"), "{body}");
-            assert!(!body.contains("review_note"), "{body}");
+            assert!(
+                body.contains("Chủ đề chưa phù hợp với chương trình."),
+                "{body}"
+            );
         }
 
         // 3. event_cancelled
@@ -1544,6 +1562,8 @@ mod tests {
                     event_title: xss_title,
                     topic_title: xss_topic,
                     decision: SpeakerReviewDecision::Approved,
+                    review_note: None,
+                    attendee_application_cancelled: false,
                     materials_closes_at: Some(materials_at),
                     timezone: "UTC",
                     submission_pid,

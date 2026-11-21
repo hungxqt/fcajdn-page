@@ -20,8 +20,9 @@ mod proposals;
 mod queries;
 
 pub use admin_review::{
-    admin_approve, admin_reject, admin_request_changes, admin_revoke,
-    admin_update_schedule_and_sharing, AdminScheduleAndSharingPatch,
+    admin_approve, admin_approve_with_confirmation, admin_reject, admin_request_changes,
+    admin_revoke, admin_update_private_notes, admin_update_schedule_and_sharing,
+    AdminScheduleAndSharingPatch,
 };
 pub use fallback::{load_fallback_view_data, FallbackSnapshot};
 pub use proposals::{

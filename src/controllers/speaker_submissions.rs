@@ -34,6 +34,7 @@ use crate::{
 };
 
 #[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
 pub struct CreateSubmissionParams {
     #[serde(deserialize_with = "single_line")]
     #[validate(length(
@@ -56,18 +57,18 @@ pub struct CreateSubmissionParams {
     #[serde(default, deserialize_with = "multi_line_opt")]
     #[validate(length(max = 2000, message = "Ghi chú cho ban tổ chức tối đa 2000 ký tự."))]
     pub notes_to_admin: Option<String>,
-    /// v1.7: opt in to an attendee fallback application if this proposal is rejected (D5).
+    /// Submit an attendee application in parallel with this speaker proposal.
     #[serde(default)]
-    pub attendee_fallback_requested: Option<bool>,
-    /// v1.7: required when `attendee_fallback_requested` is `true`, validated by the service.
+    pub apply_as_attendee: Option<bool>,
     #[serde(default, deserialize_with = "multi_line_opt")]
-    pub attendee_fallback_reason: Option<String>,
+    pub attendee_reason: Option<String>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
 pub struct UpdateSubmissionParams {
     #[serde(default, deserialize_with = "single_line_present")]
     #[validate(length(
@@ -86,11 +87,6 @@ pub struct UpdateSubmissionParams {
     pub estimated_duration_minutes: Option<Option<i32>>,
     #[serde(default, deserialize_with = "double_option")]
     pub notes_to_admin: Option<Option<String>>,
-    /// v1.7: `false` cancels the fallback, `true` requests or keeps it, absent leaves it (D5).
-    #[serde(default)]
-    pub attendee_fallback_requested: Option<bool>,
-    #[serde(default, deserialize_with = "multi_line_opt")]
-    pub attendee_fallback_reason: Option<String>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing.
     #[serde(default)]
     pub speaker_share_slides: Option<bool>,
@@ -156,15 +152,18 @@ async fn create(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
-            attendee_fallback_requested: params.attendee_fallback_requested,
-            attendee_fallback_reason: params.attendee_fallback_reason,
+            apply_as_attendee: params.apply_as_attendee,
+            attendee_reason: params.attendee_reason,
+            attendee_fallback_requested: None,
+            attendee_fallback_reason: None,
             speaker_share_slides: params.speaker_share_slides,
         },
     )
     .await?;
 
     let view = SpeakerSubmissionView::new(&submission, &participation, &event)
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event));
+        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event))
+        .with_attendee_application_result(fallback.attendee_application_result);
     format::render()
         .status(201)
         .header(
@@ -288,8 +287,8 @@ async fn update(
             tags: params.tags,
             estimated_duration_minutes: params.estimated_duration_minutes,
             notes_to_admin: params.notes_to_admin,
-            attendee_fallback_requested: params.attendee_fallback_requested,
-            attendee_fallback_reason: params.attendee_fallback_reason,
+            attendee_fallback_requested: None,
+            attendee_fallback_reason: None,
             speaker_share_slides: params.speaker_share_slides,
         },
     )

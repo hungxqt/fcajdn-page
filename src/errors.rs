@@ -142,6 +142,8 @@ pub enum AppError {
     },
     /// 409 `speaker_limit_reached`.
     SpeakerQuotaExceeded,
+    /// 409 `attendee_already_checked_in`.
+    AttendeeAlreadyCheckedIn,
     /// 409 `materials_window_closed`.
     MaterialsWindowClosed,
     /// 409 `upload_limit_reached`.
@@ -330,6 +332,7 @@ impl AppError {
             | Self::WithdrawalWindowClosed
             | Self::SpeakerLimitBelowApproved { .. }
             | Self::SpeakerQuotaExceeded
+            | Self::AttendeeAlreadyCheckedIn
             | Self::MaterialsWindowClosed
             | Self::UploadLimitReached { .. }
             | Self::UploadExpired
@@ -440,6 +443,7 @@ impl AppError {
             Self::WithdrawalWindowClosed => "withdrawal_window_closed",
             Self::SpeakerLimitBelowApproved { .. } => "speaker_limit_below_approved",
             Self::SpeakerQuotaExceeded => "speaker_limit_reached",
+            Self::AttendeeAlreadyCheckedIn => "attendee_already_checked_in",
             Self::MaterialsWindowClosed => "materials_window_closed",
             Self::UploadLimitReached { .. } => "upload_limit_reached",
             Self::UploadExpired => "upload_expired",
@@ -584,6 +588,7 @@ impl AppError {
                 "Giới hạn số diễn giả không được nhỏ hơn số diễn giả đã duyệt."
             }
             Self::SpeakerQuotaExceeded => "Sự kiện đã đủ số diễn giả được duyệt.",
+            Self::AttendeeAlreadyCheckedIn => "Người tham dự đã điểm danh nên không thể chuyển thành diễn giả.",
             Self::MaterialsWindowClosed => "Đã quá thời hạn cập nhật tài liệu trình bày.",
             Self::UploadLimitReached { .. } => {
                 "Bạn đã tạo quá nhiều yêu cầu tải tệp lên. Vui lòng thử lại sau."

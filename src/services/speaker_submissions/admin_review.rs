@@ -3,12 +3,16 @@
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
-use sea_orm::{DatabaseTransaction, EntityTrait, IntoActiveModel, QuerySelect};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseTransaction, EntityTrait,
+    IntoActiveModel, QueryFilter, QueryOrder, QuerySelect,
+};
 
 use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
     models::{
+        attendee_applications,
         email_notifications::SpeakerReviewDecision,
         event_participations::{self, ParticipationType},
         events::{self, EventStatus},
@@ -131,15 +135,18 @@ async fn lock_submission_for_admin_action(
         .one(tx)
         .await?
         .ok_or(AppError::NotFound)?;
-    let part = event_participations::Entity::find_by_id(part_pre.id)
-        .lock_exclusive()
-        .one(tx)
-        .await?
+    let locked_rows =
+        event_participations::Model::find_all_for_update(tx, event.id, part_pre.user_id).await?;
+    let part = locked_rows
+        .iter()
+        .find(|p| p.id == part_pre.id)
+        .cloned()
         .ok_or(AppError::NotFound)?;
     let sub = speaker_submissions::Model::find_by_pid_for_update(tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
     let fallback = FallbackModel::find_by_submission_id_for_update(tx, sub.id).await?;
+    lock_attendee_applications_for_rows(tx, &locked_rows).await?;
     let (admin_row, applicant) = load_admin_and_applicant(tx, admin.id, part.user_id).await?;
 
     // Self-review prevention MUST run before idempotency and state checks.
@@ -158,6 +165,71 @@ async fn lock_submission_for_admin_action(
         applicant,
         admin_row,
     })
+}
+
+async fn lock_attendee_applications_for_rows(
+    tx: &DatabaseTransaction,
+    rows: &[event_participations::Model],
+) -> Result<(), AppError> {
+    let ids: Vec<i64> = rows
+        .iter()
+        .filter(|p| p.participation_type == ParticipationType::Attendee.as_str())
+        .map(|p| p.id)
+        .collect();
+    if !ids.is_empty() {
+        attendee_applications::Entity::find()
+            .filter(attendee_applications::Column::ParticipationId.is_in(ids))
+            .order_by_asc(attendee_applications::Column::Id)
+            .lock_exclusive()
+            .all(tx)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Update the Admin-only private note on a speaker submission (API-219).
+pub async fn admin_update_private_notes(
+    ctx: &AppContext,
+    admin: &Actor,
+    submission_pid: &str,
+    private_notes: Option<String>,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<users::Model>,
+    ),
+    AppError,
+> {
+    let cleaned = private_notes
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    if cleaned.as_ref().is_some_and(|s| s.chars().count() > 4000) {
+        return Err(AppError::validation(
+            "private_notes",
+            "too_long",
+            "Ghi chú nội bộ tối đa 4000 ký tự.",
+        ));
+    }
+    let tx = begin_locking_tx(&ctx.db).await?;
+    let locked = lock_submission_for_admin_action(&tx, admin, submission_pid).await?;
+    if locked.part.participation_type != ParticipationType::Speaker.as_str() {
+        return Err(AppError::NotFound);
+    }
+    let mut active = locked.sub.clone().into_active_model();
+    active.private_notes = Set(cleaned);
+    active.updated_at = Set(Utc::now().fixed_offset());
+    let updated = active.update(&tx).await?;
+    tx.commit().await?;
+    Ok((
+        updated,
+        locked.part,
+        locked.event,
+        locked.applicant,
+        Some(locked.admin_row),
+    ))
 }
 
 /// Revoke an approved speaker submission (`API-98`, `Q42`).
@@ -425,6 +497,26 @@ pub async fn admin_approve(
     ),
     AppError,
 > {
+    admin_approve_with_confirmation(ctx, admin, submission_pid, note, false).await
+}
+
+pub async fn admin_approve_with_confirmation(
+    ctx: &AppContext,
+    admin: &Actor,
+    submission_pid: &str,
+    note: Option<String>,
+    confirm_over_limit: bool,
+) -> Result<
+    (
+        speaker_submissions::Model,
+        event_participations::Model,
+        events::Model,
+        users::Model,
+        Option<users::Model>,
+        FallbackSnapshot,
+    ),
+    AppError,
+> {
     let pid = parse_pid(submission_pid)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
@@ -446,11 +538,13 @@ pub async fn admin_approve(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    // 2. event_participations FOR UPDATE
-    let part = event_participations::Entity::find_by_id(part_pre.id)
-        .lock_exclusive()
-        .one(&tx)
-        .await?
+    // 2. Lock all participation rows for this event/user in ascending id order.
+    let locked_rows =
+        event_participations::Model::find_all_for_update(&tx, event.id, part_pre.user_id).await?;
+    let part = locked_rows
+        .iter()
+        .find(|p| p.id == part_pre.id)
+        .cloned()
         .ok_or(AppError::NotFound)?;
 
     // 3. speaker_submissions FOR UPDATE
@@ -460,6 +554,7 @@ pub async fn admin_approve(
 
     // 3b. speaker_submission_fallbacks FOR UPDATE
     let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
+    lock_attendee_applications_for_rows(&tx, &locked_rows).await?;
 
     // 4. users FOR SHARE (admin and applicant, ordered by ID)
     let (admin_row, applicant) = load_admin_and_applicant(&tx, admin.id, part.user_id).await?;
@@ -471,6 +566,7 @@ pub async fn admin_approve(
 
     // Idempotent 200 if already approved (ensure durable ticket exists)
     if part.status == "approved" {
+        cancel_attendee_for_speaker_approval(&tx, &mut event, &locked_rows, part.user_id).await?;
         crate::models::event_tickets::Model::issue_in_tx(&tx, &part).await?;
         let reviewer = if let Some(r_id) = sub.reviewed_by {
             users::Entity::find_by_id(r_id).one(&tx).await?
@@ -507,12 +603,37 @@ pub async fn admin_approve(
         return Err(AppError::ApplicantNotActive);
     }
 
-    // Speaker quota check
-    if let Some(max) = event.max_speakers {
-        if event.approved_speaker_count >= max {
-            return Err(AppError::SpeakerQuotaExceeded);
+    let attendee = locked_rows.iter().find(|p| {
+        p.participation_type == ParticipationType::Attendee.as_str()
+            && matches!(p.status.as_str(), "pending" | "registered")
+    });
+    if attendee.is_some_and(|p| p.status == "registered") {
+        let checked_in = crate::models::_entities::event_check_ins::Entity::find()
+            .filter(crate::models::_entities::event_check_ins::Column::EventId.eq(event.id))
+            .filter(crate::models::_entities::event_check_ins::Column::UserId.eq(part.user_id))
+            .one(&tx)
+            .await?
+            .is_some();
+        if checked_in {
+            return Err(AppError::AttendeeAlreadyCheckedIn);
         }
     }
+    let warnings = events::capacity_warnings(
+        &event.capacity_counts(),
+        if attendee.is_some_and(|p| p.status == "registered") {
+            -1
+        } else {
+            0
+        },
+        1,
+    )
+    .codes();
+    if !warnings.is_empty() && !confirm_over_limit {
+        return Err(AppError::ConfirmationRequired { warnings });
+    }
+
+    let attendee_application_cancelled =
+        cancel_attendee_for_speaker_approval(&tx, &mut event, &locked_rows, part.user_id).await?;
 
     // Increment approved_speaker_count
     events::Model::bump_approved_speaker_count(&tx, event.id).await?;
@@ -536,10 +657,11 @@ pub async fn admin_approve(
 
     crate::models::event_tickets::Model::issue_in_tx(&tx, &updated_part).await?;
 
-    let outbox_id = outbox::insert_speaker_submission_reviewed(
+    let outbox_id = crate::models::outbox_events::insert_speaker_submission_reviewed_with_transfer(
         &tx,
         updated_sub.id,
         SpeakerReviewDecision::Approved,
+        attendee_application_cancelled,
     )
     .await?;
 
@@ -562,6 +684,45 @@ pub async fn admin_approve(
         Some(admin_row),
         snapshot,
     ))
+}
+
+async fn cancel_attendee_for_speaker_approval(
+    tx: &sea_orm::DatabaseTransaction,
+    event: &mut events::Model,
+    rows: &[event_participations::Model],
+    user_id: i64,
+) -> Result<bool, AppError> {
+    use crate::models::event_participations::{CancelledBy, CapacitySource, RegistrationStatus};
+    let Some(attendee) = rows.iter().find(|p| {
+        p.user_id == user_id
+            && p.participation_type == ParticipationType::Attendee.as_str()
+            && matches!(p.status.as_str(), "pending" | "registered")
+    }) else {
+        return Ok(false);
+    };
+    let status: RegistrationStatus = attendee.status.parse()?;
+    event_participations::Model::guarded_cancel_attendee(
+        tx,
+        attendee.id,
+        status,
+        Some(status),
+        CancelledBy::System,
+        Some("Chuyển sang diễn giả".to_string()),
+        Utc::now(),
+    )
+    .await?;
+    if status == RegistrationStatus::Registered {
+        let source = attendee
+            .capacity_source_enum()?
+            .unwrap_or(CapacitySource::General);
+        events::Model::drop_registered_count(tx, event.id, source).await?;
+        event.registered_count -= 1;
+        match source {
+            CapacitySource::General => event.general_registered_count -= 1,
+            CapacitySource::TargetedExtra => event.extra_registered_count -= 1,
+        }
+    }
+    Ok(true)
 }
 
 /// Admin reject proposal (API-41) and attendee fallback activation (D4, design 9.13.2).
@@ -636,6 +797,7 @@ pub async fn admin_reject(
 
     // 3b. speaker_submission_fallbacks FOR UPDATE
     let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
+    lock_attendee_applications_for_rows(&tx, &locked_rows).await?;
 
     // 4. users FOR SHARE
     let (admin_row, applicant) = load_admin_and_applicant(&tx, admin.id, part.user_id).await?;

@@ -2,12 +2,13 @@
 
 use chrono::Utc;
 use loco_rs::app::AppContext;
-use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, QueryFilter, QuerySelect};
 
 use crate::{
     authz::{policies, AccountStatus, Actor},
     errors::AppError,
     models::{
+        attendee_applications::{Model as AttendeeAppModel, NewAttendeeApplicationRow},
         event_participations::{self, ParticipationType, ACTIVE_STATUSES},
         events::{self, EventStatus},
         speaker_submission_fallbacks::{Model as FallbackModel, OutcomeReason},
@@ -35,6 +36,9 @@ pub struct NewProposalInput {
     pub tags: Vec<String>,
     pub estimated_duration_minutes: Option<i32>,
     pub notes_to_admin: Option<String>,
+    /// Also submit an independent attendee application (curated-registration Task 6).
+    pub apply_as_attendee: Option<bool>,
+    pub attendee_reason: Option<String>,
     /// Opt in to an attendee fallback application if this proposal is rejected (v1.7, D5).
     pub attendee_fallback_requested: Option<bool>,
     pub attendee_fallback_reason: Option<String>,
@@ -85,6 +89,8 @@ pub async fn submit_proposal(
     let pid = parse_pid(event_pid)?;
     let tags = speaker_submissions::sanitize_tags(input.tags)?;
     let settings = AppSettings::get(ctx)?;
+    let apply_as_attendee = input.apply_as_attendee.unwrap_or(false);
+    let attendee_reason = input.attendee_reason.as_deref();
     let fallback_reason = validate_submit_fallback(
         input.attendee_fallback_requested,
         input.attendee_fallback_reason.as_deref(),
@@ -132,27 +138,14 @@ pub async fn submit_proposal(
         .ok_or(AppError::Unauthorized)?;
     applicant.ensure_profile_complete()?;
 
-    // 2. Check active participation under event row lock. A person can now hold one active row per
-    // type (`INV-03`), so look at the speaker row first and then the attendee row; Task 6 removes
-    // the attendee guard.
-    let active_part = event_participations::Entity::find()
-        .filter(event_participations::Column::EventId.eq(event.id))
-        .filter(event_participations::Column::UserId.eq(actor.id))
-        .filter(event_participations::Column::Status.is_in(ACTIVE_STATUSES))
-        .order_by_desc(event_participations::Column::ParticipationType)
-        .order_by_asc(event_participations::Column::Id)
-        .lock_exclusive()
-        .one(&tx)
-        .await?;
-
-    if let Some(active) = active_part {
-        if active.participation_type == ParticipationType::Attendee.as_str() {
-            return Err(AppError::ParticipationConflict {
-                participation_type: Some("attendee"),
-                registration_id: Some(active.pid),
-                submission_id: None,
-            });
-        }
+    // Lock every participation for this event/user in the global lock order. A pending attendee
+    // application is independent of a speaker proposal; an active speaker proposal remains unique.
+    let locked_rows =
+        event_participations::Model::find_all_for_update(&tx, event.id, actor.id).await?;
+    if let Some(active) = locked_rows.iter().find(|p| {
+        p.participation_type == ParticipationType::Speaker.as_str()
+            && ACTIVE_STATUSES.contains(&p.status.as_str())
+    }) {
         let sub = speaker_submissions::Entity::find()
             .filter(speaker_submissions::Column::ParticipationId.eq(active.id))
             .one(&tx)
@@ -163,6 +156,34 @@ pub async fn submit_proposal(
             submission_id: sub.map(|s| s.pid),
         });
     }
+
+    let attendee_existing = locked_rows
+        .iter()
+        .any(|p| p.participation_type == ParticipationType::Attendee.as_str());
+    let attendee_reason = if apply_as_attendee && !attendee_existing {
+        let now = Utc::now();
+        let opens = event.registration_opens_at.map(|v| v.to_utc());
+        let closes = event
+            .registration_closes_at
+            .unwrap_or(event.starts_at)
+            .to_utc();
+        if event.finalized_at.is_some()
+            || event.status_enum()? != EventStatus::Published
+            || opens.is_some_and(|v| now < v)
+            || now >= closes
+        {
+            return Err(AppError::EventNotOpenForRegistration {
+                reason: "registration_closed",
+            });
+        }
+        Some(crate::services::participation::normalize_reason_for_field(
+            attendee_reason.unwrap_or(""),
+            &settings.registration,
+            "attendee_reason",
+        )?)
+    } else {
+        None
+    };
 
     // 2b. Opt-in checks of the attendee fallback (no event_full check: it never holds a seat).
     if fallback_reason.is_some() {
@@ -196,9 +217,49 @@ pub async fn submit_proposal(
         None => None,
     };
 
+    let mut attendee_outbox_id = None;
+    let attendee_application_result = if apply_as_attendee {
+        if attendee_existing {
+            "already_exists"
+        } else {
+            let attendee_part = event_participations::Model::insert_attendee(
+                &tx,
+                event.id,
+                actor.id,
+                crate::models::event_participations::RegistrationStatus::Pending,
+                now,
+            )
+            .await?;
+            let application = AttendeeAppModel::insert_application(
+                &tx,
+                NewAttendeeApplicationRow {
+                    participation_id: attendee_part.id,
+                    reason: attendee_reason.expect("validated when requested"),
+                    submitted_at: now,
+                    source_type: None,
+                    source_speaker_submission_id: None,
+                    waitlisted_at: None,
+                },
+            )
+            .await?;
+            if let Some(id) =
+                outbox::insert_attendee_application_received(&tx, application.id).await?
+            {
+                // Enqueued after commit alongside the speaker-received event below.
+                attendee_outbox_id = Some(id);
+            }
+            "created"
+        }
+    } else {
+        "not_requested"
+    };
+
     let outbox_id = outbox::insert_speaker_submission_received(&tx, submission.id).await?;
 
     tx.commit().await?;
+    if let Some(id) = attendee_outbox_id {
+        outbox::enqueue_after_commit(ctx, id).await;
+    }
     if let Some(id) = outbox_id {
         outbox::enqueue_after_commit(ctx, id).await;
     }
@@ -218,6 +279,7 @@ pub async fn submit_proposal(
         FallbackSnapshot {
             fallback,
             activated_participation: None,
+            attendee_application_result: Some(attendee_application_result),
         },
     ))
 }
@@ -369,6 +431,7 @@ pub async fn edit_pending_proposal(
         FallbackSnapshot {
             fallback,
             activated_participation: None,
+            attendee_application_result: None,
         },
     ))
 }
