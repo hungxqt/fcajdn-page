@@ -23,9 +23,6 @@ import {
 } from '@/components/ui/shadcn/sheet';
 import { BrandLogo } from './BrandLogo';
 
-const desktopLinkClass =
-  'inline-flex min-h-ext-32 items-center rounded-md px-4 py-2 text-sm font-medium text-text-muted outline-hidden transition-colors duration-instant hover:bg-surface-muted hover:text-text-strong focus-visible:shadow-focus active:bg-surface-hover active:text-text-strong motion-reduce:transition-none aria-[current=page]:font-semibold aria-[current=page]:text-text-strong';
-
 const mobileLinkClass =
   'inline-flex min-h-ext-48 w-full items-center gap-3 rounded-md px-4 py-3 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none aria-[current=page]:font-semibold';
 
@@ -69,14 +66,6 @@ export function TopNav() {
         <div className="hidden shrink-0 items-center gap-2 md:flex">
           {user ? (
             <>
-              <Link
-                to="/me"
-                className={desktopLinkClass}
-                aria-current={location.pathname === '/me' ? 'page' : undefined}
-              >
-                <Ticket aria-hidden="true" className="size-ext-16" />
-                My tickets
-              </Link>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
@@ -100,9 +89,15 @@ export function TopNav() {
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
-                    <Link to="/me">
+                    <Link to="/settings/notifications">
                       <UserRound aria-hidden="true" className="size-ext-16" />
                       Profile
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild>
+                    <Link to="/me">
+                      <Ticket aria-hidden="true" className="size-ext-16" />
+                      My tickets
                     </Link>
                   </DropdownMenuItem>
                   {isAdmin ? (

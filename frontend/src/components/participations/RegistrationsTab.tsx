@@ -1,17 +1,16 @@
 import { Link } from 'react-router-dom';
-import { Calendar, MessageSquare, Ticket } from 'lucide-react';
+import { ArrowRight, Calendar, MessageSquare, Ticket } from 'lucide-react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
 import { NativeSelect } from '../ui/NativeSelect';
-import {
-  computeEffectiveRegistrationStatus,
-  formatDateRange,
-  formatEventDateTime,
-  registrationStatusBadgeTone,
-} from '../../lib/format';
+import { computeEffectiveRegistrationStatus } from '../../lib/format';
+import { inMonth, monthOptions, sortByEventStart } from '../../lib/monthFilter';
+import { registrationTone } from '../../lib/statusTone';
+import { StatusPill } from '../ui/StatusPill';
+import { formatEventCardDate, formatEventTime } from '../../lib/eventFormat';
 import type { ListResponse, RegistrationView } from '../../types/api';
 
 export type RegistrationFilterStatus =
@@ -22,7 +21,8 @@ export type RegistrationFilterStatus =
   | 'rejected'
   | 'cancelled';
 
-export type RegistrationTimeFilter = 'upcoming' | 'past' | 'all';
+/** '' = all events, otherwise a YYYY-MM month. */
+export type RegistrationTimeFilter = string;
 
 export type RegistrationSortOption =
   | '-applied_at'
@@ -30,12 +30,6 @@ export type RegistrationSortOption =
   | 'event_starts_at'
   | '-event_starts_at';
 
-const WAITLIST_NOTICE =
-  'A place is not guaranteed while you are waitlisted. When space becomes available, your application moves to pending review. Your place is confirmed only after admin approval.';
-const PROMOTION_NOTICE =
-  'Promotion from the waitlist to pending review does not mean approval and does not hold a place. Your place is confirmed only after admin approval.';
-const EXTRA_SLOT_PENDING_NOTICE =
-  'Your application received an extra slot for organizer review. Attendance is not confirmed, and no ticket has been issued. Your place is confirmed only after admin approval.';
 
 function registrationStatusLabel(effectiveStatus: string, rawStatus?: RegistrationView['status']): string {
   switch (effectiveStatus) {
@@ -89,13 +83,17 @@ export function RegistrationsTab({
   onRequestCancel: (reg: RegistrationView) => void;
   onDownloadRowIcs: (rowId: string, eventId: string) => void;
 }) {
+  const months = monthOptions(regTime, regs?.data.map((reg) => reg.event.starts_at) ?? []);
+  const rows = regs
+    ? sortByEventStart(regs.data.filter((reg) => inMonth(reg.event.starts_at, regTime)), regSort === 'event_starts_at' ? 'asc' : 'desc')
+    : [];
   return (
     <div className="flex flex-col gap-4">
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
           <NativeSelect
             aria-label="Filter registration status"
-            className="w-auto"
+            className="filter-select min-h-ext-48 w-auto"
             value={regStatus}
             onChange={(e) => onStatusChange(e.target.value as RegistrationFilterStatus)}
           >
@@ -108,26 +106,23 @@ export function RegistrationsTab({
           </NativeSelect>
 
           <NativeSelect
-            aria-label="Filter event time"
-            className="w-auto"
+            aria-label="Filter by month"
+            className="filter-select min-h-ext-48 w-auto"
             value={regTime}
-            onChange={(e) => onTimeChange(e.target.value as RegistrationTimeFilter)}
+            onChange={(e) => onTimeChange(e.target.value)}
           >
-            <option value="all">All time</option>
-            <option value="upcoming">Upcoming</option>
-            <option value="past">Past</option>
+            <option value="">All events</option>
+            {months.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </NativeSelect>
 
           <NativeSelect
             aria-label="Sort registrations"
-            className="w-auto"
+            className="filter-select min-h-ext-48 w-auto"
             value={regSort}
             onChange={(e) => onSortChange(e.target.value as RegistrationSortOption)}
           >
-            <option value="-applied_at">Newest applications first</option>
-            <option value="applied_at">Oldest applications first</option>
-            <option value="event_starts_at">Nearest event first</option>
-            <option value="-event_starts_at">Farthest event first</option>
+            <option value="-event_starts_at">Newest event first</option>
+            <option value="event_starts_at">Oldest event first</option>
           </NativeSelect>
         </div>
       </Card>
@@ -137,11 +132,11 @@ export function RegistrationsTab({
 
       {regsLoading && !regs ? (
         <LoadingState label="Loading registrations..." />
-      ) : !regs || regs.data.length === 0 ? (
+      ) : !regs || rows.length === 0 ? (
         hasRegFilter ? (
           <EmptyState
             title="No registrations match these filters"
-            description="Try changing the status or event time filter."
+            description="Try a different status or month."
             action={
               <Button variant="outline" onClick={onResetFilters}>
                 Clear filters
@@ -162,7 +157,7 @@ export function RegistrationsTab({
       ) : (
         <>
           <div className="flex flex-col gap-3">
-            {regs.data.map((reg) => {
+            {rows.map((reg) => {
               const effective = computeEffectiveRegistrationStatus(
                 reg.status,
                 reg.event.status,
@@ -214,125 +209,72 @@ export function RegistrationsTab({
                 Number.isFinite(eventEndsMs) &&
                 nowMs >= eventEndsMs &&
                 nowMs < eventEndsMs + 30 * 24 * 60 * 60 * 1000;
-              const appliedAt = reg.applied_at ?? reg.registered_at;
+
+              const past = effective === 'event_completed' || effective === 'event_cancelled' || (Number.isFinite(eventEndsMs) && nowMs >= eventEndsMs);
+              const date = formatEventCardDate(reg.event.starts_at);
+              const note =
+                effective === 'waitlisted'
+                  ? reg.waitlist_position
+                    ? `You are #${reg.waitlist_position} on the waitlist. You move to review when a spot opens`
+                    : 'You move to review when a spot opens'
+                  : effective === 'pending' && hasTargetedExtraPending
+                    ? 'Extra slot granted, waiting for organizer review'
+                    : effective === 'pending' && promoted
+                      ? 'Promoted from the waitlist, waiting for organizer review'
+                      : effective === 'pending'
+                        ? 'Waiting for organizer review'
+                        : effective === 'waitlist_expired'
+                          ? 'The event started while you were on the waitlist'
+                          : effective === 'application_expired'
+                            ? 'The event started before your application was reviewed'
+                            : reg.status === 'rejected' && reg.application?.review_note
+                              ? reg.application.review_note
+                              : null;
 
               return (
-                <Card key={reg.id} compact>
-                  <div className="flex items-start justify-between gap-4 flex-wrap">
-                    <div className="participation-item-main">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <Badge tone={registrationStatusBadgeTone(effective)}>
+                <Card key={reg.id} compact data-slot="registration-card" data-phase={past ? 'past' : 'upcoming'}>
+                  <div className="grid grid-cols-1 ui-gap-4 md:grid-cols-12 md:items-center">
+                    <div className="event-date-heading registration-date md:col-span-2" data-phase={past ? 'past' : 'upcoming'}>
+                      <span className="event-date-weekday block font-mono text-xs font-semibold uppercase tracking-heading">{date.weekday}</span>
+                      <span className="block text-2xl font-semibold leading-heading tracking-heading tabular-nums">{date.monthDay}</span>
+                      <span className="block font-mono text-xs tabular-nums">{date.year}</span>
+                    </div>
+
+                    <div className="ui-flex ui-flex-col ui-gap-2 min-w-0 md:col-span-6">
+                      <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                        <StatusPill tone={registrationTone(effective)}>
                           {registrationStatusLabel(effective, reg.status)}
-                          {effective === 'waitlisted' && reg.waitlist_position
-                            ? ` · position #${reg.waitlist_position}`
-                            : ''}
-                        </Badge>
-                        {reg.status === 'registered' && effective !== 'registered' ? (
-                          <Badge tone="ink">Registration confirmed</Badge>
-                        ) : null}
-                        {effective === 'pending' && hasTargetedExtraPending ? (
-                          <Badge tone="outline">Extra slot pending review</Badge>
-                        ) : null}
-                        {fromFallback ? (
-                          <Badge tone="outline">Fallback from speaker proposal</Badge>
-                        ) : null}
-                        {appliedAt ? (
-                          <span className="text-xs text-subtle tabular-nums">
-                            Applied {formatEventDateTime(appliedAt)}
-                          </span>
-                        ) : null}
-                        {reg.registered_at && reg.application ? (
-                          <span className="text-xs text-subtle tabular-nums">
-                            · Confirmed {formatEventDateTime(reg.registered_at)}
-                          </span>
-                        ) : null}
+                        </StatusPill>
+                        {fromFallback ? <Badge tone="outline">From speaker proposal</Badge> : null}
                       </div>
                       <Link
                         to={`/events/${reg.event.id}`}
-                        className="participation-item-title"
+                        className={`registration-title text-xl font-semibold leading-heading tracking-heading ${past ? 'text-text-muted' : 'text-text-strong'}`}
                       >
                         {reg.event.title}
                       </Link>
-                      <div className="text-sm text-muted mt-1 tabular-nums">
-                        {formatDateRange(reg.event.starts_at, reg.event.ends_at)}
-                      </div>
-
-                      {effective === 'waitlisted' ? (
-                        <div className="mt-2 text-xs text-subtle" role="note">
-                          {WAITLIST_NOTICE}
-                        </div>
-                      ) : effective === 'waitlist_expired' ? (
-                        <div className="mt-2 text-xs text-subtle">
-                          The event started while you were still on the waitlist.
-                        </div>
-                      ) : reg.status === 'waitlisted' && effective === 'event_completed' ? (
-                        <div className="mt-2 text-xs text-subtle">
-                          The event ended while you were still on the waitlist.
-                        </div>
-                      ) : reg.status === 'waitlisted' && effective === 'event_cancelled' ? (
-                        <div className="mt-2 text-xs text-subtle">
-                          The event was canceled. The waitlist is no longer active.
-                        </div>
-                      ) : effective === 'pending' && hasTargetedExtraPending ? (
-                        <div className="mt-2 text-xs text-subtle" role="note">
-                          {EXTRA_SLOT_PENDING_NOTICE}
-                        </div>
-                      ) : effective === 'pending' && promoted ? (
-                        <div className="mt-2 text-xs text-subtle" role="note">
-                          You were promoted from the waitlist to pending review. {PROMOTION_NOTICE}
-                        </div>
-                      ) : effective === 'pending' ? (
-                        <div className="mt-2 text-xs text-subtle">
-                          Your application is pending organizer review. A place has not been held,
-                          and this is not an official ticket.
-                        </div>
-                      ) : effective === 'application_expired' ? (
-                        <div className="mt-2 text-xs text-subtle">
-                          The event started while your application was pending review. It can no
-                          longer be approved or withdrawn.
-                        </div>
-                      ) : reg.status === 'pending' && effective === 'event_completed' ? (
-                        <div className="mt-2 text-xs text-subtle">
-                          The event ended while your application was pending review.
-                        </div>
-                      ) : reg.status === 'pending' && effective === 'event_cancelled' ? (
-                        <div className="mt-2 text-xs text-subtle">
-                          The event was canceled. The pending application will not be reviewed.
-                        </div>
-                      ) : null}
-
-                      {reg.application?.reason ? (
-                        <div className="mt-2 text-xs note-box">
-                          <strong>Reason for attending:</strong> {reg.application.reason}
-                        </div>
-                      ) : null}
-
-                      {reg.application?.review_note ? (
-                        <div
-                          className={`mt-2 text-xs ${
-                            reg.status === 'rejected' ? 'note-box-destructive' : 'note-box'
-                          }`}
-                        >
-                          <strong>Review feedback:</strong> {reg.application.review_note}
-                        </div>
+                      <span className={`event-time-range registration-time ui-flex ui-items-center ui-gap-2 self-start font-mono text-sm font-semibold tabular-nums ${past ? 'event-time-well-past' : ''}`} data-slot="registration-time">
+                        <span><span className="sr-only">Starts </span>{formatEventTime(reg.event.starts_at)}</span>
+                        <ArrowRight className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+                        <span><span className="sr-only">Ends </span>{formatEventTime(reg.event.ends_at)}</span>
+                        <span className="text-xs font-normal text-text-muted">GMT+7</span>
+                      </span>
+                      {note ? (
+                        <p className={`ui-m-0 text-sm ${reg.status === 'rejected' ? 'text-status-error-text' : 'text-text-muted'}`} role="note">{note}</p>
                       ) : null}
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap">
+                    <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2 md:col-span-4 md:justify-end">
                       {canViewTicket ? (
                         <Link
                           to={`/me/participations/${encodeURIComponent(reg.id)}/ticket`}
-                          className={
-                            effective === 'registered'
-                              ? 'btn btn-primary btn-sm'
-                              : 'btn btn-outline btn-sm'
-                          }
+                          className={effective === 'registered' ? 'btn btn-primary btn-sm' : 'btn btn-outline btn-sm'}
                         >
                           <Ticket size={14} aria-hidden="true" />
                           View ticket
                         </Link>
                       ) : null}
-                      {canExportRowIcs ? (
+                      {canExportRowIcs && !past ? (
                         <Button
                           variant="outline"
                           size="sm"
@@ -340,52 +282,28 @@ export function RegistrationsTab({
                           onClick={() => onDownloadRowIcs(reg.id, reg.event.id)}
                         >
                           <Calendar size={14} aria-hidden="true" />
-                          Add to calendar (.ics)
+                          Add to calendar
                         </Button>
                       ) : null}
                       {canGiveFeedback ? (
-                        <Link
-                          to={`/events/${encodeURIComponent(reg.event.id)}?tab=feedback`}
-                          className="btn btn-outline btn-sm"
-                        >
+                        <Link to={`/events/${encodeURIComponent(reg.event.id)}?tab=feedback`} className="btn btn-outline btn-sm">
                           <MessageSquare size={14} aria-hidden="true" />
                           Rate event
                         </Link>
-                      ) : null}
-                      <Link to={`/events/${reg.event.id}`} className="btn btn-secondary btn-sm">
-                        View event
-                      </Link>
-                      {canWithdrawPending ? (
-                        <Button
-                          variant="destructive-outline"
-                          size="sm"
-                          onClick={() => onRequestCancel(reg)}
-                        >
-                          Withdraw
-                        </Button>
-                      ) : null}
-                      {canLeaveWaitlist ? (
-                        <Button
-                          variant="destructive-outline"
-                          size="sm"
-                          onClick={() => onRequestCancel(reg)}
-                        >
-                          Leave waitlist
-                        </Button>
-                      ) : null}
-                      {canCancelConfirmed ? (
-                        <Button
-                          variant="destructive-outline"
-                          size="sm"
-                          onClick={() => onRequestCancel(reg)}
-                        >
-                          Cancel registration
-                        </Button>
                       ) : null}
                       {canReapply ? (
                         <Link to={`/events/${reg.event.id}`} className="btn btn-outline btn-sm">
                           Apply again
                         </Link>
+                      ) : null}
+                      {canWithdrawPending ? (
+                        <Button variant="destructive-outline" size="sm" onClick={() => onRequestCancel(reg)}>Withdraw</Button>
+                      ) : null}
+                      {canLeaveWaitlist ? (
+                        <Button variant="destructive-outline" size="sm" onClick={() => onRequestCancel(reg)}>Leave waitlist</Button>
+                      ) : null}
+                      {canCancelConfirmed ? (
+                        <Button variant="destructive-outline" size="sm" onClick={() => onRequestCancel(reg)}>Cancel</Button>
                       ) : null}
                     </div>
                   </div>

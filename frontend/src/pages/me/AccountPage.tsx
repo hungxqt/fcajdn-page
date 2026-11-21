@@ -213,7 +213,7 @@ function AccountSettingsPage() {
   const isOwnershipProven = user.email_ownership?.status === 'proven';
 
   return (
-    <AccountFrame>
+    <AccountFrame showNavigation={false}>
       <div className="ui-flex ui-flex-col ui-gap-6">
       <header>
         <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Account &amp; settings</h1>

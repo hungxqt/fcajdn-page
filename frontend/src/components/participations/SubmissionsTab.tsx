@@ -9,11 +9,14 @@ import { NativeSelect } from '../ui/NativeSelect';
 import {
   computeEffectiveSubmissionStatus,
   formatEventDateTime,
-  submissionStatusBadgeTone,
 } from '../../lib/format';
+import { inMonth, monthOptions, sortByEventStart } from '../../lib/monthFilter';
+import { submissionTone } from '../../lib/statusTone';
+import { StatusPill } from '../ui/StatusPill';
 import type { ListResponse, SpeakerSubmissionView } from '../../types/api';
 
-export type SubmissionTimeFilter = 'all' | 'upcoming' | 'past';
+/** '' = all events, otherwise a YYYY-MM month. */
+export type SubmissionTimeFilter = string;
 
 export type SubmissionSortOption =
   | '-submitted_at'
@@ -85,13 +88,17 @@ export function SubmissionsTab({
   onPageChange: (page: number) => void;
   onDownloadRowIcs: (rowId: string, eventId: string) => void;
 }) {
+  const months = monthOptions(subTime, subs?.data.map((sub) => sub.event.starts_at) ?? []);
+  const rows = subs
+    ? sortByEventStart(subs.data.filter((sub) => inMonth(sub.event.starts_at, subTime)), subSort === 'event_starts_at' ? 'asc' : 'desc')
+    : [];
   return (
     <div className="flex flex-col gap-4">
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
           <NativeSelect
             aria-label="Filter proposal status"
-            className="w-auto"
+            className="filter-select min-h-ext-48 w-auto"
             value={subStatus}
             onChange={(e) => onStatusChange(e.target.value)}
           >
@@ -105,26 +112,23 @@ export function SubmissionsTab({
           </NativeSelect>
 
           <NativeSelect
-            aria-label="Filter event time"
-            className="w-auto"
+            aria-label="Filter by month"
+            className="filter-select min-h-ext-48 w-auto"
             value={subTime}
-            onChange={(e) => onTimeChange(e.target.value as SubmissionTimeFilter)}
+            onChange={(e) => onTimeChange(e.target.value)}
           >
-            <option value="all">All time</option>
-            <option value="upcoming">Upcoming events</option>
-            <option value="past">Past events</option>
+            <option value="">All events</option>
+            {months.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
           </NativeSelect>
 
           <NativeSelect
             aria-label="Sort proposals"
-            className="w-auto"
+            className="filter-select min-h-ext-48 w-auto"
             value={subSort}
             onChange={(e) => onSortChange(e.target.value as SubmissionSortOption)}
           >
-            <option value="-submitted_at">Newest submissions first</option>
-            <option value="submitted_at">Oldest submissions first</option>
-            <option value="event_starts_at">Nearest event first</option>
-            <option value="-event_starts_at">Farthest event first</option>
+            <option value="-event_starts_at">Newest event first</option>
+            <option value="event_starts_at">Oldest event first</option>
           </NativeSelect>
         </div>
       </Card>
@@ -133,11 +137,11 @@ export function SubmissionsTab({
 
       {subsLoading && !subs ? (
         <LoadingState label="Loading speaker proposals..." />
-      ) : !subs || subs.data.length === 0 ? (
+      ) : !subs || rows.length === 0 ? (
         hasSubFilter ? (
           <EmptyState
             title="No speaker proposals match these filters"
-            description="Try changing the status or event time filter."
+            description="Try a different status or month."
             action={
               <Button variant="outline" onClick={onResetFilters}>
                 Clear filters
@@ -158,7 +162,7 @@ export function SubmissionsTab({
       ) : (
         <>
           <div className="flex flex-col gap-3">
-            {subs.data.map((sub) => {
+            {rows.map((sub) => {
               const effective = computeEffectiveSubmissionStatus(
                 sub.status,
                 sub.event.status,
@@ -180,9 +184,9 @@ export function SubmissionsTab({
                   <div className="flex items-start justify-between gap-4 flex-wrap">
                     <div className="participation-item-main">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <Badge tone={submissionStatusBadgeTone(effective)}>
+                        <StatusPill tone={submissionTone(effective)}>
                           {speakerApplicationStatusLabel(effective)}
-                        </Badge>
+                        </StatusPill>
                         {sub.attendee_fallback?.intent_status ? (
                           <Badge tone="outline">
                             {fallbackStatusLabel(

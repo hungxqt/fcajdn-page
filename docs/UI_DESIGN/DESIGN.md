@@ -36,6 +36,11 @@ colors:
     warning-text: "#a65f00"
     warning-surface: "#fffbeb"
     warning-border: "#fee685"
+    # Status pills: success=approved, warning=pending, info=waitlisted/changes requested, error=rejected/revoked/event canceled, done=completed, neutral=canceled/withdrawn/expired. Always with an icon.
+    info-text: "#1447e6"
+    info-surface: "#eff6ff"
+    done-text: "#314158"
+    done-surface: "#f1f5f9"
     # Event format tags (upcoming events only); past events use the neutral tag and text-past.
     format-in-person-text: "#1447e6"
     format-in-person-surface: "#eff6ff"

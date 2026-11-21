@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
-import { cn } from '../../lib/utils';
-import { Mic, Ticket, History } from 'lucide-react';
 import { AccountFrame } from '../../components/me/AccountFrame';
 import { ParticipationHistory } from '../../components/me/ParticipationHistory';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
@@ -36,8 +34,8 @@ export function MyParticipationsPage({
 
   // Attendee registrations filters & state
   const [regStatus, setRegStatus] = useState<RegistrationFilterStatus>('all');
-  const [regTime, setRegTime] = useState<RegistrationTimeFilter>('all');
-  const [regSort, setRegSort] = useState<RegistrationSortOption>('-applied_at');
+  const [regTime, setRegTime] = useState<RegistrationTimeFilter>('');
+  const [regSort, setRegSort] = useState<RegistrationSortOption>('-event_starts_at');
   const [regPage, setRegPage] = useState(1);
   const [regs, setRegs] = useState<ListResponse<RegistrationView> | null>(null);
   const [regsLoading, setRegsLoading] = useState(true);
@@ -50,8 +48,8 @@ export function MyParticipationsPage({
   // Speaker submissions filters & state
   const subEventId = searchParams.get('event_id') || undefined;
   const [subStatus, setSubStatus] = useState<string>('all');
-  const [subTime, setSubTime] = useState<SubmissionTimeFilter>('all');
-  const [subSort, setSubSort] = useState<SubmissionSortOption>('-submitted_at');
+  const [subTime, setSubTime] = useState<SubmissionTimeFilter>('');
+  const [subSort, setSubSort] = useState<SubmissionSortOption>('-event_starts_at');
   const [subPage, setSubPage] = useState(1);
   const [subs, setSubs] = useState<ListResponse<SpeakerSubmissionView> | null>(null);
   const [subsLoading, setSubsLoading] = useState(true);
@@ -119,10 +117,10 @@ export function MyParticipationsPage({
       const res = await apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
         query: {
           status: regStatus === 'all' ? undefined : regStatus,
-          time: activeTab === 'history' ? 'past' : regTime,
+          time: activeTab === 'history' ? 'past' : 'all',
           sort: regSort,
           page: activeTab === 'history' ? 1 : regPage,
-          page_size: activeTab === 'history' ? 100 : 20,
+          page_size: 100,
         },
       });
       if (reqId !== regsReqIdRef.current) return;
@@ -136,7 +134,7 @@ export function MyParticipationsPage({
         setRegsLoading(false);
       }
     }
-  }, [activeTab, regStatus, regTime, regSort, regPage]);
+  }, [activeTab, regStatus, regSort, regPage]);
 
   const loadSubmissions = useCallback(async () => {
     const reqId = ++subsReqIdRef.current;
@@ -150,11 +148,11 @@ export function MyParticipationsPage({
         {
           query: {
             status: subStatus === 'all' ? undefined : subStatus,
-            time: subTime,
+            time: 'all',
             event_id: subEventId,
             sort: subSort,
             page: subPage,
-            page_size: 20,
+            page_size: 100,
           },
         },
       );
@@ -169,7 +167,7 @@ export function MyParticipationsPage({
         setSubsLoading(false);
       }
     }
-  }, [subStatus, subTime, subEventId, subSort, subPage]);
+  }, [subStatus, subEventId, subSort, subPage]);
 
   useEffect(() => {
     let active = true;
@@ -191,8 +189,8 @@ export function MyParticipationsPage({
     };
   }, [loadSubmissions]);
 
-  const hasRegFilter = regStatus !== 'all' || regTime !== 'all';
-  const hasSubFilter = subStatus !== 'all' || subTime !== 'all' || Boolean(subEventId);
+  const hasRegFilter = regStatus !== 'all' || regTime !== '';
+  const hasSubFilter = subStatus !== 'all' || subTime !== '' || Boolean(subEventId);
 
   const handleConfirmCancelRegistration = async () => {
     if (!cancelTarget) return;
@@ -225,11 +223,6 @@ export function MyParticipationsPage({
     }
   };
 
-  const tabHref = (tab: 'registrations' | 'submissions' | 'history') => {
-    const next = new URLSearchParams(searchParams);
-    next.set('tab', tab);
-    return `/me/participations?${next.toString()}`;
-  };
   const pageTitle =
     activeTab === 'history'
       ? 'Participation history'
@@ -243,56 +236,12 @@ export function MyParticipationsPage({
       <header className="grid ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div>
           <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{pageTitle}</h1>
-          <p className="ui-m-0 ui-mt-2 text-base text-text-muted">
-            Track your registrations, speaker proposals, and participation history.
-          </p>
         </div>
         <Button asChild className="min-h-ext-48">
           <Link to="/events">Browse new events</Link>
         </Button>
       </header>
 
-      <nav className="grid grid-cols-3 ui-gap-1 rounded-md bg-surface-muted p-1" aria-label="Participation content">
-        <Link
-          to={tabHref('registrations')}
-          aria-current={activeTab === 'registrations' ? 'page' : undefined}
-          className={cn(
-            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
-            activeTab === 'registrations'
-              ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
-              : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
-          )}
-        >
-          <Ticket className="size-ext-16 shrink-0" aria-hidden="true" />
-          <span>Registrations<span className="hidden sm:inline"> ({regs?.meta.total_items ?? 0})</span></span>
-        </Link>
-        <Link
-          to={tabHref('submissions')}
-          aria-current={activeTab === 'submissions' ? 'page' : undefined}
-          className={cn(
-            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
-            activeTab === 'submissions'
-              ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
-              : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
-          )}
-        >
-          <Mic className="size-ext-16 shrink-0" aria-hidden="true" />
-          <span>Proposals<span className="hidden sm:inline"> ({subs?.meta.total_items ?? 0})</span></span>
-        </Link>
-        <Link
-          to={tabHref('history')}
-          aria-current={activeTab === 'history' ? 'page' : undefined}
-          className={cn(
-            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
-            activeTab === 'history'
-              ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
-              : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
-          )}
-        >
-          <History className="size-ext-16 shrink-0" aria-hidden="true" />
-          <span>History</span>
-        </Link>
-      </nav>
 
       {activeTab === 'registrations' ? (
         <RegistrationsTab
@@ -320,8 +269,8 @@ export function MyParticipationsPage({
           }}
           onResetFilters={() => {
             setRegStatus('all');
-            setRegTime('all');
-            setRegSort('-applied_at');
+            setRegTime('');
+            setRegSort('-event_starts_at');
             setRegPage(1);
           }}
           onPageChange={setRegPage}
@@ -354,8 +303,8 @@ export function MyParticipationsPage({
           }}
           onResetFilters={() => {
             setSubStatus('all');
-            setSubTime('all');
-            setSubSort('-submitted_at');
+            setSubTime('');
+            setSubSort('-event_starts_at');
             setSubPage(1);
             if (subEventId) {
               const next = new URLSearchParams(searchParams);

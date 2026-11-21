@@ -5,11 +5,18 @@ import { cn } from '@/lib/utils';
 const links = [
   { label: 'My tickets', to: '/me', active: (path: string) => path === '/me' },
   {
-    label: 'Registrations & proposals',
+    label: 'Registrations',
     to: '/me/participations',
     active: (path: string, search: string) =>
       (path === '/me/participations' || path === '/me/registrations') &&
-      new URLSearchParams(search).get('tab') !== 'history',
+      !['history', 'submissions'].includes(new URLSearchParams(search).get('tab') ?? ''),
+  },
+  {
+    label: 'My proposals',
+    to: '/me/participations?tab=submissions',
+    active: (path: string, search: string) =>
+      (path === '/me/participations' && new URLSearchParams(search).get('tab') === 'submissions') ||
+      path.startsWith('/me/submissions/'),
   },
   {
     label: 'History',
@@ -18,43 +25,37 @@ const links = [
       (path === '/me/participations' || path === '/me/registrations') &&
       new URLSearchParams(search).get('tab') === 'history',
   },
-  {
-    label: 'Profile',
-    to: '/settings/notifications',
-    active: (path: string) => path === '/settings/notifications',
-  },
 ];
 
+/** Account pages: sticky vertical navigation on the left from md up, horizontal tabs on mobile. */
 export function AccountFrame({ children, showNavigation = true }: { children: ReactNode; showNavigation?: boolean }) {
   const { pathname, search } = useLocation();
 
+  if (!showNavigation) {
+    return <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-[var(--layout-reading-max)]">{children}</div>;
+  }
+
   return (
-    <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-[var(--layout-reading-max)]">
-      {showNavigation ? (
-        <nav aria-label="Account" className="overflow-x-auto border-0 border-b border-solid border-border-hairline">
-          <div className="ui-flex min-w-max ui-items-center ui-gap-1">
-            {links.map((link) => {
-              const current = link.active(pathname, search);
-              return (
-                <Link
-                  key={link.to}
-                  to={link.to}
-                  aria-current={current ? 'page' : undefined}
-                  className={cn(
-                    'box-border ui-flex min-h-ext-48 ui-items-center whitespace-nowrap border-0 border-b-2 border-solid px-3 py-3 text-sm font-medium text-text-muted no-underline outline-none focus-visible:shadow-focus',
-                    current
-                      ? 'border-border-focus text-text-strong'
-                      : 'border-transparent hover:bg-surface-muted hover:text-text-strong',
-                  )}
-                >
-                  {link.label}
-                </Link>
-              );
-            })}
-          </div>
-        </nav>
-      ) : null}
-      {children}
+    <div className="account-frame grid grid-cols-1 ui-gap-6 w-full min-w-0 md:grid-cols-12" data-slot="account-frame">
+      <nav aria-label="Account" className="account-nav min-w-0 md:col-span-3">
+        <div className="account-nav-list">
+          {links.map((link) => {
+            const current = link.active(pathname, search);
+            return (
+              <Link
+                key={link.to}
+                to={link.to}
+                aria-current={current ? 'page' : undefined}
+                data-slot="account-nav-link"
+                className={cn('account-nav-link', current ? 'account-nav-link-current' : '')}
+              >
+                {link.label}
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+      <div className="ui-flex ui-flex-col [gap:var(--spacing-7)] min-w-0 md:col-span-9">{children}</div>
     </div>
   );
 }

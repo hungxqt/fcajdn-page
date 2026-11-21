@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy, Download, ExternalLink } from 'lucide-react';
+import { ArrowRight, CalendarDays, Check, Copy, Download, ExternalLink } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Button } from '../ui/Button';
 import { StatusBadge } from '../ui/status-badge';
 import { formatDateRange, formatEventDateTime } from '../../lib/format';
-import { formatTicketId, participationRoleLabel, ticketBlockedReasonLabel } from '../../lib/tickets';
+import { formatTicketId, ticketBlockedReasonLabel } from '../../lib/tickets';
+import { eventDateKey, formatEventCardDate, formatEventTime } from '../../lib/eventFormat';
 import type { TicketView } from '../../types/api';
 import { QRCodePanel } from './QRCodePanel';
+
+/** "Friday, Nov 27, 2026" in Vietnam time. */
+function longDate(value: string): string {
+  const date = formatEventCardDate(value);
+  return [date.weekday, [date.monthDay, date.year].filter(Boolean).join(', ')].filter(Boolean).join(', ');
+}
 
 function drawWrappedText(
   context: CanvasRenderingContext2D,
@@ -130,9 +137,6 @@ export function ActiveTicketHero({
                 status={eligible ? 'registered' : 'cancelled'}
                 checkedInAt={ticket.checked_in_at}
               />
-              <span className="rounded-lg border border-solid border-border-default bg-surface-base px-3 py-1 text-xs font-medium text-text-default">
-                {participationRoleLabel(ticket.participant.type)}
-              </span>
             </div>
             <Heading className="m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong md:text-5xl">
               {ticket.event.title}
@@ -152,11 +156,11 @@ export function ActiveTicketHero({
                 {ticketBlockedReasonLabel(ticket.blocked_reason)}
               </div>
             )}
-            <span className="text-center text-xs text-text-subtle">Show the QR code or ticket code to the organizers.</span>
+            <span className="text-center text-xs text-text-subtle">Show the QR code to the organizer</span>
             {eligible ? (
               <Button className="w-full min-h-ext-48 md:hidden" loading={downloadState === 'loading'} onClick={() => void downloadTicket()}>
                 <Download className="size-ext-16" aria-hidden="true" />
-                {downloadState === 'loading' ? 'Creating image…' : 'Save ticket image to this device'}
+                {downloadState === 'loading' ? 'Creating image…' : 'Download ticket'}
               </Button>
             ) : null}
             <div aria-live="polite" className="min-h-5 text-sm text-status-error-text md:hidden">
@@ -165,14 +169,26 @@ export function ActiveTicketHero({
           </div>
 
           <div className="ui-flex-col min-w-0 [gap:var(--spacing-5)]">
-            <dl className="m-0 grid ui-gap-4 sm:grid-cols-2">
+            <div className="event-time-range ticket-datetime" data-slot="ticket-datetime">
+              <span className="ui-flex ui-items-center ui-gap-2 font-mono text-xs uppercase tracking-heading text-text-muted">
+                <CalendarDays className="size-ext-16 shrink-0" aria-hidden="true" /> Date and time · GMT+7
+              </span>
+              <span className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 pt-2">
+                <span className="text-2xl font-semibold leading-heading tracking-heading text-text-strong">
+                  {longDate(ticket.event.starts_at)}
+                  {eventDateKey(ticket.event.starts_at) !== eventDateKey(ticket.event.ends_at) ? <> – {longDate(ticket.event.ends_at)}</> : null}
+                </span>
+                <span className="ui-flex ui-items-center ui-gap-2 font-mono text-lg font-semibold tabular-nums text-text-strong">
+                  <span><span className="sr-only">Starts </span>{formatEventTime(ticket.event.starts_at)}</span>
+                  <ArrowRight className="size-ext-16 shrink-0 text-text-muted" aria-hidden="true" />
+                  <span><span className="sr-only">Ends </span>{formatEventTime(ticket.event.ends_at)}</span>
+                </span>
+              </span>
+            </div>
+            <dl className="m-0 grid ui-gap-4 sm:grid-cols-3">
               <div>
                 <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Participant</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] text-sm font-medium text-text-strong">{ticket.participant.name}</dd>
-              </div>
-              <div>
-                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Date and time</dt>
-                <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{formatDateRange(ticket.event.starts_at, ticket.event.ends_at)} · {ticket.event.timezone}</dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Check-in</dt>
@@ -194,7 +210,7 @@ export function ActiveTicketHero({
                 </code>
                 <Button variant="outline" size="sm" onClick={() => void copyCode()}>
                   {copyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
-                  {copyState === 'done' ? 'Copied' : 'Copy ticket code'}
+                  {copyState === 'done' ? 'Copied' : 'Copy'}
                 </Button>
               </div>
               <div role="status" aria-live="polite" className="ui-mt-2 min-h-5 text-xs text-text-muted">
@@ -206,7 +222,7 @@ export function ActiveTicketHero({
               <div className="hidden ui-flex-wrap ui-gap-3 md:flex">
                 <Button loading={downloadState === 'loading'} onClick={() => void downloadTicket()}>
                   <Download className="size-ext-16" aria-hidden="true" />
-                  {downloadState === 'loading' ? 'Creating image…' : 'Save ticket image to this device'}
+                  {downloadState === 'loading' ? 'Creating image…' : 'Download ticket'}
                 </Button>
               </div>
             ) : null}

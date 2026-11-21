@@ -38,6 +38,12 @@
   --color-status-warning-text: #a65f00;
   --color-status-warning-surface: #fffbeb;
   --color-status-warning-border: #fee685;
+  --color-status-info-text: #1447e6;
+  --color-status-info-surface: #eff6ff;
+  --color-status-info-border: #bedbff;
+  --color-status-done-text: #314158;
+  --color-status-done-surface: #f1f5f9;
+  --color-status-done-border: #cad5e2;
   --color-format-in-person-text: #1447e6;
   --color-format-in-person-surface: #eff6ff;
   --color-format-in-person-border: #bedbff;
@@ -529,6 +535,109 @@
 .event-date-heading[data-phase='past'] .event-date-weekday {
   border-block-start-color: var(--color-text-past);
   color: var(--color-text-past);
+}
+
+/* Account pages: horizontal tabs on mobile, sticky vertical list on the left from md up. */
+.account-nav {
+  border-block-end: 1px solid var(--color-border-hairline);
+  overflow-x: auto;
+}
+
+.account-nav-list {
+  display: flex;
+  min-inline-size: max-content;
+  align-items: center;
+  gap: var(--spacing-1);
+}
+
+.account-nav-link {
+  display: flex;
+  box-sizing: border-box;
+  min-block-size: var(--spacing-control-lg);
+  align-items: center;
+  padding: var(--spacing-3);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  color: var(--color-text-muted);
+  font-size: var(--typography-label-md-font-size);
+  font-weight: var(--typography-label-md-font-weight);
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color var(--motion-instant) ease-out,
+    color var(--motion-instant) ease-out;
+}
+
+.account-nav-link:hover {
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-strong);
+}
+
+.account-nav-link:focus-visible {
+  outline: var(--radius-xs) solid var(--color-border-focus);
+  outline-offset: var(--radius-xs);
+}
+
+.account-nav-link-current {
+  border-block-end-color: var(--color-border-focus);
+  color: var(--color-text-strong);
+}
+
+@media (min-width: 768px) {
+  .account-nav {
+    position: sticky;
+    inset-block-start: calc(var(--layout-header-height) + var(--spacing-6));
+    align-self: start;
+    border-block-end: 0;
+    overflow: visible;
+  }
+
+  .account-nav-list {
+    min-inline-size: 0;
+    flex-direction: column;
+    align-items: stretch;
+    padding-inline-start: 0;
+    border-inline-start: 1px solid var(--color-border-hairline);
+  }
+
+  .account-nav-link {
+    padding-inline: var(--spacing-5);
+    border-block-end: 0;
+    border-inline-start: 2px solid transparent;
+    margin-inline-start: -1px;
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+    white-space: normal;
+  }
+
+  .account-nav-link-current {
+    border-inline-start-color: var(--color-border-focus);
+    background-color: var(--color-surface-muted);
+    font-weight: 600;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .account-nav-link {
+    transition: none;
+  }
+}
+
+/* Registrations list: compact date block and inline time well. */
+.registration-date {
+  padding-block-start: var(--spacing-3);
+}
+
+.registration-time {
+  padding: var(--spacing-2) var(--spacing-4);
+}
+
+.registration-title {
+  text-decoration: none;
+}
+
+.registration-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 /* Join event card: boxed start/end time with an inset shadow. */

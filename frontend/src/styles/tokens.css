@@ -37,6 +37,12 @@
   --color-status-warning-text: #a65f00;
   --color-status-warning-surface: #fffbeb;
   --color-status-warning-border: #fee685;
+  --color-status-info-text: #1447e6;
+  --color-status-info-surface: #eff6ff;
+  --color-status-info-border: #bedbff;
+  --color-status-done-text: #314158;
+  --color-status-done-surface: #f1f5f9;
+  --color-status-done-border: #cad5e2;
   /* Event format colours (upcoming events only) and past-event text (owner request). */
   --color-format-in-person-text: #1447e6;
   --color-format-in-person-surface: #eff6ff;

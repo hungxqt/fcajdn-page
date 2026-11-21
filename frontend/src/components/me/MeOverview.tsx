@@ -75,7 +75,6 @@ export function MeOverview() {
     <AccountFrame>
       <header>
         <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">My tickets</h1>
-        <p className="ui-m-0 ui-mt-2 text-base text-text-muted">Open your QR code or save your ticket to your device before the event.</p>
       </header>
 
       {bannerRegistration ? <UpcomingTicketBanner registration={bannerRegistration} now={now} /> : null}
