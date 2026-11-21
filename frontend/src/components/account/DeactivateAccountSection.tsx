@@ -77,12 +77,12 @@ export function DeactivateAccountSection() {
     <>
       <Card id="deactivate-account" className="danger-zone-card">
         <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div style={{ maxWidth: 560 }}>
+          <div className="min-w-0">
             <h2 className="section-title mb-0">Đóng tài khoản vĩnh viễn</h2>
             <p className="text-sm text-muted mt-2 mb-0">
               Thao tác này không thể hoàn tác. Khi đóng tài khoản:
             </p>
-            <ul className="text-sm text-muted mt-2 mb-0" style={{ paddingInlineStart: 18 }}>
+            <ul className="text-sm text-muted mt-2 mb-0 ps-7">
               <li>Toàn bộ phiên đăng nhập hiện tại bị thu hồi và bạn không thể đăng nhập lại.</li>
               <li>Các đơn tham dự, danh sách chờ hoặc đề xuất cho sự kiện sắp tới sẽ bị hủy.</li>
               <li>Tài khoản Quản trị viên hoạt động cuối cùng không thể tự đóng.</li>

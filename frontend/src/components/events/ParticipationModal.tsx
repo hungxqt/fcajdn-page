@@ -2,79 +2,19 @@ import { Mic, Ticket } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
+import { Card } from '../ui/Card';
 
-export function ParticipationModal({
-  open,
-  eventTitle,
-  canAttend,
-  canSpeak,
-  registering,
-  onClose,
-  onRegisterAttendee,
-  onGoApplySpeaker,
-}: {
-  open: boolean;
-  eventTitle: string;
-  canAttend: boolean;
-  canSpeak: boolean;
-  registering: boolean;
-  onClose: () => void;
-  onRegisterAttendee: () => void;
-  onGoApplySpeaker: () => void;
+export function ParticipationModal({ open, eventTitle, canAttend, canSpeak, registering, onClose, onRegisterAttendee, onGoApplySpeaker }: {
+  open: boolean; eventTitle: string; canAttend: boolean; canSpeak: boolean; registering: boolean;
+  onClose: () => void; onRegisterAttendee: () => void; onGoApplySpeaker: () => void;
 }) {
   return (
-    <Modal
-      open={open}
-      title="Chọn vai trò tham gia"
-      onClose={() => !registering && onClose()}
-      footer={
-        <Button variant="secondary" onClick={onClose} disabled={registering}>
-          Đóng
-        </Button>
-      }
-    >
-      <p className="text-muted m-0 mb-3">
-        Sự kiện <strong>{eventTitle}</strong> hiện mở cả hai hình thức tham gia. Bạn chỉ có thể chọn một vai trò cho mỗi sự kiện.
-      </p>
-
-      <Alert tone="info" className="mb-4">
-        Nếu bạn muốn trở thành diễn giả, hãy chọn nộp đề xuất diễn giả trước — bạn không cần đăng ký vé tham dự.
-      </Alert>
-
-      <div className="flex flex-col gap-3">
-        {canAttend ? (
-          <div className="card card-compact flex items-center justify-between gap-3">
-            <div>
-              <div className="font-semibold flex items-center gap-2">
-                <Ticket size={16} aria-hidden="true" />
-                Người tham dự (cần xét duyệt)
-              </div>
-              <div className="text-xs text-subtle mt-1">
-                Gửi đơn kèm lý do tham gia để ban tổ chức xét duyệt. Suất chỉ được giữ sau khi được duyệt.
-              </div>
-            </div>
-            <Button onClick={onRegisterAttendee} loading={registering}>
-              Nộp đơn tham dự
-            </Button>
-          </div>
-        ) : null}
-
-        {canSpeak ? (
-          <div className="card card-compact flex items-center justify-between gap-3">
-            <div>
-              <div className="font-semibold flex items-center gap-2">
-                <Mic size={16} aria-hidden="true" />
-                Diễn giả
-              </div>
-              <div className="text-xs text-subtle mt-1">
-                Gửi đề xuất chủ đề chia sẻ để ban tổ chức xét duyệt vào chương trình.
-              </div>
-            </div>
-            <Button variant="outline" onClick={onGoApplySpeaker} disabled={registering}>
-              Gửi đề xuất
-            </Button>
-          </div>
-        ) : null}
+    <Modal open={open} title="Chọn vai trò tham gia" onClose={() => !registering && onClose()} footer={<Button variant="secondary" onClick={onClose} disabled={registering}>Đóng</Button>}>
+      <div className="ui-flex ui-flex-col ui-gap-4">
+        <p className="ui-m-0 text-text-muted">Sự kiện <strong className="text-text-strong">{eventTitle}</strong> chỉ cho phép một vai trò trên mỗi tài khoản.</p>
+        <Alert tone="info">Nếu muốn trở thành diễn giả, hãy nộp đề xuất trước.</Alert>
+        {canAttend ? <Card compact className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4"><div className="min-w-0"><p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Ticket className="size-ext-16" aria-hidden="true" />Người tham dự</p><p className="ui-mt-2 ui-m-0 text-sm text-text-muted">Gửi lý do tham gia để ban tổ chức xét duyệt.</p></div><Button onClick={onRegisterAttendee} loading={registering}>Đăng ký</Button></Card> : null}
+        {canSpeak ? <Card compact className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4"><div className="min-w-0"><p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-semibold"><Mic className="size-ext-16" aria-hidden="true" />Diễn giả</p><p className="ui-mt-2 ui-m-0 text-sm text-text-muted">Gửi nội dung bài nói qua biểu mẫu ba bước.</p></div><Button variant="outline" onClick={onGoApplySpeaker} disabled={registering}>Nộp bài Speaker</Button></Card> : null}
       </div>
     </Modal>
   );
