@@ -157,10 +157,10 @@ export function LoginPage() {
           />
 
           <div className="flex items-center justify-between text-xs">
-            <Link to="/forgot-password" className="text-muted underline">
+            <Link to="/forgot-password" className="ui-flex min-h-control-lg ui-items-center text-muted underline md:min-h-7">
               Quên mật khẩu?
             </Link>
-            <Link to="/register" className="text-muted underline">
+            <Link to="/register" className="ui-flex min-h-control-lg ui-items-center text-muted underline md:min-h-7">
               Chưa có tài khoản? Đăng ký
             </Link>
           </div>

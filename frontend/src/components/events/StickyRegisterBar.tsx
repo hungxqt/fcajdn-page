@@ -8,7 +8,7 @@ interface StickyRegisterBarProps {
 export function StickyRegisterBar({ status, children }: StickyRegisterBarProps) {
   return (
     <div
-      className="sticky-register-bar-layout glass fixed inset-x-0 bottom-0 z-40 h-(--layout-sticky-bar-height) items-center justify-between gap-3 border-t px-ext-16 py-4"
+      className="sticky-register-bar-layout glass fixed inset-x-0 bottom-0 z-40 items-center justify-between gap-3 border-t px-ext-16 py-4"
       data-slot="sticky-register-bar"
       role="region"
       aria-label="Hành động tham gia"

@@ -330,7 +330,7 @@ export function AdminEventsPage() {
                         <TableCell className="max-w-xs whitespace-normal">
                           <Link
                             to={`/admin/events/${ev.id}`}
-                            className="font-semibold underline underline-offset-4"
+                            className="ui-flex min-h-7 ui-items-center font-semibold underline underline-offset-4"
                           >
                             {ev.title}
                           </Link>

@@ -29,7 +29,7 @@ export function SubmissionOverview({
     <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-3">
       <Link
         to={`/admin/events/${submission.event.id}`}
-        className="text-sm text-subtle link-underline"
+        className="ui-flex min-h-7 ui-items-center text-sm text-subtle link-underline"
       >
         Xem sự kiện: {submission.event.title}
       </Link>

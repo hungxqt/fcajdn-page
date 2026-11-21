@@ -144,7 +144,7 @@ export function RegisterPage() {
 
           <div className="text-xs text-subtle">
             Đã có tài khoản?{' '}
-            <Link to="/login" className="text-primary font-medium underline">
+            <Link to="/login" className="ui-flex min-h-control-lg ui-items-center text-primary font-medium underline md:min-h-7">
               Đăng nhập ngay
             </Link>
           </div>

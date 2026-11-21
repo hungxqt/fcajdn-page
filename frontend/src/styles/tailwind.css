@@ -452,7 +452,7 @@
 
 /* Route-level loading keeps the shell stable while a lazy page module resolves. */
 .route-loading-fallback {
-  min-block-size: calc(100dvh - var(--layout-header-height-mobile));
+  min-block-size: 60dvh;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -468,7 +468,8 @@
   border: var(--radius-xs) solid var(--color-border-default);
   border-block-start-color: var(--color-text-default);
   border-radius: var(--radius-lg);
-  animation: route-loading-spin var(--motion-instant) linear infinite;
+  /* Loading rotation is deliberately slower than the 150ms interaction token. */
+  animation: route-loading-spin 900ms linear infinite;
 }
 
 @keyframes route-loading-spin {
@@ -508,17 +509,30 @@ html {
 }
 
 .shell-main-with-bottom-nav {
-  padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
+  padding-block-end: calc(
+    var(--layout-bottom-nav-height) + var(--spacing-4) + env(safe-area-inset-bottom)
+  );
+}
+
+.mobile-bottom-nav-layout {
+  block-size: calc(
+    var(--layout-bottom-nav-height) + env(safe-area-inset-bottom)
+  );
+  padding-block-end: env(safe-area-inset-bottom);
 }
 
 .event-detail-scroll-safe {
   padding-block-end: calc(
-    var(--layout-sticky-bar-height) + var(--spacing-ext-16)
+    var(--layout-sticky-bar-height) + var(--spacing-ext-16) + env(safe-area-inset-bottom)
   );
 }
 
 .sticky-register-bar-layout {
   display: flex;
+  block-size: calc(
+    var(--layout-sticky-bar-height) + env(safe-area-inset-bottom)
+  );
+  padding-block-end: calc(var(--spacing-4) + env(safe-area-inset-bottom));
 }
 
 [data-slot="capacity-meter"] progress {
@@ -541,13 +555,13 @@ html {
 
 html:has([data-slot="event-detail-page"]) {
   scroll-padding-block-end: calc(
-    var(--layout-sticky-bar-height) + var(--spacing-ext-16)
+    var(--layout-sticky-bar-height) + var(--spacing-ext-16) + env(safe-area-inset-bottom)
   );
 }
 
 html:has([data-bottom-nav-visible="true"]) {
   scroll-padding-block-end: calc(
-    var(--layout-bottom-nav-height) + var(--spacing-4)
+    var(--layout-bottom-nav-height) + var(--spacing-4) + env(safe-area-inset-bottom)
   );
 }
 

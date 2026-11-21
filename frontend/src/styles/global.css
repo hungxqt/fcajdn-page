@@ -162,6 +162,13 @@ textarea:not([data-slot]) {
   background: var(--bg-subtle);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .badge {
+    transition: none;
+  }
+}
+
 /* Forms */
 .form-stack {
   display: flex;

@@ -388,7 +388,7 @@ export function AdminEventHeaderStats({
                     <strong>{capacityBreakdown.eligible_waitlist_count}</strong>{" "}
                     <Link
                       to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
-                      className="text-xs underline underline-offset-4"
+                      className="ui-flex min-h-7 ui-items-center text-xs underline underline-offset-4"
                     >
                       (Xem danh sách chờ)
                     </Link>

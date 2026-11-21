@@ -214,7 +214,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                         <div className="min-w-0">
                           <Link
                             to={`/admin/users/${encodeURIComponent(u.id)}`}
-                            className="font-medium underline underline-offset-4"
+                            className="ui-flex min-h-7 ui-items-center font-medium underline underline-offset-4"
                           >
                             {u.name}
                           </Link>

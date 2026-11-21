@@ -73,7 +73,7 @@ export function ForgotPasswordPage() {
             <Button type="submit" loading={submitting}>
               Gửi yêu cầu đặt lại mật khẩu
             </Button>
-            <Link to="/login" className="text-xs text-subtle underline">
+            <Link to="/login" className="ui-flex min-h-control-lg ui-items-center text-xs text-subtle underline md:min-h-7">
               Quay lại Đăng nhập
             </Link>
           </form>

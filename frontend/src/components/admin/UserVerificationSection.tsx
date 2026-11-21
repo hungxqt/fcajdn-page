@@ -189,7 +189,7 @@ export function UserVerificationSection({
                   Điều chỉnh tại{" "}
                   <Link
                     to="/admin/settings"
-                    className="font-medium underline underline-offset-4"
+                    className="py-1 align-middle font-medium underline underline-offset-4"
                   >
                     Cài đặt hệ thống
                   </Link>
@@ -202,7 +202,7 @@ export function UserVerificationSection({
                   báo sự kiện phụ thuộc vào cấu hình tại{" "}
                   <Link
                     to="/admin/settings"
-                    className="font-medium underline underline-offset-4"
+                    className="py-1 align-middle font-medium underline underline-offset-4"
                   >
                     Cài đặt hệ thống
                   </Link>
@@ -214,7 +214,7 @@ export function UserVerificationSection({
                   báo sự kiện phụ thuộc vào cấu hình toàn cục tại{" "}
                   <Link
                     to="/admin/settings"
-                    className="font-medium underline underline-offset-4"
+                    className="py-1 align-middle font-medium underline underline-offset-4"
                   >
                     Cài đặt hệ thống
                   </Link>

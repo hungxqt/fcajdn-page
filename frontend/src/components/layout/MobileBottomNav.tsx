@@ -54,7 +54,7 @@ export function MobileBottomNav() {
     <nav
       aria-label="Điều hướng nhanh"
       data-bottom-nav-visible="true"
-      className="glass fixed inset-x-0 bottom-0 z-40 h-(--layout-bottom-nav-height) border-0 border-t border-solid border-glass-border md:hidden"
+      className="mobile-bottom-nav-layout glass fixed inset-x-0 bottom-0 z-40 border-0 border-t border-solid border-glass-border md:hidden"
     >
       <div className="mx-auto grid h-full max-w-(--layout-container-max) grid-cols-4 px-1">
         {items.map((item) => {

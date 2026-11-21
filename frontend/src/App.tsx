@@ -1,8 +1,9 @@
 import { lazy, Suspense } from 'react';
-import { Outlet, Route, Routes } from 'react-router-dom';
+import { Outlet, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
+import { RouteErrorBoundary } from './components/layout/RouteErrorBoundary';
 import { Toaster } from './components/ui/shadcn/sonner';
 import { TooltipProvider } from './components/ui/shadcn/tooltip';
 
@@ -170,10 +171,14 @@ function RouteFallback() {
 }
 
 function RouteGroup() {
+  const location = useLocation();
+
   return (
-    <Suspense fallback={<RouteFallback />}>
-      <Outlet />
-    </Suspense>
+    <RouteErrorBoundary resetKey={location.key}>
+      <Suspense fallback={<RouteFallback />}>
+        <Outlet />
+      </Suspense>
+    </RouteErrorBoundary>
   );
 }
 
