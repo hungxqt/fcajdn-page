@@ -1,11 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FilterX } from 'lucide-react';
+import { AdminFilterBar, AdminFilterField, AdminMobileCard, AdminPage, AdminPageHeader, AdminTableRegion } from '../../components/admin/AdminPage';
+import { useAdminMobileLayout } from '../../components/admin/useAdminMobileLayout';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
-import { Badge, Card } from '../../components/ui/Card';
+import { Badge } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
+import { Input } from '../../components/ui/Input';
+import { NativeSelect } from '../../components/ui/NativeSelect';
 import { Pagination } from '../../components/ui/Pagination';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/shadcn/table';
 import { getAdminAuditLogs } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -140,6 +145,7 @@ export function AdminAuditLogsPage() {
   const toParam = searchParams.get('to') || '';
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
 
+  const mobile = useAdminMobileLayout();
   const [actorInput, setActorInput] = useState(actorIdParam);
   const [targetInput, setTargetInput] = useState(targetIdParam);
   const [fromInput, setFromInput] = useState(() =>
@@ -152,6 +158,7 @@ export function AdminAuditLogsPage() {
   const [result, setResult] = useState<ListResponse<AdminAuditLogView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [retryKey, setRetryKey] = useState(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -218,7 +225,7 @@ export function AdminAuditLogsPage() {
       });
 
     return () => controller.abort();
-  }, [actionParam, targetTypeParam, actorIdParam, targetIdParam, fromParam, toParam, page]);
+  }, [actionParam, targetTypeParam, actorIdParam, targetIdParam, fromParam, toParam, page, retryKey]);
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
@@ -285,150 +292,47 @@ export function AdminAuditLogsPage() {
   );
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="page-header mb-0">
-        <div>
-          <h1 className="page-title">Nhật ký quản trị</h1>
-          <p className="page-subtitle">
-            Lịch sử bất biến các thao tác quản trị quan trọng về người dùng, sự kiện, danh sách chờ
-            và chính sách hệ thống.
-          </p>
-        </div>
-        {result ? (
-          <div className="text-sm text-muted tabular-nums" aria-live="polite">
-            Tổng cộng: <strong className="text-primary">{result.meta.total_items}</strong> bản ghi
+    <AdminPage>
+      <AdminPageHeader
+        title="Nhật ký quản trị"
+        description="Lịch sử bất biến các thao tác quản trị quan trọng về người dùng, sự kiện, danh sách chờ và chính sách hệ thống."
+        meta={result ? <>Tổng cộng: <strong className="text-text-strong">{result.meta.total_items}</strong> bản ghi</> : undefined}
+      />
+
+      <form onSubmit={handleApplyFormSubmit}>
+        <AdminFilterBar>
+          <AdminFilterField label="Hành động" htmlFor="audit-filter-action">
+            <NativeSelect id="audit-filter-action" aria-label="Lọc hành động" value={actionParam} onChange={(e) => updateParam('action', e.target.value)}>
+              <option value="">Tất cả hành động</option>
+              {ADMIN_AUDIT_ACTIONS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+            </NativeSelect>
+          </AdminFilterField>
+          <AdminFilterField label="Loại đối tượng" htmlFor="audit-filter-target-type">
+            <NativeSelect id="audit-filter-target-type" aria-label="Lọc loại đối tượng" value={targetTypeParam} onChange={(e) => updateParam('target_type', e.target.value)}>
+              <option value="">Tất cả đối tượng</option><option value="user">Người dùng</option><option value="event">Sự kiện</option><option value="registration">Đăng ký / Waitlist</option><option value="policy">Chính sách hệ thống</option>
+            </NativeSelect>
+          </AdminFilterField>
+          <AdminFilterField label="Mã quản trị viên (Actor UUID)" htmlFor="audit-filter-actor-id">
+            <Input id="audit-filter-actor-id" aria-label="Lọc mã quản trị viên" className="font-mono" autoCorrect="off" autoCapitalize="none" spellCheck={false} placeholder="UUID quản trị viên" value={actorInput} onChange={(e) => setActorInput(e.target.value)} />
+          </AdminFilterField>
+          <AdminFilterField label="Mã đối tượng (Target UUID)" htmlFor="audit-filter-target-id">
+            <Input id="audit-filter-target-id" aria-label="Lọc mã đối tượng" className="font-mono" autoCorrect="off" autoCapitalize="none" spellCheck={false} placeholder="UUID đối tượng" value={targetInput} onChange={(e) => setTargetInput(e.target.value)} />
+          </AdminFilterField>
+          <AdminFilterField label="Từ thời điểm" htmlFor="audit-filter-from">
+            <Input id="audit-filter-from" type="datetime-local" step="any" value={fromInput} onChange={(e) => handleDateChange('from', e.target.value)} />
+          </AdminFilterField>
+          <AdminFilterField label="Đến thời điểm" htmlFor="audit-filter-to">
+            <Input id="audit-filter-to" type="datetime-local" step="any" value={toInput} onChange={(e) => handleDateChange('to', e.target.value)} />
+          </AdminFilterField>
+          <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 md:col-span-2 xl:col-span-4">
+            {hasFilters || actorInput || targetInput || fromInput || toInput ? <Button type="button" variant="secondary" size="lg" onClick={handleClearFilters}><FilterX size={14} aria-hidden="true" />Xóa bộ lọc</Button> : null}
+            <Button type="submit" variant="outline" size="lg">Áp dụng bộ lọc</Button>
           </div>
-        ) : null}
-      </div>
+        </AdminFilterBar>
+      </form>
+      {errorMsg ? <Alert tone="destructive" title="Không tải được. Thử lại." action={<Button variant="secondary" size="sm" onClick={() => setRetryKey((value) => value + 1)}>Thử lại</Button>}>{errorMsg}</Alert> : null}
 
-      <Card compact>
-        <div role="search">
-          <form className="flex flex-col gap-3" onSubmit={handleApplyFormSubmit}>
-            <div className="filter-grid-compact">
-              <div className="field">
-                <label className="field-label" htmlFor="audit-filter-action">
-                  Hành động
-                </label>
-                <select
-                  id="audit-filter-action"
-                  aria-label="Lọc hành động"
-                  className="select"
-                  value={actionParam}
-                  onChange={(e) => updateParam('action', e.target.value)}
-                >
-                  <option value="">Tất cả hành động</option>
-                  {ADMIN_AUDIT_ACTIONS.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="field">
-                <label className="field-label" htmlFor="audit-filter-target-type">
-                  Loại đối tượng
-                </label>
-                <select
-                  id="audit-filter-target-type"
-                  aria-label="Lọc loại đối tượng"
-                  className="select"
-                  value={targetTypeParam}
-                  onChange={(e) => updateParam('target_type', e.target.value)}
-                >
-                  <option value="">Tất cả đối tượng</option>
-                  <option value="user">Người dùng</option>
-                  <option value="event">Sự kiện</option>
-                  <option value="registration">Đăng ký / Waitlist</option>
-                  <option value="policy">Chính sách hệ thống</option>
-                </select>
-              </div>
-
-              <div className="field">
-                <label className="field-label" htmlFor="audit-filter-actor-id">
-                  Mã quản trị viên (Actor UUID)
-                </label>
-                <input
-                  id="audit-filter-actor-id"
-                  type="text"
-                  aria-label="Lọc mã quản trị viên"
-                  className="input font-mono"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="UUID quản trị viên..."
-                  value={actorInput}
-                  onChange={(e) => setActorInput(e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label className="field-label" htmlFor="audit-filter-target-id">
-                  Mã đối tượng (Target UUID)
-                </label>
-                <input
-                  id="audit-filter-target-id"
-                  type="text"
-                  aria-label="Lọc mã đối tượng"
-                  className="input font-mono"
-                  autoCorrect="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  placeholder="UUID đối tượng..."
-                  value={targetInput}
-                  onChange={(e) => setTargetInput(e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label className="field-label" htmlFor="audit-filter-from">
-                  Từ thời điểm
-                </label>
-                <input
-                  id="audit-filter-from"
-                  type="datetime-local"
-                  step="any"
-                  aria-label="Từ thời điểm"
-                  className="input"
-                  value={fromInput}
-                  onChange={(e) => handleDateChange('from', e.target.value)}
-                />
-              </div>
-
-              <div className="field">
-                <label className="field-label" htmlFor="audit-filter-to">
-                  Đến thời điểm
-                </label>
-                <input
-                  id="audit-filter-to"
-                  type="datetime-local"
-                  step="any"
-                  aria-label="Đến thời điểm"
-                  className="input"
-                  value={toInput}
-                  onChange={(e) => handleDateChange('to', e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 flex-wrap">
-              {hasFilters || actorInput || targetInput || fromInput || toInput ? (
-                <Button type="button" variant="secondary" size="sm" onClick={handleClearFilters}>
-                  <FilterX size={14} aria-hidden="true" />
-                  Xóa bộ lọc
-                </Button>
-              ) : null}
-              <Button type="submit" variant="outline" size="sm">
-                Áp dụng bộ lọc
-              </Button>
-            </div>
-          </form>
-        </div>
-      </Card>
-
-      {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
-
-      {loading && !result ? (
+      {errorMsg && !result ? null : loading && !result ? (
         <LoadingState label="Đang tải nhật ký quản trị..." />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
@@ -448,23 +352,24 @@ export function AdminAuditLogsPage() {
         />
       ) : (
         <>
-          <div
-            className="table-wrap"
-            tabIndex={0}
-            role="region"
-            aria-label="Bảng nhật ký quản trị"
-          >
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Thời gian</th>
-                  <th scope="col">Quản trị viên</th>
-                  <th scope="col">Hành động</th>
-                  <th scope="col">Đối tượng</th>
-                  <th scope="col">Chi tiết</th>
-                </tr>
-              </thead>
-              <tbody>
+          {mobile ? <div className="ui-flex-col ui-gap-4">
+            {result.data.map((row) => {
+              const entries = formatMetadataEntries(row.metadata);
+              return <AdminMobileCard key={row.id} title={actionLabel(row.action)} subtitle={formatEventDateTime(row.created_at)} status={<Badge tone={actionBadgeTone(row.action)}>{targetTypeLabel(row.target.type)}</Badge>} summary={<span>{row.actor.name} → <strong>{row.target.display_name}</strong></span>} details={entries.length > 0 ? <dl className="ui-m-0 ui-flex-col ui-gap-2">{entries.map((entry, index) => <div key={`${row.id}-mobile-${index}`}><dt className="font-medium text-text-default">{entry.label}</dt><dd className="ui-m-0 break-words">{entry.value}</dd></div>)}</dl> : 'Không có chi tiết bổ sung.'} />;
+            })}
+          </div> : null}
+          {!mobile ? <AdminTableRegion label="Bảng nhật ký quản trị">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Thời gian</TableHead>
+                  <TableHead>Quản trị viên</TableHead>
+                  <TableHead>Hành động</TableHead>
+                  <TableHead>Đối tượng</TableHead>
+                  <TableHead>Chi tiết</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {result.data.map((row) => {
                   const linkTo = row.target.exists
                     ? targetHref(row.target.type, row.target.id)
@@ -473,23 +378,23 @@ export function AdminAuditLogsPage() {
                   const isOverrideFifo = row.metadata?.override_fifo === true;
 
                   return (
-                    <tr key={row.id}>
-                      <td className="tabular-nums text-xs text-muted">
+                    <TableRow key={row.id}>
+                      <TableCell className="tabular-nums text-xs text-muted">
                         {formatEventDateTime(row.created_at)}
-                      </td>
-                      <td>
+                      </TableCell>
+                      <TableCell>
                         <Link
                           to={`/admin/users/${encodeURIComponent(row.actor.id)}`}
-                          className="font-medium link-underline"
+                          className="font-medium underline underline-offset-4"
                         >
                           {row.actor.name}
                         </Link>
                         <div className="text-xs text-subtle font-mono">
                           {row.actor.id.slice(0, 8)}
                         </div>
-                      </td>
-                      <td>
-                        <div className="flex items-center gap-1 flex-wrap">
+                      </TableCell>
+                      <TableCell>
+                        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-1">
                           <Badge tone={actionBadgeTone(row.action)}>
                             {actionLabel(row.action)}
                           </Badge>
@@ -499,47 +404,47 @@ export function AdminAuditLogsPage() {
                             </Badge>
                           ) : null}
                         </div>
-                      </td>
-                      <td>
-                        <div className="text-xs text-subtle">
+                      </TableCell>
+                      <TableCell>
+                        <div className="text-xs text-text-subtle">
                           {targetTypeLabel(row.target.type)}
                         </div>
                         {linkTo ? (
-                          <Link to={linkTo} className="font-medium link-underline">
+                          <Link to={linkTo} className="font-medium underline underline-offset-4">
                             {row.target.display_name}
                           </Link>
                         ) : (
-                          <div className="flex items-center gap-2 flex-wrap">
+                          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                             <span className="font-medium">{row.target.display_name}</span>
                             {!row.target.exists ? (
                               <Badge tone="outline">Bản nháp đã xóa</Badge>
                             ) : null}
                           </div>
                         )}
-                      </td>
-                      <td className="cell-max-280">
+                      </TableCell>
+                      <TableCell className="cell-max-280">
                         {metaEntries.length > 0 ? (
-                          <ul className="audit-meta-list">
+                          <ul className="ui-m-0 ui-flex-col ui-gap-2 list-none p-0">
                             {metaEntries.map((entry, idx) => (
                               <li key={`${row.id}-m-${idx}`}>
-                                <span className="text-subtle">{entry.label}:</span>{' '}
+                                <span className="text-text-subtle">{entry.label}:</span>{' '}
                                 <span className="pre-wrap-break">{entry.value}</span>
                               </li>
                             ))}
                           </ul>
                         ) : (
-                          <span className="text-xs text-subtle">—</span>
+                          <span className="text-xs text-text-subtle">—</span>
                         )}
-                      </td>
-                    </tr>
+                      </TableCell>
+                    </TableRow>
                   );
                 })}
-              </tbody>
-            </table>
-          </div>
+              </TableBody>
+            </Table>
+          </AdminTableRegion> : null}
           <Pagination meta={result.meta} onPageChange={(p) => updateParam('page', String(p))} />
         </>
       )}
-    </div>
+    </AdminPage>
   );
 }

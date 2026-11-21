@@ -28,32 +28,32 @@ function AuditDetails({
   }
 
   return (
-    <dl className="flex flex-col gap-2 text-sm m-0">
-      <div className="flex flex-wrap justify-between gap-2">
+    <dl className="ui-m-0 ui-flex-col ui-gap-2 text-sm">
+      <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
         <dt className="text-muted">Phương thức:</dt>
         <dd className="font-medium m-0">
           {formatVerificationMethodLabel(audit.method, true)}
         </dd>
       </div>
-      <div className="flex flex-wrap justify-between gap-2">
+      <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
         <dt className="text-muted">Nguồn ghi nhận:</dt>
         <dd className="font-medium m-0">
           {formatAuditSourceLabel(audit.source)}
         </dd>
       </div>
-      <div className="flex flex-wrap justify-between gap-2">
+      <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
         <dt className="text-muted">Thời điểm:</dt>
         <dd className="tabular-nums font-medium m-0">
           {formatEventDateTime(audit.verified_at)}
         </dd>
       </div>
-      <div className="flex flex-wrap justify-between gap-2">
+      <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
         <dt className="text-muted">Mã người thực hiện (actor):</dt>
         <dd className="tabular-nums text-xs m-0 font-mono">
           {audit.actor_user_id ?? 'Hệ thống (liên kết email công khai)'}
         </dd>
       </div>
-      <div className="flex flex-col gap-1">
+      <div className="ui-flex-col ui-gap-1">
         <dt className="text-muted">Lý do:</dt>
         <dd className="m-0 pre-wrap-break">
           {audit.reason ?? 'Không có'}
@@ -87,9 +87,9 @@ export function UserVerificationSection({
   return (
     <div className="grid-2">
       <Card>
-        <h2 className="section-title">Trạng thái xác minh tài khoản</h2>
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">Trạng thái xác minh tài khoản</h2>
+        <div className="ui-flex-col ui-gap-3">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
             <span className="text-muted">Trạng thái:</span>
             <Badge tone={verified ? 'ink' : 'neutral'}>
               {verified ? (
@@ -100,20 +100,20 @@ export function UserVerificationSection({
               <span>{verified ? 'Đã xác minh' : 'Chưa xác minh'}</span>
             </Badge>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
             <span className="text-muted">Phương thức:</span>
             <span className="font-medium">
               {formatVerificationMethodLabel(verificationMethod, verified)}
             </span>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
             <span className="text-muted">Thời điểm xác minh:</span>
             <span className="tabular-nums font-medium">
               {verifiedAt ? formatEventDateTime(verifiedAt) : '—'}
             </span>
           </div>
 
-          <hr className="divider divider-compact" />
+          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
           <div className="text-xs font-semibold text-subtle uppercase">
             Nhật ký xác minh tài khoản
           </div>
@@ -127,7 +127,7 @@ export function UserVerificationSection({
           />
 
           {canVerifyManually ? (
-            <div className="mt-2">
+            <div className="ui-mt-2">
               <Button
                 variant="primary"
                 size="sm"
@@ -142,9 +142,9 @@ export function UserVerificationSection({
       </Card>
 
       <Card>
-        <h2 className="section-title">Chứng nhận sở hữu hộp thư (Email Ownership)</h2>
-        <div className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">Chứng nhận sở hữu hộp thư (Email Ownership)</h2>
+        <div className="ui-flex-col ui-gap-3">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
             <span className="text-muted">Trạng thái:</span>
             <Badge tone={ownershipProven ? 'ink' : 'outline'}>
               {ownershipProven ? (
@@ -155,7 +155,7 @@ export function UserVerificationSection({
               <span>{ownershipProven ? 'Đã chứng minh' : 'Chưa chứng minh'}</span>
             </Badge>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
             <span className="text-muted">Thời điểm chứng minh:</span>
             <span className="tabular-nums font-medium">
               {detail.email_ownership?.verified_at
@@ -180,7 +180,7 @@ export function UserVerificationSection({
                   Điều chỉnh tại{' '}
                   <Link
                     to="/admin/settings"
-                    className="link-underline font-medium"
+                    className="font-medium underline underline-offset-4"
                   >
                     Cài đặt hệ thống
                   </Link>
@@ -193,7 +193,7 @@ export function UserVerificationSection({
                   tại{' '}
                   <Link
                     to="/admin/settings"
-                    className="link-underline font-medium"
+                    className="font-medium underline underline-offset-4"
                   >
                     Cài đặt hệ thống
                   </Link>
@@ -205,7 +205,7 @@ export function UserVerificationSection({
                   thuộc vào cấu hình toàn cục tại{' '}
                   <Link
                     to="/admin/settings"
-                    className="link-underline font-medium"
+                    className="font-medium underline underline-offset-4"
                   >
                     Cài đặt hệ thống
                   </Link>
@@ -215,7 +215,7 @@ export function UserVerificationSection({
             </div>
           </Alert>
 
-          <hr className="divider divider-compact" />
+          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
           <div className="text-xs font-semibold text-subtle uppercase">
             Nhật ký sở hữu hộp thư
           </div>

@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   UserX,
 } from 'lucide-react';
+import { AdminPage } from '../../components/admin/AdminPage';
 import { ManualEmailModal } from '../../components/admin/ManualEmailModal';
 import {
   UserAttendanceHistoryCard,
@@ -21,7 +22,7 @@ import { UserRoleStatusCard } from '../../components/admin/UserRoleStatusCard';
 import { UserVerificationSection } from '../../components/admin/UserVerificationSection';
 import { VerifyAccountModal } from '../../components/admin/VerifyAccountModal';
 import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
+import { buttonVariants, Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { UserAvatar } from '../../components/ui/UserAvatar';
@@ -323,8 +324,8 @@ export function AdminUserDetailPage() {
 
   if (loadError) {
     return (
-      <div className="flex flex-col gap-4">
-        <Link to="/admin/users" className="btn btn-outline btn-sm w-fit">
+      <div className="ui-flex-col ui-gap-4">
+        <Link to="/admin/users" className={buttonVariants({ variant: 'outline', size: 'sm', className: 'w-fit' })}>
           <ArrowLeft size={14} aria-hidden="true" />
           <span>Quay lại danh sách người dùng</span>
         </Link>
@@ -361,16 +362,16 @@ export function AdminUserDetailPage() {
   const canChangeStatus = !isSelf && !isDeactivated && detail.role !== 'admin';
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link to="/admin/users" className="btn btn-outline btn-sm">
+    <AdminPage>
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+        <Link to="/admin/users" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
           <ArrowLeft size={14} aria-hidden="true" />
           <span>Quay lại danh sách người dùng</span>
         </Link>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
           <Link
             to={`/admin/audit-logs?target_type=user&target_id=${encodeURIComponent(detail.id)}`}
-            className="btn btn-outline btn-sm"
+            className={buttonVariants({ variant: 'outline', size: 'sm' })}
           >
             <ScrollText size={14} aria-hidden="true" />
             <span>Xem nhật ký quản trị</span>
@@ -400,8 +401,8 @@ export function AdminUserDetailPage() {
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
 
       <Card>
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
+        <div className="min-w-0">
+          <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
             <UserAvatar
               avatar={detail.avatar ?? null}
               name={detail.name}
@@ -409,19 +410,19 @@ export function AdminUserDetailPage() {
               userId={detail.id}
               decorative
             />
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="ui-flex-col ui-gap-2 min-w-0">
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <h1
                   ref={headingRef}
                   tabIndex={-1}
-                  className="page-title page-title-md outline-none"
+                  className="ui-m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong outline-none sm:text-5xl"
                 >
                   {detail.name}
                 </h1>
                 {isSelf ? <Badge tone="neutral">Bạn</Badge> : null}
               </div>
-              <div className="text-sm text-muted">{detail.email}</div>
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="break-all text-sm text-text-muted">{detail.email}</div>
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <Badge tone={detail.role === 'admin' ? 'ink' : 'neutral'}>
                   Vai trò: {detail.role === 'admin' ? 'Admin' : 'User'}
                 </Badge>
@@ -470,14 +471,14 @@ export function AdminUserDetailPage() {
                   </span>
                 </Badge>
               </div>
-              <div className="flex flex-wrap gap-4 text-xs text-muted tabular-nums mt-1">
+              <div className="ui-flex ui-flex-wrap ui-gap-4 text-xs text-text-muted tabular-nums">
                 <span>Ngày tạo: {formatEventDateTime(detail.created_at)}</span>
                 <span>
                   Đăng nhập gần nhất:{' '}
                   {detail.last_login_at ? formatEventDateTime(detail.last_login_at) : 'Chưa từng đăng nhập'}
                 </span>
               </div>
-              <div className="text-xs text-subtle">
+              <div className="text-xs text-text-subtle">
                 Ảnh đại diện chỉ hiển thị để đối chiếu; quản trị viên không thể chỉnh sửa hoặc xóa ảnh
                 đại diện của người khác.
               </div>
@@ -492,7 +493,7 @@ export function AdminUserDetailPage() {
             {detail.status_reason ? `Lý do: ${detail.status_reason}` : 'Không có ghi chú lý do.'}
           </div>
           {detail.deactivated_at || detail.status_changed_at ? (
-            <div className="text-xs mt-1 tabular-nums">
+            <div className="pt-1 text-xs tabular-nums">
               Thời điểm đóng:{' '}
               {formatEventDateTime(detail.deactivated_at || detail.status_changed_at)}
             </div>
@@ -504,7 +505,7 @@ export function AdminUserDetailPage() {
             {detail.status_reason ? `Lý do: ${detail.status_reason}` : 'Không có ghi chú lý do.'}
           </div>
           {detail.status_changed_at ? (
-            <div className="text-xs mt-1 tabular-nums">
+            <div className="pt-1 text-xs tabular-nums">
               Cập nhật lúc: {formatEventDateTime(detail.status_changed_at)}
             </div>
           ) : null}
@@ -523,7 +524,7 @@ export function AdminUserDetailPage() {
         onOpenVerifyModal={openVerifyModal}
       />
 
-      <div className="grid-2">
+      <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
         <UserRoleStatusCard
           detail={detail}
           isSelf={isSelf}
@@ -575,6 +576,6 @@ export function AdminUserDetailPage() {
         initialUser={{ id: detail.id, name: detail.name, email: detail.email }}
         onDispatched={() => void loadDetail()}
       />
-    </div>
+    </AdminPage>
   );
 }

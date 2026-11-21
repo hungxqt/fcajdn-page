@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { MarkdownEditorField } from '../../components/ui/MarkdownEditorField';
 import { SelectField, TextInput, TextareaField } from '../../components/ui/FormFields';
+import { AdminPage, AdminPageHeader } from '../../components/admin/AdminPage';
 import { EventBannerManager } from '../../components/admin/EventBannerManager';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -379,14 +380,12 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
   const backHref = mode === 'edit' && eventId ? `/admin/events/${eventId}` : '/admin/events';
 
   return (
-    <div className="flex flex-col gap-5">
-      <div>
-        <Link to={backHref} className="text-sm text-subtle link-underline">
-          ← Quay lại
-        </Link>
-        <h1 className="page-title mt-2">
-          {mode === 'create' ? 'Tạo sự kiện mới' : 'Chỉnh sửa sự kiện'}
-        </h1>
+    <AdminPage>
+      <div className="ui-flex-col ui-gap-2">
+        <Button asChild variant="outline" size="sm" className="w-fit">
+          <Link to={backHref}>← Quay lại</Link>
+        </Button>
+        <AdminPageHeader title={mode === 'create' ? 'Tạo sự kiện mới' : 'Chỉnh sửa sự kiện'} />
       </div>
 
       {mode === 'edit' && originalEvent ? (
@@ -394,7 +393,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
       ) : null}
 
       <Card>
-        <form className="form-stack" onSubmit={handleSubmit} noValidate>
+        <form className="ui-flex-col ui-gap-6" onSubmit={handleSubmit} noValidate>
           {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
           <TextInput
@@ -417,7 +416,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             error={fieldErrors.description}
           />
 
-          <div className="grid-3">
+          <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
             <TextInput
               id="ev-starts-at"
               type="datetime-local"
@@ -466,9 +465,9 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             </SelectField>
           </div>
 
-          <hr className="divider" />
+          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
-          <h2 className="section-title section-title-tight">Địa điểm &amp; Sức chứa</h2>
+          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">Địa điểm &amp; Sức chứa</h2>
 
           {capacityLockedByStartedEvent ? (
             <Alert tone="info">
@@ -477,7 +476,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             </Alert>
           ) : null}
 
-          <div className="grid-3">
+          <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
             <SelectField
               id="ev-location-type"
               label="Hình thức tổ chức"
@@ -532,7 +531,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
           ) : null}
 
           {locationType !== 'online' ? (
-            <div className="grid-2">
+            <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
               <TextInput
                 id="ev-venue-name"
                 label="Tên địa điểm"
@@ -565,7 +564,7 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             />
           ) : null}
 
-          <div className="grid-2">
+          <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
             <TextInput
               id="ev-reg-close"
               type="datetime-local"
@@ -586,23 +585,25 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             />
           </div>
 
-          <hr className="divider" />
+          <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
 
-          <h2 className="section-title section-title-tight">
+          <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
             Cấu hình diễn giả (Call for Speakers)
           </h2>
 
-          <label className="checkbox-row">
+          <label className="ui-flex ui-items-center ui-gap-3 text-sm font-medium text-text-default">
             <input
               type="checkbox"
+              data-slot="checkbox"
+              className="size-7 shrink-0 appearance-none rounded-xs border border-solid border-border-default bg-surface-base shadow-ring outline-none checked:border-action-primary checked:bg-action-primary focus-visible:shadow-focus"
               checked={speakerApplicationsEnabled}
-              onChange={(e) => setSpeakerApplicationsEnabled(e.target.checked)}
+              onChange={(event) => setSpeakerApplicationsEnabled(event.target.checked)}
             />
             <span>Cho phép người dùng gửi đề xuất diễn giả cho sự kiện này</span>
           </label>
 
           {speakerApplicationsEnabled ? (
-            <div className="grid-3">
+            <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-3">
               <TextInput
                 id="ev-spk-close"
                 type="datetime-local"
@@ -637,16 +638,14 @@ export function AdminEventFormPage({ mode }: { mode: 'create' | 'edit' }) {
             </div>
           ) : null}
 
-          <div className="flex items-center justify-end gap-2 mt-4">
-            <Link to={backHref} className="btn btn-secondary">
-              Hủy
-            </Link>
+          <div className="ui-flex ui-flex-wrap ui-justify-end ui-gap-2">
+            <Button asChild variant="secondary"><Link to={backHref}>Hủy</Link></Button>
             <Button type="submit" loading={submitting}>
               {mode === 'create' ? 'Tạo bản nháp sự kiện' : 'Lưu thay đổi'}
             </Button>
           </div>
         </form>
       </Card>
-    </div>
+    </AdminPage>
   );
 }

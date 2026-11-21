@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ScrollText } from 'lucide-react';
+import { AdminPage } from '../../../components/admin/AdminPage';
 import { AdminEventAttendeesTab } from '../../../components/admin/AdminEventAttendeesTab';
 import { AdminEventHeaderStats } from '../../../components/admin/AdminEventHeaderStats';
 import { AdminEventLifecycleModals } from '../../../components/admin/AdminEventLifecycleModals';
@@ -9,6 +10,8 @@ import { CloneEventModal } from '../../../components/admin/CloneEventModal';
 import { ManualEmailModal } from '../../../components/admin/ManualEmailModal';
 import { AdminEventFeedbackTab } from '../../../components/feedback/AdminEventFeedbackTab';
 import { Alert } from '../../../components/ui/Alert';
+import { Button } from '../../../components/ui/Button';
+import { Toggle } from '../../../components/ui/Toggle';
 import { apiFetch } from '../../../lib/api';
 import type { NotificationSummaryView } from '../../../types/api';
 import type { AdminEventDetailModel } from './useAdminEventDetail';
@@ -29,22 +32,21 @@ export function AdminEventDetailView({ model }: { model: AdminEventDetailModel }
     revoking, openAdjustModal, handleAdjustCapacitySubmit, openRevokeModal, handleRevokeSubmit } = model;
   if (!event) return null;
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <Link to="/admin/events" className="text-sm text-subtle link-underline">
-          ← Danh sách sự kiện Admin
-        </Link>
-        <div className="flex items-center gap-3 flex-wrap">
-          <Link
-            to={`/admin/audit-logs?target_type=event&target_id=${encodeURIComponent(event.id)}`}
-            className="text-sm text-subtle link-underline inline-flex items-center gap-1"
-          >
-            <ScrollText size={14} aria-hidden="true" />
-            Xem nhật ký quản trị
-          </Link>
-          <Link to={`/events/${event.id}`} className="text-sm text-subtle link-underline">
-            Xem trang công khai
-          </Link>
+    <AdminPage>
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+        <Button asChild variant="outline" size="sm">
+          <Link to="/admin/events">← Danh sách sự kiện Admin</Link>
+        </Button>
+        <div className="ui-flex ui-flex-wrap ui-gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/admin/audit-logs?target_type=event&target_id=${encodeURIComponent(event.id)}`}>
+              <ScrollText size={14} aria-hidden="true" />
+              Xem nhật ký quản trị
+            </Link>
+          </Button>
+          <Button asChild variant="secondary" size="sm">
+            <Link to={`/events/${event.id}`}>Xem trang công khai</Link>
+          </Button>
         </div>
       </div>
 
@@ -112,91 +114,18 @@ export function AdminEventDetailView({ model }: { model: AdminEventDetailModel }
         onSubmitRevoke={(e) => void handleRevokeSubmit(e)}
       />
 
-      <div className="tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'attendees'}
-          className={`tab-btn ${activeTab === 'attendees' ? 'active' : ''}`}
-          onClick={() => setActiveTab('attendees')}
-        >
-          Người tham dự ({attendees?.meta.total_items ?? 0})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'submissions'}
-          className={`tab-btn ${activeTab === 'submissions' ? 'active' : ''}`}
-          onClick={() => setActiveTab('submissions')}
-        >
-          Đề xuất diễn giả ({submissions?.meta.total_items ?? 0})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'notifications'}
-          className={`tab-btn ${activeTab === 'notifications' ? 'active' : ''}`}
-          onClick={() => setActiveTab('notifications')}
-        >
-          Thông báo email
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'feedback'}
-          className={`tab-btn ${activeTab === 'feedback' ? 'active' : ''}`}
-          onClick={() => setActiveTab('feedback')}
-        >
-          Đánh giá
-        </button>
+      <div className="min-w-0 overflow-x-auto pb-1" role="region" aria-label="Các khu vực quản lý sự kiện" tabIndex={0}>
+        <div className="ui-flex ui-gap-1 w-max rounded-lg bg-surface-muted p-1" role="tablist" aria-label="Nội dung quản lý sự kiện">
+          <Toggle role="tab" variant="tab" selected={activeTab === 'attendees'} aria-selected={activeTab === 'attendees'} onClick={() => setActiveTab('attendees')}>Người tham dự ({attendees?.meta.total_items ?? 0})</Toggle>
+          <Toggle role="tab" variant="tab" selected={activeTab === 'submissions'} aria-selected={activeTab === 'submissions'} onClick={() => setActiveTab('submissions')}>Đề xuất diễn giả ({submissions?.meta.total_items ?? 0})</Toggle>
+          <Toggle role="tab" variant="tab" selected={activeTab === 'notifications'} aria-selected={activeTab === 'notifications'} onClick={() => setActiveTab('notifications')}>Thông báo email</Toggle>
+          <Toggle role="tab" variant="tab" selected={activeTab === 'feedback'} aria-selected={activeTab === 'feedback'} onClick={() => setActiveTab('feedback')}>Đánh giá</Toggle>
+        </div>
       </div>
-
-      {activeTab === 'attendees' ? (
-        <AdminEventAttendeesTab
-          event={event}
-          attendees={attendees}
-          attendeesLoading={attendeesLoading}
-          attendeeStatus={attendeeStatus}
-          attendeeSearchInput={attendeeSearchInput}
-          attendeeSort={attendeeSort}
-          csvInclude={csvInclude}
-          exportingCsv={exportingCsv}
-          onSearchInputChange={setAttendeeSearchInput}
-          onStatusChange={(status) => {
-            setAttendeeStatus(status);
-            setAttendeePage(1);
-          }}
-          onSortChange={(sort) => {
-            setAttendeeSort(sort);
-            setAttendeePage(1);
-          }}
-          onCsvIncludeChange={setCsvInclude}
-          onExportRosterCsv={() => void handleExportRosterCsv()}
-          onPageChange={setAttendeePage}
-        />
-      ) : null}
-
-      {activeTab === 'submissions' ? (
-        <AdminEventSubmissionsTab
-          event={event}
-          submissions={submissions}
-          subsLoading={subsLoading}
-          onPageChange={setSubPage}
-        />
-      ) : null}
-
-      {activeTab === 'notifications' ? (
-        <AdminEventNotificationsTab
-          event={event}
-          notifSummary={notifSummary}
-          onOpenManualEmail={() => setManualEmailOpen(true)}
-        />
-      ) : null}
-
-      {activeTab === 'feedback' ? (
-        <AdminEventFeedbackTab eventId={event.id} eventStatus={event.status} />
-      ) : null}
-
+      {activeTab === 'attendees' ? <AdminEventAttendeesTab event={event} attendees={attendees} attendeesLoading={attendeesLoading} attendeeStatus={attendeeStatus} attendeeSearchInput={attendeeSearchInput} attendeeSort={attendeeSort} csvInclude={csvInclude} exportingCsv={exportingCsv} onSearchInputChange={setAttendeeSearchInput} onStatusChange={(status) => { setAttendeeStatus(status); setAttendeePage(1); }} onSortChange={(sort) => { setAttendeeSort(sort); setAttendeePage(1); }} onCsvIncludeChange={setCsvInclude} onExportRosterCsv={() => void handleExportRosterCsv()} onPageChange={setAttendeePage} /> : null}
+      {activeTab === 'submissions' ? <AdminEventSubmissionsTab event={event} submissions={submissions} subsLoading={subsLoading} onPageChange={setSubPage} /> : null}
+      {activeTab === 'notifications' ? <AdminEventNotificationsTab event={event} notifSummary={notifSummary} onOpenManualEmail={() => setManualEmailOpen(true)} /> : null}
+      {activeTab === 'feedback' ? <AdminEventFeedbackTab eventId={event.id} eventStatus={event.status} /> : null}
       <AdminEventLifecycleModals
         event={event}
         busyAction={busyAction}
@@ -233,6 +162,6 @@ export function AdminEventDetailView({ model }: { model: AdminEventDetailModel }
           }
         }}
       />
-    </div>
+    </AdminPage>
   );
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, CheckCircle2, RotateCw } from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
+import { buttonVariants, Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { LoadingState } from '../../components/ui/Feedback';
 import { getAdminOpsHealth } from '../../lib/api';
@@ -269,11 +269,11 @@ export function AdminHealthPage() {
 
   if (!data) {
     return (
-      <div className="flex flex-col gap-5">
-        <div className="page-header mb-0">
+      <div className="ui-flex-col ui-gap-6 min-w-0">
+        <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
           <div>
-            <h1 className="page-title">Sức khỏe hệ thống</h1>
-            <p className="page-subtitle">
+            <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">Sức khỏe hệ thống</h1>
+            <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted">
               Theo dõi hàng đợi, outbox email, dọn dẹp lưu trữ và toàn vẹn dữ liệu theo thời gian
               thực.
             </p>
@@ -361,11 +361,11 @@ export function AdminHealthPage() {
   ];
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="page-header mb-0">
+    <div className="ui-flex-col ui-gap-6 min-w-0">
+      <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div>
-          <h1 className="page-title">Sức khỏe hệ thống</h1>
-          <p className="page-subtitle tabular-nums">
+          <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">Sức khỏe hệ thống</h1>
+          <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted tabular-nums">
             Kiểm tra gần nhất: <strong>{formatEventDateTime(data.generated_at)}</strong>
           </p>
         </div>
@@ -397,7 +397,7 @@ export function AdminHealthPage() {
       </Alert>
 
       {data.breaches.length > 0 ? (
-        <div className="flex flex-col gap-3">
+        <div className="ui-flex-col ui-gap-3">
           {data.breaches.map((breachCode) => {
             const meta = describeBreach(breachCode);
             return (
@@ -406,13 +406,13 @@ export function AdminHealthPage() {
                 tone="destructive"
                 title={meta.title}
                 action={
-                  <Link to={meta.linkTo} className="btn btn-outline btn-sm">
+                  <Link to={meta.linkTo} className={buttonVariants({ variant: 'outline', size: 'sm' })}>
                     {meta.linkLabel}
                   </Link>
                 }
               >
                 <div>{meta.description}</div>
-                <div className="text-xs font-mono mt-1">Mã cảnh báo: {breachCode}</div>
+                <div className="ui-mt-2 font-mono text-xs">Mã cảnh báo: {breachCode}</div>
               </Alert>
             );
           })}
@@ -424,7 +424,7 @@ export function AdminHealthPage() {
           tone="warning"
           title={`Cảnh báo tham khảo: ${data.invariants.waitlist_promotion_stall} sự kiện có tồn đọng chuyển danh sách chờ`}
           action={
-            <Link to="/admin/waitlist" className="btn btn-outline btn-sm">
+            <Link to="/admin/waitlist" className={buttonVariants({ variant: 'outline', size: 'sm' })}>
               Mở danh sách chờ
             </Link>
           }
@@ -434,125 +434,125 @@ export function AdminHealthPage() {
         </Alert>
       ) : null}
 
-      <div className="grid-2">
+      <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
         <Card>
-          <h2 className="section-title">Outbox sự kiện</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang chờ (Pending)</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">Outbox sự kiện</h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đang chờ (Pending)</span>
               <strong>{data.outbox.pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang xử lý (Processing)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đang xử lý (Processing)</span>
               <strong>{data.outbox.processing}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Thất bại (Failed)</span>
-              <strong className={data.outbox.failed > 0 ? 'text-destructive' : undefined}>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Thất bại (Failed)</span>
+              <strong className={data.outbox.failed > 0 ? 'text-status-error-text' : undefined}>
                 {data.outbox.failed}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Bản ghi cũ nhất chưa xong</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Bản ghi cũ nhất chưa xong</span>
               <strong>{formatAgeSeconds(data.outbox.oldest_unfinished_age_secs)}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Hết hạn lease (5 phút)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Hết hạn lease (5 phút)</span>
               <strong>{data.outbox.expired_leases_5m}</strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">Phân phát Email</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang chờ (Pending)</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">Phân phát Email</h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đang chờ (Pending)</span>
               <strong>{data.email_notifications.pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang gửi (Sending)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đang gửi (Sending)</span>
               <strong>{data.email_notifications.sending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đã gửi (1 giờ qua)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đã gửi (1 giờ qua)</span>
               <strong>{data.email_notifications.sent_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Thất bại (1 giờ qua)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Thất bại (1 giờ qua)</span>
               <strong
-                className={data.email_notifications.failed_1h > 0 ? 'text-destructive' : undefined}
+                className={data.email_notifications.failed_1h > 0 ? 'text-status-error-text' : undefined}
               >
                 {data.email_notifications.failed_1h}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Chờ gửi quá 1 giờ</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Chờ gửi quá 1 giờ</span>
               <strong>{data.email_notifications.pending_stale_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Hết hạn lease (5 phút)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Hết hạn lease (5 phút)</span>
               <strong>{data.email_notifications.expired_leases_5m}</strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">Hàng đợi nền (Queue)</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang xếp hàng (Queued)</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">Hàng đợi nền (Queue)</h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đang xếp hàng (Queued)</span>
               <strong>{data.queue.queued}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Tồn đọng quá 5 phút</span>
-              <strong className={data.queue.backlog_5m > 0 ? 'text-destructive' : undefined}>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Tồn đọng quá 5 phút</span>
+              <strong className={data.queue.backlog_5m > 0 ? 'text-status-error-text' : undefined}>
                 {data.queue.backlog_5m}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Thất bại (1 giờ qua)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Thất bại (1 giờ qua)</span>
               <strong>{data.queue.failed_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Tổng thất bại</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Tổng thất bại</span>
               <strong>{data.queue.failed_total}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Trạng thái bảng hàng đợi</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Trạng thái bảng hàng đợi</span>
               <strong>{data.queue.table_missing ? 'Thiếu bảng' : 'Sẵn sàng'}</strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">Hồ sơ chờ duyệt &amp; Lưu trữ S3</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đơn tham dự đang chờ duyệt</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">Hồ sơ chờ duyệt &amp; Lưu trữ S3</h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đơn tham dự đang chờ duyệt</span>
               <strong>{data.invariants.pending_application_count}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đơn chờ lâu nhất</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Đơn chờ lâu nhất</span>
               <strong>{formatAgeSeconds(data.invariants.pending_oldest_age_secs)}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Slide pending quá hạn</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Slide pending quá hạn</span>
               <strong>{data.storage_cleanup.submission_files_stale_pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Slide chưa xóa S3 (1h / 24h)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Slide chưa xóa S3 (1h / 24h)</span>
               <strong>
                 {data.storage_cleanup.submission_files_unpurged_1h} /{' '}
                 {data.storage_cleanup.submission_files_unpurged_24h}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Avatar pending quá hạn</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Avatar pending quá hạn</span>
               <strong>{data.storage_cleanup.avatars_stale_pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Avatar cũ chưa xóa S3 (1h / 24h)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Avatar cũ chưa xóa S3 (1h / 24h)</span>
               <strong>
                 {data.storage_cleanup.avatars_retired_unpurged_1h} /{' '}
                 {data.storage_cleanup.avatars_retired_unpurged_24h}
@@ -560,8 +560,8 @@ export function AdminHealthPage() {
             </div>
             {data.storage_cleanup.event_banners_stale_pending !== undefined ||
             data.storage_cleanup.event_banners_retired_unpurged_24h !== undefined ? (
-              <div className="capacity-metric-row">
-                <span className="text-muted">Banner pending / chưa xóa 24h</span>
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                <span className="text-text-muted">Banner pending / chưa xóa 24h</span>
                 <strong>
                   {data.storage_cleanup.event_banners_stale_pending ?? 0} /{' '}
                   {data.storage_cleanup.event_banners_retired_unpurged_24h ?? 0}
@@ -573,13 +573,13 @@ export function AdminHealthPage() {
       </div>
 
       <Card>
-        <h2 className="section-title">Kiểm tra toàn vẹn dữ liệu (Invariants)</h2>
-        <div className="invariant-grid tabular-nums">
+        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">Kiểm tra toàn vẹn dữ liệu (Invariants)</h2>
+        <div className="ui-flex-col ui-gap-3 tabular-nums">
           {hardInvariants.map((item) => (
-            <div key={item.key} className="invariant-row">
-              <span className="text-sm font-medium">{item.label}</span>
+            <div key={item.key} className="ui-flex ui-items-center ui-justify-between ui-gap-4 rounded-md bg-surface-muted px-4 py-3">
+              <span className="text-sm font-medium text-text-default">{item.label}</span>
               {item.value === 0 ? (
-                <Badge tone="ink">
+                <Badge tone="outline">
                   <CheckCircle2 size={12} aria-hidden="true" />
                   Đạt
                 </Badge>
@@ -591,12 +591,12 @@ export function AdminHealthPage() {
               )}
             </div>
           ))}
-          <div className="invariant-row">
-            <span className="text-sm font-medium">
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 rounded-md bg-surface-muted px-4 py-3">
+            <span className="text-sm font-medium text-text-default">
               Tồn đọng tự động chuyển danh sách chờ (tham khảo)
             </span>
             {data.invariants.waitlist_promotion_stall === 0 ? (
-              <Badge tone="ink">
+              <Badge tone="outline">
                 <CheckCircle2 size={12} aria-hidden="true" />
                 Đạt
               </Badge>

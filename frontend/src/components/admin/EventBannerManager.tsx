@@ -14,6 +14,8 @@ import { EventBannerImage } from '../events/EventBannerImage';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { Input } from '../ui/Input';
+import { Label } from '../ui/Label';
 
 const MAX_BANNER_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
 const MIN_BANNER_WIDTH = 320;
@@ -283,19 +285,19 @@ export function EventBannerManager({
 
   return (
     <Card>
-      <div role="region" aria-labelledby={headingId} className="flex flex-col gap-4">
-        <div className="flex items-start justify-between gap-3 flex-wrap">
+      <div role="region" aria-labelledby={headingId} className="ui-flex-col ui-gap-4">
+        <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
           <div>
-            <h2 id={headingId} className="section-title mb-0">
+            <h2 id={headingId} className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
               Ảnh bìa sự kiện (16:9)
             </h2>
-            <p className="text-xs text-subtle mt-1 mb-0">
+            <p className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
               Định dạng JPEG, PNG hoặc WebP • Tối đa 5 MiB • Tối thiểu 320×180 pixel. Ảnh bìa lưu
               ngay khi tải lên hoặc xóa.
             </p>
           </div>
           {event.banner ? (
-            <span className="text-xs text-muted tabular-nums">
+            <span className="text-xs text-text-muted tabular-nums">
               {event.banner.width}×{event.banner.height} px •{' '}
               {formatFileSize(event.banner.size_bytes)}
             </span>
@@ -347,23 +349,23 @@ export function EventBannerManager({
           />
         )}
 
-        <div className="field">
-          <label className="field-label" htmlFor={fileInputId}>
+        <div className="ui-flex-col ui-gap-2">
+          <Label htmlFor={fileInputId}>
             Chọn tệp ảnh bìa
-          </label>
-          <input
+          </Label>
+          <Input
             ref={inputRef}
             id={fileInputId}
             type="file"
             accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
-            className="input"
+
             disabled={busy}
             onChange={(e) => void handleFileChange(e)}
           />
         </div>
 
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2 flex-wrap">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2">
+          <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             {selectedFile ? (
               <>
                 <Button
