@@ -1,418 +1,292 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
-import { Calendar as CalendarIcon, LayoutGrid, Search } from 'lucide-react';
-import { EventCard } from '../../components/events/EventCard';
-import { EmptyState, LoadingState } from '../../components/ui/Feedback';
-import { Alert } from '../../components/ui/Alert';
-import { Pagination } from '../../components/ui/Pagination';
-import { Card } from '../../components/ui/Card';
-import { apiFetch } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import {
-  MAX_CALENDAR_SEARCH_LENGTH,
-  MIN_CALENDAR_SEARCH_LENGTH,
-  normalizeCalendarSearchQuery,
-  readCalendarUrl,
-  writeCalendarUrl,
-  type CalendarPeriod,
-  type CalendarUrlState,
-  type PublicEventStatus,
-} from '../../lib/eventCalendar';
-import { hasMinSearchTermLength } from '../../lib/search';
-import type { EventSummaryView, ListResponse, LocationType } from '../../types/api';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { CalendarDays, List, RotateCcw, Search } from 'lucide-react';
+import { apiFetch } from '@/lib/api';
+import { eventDateKey } from '@/lib/eventFormat';
+import type { EventSummaryView, ListResponse, LocationType } from '@/types/api';
+import { Input } from '@/components/ui/Input';
+import { Button } from '@/components/ui/Button';
+import { Checkbox } from '@/components/ui/Checkbox';
+import { NativeSelect } from '@/components/ui/NativeSelect';
+import { DateGroupedEventList } from '@/components/events/DateGroupedEventList';
 
 const EventsCalendar = lazy(() =>
-  import('../../components/events/EventsCalendar').then((module) => ({
-    default: module.EventsCalendar,
-  })),
+  import('@/components/events/EventsCalendar').then((module) => ({ default: module.EventsCalendar })),
 );
 
-const VALID_PUBLIC_STATUSES = new Set<string>(['published', 'completed', 'cancelled', 'all']);
+type DiscoveryView = 'list' | 'calendar';
+/** '' = all events (default), otherwise a YYYY-MM month. */
+type MonthFilter = string;
 
-function capSearchInput(raw: string): string {
-  return Array.from(raw).slice(0, MAX_CALENDAR_SEARCH_LENGTH).join('');
+const MONTHS_AHEAD = 6;
+const MONTHS_BACK = 12;
+const MONTH_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+const locationOptions: Array<{ value: '' | LocationType; label: string }> = [
+  { value: '', label: 'All formats' },
+  { value: 'in_person', label: 'In person' },
+  { value: 'online', label: 'Online' },
+  { value: 'hybrid', label: 'Hybrid' },
+];
+
+function monthKey(year: number, monthIndex: number): string {
+  const date = new Date(Date.UTC(year, monthIndex, 1));
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function monthNow(): string {
+  const now = new Date();
+  return monthKey(now.getFullYear(), now.getMonth());
+}
+
+const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+
+function monthOptions(selected: string): Array<{ value: string; label: string }> {
+  const now = new Date();
+  const keys = new Set<string>();
+  for (let offset = MONTHS_AHEAD; offset >= -MONTHS_BACK; offset -= 1) keys.add(monthKey(now.getFullYear(), now.getMonth() + offset));
+  if (MONTH_PATTERN.test(selected)) keys.add(selected);
+  return [...keys]
+    .sort((a, b) => b.localeCompare(a))
+    .map((key) => {
+      const [year, month] = key.split('-').map(Number);
+      return { value: key, label: monthLabel.format(new Date(Date.UTC(year, month - 1, 1))) };
+    });
+}
+
+/** Reads the month filter; anything that is not a YYYY-MM month (including legacy ?tab= and ?month=all links) means all events. */
+function parseMonth(searchParams: URLSearchParams): MonthFilter {
+  const month = searchParams.get('month') || '';
+  return MONTH_PATTERN.test(month) ? month : '';
+}
+
+function ListSkeleton() {
+  return (
+    <div role="status" aria-label="Loading event list" className="ui-flex ui-flex-col ui-gap-3 animate-pulse motion-reduce:animate-none">
+      {[0, 1, 2].map((item) => <div key={item} className="h-ext-64 rounded-md bg-surface-muted md:h-8" />)}
+      <span className="sr-only">Loading event list…</span>
+    </div>
+  );
 }
 
 export function EventsDiscoveryPage() {
-  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-
-  const urlState = useMemo(() => readCalendarUrl(searchParams, new Date()), [searchParams]);
-  const sort = searchParams.get('sort') || 'starts_at';
+  const view: DiscoveryView = searchParams.get('view') === 'calendar' ? 'calendar' : 'list';
+  const month = parseMonth(searchParams);
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
-  const navKey = `${location.key}:${searchParams.toString()}`;
+  const search = searchParams.get('q') || '';
+  const locationFilter = (['in_person', 'online', 'hybrid'] as const).includes(searchParams.get('location_type') as LocationType)
+    ? searchParams.get('location_type') as LocationType
+    : '';
+  const availableOnly = searchParams.get('available') === '1';
+  const cfpOnly = searchParams.get('cfp') === '1' || searchParams.get('tab') === 'cfp';
 
-  const [searchInput, setSearchInput] = useState(urlState.q);
-  const [syncedNavKey, setSyncedNavKey] = useState(navKey);
-  const [result, setResult] = useState<ListResponse<EventSummaryView> | null>(null);
+  const [events, setEvents] = useState<EventSummaryView[]>([]);
+  const [meta, setMeta] = useState<ListResponse<EventSummaryView>['meta'] | null>(null);
   const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  const debounceTimerRef = useRef<number | null>(null);
-  const searchParamsRef = useRef(searchParams);
-  const urlStateRef = useRef(urlState);
+  const [error, setError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    searchParamsRef.current = searchParams;
-    urlStateRef.current = urlState;
-  }, [searchParams, urlState]);
-
-  const clearDebounceTimer = useCallback(() => {
-    if (debounceTimerRef.current !== null) {
-      window.clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
-  }, []);
-
-  // Synchronize searchInput whenever router history or URL search params change (e.g. Back/Forward or Reset).
-  if (navKey !== syncedNavKey) {
-    setSyncedNavKey(navKey);
-    setSearchInput(urlState.q);
-  }
-
-  useEffect(() => {
-    clearDebounceTimer();
-  }, [navKey, clearDebounceTimer]);
-
-  useEffect(() => () => clearDebounceTimer(), [clearDebounceTimer]);
-
-  // Normalize conflicting direct URLs (e.g. status=cancelled with period!=all) without adding history.
-  useEffect(() => {
-    if (urlState.view !== 'calendar') return;
-    const rawPeriod = searchParams.get('period');
-    if (urlState.status === 'cancelled' && rawPeriod && rawPeriod !== 'all') {
-      setSearchParams(writeCalendarUrl(searchParams, urlState), { replace: true });
-    }
-  }, [searchParams, setSearchParams, urlState]);
-
-  // Cards mode fetcher: stops and aborts when Calendar mode is active.
-  useEffect(() => {
-    if (urlState.view === 'calendar') {
-      return undefined;
-    }
-
+    if (view === 'calendar') return;
     const controller = new AbortController();
-    const query: Record<string, string | number | undefined> = {
-      status: urlState.status,
-      sort,
-      page,
-      page_size: 12,
-    };
-    if (urlState.locationType) {
-      query.location_type = urlState.locationType;
-    }
-    if (hasMinSearchTermLength(urlState.q, MIN_CALENDAR_SEARCH_LENGTH)) {
-      query.q = urlState.q;
-    }
-
     Promise.resolve()
       .then(() => {
         if (controller.signal.aborted) return null;
         setLoading(true);
-        setErrorMsg(null);
-        return apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
-          query,
-          signal: controller.signal,
-        });
+        setError(false);
+        return Promise.all(Array.from({ length: page }, (_, index) =>
+          apiFetch<ListResponse<EventSummaryView>>('/api/v1/events', {
+            query: {
+              status: 'all',
+              page: index + 1,
+              page_size: 100,
+              sort: '-starts_at',
+            },
+            signal: controller.signal,
+          }),
+        ));
       })
-      .then((res) => {
-        if (res && !controller.signal.aborted) setResult(res);
+      .then((responses) => {
+        if (!responses || controller.signal.aborted) return;
+        setEvents(responses.flatMap((response) => response.data));
+        setMeta(responses.at(-1)?.meta ?? null);
       })
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!controller.signal.aborted) setErrorMsg(getFriendlyErrorMessage(err));
+      .catch((reason: unknown) => {
+        if (!(reason instanceof DOMException && reason.name === 'AbortError')) setError(true);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-
     return () => controller.abort();
-  }, [urlState.view, urlState.status, urlState.locationType, urlState.q, sort, page]);
+  }, [page, retry, view]);
 
-  const calendarFilters = useMemo(
-    () => ({
-      status: urlState.status,
-      locationType: urlState.locationType,
-      q: urlState.q,
-    }),
-    [urlState.status, urlState.locationType, urlState.q],
-  );
-
-  const commitUrlState = useCallback(
-    (nextState: CalendarUrlState, options?: { resetPage?: boolean; replace?: boolean }) => {
-      const next = writeCalendarUrl(searchParamsRef.current, nextState);
-      if (options?.resetPage && nextState.view === 'cards') {
-        next.set('page', '1');
-      }
-      setSearchParams(next, options?.replace ? { replace: true } : undefined);
-    },
-    [setSearchParams],
-  );
-
-  const handleSearchChange = (rawValue: string) => {
-    const capped = capSearchInput(rawValue);
-    setSearchInput(capped);
-    clearDebounceTimer();
-
-    debounceTimerRef.current = window.setTimeout(() => {
-      debounceTimerRef.current = null;
-      const normalized = normalizeCalendarSearchQuery(capped);
-      const currentState = urlStateRef.current;
-      if (normalized === currentState.q) return;
-
-      if (
-        hasMinSearchTermLength(normalized, MIN_CALENDAR_SEARCH_LENGTH) ||
-        normalized.length === 0
-      ) {
-        commitUrlState(
-          { ...currentState, q: normalized },
-          { resetPage: true, replace: true },
-        );
-      }
-    }, 300);
-  };
-
-  const handleViewSwitch = (nextView: CalendarUrlState['view']) => {
-    if (nextView === urlState.view) return;
-    clearDebounceTimer();
-
-    if (nextView === 'calendar') {
-      const rawStatus = searchParams.get('status');
-      const hasValidExplicitStatus = rawStatus !== null && VALID_PUBLIC_STATUSES.has(rawStatus);
-      const nextStatus: PublicEventStatus = hasValidExplicitStatus ? urlState.status : 'all';
-      const nextPeriod: CalendarPeriod = nextStatus === 'cancelled' ? 'all' : urlState.period;
-      commitUrlState({
-        ...urlState,
-        view: 'calendar',
-        status: nextStatus,
-        period: nextPeriod,
-      });
-      return;
-    }
-
-    commitUrlState({
-      ...urlState,
-      view: 'cards',
+  const visibleEvents = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase('en-US');
+    return events.filter((event) => {
+      if (month && !eventDateKey(event.starts_at).startsWith(month)) return false;
+      if (cfpOnly && !event.speaker_application_window.is_open) return false;
+      if (locationFilter && event.location.type !== locationFilter) return false;
+      if (availableOnly && event.seats_remaining <= 0) return false;
+      if (!query) return true;
+      const searchable = [event.title, event.location.venue_name, event.location.venue_address]
+        .filter(Boolean)
+        .join(' ')
+        .toLocaleLowerCase('en-US');
+      return searchable.includes(query);
     });
-  };
+  }, [availableOnly, cfpOnly, events, locationFilter, month, search]);
 
-  const handleStatusChange = (nextStatus: PublicEventStatus) => {
-    commitUrlState(
-      {
-        ...urlState,
-        status: nextStatus,
-        period: nextStatus === 'cancelled' ? 'all' : urlState.period,
-      },
-      { resetPage: true },
-    );
-  };
-
-  const handleLocationChange = (nextLocation: '' | LocationType) => {
-    commitUrlState(
-      {
-        ...urlState,
-        locationType: nextLocation,
-      },
-      { resetPage: true },
-    );
-  };
-
-  const handlePeriodChange = (nextPeriod: CalendarPeriod) => {
-    commitUrlState({
-      ...urlState,
-      period: urlState.status === 'cancelled' ? 'all' : nextPeriod,
-    });
-  };
-
-  const handleSortChange = (nextSort: string) => {
+  const updateParams = (
+    updates: Record<string, string | null>,
+    options: { replace?: boolean; resetPage?: boolean } = {},
+  ) => {
     const next = new URLSearchParams(searchParams);
-    next.set('sort', nextSort);
-    next.set('page', '1');
-    setSearchParams(next);
+    // Legacy tab/status links are folded into month and cfp on the first change.
+    next.delete('tab');
+    next.delete('status');
+    if (cfpOnly && !('cfp' in updates)) next.set('cfp', '1');
+    Object.entries(updates).forEach(([key, value]) => value ? next.set(key, value) : next.delete(key));
+    if (options.resetPage) next.delete('page');
+    setSearchParams(next, { replace: options.replace });
   };
 
-  const handlePageChange = (nextPage: number) => {
-    const next = new URLSearchParams(searchParams);
-    next.set('page', String(nextPage));
-    setSearchParams(next);
-  };
+  const clearFilters = () => updateParams({ q: null, location_type: null, available: null, cfp: null, month: null }, { resetPage: true });
 
-  const handleMonthChange = useCallback(
-    (nextMonth: string) => {
-      if (nextMonth === urlStateRef.current.month) return;
-      commitUrlState({
-        ...urlStateRef.current,
-        view: 'calendar',
-        month: nextMonth,
-      });
-    },
-    [commitUrlState],
-  );
-
-  const handleResetCalendarFilters = useCallback(() => {
-    clearDebounceTimer();
-    setSearchInput('');
-    commitUrlState({
-      ...urlStateRef.current,
-      view: 'calendar',
-      status: 'all',
-      period: 'all',
-      locationType: '',
-      q: '',
-    });
-  }, [clearDebounceTimer, commitUrlState]);
-
-  const isCalendarMode = urlState.view === 'calendar';
-  const isCancelledFilter = urlState.status === 'cancelled';
+  const hasFilters = search.trim().length > 0 || Boolean(locationFilter) || availableOnly || cfpOnly || Boolean(month);
+  const calendarMonth = MONTH_PATTERN.test(month) ? month : monthNow();
+  const months = monthOptions(month);
 
   return (
-    <div>
-      <div className="page-header">
-        <div>
-          <h1 className="page-title">Khám phá sự kiện</h1>
-          <p className="page-subtitle">
-            Tham dự hoặc gửi đề xuất diễn giả cho các sự kiện công nghệ sắp diễn ra.
-          </p>
-        </div>
-
-        <div className="tabs" role="group" aria-label="Chế độ xem sự kiện">
-          <button
-            type="button"
-            className={`tab-btn flex items-center gap-2 ${!isCalendarMode ? 'active' : ''}`}
-            aria-pressed={!isCalendarMode}
-            onClick={() => handleViewSwitch('cards')}
-          >
-            <LayoutGrid size={14} aria-hidden="true" />
-            <span>Thẻ</span>
-          </button>
-          <button
-            type="button"
-            className={`tab-btn flex items-center gap-2 ${isCalendarMode ? 'active' : ''}`}
-            aria-pressed={isCalendarMode}
-            onClick={() => handleViewSwitch('calendar')}
-          >
-            <CalendarIcon size={14} aria-hidden="true" />
-            <span>Lịch</span>
-          </button>
-        </div>
-      </div>
-
-      <Card compact className="mb-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="search-field-wrap">
-            <Search size={15} className="search-field-icon" aria-hidden="true" />
-            <input
-              type="search"
-              aria-label="Tìm kiếm sự kiện"
-              className="input input-with-search-icon"
-              maxLength={MAX_CALENDAR_SEARCH_LENGTH}
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="Tìm theo tiêu đề, địa điểm, diễn giả hoặc chủ đề..."
-              value={searchInput}
-              onChange={(e) => handleSearchChange(e.target.value)}
-            />
+    <div className="grid min-w-0 grid-cols-4 ui-gap-4 md:grid-cols-8 lg:grid-cols-12">
+      <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
+        <header className="ui-flex ui-flex-wrap ui-items-end ui-justify-between ui-gap-4 border-0 border-b border-solid border-border-hairline pb-7 md:pb-8">
+          <div className="min-w-0">
+            <p className="ui-m-0 font-mono text-xs font-medium uppercase tracking-heading text-text-muted">Community calendar</p>
+            <h1 className="ui-m-0 pt-3 text-balance text-2xl font-semibold leading-(--typography-heading-lg-line-height) tracking-(--typography-heading-lg-letter-spacing) text-text-strong sm:text-5xl sm:leading-(--typography-display-lg-line-height) sm:tracking-(--typography-display-lg-letter-spacing)">
+              Discover events
+            </h1>
           </div>
+          <div className="view-toggle" role="group" aria-label="View mode" data-slot="view-toggle">
+            <button type="button" className="view-toggle-option" data-slot="view-toggle-option" aria-pressed={view === 'list'} onClick={() => updateParams({ view: null })}>
+              <List className="size-ext-16" aria-hidden="true" /> List
+            </button>
+            <button type="button" className="view-toggle-option" data-slot="view-toggle-option" aria-pressed={view === 'calendar'} onClick={() => updateParams({ view: 'calendar' })}>
+              <CalendarDays className="size-ext-16" aria-hidden="true" /> Calendar
+            </button>
+          </div>
+        </header>
 
-          <select
-            aria-label="Lọc trạng thái sự kiện"
-            className="select select-min-160"
-            value={urlState.status}
-            onChange={(e) => handleStatusChange(e.target.value as PublicEventStatus)}
-          >
-            <option value="all">Tất cả công khai</option>
-            <option value="published">Đã công bố</option>
-            <option value="completed">Đã hoàn thành</option>
-            <option value="cancelled">Đã hủy</option>
-          </select>
-
-          <select
-            aria-label="Lọc hình thức tổ chức"
-            className="select select-min-160"
-            value={urlState.locationType}
-            onChange={(e) => handleLocationChange(e.target.value as '' | LocationType)}
-          >
-            <option value="">Mọi hình thức</option>
-            <option value="in_person">Trực tiếp</option>
-            <option value="online">Trực tuyến</option>
-            <option value="hybrid">Kết hợp</option>
-          </select>
-
-          {isCalendarMode ? (
-            <select
-              aria-label="Lọc thời điểm"
-              aria-describedby="calendar-period-hint"
-              className="select select-min-170"
-              value={urlState.period}
-              disabled={isCancelledFilter}
-              onChange={(e) => handlePeriodChange(e.target.value as CalendarPeriod)}
-            >
-              <option value="all">Tất cả thời điểm</option>
-              <option value="upcoming">Sắp diễn ra</option>
-              <option value="ongoing">Đang diễn ra</option>
-              <option value="past">Đã diễn ra</option>
-            </select>
-          ) : (
-            <select
-              aria-label="Sắp xếp sự kiện"
-              className="select select-min-170"
-              value={sort}
-              onChange={(e) => handleSortChange(e.target.value)}
-            >
-              <option value="starts_at">Sắp diễn ra gần nhất</option>
-              <option value="-starts_at">Diễn ra muộn nhất</option>
-              <option value="-published_at">Mới công bố</option>
-            </select>
-          )}
-        </div>
-
-        {isCalendarMode ? (
-          <p id="calendar-period-hint" className="field-hint mt-2 mb-0">
-            {isCancelledFilter
-              ? 'Trong khoảng ngày đang xem · Sự kiện đã hủy luôn hiển thị theo tất cả thời điểm.'
-              : 'Trong khoảng ngày đang xem'}
-          </p>
+        {!error ? (
+          <div className="grid min-w-0 grid-cols-1 ui-gap-3 pt-7 md:grid-cols-2 md:pt-8 lg:grid-cols-12" data-slot="event-filters">
+            {view === 'list' ? (
+              <label className="min-w-0 md:col-span-2 lg:col-span-4">
+                <span className="sr-only">Search events</span>
+                <span className="ui-flex ui-items-center ui-gap-3 min-w-0" data-slot="event-search">
+                  <span className="grid size-ext-48 shrink-0 place-items-center rounded-md border border-solid border-border-default bg-surface-base text-text-muted shadow-ring" aria-hidden="true" data-slot="search-icon">
+                    <Search className="size-ext-16" />
+                  </span>
+                  <Input
+                    type="search"
+                    value={search}
+                    onChange={(event) => updateParams({ q: event.target.value || null }, { replace: true, resetPage: true })}
+                    placeholder="Search by name or location…"
+                    className="min-h-ext-48 min-w-0"
+                  />
+                </span>
+              </label>
+            ) : null}
+            <label className="ui-flex ui-flex-col ui-gap-1 min-w-0 lg:col-span-2">
+              <span className="sr-only">Month</span>
+              <NativeSelect
+                className="filter-select min-h-ext-48 ui-w-full"
+                value={month}
+                onChange={(event) => updateParams({ month: event.target.value || null }, { resetPage: true })}
+              >
+                <option value="">All events</option>
+                {months.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </NativeSelect>
+            </label>
+            <label className="ui-flex ui-flex-col ui-gap-1 min-w-0 lg:col-span-2">
+              <span className="sr-only">Format</span>
+              <NativeSelect
+                className="filter-select min-h-ext-48 ui-w-full"
+                value={locationFilter}
+                onChange={(event) => updateParams({ location_type: event.target.value || null }, { resetPage: true })}
+              >
+                {locationOptions.map((option) => <option key={option.label} value={option.value}>{option.label}</option>)}
+              </NativeSelect>
+            </label>
+            <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-4 min-h-ext-48 md:col-span-2 lg:col-span-4" data-slot="event-checkbox-filters">
+              <label className="ui-flex ui-items-center ui-gap-2 cursor-pointer text-sm font-medium text-text-strong">
+                <Checkbox
+                  checked={cfpOnly}
+                  onCheckedChange={(checked) => updateParams({ cfp: checked === true ? '1' : null }, { resetPage: true })}
+                />
+                CFP open
+              </label>
+              {view === 'list' ? (
+                <label className="ui-flex ui-items-center ui-gap-2 cursor-pointer text-sm font-medium text-text-strong">
+                  <Checkbox
+                    checked={availableOnly}
+                    onCheckedChange={(checked) => updateParams({ available: checked === true ? '1' : null }, { resetPage: true })}
+                  />
+                  Spots available
+                </label>
+              ) : null}
+            </div>
+          </div>
         ) : null}
-      </Card>
 
-      {isCalendarMode ? (
-        <Suspense fallback={<LoadingState label="Đang tải chế độ xem lịch..." />}>
-          <EventsCalendar
-            month={urlState.month}
-            period={urlState.period}
-            filters={calendarFilters}
-            onMonthChange={handleMonthChange}
-            onResetFilters={handleResetCalendarFilters}
-          />
-        </Suspense>
-      ) : (
-        <>
-          {errorMsg ? (
-            <Alert tone="destructive" className="mb-4">
-              {errorMsg}
-            </Alert>
-          ) : null}
-
-          {loading && !result ? (
-            <LoadingState label="Đang tải danh sách sự kiện..." />
-          ) : !result || result.data.length === 0 ? (
-            <EmptyState
-              title="Không tìm thấy sự kiện phù hợp"
-              description="Hãy thử thay đổi từ khóa tìm kiếm hoặc bộ lọc trạng thái."
-            />
+        <div className="min-w-0 pt-7 md:pt-8">
+          {view === 'calendar' ? (
+            <Suspense fallback={<ListSkeleton />}>
+              <EventsCalendar
+                month={calendarMonth}
+                period="all"
+                filters={{ status: 'all', locationType: locationFilter, q: '' }}
+                cfpOnly={cfpOnly}
+                onMonthChange={(nextMonth) => updateParams({ month: nextMonth })}
+              />
+            </Suspense>
+          ) : error ? (
+            <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
+              <p className="ui-m-0 ui-mb-ext-16">Could not load events. Try again.</p>
+              <Button variant="destructive-outline" onClick={() => setRetry((value) => value + 1)}>
+                <RotateCcw className="size-ext-16" aria-hidden="true" /> Reload
+              </Button>
+            </div>
+          ) : loading && events.length === 0 ? (
+            <ListSkeleton />
+          ) : visibleEvents.length === 0 ? (
+            <div role="status" aria-live="polite" className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
+              <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
+                {hasFilters ? 'No matching events' : 'No events yet'}
+              </h2>
+              <p className="ui-m-0 ui-mt-2 ui-mb-ext-16 text-sm text-text-muted">
+                {hasFilters ? 'Clear the filters to see all events' : 'New meetings will appear here'}
+              </p>
+              {hasFilters ? <Button variant="outline" onClick={clearFilters}>Clear filters</Button> : null}
+            </div>
           ) : (
             <>
-              <div className="grid-3">
-                {result.data.map((ev) => (
-                  <EventCard key={ev.id} event={ev} to={`/events/${ev.id}`} />
-                ))}
-              </div>
-              <Pagination meta={result.meta} onPageChange={handlePageChange} />
+              <p role="status" aria-live="polite" className="ui-m-0 ui-mb-ext-16 text-xs text-text-muted">
+                Showing {visibleEvents.length.toLocaleString('en-US')} events
+              </p>
+              <DateGroupedEventList
+                events={visibleEvents}
+                headingLevel={2}
+                sortDirection="upcoming-first"
+              />
+              {meta && meta.page < meta.total_pages ? (
+                <div className="grid place-items-center pt-7">
+                  <Button loading={loading} onClick={() => updateParams({ page: String(page + 1) })}>Load more events</Button>
+                </div>
+              ) : null}
             </>
           )}
-        </>
-      )}
+        </div>
+      </div>
     </div>
   );
 }

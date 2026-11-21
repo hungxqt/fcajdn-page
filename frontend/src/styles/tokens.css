@@ -1,43 +1,160 @@
+/*
+ * FCAJ design tokens. Source of truth: docs/UI_DESIGN/DESIGN.md + tokens.json.
+ * Layer 1 (--color-*, --radius-*, --shadow-*, --spacing-*, --font-*): the design system.
+ * Layer 2 (legacy semantic aliases used by existing CSS): point at layer 1. New code must use layer 1.
+ */
 :root {
-  /* Color Palette — Monochromatic Minimalism (docs/UI_DESIGN/variables.css) */
-  --bg-canvas: #f5f5f5;
-  --bg-surface: #ffffff;
-  --bg-sidebar: #fafafa;
-  --bg-subtle: #f5f5f5;
-  --bg-hover: #ebebeb;
+  /* ---- Layer 1: design system tokens ---- */
+  --color-surface-base: #ffffff;
+  --color-surface-muted: #f5f5f5;
+  --color-surface-hover: #ebebeb;
+  --color-surface-inverse: #000000;
 
-  --text-primary: #0a0a0a;
-  --text-secondary: #171717;
-  --text-muted: #525252;
-  --text-subtle: #737373;
-  --text-placeholder: #a3a3a3;
-  --text-inverse: #ffffff;
+  --color-text-strong: #0a0a0a;
+  --color-text-default: #171717;
+  --color-text-muted: #525252; /* use on surface-muted */
+  --color-text-subtle: #737373; /* ONLY on surface-base (4.74:1); 4.35:1 on muted fails AA */
+  --color-text-inverse: #ffffff;
 
-  --border-hairline: #e5e5e5;
-  --border-strong: #d4d4d4;
-  --border-focus: #0a0a0a;
+  --color-border-hairline: #e5e5e5;
+  --color-border-default: #d4d4d4;
+  --color-border-focus: #000000;
 
-  /* Brand / Primary Monochrome Ink */
-  --btn-primary-bg: #171717;
-  --btn-primary-bg-hover: #0a0a0a;
-  --btn-primary-text: #ffffff;
+  --color-action-primary: #171717;
+  --color-action-primary-hover: #0a0a0a;
+  --color-action-secondary: #f5f5f5;
+  --color-action-secondary-hover: #e5e5e5;
 
-  --btn-secondary-bg: #f5f5f5;
-  --btn-secondary-bg-hover: #e5e5e5;
-  --btn-secondary-text: #171717;
+  --color-status-error-ring: #fb2c36; /* borders and icons only, never text */
+  --color-status-error-text: #c10007;
+  --color-status-error-hover: #9f0712;
+  --color-status-error-surface: #fef2f2;
+  --color-status-error-border: #fecaca; /* extension */
+  /* Seat availability only (owner request): text >= 4.5:1 on its surface and on white. */
+  --color-status-success-text: #008236;
+  --color-status-success-surface: #f0fdf4;
+  --color-status-success-border: #b9f8cf;
+  --color-status-warning-text: #a65f00;
+  --color-status-warning-surface: #fffbeb;
+  --color-status-warning-border: #fee685;
+  --color-status-info-text: #1447e6;
+  --color-status-info-surface: #eff6ff;
+  --color-status-info-border: #bedbff;
+  --color-status-done-text: #314158;
+  --color-status-done-surface: #f1f5f9;
+  --color-status-done-border: #cad5e2;
+  /* Event format colours (upcoming events only) and past-event text (owner request). */
+  --color-format-in-person-text: #1447e6;
+  --color-format-in-person-surface: #eff6ff;
+  --color-format-in-person-border: #bedbff;
+  --color-format-online-text: #7008e7;
+  --color-format-online-surface: #f5f3ff;
+  --color-format-online-border: #ddd6ff;
+  --color-format-hybrid-text: #00786f;
+  --color-format-hybrid-surface: #f0fdfa;
+  --color-format-hybrid-border: #96f7e4;
+  --color-text-past: #737373;
 
-  /* Single Semantic Exception: Destructive Ember */
-  --destructive: #e7000b;
-  --destructive-hover: #c50009;
-  --destructive-bg: #fff1f2;
-  --destructive-border: #fecdd3;
-
-  /* Typography */
-  --font-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+  --font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans: var(--font-family);
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
+  --font-mono-legacy: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
-  /* Spacing Scale (8px grid) */
+  --text-2xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 32px;
+  --text-display-lg: 48px;
+  --text-display-xl: 72px;
+
+  --spacing-0-5: 4px;
+  --spacing-1: 6px;
+  --spacing-2: 8px;
+  --spacing-3: 10px;
+  --spacing-4: 12px;
+  --spacing-5: 14px;
+  --spacing-6: 20px;
+  --spacing-7: 24px;
+  --spacing-8: 40px;
+  --spacing-ext-188: 188px;
+  --spacing-ext-220: 220px;
+
+  --radius-xs: 2px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 9999px;
+
+  --shadow-ring: inset 0 0 0 1px #d4d4d4;
+  --shadow-ring-error: inset 0 0 0 1px #fb2c36;
+  --shadow-focus: 0 0 0 2px #000000;
+  --shadow-focus-inverse: 0 0 0 2px #ffffff;
+  --shadow-card: 0 0 0 1px #e5e5e5, 0 1px 2px rgba(0, 0, 0, 0.06);
+  --shadow-overlay: 0 12px 32px rgba(0, 0, 0, 0.12);
+
+  /* Glass: floating layers only (see DESIGN.md "Glass"). Always pair with a solid fallback. */
+  --color-glass-bg: rgba(255, 255, 255, 0.8);
+  --color-glass-bg-strong: rgba(255, 255, 255, 0.9);
+  --color-glass-fallback: rgba(255, 255, 255, 0.95);
+  --color-glass-border: rgba(0, 0, 0, 0.06);
+  --color-glass-scrim: rgba(0, 0, 0, 0.4);
+  --color-glass-dark-bg: rgba(0, 0, 0, 0.62);
+  --color-glass-dark-fallback: #0a0a0a;
+  --color-glass-dark-border: rgba(255, 255, 255, 0.12);
+  --color-glass-dark-text: #ffffff;
+  --blur-sm: 4px;
+  --blur-md: 8px;
+  --blur-lg: 12px;
+
+  /* Layout */
+  --layout-header-height: 52px;
+  --layout-header-height-mobile: 48px;
+  --layout-bottom-nav-height: 56px;
+  --layout-sticky-bar-height: 68px;
+  --layout-sidebar-width: 220px;
+  --layout-reading-max: 960px;
+  --layout-section-gap: 40px;
+  --layout-section-gap-mobile: 24px;
+  --layout-hero-height: 62dvh;
+  --layout-hero-height-mobile: 500px;
+  --layout-hero-height-min: 440px;
+  --layout-hero-height-max: 620px;
+  --layout-hero-panel-max: 600px;
+  --layout-featured-media-min: 320px;
+
+  --motion-instant: 150ms;
+
+  /* ---- Layer 2: legacy aliases (existing CSS) ---- */
+  --bg-canvas: var(--color-surface-muted);
+  --bg-surface: var(--color-surface-base);
+  --bg-sidebar: var(--color-surface-base);
+  --bg-subtle: var(--color-surface-muted);
+  --bg-hover: var(--color-surface-hover);
+
+  --text-primary: var(--color-text-strong);
+  --text-secondary: var(--color-text-default);
+  --text-muted: var(--color-text-muted);
+  --text-subtle: var(--color-text-muted); /* legacy callers sit on muted surfaces; kept AA-safe */
+  --text-placeholder: var(--color-text-subtle);
+
+  --border-hairline: var(--color-border-hairline);
+  --border-strong: var(--color-border-default);
+  --border-focus: var(--color-border-focus);
+
+  --btn-primary-bg: var(--color-action-primary);
+  --btn-primary-bg-hover: var(--color-action-primary-hover);
+  --btn-primary-text: var(--color-text-inverse);
+  --btn-secondary-bg: var(--color-action-secondary);
+  --btn-secondary-bg-hover: var(--color-action-secondary-hover);
+  --btn-secondary-text: var(--color-text-default);
+
+  --destructive: var(--color-status-error-text);
+  --destructive-bg: var(--color-status-error-surface);
+  --destructive-border: var(--color-status-error-border);
+
+  /* Legacy 4px-grid spacing, kept so existing layouts do not shift. Prefer --spacing-*. */
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -45,22 +162,19 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
-  --space-10: 40px;
-  --space-12: 48px;
 
-  /* Radii (Soft Paper Geometry) */
-  --radius-sm: 12px;
-  --radius-interactive: 18px;
-  --radius-card: 24px;
-  --radius-pill: 9999px;
+  --radius-interactive: var(--radius-md);
+  --radius-card: var(--radius-md);
+  --radius-pill: var(--radius-lg);
+}
 
-  /* Shadows */
-  --shadow-card: 0 1px 2px rgba(10, 10, 10, 0.04);
-  --shadow-elevated: 0 12px 32px rgba(10, 10, 10, 0.08);
-  --shadow-modal: 0 24px 64px rgba(10, 10, 10, 0.16);
+/* Keep existing screens on their baseline mono metrics during migration. */
+.app-shell {
+  --font-mono: var(--font-mono-legacy);
+}
 
-  /* Layout */
-  --container-max: 1180px;
-  --header-height: 64px;
-  --sidebar-width: 240px;
+/* New shadcn primitives opt into the design-system mono face. */
+[data-slot] {
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
 }

@@ -41,10 +41,10 @@ export function DeactivateAccountSection() {
 
     const errs: Record<string, string> = {};
     if (!currentPassword) {
-      errs.current_password = 'Vui lòng nhập mật khẩu hiện tại để xác nhận đóng tài khoản.';
+      errs.current_password = 'Enter your current password to confirm account deactivation.';
     }
     if (reason.trim().length > 500) {
-      errs.reason = 'Lý do đóng tài khoản tối đa 500 ký tự.';
+      errs.reason = 'Reason must be no more than 500 characters.';
     }
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -77,28 +77,28 @@ export function DeactivateAccountSection() {
     <>
       <Card id="deactivate-account" className="danger-zone-card">
         <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div style={{ maxWidth: 560 }}>
-            <h2 className="section-title mb-0">Đóng tài khoản vĩnh viễn</h2>
+          <div className="min-w-0">
+            <h2 className="section-title mb-0">Permanently deactivate account</h2>
             <p className="text-sm text-muted mt-2 mb-0">
-              Thao tác này không thể hoàn tác. Khi đóng tài khoản:
+              This action cannot be undone. When you deactivate your account:
             </p>
-            <ul className="text-sm text-muted mt-2 mb-0" style={{ paddingInlineStart: 18 }}>
-              <li>Toàn bộ phiên đăng nhập hiện tại bị thu hồi và bạn không thể đăng nhập lại.</li>
-              <li>Các đơn tham dự, danh sách chờ hoặc đề xuất cho sự kiện sắp tới sẽ bị hủy.</li>
-              <li>Tài khoản Quản trị viên hoạt động cuối cùng không thể tự đóng.</li>
+            <ul className="text-sm text-muted mt-2 mb-0 ps-7">
+              <li>All current sessions will be revoked, and you will not be able to sign in again.</li>
+              <li>Your upcoming event registrations, waitlist entries, and proposals will be canceled.</li>
+              <li>The last active admin account cannot deactivate itself.</li>
             </ul>
           </div>
           <Button type="button" variant="destructive-outline" onClick={openModal}>
-            Đóng tài khoản
+            Deactivate account
           </Button>
         </div>
       </Card>
 
-      <Modal open={modalOpen} title="Xác nhận đóng tài khoản vĩnh viễn" onClose={closeModal}>
+      <Modal open={modalOpen} title="Confirm permanent account deactivation" onClose={closeModal}>
         <form className="form-stack" onSubmit={handleSubmit} noValidate>
           <Alert tone="destructive">
-            Sau khi xác nhận, tài khoản <strong>{user.email}</strong> sẽ bị đóng vĩnh viễn và phiên
-            làm việc sẽ kết thúc ngay lập tức.
+            After confirmation, the account <strong>{user.email}</strong> will be permanently
+            deactivated, and your session will end immediately.
           </Alert>
 
           {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
@@ -107,7 +107,7 @@ export function DeactivateAccountSection() {
             id="deactivate-current-password"
             type="password"
             autoComplete="current-password"
-            label="Mật khẩu hiện tại"
+            label="Current password"
             required
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
@@ -116,10 +116,10 @@ export function DeactivateAccountSection() {
 
           <TextareaField
             id="deactivate-reason"
-            label="Lý do đóng tài khoản (tùy chọn)"
+            label="Reason for deactivation (optional)"
             maxLength={500}
             rows={3}
-            placeholder="Ví dụ: Không còn sử dụng địa chỉ email này..."
+            placeholder="For example: I no longer use this email address..."
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             error={fieldErrors.reason}
@@ -133,10 +133,10 @@ export function DeactivateAccountSection() {
               disabled={submitting}
               onClick={closeModal}
             >
-              Giữ lại tài khoản
+              Keep account
             </Button>
             <Button type="submit" variant="destructive" loading={submitting}>
-              Xác nhận đóng tài khoản
+              Confirm deactivation
             </Button>
           </div>
         </form>

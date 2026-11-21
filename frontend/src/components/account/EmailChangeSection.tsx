@@ -35,10 +35,10 @@ export function EmailChangeSection() {
     if (emailErr) {
       errs.new_email = emailErr;
     } else if (trimmedEmail.toLowerCase() === user.email.toLowerCase()) {
-      errs.new_email = 'Email mới phải khác địa chỉ email hiện tại của bạn.';
+      errs.new_email = 'New email must be different from your current email address.';
     }
     if (!currentPassword) {
-      errs.current_password = 'Vui lòng nhập mật khẩu hiện tại.';
+      errs.current_password = 'Enter your current password.';
     }
 
     setFieldErrors(errs);
@@ -53,7 +53,7 @@ export function EmailChangeSection() {
       setFieldErrors({});
       setSuccessMsg(
         res.message ||
-          `Đã gửi liên kết xác nhận đến ${res.user.pending_email_change?.pending_email ?? trimmedEmail}. Vui lòng mở liên kết trong email để hoàn tất đổi địa chỉ email.`,
+          `A verification link has been sent to ${res.user.pending_email_change?.pending_email ?? trimmedEmail}. Open the link in the email to complete the address change.`,
       );
     } catch (err) {
       const mappedFields = extractFieldErrors(err);
@@ -82,7 +82,7 @@ export function EmailChangeSection() {
     try {
       const updatedUser = await cancelEmailChange();
       setUserDirectly(updatedUser);
-      setSuccessMsg('Đã hủy yêu cầu đổi địa chỉ email đang chờ xác nhận.');
+      setSuccessMsg('Pending email address change request canceled.');
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -94,9 +94,9 @@ export function EmailChangeSection() {
     <Card id="email-change">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="section-title mb-0">Đổi địa chỉ email</h2>
+          <h2 className="section-title mb-0">Change email address</h2>
           <p className="text-sm text-muted mt-1 mb-0">
-            Email đăng nhập hiện tại: <strong className="text-primary">{user.email}</strong>
+            Current sign-in email: <strong className="text-primary">{user.email}</strong>
           </p>
         </div>
       </div>
@@ -114,13 +114,13 @@ export function EmailChangeSection() {
               disabled={submitting}
               onClick={() => void handleCancelPending()}
             >
-              Hủy yêu cầu
+              Cancel request
             </Button>
           }
         >
-          Đang chờ xác nhận đổi sang email <strong>{pending.pending_email}</strong> (hết hạn lúc{' '}
-          <span className="tabular-nums">{formatEventDateTime(pending.expires_at)}</span>). Hãy mở
-          liên kết trong hộp thư mới và xác nhận khi đang đăng nhập tài khoản này.
+          Waiting for confirmation to change to <strong>{pending.pending_email}</strong> (expires{' '}
+          <span className="tabular-nums">{formatEventDateTime(pending.expires_at)}</span>). Open the
+          link in your new inbox and confirm while signed in to this account.
         </Alert>
       ) : null}
 
@@ -135,13 +135,13 @@ export function EmailChangeSection() {
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          label="Địa chỉ email mới"
+          label="New email address"
           required
-          placeholder="email.moi@example.com"
+          placeholder="new.email@example.com"
           hint={
             pending
-              ? 'Gửi yêu cầu mới sẽ thay thế yêu cầu đang chờ xác nhận hiện tại.'
-              : 'Chúng tôi sẽ gửi liên kết xác nhận đến hộp thư mới trước khi thay đổi có hiệu lực.'
+              ? 'Submitting a new request will replace the current pending request.'
+              : 'We will send a verification link to the new inbox before the change takes effect.'
           }
           value={newEmail}
           onChange={(e) => setNewEmail(e.target.value)}
@@ -152,7 +152,7 @@ export function EmailChangeSection() {
           id="email-change-current-password"
           type="password"
           autoComplete="current-password"
-          label="Mật khẩu hiện tại"
+          label="Current password"
           required
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
@@ -161,7 +161,7 @@ export function EmailChangeSection() {
 
         <div className="flex justify-end">
           <Button type="submit" loading={submitting} disabled={cancelling}>
-            Gửi liên kết xác nhận
+            Send verification link
           </Button>
         </div>
       </form>

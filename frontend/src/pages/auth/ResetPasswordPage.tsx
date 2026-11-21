@@ -24,10 +24,10 @@ export function ResetPasswordPage() {
     e.preventDefault();
     setErrorMsg(null);
     const errs: Record<string, string> = {};
-    if (!token.trim()) errs.token = 'Thiếu mã xác thực đặt lại mật khẩu.';
+    if (!token.trim()) errs.token = 'Password reset token is required.';
     const pwErr = validatePassword(password);
     if (pwErr) errs.password = pwErr;
-    if (password !== confirmPassword) errs.confirmPassword = 'Mật khẩu xác nhận không khớp.';
+    if (password !== confirmPassword) errs.confirmPassword = 'Passwords do not match.';
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
 
@@ -50,18 +50,18 @@ export function ResetPasswordPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Đặt lại mật khẩu
+        <h1 className="page-title text-2xl!">
+          Reset password
         </h1>
 
         {done ? (
           <>
             <Alert tone="success" className="mt-4">
-              Mật khẩu đã được cập nhật thành công. Vui lòng đăng nhập lại bằng mật khẩu mới.
+              Your password has been updated. Sign in again with your new password.
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                Đi đến Đăng nhập
+                Go to sign in
               </Link>
             </div>
           </>
@@ -72,7 +72,7 @@ export function ResetPasswordPage() {
             {!tokenFromUrl ? (
               <TextInput
                 id="reset-token"
-                label="Mã đặt lại mật khẩu"
+                label="Password reset token"
                 required
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
@@ -84,19 +84,19 @@ export function ResetPasswordPage() {
               id="reset-password"
               type="password"
               autoComplete="new-password"
-              label="Mật khẩu mới"
+              label="New password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               error={fieldErrors.password}
-              hint="Tối thiểu 12 ký tự."
+              hint="At least 12 characters."
             />
 
             <TextInput
               id="reset-confirm-password"
               type="password"
               autoComplete="new-password"
-              label="Xác nhận mật khẩu mới"
+              label="Confirm new password"
               required
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
@@ -104,7 +104,7 @@ export function ResetPasswordPage() {
             />
 
             <Button type="submit" loading={submitting}>
-              Cập nhật mật khẩu
+              Update password
             </Button>
           </form>
         )}

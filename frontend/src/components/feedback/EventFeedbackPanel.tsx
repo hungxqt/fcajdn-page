@@ -22,7 +22,7 @@ import '../../styles/feedback.css';
 export const EVENT_FEEDBACK_COMMENT_MAX = 2000;
 export const SESSION_FEEDBACK_COMMENT_MAX = 1000;
 export const SESSION_FEEDBACK_PRIVACY_NOTICE =
-  'Nhận xét cho từng bài nói được gửi ẩn danh tới diễn giả và hiển thị cho Ban tổ chức.';
+  'Comments on each session are sent anonymously to the speaker and are visible to organizers.';
 
 interface SessionDraftState {
   rating: number | null;
@@ -41,20 +41,20 @@ function formatUnavailableNotice(
     case 'window_closed':
     case 'feedback_window_closed':
       return closesAt
-        ? `Thời hạn gửi và chỉnh sửa đánh giá đã đóng lúc ${formatEventDateTime(closesAt)}. Bạn vẫn có thể xem lại các đánh giá đã gửi.`
-        : 'Thời hạn gửi và chỉnh sửa đánh giá đã kết thúc. Bạn vẫn có thể xem lại các đánh giá đã gửi.';
+        ? `The deadline to submit and edit feedback passed at ${formatEventDateTime(closesAt)}. You can still review the feedback you submitted.`
+        : 'The deadline to submit and edit feedback has passed. You can still review the feedback you submitted.';
     case 'attendance_required_for_feedback':
-      return 'Sự kiện này yêu cầu xác nhận check-in tham dự để gửi đánh giá.';
+      return 'This event requires check-in to submit feedback.';
     case 'event_not_ended':
-      return 'Cổng đánh giá sẽ mở ngay khi sự kiện kết thúc.';
+      return 'Feedback opens as soon as the event ends.';
     case 'event_cancelled':
-      return 'Sự kiện đã bị hủy nên không nhận đánh giá.';
+      return 'This event was canceled, so feedback is not accepted.';
     case 'feedback_ineligible':
-      return 'Chỉ người tham dự đã được xác nhận chỗ mới có thể gửi đánh giá cho sự kiện này.';
+      return 'Only attendees with a confirmed spot can submit feedback for this event.';
     default:
       return closesAt
-        ? `Cổng gửi và chỉnh sửa đánh giá hiện đã đóng (hạn cuối: ${formatEventDateTime(closesAt)}).`
-        : 'Hiện không thể gửi hoặc chỉnh sửa đánh giá cho sự kiện này.';
+        ? `Feedback submission and editing is closed (deadline: ${formatEventDateTime(closesAt)}).`
+        : 'You cannot submit or edit feedback for this event right now.';
   }
 }
 
@@ -206,16 +206,16 @@ export function EventFeedbackPanel({
     setOverallSuccess(null);
 
     if (overallRating === null || overallRating < 1 || overallRating > 5) {
-      setOverallRatingError('Vui lòng chọn mức đánh giá từ 1 đến 5 sao.');
+      setOverallRatingError('Select a rating from 1 to 5 stars.');
       return;
     }
     if (overallComment.includes('\0')) {
-      setOverallCommentError('Nhận xét chứa ký tự không hợp lệ.');
+      setOverallCommentError('Comment contains invalid characters.');
       return;
     }
     const trimmed = overallComment.trim();
     if (countChars(trimmed) > EVENT_FEEDBACK_COMMENT_MAX) {
-      setOverallCommentError(`Nhận xét sự kiện tối đa ${EVENT_FEEDBACK_COMMENT_MAX} ký tự.`);
+      setOverallCommentError(`Event comment must be no more than ${EVENT_FEEDBACK_COMMENT_MAX} characters.`);
       return;
     }
 
@@ -237,7 +237,7 @@ export function EventFeedbackPanel({
       setOverallRating(saved.overall_rating);
       setOverallComment(saved.comment ?? '');
       setOverallSuccess(
-        wasUpdate ? 'Đã cập nhật đánh giá sự kiện của bạn.' : 'Cảm ơn bạn đã gửi đánh giá sự kiện!',
+        wasUpdate ? 'Your event feedback was updated.' : 'Thank you for submitting your event feedback.',
       );
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -270,17 +270,17 @@ export function EventFeedbackPanel({
     });
 
     if (draft.rating === null || draft.rating < 1 || draft.rating > 5) {
-      patchSessionDraft(subId, { ratingError: 'Vui lòng chọn mức đánh giá từ 1 đến 5 sao.' });
+      patchSessionDraft(subId, { ratingError: 'Select a rating from 1 to 5 stars.' });
       return;
     }
     if (draft.comment.includes('\0')) {
-      patchSessionDraft(subId, { commentError: 'Nhận xét chứa ký tự không hợp lệ.' });
+      patchSessionDraft(subId, { commentError: 'Comment contains invalid characters.' });
       return;
     }
     const trimmed = draft.comment.trim();
     if (countChars(trimmed) > SESSION_FEEDBACK_COMMENT_MAX) {
       patchSessionDraft(subId, {
-        commentError: `Nhận xét phiên trình bày tối đa ${SESSION_FEEDBACK_COMMENT_MAX} ký tự.`,
+        commentError: `Session comment must be no more than ${SESSION_FEEDBACK_COMMENT_MAX} characters.`,
       });
       return;
     }
@@ -322,8 +322,8 @@ export function EventFeedbackPanel({
         commentError: null,
         submitError: null,
         submitSuccess: wasUpdate
-          ? 'Đã cập nhật đánh giá phiên trình bày.'
-          : 'Đã gửi đánh giá cho phiên trình bày.',
+          ? 'Session feedback updated.'
+          : 'Session feedback submitted.',
       });
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -351,7 +351,7 @@ export function EventFeedbackPanel({
   if (loading && !state) {
     return (
       <Card id="feedback">
-        <LoadingState label="Đang tải biểu mẫu đánh giá sự kiện..." />
+        <LoadingState label="Loading feedback form…" />
       </Card>
     );
   }
@@ -361,14 +361,14 @@ export function EventFeedbackPanel({
       <Card id="feedback">
         <Alert
           tone="destructive"
-          title="Không tải được thông tin đánh giá"
+          title="Could not load feedback"
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadMyFeedback()}>
-              Thử lại
+              Try again
             </Button>
           }
         >
-          {loadError || 'Không thể tải trạng thái đánh giá sự kiện.'}
+          {loadError || 'Could not load the event feedback status.'}
         </Alert>
       </Card>
     );
@@ -380,18 +380,18 @@ export function EventFeedbackPanel({
     <Card id="feedback">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="section-title mb-1">Đánh giá sự kiện &amp; Phiên trình bày</h2>
+          <h2 className="section-title mb-1">Event &amp; session feedback</h2>
           <p className="text-sm text-subtle m-0">
-            Chia sẻ phản hồi để Ban tổ chức và các diễn giả cải thiện chất lượng những buổi chia sẻ
-            tiếp theo.
+            Share your feedback to help organizers and speakers improve future
+            sessions.
           </p>
         </div>
         {state.can_submit ? (
           <Badge tone="outline" className="tabular-nums">
-            Hạn đánh giá: {formatEventDateTime(state.closes_at)}
+            Feedback deadline: {formatEventDateTime(state.closes_at)}
           </Badge>
         ) : (
-          <Badge tone="neutral">Chế độ chỉ xem</Badge>
+          <Badge tone="neutral">View only</Badge>
         )}
       </div>
 
@@ -402,7 +402,7 @@ export function EventFeedbackPanel({
       ) : null}
 
       <div className="mt-5">
-        <h3 className="card-subtitle">Đánh giá chung về sự kiện</h3>
+        <h3 className="card-subtitle">Overall event feedback</h3>
 
         {overallSuccess ? (
           <Alert tone="success" className="mb-3">
@@ -418,7 +418,7 @@ export function EventFeedbackPanel({
         {state.can_submit ? (
           <form className="form-stack" onSubmit={handleSubmitOverall} noValidate>
             <StarRatingInput
-              legend="Mức độ hài lòng chung về sự kiện"
+              legend="Overall satisfaction with the event"
               name={`overall-rating-${eventId}`}
               value={overallRating}
               disabled={submittingEvent}
@@ -431,14 +431,14 @@ export function EventFeedbackPanel({
 
             <TextareaField
               id={`event-feedback-comment-${eventId}`}
-              label="Nhận xét về sự kiện (tùy chọn)"
+              label="Event comment (optional)"
               rows={3}
               maxLength={EVENT_FEEDBACK_COMMENT_MAX}
-              placeholder="Tổ chức, nội dung chương trình, không gian trao đổi..."
+              placeholder="Organization, agenda content, networking space…"
               value={overallComment}
               disabled={submittingEvent}
               error={overallCommentError ?? undefined}
-              hint={`Không bắt buộc · tối đa ${EVENT_FEEDBACK_COMMENT_MAX} ký tự (${trimmedOverallCount}/${EVENT_FEEDBACK_COMMENT_MAX}).`}
+              hint={`Optional · no more than ${EVENT_FEEDBACK_COMMENT_MAX} characters (${trimmedOverallCount}/${EVENT_FEEDBACK_COMMENT_MAX}).`}
               onChange={(e) => {
                 setOverallComment(e.target.value);
                 if (overallCommentError) setOverallCommentError(null);
@@ -452,7 +452,7 @@ export function EventFeedbackPanel({
                 loading={submittingEvent}
                 disabled={submittingEvent}
               >
-                {state.event_feedback ? 'Cập nhật đánh giá' : 'Gửi đánh giá'}
+                {state.event_feedback ? 'Update feedback' : 'Submit feedback'}
               </Button>
             </div>
           </form>
@@ -461,28 +461,28 @@ export function EventFeedbackPanel({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <Badge tone="ink" className="tabular-nums">
                 <Star size={12} aria-hidden="true" />
-                <span>Đã đánh giá: {state.event_feedback.overall_rating}/5 sao</span>
+                <span>Rated: {state.event_feedback.overall_rating}/5 stars</span>
               </Badge>
               <span className="text-xs text-subtle tabular-nums">
-                Cập nhật lúc {formatEventDateTime(state.event_feedback.updated_at)}
+                Updated at {formatEventDateTime(state.event_feedback.updated_at)}
               </span>
             </div>
             {state.event_feedback.comment ? (
               <p className="feedback-comment-text">{state.event_feedback.comment}</p>
             ) : (
-              <p className="text-xs text-subtle m-0">Không kèm nhận xét văn bản.</p>
+              <p className="text-xs text-subtle m-0">No written comment.</p>
             )}
           </div>
         ) : (
           <p className="text-sm text-subtle m-0">
-            Bạn chưa gửi đánh giá chung cho sự kiện này.
+            You have not submitted overall feedback for this event.
           </p>
         )}
       </div>
 
       {sessions.length > 0 ? (
         <div className="mt-6 pt-2 border-top-hairline">
-          <h3 className="card-subtitle mb-1">Đánh giá từng phiên trình bày</h3>
+          <h3 className="card-subtitle mb-1">Session feedback</h3>
           <p className="text-xs text-subtle m-0 mb-3">{SESSION_FEEDBACK_PRIVACY_NOTICE}</p>
 
           <div className="flex flex-col gap-3">
@@ -499,20 +499,20 @@ export function EventFeedbackPanel({
                     <div>
                       <div className="font-semibold">{item.topic_title}</div>
                       <div className="text-xs text-muted mt-1">
-                        Diễn giả: {item.speaker.name}
+                        Speaker: {item.speaker.name}
                       </div>
                     </div>
                     {saved ? (
                       <Badge tone="ink" className="tabular-nums">
                         <Star size={12} aria-hidden="true" />
-                        <span>Đã chấm {saved.rating}/5 sao</span>
+                        <span>Rated {saved.rating}/5 stars</span>
                       </Badge>
                     ) : null}
                   </div>
 
                   {isOwnSession ? (
                     <p className="text-xs text-subtle m-0">
-                      Bạn là diễn giả của phiên trình bày này nên không thể tự đánh giá.
+                      You are the speaker for this session, so you cannot rate it.
                     </p>
                   ) : state.can_submit ? (
                     <form
@@ -528,7 +528,7 @@ export function EventFeedbackPanel({
                       ) : null}
 
                       <StarRatingInput
-                        legend={`Đánh giá phiên: ${item.topic_title}`}
+                        legend={`Session rating: ${item.topic_title}`}
                         name={`session-rating-${item.submission_id}`}
                         value={draft.rating}
                         disabled={isSubmittingSession}
@@ -543,14 +543,14 @@ export function EventFeedbackPanel({
 
                       <TextareaField
                         id={`session-feedback-comment-${item.submission_id}`}
-                        label={`Nhận xét cho phiên "${item.topic_title}" (tùy chọn)`}
+                        label={`Comment on session "${item.topic_title}" (optional)`}
                         rows={2}
                         maxLength={SESSION_FEEDBACK_COMMENT_MAX}
-                        placeholder="Điểm hữu ích hoặc góp ý xây dựng cho diễn giả..."
+                        placeholder="Helpful points or constructive suggestions for the speaker…"
                         value={draft.comment}
                         disabled={isSubmittingSession}
                         error={draft.commentError ?? undefined}
-                        hint={`Không bắt buộc · tối đa ${SESSION_FEEDBACK_COMMENT_MAX} ký tự (${trimmedSessionChars}/${SESSION_FEEDBACK_COMMENT_MAX}).`}
+                        hint={`Optional · no more than ${SESSION_FEEDBACK_COMMENT_MAX} characters (${trimmedSessionChars}/${SESSION_FEEDBACK_COMMENT_MAX}).`}
                         onChange={(e) =>
                           patchSessionDraft(item.submission_id, {
                             comment: e.target.value,
@@ -567,7 +567,7 @@ export function EventFeedbackPanel({
                           loading={isSubmittingSession}
                           disabled={isSubmittingSession}
                         >
-                          {saved ? 'Cập nhật đánh giá phiên' : 'Gửi đánh giá phiên'}
+                          {saved ? 'Update session rating' : 'Submit session rating'}
                         </Button>
                       </div>
                     </form>
@@ -576,12 +576,12 @@ export function EventFeedbackPanel({
                       {saved.comment ? (
                         <p className="feedback-comment-text">{saved.comment}</p>
                       ) : (
-                        <p className="text-xs text-subtle m-0">Không kèm nhận xét văn bản.</p>
+                        <p className="text-xs text-subtle m-0">No written comment.</p>
                       )}
                     </div>
                   ) : (
                     <p className="text-xs text-subtle m-0">
-                      Chưa gửi đánh giá cho phiên trình bày này.
+                      No feedback submitted for this session yet.
                     </p>
                   )}
                 </div>

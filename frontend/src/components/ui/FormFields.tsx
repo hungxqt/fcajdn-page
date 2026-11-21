@@ -1,4 +1,9 @@
 import type { InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { Input } from './Input';
+import { Label } from './Label';
+import { NativeSelect } from './NativeSelect';
+import { Textarea } from './Textarea';
+import { cn } from '@/lib/utils';
 
 interface FieldWrapperProps {
   id: string;
@@ -11,19 +16,23 @@ interface FieldWrapperProps {
 
 export function Field({ id, label, error, hint, required, children }: FieldWrapperProps) {
   return (
-    <div className="field">
-      <label className="field-label" htmlFor={id}>
+    <div className="flex flex-col gap-1" data-slot="field">
+      <Label htmlFor={id}>
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
-      </label>
+      </Label>
       {children}
       {hint && !error ? (
-        <span id={`${id}-hint`} className="field-hint">
+        <span id={`${id}-hint`} className="text-xs leading-body-sm text-text-subtle">
           {hint}
         </span>
       ) : null}
       {error ? (
-        <span id={`${id}-error`} className="field-error" role="alert">
+        <span
+          id={`${id}-error`}
+          className="text-xs font-medium leading-body-sm text-status-error-text"
+          role="alert"
+        >
           {error}
         </span>
       ) : null}
@@ -44,7 +53,6 @@ export function TextInput({
   error,
   hint,
   required,
-  className = '',
   'aria-describedby': ariaDescribedBy,
   ...rest
 }: TextInputProps) {
@@ -54,12 +62,11 @@ export function TextInput({
       .join(' ') || undefined;
   return (
     <Field id={id} label={label} error={error} hint={hint} required={required}>
-      <input
+      <Input
         id={id}
         required={required}
         aria-invalid={Boolean(error) || undefined}
         aria-describedby={describedBy}
-        className={`input ${error ? 'input-error' : ''} ${className}`.trim()}
         {...rest}
       />
     </Field>
@@ -79,7 +86,6 @@ export function TextareaField({
   error,
   hint,
   required,
-  className = '',
   'aria-describedby': ariaDescribedBy,
   ...rest
 }: TextareaFieldProps) {
@@ -89,12 +95,11 @@ export function TextareaField({
       .join(' ') || undefined;
   return (
     <Field id={id} label={label} error={error} hint={hint} required={required}>
-      <textarea
+      <Textarea
         id={id}
         required={required}
         aria-invalid={Boolean(error) || undefined}
         aria-describedby={describedBy}
-        className={`textarea ${error ? 'input-error' : ''} ${className}`.trim()}
         {...rest}
       />
     </Field>
@@ -115,8 +120,8 @@ export function SelectField({
   error,
   hint,
   required,
-  className = '',
   children,
+  className,
   'aria-describedby': ariaDescribedBy,
   ...rest
 }: SelectFieldProps) {
@@ -126,16 +131,16 @@ export function SelectField({
       .join(' ') || undefined;
   return (
     <Field id={id} label={label} error={error} hint={hint} required={required}>
-      <select
+      <NativeSelect
         id={id}
         required={required}
         aria-invalid={Boolean(error) || undefined}
         aria-describedby={describedBy}
-        className={`select ${error ? 'input-error' : ''} ${className}`.trim()}
+        className={cn('w-full', className)}
         {...rest}
       >
         {children}
-      </select>
+      </NativeSelect>
     </Field>
   );
 }

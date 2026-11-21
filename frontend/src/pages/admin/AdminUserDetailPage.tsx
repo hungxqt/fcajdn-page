@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -11,38 +11,43 @@ import {
   ShieldAlert,
   ShieldCheck,
   UserX,
-} from 'lucide-react';
-import { ManualEmailModal } from '../../components/admin/ManualEmailModal';
+} from "lucide-react";
+import { AdminPage } from "../../components/admin/AdminPage";
+import { ManualEmailModal } from "../../components/admin/ManualEmailModal";
 import {
   UserAttendanceHistoryCard,
   UserParticipationSummary,
-} from '../../components/admin/UserParticipationSummary';
-import { UserRoleStatusCard } from '../../components/admin/UserRoleStatusCard';
-import { UserVerificationSection } from '../../components/admin/UserVerificationSection';
-import { VerifyAccountModal } from '../../components/admin/VerifyAccountModal';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
-import { Badge, Card } from '../../components/ui/Card';
-import { EmptyState, LoadingState } from '../../components/ui/Feedback';
-import { UserAvatar } from '../../components/ui/UserAvatar';
-import { useAuth } from '../../context/AuthContext';
+} from "../../components/admin/UserParticipationSummary";
+import { UserRoleStatusCard } from "../../components/admin/UserRoleStatusCard";
+import { UserVerificationSection } from "../../components/admin/UserVerificationSection";
+import { VerifyAccountModal } from "../../components/admin/VerifyAccountModal";
+import { Alert } from "../../components/ui/Alert";
+import { buttonVariants, Button } from "../../components/ui/Button";
+import { Badge, Card } from "../../components/ui/Card";
+import { EmptyState, LoadingState } from "../../components/ui/Feedback";
+import { UserAvatar } from "../../components/ui/UserAvatar";
+import { useAuth } from "../../context/AuthContext";
 import {
   getVerificationMethod,
   getVerificationTimestamp,
   isAccountVerified,
   validateVerifyReason,
-} from '../../lib/accountVerification';
-import { ApiError, apiFetch, getAdminEmailOwnershipSettings } from '../../lib/api';
-import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { formatEventDateTime } from '../../lib/format';
-import { countChars } from '../../lib/validation';
+} from "../../lib/accountVerification";
+import {
+  ApiError,
+  apiFetch,
+  getAdminEmailOwnershipSettings,
+} from "../../lib/api";
+import { extractFieldErrors, getFriendlyErrorMessage } from "../../lib/errors";
+import { formatEventDateTime } from "../../lib/format";
+import { countChars } from "../../lib/validation";
 import type {
   AdminEmailOwnershipSettingsView,
   AdminUserDetailView,
   AdminUserView,
   AdminVerifyAccountResult,
   UserRole,
-} from '../../types/api';
+} from "../../types/api";
 
 export function AdminUserDetailPage() {
   const { userId } = useParams<{ userId: string }>();
@@ -57,20 +62,25 @@ export function AdminUserDetailPage() {
   const [roleBusy, setRoleBusy] = useState(false);
 
   const [verifyOpen, setVerifyOpen] = useState(false);
-  const [verifyReason, setVerifyReason] = useState('');
-  const [verifyReasonError, setVerifyReasonError] = useState<string | null>(null);
-  const [verifySubmitError, setVerifySubmitError] = useState<string | null>(null);
+  const [verifyReason, setVerifyReason] = useState("");
+  const [verifyReasonError, setVerifyReasonError] = useState<string | null>(
+    null,
+  );
+  const [verifySubmitError, setVerifySubmitError] = useState<string | null>(
+    null,
+  );
   const [verifyBusy, setVerifyBusy] = useState(false);
 
   const [suspendOpen, setSuspendOpen] = useState(false);
-  const [suspendReason, setSuspendReason] = useState('');
-  const [suspendReasonError, setSuspendReasonError] = useState<string | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [suspendReasonError, setSuspendReasonError] = useState<string | null>(
+    null,
+  );
   const [statusBusy, setStatusBusy] = useState(false);
   const [manualEmailOpen, setManualEmailOpen] = useState(false);
 
-  const [policySettings, setPolicySettings] = useState<AdminEmailOwnershipSettingsView | null>(
-    null,
-  );
+  const [policySettings, setPolicySettings] =
+    useState<AdminEmailOwnershipSettingsView | null>(null);
   const [policyError, setPolicyError] = useState<string | null>(null);
 
   const reqSeqRef = useRef(0);
@@ -99,7 +109,7 @@ export function AdminUserDetailPage() {
         }
         setDetail(res);
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
         if (
           signal?.aborted ||
           reqId !== reqSeqRef.current ||
@@ -138,7 +148,7 @@ export function AdminUserDetailPage() {
           setPolicyError(null);
         }
       } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (err instanceof DOMException && err.name === "AbortError") return;
         if (!controller.signal.aborted) {
           setPolicyError(getFriendlyErrorMessage(err));
         }
@@ -156,14 +166,14 @@ export function AdminUserDetailPage() {
       const updated = await apiFetch<AdminUserView>(
         `/api/v1/admin/users/${encodeURIComponent(detail.id)}/role`,
         {
-          method: 'PATCH',
+          method: "PATCH",
           body: { role: nextRole },
         },
       );
       mutationSeqRef.current += 1;
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
       setActionSuccess(
-        `Đã đổi vai trò của ${updated.name} thành ${updated.role === 'admin' ? 'Admin' : 'User'}.`,
+        `Changed role for ${updated.name} to ${updated.role === "admin" ? "Admin" : "User"}.`,
       );
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -174,7 +184,7 @@ export function AdminUserDetailPage() {
 
   const openVerifyModal = (trigger: HTMLButtonElement | null) => {
     verifyTriggerRef.current = trigger;
-    setVerifyReason('');
+    setVerifyReason("");
     setVerifyReasonError(null);
     setVerifySubmitError(null);
     setVerifyOpen(true);
@@ -211,7 +221,7 @@ export function AdminUserDetailPage() {
       const result = await apiFetch<AdminVerifyAccountResult>(
         `/api/v1/admin/users/${encodeURIComponent(detail.id)}/verify-account`,
         {
-          method: 'POST',
+          method: "POST",
           body: {
             confirm: true,
             ...(trimmedReason ? { reason: trimmedReason } : {}),
@@ -225,12 +235,15 @@ export function AdminUserDetailPage() {
           ? {
               ...prev,
               ...result,
-              verification_audit: result.verification_audit ?? prev.verification_audit ?? null,
+              verification_audit:
+                result.verification_audit ?? prev.verification_audit ?? null,
             }
           : null,
       );
       setVerifyOpen(false);
-      setActionSuccess(`Đã xác minh tài khoản cho ${result.name} (${result.email}).`);
+      setActionSuccess(
+        `Verified account for ${result.name} (${result.email}).`,
+      );
       window.setTimeout(() => {
         headingRef.current?.focus();
       }, 0);
@@ -259,15 +272,15 @@ export function AdminUserDetailPage() {
     if (!detail) return;
     const trimmed = suspendReason.trim();
     if (!trimmed) {
-      setSuspendReasonError('Vui lòng nhập lý do khóa tài khoản.');
+      setSuspendReasonError("Enter a reason for suspending the account.");
       return;
     }
-    if (suspendReason.includes('\0')) {
-      setSuspendReasonError('Lý do chứa ký tự không hợp lệ.');
+    if (suspendReason.includes("\0")) {
+      setSuspendReasonError("Reason contains invalid characters.");
       return;
     }
     if (countChars(trimmed) > 1000) {
-      setSuspendReasonError('Lý do khóa tài khoản tối đa 1000 ký tự.');
+      setSuspendReasonError("Suspension reason must be no more than 1000 characters.");
       return;
     }
 
@@ -279,15 +292,15 @@ export function AdminUserDetailPage() {
       const updated = await apiFetch<AdminUserView>(
         `/api/v1/admin/users/${encodeURIComponent(detail.id)}/suspend`,
         {
-          method: 'POST',
+          method: "POST",
           body: { reason: trimmed },
         },
       );
       mutationSeqRef.current += 1;
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
       setSuspendOpen(false);
-      setSuspendReason('');
-      setActionSuccess(`Đã tạm khóa tài khoản ${updated.name}.`);
+      setSuspendReason("");
+      setActionSuccess(`Suspended account for ${updated.name}.`);
     } catch (err) {
       setSuspendReasonError(getFriendlyErrorMessage(err));
     } finally {
@@ -304,12 +317,12 @@ export function AdminUserDetailPage() {
       const updated = await apiFetch<AdminUserView>(
         `/api/v1/admin/users/${encodeURIComponent(detail.id)}/reactivate`,
         {
-          method: 'POST',
+          method: "POST",
         },
       );
       mutationSeqRef.current += 1;
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
-      setActionSuccess(`Đã mở khóa tài khoản ${updated.name}.`);
+      setActionSuccess(`Reactivated account for ${updated.name}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
     } finally {
@@ -318,22 +331,33 @@ export function AdminUserDetailPage() {
   };
 
   if (loading && !detail) {
-    return <LoadingState label="Đang tải chi tiết tài khoản..." />;
+    return <LoadingState label="Loading account details..." />;
   }
 
   if (loadError) {
     return (
-      <div className="flex flex-col gap-4">
-        <Link to="/admin/users" className="btn btn-outline btn-sm w-fit">
+      <div className="ui-flex-col ui-gap-4">
+        <Link
+          to="/admin/users"
+          className={buttonVariants({
+            variant: "outline",
+            size: "sm",
+            className: "w-fit",
+          })}
+        >
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Quay lại danh sách người dùng</span>
+          <span>Back to users</span>
         </Link>
         <Alert
           tone="destructive"
-          title="Không tải được chi tiết tài khoản"
+          title="Could not load account details"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void loadDetail()}>
-              Thử lại
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void loadDetail()}
+            >
+              Try again
             </Button>
           }
         >
@@ -344,36 +368,40 @@ export function AdminUserDetailPage() {
   }
 
   if (!detail) {
-    return <EmptyState title="Không tìm thấy người dùng" />;
+    return <EmptyState title="User not found" />;
   }
 
   const isSelf = currentUser?.id === detail.id;
-  const isDeactivated = detail.status === 'deactivated';
+  const isDeactivated = detail.status === "deactivated";
   const isViewerActiveAdmin =
-    currentUser?.role === 'admin' &&
-    currentUser.status !== 'suspended' &&
-    currentUser.status !== 'deactivated';
+    currentUser?.role === "admin" &&
+    currentUser.status !== "suspended" &&
+    currentUser.status !== "deactivated";
   const verified = isAccountVerified(detail);
   const verificationMethod = getVerificationMethod(detail);
   const verifiedAt = getVerificationTimestamp(detail);
-  const ownershipProven = detail.email_ownership?.status === 'proven';
-  const canVerifyManually = !verified && isViewerActiveAdmin && !isSelf && !isDeactivated;
-  const canChangeStatus = !isSelf && !isDeactivated && detail.role !== 'admin';
+  const ownershipProven = detail.email_ownership?.status === "proven";
+  const canVerifyManually =
+    !verified && isViewerActiveAdmin && !isSelf && !isDeactivated;
+  const canChangeStatus = !isSelf && !isDeactivated && detail.role !== "admin";
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link to="/admin/users" className="btn btn-outline btn-sm">
+    <AdminPage>
+      <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
+        <Link
+          to="/admin/users"
+          className={buttonVariants({ variant: "outline", size: "sm" })}
+        >
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Quay lại danh sách người dùng</span>
+          <span>Back to users</span>
         </Link>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
           <Link
             to={`/admin/audit-logs?target_type=user&target_id=${encodeURIComponent(detail.id)}`}
-            className="btn btn-outline btn-sm"
+            className={buttonVariants({ variant: "outline", size: "sm" })}
           >
             <ScrollText size={14} aria-hidden="true" />
-            <span>Xem nhật ký quản trị</span>
+            <span>View audit log</span>
           </Link>
           <Button
             variant="outline"
@@ -381,7 +409,7 @@ export function AdminUserDetailPage() {
             onClick={() => setManualEmailOpen(true)}
           >
             <MailPlus size={14} aria-hidden="true" />
-            <span>Gửi email thủ công</span>
+            <span>Send email manually</span>
           </Button>
           {canVerifyManually ? (
             <Button
@@ -390,7 +418,7 @@ export function AdminUserDetailPage() {
               onClick={(e) => openVerifyModal(e.currentTarget)}
             >
               <ShieldCheck size={15} aria-hidden="true" />
-              <span>Xác minh tài khoản</span>
+              <span>Verify account</span>
             </Button>
           ) : null}
         </div>
@@ -400,8 +428,8 @@ export function AdminUserDetailPage() {
       {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
 
       <Card>
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
+        <div className="min-w-0">
+          <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start">
             <UserAvatar
               avatar={detail.avatar ?? null}
               name={detail.name}
@@ -409,55 +437,61 @@ export function AdminUserDetailPage() {
               userId={detail.id}
               decorative
             />
-            <div className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="ui-flex-col ui-gap-2 min-w-0">
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <h1
                   ref={headingRef}
                   tabIndex={-1}
-                  className="page-title page-title-md outline-none"
+                  className="ui-m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong outline-none sm:text-5xl"
                 >
                   {detail.name}
                 </h1>
-                {isSelf ? <Badge tone="neutral">Bạn</Badge> : null}
+                {isSelf ? <Badge tone="neutral">You</Badge> : null}
               </div>
-              <div className="text-sm text-muted">{detail.email}</div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Badge tone={detail.role === 'admin' ? 'ink' : 'neutral'}>
-                  Vai trò: {detail.role === 'admin' ? 'Admin' : 'User'}
+              <div className="break-all text-sm text-text-muted">
+                {detail.email}
+              </div>
+              <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+                <Badge tone={detail.role === "admin" ? "ink" : "neutral"}>
+                  Role: {detail.role === "admin" ? "Admin" : "User"}
                 </Badge>
                 <Badge
                   tone={
-                    detail.status === 'active'
-                      ? 'outline'
-                      : detail.status === 'deactivated'
-                        ? 'neutral'
-                        : 'destructive'
+                    detail.status === "active"
+                      ? "outline"
+                      : detail.status === "deactivated"
+                        ? "neutral"
+                        : "destructive"
                   }
                 >
-                  {detail.status === 'active' ? (
+                  {detail.status === "active" ? (
                     <CheckCircle2 size={13} aria-hidden="true" />
-                  ) : detail.status === 'deactivated' ? (
+                  ) : detail.status === "deactivated" ? (
                     <UserX size={13} aria-hidden="true" />
                   ) : (
                     <Lock size={13} aria-hidden="true" />
                   )}
                   <span>
-                    {detail.status === 'active'
-                      ? 'Đang hoạt động'
-                      : detail.status === 'deactivated'
-                        ? 'Đã đóng'
-                        : 'Tạm khóa'}
+                    {detail.status === "active"
+                      ? "Active"
+                      : detail.status === "deactivated"
+                        ? "Deactivated"
+                        : "Suspended"}
                   </span>
                 </Badge>
-                <Badge tone={verified ? 'ink' : 'neutral'}>
+                <Badge tone={verified ? "ink" : "neutral"}>
                   {verified ? (
                     <ShieldCheck size={13} aria-hidden="true" />
                   ) : (
                     <ShieldAlert size={13} aria-hidden="true" />
                   )}
-                  <span>{verified ? 'Đã xác minh tài khoản' : 'Chưa xác minh tài khoản'}</span>
+                  <span>
+                    {verified
+                      ? "Account verified"
+                      : "Account not verified"}
+                  </span>
                 </Badge>
-                <Badge tone={ownershipProven ? 'ink' : 'outline'}>
+                <Badge tone={ownershipProven ? "ink" : "outline"}>
                   {ownershipProven ? (
                     <MailCheck size={13} aria-hidden="true" />
                   ) : (
@@ -465,47 +499,58 @@ export function AdminUserDetailPage() {
                   )}
                   <span>
                     {ownershipProven
-                      ? 'Đã chứng minh sở hữu hộp thư'
-                      : 'Chưa chứng minh sở hữu hộp thư'}
+                      ? "Email ownership verified"
+                      : "Email ownership not verified"}
                   </span>
                 </Badge>
               </div>
-              <div className="flex flex-wrap gap-4 text-xs text-muted tabular-nums mt-1">
-                <span>Ngày tạo: {formatEventDateTime(detail.created_at)}</span>
+              <div className="ui-flex ui-flex-wrap ui-gap-4 text-xs text-text-muted tabular-nums">
+                <span>Created: {formatEventDateTime(detail.created_at)}</span>
                 <span>
-                  Đăng nhập gần nhất:{' '}
-                  {detail.last_login_at ? formatEventDateTime(detail.last_login_at) : 'Chưa từng đăng nhập'}
+                  Last sign-in:{" "}
+                  {detail.last_login_at
+                    ? formatEventDateTime(detail.last_login_at)
+                    : "Never signed in"}
                 </span>
               </div>
-              <div className="text-xs text-subtle">
-                Ảnh đại diện chỉ hiển thị để đối chiếu; quản trị viên không thể chỉnh sửa hoặc xóa ảnh
-                đại diện của người khác.
+              <div className="text-xs text-text-subtle">
+                Profile photos are shown for reference only. Admins cannot edit or
+                delete another user's profile photo.
               </div>
             </div>
           </div>
         </div>
       </Card>
 
-      {detail.status === 'deactivated' ? (
-        <Alert tone="info" title="Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn">
+      {detail.status === "deactivated" ? (
+        <Alert
+          tone="info"
+          title="Account was permanently deactivated by its owner"
+        >
           <div>
-            {detail.status_reason ? `Lý do: ${detail.status_reason}` : 'Không có ghi chú lý do.'}
+            {detail.status_reason
+              ? `Reason: ${detail.status_reason}`
+              : "No reason note."}
           </div>
           {detail.deactivated_at || detail.status_changed_at ? (
-            <div className="text-xs mt-1 tabular-nums">
-              Thời điểm đóng:{' '}
-              {formatEventDateTime(detail.deactivated_at || detail.status_changed_at)}
+            <div className="pt-1 text-xs tabular-nums">
+              Deactivated at:{" "}
+              {formatEventDateTime(
+                detail.deactivated_at || detail.status_changed_at,
+              )}
             </div>
           ) : null}
         </Alert>
-      ) : detail.status === 'suspended' ? (
-        <Alert tone="destructive" title="Tài khoản đang bị tạm khóa">
+      ) : detail.status === "suspended" ? (
+        <Alert tone="destructive" title="Account is suspended">
           <div>
-            {detail.status_reason ? `Lý do: ${detail.status_reason}` : 'Không có ghi chú lý do.'}
+            {detail.status_reason
+              ? `Reason: ${detail.status_reason}`
+              : "No reason note."}
           </div>
           {detail.status_changed_at ? (
-            <div className="text-xs mt-1 tabular-nums">
-              Cập nhật lúc: {formatEventDateTime(detail.status_changed_at)}
+            <div className="pt-1 text-xs tabular-nums">
+              Updated at: {formatEventDateTime(detail.status_changed_at)}
             </div>
           ) : null}
         </Alert>
@@ -523,7 +568,7 @@ export function AdminUserDetailPage() {
         onOpenVerifyModal={openVerifyModal}
       />
 
-      <div className="grid-2">
+      <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
         <UserRoleStatusCard
           detail={detail}
           isSelf={isSelf}
@@ -536,7 +581,7 @@ export function AdminUserDetailPage() {
           suspendReasonError={suspendReasonError}
           onRoleChange={(nextRole) => void handleRoleChange(nextRole)}
           onOpenSuspend={() => {
-            setSuspendReason('');
+            setSuspendReason("");
             setSuspendReasonError(null);
             setSuspendOpen(true);
           }}
@@ -552,7 +597,9 @@ export function AdminUserDetailPage() {
         <UserParticipationSummary detail={detail} />
       </div>
 
-      {userId ? <UserAttendanceHistoryCard userId={userId} detail={detail} /> : null}
+      {userId ? (
+        <UserAttendanceHistoryCard userId={userId} detail={detail} />
+      ) : null}
 
       <VerifyAccountModal
         open={verifyOpen}
@@ -575,6 +622,6 @@ export function AdminUserDetailPage() {
         initialUser={{ id: detail.id, name: detail.name, email: detail.email }}
         onDispatched={() => void loadDetail()}
       />
-    </div>
+    </AdminPage>
   );
 }

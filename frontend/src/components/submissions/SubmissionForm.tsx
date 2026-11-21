@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { TextInput, TextareaField } from '../ui/FormFields';
+import { Input } from '../ui/Input';
+import { Label } from '../ui/Label';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import {
@@ -79,16 +81,16 @@ export function SubmissionForm({
 
     const cleanTitle = topicTitle.trim();
     if (cleanTitle.length < 3 || cleanTitle.length > 200) {
-      errs.topic_title = 'Tên chủ đề cần từ 3 đến 200 ký tự.';
+      errs.topic_title = 'Topic title must be between 3 and 200 characters.';
     }
     if (topicDescription.trim().length > 5000) {
-      errs.topic_description = 'Mô tả chủ đề tối đa 5000 ký tự.';
+      errs.topic_description = 'Topic description must be no more than 5,000 characters.';
     }
     if (speakerBio.trim().length > 2000) {
-      errs.speaker_bio = 'Tiểu sử diễn giả tối đa 2000 ký tự.';
+      errs.speaker_bio = 'Speaker bio must be no more than 2,000 characters.';
     }
     if (notesToAdmin.trim().length > 2000) {
-      errs.notes_to_admin = 'Ghi chú cho ban tổ chức tối đa 2000 ký tự.';
+      errs.notes_to_admin = 'Notes for the organizers must be no more than 2,000 characters.';
     }
 
     const parsedTags = parseTagsInput(tagsRaw);
@@ -100,7 +102,7 @@ export function SubmissionForm({
     if (durationStr.trim() !== '') {
       const parsed = Number(durationStr.trim());
       if (!Number.isInteger(parsed) || parsed < 5 || parsed > 480) {
-        errs.estimated_duration_minutes = 'Thời lượng dự kiến phải là số nguyên từ 5 đến 480 phút.';
+        errs.estimated_duration_minutes = 'Estimated duration must be a whole number from 5 to 480 minutes.';
       } else {
         durationNum = parsed;
       }
@@ -139,45 +141,45 @@ export function SubmissionForm({
 
       <TextInput
         id="topic_title"
-        label="Tiêu đề chủ đề (Topic title)"
+        label="Topic title"
         required
-        placeholder="VD: Thiết kế hệ thống chịu lỗi với Rust & Loco"
+        placeholder="Example: Designing fault-tolerant systems with Rust & Loco"
         value={topicTitle}
         onChange={(e) => setTopicTitle(e.target.value)}
         error={mergedErrors.topic_title}
-        hint="Tối thiểu 3 ký tự, tối đa 200 ký tự."
+        hint="At least 3 characters and no more than 200 characters."
       />
 
       <MarkdownEditorField
         id="topic_description"
-        label="Mô tả nội dung bài chia sẻ"
-        placeholder="Tóm tắt các ý chính, đối tượng hướng đến và giá trị người tham dự nhận được..."
+        label="Talk description"
+        placeholder="Summarize the main points, intended audience, and attendee takeaways..."
         maxLength={5000}
         value={topicDescription}
         onChange={setTopicDescription}
         error={mergedErrors.topic_description}
-        hint="Hỗ trợ Markdown cơ bản (**in đậm**, *in nghiêng*, danh sách, liên kết https://) — không hỗ trợ HTML hoặc chèn ảnh. Hiển thị công khai trên chương trình sự kiện sau khi được duyệt."
+        hint="Supports basic Markdown (**bold**, *italic*, lists, and https:// links). HTML and embedded images are not supported. Published on the event agenda after approval."
       />
 
       <TextareaField
         id="speaker_bio"
-        label="Giới thiệu diễn giả (Bio)"
-        placeholder="Kinh nghiệm chuyên môn, vai trò hiện tại hoặc các dự án bạn từng thực hiện..."
+        label="Speaker bio"
+        placeholder="Share your professional experience, current role, or past projects..."
         value={speakerBio}
         onChange={(e) => setSpeakerBio(e.target.value)}
         error={mergedErrors.speaker_bio}
-        hint="Hiển thị công khai cạnh bài nói sau khi được duyệt."
+        hint="Published with your talk after approval."
       />
 
       <div className="grid-2">
         <TextInput
           id="tags"
-          label="Thẻ chủ đề (Tags)"
+          label="Topic tags"
           placeholder="rust, architecture, cloud"
           value={tagsRaw}
           onChange={(e) => setTagsRaw(e.target.value)}
           error={mergedErrors.tags}
-          hint="Ngăn cách bởi dấu phẩy, tối đa 10 thẻ (mỗi thẻ 2–50 ký tự)."
+          hint="Separate tags with commas. Add up to 10 tags, 2–50 characters each."
         />
 
         <TextInput
@@ -185,76 +187,78 @@ export function SubmissionForm({
           type="number"
           min={5}
           max={480}
-          label="Thời lượng dự kiến (phút)"
+          label="Estimated duration (minutes)"
           placeholder="30"
           value={durationStr}
           onChange={(e) => setDurationStr(e.target.value)}
           error={mergedErrors.estimated_duration_minutes}
-          hint="Từ 5 đến 480 phút."
+          hint="From 5 to 480 minutes."
         />
       </div>
 
       <TextareaField
         id="notes_to_admin"
-        label="Ghi chú riêng cho Ban tổ chức (tùy chọn)"
-        placeholder="Yêu cầu thiết bị, khung giờ phù hợp, thông tin liên hệ thêm..."
+        label="Private notes for organizers (optional)"
+        placeholder="Equipment requests, preferred time slots, or additional contact details..."
         value={notesToAdmin}
         onChange={(e) => setNotesToAdmin(e.target.value)}
         error={mergedErrors.notes_to_admin}
-        hint="Thông tin nội bộ, chỉ Admin xét duyệt xem được và không công khai."
+        hint="Internal information visible only to reviewing admins. It will not be published."
       />
 
       <fieldset className="form-stack card card-compact" aria-describedby="share-slides-help">
-        <legend className="font-semibold">Chia sẻ tài liệu trình bày (tùy chọn)</legend>
-        <label className="checkbox-row">
-          <input
+        <legend className="font-semibold">Share presentation materials (optional)</legend>
+        <div className="flex! items-start! gap-2!">
+          <Input
             type="checkbox"
             id="speaker_share_slides"
+            className="size-7 min-w-7 shrink-0 p-0"
             checked={speakerShareSlides}
             disabled={submitting}
-            onChange={(e) => setSpeakerShareSlides(e.target.checked)}
+            onChange={(event) => setSpeakerShareSlides(event.target.checked)}
           />
-          <span>
-            Cho phép chia sẻ tệp slide với người tham dự đã xác nhận sau khi sự kiện bắt đầu (cần
-            Quản trị viên duyệt tệp)
-          </span>
-        </label>
+          <Label htmlFor="speaker_share_slides">
+            Share slides with confirmed attendees after the event starts. Admin file approval is
+            required.
+          </Label>
+        </div>
         <p id="share-slides-help" className="text-xs text-subtle m-0">
-          Mặc định tài liệu luôn riêng tư. Slide chỉ mở tải xuống cho người tham dự đã xác nhận khi
-          cả diễn giả và Quản trị viên cùng đồng ý trên tệp đang hoạt động.
+          Presentation materials are private by default. Confirmed attendees can download the
+          active slides only after both the speaker and an admin approve sharing.
         </p>
       </fieldset>
 
       {fallback ? (
         <fieldset className="form-stack card card-compact" aria-describedby="fallback-help">
-          <legend className="font-semibold">Dự phòng tham dự (tùy chọn)</legend>
-          <label className="checkbox-row">
-            <input
+          <legend className="font-semibold">Attendee fallback (optional)</legend>
+          <div className="flex! items-start! gap-2!">
+            <Input
               type="checkbox"
               id="attendee_fallback_requested"
+              className="size-7 min-w-7 shrink-0 p-0"
               checked={fallbackRequested}
               disabled={fallbackLocked || submitting}
-              onChange={(e) => {
-                setFallbackRequested(e.target.checked);
-                if (!e.target.checked) {
+              onChange={(event) => {
+                const requested = event.target.checked;
+                setFallbackRequested(requested);
+                if (!requested) {
                   setLocalErrors(withoutFallbackError);
                 }
               }}
             />
-            <span>
-              Nếu đơn trình bày của tôi bị từ chối, tôi muốn tham dự sự kiện này với tư cách Người
-              tham dự.
-            </span>
-          </label>
+            <Label htmlFor="attendee_fallback_requested">
+              If my speaker proposal is rejected, I want to attend this event as an attendee.
+            </Label>
+          </div>
           <p id="fallback-help" className="text-xs text-subtle m-0">
             {fallbackLocked
-              ? 'Đã quá hạn đăng ký tham dự nên không thể bật đăng ký dự phòng.'
-              : 'Đây chỉ là nguyện vọng dự phòng: không tạo đơn tham dự và không giữ chỗ khi đơn trình bày đang chờ duyệt. Nếu đơn trình bày bị từ chối, hệ thống tạo đơn tham dự chờ Admin xét duyệt (hoặc đưa bạn vào danh sách chờ nếu sự kiện đã đủ chỗ). Nếu đơn trình bày được duyệt, dự phòng không được dùng.'}
+              ? 'The registration deadline has passed, so attendee fallback cannot be enabled.'
+              : 'This is only a fallback request. It does not create a registration application or hold a place while your speaker proposal is pending review. If your proposal is rejected, the system creates a registration application for admin review, or adds you to the waitlist if the event is full. If your proposal is approved, the fallback is not used.'}
           </p>
           {fallbackRequested ? (
             <TextareaField
               id="attendee_fallback_reason"
-              label="Lý do tham gia sự kiện (cho đơn tham dự dự phòng)"
+              label="Reason for attending (for the fallback registration application)"
               required
               rows={3}
               value={fallbackReason}
@@ -265,7 +269,7 @@ export function SubmissionForm({
                 }
               }}
               error={mergedErrors.attendee_fallback_reason}
-              hint={`${countChars(fallbackReason.trim())}/${REGISTRATION_REASON_MAX} ký tự (tối thiểu 10). Chỉ bạn và Quản trị viên xét duyệt xem được.`}
+              hint={`${countChars(fallbackReason.trim())}/${REGISTRATION_REASON_MAX} characters (at least 10). Only you and reviewing admins can see this.`}
             />
           ) : null}
         </fieldset>
@@ -274,7 +278,7 @@ export function SubmissionForm({
       <div className="flex items-center justify-end gap-2 mt-2">
         {onCancel ? (
           <Button variant="secondary" onClick={onCancel} disabled={submitting}>
-            Hủy
+            Cancel
           </Button>
         ) : null}
         <Button type="submit" loading={submitting}>

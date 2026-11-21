@@ -53,7 +53,7 @@ export async function downloadEventIcs(eventId: string, signal?: AbortSignal): P
     throw new ApiError({
       status: 0,
       code: 'network_error',
-      description: 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra mạng và thử lại.',
+      description: 'Could not connect to the server. Check your connection and try again.',
     });
   }
 
@@ -62,7 +62,7 @@ export async function downloadEventIcs(eventId: string, signal?: AbortSignal): P
     const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('retry-after'));
     const body = await parseErrorDetail(res);
     const code = body?.error || `http_${res.status}`;
-    const description = body?.description || `Yêu cầu thất bại (${res.status})`;
+    const description = body?.description || 'The request failed.';
 
     if (res.status === 401 && token && code !== 'invalid_credentials') {
       notifyUnauthorized();
@@ -83,7 +83,7 @@ export async function downloadEventIcs(eventId: string, signal?: AbortSignal): P
     throw new ApiError({
       status: res.status,
       code: 'invalid_response',
-      description: 'Định dạng tệp lịch trả về không hợp lệ.',
+      description: 'The calendar file format is invalid.',
     });
   }
 

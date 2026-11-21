@@ -1,30 +1,65 @@
-import { useCallback, useEffect, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { MailPlus, RotateCw } from 'lucide-react';
-import { ManualEmailModal } from '../../components/admin/ManualEmailModal';
-import { Badge, Card } from '../../components/ui/Card';
-import { Button } from '../../components/ui/Button';
-import { Alert } from '../../components/ui/Alert';
-import { EmptyState, LoadingState } from '../../components/ui/Feedback';
-import { Pagination } from '../../components/ui/Pagination';
-import { apiFetch, resendAdminEmailNotification } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
+import { useCallback, useEffect, useState } from "react";
+import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
+import { useSearchParams } from "react-router-dom";
+import { MailPlus, RotateCw } from "lucide-react";
+import { ManualEmailModal } from "../../components/admin/ManualEmailModal";
+import {
+  AdminFilterBar,
+  AdminFilterField,
+  AdminMobileCard,
+  AdminPage,
+  AdminPageHeader,
+  AdminTableRegion,
+} from "../../components/admin/AdminPage";
+import { Alert } from "../../components/ui/Alert";
+import { Button } from "../../components/ui/Button";
+import { Badge } from "../../components/ui/Card";
+import { EmptyState, LoadingState } from "../../components/ui/Feedback";
+import { NativeSelect } from "../../components/ui/NativeSelect";
+import { Pagination } from "../../components/ui/Pagination";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../../components/ui/shadcn/table";
+import { apiFetch, resendAdminEmailNotification } from "../../lib/api";
+import { getFriendlyErrorMessage } from "../../lib/errors";
 import {
   EMAIL_NOTIFICATION_TYPES,
   emailNotificationTypeLabel,
   emailSkippedReasonLabel,
   formatEventDateTime,
-} from '../../lib/format';
-import type { AdminEmailView, ListResponse } from '../../types/api';
+} from "../../lib/format";
+import type { AdminEmailView, ListResponse } from "../../types/api";
+
+function EmailStatus({ row }: { row: AdminEmailView }) {
+  return (
+    <Badge
+      tone={
+        row.status === "sent"
+          ? "ink"
+          : row.status === "failed"
+            ? "destructive"
+            : "neutral"
+      }
+    >
+      {row.status}
+    </Badge>
+  );
+}
 
 export function AdminNotificationsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const status = searchParams.get('status') || 'all';
-  const notificationType = searchParams.get('notification_type') || '';
-  const eventIdFilter = searchParams.get('event_id') || '';
-  const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
-
-  const [result, setResult] = useState<ListResponse<AdminEmailView> | null>(null);
+  const status = searchParams.get("status") || "all";
+  const notificationType = searchParams.get("notification_type") || "";
+  const eventIdFilter = searchParams.get("event_id") || "";
+  const page = Math.max(1, Number(searchParams.get("page") || "1") || 1);
+  const [result, setResult] = useState<ListResponse<AdminEmailView> | null>(
+    null,
+  );
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [retryingId, setRetryingId] = useState<string | null>(null);
@@ -36,20 +71,21 @@ export function AdminNotificationsPage() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const res = await apiFetch<ListResponse<AdminEmailView>>(
-        '/api/v1/admin/email-notifications',
-        {
-          query: {
-            status,
-            notification_type: notificationType || undefined,
-            event_id: eventIdFilter || undefined,
-            sort: '-created_at',
-            page,
-            page_size: 20,
+      setResult(
+        await apiFetch<ListResponse<AdminEmailView>>(
+          "/api/v1/admin/email-notifications",
+          {
+            query: {
+              status,
+              notification_type: notificationType || undefined,
+              event_id: eventIdFilter || undefined,
+              sort: "-created_at",
+              page,
+              page_size: 20,
+            },
           },
-        },
+        ),
       );
-      setResult(res);
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -73,7 +109,7 @@ export function AdminNotificationsPage() {
     setActionMsg(null);
     try {
       await resendAdminEmailNotification(id);
-      setActionMsg('Đã đưa email vào hàng đợi gửi lại.');
+      setActionMsg("Email queued for resend.");
       await loadEmails();
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
@@ -81,163 +117,227 @@ export function AdminNotificationsPage() {
       setRetryingId(null);
     }
   };
-
   const updateParam = (key: string, val: string) => {
     const next = new URLSearchParams(searchParams);
     if (val) next.set(key, val);
     else next.delete(key);
-    if (key !== 'page') next.set('page', '1');
+    if (key !== "page") next.set("page", "1");
     setSearchParams(next);
   };
-
   const matchedFilteredEvent = eventIdFilter
-    ? result?.data.find((row) => row.event?.id === eventIdFilter)?.event ?? null
+    ? (result?.data.find((row) => row.event?.id === eventIdFilter)?.event ??
+      null)
     : null;
+  const mobile = useAdminMobileLayout();
+  const canRetry = (row: AdminEmailView) =>
+    row.status === "failed" ||
+    row.status === "sent" ||
+    row.status === "skipped";
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="page-title">Giám sát gửi email</h1>
-          <p className="page-subtitle">
-            Theo dõi trạng thái gửi email thông báo sự kiện, gửi email thủ công và gửi lại các email
-            đã kết thúc.
-          </p>
-        </div>
-        <Button size="sm" onClick={() => setManualModalOpen(true)}>
-          <MailPlus size={14} aria-hidden="true" />
-          Gửi email thủ công
-        </Button>
-      </div>
-
-      <Card compact>
-        <div className="flex flex-wrap items-center gap-3">
-          <select
-            aria-label="Lọc trạng thái gửi email"
-            className="select select-inline"
+    <AdminPage>
+      <AdminPageHeader
+        title="Email delivery monitoring"
+        description="Track delivery status, send emails manually, and requeue finished emails for resend."
+        meta={
+          result ? (
+            <>
+              Total:{" "}
+              <strong className="text-text-strong">
+                {result.meta.total_items}
+              </strong>{" "}
+              email
+            </>
+          ) : undefined
+        }
+        actions={
+          <Button size="lg" onClick={() => setManualModalOpen(true)}>
+            <MailPlus size={14} aria-hidden="true" />
+            Send email manually
+          </Button>
+        }
+      />
+      <AdminFilterBar>
+        <AdminFilterField label="Status" htmlFor="notification-status">
+          <NativeSelect
+            id="notification-status"
+            aria-label="Filter by email status"
             value={status}
-            onChange={(e) => updateParam('status', e.target.value)}
+            onChange={(e) => updateParam("status", e.target.value)}
           >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="failed">Thất bại (failed)</option>
-            <option value="pending">Đang chờ (pending)</option>
-            <option value="sending">Đang gửi (sending)</option>
-            <option value="sent">Đã gửi (sent)</option>
-            <option value="skipped">Bỏ qua (skipped)</option>
-          </select>
-
-          <select
-            aria-label="Lọc loại thông báo"
-            className="select select-inline"
+            <option value="all">All statuses</option>
+            <option value="failed">Failed</option>
+            <option value="pending">Pending</option>
+            <option value="sending">Sending</option>
+            <option value="sent">Sent</option>
+            <option value="skipped">Skipped</option>
+          </NativeSelect>
+        </AdminFilterField>
+        <AdminFilterField label="Notification type" htmlFor="notification-type">
+          <NativeSelect
+            id="notification-type"
+            aria-label="Filter by notification type"
             value={notificationType}
-            onChange={(e) => updateParam('notification_type', e.target.value)}
+            onChange={(e) => updateParam("notification_type", e.target.value)}
           >
-            <option value="">Tất cả loại email</option>
+            <option value="">All email types</option>
             {EMAIL_NOTIFICATION_TYPES.map((type) => (
               <option key={type} value={type}>
                 {emailNotificationTypeLabel(type)}
               </option>
             ))}
-          </select>
-
-          {eventIdFilter ? (
-            <Button variant="secondary" size="sm" onClick={() => updateParam('event_id', '')}>
-              Xóa bộ lọc sự kiện ({eventIdFilter.slice(0, 8)}...)
+          </NativeSelect>
+        </AdminFilterField>
+        {eventIdFilter ? (
+          <div className="ui-flex ui-items-end">
+            <Button
+              variant="secondary"
+              size="lg"
+              onClick={() => updateParam("event_id", "")}
+            >
+              Clear event filter ({eventIdFilter.slice(0, 8)}…)
             </Button>
-          ) : null}
-        </div>
-      </Card>
-
-      {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
+          </div>
+        ) : null}
+      </AdminFilterBar>
+      {errorMsg ? (
+        <Alert
+          tone="destructive"
+          title="Could not load. Try again."
+          action={
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void loadEmails()}
+            >
+              Try again
+            </Button>
+          }
+        >
+          {errorMsg}
+        </Alert>
+      ) : null}
       {actionMsg ? <Alert tone="success">{actionMsg}</Alert> : null}
-
-      {loading && !result ? (
-        <LoadingState label="Đang tải nhật ký gửi email..." />
+      {errorMsg && !result ? null : loading && !result ? (
+        <LoadingState label="Loading email log..." />
       ) : !result || result.data.length === 0 ? (
-        <EmptyState title="Không có bản ghi email nào" />
+        <EmptyState
+          title="No emails yet."
+          description="No records match the current filters."
+        />
       ) : (
         <>
-          <div className="table-wrap" tabIndex={0}>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th scope="col">Người nhận</th>
-                  <th scope="col">Loại</th>
-                  <th scope="col">Trạng thái</th>
-                  <th scope="col">Số lần thử</th>
-                  <th scope="col">Lỗi / Lý do bỏ qua</th>
-                  <th scope="col">Thời gian</th>
-                  <th scope="col">Thao tác</th>
-                </tr>
-              </thead>
-              <tbody>
-                {result.data.map((row) => (
-                  <tr key={row.id}>
-                    <td className="font-medium">{row.recipient_email}</td>
-                    <td>
-                      <span className="font-medium" title={row.notification_type}>
-                        {emailNotificationTypeLabel(row.notification_type)}
-                      </span>
-                    </td>
-                    <td>
-                      <Badge
-                        tone={
-                          row.status === 'sent'
-                            ? 'ink'
-                            : row.status === 'failed'
-                              ? 'destructive'
-                              : 'neutral'
-                        }
+          {mobile ? (
+            <div className="ui-flex-col ui-gap-4">
+              {result.data.map((row) => (
+                <AdminMobileCard
+                  key={row.id}
+                  title={row.recipient_email}
+                  subtitle={emailNotificationTypeLabel(row.notification_type)}
+                  status={<EmailStatus row={row} />}
+                  summary={
+                    <span className="tabular-nums">
+                      Attempts: <strong>{row.attempts}</strong>
+                    </span>
+                  }
+                  details={
+                    <div className="ui-flex-col ui-gap-2">
+                      <div>
+                        {row.skipped_reason
+                          ? (emailSkippedReasonLabel(row.skipped_reason) ??
+                            row.skipped_reason)
+                          : (row.last_error ?? "No error.")}
+                      </div>
+                      <div className="font-mono">
+                        {formatEventDateTime(row.sent_at || row.created_at)}
+                      </div>
+                    </div>
+                  }
+                  actions={
+                    canRetry(row) ? (
+                      <Button
+                        size="lg"
+                        variant="outline"
+                        loading={retryingId === row.id}
+                        onClick={() => void handleRetry(row.id)}
                       >
-                        {row.status}
-                      </Badge>
-                    </td>
-                    <td className="tabular-nums">{row.attempts}</td>
-                    <td className="text-xs cell-max-260">
-                      {row.skipped_reason ? (
-                        <div className="flex flex-col gap-1">
-                          <Badge tone="neutral">
-                            {emailSkippedReasonLabel(row.skipped_reason) ?? row.skipped_reason}
-                          </Badge>
-                          {row.last_error ? (
-                            <span className="text-destructive">{row.last_error}</span>
-                          ) : null}
-                        </div>
-                      ) : row.last_error ? (
-                        <span className="text-destructive">{row.last_error}</span>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td className="tabular-nums text-xs text-muted">
-                      {formatEventDateTime(row.sent_at || row.created_at)}
-                    </td>
-                    <td>
-                      {row.status === 'failed' ||
-                      row.status === 'sent' ||
-                      row.status === 'skipped' ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          loading={retryingId === row.id}
-                          onClick={() => void handleRetry(row.id)}
-                        >
-                          <RotateCw size={13} aria-hidden="true" />
-                          Gửi lại
-                        </Button>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <Pagination meta={result.meta} onPageChange={(p) => updateParam('page', String(p))} />
+                        <RotateCw size={13} aria-hidden="true" />
+                        Resend
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              ))}
+            </div>
+          ) : null}
+          {!mobile ? (
+            <AdminTableRegion label="Email log">
+              <Table className="min-w-full">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Recipient</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Attempts</TableHead>
+                    <TableHead>Error / skip reason</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {result.data.map((row) => (
+                    <TableRow key={row.id}>
+                      <TableCell className="whitespace-normal font-medium">
+                        {row.recipient_email}
+                      </TableCell>
+                      <TableCell
+                        className="whitespace-normal"
+                        title={row.notification_type}
+                      >
+                        {emailNotificationTypeLabel(row.notification_type)}
+                      </TableCell>
+                      <TableCell>
+                        <EmailStatus row={row} />
+                      </TableCell>
+                      <TableCell className="tabular-nums">
+                        {row.attempts}
+                      </TableCell>
+                      <TableCell className="whitespace-normal text-xs">
+                        {row.skipped_reason
+                          ? (emailSkippedReasonLabel(row.skipped_reason) ??
+                            row.skipped_reason)
+                          : (row.last_error ?? "—")}
+                      </TableCell>
+                      <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
+                        {formatEventDateTime(row.sent_at || row.created_at)}
+                      </TableCell>
+                      <TableCell>
+                        {canRetry(row) ? (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            loading={retryingId === row.id}
+                            onClick={() => void handleRetry(row.id)}
+                          >
+                            <RotateCw size={13} aria-hidden="true" />
+                            Resend
+                          </Button>
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </AdminTableRegion>
+          ) : null}
+          <Pagination
+            meta={result.meta}
+            onPageChange={(p) => updateParam("page", String(p))}
+          />
         </>
       )}
-
       <ManualEmailModal
         open={manualModalOpen}
         onClose={() => setManualModalOpen(false)}
@@ -248,6 +348,6 @@ export function AdminNotificationsPage() {
             : null
         }
       />
-    </div>
+    </AdminPage>
   );
 }

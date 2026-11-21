@@ -1,0 +1,33 @@
+{
+  "rules": [
+    {
+      "id": "NS-10",
+      "kind": "token-ban",
+      "severity": "error",
+      "message": "Gradients are not part of this design system; use flat token fills.",
+      "source": "ui ds harvest-bans: 0 hits in 170 file(s) read under ./; 0 file(s) not read (skipped: unreadable, oversized or symlink); other template/style files met and not read: none (NS-10)",
+      "tokens": [
+        "linear-gradient(",
+        "radial-gradient(",
+        "conic-gradient(",
+        "bg-gradient-",
+        "bg-linear-",
+        "bg-radial",
+        "bg-conic"
+      ]
+    },
+    {
+      "id": "NS-11",
+      "kind": "token-ban",
+      "severity": "error",
+      "message": "Glow shadows are not part of this design system; use the elevation tokens.",
+      "source": "ui ds harvest-bans: 0 hits in 169 file(s) read under ./; 0 file(s) not read (skipped: unreadable, oversized or symlink); other template/style files met and not read: none (NS-11)",
+      "tokens": [
+        "shadow-[0_0_",
+        "drop-shadow-[0_0_",
+        "shadow-glow",
+        "ring-glow"
+      ]
+    }
+  ]
+}

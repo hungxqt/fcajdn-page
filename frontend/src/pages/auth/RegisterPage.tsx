@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
+import { Input } from '../../components/ui/Input';
+import { Label } from '../../components/ui/Label';
 import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -56,18 +58,18 @@ export function RegisterPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title" style={{ fontSize: 24 }}>
-            Kiểm tra hộp thư của bạn
+          <h1 className="page-title text-2xl!">
+            Check your inbox
           </h1>
           <Alert tone="success" className="mt-4">
-            Yêu cầu đăng ký cho <strong>{registeredEmail}</strong> đã được tiếp nhận. Vui lòng mở liên kết trong email xác nhận để kích hoạt tài khoản trước khi đăng nhập.
+            Your registration request for <strong>{registeredEmail}</strong> has been received. Open the link in the verification email to activate your account before signing in.
           </Alert>
           <div className="flex items-center gap-2 mt-6">
             <Link to="/login" className="btn btn-primary">
-              Đi đến trang Đăng nhập
+              Go to sign in
             </Link>
             <Link to="/verify-email" className="btn btn-secondary">
-              Gửi lại email xác nhận
+              Resend verification email
             </Link>
           </div>
         </Card>
@@ -78,11 +80,11 @@ export function RegisterPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Tạo tài khoản
+        <h1 className="page-title text-2xl!">
+          Create an account
         </h1>
         <p className="page-subtitle">
-          Một tài khoản dùng để đăng ký tham dự hoặc gửi đề xuất diễn giả theo từng sự kiện.
+          Use one account to register for events or submit speaker proposals for each event.
         </p>
 
         <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
@@ -91,9 +93,9 @@ export function RegisterPage() {
           <TextInput
             id="reg-name"
             autoComplete="name"
-            label="Họ và tên"
+            label="Full name"
             required
-            placeholder="Nguyễn Văn A"
+            placeholder="Alex Nguyen"
             value={name}
             onChange={(e) => setName(e.target.value)}
             error={fieldErrors.name}
@@ -105,7 +107,7 @@ export function RegisterPage() {
             autoComplete="email"
             label="Email"
             required
-            placeholder="ban@example.com"
+            placeholder="you@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             error={fieldErrors.email}
@@ -115,31 +117,35 @@ export function RegisterPage() {
             id="reg-password"
             type="password"
             autoComplete="new-password"
-            label="Mật khẩu"
+            label="Password"
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             error={fieldErrors.password}
-            hint="Tối thiểu 12 ký tự, tối đa 128 ký tự."
+            hint="At least 12 characters and no more than 128 characters."
           />
 
-          <label className="checkbox-row">
-            <input
+          <div className="flex! items-center! gap-2!">
+            <Input
+              id="reg-subscribe"
               type="checkbox"
+              className="size-7 min-w-7 shrink-0 p-0"
               checked={subscribe}
-              onChange={(e) => setSubscribe(e.target.checked)}
+              onChange={(event) => setSubscribe(event.target.checked)}
             />
-            <span>Nhận email thông báo khi có sự kiện mới được công bố</span>
-          </label>
+            <Label htmlFor="reg-subscribe">
+              Receive email notifications when new events are published
+            </Label>
+          </div>
 
           <Button type="submit" size="lg" loading={submitting} className="mt-2">
-            Đăng ký tài khoản
+            Register
           </Button>
 
           <div className="text-xs text-subtle">
-            Đã có tài khoản?{' '}
-            <Link to="/login" className="text-primary font-medium" style={{ textDecoration: 'underline' }}>
-              Đăng nhập ngay
+            Already have an account?{' '}
+            <Link to="/login" className="ui-flex min-h-control-lg ui-items-center text-primary font-medium underline md:min-h-7">
+              Sign in now
             </Link>
           </div>
         </form>

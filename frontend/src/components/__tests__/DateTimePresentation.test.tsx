@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { EventCard } from '../events/EventCard';
+import { EventRowCard } from '../events/EventRowCard';
 import { AdminEventFormPage } from '../../pages/admin/AdminEventFormPage';
 import { AdminEventsPage } from '../../pages/admin/AdminEventsPage';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
@@ -27,9 +27,11 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); clearSession(); });
 
 describe('shared date/time rendering', () => {
   it('shows a Vietnam-time range in an event card and preserves meaningful badges', () => {
-    const { container } = render(<MemoryRouter><EventCard event={event} to="/events/clock-event" /></MemoryRouter>);
-    expect(screen.getByText('20/12/2026, 09:00 – 11:00')).toBeInTheDocument();
-    expect(screen.getByText('Bản nháp')).toBeInTheDocument();
+    const { container } = render(<MemoryRouter><ul><EventRowCard event={event} /></ul></MemoryRouter>);
+    expect(screen.getByText('09:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('GMT+7')).toBeInTheDocument();
+    expect(screen.getByText('Draft')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
   });
 
@@ -48,8 +50,9 @@ describe('shared date/time rendering', () => {
         return new Response('{}', { status: 404 });
       });
 
-      const card = render(<MemoryRouter><EventCard event={stored} to="/events/clock-event" /></MemoryRouter>);
-      expect(card.container.textContent).toContain('20/12/2026, 09:00 – 11:00');
+      const card = render(<MemoryRouter><ul><EventRowCard event={stored} /></ul></MemoryRouter>);
+      expect(card.container.textContent).toContain('Starts 09:00 AM');
+      expect(card.container.textContent).toContain('Ends 11:00 AM');
       expect(card.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
       card.unmount();
 
@@ -58,15 +61,16 @@ describe('shared date/time rendering', () => {
           <Route path="/events/:eventId" element={<EventDetailPage />} />
         </Routes></AuthProvider></MemoryRouter>,
       );
-      expect(await screen.findByText('20/12/2026, 09:00 – 11:00')).toBeInTheDocument();
+      expect(await screen.findByText('Sunday, Dec 20, 2026')).toBeInTheDocument();
+      expect(detail.container.textContent).toContain('Starts09:00 AMEnds11:00 AM');
       // Deadlines use the same zone: 17:00Z on the 19th is midnight of the 20th in Vietnam.
-      expect(screen.getByText('20/12/2026, 00:00')).toBeInTheDocument();
-      expect(screen.getByText('19/12/2026, 23:00')).toBeInTheDocument();
+      expect(screen.getByText('12/20/2026, 12:00 AM')).toBeInTheDocument();
+      expect(screen.getByText('12/19/2026, 11:00 PM')).toBeInTheDocument();
       expect(detail.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
       detail.unmount();
 
       const admin = render(<MemoryRouter><AdminEventsPage /></MemoryRouter>);
-      expect(await screen.findByText(/20\/12\/2026, 09:00 – 11:00/)).toBeInTheDocument();
+      expect(await screen.findByText(/12\/20\/2026, 09:00 AM . 11:00 AM/)).toBeInTheDocument();
       expect(admin.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
     },
   );
@@ -84,11 +88,11 @@ describe('Admin event editor keeps instants intact', () => {
         <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
         <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
       </Routes></MemoryRouter>);
-      const input = await screen.findByLabelText(/Thời gian bắt đầu/);
+      const input = await screen.findByLabelText(/Start time/);
       expect(input).toHaveValue(zone === 'Asia/Ho_Chi_Minh' ? '2026-12-20T09:00:23.456' : '2026-12-20T03:00:23.456');
-      fireEvent.change(screen.getByLabelText('Múi giờ sự kiện'), { target: { value: 'Asia/Tokyo' } });
+      fireEvent.change(screen.getByLabelText('Event time zone'), { target: { value: 'Asia/Tokyo' } });
       expect(input).toHaveValue('2026-12-20T11:00:23.456');
-      fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
       await waitFor(() => expect(payload).toBeDefined());
       expect(payload).toMatchObject({
         starts_at: event.starts_at, ends_at: event.ends_at,
@@ -110,8 +114,8 @@ describe('Admin event editor keeps instants intact', () => {
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
       <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
     </Routes></MemoryRouter>);
-    await screen.findByLabelText(/Thời gian bắt đầu/);
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await screen.findByLabelText(/Start time/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload).toMatchObject({
       starts_at: event.starts_at, ends_at: event.ends_at,
@@ -131,8 +135,8 @@ describe('Admin event editor keeps instants intact', () => {
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
       <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
     </Routes></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText(/Thời gian bắt đầu/), { target: { value: '2026-12-20T10:00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.change(await screen.findByLabelText(/Start time/), { target: { value: '2026-12-20T10:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload).toMatchObject({ starts_at: '2026-12-20T03:00:00.000Z', ends_at: event.ends_at, timezone: event.timezone });
   });

@@ -43,7 +43,7 @@ export function EventHeroCard({
             {eventStatusLabel(event.status)}
           </Badge>
           {event.speaker_application_window.is_open ? (
-            <Badge tone="outline">Đang nhận đề xuất diễn giả</Badge>
+            <Badge tone="outline">Call for proposals open</Badge>
           ) : null}
         </div>
 
@@ -69,7 +69,7 @@ export function EventHeroCard({
                 rel="noopener noreferrer"
                 className="link-underline font-medium"
               >
-                Liên kết tham dự trực tuyến
+                Online event link
               </a>
             </div>
           ) : null}

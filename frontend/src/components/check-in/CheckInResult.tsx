@@ -1,4 +1,5 @@
-import { AlertCircle, AlertTriangle, CheckCircle2, Clock, RotateCcw } from 'lucide-react';
+import type { Ref } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, RotateCcw } from 'lucide-react';
 import { Badge } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { formatEventDateTime } from '../../lib/format';
@@ -6,108 +7,97 @@ import { formatTicketId, participationRoleLabel } from '../../lib/tickets';
 import type { CheckInCredential, CheckInResponse } from '../../types/api';
 
 export type CheckInSubmissionOutcome =
-  | {
-      kind: 'response';
-      response: CheckInResponse;
-      credential: CheckInCredential;
-    }
-  | {
-      kind: 'uncertain';
-      message: string;
-      credential: CheckInCredential;
-    }
-  | {
-      kind: 'error';
-      message: string;
-      credential: CheckInCredential;
-    };
+  | { kind: 'response'; response: CheckInResponse; credential: CheckInCredential }
+  | { kind: 'uncertain'; message: string; credential: CheckInCredential }
+  | { kind: 'error'; message: string; credential: CheckInCredential };
 
 export function CheckInResult({
   outcome,
   submitting,
   onRetry,
   nextScanAction,
+  compact = false,
+  focusRef,
 }: {
   outcome: CheckInSubmissionOutcome | null;
   submitting: boolean;
   onRetry: (credential: CheckInCredential) => void;
   nextScanAction?: React.ReactNode;
+  compact?: boolean;
+  focusRef?: Ref<HTMLElement>;
 }) {
-  if (!outcome) {
-    return null;
-  }
+  if (!outcome) return null;
 
   if (outcome.kind === 'response') {
     const { response } = outcome;
     const isNew = response.result === 'checked_in';
-    const methodLabel = response.check_in.method === 'qr' ? 'Quét mã QR' : 'Nhập mã vé';
+    const time = formatEventDateTime(response.check_in.checked_in_at);
+    const sentence = isNew
+      ? `${response.participant.name} checked in at ${time}`
+      : `${response.participant.name} was already checked in at ${time}`;
+
+    if (compact) {
+      return (
+        <aside
+          ref={focusRef}
+          tabIndex={-1}
+          className="glass-strong fixed inset-x-ext-16 bottom-4 z-40 rounded-md border border-solid border-border-default p-4 shadow-overlay sm:inset-x-auto sm:right-7 sm:max-w-modal"
+          role="status"
+          aria-live="polite"
+        >
+          <div className="ui-flex ui-items-center ui-gap-3 ui-text-sm text-text-strong">
+            {isNew ? <CheckCircle2 className="size-6 shrink-0" aria-hidden="true" /> : <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />}
+            <strong>{sentence}</strong>
+          </div>
+        </aside>
+      );
+    }
 
     return (
       <section
-        className={`checkin-result ${isNew ? 'checkin-result-success' : 'checkin-result-duplicate'}`}
+        ref={focusRef}
+        tabIndex={-1}
+        className={`ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid bg-surface-base p-6 shadow-card ${isNew ? 'border-border-focus' : 'border-border-default bg-surface-muted'}`}
         role="status"
         aria-live="polite"
       >
-        <div className="checkin-result-header">
-          {isNew ? (
-            <CheckCircle2 size={22} className="checkin-notice-icon" aria-hidden="true" />
-          ) : (
-            <Clock size={22} className="checkin-notice-icon" aria-hidden="true" />
-          )}
-          <div className="checkin-notice-body">
-            <h3 className="checkin-result-heading">
-              {isNew ? 'Check-in thành công' : 'Đã check-in'}
+        <div className="ui-flex ui-items-start ui-gap-3">
+          {isNew ? <CheckCircle2 className="size-6 shrink-0" aria-hidden="true" /> : <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />}
+          <div className="min-w-0 ui-flex-1">
+            <h3 className="ui-m-0 text-lg ui-font-semibold text-text-strong">
+              {isNew ? 'Check-in successful' : 'Checked in'}
             </h3>
-            <div className="checkin-result-person">
-              <span className="checkin-result-name">{response.participant.name}</span>
+            <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-default">{sentence}</p>
+            <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-gap-2">
+              <span className="ui-font-semibold text-text-strong">{response.participant.name}</span>
               <Badge tone="ink">{participationRoleLabel(response.participant.type)}</Badge>
             </div>
           </div>
         </div>
-
-        <div className="checkin-result-meta">
-          <div>
-            Mã vé: <code className="checkin-result-code">{formatTicketId(response.ticket_id)}</code>
-          </div>
-          <div className="tabular-nums">
-            {isNew ? 'Thời điểm ghi nhận: ' : 'Đã ghi nhận trước đó lúc: '}
-            <strong>{formatEventDateTime(response.check_in.checked_in_at)}</strong> · Phương thức:{' '}
-            {methodLabel} · Bởi: {response.check_in.checked_in_by.name}
-          </div>
-          <div>Vui lòng đối chiếu họ tên và vai trò với người đang có mặt tại cổng.</div>
-        </div>
-
-        {nextScanAction ? <div className="checkin-result-actions">{nextScanAction}</div> : null}
+        <dl className="ui-m-0 grid gap-x-4 gap-y-2 ui-text-sm text-text-muted sm:grid-cols-2">
+          <div><dt className="ui-font-medium text-text-default">Ticket code</dt><dd className="ui-m-0 font-mono tabular-nums text-text-strong">{formatTicketId(response.ticket_id)}</dd></div>
+          <div><dt className="ui-font-medium text-text-default">Method</dt><dd className="ui-m-0">{response.check_in.method === 'qr' ? 'Scanned QR code' : 'Entered ticket code'} · {response.check_in.checked_in_by.name}</dd></div>
+        </dl>
+        <p className="ui-m-0 ui-text-sm text-text-muted">Match the name and role with the person at the entrance.</p>
+        {nextScanAction ? <div className="ui-flex ui-flex-wrap ui-gap-3">{nextScanAction}</div> : null}
       </section>
     );
   }
 
   if (outcome.kind === 'uncertain') {
     return (
-      <section
-        className="checkin-result checkin-result-uncertain"
-        role="status"
-        aria-live="polite"
-      >
-        <div className="checkin-result-header">
-          <AlertTriangle size={22} className="checkin-notice-icon" aria-hidden="true" />
-          <div className="checkin-notice-body">
-            <h3 className="checkin-result-heading">{outcome.message}</h3>
-            <div className="checkin-result-meta">
-              Kết nối bị gián đoạn trước khi nhận phản hồi. Gửi lại cùng mã vé sẽ tự động đối chiếu
-              an toàn mà không tạo bản ghi trùng.
-            </div>
+      <section ref={focusRef} tabIndex={-1} className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-focus bg-surface-muted p-6" role="alert">
+        <div className="ui-flex ui-items-start ui-gap-3">
+          <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />
+          <div className="min-w-0 ui-flex-1">
+            <h3 className="ui-m-0 text-lg ui-font-semibold text-text-strong">{outcome.message}</h3>
+            <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">The connection was interrupted before a response arrived. Resubmitting the same ticket code does not create a duplicate record.</p>
           </div>
         </div>
-        <div className="checkin-result-actions">
-          <Button
-            variant="primary"
-            className="checkin-btn"
-            loading={submitting}
-            onClick={() => onRetry(outcome.credential)}
-          >
-            <RotateCcw size={16} aria-hidden="true" />
-            <span>Thử lại cùng mã vé</span>
+        <div className="ui-flex ui-flex-wrap ui-gap-3">
+          <Button size="lg" loading={submitting} onClick={() => onRetry(outcome.credential)}>
+            <RotateCcw className="size-ext-16" aria-hidden="true" />
+            <span>Retry with the same ticket code</span>
           </Button>
           {nextScanAction}
         </div>
@@ -116,15 +106,15 @@ export function CheckInResult({
   }
 
   return (
-    <section className="checkin-result checkin-result-error" role="status" aria-live="polite">
-      <div className="checkin-result-header">
-        <AlertCircle size={22} className="checkin-notice-icon" aria-hidden="true" />
-        <div className="checkin-notice-body">
-          <h3 className="checkin-result-heading">Không thể check-in</h3>
-          <div>{outcome.message}</div>
+    <section ref={focusRef} tabIndex={-1} className="ui-flex ui-flex-col ui-gap-3 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-6 text-status-error-text" role="alert">
+      <div className="ui-flex ui-items-start ui-gap-3">
+        <AlertCircle className="size-6 shrink-0" aria-hidden="true" />
+        <div className="min-w-0 ui-flex-1">
+          <h3 className="ui-m-0 text-lg ui-font-semibold">Check-in failed</h3>
+          <p className="ui-m-0 ui-mt-2 ui-text-sm">{outcome.message}</p>
         </div>
       </div>
-      {nextScanAction ? <div className="checkin-result-actions">{nextScanAction}</div> : null}
+      {nextScanAction ? <div className="ui-flex ui-flex-wrap ui-gap-3">{nextScanAction}</div> : null}
     </section>
   );
 }
