@@ -132,7 +132,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/can only participate in one role/i)).toBeInTheDocument();
+      expect(screen.getByText(/have only one role, attendee or speaker/i)).toBeInTheDocument();
     });
 
     await waitFor(() => {
@@ -288,7 +288,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     fireEvent.click(screen.getByRole('button', { name: /Reject proposal/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Review result/i)).toBeInTheDocument();
+      expect(screen.getByText(/Review outcome/i)).toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/v1/admin/speaker-submissions/sub-other/reject',
@@ -384,7 +384,7 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
     fireEvent.change(memberSelect, { target: { value: 'admin' } });
 
     await waitFor(() => {
-      expect(screen.getByText("Changed Member Two's role to Admin.")).toBeInTheDocument();
+      expect(screen.getByText('Changed role for Member Two to Admin.')).toBeInTheDocument();
     });
     expect(
       ((await screen.findByLabelText('Role for Member Two')) as HTMLSelectElement).value,

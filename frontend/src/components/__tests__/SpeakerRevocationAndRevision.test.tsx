@@ -330,12 +330,12 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
 
     const dialog = await screen.findByRole('dialog');
     const confirmBtn = within(dialog).getByRole('button', {
-      name: /Confirm talk revocation/i,
+      name: /Confirm revoke talk/i,
     });
     fireEvent.click(confirmBtn);
     expect(within(dialog).getByText(/Enter a reason for revoking the talk/i)).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText(/Reason for revoking the talk/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Reason for revoking talk/i), {
       target: { value: 'Diễn giả bận công tác đột xuất.' },
     });
     fireEvent.click(confirmBtn);
@@ -428,7 +428,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     );
 
     expect(
-      await screen.findByText('Organizers requested changes to this proposal'),
+      await screen.findByText('Organizers requested changes'),
     ).toBeInTheDocument();
     expect(screen.getByText('Vui lòng bổ sung phần benchmark thực tế.')).toBeInTheDocument();
     // SafeMarkdown renders heading and strips raw <img>
@@ -436,7 +436,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
     expect(revView.container.querySelector('img')).toBeNull();
     expect(screen.getByRole('button', { name: /Edit proposal/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Resubmit for review/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Resubmit$/i }));
     await waitFor(() => {
       expect(resubmitCalls).toBe(1);
     });
@@ -486,7 +486,7 @@ describe('Finding 10 — Speaker Revocation, Revision Request, Resubmit & SafeMa
       '/me/participations/part-spk-revoked/ticket',
     );
 
-    const statusSelect = screen.getByLabelText('Filter by proposal status') as HTMLSelectElement;
+    const statusSelect = screen.getByLabelText('Filter proposal status') as HTMLSelectElement;
     const optionValues = Array.from(statusSelect.options).map((o) => o.value);
     expect(optionValues).toContain('revision_requested');
     expect(optionValues).toContain('revoked');

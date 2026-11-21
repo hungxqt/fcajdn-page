@@ -478,7 +478,7 @@ describe('Role guards & slide uploader security', () => {
 
     // 400 validation_failed clears pendingFileId: NO "Verify again", shows "Try again" & "Choose another file".
     await waitFor(() => {
-      expect(screen.getByText(/does not match the PDF or PPTX format/i)).toBeInTheDocument();
+      expect(screen.getByText(/not a valid PDF or PPTX/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Choose another file/i })).toBeInTheDocument();
@@ -486,7 +486,7 @@ describe('Role guards & slide uploader security', () => {
     // Clicking "Try again" starts a NEW init (file-2), which then fails with 409 upload_expired.
     fireEvent.click(screen.getByRole('button', { name: /^Try again$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Upload session has expired/i)).toBeInTheDocument();
+      expect(screen.getByText(/The upload session expired/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
     expect(initCalls).toBe(2);
@@ -592,7 +592,7 @@ describe('Role guards & slide uploader security', () => {
     xhrMode = 'timeout';
     fireEvent.click(screen.getByRole('button', { name: /^Try again$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/File upload timed out/i)).toBeInTheDocument();
+      expect(screen.getByText(/object storage upload timed out/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
     expect(completeCalled).toBe(0);
@@ -606,7 +606,7 @@ describe('Role guards & slide uploader security', () => {
     expect(sendCount).toBe(3);
     fireEvent.click(screen.getByRole('button', { name: /Cancel upload/i }));
     await waitFor(() => {
-      expect(screen.getByText(/You canceled the file upload/i)).toBeInTheDocument();
+      expect(screen.getByText(/You canceled the upload/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
 
@@ -633,7 +633,7 @@ describe('Role guards & slide uploader security', () => {
       description: 'Cannot demote last active admin',
     });
     expect(getFriendlyErrorMessage(apiErr)).toBe(
-      'Cannot demote the last active admin.',
+      'The last active admin cannot be demoted.',
     );
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -711,7 +711,7 @@ describe('Role guards & slide uploader security', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('Cannot demote the last active admin.'),
+        screen.getByText('The last active admin cannot be demoted.'),
       ).toBeInTheDocument();
     });
     expect(adminTwoSelect.value).toBe('admin');
@@ -808,7 +808,7 @@ describe('Role guards & slide uploader security', () => {
       expect(screen.getByText('Ended Event Talk')).toBeInTheDocument();
     });
     expect(screen.getAllByText('Event completed').length).toBeGreaterThan(0);
-    expect(screen.getByText(/Event completed — cannot be reviewed/i)).toBeInTheDocument();
+    expect(screen.getByText('Event has ended. Review is not possible')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Approve/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Reject/i })).not.toBeInTheDocument();
 
@@ -838,7 +838,7 @@ describe('Role guards & slide uploader security', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Event canceled — cannot be reviewed/i)).toBeInTheDocument();
+      expect(screen.getByText('Event was canceled. Review is not possible')).toBeInTheDocument();
     });
     expect(screen.getAllByText('Event canceled').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: /Approve/i })).not.toBeInTheDocument();
@@ -959,9 +959,9 @@ describe('Role guards & slide uploader security', () => {
     await waitFor(() => {
       expect(screen.getByText('Pending Talk On Completed Event')).toBeInTheDocument();
     });
-    expect(screen.getByText('Event completed')).toBeInTheDocument();
+    expect(screen.getByText('Completed')).toBeInTheDocument();
     expect(
-      screen.getByText(/Event completed — proposals are not reviewed/i),
+      screen.getByText('Event completed — Proposal not reviewed'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Edit proposal/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Withdraw proposal/i })).not.toBeInTheDocument();
@@ -992,7 +992,7 @@ describe('Role guards & slide uploader security', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/No slide file available/i)).toBeInTheDocument();
+      expect(screen.getByText(/No slide file is available/i)).toBeInTheDocument();
     });
     expect(screen.queryByRole('button', { name: /Download/i })).not.toBeInTheDocument();
     view2.unmount();
@@ -1010,13 +1010,13 @@ describe('Role guards & slide uploader security', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Event canceled')).toBeInTheDocument();
+      expect(screen.getAllByText('Event canceled').length).toBeGreaterThanOrEqual(2);
     });
     expect(screen.queryByRole('button', { name: /Edit proposal/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Withdraw proposal/i })).not.toBeInTheDocument();
   });
 
-  it('passes server-side time filter & resets page to 1 on MyParticipationsPage without client-side filtering (V46)', async () => {
+  it('applies the current month filter client-side, resets pagination, and uses Account navigation (V46)', async () => {
     saveSession('speaker-jwt', 3600);
     const requestedUrls: string[] = [];
 
@@ -1108,7 +1108,7 @@ describe('Role guards & slide uploader security', () => {
                   id: 'ev-1',
                   title: 'Completed Conf',
                   status: 'completed',
-                  starts_at: '2026-10-01T00:00:00Z',
+                  starts_at: page === 1 ? '2026-10-01T00:00:00Z' : '2026-12-01T00:00:00Z',
                 },
                 topic_title: `Submission Page ${page}`,
                 topic_description: null,
@@ -1148,13 +1148,15 @@ describe('Role guards & slide uploader security', () => {
     await waitFor(() => {
       expect(screen.getByText('Submission Page 1')).toBeInTheDocument();
     });
-    expect(screen.getByText('Event completed')).toBeInTheDocument();
+    expect(screen.getByText('Completed')).toBeInTheDocument();
+    // The former inner tab bar was intentionally replaced by the Account navigation.
     expect(
-      within(screen.getByRole('navigation', { name: 'Participation content' })).getByRole('link', {
-        name: /Submissions\s*\(25\)/,
+      within(screen.getByRole('navigation', { name: 'Account' })).getByRole('link', {
+        name: 'My proposals',
       }),
     ).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByText(/Page 1 \/ 2 · Total 25 items/)).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Participation content' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Page 1 of 2 · 25 total items/)).toBeInTheDocument();
 
     // Navigate to page 2.
     fireEvent.click(screen.getByRole('button', { name: /Next/i }));
@@ -1163,35 +1165,18 @@ describe('Role guards & slide uploader security', () => {
     });
     expect(requestedUrls.some((u) => u.includes('page=2') && u.includes('time=all'))).toBe(true);
 
-    // Switch time filter to upcoming -> must reset page=1 and send time=upcoming.
-    fireEvent.change(screen.getByLabelText('Filter by event time'), {
-      target: { value: 'upcoming' },
+    // Month filtering is local to the current server page and changing it resets to page 1.
+    fireEvent.change(screen.getByLabelText('Filter by month'), {
+      target: { value: '2026-12' },
     });
     await waitFor(() => {
-      expect(screen.getByText('Server Filtered Upcoming Talk')).toBeInTheDocument();
+      expect(screen.getByText('No speaker proposals match these filters')).toBeInTheDocument();
     });
+    expect(requestedUrls.some((u) => u.includes('page=1') && u.includes('time=all'))).toBe(true);
+    expect(requestedUrls.some((u) => u.includes('time=upcoming') || u.includes('time=past'))).toBe(false);
     expect(
-      requestedUrls.some((u) => u.includes('time=upcoming') && u.includes('page=1')),
-    ).toBe(true);
-    expect(
-      within(screen.getByRole('navigation', { name: 'Participation content' })).getByRole('link', {
-        name: /Submissions\s*\(1\)/,
-      }),
-    ).toHaveAttribute('aria-current', 'page');
-
-    // Switch time filter to past -> empty filtered state rendered cleanly.
-    fireEvent.change(screen.getByLabelText('Filter by event time'), {
-      target: { value: 'past' },
-    });
-    await waitFor(() => {
-      expect(
-        screen.getByText('No speaker proposals match the filters'),
-      ).toBeInTheDocument();
-    });
-    expect(requestedUrls.some((u) => u.includes('time=past') && u.includes('page=1'))).toBe(true);
-    expect(
-      within(screen.getByRole('navigation', { name: 'Participation content' })).getByRole('link', {
-        name: /Submissions\s*\(0\)/,
+      within(screen.getByRole('navigation', { name: 'Account' })).getByRole('link', {
+        name: 'My proposals',
       }),
     ).toHaveAttribute('aria-current', 'page');
   });
@@ -1286,7 +1271,7 @@ describe('Role guards & slide uploader security', () => {
     expect(pendingBadge).toHaveClass('badge', 'badge-neutral');
 
     expect(screen.getAllByRole('link', { name: 'View details' })).toHaveLength(2);
-    expect(screen.getAllByRole('link', { name: 'View & review' })).toHaveLength(1);
+    expect(screen.getAllByRole('link', { name: 'View and review' })).toHaveLength(1);
   });
 
   it('renders effective_status badges and tones on AdminEventDetailPage submissions tab for completed/cancelled events (V39)', async () => {
