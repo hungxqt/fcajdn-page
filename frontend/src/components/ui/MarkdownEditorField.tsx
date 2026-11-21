@@ -154,7 +154,7 @@ export function MarkdownEditorField({
         )}
         {typeof maxLength === 'number' ? (
           <span className="text-xs text-subtle tabular-nums">
-            {charCount.toLocaleString('vi-VN')}/{maxLength.toLocaleString('vi-VN')} ký tự
+            {charCount.toLocaleString('en-US')}/{maxLength.toLocaleString('en-US')} ký tự
           </span>
         ) : null}
       </div>

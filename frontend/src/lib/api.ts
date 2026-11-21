@@ -217,7 +217,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
       throw new ApiError({
         status: 0,
         code: 'network_error',
-        description: 'Không thể kết nối đến máy chủ. Vui lòng kiểm tra mạng và thử lại.',
+        description: 'Could not connect to the server. Check your connection and try again.',
       });
     }
 
@@ -247,7 +247,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
 
     const body = await parseErrorBody(res);
     const code = body?.error || `http_${res.status}`;
-    const description = body?.description || `Yêu cầu thất bại (${res.status})`;
+    const description = body?.description || `Request failed (${res.status})`;
 
     if (res.status === 401 && !options.skipAuthRedirect && code !== 'invalid_credentials') {
       clearSession();
@@ -268,7 +268,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
   throw new ApiError({
     status: 503,
     code: 'service_unavailable',
-    description: 'Dịch vụ tạm thời không khả dụng.',
+    description: 'The service is temporarily unavailable.',
   });
 }
 
@@ -340,7 +340,7 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
       error: new ApiError({
         status: 400,
         code: 'invalid_request',
-        description: 'Đường dẫn tải ảnh không hợp lệ.',
+        description: 'The image upload path is invalid.',
       }),
     });
   }
@@ -355,7 +355,7 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
       error: new ApiError({
         status: 401,
         code: 'unauthorized',
-        description: 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.',
+        description: 'Your session has expired. Sign in again.',
       }),
     });
   }
@@ -416,7 +416,7 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
         error: new ApiError({
           status: 0,
           code: 'network_error',
-          description: 'Không thể kết nối máy chủ khi tải ảnh lên. Vui lòng kiểm tra lại trạng thái.',
+          description: 'Could not connect to the server while uploading the image. Check its status.',
         }),
       });
     };
@@ -427,7 +427,7 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
         error: new ApiError({
           status: 408,
           code: 'http_408',
-          description: 'Quá thời gian tải ảnh lên máy chủ. Vui lòng kiểm tra lại trạng thái.',
+          description: 'The image upload timed out. Check its status.',
         }),
       });
     };
@@ -451,7 +451,7 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
             error: new ApiError({
               status: xhr.status,
               code: 'invalid_response',
-              description: 'Phản hồi từ máy chủ không hợp lệ. Vui lòng kiểm tra lại trạng thái.',
+              description: 'The server returned an invalid response. Check the current status.',
               requestId,
             }),
           });
@@ -461,7 +461,7 @@ export function uploadAvatarFile(options: UploadAvatarOptions): Promise<AvatarUp
 
       const body = parseRawErrorBody(xhr.responseText);
       const code = body?.error || `http_${xhr.status}`;
-      const description = body?.description || `Yêu cầu thất bại (${xhr.status})`;
+      const description = body?.description || `Request failed (${xhr.status})`;
       const apiError = new ApiError({
         status: xhr.status,
         code,
@@ -633,7 +633,7 @@ export async function uploadEventBanner(
     throw new ApiError({
       status: 400,
       code: 'invalid_request',
-      description: 'Đường dẫn tải ảnh bìa không hợp lệ.',
+      description: 'The event cover upload path is invalid.',
     });
   }
 
@@ -665,7 +665,7 @@ export async function uploadEventBanner(
     throw new ApiError({
       status: 0,
       code: 'network_error',
-      description: 'Không thể kết nối đến máy chủ khi tải ảnh bìa. Vui lòng thử lại.',
+      description: 'Could not connect to the server while uploading the event cover. Try again.',
     });
   }
 
@@ -677,7 +677,7 @@ export async function uploadEventBanner(
   const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('retry-after'));
   const body = await parseErrorBody(res);
   const code = body?.error || (res.status === 412 ? 'precondition_failed' : `http_${res.status}`);
-  const description = body?.description || `Yêu cầu thất bại (${res.status})`;
+  const description = body?.description || `Request failed (${res.status})`;
 
   if (res.status === 401) {
     clearSession();
@@ -840,7 +840,7 @@ export async function downloadApiFile(
     throw new ApiError({
       status: 400,
       code: 'invalid_request',
-      description: 'Đường dẫn tải tệp không hợp lệ.',
+      description: 'The file download path is invalid.',
     });
   }
 
@@ -866,7 +866,7 @@ export async function downloadApiFile(
     throw new ApiError({
       status: 0,
       code: 'network_error',
-      description: 'Không thể kết nối đến máy chủ để tải tệp.',
+      description: 'Could not connect to the server to download the file.',
     });
   }
 
@@ -875,7 +875,7 @@ export async function downloadApiFile(
     const retryAfterSeconds = parseRetryAfterSeconds(res.headers.get('retry-after'));
     const body = await parseErrorBody(res);
     const code = body?.error || `http_${res.status}`;
-    const description = body?.description || `Yêu cầu tải tệp thất bại (${res.status})`;
+    const description = body?.description || `File download failed (${res.status})`;
 
     if (res.status === 401) {
       clearSession();

@@ -29,7 +29,7 @@ const EMPTY_DRAFT: DraftState = {
 
 function formatDeadline(value: string | null): string {
   if (!value) return 'khi sự kiện bắt đầu';
-  return new Intl.DateTimeFormat('vi-VN', {
+  return new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: false,
   }).format(new Date(value));
@@ -76,7 +76,7 @@ export function SpeakerWizardStepper({
   const saveDraft = () => {
     try {
       localStorage.setItem(storageKey, JSON.stringify(draft));
-      const time = new Intl.DateTimeFormat('vi-VN', {
+      const time = new Intl.DateTimeFormat('en-US', {
         timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false,
       }).format(new Date());
       setSaveStatus(`Đã lưu nháp lúc ${time} GMT+7`);

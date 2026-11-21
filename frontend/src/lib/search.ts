@@ -1,5 +1,5 @@
 const POLISH_NORDIC_VIETNAMESE_MAP: Record<string, string> = {
-  đ: 'd',
+  '\u0111': 'd',
   ł: 'l',
   ø: 'o',
 };
@@ -31,7 +31,7 @@ export function foldVietnameseSearch(raw: string): string {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]+/g, '')
-    .replace(/[đłø]/g, (ch) => POLISH_NORDIC_VIETNAMESE_MAP[ch] ?? ch)
+    .replace(/[\u0111łø]/g, (ch) => POLISH_NORDIC_VIETNAMESE_MAP[ch] ?? ch)
     .replace(/\s+/g, ' ')
     .trim();
 }

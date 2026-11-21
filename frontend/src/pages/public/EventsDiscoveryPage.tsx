@@ -101,7 +101,7 @@ export function EventsDiscoveryPage() {
   }, [page, retry, tab, view]);
 
   const visibleEvents = useMemo(() => {
-    const query = search.trim().toLocaleLowerCase('vi-VN');
+    const query = search.trim().toLocaleLowerCase('en-US');
     return events.filter((event) => {
       const endsAt = new Date(event.ends_at).getTime();
       if (tab === 'past' && event.status !== 'cancelled' && (Number.isNaN(endsAt) || endsAt >= nowMs)) return false;
@@ -113,7 +113,7 @@ export function EventsDiscoveryPage() {
       const searchable = [event.title, event.location.venue_name, event.location.venue_address]
         .filter(Boolean)
         .join(' ')
-        .toLocaleLowerCase('vi-VN');
+        .toLocaleLowerCase('en-US');
       return searchable.includes(query);
     });
   }, [availableOnly, events, locationFilter, nowMs, search, tab]);
@@ -252,7 +252,7 @@ export function EventsDiscoveryPage() {
           ) : (
             <>
               <p role="status" aria-live="polite" className="ui-m-0 ui-mb-ext-16 text-xs text-text-muted">
-                Đang hiển thị {visibleEvents.length.toLocaleString('vi-VN')} sự kiện đã tải.
+                Đang hiển thị {visibleEvents.length.toLocaleString('en-US')} sự kiện đã tải.
               </p>
               <DateGroupedEventList
                 events={visibleEvents}

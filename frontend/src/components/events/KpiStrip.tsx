@@ -13,7 +13,7 @@ export function KpiStrip({ items }: { items: KpiItem[] }) {
         >
           <dt className="text-xs font-medium uppercase tracking-heading text-text-subtle">{item.label}</dt>
           <dd className="ui-m-0 ui-mt-2 font-mono text-2xl font-semibold tabular-nums text-text-strong sm:text-5xl">
-            {item.value.toLocaleString('vi-VN')}
+            {item.value.toLocaleString('en-US')}
           </dd>
         </div>
       ))}
