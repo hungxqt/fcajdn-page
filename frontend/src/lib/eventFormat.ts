@@ -45,6 +45,22 @@ export function formatEventDate(value: string): string {
   return `${valueParts.month}/${valueParts.day}/${valueParts.year}`;
 }
 
+const cardDateParts = new Intl.DateTimeFormat('en-US', {
+  timeZone: EVENT_TIME_ZONE,
+  weekday: 'long',
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+/** Date parts for a prominent card date block, e.g. { weekday: 'Friday', monthDay: 'Nov 27', year: '2026' }. */
+export function formatEventCardDate(value: string): { weekday: string; monthDay: string; year: string } {
+  const date = validDate(value);
+  if (!date) return { weekday: '', monthDay: 'Date unavailable', year: '' };
+  const p = Object.fromEntries(cardDateParts.formatToParts(date).map(({ type, value: part }) => [type, part]));
+  return { weekday: p.weekday ?? '', monthDay: `${p.month} ${p.day}`, year: p.year ?? '' };
+}
+
 export function formatEventDateHeading(value: string): { weekday: string; date: string } {
   const valueParts = parts(value);
   if (!valueParts) return { weekday: 'DAY', date: '—' };

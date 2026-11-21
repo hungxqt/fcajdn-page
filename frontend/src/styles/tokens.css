@@ -30,6 +30,13 @@
   --color-status-error-hover: #9f0712;
   --color-status-error-surface: #fef2f2;
   --color-status-error-border: #fecaca; /* extension */
+  /* Seat availability only (owner request): text >= 4.5:1 on its surface and on white. */
+  --color-status-success-text: #008236;
+  --color-status-success-surface: #f0fdf4;
+  --color-status-success-border: #b9f8cf;
+  --color-status-warning-text: #a65f00;
+  --color-status-warning-surface: #fffbeb;
+  --color-status-warning-border: #fee685;
 
   --font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -98,6 +105,7 @@
   --layout-hero-height-min: 440px;
   --layout-hero-height-max: 620px;
   --layout-hero-panel-max: 600px;
+  --layout-featured-media-min: 320px;
 
   --motion-instant: 150ms;
 

@@ -28,24 +28,28 @@ function list(data: EventSummaryView[], totalItems: number): ListResponse<EventS
 afterEach(() => vi.restoreAllMocks());
 
 describe('HomePage', () => {
-  it('shows at most three upcoming meetings as cards, a View all link, CFP, and the empty ticket slot', async () => {
+  it('features the next meeting and shows the following three as cards with View all', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
       const events = [1, 2, 3, 4].map((n) => ({ ...event(), id: `event-${n}`, title: `Cloud Day ${n}` }));
       return new Response(JSON.stringify(list(events, 12)), { status: 200 });
     });
     const { container } = render(<MemoryRouter><HomePage /></MemoryRouter>);
-    expect(await screen.findByText('Cloud Day 1')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 3, name: 'Cloud Day 1' })).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="featured-meeting"]')).toHaveTextContent('Cloud Day 1');
+    expect(screen.getByRole('link', { name: 'Register now' })).toHaveAttribute('href', '/events/event-1');
     expect(container.querySelectorAll('h1')).toHaveLength(1);
-    expect(screen.getByRole('heading', { level: 1, name: 'FCAJ Da Nang' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: 'Upcoming meetings' })).toBeInTheDocument();
-    expect(container.querySelectorAll('[data-slot="event-grid-card"]')).toHaveLength(3);
-    expect(screen.queryByText('Cloud Day 4')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Meetings' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Past' })).not.toBeInTheDocument();
+    const cards = container.querySelectorAll('[data-slot="event-grid-card"]');
+    expect(cards).toHaveLength(3);
+    expect(cards[0]).toHaveTextContent('Cloud Day 2');
     expect(screen.getByRole('link', { name: /View all/ })).toHaveAttribute('href', '/events');
-    expect(screen.getByText(/Share your story at Cloud Day 1/)).toBeInTheDocument();
+    expect(screen.getByText('Call for talks open')).toBeInTheDocument();
+    expect(container.querySelector('[data-slot="become-speaker"] [data-active="true"]')).toHaveTextContent('Stage time');
     expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeEmptyDOMElement();
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const upcomingUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
-    expect(upcomingUrl.searchParams.get('page_size')).toBe('3');
+    expect(upcomingUrl.searchParams.get('page_size')).toBe('4');
   });
 
   it('uses the specified empty and error copy', async () => {
@@ -56,6 +60,6 @@ describe('HomePage', () => {
 
     fetchMock.mockResolvedValue(new Response('{}', { status: 400 }));
     render(<MemoryRouter><HomePage /></MemoryRouter>);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load events. Please try again.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load meetings. Please try again.');
   });
 });

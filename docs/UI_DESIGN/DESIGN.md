@@ -29,6 +29,13 @@ colors:
     error-text: "#c10007"
     error-hover: "#9f0712"
     error-surface: "#fef2f2"
+    # Seat availability only (owner request); never decorative.
+    success-text: "#008236"
+    success-surface: "#f0fdf4"
+    success-border: "#b9f8cf"
+    warning-text: "#a65f00"
+    warning-surface: "#fffbeb"
+    warning-border: "#fee685"
 
 typography:
   display:
