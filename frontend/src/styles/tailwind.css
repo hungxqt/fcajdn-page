@@ -531,6 +531,65 @@
   color: var(--color-text-past);
 }
 
+/* Join event card: boxed start/end time with an inset shadow. */
+.event-time-range {
+  box-sizing: border-box;
+  padding: var(--spacing-4) var(--spacing-5);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-strong);
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.1),
+    inset 0 0 0 1px var(--color-border-hairline);
+}
+
+.event-time-range.event-time-well-past {
+  color: var(--color-text-past);
+}
+
+/* Capacity bar: fill shows taken seats, coloured by availability. */
+.capacity-meter-bar {
+  display: block;
+  inline-size: 100%;
+  block-size: var(--spacing-2);
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-muted);
+  appearance: none;
+  color: var(--color-status-success-text);
+}
+
+.capacity-meter-bar::-webkit-progress-bar {
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-muted);
+}
+
+.capacity-meter-bar::-webkit-progress-value {
+  border-radius: var(--radius-lg);
+  background-color: currentColor;
+}
+
+.capacity-meter-bar::-moz-progress-bar {
+  border-radius: var(--radius-lg);
+  background-color: currentColor;
+}
+
+[data-slot='capacity-meter'][data-tone='success'] .capacity-meter-bar,
+[data-slot='capacity-meter'][data-tone='success'] .capacity-meter-left {
+  color: var(--color-status-success-text);
+}
+
+[data-slot='capacity-meter'][data-tone='warning'] .capacity-meter-bar,
+[data-slot='capacity-meter'][data-tone='warning'] .capacity-meter-left {
+  color: var(--color-status-warning-text);
+}
+
+[data-slot='capacity-meter'][data-tone='error'] .capacity-meter-bar,
+[data-slot='capacity-meter'][data-tone='error'] .capacity-meter-left {
+  color: var(--color-status-error-text);
+}
+
 /* Event list card: time sits in a recessed well (inset shadow) to give it depth. */
 .event-time-well {
   display: flex;

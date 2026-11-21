@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
-import { CalendarDays, MapPin, Shield } from 'lucide-react';
+import { Shield } from 'lucide-react';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
@@ -18,7 +18,7 @@ import { useAuth } from '../../context/AuthContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
-import { computeEffectiveRegistrationStatus, formatDateRange, WAITLIST_NOTICE } from '../../lib/format';
+import { computeEffectiveRegistrationStatus, WAITLIST_NOTICE } from '../../lib/format';
 import type { EventView, ListResponse, PublicProgramItemView, RegistrationView } from '../../types/api';
 
 export function EventDetailPage() {
@@ -207,17 +207,10 @@ export function EventDetailPage() {
       className="event-detail-scroll-safe mx-auto grid w-full max-w-(--layout-container-max) grid-cols-4 ui-gap-4 pt-7 md:grid-cols-8 lg:grid-cols-12"
     >
       <header className="col-span-4 ui-flex ui-flex-col ui-gap-4 md:col-span-5 lg:col-span-7">
-        <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-          <Link to="/events" className="ui-flex min-h-8 ui-items-center rounded-sm text-sm text-text-muted underline underline-offset-4 focus-visible:shadow-focus">Back to events</Link>
-          {event.viewer?.can_manage ? <Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button> : null}
-        </div>
+        {event.viewer?.can_manage ? <div className="ui-flex ui-justify-end"><Button asChild variant="outline" size="sm"><Link to={`/admin/events/${event.id}`}><Shield className="size-ext-16" aria-hidden="true" />Manage event</Link></Button></div> : null}
         <EventBannerImage banner={event.banner} eventTitle={event.title} decorative eventStatus={event.status} rounded />
-        <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'published' ? 'Upcoming' : event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge><Badge>{event.location.type === 'in_person' ? 'In person' : event.location.type === 'online' ? 'Online' : 'Hybrid'}</Badge></div>
+        {event.status !== 'published' ? <div className="ui-flex ui-flex-wrap ui-gap-2"><Badge tone="outline">{event.status === 'completed' ? 'Completed' : event.status === 'cancelled' ? 'Canceled' : 'Draft'}</Badge></div> : null}
         <h1 className="ui-m-0 break-words text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{event.title}</h1>
-        <div className="grid ui-gap-3 text-sm text-text-muted sm:grid-cols-2">
-          <p className="ui-m-0 ui-flex ui-items-start ui-gap-2 font-mono tabular-nums"><CalendarDays className="ui-mt-2 size-ext-16 shrink-0" aria-hidden="true" />{formatDateRange(event.starts_at, event.ends_at)}</p>
-          <p className="ui-m-0 ui-flex ui-items-start ui-gap-2"><MapPin className="ui-mt-2 size-ext-16 shrink-0" aria-hidden="true" />{[event.location.venue_name, event.location.venue_address].filter(Boolean).join(' · ') || (event.location.type === 'online' ? 'Online — link available after approval' : 'Location to be announced')}</p>
-        </div>
       </header>
 
       <div className="col-span-4 md:col-span-3 md:col-start-6 md:row-span-6 md:row-start-1 lg:col-span-5 lg:col-start-8">
