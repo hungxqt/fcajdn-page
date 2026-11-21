@@ -29,9 +29,23 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
     grantFieldErrors,
     setGrantFieldErrors,
     batchNeedsFifoOverride,
+    eventId,
+    lifecycle,
+    sourceType,
+    applicantStatus,
+    searchDraft,
+    sort,
     grantFifoReason,
     setGrantFifoReason,
   } = c;
+  const activeFilterSummary = [
+    eventId ? `Sự kiện: ${grantTargets?.[0]?.event_title ?? eventId}` : 'Mọi sự kiện',
+    `Vòng đời: ${lifecycle}`,
+    sourceType ? `Nguồn: ${sourceType}` : 'Mọi nguồn',
+    applicantStatus ? `Tài khoản: ${applicantStatus}` : 'Mọi tài khoản',
+    searchDraft.trim() ? `Tìm kiếm: ${searchDraft.trim()}` : null,
+    `Sắp xếp: ${sort}`,
+  ].filter(Boolean).join(' · ');
   return (
     <>
       <Modal
@@ -137,7 +151,7 @@ export function WaitlistDialogs({ controller: c }: { controller: WaitlistControl
         open={grantTargets !== null}
         action="cấp suất bổ sung đích danh"
         recipientCount={grantTargets?.length ?? 0}
-        activeFilter={grantTargets?.[0] ? `Sự kiện: ${grantTargets[0].event_title}` : 'Không có'}
+        activeFilter={activeFilterSummary}
         recipients={(grantTargets ?? []).map((target) => target.user.name)}
         preview={EXTRA_SLOT_PENDING_NOTICE}
         error={grantFormError}

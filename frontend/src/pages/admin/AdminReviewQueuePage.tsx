@@ -1,6 +1,6 @@
 import type { SortingState } from '@tanstack/react-table';
 import type { LegacyColumnDef as ColumnDef } from '@tanstack/react-table/legacy';
-import { ChevronRight, FileText, Search } from 'lucide-react';
+import { ChevronRight, Search } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { DataTable } from '../../components/admin/data-table/DataTable';
@@ -27,6 +27,11 @@ export function AdminReviewQueuePage() {
   const qParam = searchParams.get('q') || '';
   const page = Math.max(1, Number(searchParams.get('page') || '1') || 1);
   const [searchInput, setSearchInput] = useState(qParam);
+  const [syncedQParam, setSyncedQParam] = useState(qParam);
+  if (qParam !== syncedQParam) {
+    setSyncedQParam(qParam);
+    if (searchInput.trim() !== qParam) setSearchInput(qParam);
+  }
   const [result, setResult] = useState<ListResponse<AdminSpeakerSubmissionSummaryView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -66,10 +71,9 @@ export function AdminReviewQueuePage() {
   const activeIndex = active ? rows.findIndex((row) => row.id === active.id) : -1;
   const canReview = useCallback((item: AdminSpeakerSubmissionSummaryView) => (item.status === 'pending' || item.status === 'revision_requested') && item.event.status === 'published', []);
   const columns = useMemo<ColumnDef<AdminSpeakerSubmissionSummaryView>[]>(() => [
-    { accessorKey: 'topic_title', header: 'Chủ đề', enableSorting: false, cell: ({ row }) => <div className="max-w-72 whitespace-normal"><strong>{row.original.topic_title}</strong><div className="ui-mt-2 text-xs text-text-muted">{row.original.event.title}</div></div> },
+    { accessorKey: 'topic_title', header: 'Chủ đề', enableSorting: false, cell: ({ row }) => <div className="max-w-72 whitespace-normal"><strong>{row.original.topic_title}</strong><div className="ui-mt-2 text-xs text-text-muted">{row.original.event.title}{row.original.has_file ? ' · Có slide' : ''}</div></div> },
     { accessorKey: 'applicant.name', header: 'Ứng viên', enableSorting: false, cell: ({ row }) => <div><strong>{row.original.applicant.name}</strong><div className="break-all text-xs text-text-muted">{row.original.applicant.email}</div></div> },
     { accessorKey: 'status', header: 'Trạng thái', enableSorting: false, cell: ({ row }) => { const effective = computeEffectiveSubmissionStatus(row.original.status, row.original.event.status, row.original.effective_status); return <StatusBadge status={row.original.status} effectiveStatus={row.original.effective_status} state={effective.includes('cancel') ? 'canceled' : effective.includes('completed') || effective.includes('expired') ? 'past' : undefined} className={effective.includes('cancel') ? 'badge badge-destructive' : effective.includes('completed') || effective.includes('expired') ? 'badge badge-outline' : 'badge badge-neutral'} label={submissionStatusLabel(effective)} />; } },
-    { accessorKey: 'has_file', header: 'Slide', enableSorting: false, cell: ({ row }) => row.original.has_file ? <span className="ui-flex ui-items-center ui-gap-2"><FileText className="size-ext-16" aria-hidden="true" /> Có slide</span> : <span className="text-text-muted">Chưa có</span> },
     { accessorKey: 'submitted_at', header: 'Thời gian nộp', cell: ({ row }) => <span className="font-mono text-xs text-text-muted tabular-nums">{formatEventDateTime(row.original.submitted_at)}</span> },
     { id: 'actions', header: 'Thao tác', enableSorting: false, cell: ({ row }) => <div className="ui-flex ui-items-center ui-gap-2" onClick={(event) => event.stopPropagation()}><Button asChild size="sm" variant={canReview(row.original) ? 'primary' : 'outline'}><Link to={`/admin/submissions/${row.original.id}`}>{canReview(row.original) ? 'Xem & Xét duyệt' : 'Xem chi tiết'}</Link></Button></div> },
   ], [canReview]);

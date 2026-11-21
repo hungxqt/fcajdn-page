@@ -19,21 +19,25 @@ export interface WorkbenchShortcuts {
 }
 
 export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspectorOpen, onInspectorOpenChange, shortcuts, announcement }: { list: ReactNode; inspector: ReactNode; hasSelection: boolean; inspectorOpen: boolean; onInspectorOpenChange: (open: boolean) => void; shortcuts: WorkbenchShortcuts; announcement?: string }) {
-  const rootRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [enabled, setEnabled] = useState(() => typeof window === 'undefined' || window.localStorage.getItem(STORAGE_KEY) !== 'false');
 
   useEffect(() => {
-    const root = rootRef.current;
-    if (!root) return;
     const handleKey = (event: KeyboardEvent) => {
-      if (!enabled || !hasSelection || isTypingTarget(event.target) || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!enabled || !hasSelection || isTypingTarget(event.target) || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]')) || event.altKey || event.ctrlKey || event.metaKey) return;
       const action = ({ a: shortcuts.approve, w: shortcuts.waitlist, r: shortcuts.reject, j: shortcuts.next, k: shortcuts.previous } as const)[event.key.toLowerCase() as 'a'];
       if (action) { event.preventDefault(); action(); }
     };
-    root.addEventListener('keydown', handleKey);
-    return () => root.removeEventListener('keydown', handleKey);
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
   }, [enabled, hasSelection, shortcuts]);
+
+  useEffect(() => {
+    if (!inspectorOpen) return;
+    const frame = window.requestAnimationFrame(() => closeButtonRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [inspectorOpen]);
 
   const toggleEnabled = () => {
     const next = !enabled;
@@ -42,17 +46,17 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
   };
 
   return (
-    <div ref={rootRef} className="ui-flex ui-flex-col ui-gap-4" data-slot="approval-workbench">
+    <div className="ui-flex ui-flex-col ui-gap-4" data-slot="approval-workbench">
       <div className="ui-flex ui-justify-end"><Button size="sm" variant="outline" onClick={() => setShortcutsOpen(true)}><Keyboard className="size-ext-16" aria-hidden="true" /> Phím tắt</Button></div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="min-w-0 lg:col-span-7">{list}</div>
-        <div className="hidden lg:col-span-5 lg:block"><div className="sticky top-20">{hasSelection ? inspector : <div className="rounded-md border border-dashed border-border-default bg-surface-base p-6 text-sm text-text-muted">Chọn một hồ sơ để xem chi tiết.</div>}</div></div>
+        <div className="min-w-0 lg:col-span-9">{list}</div>
+        <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{hasSelection ? inspector : <div className="rounded-md border border-dashed border-border-default bg-surface-base p-6 text-sm text-text-muted">Chọn một hồ sơ để xem chi tiết.</div>}</div></div>
       </div>
       <Drawer open={inspectorOpen && hasSelection} onOpenChange={onInspectorOpenChange}>
         <DrawerContent className="lg:hidden">
           <DrawerHeader><DrawerTitle>Chi tiết hồ sơ</DrawerTitle><DrawerDescription>Xem thông tin và xử lý hồ sơ đang chọn.</DrawerDescription></DrawerHeader>
-          <DrawerClose asChild><Button className="absolute right-4 top-4" size="sm" variant="outline"><X className="size-ext-16" aria-hidden="true" /><span className="sr-only">Đóng</span></Button></DrawerClose>
-          <div className="ui-mt-4">{inspector}</div>
+          <DrawerClose asChild><Button ref={closeButtonRef} className="absolute right-4 top-4" size="lg" variant="outline"><X className="size-ext-16" aria-hidden="true" /><span className="sr-only">Đóng</span></Button></DrawerClose>
+          <div className="ui-mt-4 [&_[data-slot=button]]:min-h-control-lg">{inspector}</div>
         </DrawerContent>
       </Drawer>
       <Modal open={shortcutsOpen} title="Phím tắt" onClose={() => setShortcutsOpen(false)} footer={<Button onClick={() => setShortcutsOpen(false)}>Đóng hướng dẫn</Button>}>

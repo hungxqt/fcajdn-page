@@ -215,7 +215,7 @@ export function useWaitlistData() {
     canSelectAllCurrentPage &&
     selectableCurrentPageRows.every((row) => selectedMap.has(row.id));
 
-  const toggleSelectRow = (item: WaitlistItemView) => {
+  const toggleSelectRow = useCallback((item: WaitlistItemView) => {
     if (!isRowSelectableForExtraSlot(item)) return;
     setSelectedMap((prev) => {
       const next = new Map(prev);
@@ -230,9 +230,9 @@ export function useWaitlistData() {
       }
       return next;
     });
-  };
+  }, [isRowSelectableForExtraSlot]);
 
-  const toggleSelectAllOnPage = () => {
+  const toggleSelectAllOnPage = useCallback(() => {
     if (!canSelectAllCurrentPage) return;
     setSelectedMap((prev) => {
       const next = new Map(prev);
@@ -247,7 +247,7 @@ export function useWaitlistData() {
       }
       return next;
     });
-  };
+  }, [allSelectableChecked, canSelectAllCurrentPage, selectableCurrentPageRows]);
 
   return {
     user, searchParams, eventId, lifecycle, sourceType, applicantStatus, q, sort, page, result, loading,

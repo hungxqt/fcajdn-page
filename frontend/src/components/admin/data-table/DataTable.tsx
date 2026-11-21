@@ -24,6 +24,7 @@ interface SelectionCellContextValue {
   getLabel: (row: RowData, index: number) => string;
   getGroup: (row: RowData) => string | undefined;
   toggle: (row: RowData, checked: boolean) => void;
+  isSelected: (row: RowData) => boolean;
 }
 
 const SelectionCellContext = createContext<SelectionCellContextValue>({
@@ -31,23 +32,15 @@ const SelectionCellContext = createContext<SelectionCellContextValue>({
   getLabel: (_row, index) => `Chọn hàng ${index + 1}`,
   getGroup: () => undefined,
   toggle: () => undefined,
+  isSelected: () => false,
 });
 
-function SelectionCell({ row, index, checked, tableAllowsSelection, onClick }: { row: RowData; index: number; checked: boolean; tableAllowsSelection: boolean; onClick: (event: MouseEvent) => void }) {
+function SelectionCell({ row, index, tableAllowsSelection, onClick }: { row: RowData; index: number; tableAllowsSelection: boolean; onClick: (event: MouseEvent) => void }) {
   const context = useContext(SelectionCellContext);
-  const group = context.getGroup(row);
   const handleChange = (next: boolean) => {
     context.toggle(row, next);
-    if (!group) return;
-    const controls = document.querySelectorAll<HTMLElement>('[data-selection-group]');
-    for (const control of controls) {
-      const controlGroup = control.dataset.selectionGroup;
-      if ('disabled' in control) {
-        (control as HTMLButtonElement).disabled = next && controlGroup !== group;
-      }
-    }
   };
-  return <Checkbox data-selection-group={group} aria-label={context.getLabel(row, index)} checked={checked} disabled={!tableAllowsSelection || !context.canSelect(row)} onClick={onClick} onCheckedChange={(next) => handleChange(Boolean(next))} />;
+  return <Checkbox data-selection-group={context.getGroup(row)} aria-label={context.getLabel(row, index)} checked={context.isSelected(row)} disabled={!tableAllowsSelection || !context.canSelect(row)} onClick={onClick} onCheckedChange={(next) => handleChange(Boolean(next))} />;
 }
 
 export interface DataTableProps<TData extends RowData> {
@@ -66,6 +59,9 @@ export interface DataTableProps<TData extends RowData> {
   getSelectionLabel?: (row: TData) => string;
   canSelectRow?: (row: TData) => boolean;
   selectionGroupKey?: (row: TData) => string;
+  selectAllChecked?: boolean | 'indeterminate';
+  onSelectAll?: (checked: boolean) => void;
+  selectAllLabel?: string;
   sorting?: SortingState;
   onSortingChange?: (sorting: SortingState) => void;
   mobileCard?: (row: TData, selected: boolean) => ReactNode;
@@ -89,6 +85,9 @@ export function DataTable<TData extends RowData>({
   getSelectionLabel,
   canSelectRow,
   selectionGroupKey,
+  selectAllChecked,
+  onSelectAll,
+  selectAllLabel = 'Chọn tất cả hàng trên trang',
   sorting,
   onSortingChange,
   mobileCard,
@@ -96,10 +95,10 @@ export function DataTable<TData extends RowData>({
   className,
 }: DataTableProps<TData>) {
   const [internalSelection, setInternalSelection] = useState<RowSelectionState>({});
-  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 767px)').matches);
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches);
   useEffect(() => {
     if (typeof window.matchMedia !== 'function') return;
-    const query = window.matchMedia('(max-width: 767px)');
+    const query = window.matchMedia('(max-width: 1023px)');
     const sync = () => setIsMobile(query.matches);
     query.addEventListener('change', sync);
     return () => query.removeEventListener('change', sync);
@@ -112,16 +111,15 @@ export function DataTable<TData extends RowData>({
         id: 'select',
         header: ({ table }) => (
           <Checkbox
-            aria-label="Chọn tất cả hàng trên trang"
-            checked={table.getIsAllPageRowsSelected() ? true : table.getIsSomePageRowsSelected() ? 'indeterminate' : false}
-            onCheckedChange={(checked) => table.toggleAllPageRowsSelected(Boolean(checked))}
+            aria-label={selectAllLabel}
+            checked={selectAllChecked ?? (table.getIsAllPageRowsSelected() ? true : table.getIsSomePageRowsSelected() ? 'indeterminate' : false)}
+            onCheckedChange={(checked) => onSelectAll ? onSelectAll(Boolean(checked)) : table.toggleAllPageRowsSelected(Boolean(checked))}
           />
         ),
         cell: ({ row }) => (
           <SelectionCell
             row={row.original}
             index={row.index}
-            checked={row.getIsSelected()}
             tableAllowsSelection={row.getCanSelect()}
             onClick={(event) => event.stopPropagation()}
           />
@@ -130,7 +128,7 @@ export function DataTable<TData extends RowData>({
       },
       ...columns,
     ];
-  }, [columns, enableSelection]);
+  }, [columns, enableSelection, onSelectAll, selectAllChecked, selectAllLabel]);
 
   const table = useReactTable({
     data,
@@ -165,6 +163,7 @@ export function DataTable<TData extends RowData>({
     },
     getLabel: (row, index) => getSelectionLabel?.(row as TData) ?? `Chọn hàng ${index + 1}`,
     getGroup: (row) => selectionGroupKey?.(row as TData),
+    isSelected: (row) => Boolean(activeSelection[getRowId(row as TData)]),
     toggle: (row, checked) => {
       const id = getRowId(row as TData);
       setInternalSelection((current) => {
@@ -226,7 +225,10 @@ export function DataTable<TData extends RowData>({
                 data-state={selectedId === row.id ? 'selected' : undefined}
                 className={onRowOpen ? 'cursor-pointer' : undefined}
                 tabIndex={onRowOpen ? 0 : undefined}
-                onClick={() => onRowOpen?.(row.original)}
+                onClick={(event) => {
+                  event.currentTarget.focus();
+                  onRowOpen?.(row.original);
+                }}
                 onKeyDown={(event) => {
                   if (onRowOpen && (event.key === 'Enter' || event.key === ' ')) {
                     event.preventDefault();

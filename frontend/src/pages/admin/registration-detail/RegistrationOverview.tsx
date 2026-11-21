@@ -27,7 +27,7 @@ export function RegistrationOverview({
   if (!registration) return null;
   return (
     <>
-    <div className="flex flex-wrap items-center justify-end gap-3">
+    <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-3">
       <Link to={`/admin/events/${registration.event.id}`} className="btn btn-outline btn-sm">
         Xem chi tiết sự kiện
       </Link>

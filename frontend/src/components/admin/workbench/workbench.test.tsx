@@ -1,5 +1,5 @@
 import '@testing-library/jest-dom/vitest';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApprovalSplitWorkbench } from './ApprovalSplitWorkbench';
 import { OutboxConfirmDialog } from './OutboxConfirmDialog';
@@ -31,6 +31,10 @@ describe('admin approval workbench', () => {
     input.focus();
     fireEvent.keyDown(input, { key: 'a' });
     expect(approve).toHaveBeenCalledOnce();
+
+    document.body.focus();
+    fireEvent.keyDown(document, { key: 'a' });
+    expect(approve).toHaveBeenCalledTimes(2);
   });
 
   it('lets administrators disable single-key shortcuts', () => {
@@ -44,6 +48,12 @@ describe('admin approval workbench', () => {
     fireEvent.keyDown(row, { key: 'a' });
     expect(approve).not.toHaveBeenCalled();
     expect(window.localStorage.getItem('fcaj:admin-shortcuts-enabled')).toBe('false');
+  });
+
+  it('moves focus into the mobile drawer when it opens', async () => {
+    const { rerender } = render(<ApprovalSplitWorkbench hasSelection inspector={<div>Hồ sơ</div>} inspectorOpen={false} onInspectorOpenChange={() => undefined} shortcuts={{}} list={<button type="button">Hàng</button>} />);
+    rerender(<ApprovalSplitWorkbench hasSelection inspector={<div>Hồ sơ</div>} inspectorOpen onInspectorOpenChange={() => undefined} shortcuts={{}} list={<button type="button">Hàng</button>} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Đóng' })).toHaveFocus());
   });
 
   it('shows recipient count, active filter, preview, and explicit final action', () => {

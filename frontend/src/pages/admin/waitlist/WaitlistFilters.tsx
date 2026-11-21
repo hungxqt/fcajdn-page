@@ -21,7 +21,7 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
 
       <Card>
         <form
-          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+          className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 [&_[data-slot=input]]:min-h-control-lg [&_[data-slot=native-select]]:min-h-control-lg"
           onSubmit={(e) => {
             e.preventDefault();
             setParam('q', searchDraft.trim());

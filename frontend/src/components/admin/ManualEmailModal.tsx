@@ -1,3 +1,4 @@
+import { OutboxConfirmDialog } from './workbench/OutboxConfirmDialog';
 import { Send } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
@@ -44,7 +45,15 @@ function ManualEmailModalInner({
     initialEmailType,
   });
 
+  const operationalRecipientCount = controller.opScope === 'event_audience'
+    ? 'Toàn bộ người đủ điều kiện'
+    : 1;
+  const operationalFilter = controller.opScope === 'event_audience'
+    ? `Sự kiện: ${controller.selectedEvent?.title ?? 'chưa chọn'} · Phạm vi: toàn bộ đối tượng đủ điều kiện`
+    : `Người nhận: ${controller.selectedUser?.email ?? 'chưa chọn'}${controller.selectedEvent ? ` · Sự kiện: ${controller.selectedEvent.title}` : ''}`;
+
   return (
+    <>
     <Modal
       open
       size="lg"
@@ -101,6 +110,33 @@ function ManualEmailModalInner({
         )}
       </div>
     </Modal>
+    <OutboxConfirmDialog
+      open={controller.operationalConfirmOpen}
+      action="gửi email thực tế"
+      recipientCount={operationalRecipientCount}
+      activeFilter={operationalFilter}
+      recipients={controller.selectedUser ? [`${controller.selectedUser.name} (${controller.selectedUser.email})`] : []}
+      preview={<><strong>{controller.opSpec.label}</strong><p className="ui-m-0 ui-mt-2">{controller.opSpec.precondition}</p></>}
+      error={controller.dispatchError}
+      busy={controller.dispatching}
+      finalLabel={controller.opScope === 'event_audience' ? 'Gửi cho toàn bộ đối tượng' : 'Gửi email thực tế'}
+      onClose={controller.closeOperationalConfirm}
+      onConfirm={() => void controller.confirmOperationalSend()}
+    />
+    <OutboxConfirmDialog
+      open={controller.testConfirmOpen}
+      action="gửi email thử nghiệm"
+      recipientCount={1}
+      activeFilter={`Người nhận thử: ${controller.testToEmail || 'tài khoản quản trị'} · Mẫu: ${controller.previewSpec.label}`}
+      recipients={controller.testToEmail ? [controller.testToEmail] : []}
+      preview={controller.previewResult?.subject ?? controller.previewSpec.label}
+      error={controller.testSendError}
+      busy={controller.testSending}
+      finalLabel="Gửi email thử nghiệm"
+      onClose={() => !controller.testSending && controller.setTestConfirmOpen(false)}
+      onConfirm={() => void controller.confirmTestSend()}
+    />
+    </>
   );
 }
 

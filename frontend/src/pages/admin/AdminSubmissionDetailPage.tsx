@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
+import { ApplicantInspectorPanel } from '../../components/admin/workbench/ApplicantInspectorPanel';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { LoadingState } from '../../components/ui/Feedback';
@@ -32,6 +33,18 @@ export function AdminSubmissionDetailPage() {
           Quay lại hàng chờ
         </Link>
       </Button>
+      <ApplicantInspectorPanel
+        title={submission.applicant.name}
+        subtitle={submission.applicant.email}
+        warning={submission.review_note ?? undefined}
+        fields={[
+          { label: 'Chủ đề', value: `Bài nộp: ${submission.topic_title}` },
+          { label: 'Sự kiện', value: submission.event.title },
+          { label: 'Trạng thái', value: submission.effective_status || submission.status },
+          { label: 'Thẻ', value: submission.tags.length ? submission.tags.join(', ') : 'Không có thẻ' },
+          { label: 'Thời gian nộp', value: submission.submitted_at, mono: true },
+        ]}
+      />
       <SubmissionOverview controller={controller} derived={derived} />
       <SubmissionSchedulePanel controller={controller} derived={derived} />
       <SubmissionReviewPanels controller={controller} derived={derived} />

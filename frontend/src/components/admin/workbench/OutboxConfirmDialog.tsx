@@ -6,7 +6,7 @@ import { Modal } from '@/components/ui/Modal';
 export interface OutboxConfirmDialogProps {
   open: boolean;
   action: string;
-  recipientCount: number;
+  recipientCount: number | string;
   activeFilter: string;
   recipients?: string[];
   preview: ReactNode;

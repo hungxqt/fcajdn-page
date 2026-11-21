@@ -1,4 +1,4 @@
-import { useMemo, type FormEvent } from 'react';
+import { useCallback, useMemo, type FormEvent } from 'react';
 import { ApiError, apiFetch } from '../../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage, readErrorNumber } from '../../../lib/errors';
 import { countChars } from '../../../lib/validation';
@@ -17,7 +17,7 @@ export function useWaitlistActions(data: WaitlistData) {
     setOverCapacityPrompt, setGrantTargets, setGrantReason, setGrantFifoReason, setForceFifoOverride,
     setGrantFieldErrors, setGrantFormError, setGrantSubmitting, setSelectedMap, isRowExpired, load,
   } = data;
-  const promote = async (item: WaitlistItemView, overrideReason?: string) => {
+  const promote = useCallback(async (item: WaitlistItemView, overrideReason?: string) => {
     setBusyId(item.id);
     setActionError(null);
     setSuccess(null);
@@ -47,7 +47,7 @@ export function useWaitlistActions(data: WaitlistData) {
     } finally {
       setBusyId(null);
     }
-  };
+  }, [dialog, load, setActionError, setBusyId, setDialog, setDialogError, setSuccess]);
 
   const reject = async (item: WaitlistItemView, note: string) => {
     setBusyId(item.id);
@@ -130,7 +130,7 @@ export function useWaitlistActions(data: WaitlistData) {
     await executePromoteNext(count, false);
   };
 
-  const openGrantModal = (targets: WaitlistItemView[]) => {
+  const openGrantModal = useCallback((targets: WaitlistItemView[]) => {
     if (targets.length === 0) return;
     setGrantTargets(targets);
     setGrantReason('');
@@ -138,7 +138,7 @@ export function useWaitlistActions(data: WaitlistData) {
     setForceFifoOverride(false);
     setGrantFieldErrors({});
     setGrantFormError(null);
-  };
+  }, [setForceFifoOverride, setGrantFieldErrors, setGrantFifoReason, setGrantFormError, setGrantReason, setGrantTargets]);
 
   const batchNeedsFifoOverride = useMemo(() => {
     if (!grantTargets || grantTargets.length === 0) return false;
@@ -233,11 +233,11 @@ export function useWaitlistActions(data: WaitlistData) {
     }
   };
 
-  const openDialog = (next: WaitlistDialog) => {
+  const openDialog = useCallback((next: WaitlistDialog) => {
     setDialog(next);
     setDialogText('');
     setDialogError(null);
-  };
+  }, [setDialog, setDialogError, setDialogText]);
 
   const submitDialog = async (e: FormEvent) => {
     e.preventDefault();

@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
+import { ApplicantInspectorPanel } from '../../components/admin/workbench/ApplicantInspectorPanel';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
@@ -53,6 +54,19 @@ export function AdminRegistrationDetailPage() {
           Quay lại hàng chờ
         </Link>
       </Button>
+      <ApplicantInspectorPanel
+        title={registration.applicant.name}
+        subtitle={registration.applicant.email}
+        warning={derived.blockedLabel ?? undefined}
+        fields={[
+          { label: 'Sự kiện', value: registration.event.title },
+          { label: 'Trạng thái', value: registration.effective_status || registration.status },
+          { label: 'Lý do tham gia', value: registration.application?.reason || 'Không có lý do được lưu.' },
+          { label: 'Thời gian nộp', value: registration.applied_at, mono: true },
+          { label: 'Sức chứa', value: `${registration.event.registered_count}/${registration.event.capacity} đã duyệt · còn ${registration.event.seats_remaining} chỗ`, mono: true },
+          { label: 'Lịch sử tham dự', value: registration.applicant_attendance ? `${registration.applicant_attendance.checked_in_count} check-in · ${registration.applicant_attendance.no_show_count} vắng mặt` : 'Chưa có dữ liệu' },
+        ]}
+      />
       <RegistrationOverview controller={controller} derived={derived} />
       <RegistrationApplicationDetails controller={controller} derived={derived} />
       <RegistrationReviewPanels controller={controller} derived={derived} />

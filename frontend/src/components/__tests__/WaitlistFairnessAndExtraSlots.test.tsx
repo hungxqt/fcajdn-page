@@ -1187,13 +1187,11 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     );
 
     const cb1 = await screen.findByLabelText('Chọn cấp suất bổ sung cho User ev-1 #1');
-    const cb3 = screen.getByLabelText('Chọn cấp suất bổ sung cho User ev-1 #3');
-    const cbOtherEvent = screen.getByLabelText('Chọn cấp suất bổ sung cho User ev-2 #1');
 
     // Selecting #1 and #3 (skipping #2) disables cross-event checkbox and requires FIFO override reason
     fireEvent.click(cb1);
-    fireEvent.click(cb3);
-    expect(cbOtherEvent).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Chọn cấp suất bổ sung cho User ev-1 #3'));
+    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User ev-2 #1')).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Cấp suất bổ sung (2)' }));
     const modal = await screen.findByRole('dialog');
