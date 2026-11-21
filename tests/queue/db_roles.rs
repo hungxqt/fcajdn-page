@@ -101,7 +101,8 @@ async fn assert_permission_denied(db: &DatabaseConnection, sql: &str, context: &
 #[test]
 fn compose_and_roles_sql_enforce_least_privilege_wiring() {
     let compose = fs::read_to_string(repo_path("deploy/docker-compose.prod.yml"))
-        .expect("read docker-compose.prod.yml");
+        .expect("read docker-compose.prod.yml")
+        .replace("\r\n", "\n");
     let env_example =
         fs::read_to_string(repo_path("deploy/.env.prod.example")).expect("read .env.prod.example");
     let roles_sql =
