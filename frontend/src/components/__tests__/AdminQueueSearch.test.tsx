@@ -53,7 +53,7 @@ describe('Finding 6 Admin queue ?q= debounced search & URL sync', () => {
       </MemoryRouter>,
     );
 
-    const searchInput = screen.getByLabelText('Tìm theo tên, email ứng viên hoặc sự kiện');
+    const searchInput = screen.getByLabelText('Search by applicant name, email, or event');
     expect(searchInput).toHaveValue('nguyen');
 
     await waitFor(() => {
@@ -117,7 +117,7 @@ describe('Finding 6 Admin queue ?q= debounced search & URL sync', () => {
       </MemoryRouter>,
     );
 
-    const searchInput = screen.getByLabelText('Tìm theo chủ đề, thẻ, diễn giả hoặc sự kiện');
+    const searchInput = screen.getByLabelText('Search by topic, tag, speaker, or event');
     expect(searchInput).toHaveValue('rust');
 
     await waitFor(() => {
@@ -172,7 +172,7 @@ describe('Finding 6 Admin queue ?q= debounced search & URL sync', () => {
       </MemoryRouter>,
     );
 
-    const searchInput = screen.getByLabelText('Tìm theo tên, email hoặc sự kiện');
+    const searchInput = screen.getByLabelText('Search by name, email, or event');
     expect(searchInput).toHaveValue('hanh');
 
     await waitFor(() => {

@@ -19,59 +19,59 @@ export interface ManualEmailTypeSpec {
 }
 
 export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
-  // 1. Tài khoản & Xác thực (5)
+  // 1. Account & verification (5)
   {
     value: 'verification',
     group: 'auth',
-    label: 'Xác minh email đăng ký (verification)',
+    label: 'Registration email verification (verification)',
     precondition:
-      'Yêu cầu CSDL: Tài khoản đang hoạt động (active) và chưa xác minh email (email_verified_at IS NULL). Chịu giới hạn tần suất gửi lại.',
+      'Database requirement: the account is active and its email is not verified (email_verified_at IS NULL). Resend rate limits apply.',
     requiresEvent: false,
     supportsAudience: false,
   },
   {
     value: 'password_reset',
     group: 'auth',
-    label: 'Đặt lại mật khẩu (password_reset)',
+    label: 'Password reset (password_reset)',
     precondition:
-      'Yêu cầu CSDL: Tài khoản đang hoạt động (active), đã xác minh email và đã chứng minh sở hữu hộp thư nếu chính sách bảo mật yêu cầu.',
+      'Database requirement: the account is active, its email is verified, and email ownership is proven if the security policy requires it.',
     requiresEvent: false,
     supportsAudience: false,
   },
   {
     value: 'email_ownership',
     group: 'auth',
-    label: 'Chứng minh sở hữu hộp thư (email_ownership)',
+    label: 'Email ownership verification (email_ownership)',
     precondition:
-      'Yêu cầu CSDL: Tài khoản đang hoạt động (active), đã xác minh email ban đầu và chưa chứng minh sở hữu hộp thư.',
+      'Database requirement: the account is active, the original email is verified, and email ownership is not yet proven.',
     requiresEvent: false,
     supportsAudience: false,
   },
   {
     value: 'email_change_confirm',
     group: 'auth',
-    label: 'Xác nhận đổi địa chỉ email (email_change_confirm)',
+    label: 'Email change confirmation (email_change_confirm)',
     precondition:
-      'Yêu cầu CSDL: Tài khoản đang hoạt động (active), đã xác minh email ban đầu và đang có yêu cầu đổi email chờ xác nhận (pending_email IS NOT NULL).',
+      'Database requirement: the account is active, the original email is verified, and an email change is awaiting confirmation (pending_email IS NOT NULL).',
     requiresEvent: false,
     supportsAudience: false,
   },
   {
     value: 'email_change_notice',
     group: 'auth',
-    label: 'Cảnh báo đổi email tới hộp thư cũ (email_change_notice)',
+    label: 'Email change alert to the old mailbox (email_change_notice)',
     precondition:
-      'Yêu cầu CSDL: Tài khoản đang hoạt động (active), đã xác minh email ban đầu và đang có yêu cầu đổi email chờ xác nhận (pending_email IS NOT NULL).',
+      'Database requirement: the account is active, the original email is verified, and an email change is awaiting confirmation (pending_email IS NOT NULL).',
     requiresEvent: false,
     supportsAudience: false,
   },
-  // 2. Sự kiện chung (4)
+  // 2. General event emails (4)
   {
     value: 'event_published',
     group: 'event',
-    label: 'Công bố sự kiện mới (event_published)',
+    label: 'New event published (event_published)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố (published). Nếu gửi một người nhận, tài khoản phải bật nhận email thông báo sự kiện (email_enabled = true).',
+      'Database requirement: the event is published. When sending to one recipient, the account must have event notification emails enabled (email_enabled = true).',
     requiresEvent: true,
     supportsAudience: true,
     hasLocationVariant: true,
@@ -79,9 +79,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'event_cancelled',
     group: 'event',
-    label: 'Thông báo hủy sự kiện (event_cancelled)',
+    label: 'Event cancellation notice (event_cancelled)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đã bị hủy (cancelled). Người nhận phải có lượt tham gia hợp lệ (registered/approved/pending/waitlisted).',
+      'Database requirement: the event is canceled (cancelled). The recipient must have a valid participation (registered/approved/pending/waitlisted).',
     requiresEvent: true,
     supportsAudience: true,
     hasLocationVariant: true,
@@ -89,9 +89,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'event_schedule_changed',
     group: 'event',
-    label: 'Thông báo thay đổi lịch (event_schedule_changed)',
+    label: 'Schedule change notice (event_schedule_changed)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố (published) và chưa bắt đầu. Người nhận là người tham dự đã xác nhận hoặc diễn giả đã duyệt.',
+      'Database requirement: the event is published and has not started. Recipients are confirmed attendees or approved speakers.',
     requiresEvent: true,
     supportsAudience: true,
     hasLocationVariant: true,
@@ -99,20 +99,20 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'event_reminder_24h',
     group: 'event',
-    label: 'Nhắc lịch trước 24 giờ (event_reminder_24h)',
+    label: '24-hour reminder (event_reminder_24h)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố (published) và chưa bắt đầu. Người nhận là người tham dự đã xác nhận hoặc diễn giả đã duyệt.',
+      'Database requirement: the event is published and has not started. Recipients are confirmed attendees or approved speakers.',
     requiresEvent: true,
     supportsAudience: true,
     hasLocationVariant: true,
   },
-  // 3. Đăng ký / Waitlist / Diễn giả (7)
+  // 3. Registrations / Waitlist / Speakers (7)
   {
     value: 'attendee_application_received',
     group: 'participation',
-    label: 'Tiếp nhận đơn đăng ký tham dự (attendee_application_received)',
+    label: 'Attendance application received (attendee_application_received)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận có đơn đăng ký tham dự ở trạng thái chờ duyệt (pending) chưa được đôn từ danh sách chờ.',
+      'Database requirement: the event is published; the recipient has an attendance application in pending status that has not been promoted from the waitlist.',
     requiresEvent: true,
     supportsAudience: false,
     hasFallbackVariant: true,
@@ -121,9 +121,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'attendee_application_reviewed',
     group: 'participation',
-    label: 'Kết quả xét duyệt tham dự (attendee_application_reviewed)',
+    label: 'Attendance review result (attendee_application_reviewed)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận có đăng ký đã duyệt (registered) hoặc bị từ chối (rejected). Quyết định trong email lấy từ CSDL.',
+      'Database requirement: the event is published; the recipient has a registration that is approved (registered) or rejected (rejected). The decision in the email comes from the database.',
     requiresEvent: true,
     supportsAudience: false,
     hasDecisionVariant: true,
@@ -133,9 +133,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'waitlist_joined',
     group: 'participation',
-    label: 'Xác nhận vào danh sách chờ (waitlist_joined)',
+    label: 'Waitlist confirmation (waitlist_joined)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận đang ở trạng thái danh sách chờ (waitlisted).',
+      'Database requirement: the event is published; the recipient is on the waitlist (waitlisted).',
     requiresEvent: true,
     supportsAudience: false,
     hasLocationVariant: true,
@@ -143,9 +143,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'waitlist_promoted',
     group: 'participation',
-    label: 'Thông báo được đôn từ danh sách chờ (waitlist_promoted)',
+    label: 'Waitlist promotion notice (waitlist_promoted)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận có đơn chờ duyệt (pending) được đôn từ danh sách chờ (promoted_at IS NOT NULL).',
+      'Database requirement: the event is published; the recipient has a pending application that was promoted from the waitlist (promoted_at IS NOT NULL).',
     requiresEvent: true,
     supportsAudience: false,
     hasLocationVariant: true,
@@ -153,9 +153,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'speaker_fallback_unavailable',
     group: 'participation',
-    label: 'Suất tham dự dự phòng không khả dụng (speaker_fallback_unavailable)',
+    label: 'Fallback attendee slot unavailable (speaker_fallback_unavailable)',
     precondition:
-      'Yêu cầu CSDL: Diễn giả có bản ghi dự phòng (speaker_submission_fallbacks) ở trạng thái unavailable kèm lý do kết quả.',
+      'Database requirement: the speaker has a fallback record (speaker_submission_fallbacks) in unavailable status with an outcome reason.',
     requiresEvent: true,
     supportsAudience: false,
     optionalSubmission: true,
@@ -166,9 +166,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'speaker_submission_received',
     group: 'participation',
-    label: 'Tiếp nhận đề xuất diễn giả (speaker_submission_received)',
+    label: 'Speaker proposal received (speaker_submission_received)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận có đề xuất diễn giả đang chờ duyệt (pending).',
+      'Database requirement: the event is published; the recipient has a speaker proposal pending review (pending).',
     requiresEvent: true,
     supportsAudience: false,
     optionalSubmission: true,
@@ -178,9 +178,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'speaker_submission_reviewed',
     group: 'participation',
-    label: 'Kết quả xét duyệt đề xuất diễn giả (speaker_submission_reviewed)',
+    label: 'Speaker proposal review result (speaker_submission_reviewed)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận có đề xuất diễn giả đã được duyệt (approved) hoặc bị từ chối (rejected).',
+      'Database requirement: the event is published; the recipient has a speaker proposal that is approved (approved) or rejected (rejected).',
     requiresEvent: true,
     supportsAudience: false,
     optionalSubmission: true,
@@ -191,9 +191,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'speaker_submission_revision_requested',
     group: 'participation',
-    label: 'Yêu cầu chỉnh sửa đề xuất diễn giả (speaker_submission_revision_requested)',
+    label: 'Speaker proposal changes requested (speaker_submission_revision_requested)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận có đề xuất diễn giả đang ở trạng thái cần chỉnh sửa (revision_requested).',
+      'Database requirement: the event is published; the recipient has a speaker proposal in changes requested status (revision_requested).',
     requiresEvent: true,
     supportsAudience: false,
     optionalSubmission: true,
@@ -202,21 +202,21 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'speaker_submission_revoked',
     group: 'participation',
-    label: 'Thông báo thu hồi bài trình bày (speaker_submission_revoked)',
+    label: 'Talk revocation notice (speaker_submission_revoked)',
     precondition:
-      'Yêu cầu CSDL: Sự kiện đang công bố; người nhận có đề xuất diễn giả đã bị thu hồi (revoked).',
+      'Database requirement: the event is published; the recipient has a speaker proposal that was revoked (revoked).',
     requiresEvent: true,
     supportsAudience: false,
     optionalSubmission: true,
     hasTopicVariant: true,
   },
-  // 4. Thông báo hệ thống tự động (2 — chỉ xem trước / gửi thử)
+  // 4. Automatic system notifications (2, preview and test send only)
   {
     value: 'extra_slot_allocated',
     group: 'system',
-    label: 'Cấp suất xét duyệt bổ sung (extra_slot_allocated)',
+    label: 'Extra review slot allocated (extra_slot_allocated)',
     precondition:
-      'Email do hệ thống tự động gửi khi quản trị viên cấp suất bổ sung đích danh; chỉ hỗ trợ xem trước và gửi thử.',
+      'Email sent automatically by the system when an admin allocates a targeted extra slot. Preview and test send only.',
     requiresEvent: true,
     supportsAudience: false,
     previewOnly: true,
@@ -224,9 +224,9 @@ export const MANUAL_EMAIL_CATALOG: readonly ManualEmailTypeSpec[] = [
   {
     value: 'admin_stalled_pending_alert',
     group: 'system',
-    label: 'Cảnh báo đơn chờ duyệt quá hạn (admin_stalled_pending_alert)',
+    label: 'Overdue pending application alert (admin_stalled_pending_alert)',
     precondition:
-      'Email do tác vụ định kỳ tự động gửi tới quản trị viên khi có đơn chờ vượt ngưỡng; chỉ hỗ trợ xem trước và gửi thử.',
+      'Email sent automatically by a scheduled task to admins when pending applications exceed the threshold. Preview and test send only.',
     requiresEvent: true,
     supportsAudience: false,
     previewOnly: true,

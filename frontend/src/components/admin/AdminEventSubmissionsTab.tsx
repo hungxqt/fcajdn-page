@@ -39,9 +39,9 @@ export function AdminEventSubmissionsTab({
 }) {
   const mobile = useAdminMobileLayout();
   if (subsLoading && !submissions)
-    return <LoadingState label="Đang tải đề xuất diễn giả..." />;
+    return <LoadingState label="Loading speaker proposals..." />;
   if (!submissions || submissions.data.length === 0)
-    return <EmptyState title="Chưa có đề xuất diễn giả." />;
+    return <EmptyState title="No speaker proposals yet." />;
   const state = (sub: AdminSpeakerSubmissionSummaryView) =>
     computeEffectiveSubmissionStatus(
       sub.status,
@@ -58,7 +58,7 @@ export function AdminEventSubmissionsTab({
       <>
         {canSchedule ? (
           <Button asChild variant="outline" size={mobile ? "lg" : "sm"}>
-            <Link to={`/admin/submissions/${sub.id}#schedule`}>Xếp lịch</Link>
+            <Link to={`/admin/submissions/${sub.id}#schedule`}>Schedule</Link>
           </Button>
         ) : null}
         <Button
@@ -67,7 +67,7 @@ export function AdminEventSubmissionsTab({
           size={mobile ? "lg" : "sm"}
         >
           <Link to={`/admin/submissions/${sub.id}`}>
-            {canReview ? "Xem & Duyệt" : "Xem chi tiết"}
+            {canReview ? "View and review" : "View details"}
           </Link>
         </Button>
       </>
@@ -87,13 +87,13 @@ export function AdminEventSubmissionsTab({
                   {submissionStatusLabel(state(sub))}
                 </Badge>
               }
-              summary={sub.has_file ? "Có tệp slide" : "Chưa có tệp slide"}
+              summary={sub.has_file ? "Has slide file" : "No slide file"}
               details={
                 sub.status === "approved"
                   ? sub.session_starts_at
                     ? `${formatDateRange(sub.session_starts_at, sub.session_ends_at ?? sub.session_starts_at)}${sub.session_room ? ` · ${sub.session_room}` : ""}`
-                    : "Chưa xếp khung giờ"
-                  : `Nộp lúc ${formatEventDateTime(sub.submitted_at)}`
+                    : "No time slot set"
+                  : `Submitted at ${formatEventDateTime(sub.submitted_at)}`
               }
               actions={actions(sub, true)}
             />
@@ -101,15 +101,15 @@ export function AdminEventSubmissionsTab({
         </div>
       ) : null}
       {!mobile ? (
-        <AdminTableRegion label="Đề xuất diễn giả">
+        <AdminTableRegion label="Speaker proposals">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Chủ đề</TableHead>
-                <TableHead>Ứng viên</TableHead>
-                <TableHead>Trạng thái</TableHead>
+                <TableHead>Topic</TableHead>
+                <TableHead>Applicant</TableHead>
+                <TableHead>Status</TableHead>
                 <TableHead>Slide</TableHead>
-                <TableHead>Thao tác</TableHead>
+                <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -129,7 +129,7 @@ export function AdminEventSubmissionsTab({
                               : formatEventDateTime(sub.session_starts_at)}
                           </div>
                         ) : (
-                          <div>Chưa xếp khung giờ</div>
+                          <div>No time slot set</div>
                         )}
                         {sub.session_room ? (
                           <div>{sub.session_room}</div>
@@ -148,7 +148,7 @@ export function AdminEventSubmissionsTab({
                       {submissionStatusLabel(state(sub))}
                     </Badge>
                   </TableCell>
-                  <TableCell>{sub.has_file ? "Có tệp" : "Chưa có"}</TableCell>
+                  <TableCell>{sub.has_file ? "Has file" : "None"}</TableCell>
                   <TableCell>
                     <div className="ui-flex ui-flex-wrap ui-gap-2">
                       {actions(sub)}

@@ -15,23 +15,23 @@ export function AdminUsersView({ model }: { model: AdminUsersModel }) {
     <AdminPage>
       <AdminPageHeader
         titleRef={headingRef}
-        title="Quản lý người dùng"
-        description="Theo dõi trạng thái xác minh, đổi vai trò và mở hồ sơ chi tiết của từng tài khoản."
+        title="Manage users"
+        description="Track verification status, change roles, and open the full details of each account."
         meta={
           result ? (
             <>
-              Tổng cộng:{" "}
+              Total:{" "}
               <strong className="text-text-strong">
                 {result.meta.total_items}
               </strong>{" "}
-              tài khoản
+              accounts
             </>
           ) : undefined
         }
       />
       <UsersFilters model={model} />
       {loadErrorMsg ? (
-        <Alert tone="destructive" title="Không tải được. Thử lại.">
+        <Alert tone="destructive" title="Could not load. Try again.">
           {loadErrorMsg}
         </Alert>
       ) : null}

@@ -173,7 +173,7 @@ export function AdminUserDetailPage() {
       mutationSeqRef.current += 1;
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
       setActionSuccess(
-        `Đã đổi vai trò của ${updated.name} thành ${updated.role === "admin" ? "Admin" : "User"}.`,
+        `Changed role for ${updated.name} to ${updated.role === "admin" ? "Admin" : "User"}.`,
       );
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
@@ -242,7 +242,7 @@ export function AdminUserDetailPage() {
       );
       setVerifyOpen(false);
       setActionSuccess(
-        `Đã xác minh tài khoản cho ${result.name} (${result.email}).`,
+        `Verified account for ${result.name} (${result.email}).`,
       );
       window.setTimeout(() => {
         headingRef.current?.focus();
@@ -272,15 +272,15 @@ export function AdminUserDetailPage() {
     if (!detail) return;
     const trimmed = suspendReason.trim();
     if (!trimmed) {
-      setSuspendReasonError("Vui lòng nhập lý do khóa tài khoản.");
+      setSuspendReasonError("Enter a reason for suspending the account.");
       return;
     }
     if (suspendReason.includes("\0")) {
-      setSuspendReasonError("Lý do chứa ký tự không hợp lệ.");
+      setSuspendReasonError("Reason contains invalid characters.");
       return;
     }
     if (countChars(trimmed) > 1000) {
-      setSuspendReasonError("Lý do khóa tài khoản tối đa 1000 ký tự.");
+      setSuspendReasonError("Suspension reason must be no more than 1000 characters.");
       return;
     }
 
@@ -300,7 +300,7 @@ export function AdminUserDetailPage() {
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
       setSuspendOpen(false);
       setSuspendReason("");
-      setActionSuccess(`Đã tạm khóa tài khoản ${updated.name}.`);
+      setActionSuccess(`Suspended account for ${updated.name}.`);
     } catch (err) {
       setSuspendReasonError(getFriendlyErrorMessage(err));
     } finally {
@@ -322,7 +322,7 @@ export function AdminUserDetailPage() {
       );
       mutationSeqRef.current += 1;
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
-      setActionSuccess(`Đã mở khóa tài khoản ${updated.name}.`);
+      setActionSuccess(`Reactivated account for ${updated.name}.`);
     } catch (err) {
       setActionError(getFriendlyErrorMessage(err));
     } finally {
@@ -331,7 +331,7 @@ export function AdminUserDetailPage() {
   };
 
   if (loading && !detail) {
-    return <LoadingState label="Đang tải chi tiết tài khoản..." />;
+    return <LoadingState label="Loading account details..." />;
   }
 
   if (loadError) {
@@ -346,18 +346,18 @@ export function AdminUserDetailPage() {
           })}
         >
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Quay lại danh sách người dùng</span>
+          <span>Back to users</span>
         </Link>
         <Alert
           tone="destructive"
-          title="Không tải được chi tiết tài khoản"
+          title="Could not load account details"
           action={
             <Button
               size="sm"
               variant="secondary"
               onClick={() => void loadDetail()}
             >
-              Thử lại
+              Try again
             </Button>
           }
         >
@@ -368,7 +368,7 @@ export function AdminUserDetailPage() {
   }
 
   if (!detail) {
-    return <EmptyState title="Không tìm thấy người dùng" />;
+    return <EmptyState title="User not found" />;
   }
 
   const isSelf = currentUser?.id === detail.id;
@@ -393,7 +393,7 @@ export function AdminUserDetailPage() {
           className={buttonVariants({ variant: "outline", size: "sm" })}
         >
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Quay lại danh sách người dùng</span>
+          <span>Back to users</span>
         </Link>
         <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
           <Link
@@ -401,7 +401,7 @@ export function AdminUserDetailPage() {
             className={buttonVariants({ variant: "outline", size: "sm" })}
           >
             <ScrollText size={14} aria-hidden="true" />
-            <span>Xem nhật ký quản trị</span>
+            <span>View audit log</span>
           </Link>
           <Button
             variant="outline"
@@ -409,7 +409,7 @@ export function AdminUserDetailPage() {
             onClick={() => setManualEmailOpen(true)}
           >
             <MailPlus size={14} aria-hidden="true" />
-            <span>Gửi email thủ công</span>
+            <span>Send email manually</span>
           </Button>
           {canVerifyManually ? (
             <Button
@@ -418,7 +418,7 @@ export function AdminUserDetailPage() {
               onClick={(e) => openVerifyModal(e.currentTarget)}
             >
               <ShieldCheck size={15} aria-hidden="true" />
-              <span>Xác minh tài khoản</span>
+              <span>Verify account</span>
             </Button>
           ) : null}
         </div>
@@ -446,14 +446,14 @@ export function AdminUserDetailPage() {
                 >
                   {detail.name}
                 </h1>
-                {isSelf ? <Badge tone="neutral">Bạn</Badge> : null}
+                {isSelf ? <Badge tone="neutral">You</Badge> : null}
               </div>
               <div className="break-all text-sm text-text-muted">
                 {detail.email}
               </div>
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
                 <Badge tone={detail.role === "admin" ? "ink" : "neutral"}>
-                  Vai trò: {detail.role === "admin" ? "Admin" : "User"}
+                  Role: {detail.role === "admin" ? "Admin" : "User"}
                 </Badge>
                 <Badge
                   tone={
@@ -473,10 +473,10 @@ export function AdminUserDetailPage() {
                   )}
                   <span>
                     {detail.status === "active"
-                      ? "Đang hoạt động"
+                      ? "Active"
                       : detail.status === "deactivated"
-                        ? "Đã đóng"
-                        : "Tạm khóa"}
+                        ? "Deactivated"
+                        : "Suspended"}
                   </span>
                 </Badge>
                 <Badge tone={verified ? "ink" : "neutral"}>
@@ -487,8 +487,8 @@ export function AdminUserDetailPage() {
                   )}
                   <span>
                     {verified
-                      ? "Đã xác minh tài khoản"
-                      : "Chưa xác minh tài khoản"}
+                      ? "Account verified"
+                      : "Account not verified"}
                   </span>
                 </Badge>
                 <Badge tone={ownershipProven ? "ink" : "outline"}>
@@ -499,23 +499,23 @@ export function AdminUserDetailPage() {
                   )}
                   <span>
                     {ownershipProven
-                      ? "Đã chứng minh sở hữu hộp thư"
-                      : "Chưa chứng minh sở hữu hộp thư"}
+                      ? "Email ownership verified"
+                      : "Email ownership not verified"}
                   </span>
                 </Badge>
               </div>
               <div className="ui-flex ui-flex-wrap ui-gap-4 text-xs text-text-muted tabular-nums">
-                <span>Ngày tạo: {formatEventDateTime(detail.created_at)}</span>
+                <span>Created: {formatEventDateTime(detail.created_at)}</span>
                 <span>
-                  Đăng nhập gần nhất:{" "}
+                  Last sign-in:{" "}
                   {detail.last_login_at
                     ? formatEventDateTime(detail.last_login_at)
-                    : "Chưa từng đăng nhập"}
+                    : "Never signed in"}
                 </span>
               </div>
               <div className="text-xs text-text-subtle">
-                Ảnh đại diện chỉ hiển thị để đối chiếu; quản trị viên không thể
-                chỉnh sửa hoặc xóa ảnh đại diện của người khác.
+                Profile photos are shown for reference only. Admins cannot edit or
+                delete another user's profile photo.
               </div>
             </div>
           </div>
@@ -525,16 +525,16 @@ export function AdminUserDetailPage() {
       {detail.status === "deactivated" ? (
         <Alert
           tone="info"
-          title="Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn"
+          title="Account was permanently deactivated by its owner"
         >
           <div>
             {detail.status_reason
-              ? `Lý do: ${detail.status_reason}`
-              : "Không có ghi chú lý do."}
+              ? `Reason: ${detail.status_reason}`
+              : "No reason note."}
           </div>
           {detail.deactivated_at || detail.status_changed_at ? (
             <div className="pt-1 text-xs tabular-nums">
-              Thời điểm đóng:{" "}
+              Deactivated at:{" "}
               {formatEventDateTime(
                 detail.deactivated_at || detail.status_changed_at,
               )}
@@ -542,15 +542,15 @@ export function AdminUserDetailPage() {
           ) : null}
         </Alert>
       ) : detail.status === "suspended" ? (
-        <Alert tone="destructive" title="Tài khoản đang bị tạm khóa">
+        <Alert tone="destructive" title="Account is suspended">
           <div>
             {detail.status_reason
-              ? `Lý do: ${detail.status_reason}`
-              : "Không có ghi chú lý do."}
+              ? `Reason: ${detail.status_reason}`
+              : "No reason note."}
           </div>
           {detail.status_changed_at ? (
             <div className="pt-1 text-xs tabular-nums">
-              Cập nhật lúc: {formatEventDateTime(detail.status_changed_at)}
+              Updated at: {formatEventDateTime(detail.status_changed_at)}
             </div>
           ) : null}
         </Alert>

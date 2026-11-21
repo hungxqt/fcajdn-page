@@ -56,20 +56,20 @@ function safeRevokePreviewUrl(url: string | null): void {
 
 function validateBasicBannerFile(file: File): string | null {
   if (file.size <= 0) {
-    return "Tệp ảnh bìa không hợp lệ (dung lượng 0 byte).";
+    return "Invalid cover image file (0 bytes).";
   }
   if (file.size > MAX_BANNER_SIZE_BYTES) {
-    return "Ảnh bìa vượt quá dung lượng tối đa 5 MiB.";
+    return "Cover image exceeds the 5 MiB maximum size.";
   }
   if (file.type) {
     if (!ALLOWED_BANNER_MIME_TYPES.has(file.type.toLowerCase())) {
-      return "Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.";
+      return "Only JPEG, PNG, or WebP image files are accepted.";
     }
     return null;
   }
   const lower = file.name.toLowerCase();
   if (!ALLOWED_BANNER_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return "Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.";
+    return "Only JPEG, PNG, or WebP image files are accepted.";
   }
   return null;
 }
@@ -86,7 +86,7 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
     bitmap = await createImageBitmap(file);
     if (bitmap.width < MIN_BANNER_WIDTH || bitmap.height < MIN_BANNER_HEIGHT) {
       return {
-        error: `Kích thước ảnh bìa tối thiểu là ${MIN_BANNER_WIDTH}×${MIN_BANNER_HEIGHT} pixel (ảnh hiện tại: ${bitmap.width}×${bitmap.height}).`,
+        error: `Cover image must be at least ${MIN_BANNER_WIDTH}×${MIN_BANNER_HEIGHT} pixels (current image: ${bitmap.width}×${bitmap.height}).`,
         dimensions: null,
       };
     }
@@ -97,7 +97,7 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
   } catch {
     return {
       error:
-        "Không thể đọc tệp ảnh bìa. Vui lòng chọn tệp JPEG, PNG hoặc WebP hợp lệ.",
+        "Could not read the cover image file. Choose a valid JPEG, PNG, or WebP file.",
       dimensions: null,
     };
   } finally {
@@ -222,7 +222,7 @@ export function EventBannerManager({
         inputRef.current.value = "";
       }
       onEventUpdated(updated);
-      setSuccessMsg("Đã cập nhật ảnh bìa sự kiện thành công.");
+      setSuccessMsg("Event cover image updated.");
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (
@@ -258,7 +258,7 @@ export function EventBannerManager({
       );
       clearSelection();
       onEventUpdated(updated);
-      setSuccessMsg("Đã xóa ảnh bìa sự kiện.");
+      setSuccessMsg("Event cover image removed.");
     } catch (err) {
       if (
         err instanceof ApiError &&
@@ -285,7 +285,7 @@ export function EventBannerManager({
       setConflictStale(false);
       onEventUpdated(fresh);
       setSuccessMsg(
-        "Đã đồng bộ phiên bản ảnh bìa mới nhất. Bạn có thể tiếp tục thao tác.",
+        "Synced the latest cover image version. You can continue.",
       );
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
@@ -309,11 +309,11 @@ export function EventBannerManager({
               id={headingId}
               className="ui-m-0 text-lg font-semibold leading-heading text-text-strong"
             >
-              Ảnh bìa sự kiện (16:9)
+              Event cover image (16:9)
             </h2>
             <p className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
-              Định dạng JPEG, PNG hoặc WebP • Tối đa 5 MiB • Tối thiểu 320×180
-              pixel. Ảnh bìa lưu ngay khi tải lên hoặc xóa.
+              JPEG, PNG, or WebP • Up to 5 MiB • At least 320×180
+              pixels. The cover image is saved as soon as you upload or remove it.
             </p>
           </div>
           {event.banner ? (
@@ -337,7 +337,7 @@ export function EventBannerManager({
                   onClick={() => void handleRefreshEvent()}
                 >
                   <RefreshCw size={14} aria-hidden="true" />
-                  Làm mới phiên bản
+                  Refresh version
                 </Button>
               ) : undefined
             }
@@ -353,7 +353,7 @@ export function EventBannerManager({
             <img
               className="event-banner-img"
               src={localPreviewUrl}
-              alt={`Xem trước ảnh bìa mới cho ${event.title}`}
+              alt={`Preview of the new cover image for ${event.title}`}
               width={previewDims?.width ?? 1600}
               height={previewDims?.height ?? 900}
             />
@@ -365,12 +365,12 @@ export function EventBannerManager({
             eventStatus={event.status}
             rounded
             showPlaceholder
-            placeholderLabel="Chưa có ảnh bìa sự kiện — chọn ảnh 16:9 để hiển thị nổi bật trên danh sách và trang chi tiết."
+            placeholderLabel="No event cover image yet. Choose a 16:9 image to feature it on the event list and detail page."
           />
         )}
 
         <div className="ui-flex-col ui-gap-2">
-          <Label htmlFor={fileInputId}>Chọn tệp ảnh bìa</Label>
+          <Label htmlFor={fileInputId}>Choose cover image file</Label>
           <Input
             ref={inputRef}
             id={fileInputId}
@@ -393,7 +393,7 @@ export function EventBannerManager({
                   onClick={() => void handleUpload()}
                 >
                   <UploadCloud size={15} aria-hidden="true" />
-                  Tải ảnh bìa lên
+                  Upload cover image
                 </Button>
                 <Button
                   type="button"
@@ -401,7 +401,7 @@ export function EventBannerManager({
                   disabled={busy}
                   onClick={clearSelection}
                 >
-                  Hủy chọn
+                  Clear selection
                 </Button>
               </>
             ) : null}
@@ -416,7 +416,7 @@ export function EventBannerManager({
               onClick={() => void handleDelete()}
             >
               <Trash2 size={15} aria-hidden="true" />
-              Xóa ảnh bìa
+              Delete cover image
             </Button>
           ) : null}
         </div>

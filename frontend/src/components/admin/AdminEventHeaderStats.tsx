@@ -138,11 +138,11 @@ export function AdminEventHeaderStats({
 
   const capacityLockReason =
     event.status === "completed"
-      ? "Sự kiện đã kết thúc — không thể điều chỉnh sức chứa."
+      ? "Event has ended. Capacity cannot be adjusted."
       : event.status === "cancelled"
-        ? "Sự kiện đã hủy — không thể điều chỉnh sức chứa."
+        ? "Event was canceled. Capacity cannot be adjusted."
         : isCapacityWriteLocked
-          ? "Sự kiện đã bắt đầu — không thể điều chỉnh sức chứa thường."
+          ? "Event has started. General capacity cannot be adjusted."
           : null;
 
   const oldestPendingAgeLabel = formatPendingAge(
@@ -166,7 +166,7 @@ export function AdminEventHeaderStats({
             </div>
             {event.location.online_url ? (
               <div className="pt-1 text-xs text-text-subtle">
-                URL trực tuyến: {event.location.online_url}
+                Online URL: {event.location.online_url}
               </div>
             ) : null}
           </div>
@@ -185,7 +185,7 @@ export function AdminEventHeaderStats({
               onClick={(event) => onOpenClone(event.currentTarget)}
             >
               <Copy size={14} aria-hidden="true" />
-              Nhân bản sự kiện
+              Duplicate event
             </Button>
             {event.status === "draft" || event.status === "published" ? (
               <Link
@@ -193,14 +193,14 @@ export function AdminEventHeaderStats({
                 className={buttonVariants({ variant: "outline", size: "sm" })}
               >
                 <Edit3 size={14} />
-                Chỉnh sửa
+                Edit
               </Link>
             ) : null}
             {event.status === "draft" ? (
               <>
                 <Button size="lg" onClick={onOpenPublish}>
                   <Globe size={14} />
-                  Công bố
+                  Publish
                 </Button>
                 <Button
                   variant="destructive-outline"
@@ -208,7 +208,7 @@ export function AdminEventHeaderStats({
                   onClick={onOpenDelete}
                 >
                   <Trash2 size={14} />
-                  Xóa nháp
+                  Delete draft
                 </Button>
               </>
             ) : null}
@@ -219,7 +219,7 @@ export function AdminEventHeaderStats({
                 onClick={onOpenCancel}
               >
                 <XCircle size={14} />
-                Hủy sự kiện
+                Cancel event
               </Button>
             ) : null}
           </div>
@@ -228,7 +228,7 @@ export function AdminEventHeaderStats({
         <div className="ui-mt-6 grid grid-cols-2 ui-gap-4 lg:grid-cols-4">
           <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
             <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Đơn chờ duyệt
+              Pending applications
             </div>
             <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
               {attendeeSummary?.pending ?? event.pending_application_count ?? 0}
@@ -237,12 +237,12 @@ export function AdminEventHeaderStats({
               to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
               className="inline-block pt-1 text-xs underline underline-offset-4"
             >
-              Mở hàng chờ duyệt
+              Open review queue
             </Link>
           </div>
           <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
             <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Đã xác nhận
+              Confirmed
             </div>
             <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
               {event.registered_count} / {event.capacity}
@@ -250,7 +250,7 @@ export function AdminEventHeaderStats({
           </div>
           <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
             <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Chỗ còn lại
+              Seats left
             </div>
             <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
               {event.seats_remaining}
@@ -258,7 +258,7 @@ export function AdminEventHeaderStats({
           </div>
           <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
             <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Diễn giả đã duyệt
+              Approved speakers
             </div>
             <div className="whitespace-nowrap text-2xl font-semibold text-text-strong tabular-nums">
               {event.approved_speaker_count}
@@ -267,14 +267,14 @@ export function AdminEventHeaderStats({
           </div>
           <div className="ui-flex-col ui-gap-2 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 last:col-span-2 lg:last:col-span-1">
             <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-              Cổng diễn giả
+              Speaker submissions
             </div>
             <div className="text-lg font-semibold text-text-strong tabular-nums">
               {event.speaker_application_window.enabled
                 ? event.speaker_application_window.is_open
-                  ? "Đang mở"
-                  : "Đã đóng"
-                : "Tắt"}
+                  ? "Open"
+                  : "Closed"
+                : "Off"}
             </div>
           </div>
         </div>
@@ -284,11 +284,11 @@ export function AdminEventHeaderStats({
         <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4 ui-mb-4">
           <div>
             <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-              Quản lý sức chứa &amp; Suất bổ sung đích danh
+              Manage capacity &amp; targeted extra slots
             </h2>
             <p className="text-xs text-subtle m-0">
-              Sức chứa thường (công khai) và suất bổ sung đích danh được hạch
-              toán độc lập trên hai sổ cái riêng biệt.
+              General capacity (public) and targeted extra slots are tracked
+              independently in two separate ledgers.
             </p>
           </div>
           <div className="ui-flex-col ui-items-end ui-gap-1">
@@ -299,7 +299,7 @@ export function AdminEventHeaderStats({
               onClick={onOpenAdjustModal}
             >
               <Sliders size={14} aria-hidden="true" />
-              Điều chỉnh sức chứa
+              Adjust capacity
             </Button>
             {capacityLockReason ? (
               <span className="text-xs text-text-subtle">
@@ -321,59 +321,59 @@ export function AdminEventHeaderStats({
               <div className="ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 tabular-nums">
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
                   <h3 className="card-subtitle-inline">
-                    Sức chứa thường (Công khai)
+                    General capacity (public)
                   </h3>
                   {capacityBreakdown.stalled_pending_count > 0 ? (
                     <Badge tone="destructive">
-                      {capacityBreakdown.stalled_pending_count} đơn quá hạn
+                      {capacityBreakdown.stalled_pending_count} expired applications
                     </Badge>
                   ) : null}
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Sức chứa gốc (Base capacity)
+                    Base capacity
                   </span>
                   <strong>{capacityBreakdown.base_capacity}</strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Trần sức chứa địa điểm
+                    Venue capacity limit
                   </span>
                   <strong>
                     {capacityBreakdown.venue_capacity_limit !== null
                       ? capacityBreakdown.venue_capacity_limit
-                      : `Hệ thống (${capacityBreakdown.effective_venue_limit})`}
+                      : `System (${capacityBreakdown.effective_venue_limit})`}
                   </strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Đã xác nhận ghế thường
+                    Confirmed general seats
                   </span>
                   <strong>
                     {capacityBreakdown.general_registered_count} /{" "}
-                    {capacityBreakdown.base_capacity} ghế thường
+                    {capacityBreakdown.base_capacity} general seats
                   </strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
-                  <span className="text-text-muted">Chỗ thường còn trống</span>
+                  <span className="text-text-muted">General seats left</span>
                   <strong>{capacityBreakdown.general_seats_remaining}</strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Đơn chờ duyệt chung hợp lệ
+                    Eligible general applications pending review
                   </span>
                   <span>
                     <strong>
                       {capacityBreakdown.eligible_general_pending_count}
                     </strong>{" "}
-                    (còn {capacityBreakdown.open_general_review_slots} slot xem
-                    xét trống)
+                    ({capacityBreakdown.open_general_review_slots} open review
+                    slots)
                   </span>
                 </div>
                 {capacityBreakdown.over_staged_general_pending_count > 0 ? (
                   <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                     <span className="text-destructive">
-                      Đơn chờ duyệt vượt chỗ trống hiện tại
+                      Pending applications beyond open slots
                     </span>
                     <strong className="text-destructive">
                       {capacityBreakdown.over_staged_general_pending_count}
@@ -382,7 +382,7 @@ export function AdminEventHeaderStats({
                 ) : null}
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Ứng viên danh sách chờ hợp lệ
+                    Eligible waitlisted applicants
                   </span>
                   <span>
                     <strong>{capacityBreakdown.eligible_waitlist_count}</strong>{" "}
@@ -390,14 +390,14 @@ export function AdminEventHeaderStats({
                       to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
                       className="ui-flex min-h-7 ui-items-center text-xs underline underline-offset-4"
                     >
-                      (Xem danh sách chờ)
+                      (View waitlist)
                     </Link>
                   </span>
                 </div>
                 {!capacityBreakdown.is_expired && oldestPendingAgeLabel ? (
                   <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                     <span className="text-text-muted">
-                      Tuổi đơn chờ lâu nhất (ngưỡng{" "}
+                      Longest-waiting application age (threshold{" "}
                       {capacityBreakdown.pending_review_threshold_hours}
                       h)
                     </span>
@@ -409,15 +409,15 @@ export function AdminEventHeaderStats({
               <div className="ui-flex-col ui-gap-3 rounded-md border border-solid border-border-hairline bg-surface-muted p-5 tabular-nums">
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-2">
                   <h3 className="card-subtitle-inline">
-                    Suất bổ sung đích danh &amp; Tổng hợp
+                    Targeted extra slots &amp; summary
                   </h3>
                   {capacityBreakdown.is_expired ? (
-                    <Badge tone="outline">Đã khóa phân bổ mới</Badge>
+                    <Badge tone="outline">New allocations locked</Badge>
                   ) : null}
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Đang mở chờ duyệt (Active allocated)
+                    Open for review (Active allocated)
                   </span>
                   <strong>
                     {capacityBreakdown.active_allocated_extra_count}
@@ -425,31 +425,31 @@ export function AdminEventHeaderStats({
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Đã xác nhận / tiêu thụ (Consumed)
+                    Confirmed / used (Consumed)
                   </span>
                   <strong>{capacityBreakdown.consumed_extra_count}</strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Hết hạn chưa sử dụng (Expired)
+                    Expired unused (Expired)
                   </span>
                   <strong>{capacityBreakdown.expired_extra_count}</strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Đã thu hồi / giải phóng (Released)
+                    Revoked / released (Released)
                   </span>
                   <strong>{capacityBreakdown.released_extra_count}</strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Tổng sức chứa hiệu lực (Effective capacity)
+                    Total effective capacity
                   </span>
                   <strong>{capacityBreakdown.effective_capacity}</strong>
                 </div>
                 <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
                   <span className="text-text-muted">
-                    Tổng người tham dự đã xác nhận
+                    Total confirmed attendees
                   </span>
                   <strong>{capacityBreakdown.total_registered_count}</strong>
                 </div>
@@ -459,17 +459,17 @@ export function AdminEventHeaderStats({
             {capacityBreakdown.is_expired &&
             capacityBreakdown.expired_extra_count > 0 ? (
               <Alert tone="info">
-                Các phân bổ suất bổ sung chưa duyệt (
-                {capacityBreakdown.expired_extra_count}) nằm ở mục{" "}
-                <strong>Hết hạn chưa sử dụng</strong> và không cộng vào tổng sức
-                chứa hiệu lực.
+                Extra slot allocations that were never approved (
+                {capacityBreakdown.expired_extra_count}) are under{" "}
+                <strong>Expired unused</strong> and do not count toward total
+                effective capacity.
               </Alert>
             ) : null}
 
             {capacityBreakdown.recent_audits.length > 0 ? (
               <div>
                 <h3 className="card-subtitle">
-                  Nhật ký điều chỉnh sức chứa gần đây
+                  Recent capacity adjustment log
                 </h3>
                 <ul className="ui-flex-col ui-gap-3">
                   {capacityBreakdown.recent_audits.map((audit) => (
@@ -483,24 +483,24 @@ export function AdminEventHeaderStats({
                           <Badge tone="outline">
                             {capacityAuditSourceLabel(audit.source_endpoint)}
                           </Badge>{" "}
-                          · Sức chứa: <strong>{audit.previous_capacity}</strong>{" "}
+                          · Capacity: <strong>{audit.previous_capacity}</strong>{" "}
                           → <strong>{audit.new_capacity}</strong>
                           {audit.previous_venue_limit !==
                           audit.new_venue_limit ? (
                             <>
                               {" "}
-                              · Trần địa điểm:{" "}
+                              · Venue limit:{" "}
                               <strong>
-                                {audit.previous_venue_limit ?? "Không giới hạn"}
+                                {audit.previous_venue_limit ?? "No limit"}
                               </strong>{" "}
                               →{" "}
                               <strong>
-                                {audit.new_venue_limit ?? "Không giới hạn"}
+                                {audit.new_venue_limit ?? "No limit"}
                               </strong>
                             </>
                           ) : null}
                           {audit.auto_promoted_count > 0
-                            ? ` · Tự động chuyển ${audit.auto_promoted_count} đơn chờ`
+                            ? ` · Auto-moved ${audit.auto_promoted_count} applications to review`
                             : ""}
                         </span>
                         <span className="text-text-subtle">
@@ -508,7 +508,7 @@ export function AdminEventHeaderStats({
                         </span>
                       </div>
                       <div className="text-secondary pre-wrap-break">
-                        Lý do: {audit.reason}
+                        Reason: {audit.reason}
                       </div>
                     </li>
                   ))}
@@ -522,30 +522,30 @@ export function AdminEventHeaderStats({
 
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 pb-3">
           <h3 className="card-subtitle-inline">
-            Danh sách phân bổ suất bổ sung đích danh
+            Targeted extra slot allocations
           </h3>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
             <NativeSelect
-              aria-label="Lọc trạng thái suất bổ sung"
+              aria-label="Filter by extra slot status"
               value={extraSlotFilter}
               onChange={(e) =>
                 onExtraSlotFilterChange(e.target.value as ExtraSlotStatusFilter)
               }
             >
-              <option value="all">Tất cả</option>
-              <option value="active">Đang hiệu lực</option>
-              <option value="consumed">Đã tiêu thụ</option>
-              <option value="expired">Đã hết hạn</option>
-              <option value="revoked">Đã thu hồi</option>
-              <option value="released_rejected">Đã giải phóng (từ chối)</option>
+              <option value="all">All</option>
+              <option value="active">Active</option>
+              <option value="consumed">Used</option>
+              <option value="expired">Expired</option>
+              <option value="revoked">Revoked</option>
+              <option value="released_rejected">Released (rejected)</option>
               <option value="released_withdrawn">
-                Đã giải phóng (rút đơn)
+                Released (withdrawn)
               </option>
               <option value="released_cancelled">
-                Đã giải phóng (hủy đăng ký)
+                Released (registration canceled)
               </option>
               <option value="voided_event_cancelled">
-                Vô hiệu (sự kiện hủy)
+                Voided (event canceled)
               </option>
             </NativeSelect>
             {event.status === "published" && !isCapacityWriteLocked ? (
@@ -553,7 +553,7 @@ export function AdminEventHeaderStats({
                 to={`/admin/waitlist?event_id=${encodeURIComponent(event.id)}`}
                 className={buttonVariants({ variant: "secondary", size: "sm" })}
               >
-                Cấp suất từ danh sách chờ
+                Allocate from waitlist
               </Link>
             ) : null}
           </div>
@@ -566,10 +566,10 @@ export function AdminEventHeaderStats({
         ) : null}
 
         {extraSlotsLoading && !extraSlots ? (
-          <LoadingState label="Đang tải danh sách phân bổ suất bổ sung..." />
+          <LoadingState label="Loading extra slot allocations..." />
         ) : !extraSlots || extraSlots.data.length === 0 ? (
           <p className="ui-m-0 text-sm text-text-muted">
-            Chưa có phân bổ suất bổ sung đích danh nào trong mục này.
+            No targeted extra slot allocations in this section yet.
           </p>
         ) : (
           <div className="ui-flex-col ui-gap-4">
@@ -602,7 +602,7 @@ export function AdminEventHeaderStats({
                       }
                       summary={
                         <span>
-                          Đơn:{" "}
+                          Application:{" "}
                           {registrationStatusLabel(
                             alloc.participation_status,
                             alloc.participation_status,
@@ -612,14 +612,14 @@ export function AdminEventHeaderStats({
                       details={
                         <div className="ui-flex-col ui-gap-2">
                           <div>
-                            <strong>Cấp bởi:</strong> {alloc.granted_by.name}
+                            <strong>Allocated by:</strong> {alloc.granted_by.name}
                           </div>
                           <div>
-                            <strong>Lý do:</strong> {alloc.grant_reason}
+                            <strong>Reason:</strong> {alloc.grant_reason}
                           </div>
                           {alloc.original_fifo_position ? (
                             <div>
-                              Vị trí chờ gốc: #{alloc.original_fifo_position}
+                              Original waitlist position: #{alloc.original_fifo_position}
                             </div>
                           ) : null}
                         </div>
@@ -630,7 +630,7 @@ export function AdminEventHeaderStats({
                             <Link
                               to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
                             >
-                              Xem hồ sơ đơn
+                              View application
                             </Link>
                           </Button>
                           {alloc.status === "allocated" ||
@@ -641,7 +641,7 @@ export function AdminEventHeaderStats({
                               disabled={!canRevoke}
                               onClick={() => onOpenRevokeModal(alloc)}
                             >
-                              Thu hồi suất
+                              Revoke slot
                             </Button>
                           ) : null}
                         </>
@@ -652,15 +652,15 @@ export function AdminEventHeaderStats({
               </div>
             ) : null}
             {!mobile ? (
-              <AdminTableRegion label="Bảng phân bổ suất bổ sung đích danh">
+              <AdminTableRegion label="Targeted extra slot allocations table">
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      <TableHead>Ứng viên</TableHead>
-                      <TableHead>Trạng thái suất</TableHead>
-                      <TableHead>Trạng thái đơn</TableHead>
-                      <TableHead>Thông tin cấp & Kiểm toán</TableHead>
-                      <TableHead>Thao tác</TableHead>
+                      <TableHead>Applicant</TableHead>
+                      <TableHead>Slot status</TableHead>
+                      <TableHead>Application status</TableHead>
+                      <TableHead>Allocation &amp; audit info</TableHead>
+                      <TableHead>Actions</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -690,7 +690,7 @@ export function AdminEventHeaderStats({
                               to={`/admin/registrations/${encodeURIComponent(alloc.registration_id)}`}
                               className="text-xs underline underline-offset-4"
                             >
-                              Xem hồ sơ đơn
+                              View application
                             </Link>
                           </TableCell>
                           <TableCell>
@@ -716,28 +716,28 @@ export function AdminEventHeaderStats({
                           </TableCell>
                           <TableCell className="whitespace-normal text-xs text-text-muted">
                             <div>
-                              <strong>Cấp bởi:</strong> {alloc.granted_by.name}{" "}
+                              <strong>Allocated by:</strong> {alloc.granted_by.name}{" "}
                               ({formatEventDateTime(alloc.created_at)})
                             </div>
                             <div className="pt-1">
-                              <strong>Lý do cấp:</strong> {alloc.grant_reason}
+                              <strong>Allocation reason:</strong> {alloc.grant_reason}
                             </div>
                             {alloc.original_fifo_position ? (
                               <div className="pt-1">
-                                Vị trí chờ gốc: #{alloc.original_fifo_position}
+                                Original waitlist position: #{alloc.original_fifo_position}
                               </div>
                             ) : null}
                             {alloc.fifo_override &&
                             alloc.fifo_override_reason ? (
                               <div className="pt-1">
-                                <strong>Lý do bỏ qua FIFO:</strong>{" "}
+                                <strong>FIFO skip reason:</strong>{" "}
                                 {alloc.fifo_override_reason}
                               </div>
                             ) : null}
                             {alloc.revoked_by && alloc.revoked_reason ? (
                               <div className="pt-1 text-status-error-text">
                                 <strong>
-                                  Thu hồi bởi {alloc.revoked_by.name}:
+                                  Revoked by {alloc.revoked_by.name}:
                                 </strong>{" "}
                                 {alloc.revoked_reason}
                               </div>
@@ -752,7 +752,7 @@ export function AdminEventHeaderStats({
                                 disabled={!canRevoke}
                                 onClick={() => onOpenRevokeModal(alloc)}
                               >
-                                Thu hồi suất
+                                Revoke slot
                               </Button>
                             ) : (
                               "—"
@@ -775,7 +775,7 @@ export function AdminEventHeaderStats({
 
       <Modal
         open={adjustOpen}
-        title="Điều chỉnh sức chứa thường"
+        title="Adjust general capacity"
         onClose={() => !adjustSubmitting && onCloseAdjustModal()}
         footer={
           <>
@@ -784,14 +784,14 @@ export function AdminEventHeaderStats({
               onClick={onCloseAdjustModal}
               disabled={adjustSubmitting}
             >
-              Hủy
+              Cancel
             </Button>
             <Button
               type="submit"
               form="adjust-capacity-form"
               loading={adjustSubmitting}
             >
-              Lưu điều chỉnh sức chứa
+              Save capacity adjustment
             </Button>
           </>
         }
@@ -806,23 +806,23 @@ export function AdminEventHeaderStats({
             <Alert tone="destructive">{adjustFormError}</Alert>
           ) : null}
           <Alert tone="info">
-            Tăng sức chứa thường trên sự kiện đang mở sẽ tự động chuyển tối đa
-            số ứng viên danh sách chờ tương ứng sang chờ duyệt (vẫn cần Admin
-            phê duyệt cuối cùng). Mọi suất bổ sung đích danh giữ nguyên độc lập.
+            Increasing general capacity on a published event automatically moves up to the same
+            number of waitlisted applicants to pending review (an admin still gives final
+            approval). All targeted extra slots stay independent.
           </Alert>
           <TextInput
             id="adjust-base-capacity"
             type="number"
             min={1}
             max={100000}
-            label="Sức chứa thường mới (Base capacity)"
+            label="New general capacity (base capacity)"
             required
             value={adjustCapacityInput}
             onChange={(e) => onAdjustCapacityInputChange(e.target.value)}
             error={adjustFieldErrors.capacity || undefined}
             hint={
               capacityBreakdown
-                ? `Đã xác nhận ghế thường hiện tại: ${capacityBreakdown.general_registered_count}.`
+                ? `Currently confirmed general seats: ${capacityBreakdown.general_registered_count}.`
                 : undefined
             }
           />
@@ -831,30 +831,30 @@ export function AdminEventHeaderStats({
             type="number"
             min={1}
             max={100000}
-            label="Trần sức chứa địa điểm (tùy chọn)"
-            placeholder="Để trống nếu không đặt trần riêng"
+            label="Venue capacity limit (optional)"
+            placeholder="Leave blank for no separate limit"
             value={adjustVenueLimitInput}
             onChange={(e) => onAdjustVenueLimitInputChange(e.target.value)}
             error={adjustFieldErrors.venue_capacity_limit || undefined}
-            hint="Giới hạn vật lý cho tổng sức chứa thường và suất bổ sung đích danh."
+            hint="Physical limit for total general capacity plus targeted extra slots."
           />
           <TextareaField
             id="adjust-capacity-reason"
-            label="Lý do điều chỉnh sức chứa"
+            label="Reason for capacity adjustment"
             required
             rows={3}
-            placeholder="VD: Mở thêm 20 ghế khu vực cánh trái hội trường A..."
+            placeholder="e.g. Added 20 seats on the left side of Hall A..."
             value={adjustReasonInput}
             onChange={(e) => onAdjustReasonInputChange(e.target.value)}
             error={adjustFieldErrors.reason || undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự để lưu vào nhật ký kiểm toán."
+            hint="Required, 1 to 500 characters, saved to the audit log."
           />
         </form>
       </Modal>
 
       <Modal
         open={revokeTarget !== null}
-        title="Thu hồi suất bổ sung đích danh"
+        title="Revoke targeted extra slot"
         onClose={() => !revoking && onCloseRevokeModal()}
         footer={
           <>
@@ -863,7 +863,7 @@ export function AdminEventHeaderStats({
               onClick={onCloseRevokeModal}
               disabled={revoking}
             >
-              Hủy
+              Cancel
             </Button>
             <Button
               type="submit"
@@ -871,7 +871,7 @@ export function AdminEventHeaderStats({
               variant="destructive"
               loading={revoking}
             >
-              Xác nhận thu hồi suất
+              Confirm revoke slot
             </Button>
           </>
         }
@@ -883,21 +883,21 @@ export function AdminEventHeaderStats({
           noValidate
         >
           <Alert tone="warning">
-            Thu hồi suất bổ sung của{" "}
-            <strong>{revokeTarget?.beneficiary.name}</strong> sẽ đưa đơn về hàng
-            chờ xét duyệt chung theo mốc nộp gốc mà không giải phóng thêm chỗ
-            công khai.
+            Revoking the extra slot for{" "}
+            <strong>{revokeTarget?.beneficiary.name}</strong> returns the application to the general review
+            queue by its original submission time without freeing more
+            public seats.
           </Alert>
           <TextareaField
             id="revoke-extra-slot-reason"
-            label="Lý do thu hồi suất bổ sung"
+            label="Reason for revoking extra slot"
             required
             rows={3}
-            placeholder="Nhập lý do thu hồi (1 đến 500 ký tự)..."
+            placeholder="Enter the reason for revoking (1 to 500 characters)..."
             value={revokeReason}
             onChange={(e) => onRevokeReasonChange(e.target.value)}
             error={revokeError ?? undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự."
+            hint="Required, 1 to 500 characters."
           />
         </form>
       </Modal>

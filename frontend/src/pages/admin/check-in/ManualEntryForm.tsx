@@ -8,7 +8,7 @@ export function ManualEntryForm({ model, autoFocus = false }: { model: AdminChec
   return (
     <form className="ui-flex ui-flex-col ui-gap-3" onSubmit={handleManualSubmit} noValidate>
       <label className="ui-flex ui-flex-col ui-gap-2 ui-font-medium text-text-default" htmlFor="manual-ticket-id">
-        Mã vé
+        Ticket code
         <Input
           ref={manualInputRef}
           id="manual-ticket-id"
@@ -28,9 +28,9 @@ export function ManualEntryForm({ model, autoFocus = false }: { model: AdminChec
           onChange={(event) => { setManualInput(event.target.value); if (manualFieldError) setManualFieldError(null); }}
         />
       </label>
-      <p id="manual-ticket-id-hint" className="ui-m-0 ui-text-sm text-text-muted">Nhập 20 ký tự 0–9, A–F. Có thể giữ hoặc bỏ dấu gạch ngang.</p>
+      <p id="manual-ticket-id-hint" className="ui-m-0 ui-text-sm text-text-muted">Enter 20 characters from 0–9 and A–F. Dashes are optional.</p>
       {manualFieldError ? <p id="manual-ticket-id-error" className="ui-m-0 ui-text-sm text-status-error-text" role="alert">{manualFieldError}</p> : null}
-      <Button type="submit" aria-label="Check-in" size="lg" loading={submitting} disabled={availability.hardBlocked}>Xác nhận check-in</Button>
+      <Button type="submit" aria-label="Check-in" size="lg" loading={submitting} disabled={availability.hardBlocked}>Confirm check-in</Button>
     </form>
   );
 }

@@ -32,11 +32,11 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       expect(MANUAL_EMAIL_CATALOG.some((item) => item.value === notifType)).toBe(true);
     }
     expect(emailSkippedReasonLabel('superseded_schedule_revision')).toBe(
-      'Lịch sự kiện đã có bản cập nhật mới hơn',
+      'A newer event schedule is available',
     );
-    expect(emailSkippedReasonLabel('opted_out')).toBe('Người nhận đã tắt thông báo');
+    expect(emailSkippedReasonLabel('opted_out')).toBe('Recipient opted out of notifications');
     expect(emailSkippedReasonLabel('allocation_status_changed')).toBe(
-      'Trạng thái suất bổ sung đã thay đổi',
+      'Extra slot status changed',
     );
 
     const dispatchCalls: ManualDispatchPayload[] = [];
@@ -174,7 +174,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
       </MemoryRouter>,
     );
 
-    const selectType = screen.getByLabelText(/Loại email nghiệp vụ/i) as HTMLSelectElement;
+    const selectType = screen.getByLabelText(/Operational email type/i) as HTMLSelectElement;
     expect(selectType.querySelectorAll('option')).toHaveLength(18);
     expect(selectType.querySelectorAll('optgroup')).toHaveLength(3);
     expect(
@@ -188,18 +188,18 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     fireEvent.change(selectType, { target: { value: 'verification' } });
     expect(screen.getByText(/email_verified_at IS NULL/i)).toBeInTheDocument();
 
-    const userSearch = screen.getByLabelText(/Người nhận/i);
+    const userSearch = screen.getByLabelText(/Recipient/i);
     fireEvent.focus(userSearch);
     fireEvent.change(userSearch, { target: { value: 'Hoàng' } });
     const userOption = await screen.findByRole('option', { name: /Lê Hoàng An/i });
     fireEvent.click(userOption);
 
-    fireEvent.click(screen.getByRole('button', { name: /Gửi email thực tế/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Send live email/i }));
     expect(dispatchCalls).toHaveLength(0);
-    let confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thực tế/i });
+    let confirmDialog = await screen.findByRole('dialog', { name: /Confirm send live email/i });
     expect(within(confirmDialog).getByText('1')).toBeInTheDocument();
-    expect(within(confirmDialog).getByText(/Người nhận: an\.le@example\.com/i)).toBeInTheDocument();
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi email thực tế' }));
+    expect(within(confirmDialog).getByText(/Recipient: an\.le@example\.com/i)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Send live email' }));
     expect(await screen.findByText(/a\*\*\*@example\.com/i)).toBeInTheDocument();
     expect(dispatchCalls[0]).toEqual({
       email_type: 'verification',
@@ -212,20 +212,20 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
 
     // 2. Operational Event-Audience fan-out dispatch (event_reminder_24h)
     fireEvent.change(selectType, { target: { value: 'event_reminder_24h' } });
-    fireEvent.click(screen.getByLabelText(/Toàn bộ người đủ điều kiện của sự kiện/i));
+    fireEvent.click(screen.getByLabelText(/All eligible recipients of the event/i));
 
-    const eventSearch = screen.getByLabelText(/Sự kiện mục tiêu/i);
+    const eventSearch = screen.getByLabelText(/Target event/i);
     fireEvent.focus(eventSearch);
     fireEvent.change(eventSearch, { target: { value: 'Summit' } });
     const eventOption = await screen.findByRole('option', { name: /Tech Summit 2026/i });
     fireEvent.click(eventOption);
 
-    fireEvent.click(screen.getByRole('button', { name: /Gửi email thực tế/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Send live email/i }));
     expect(dispatchCalls).toHaveLength(1);
-    confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thực tế/i });
-    expect(within(confirmDialog).getByText('Toàn bộ người đủ điều kiện')).toBeInTheDocument();
+    confirmDialog = await screen.findByRole('dialog', { name: /Confirm send live email/i });
+    expect(within(confirmDialog).getByText('All eligible recipients')).toBeInTheDocument();
     expect(within(confirmDialog).getByText(/Tech Summit 2026/i)).toBeInTheDocument();
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi cho toàn bộ đối tượng' }));
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Send to entire audience' }));
     expect(await screen.findByText(/Outbox: pending/i)).toBeInTheDocument();
     expect(dispatchCalls[1]).toEqual({
       email_type: 'event_reminder_24h',
@@ -239,16 +239,16 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     fireEvent.change(selectType, {
       target: { value: 'speaker_submission_revision_requested' },
     });
-    expect(screen.getByText(/trạng thái cần chỉnh sửa \(revision_requested\)/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Mã đề xuất diễn giả/i), {
+    expect(screen.getByText(/in changes requested status \(revision_requested\)/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Speaker proposal ID/i), {
       target: { value: 'sub-rev-42' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi email thực tế/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Send live email/i }));
     expect(dispatchCalls).toHaveLength(2);
-    confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thực tế/i });
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi email thực tế' }));
+    confirmDialog = await screen.findByRole('dialog', { name: /Confirm send live email/i });
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Send live email' }));
     expect(
-      await screen.findByText(/Đã đưa email thông báo tới a\*\*\*@example\.com vào hàng đợi gửi/i),
+      await screen.findByText(/Queued the notification email to a\*\*\*@example\.com/i),
     ).toBeInTheDocument();
     expect(dispatchCalls[2]).toEqual({
       email_type: 'speaker_submission_revision_requested',
@@ -259,8 +259,8 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     });
 
     // 3. Switch to Tab 2: Preview & Test Send (all 20 backend ManualEmailKind options)
-    fireEvent.click(screen.getByRole('tab', { name: /Xem trước & Gửi thử/i }));
-    const previewTypeSelect = screen.getByLabelText(/Mẫu email cần kiểm thử/i) as HTMLSelectElement;
+    fireEvent.click(screen.getByRole('tab', { name: /Preview & test send/i }));
+    const previewTypeSelect = screen.getByLabelText(/Email template to test/i) as HTMLSelectElement;
     expect(previewTypeSelect.querySelectorAll('option')).toHaveLength(20);
     expect(previewTypeSelect.querySelectorAll('optgroup')).toHaveLength(4);
     expect(
@@ -271,11 +271,11 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     ).not.toBeNull();
 
     fireEvent.change(previewTypeSelect, { target: { value: 'speaker_submission_reviewed' } });
-    fireEvent.change(screen.getByLabelText(/Quyết định xét duyệt/i), {
+    fireEvent.change(screen.getByLabelText(/Review decision/i), {
       target: { value: 'rejected' },
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /Xem trước mẫu/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Preview template/i }));
     expect(
       await screen.findByText(/Xin chào Nguyễn Văn An — Đề xuất đã được duyệt/i),
     ).toBeInTheDocument();
@@ -285,21 +285,21 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     });
 
     // Switch preview format to HTML source inside safe <pre><code> — zero [style] attributes injected into DOM
-    fireEvent.click(screen.getByRole('tab', { name: /Mã nguồn HTML/i }));
+    fireEvent.click(screen.getByRole('tab', { name: /HTML source/i }));
     expect(
       await screen.findByText('<p style="color:red">Không thực thi inline HTML</p>'),
     ).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 
     // Send test email
-    fireEvent.change(screen.getByLabelText(/Email nhận bản thử nghiệm/i), {
+    fireEvent.change(screen.getByLabelText(/Email to receive the test/i), {
       target: { value: 'qa@example.com' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi email thử nghiệm/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Send test email/i }));
     expect(testSendCalls).toHaveLength(0);
-    confirmDialog = await screen.findByRole('dialog', { name: /Xác nhận gửi email thử nghiệm/i });
-    expect(within(confirmDialog).getByText(/^Người nhận thử: qa@example\.com/)).toBeInTheDocument();
-    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Gửi email thử nghiệm' }));
+    confirmDialog = await screen.findByRole('dialog', { name: /Confirm send test email/i });
+    expect(within(confirmDialog).getByText(/^Test recipient: qa@example\.com/)).toBeInTheDocument();
+    fireEvent.click(within(confirmDialog).getByRole('button', { name: 'Send test email' }));
     expect(await screen.findByText(/q\*\*\*@example\.com/i)).toBeInTheDocument();
     expect(testSendCalls[0]).toMatchObject({
       email_type: 'speaker_submission_reviewed',
@@ -307,7 +307,7 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
     });
   });
 
-  it('displays skipped_reason labels and enables "Gửi lại" via API-106 across sent, failed, and skipped rows on AdminNotificationsPage', async () => {
+  it('displays skipped_reason labels and enables "Resend" via API-106 across sent, failed, and skipped rows on AdminNotificationsPage', async () => {
     const rows: AdminEmailView[] = [
       {
         id: 'em-sent',
@@ -379,37 +379,37 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
 
     expect(await screen.findByText('sent@example.com')).toBeInTheDocument();
     expect(screen.getByText('skip@example.com')).toBeInTheDocument();
-    expect(screen.getByText('Người nhận đã tắt thông báo')).toBeInTheDocument();
+    expect(screen.getByText('Recipient opted out of notifications')).toBeInTheDocument();
     expect(screen.getByText('SMTP 421 temporary failure')).toBeInTheDocument();
     expect(
       within(screen.getByText('pend@example.com').closest('tr')!).getByText(
-        'Yêu cầu chỉnh sửa đề xuất trình bày',
+        'Proposal changes requested',
       ),
     ).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 
-    // sent, skipped, failed all have "Gửi lại"; pending does not
+    // sent, skipped, failed all have "Resend"; pending does not
     const sentRow = screen.getByText('sent@example.com').closest('tr')!;
     const skippedRow = screen.getByText('skip@example.com').closest('tr')!;
     const failedRow = screen.getByText('fail@example.com').closest('tr')!;
     const pendingRow = screen.getByText('pend@example.com').closest('tr')!;
 
-    expect(within(sentRow).getByRole('button', { name: /Gửi lại/i })).toBeInTheDocument();
-    expect(within(skippedRow).getByRole('button', { name: /Gửi lại/i })).toBeInTheDocument();
-    expect(within(failedRow).getByRole('button', { name: /Gửi lại/i })).toBeInTheDocument();
-    expect(within(pendingRow).queryByRole('button', { name: /Gửi lại/i })).toBeNull();
+    expect(within(sentRow).getByRole('button', { name: /Resend/i })).toBeInTheDocument();
+    expect(within(skippedRow).getByRole('button', { name: /Resend/i })).toBeInTheDocument();
+    expect(within(failedRow).getByRole('button', { name: /Resend/i })).toBeInTheDocument();
+    expect(within(pendingRow).queryByRole('button', { name: /Resend/i })).toBeNull();
 
-    // Clicking "Gửi lại" on sent row hits API-106 (/resend)
-    fireEvent.click(within(sentRow).getByRole('button', { name: /Gửi lại/i }));
+    // Clicking "Resend" on sent row hits API-106 (/resend)
+    fireEvent.click(within(sentRow).getByRole('button', { name: /Resend/i }));
     await waitFor(() => {
       expect(resendUrls[0]).toContain('/api/v1/admin/email-notifications/em-sent/resend');
     });
-    expect(await screen.findByText(/Đã đưa email vào hàng đợi gửi lại/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Email queued for resend/i)).toBeInTheDocument();
 
     // Header CTA opens ManualEmailModal
-    fireEvent.click(screen.getByRole('button', { name: /Gửi email thủ công/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Send email manually/i }));
     expect(
-      await screen.findByRole('dialog', { name: /Gửi & Kiểm thử email thủ công/i }),
+      await screen.findByRole('dialog', { name: /Send and test emails manually/i }),
     ).toBeInTheDocument();
   });
 });

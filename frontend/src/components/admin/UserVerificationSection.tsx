@@ -35,32 +35,32 @@ function AuditDetails({
   return (
     <dl className="ui-m-0 ui-flex-col ui-gap-2 text-sm">
       <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
-        <dt className="text-muted">Phương thức:</dt>
+        <dt className="text-muted">Method:</dt>
         <dd className="font-medium m-0">
           {formatVerificationMethodLabel(audit.method, true)}
         </dd>
       </div>
       <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
-        <dt className="text-muted">Nguồn ghi nhận:</dt>
+        <dt className="text-muted">Recorded from:</dt>
         <dd className="font-medium m-0">
           {formatAuditSourceLabel(audit.source)}
         </dd>
       </div>
       <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
-        <dt className="text-muted">Thời điểm:</dt>
+        <dt className="text-muted">Time:</dt>
         <dd className="tabular-nums font-medium m-0">
           {formatEventDateTime(audit.verified_at)}
         </dd>
       </div>
       <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-2">
-        <dt className="text-muted">Mã người thực hiện (actor):</dt>
+        <dt className="text-muted">Actor ID:</dt>
         <dd className="tabular-nums text-xs m-0 font-mono">
-          {audit.actor_user_id ?? "Hệ thống (liên kết email công khai)"}
+          {audit.actor_user_id ?? "System (public email link)"}
         </dd>
       </div>
       <div className="ui-flex-col ui-gap-1">
-        <dt className="text-muted">Lý do:</dt>
-        <dd className="m-0 pre-wrap-break">{audit.reason ?? "Không có"}</dd>
+        <dt className="text-muted">Reason:</dt>
+        <dd className="m-0 pre-wrap-break">{audit.reason ?? "None"}</dd>
       </div>
     </dl>
   );
@@ -91,28 +91,28 @@ export function UserVerificationSection({
     <div className="grid-2">
       <Card>
         <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
-          Trạng thái xác minh tài khoản
+          Account verification status
         </h2>
         <div className="ui-flex-col ui-gap-3">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Trạng thái:</span>
+            <span className="text-muted">Status:</span>
             <Badge tone={verified ? "ink" : "neutral"}>
               {verified ? (
                 <ShieldCheck size={13} aria-hidden="true" />
               ) : (
                 <ShieldAlert size={13} aria-hidden="true" />
               )}
-              <span>{verified ? "Đã xác minh" : "Chưa xác minh"}</span>
+              <span>{verified ? "Verified" : "Not verified"}</span>
             </Badge>
           </div>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Phương thức:</span>
+            <span className="text-muted">Method:</span>
             <span className="font-medium">
               {formatVerificationMethodLabel(verificationMethod, verified)}
             </span>
           </div>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Thời điểm xác minh:</span>
+            <span className="text-muted">Verified at:</span>
             <span className="tabular-nums font-medium">
               {verifiedAt ? formatEventDateTime(verifiedAt) : "—"}
             </span>
@@ -120,14 +120,14 @@ export function UserVerificationSection({
 
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
           <div className="text-xs font-semibold text-subtle uppercase">
-            Nhật ký xác minh tài khoản
+            Account verification log
           </div>
           <AuditDetails
             audit={detail.verification_audit}
             emptyFallback={
               verified
-                ? "Không rõ (dữ liệu trước revision)"
-                : "Tài khoản chưa được xác minh."
+                ? "Unknown (legacy data)"
+                : "Account has not been verified."
             }
           />
 
@@ -139,7 +139,7 @@ export function UserVerificationSection({
                 onClick={(e) => onOpenVerifyModal(e.currentTarget)}
               >
                 <ShieldCheck size={15} aria-hidden="true" />
-                <span>Xác minh tài khoản</span>
+                <span>Verify account</span>
               </Button>
             </div>
           ) : null}
@@ -148,11 +148,11 @@ export function UserVerificationSection({
 
       <Card>
         <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
-          Chứng nhận sở hữu hộp thư (Email Ownership)
+          Email ownership
         </h2>
         <div className="ui-flex-col ui-gap-3">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Trạng thái:</span>
+            <span className="text-muted">Status:</span>
             <Badge tone={ownershipProven ? "ink" : "outline"}>
               {ownershipProven ? (
                 <MailCheck size={13} aria-hidden="true" />
@@ -160,12 +160,12 @@ export function UserVerificationSection({
                 <MailQuestion size={13} aria-hidden="true" />
               )}
               <span>
-                {ownershipProven ? "Đã chứng minh" : "Chưa chứng minh"}
+                {ownershipProven ? "Verified" : "Not verified"}
               </span>
             </Badge>
           </div>
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-2 text-sm">
-            <span className="text-muted">Thời điểm chứng minh:</span>
+            <span className="text-muted">Verified at:</span>
             <span className="tabular-nums font-medium">
               {detail.email_ownership?.verified_at
                 ? formatEventDateTime(detail.email_ownership.verified_at)
@@ -175,48 +175,48 @@ export function UserVerificationSection({
 
           <Alert tone="info">
             <div>
-              Xác minh tài khoản thủ công chỉ cho phép đăng nhập và{" "}
-              <strong>không chứng minh quyền sở hữu hộp thư</strong>.{" "}
+              Manual account verification only allows sign-in and{" "}
+              <strong>does not prove email ownership</strong>.{" "}
               {policySettings ? (
                 <>
-                  Theo cấu hình hiện tại:{" "}
+                  Current configuration:{" "}
                   {policySettings.require_email_ownership_for_password_reset
-                    ? "đặt lại mật khẩu qua email đang yêu cầu chứng minh hộp thư nên xác minh thủ công không mở khóa tính năng này; "
-                    : "đặt lại mật khẩu qua email đang tắt yêu cầu chứng minh hộp thư nên tài khoản đã xác minh thủ công vẫn có thể đặt lại mật khẩu qua email; "}
+                    ? "password reset by email currently requires email ownership verification, so manual verification does not unlock this feature; "
+                    : "password reset by email currently does not require email ownership verification, so a manually verified account can still reset its password by email; "}
                   {policySettings.require_email_ownership_for_event_emails
-                    ? "email thông báo sự kiện đang yêu cầu chứng minh hộp thư."
-                    : "email thông báo sự kiện đang tắt yêu cầu chứng minh hộp thư."}{" "}
-                  Điều chỉnh tại{" "}
+                    ? "event notification emails currently require email ownership verification."
+                    : "event notification emails currently do not require email ownership verification."}{" "}
+                  Adjust in{" "}
                   <Link
                     to="/admin/settings"
                     className="py-1 align-middle font-medium underline underline-offset-4"
                   >
-                    Cài đặt hệ thống
+                    Settings
                   </Link>
                   .
                 </>
               ) : policyError ? (
                 <>
-                  Không tải được chính sách toàn cục hiện tại ({policyError});
-                  việc mở khóa đặt lại mật khẩu qua email và nhận email thông
-                  báo sự kiện phụ thuộc vào cấu hình tại{" "}
+                  Could not load the current global policy ({policyError});
+                  unlocking password reset by email and receiving event notification
+                  emails depends on the configuration in{" "}
                   <Link
                     to="/admin/settings"
                     className="py-1 align-middle font-medium underline underline-offset-4"
                   >
-                    Cài đặt hệ thống
+                    Settings
                   </Link>
                   .
                 </>
               ) : (
                 <>
-                  Việc mở khóa đặt lại mật khẩu qua email và nhận email thông
-                  báo sự kiện phụ thuộc vào cấu hình toàn cục tại{" "}
+                  Unlocking password reset by email and receiving event notification
+                  emails depends on the global configuration in{" "}
                   <Link
                     to="/admin/settings"
                     className="py-1 align-middle font-medium underline underline-offset-4"
                   >
-                    Cài đặt hệ thống
+                    Settings
                   </Link>
                   .
                 </>
@@ -226,11 +226,11 @@ export function UserVerificationSection({
 
           <hr className="m-0 border-0 border-t border-solid border-border-hairline" />
           <div className="text-xs font-semibold text-subtle uppercase">
-            Nhật ký sở hữu hộp thư
+            Email ownership log
           </div>
           <AuditDetails
             audit={detail.ownership_audit}
-            emptyFallback="Chưa có bằng chứng sở hữu hộp thư được ghi nhận."
+            emptyFallback="No email ownership evidence has been recorded."
           />
         </div>
       </Card>

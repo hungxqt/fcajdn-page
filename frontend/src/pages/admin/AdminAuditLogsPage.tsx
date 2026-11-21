@@ -44,17 +44,17 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   value: AdminAuditAction;
   label: string;
 }> = [
-  { value: "user.role_changed", label: "Đổi vai trò người dùng" },
-  { value: "user.suspended", label: "Tạm khóa tài khoản" },
-  { value: "user.reactivated", label: "Mở khóa tài khoản" },
-  { value: "user.verified_by_admin", label: "Xác minh tài khoản thủ công" },
-  { value: "event.published", label: "Công bố sự kiện" },
-  { value: "event.cancelled", label: "Hủy sự kiện" },
-  { value: "event.draft_deleted", label: "Xóa bản nháp sự kiện" },
-  { value: "waitlist.promoted", label: "Chuyển từ danh sách chờ" },
+  { value: "user.role_changed", label: "User role changed" },
+  { value: "user.suspended", label: "Account suspended" },
+  { value: "user.reactivated", label: "Account reactivated" },
+  { value: "user.verified_by_admin", label: "Account verified manually" },
+  { value: "event.published", label: "Event published" },
+  { value: "event.cancelled", label: "Event canceled" },
+  { value: "event.draft_deleted", label: "Event draft deleted" },
+  { value: "waitlist.promoted", label: "Promoted from waitlist" },
   {
     value: "policy.email_ownership_updated",
-    label: "Cập nhật chính sách sở hữu email",
+    label: "Email ownership policy updated",
   },
 ];
 
@@ -63,10 +63,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = Object.fromEntries(
 );
 
 const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
-  user: "Người dùng",
-  event: "Sự kiện",
-  registration: "Đăng ký / Waitlist",
-  policy: "Chính sách hệ thống",
+  user: "User",
+  event: "Event",
+  registration: "Registration / Waitlist",
+  policy: "System policy",
 };
 
 const UUID_REGEX =
@@ -119,38 +119,38 @@ function formatMetadataEntries(
   for (const [key, val] of Object.entries(metadata)) {
     if (val === undefined || val === null) continue;
     if (key === "from_role") {
-      entries.push({ label: "Vai trò cũ", value: String(val) });
+      entries.push({ label: "Previous role", value: String(val) });
     } else if (key === "to_role") {
-      entries.push({ label: "Vai trò mới", value: String(val) });
+      entries.push({ label: "New role", value: String(val) });
     } else if (key === "reason") {
-      entries.push({ label: "Lý do", value: String(val) });
+      entries.push({ label: "Reason", value: String(val) });
     } else if (key === "title") {
-      entries.push({ label: "Tiêu đề", value: String(val) });
+      entries.push({ label: "Title", value: String(val) });
     } else if (key === "verification_audit_id") {
-      entries.push({ label: "Mã audit xác minh", value: String(val) });
+      entries.push({ label: "Verification audit ID", value: String(val) });
     } else if (key === "event_pid") {
-      entries.push({ label: "Mã sự kiện", value: String(val) });
+      entries.push({ label: "Event ID", value: String(val) });
     } else if (key === "applicant_user_id") {
-      entries.push({ label: "Mã ứng viên", value: String(val) });
+      entries.push({ label: "Applicant ID", value: String(val) });
     } else if (key === "override_fifo") {
       entries.push({
-        label: "Bỏ qua FIFO",
-        value: val === true ? "Có" : "Không",
+        label: "Skip FIFO",
+        value: val === true ? "Yes" : "No",
       });
     } else if (key === "promoted_mode") {
-      entries.push({ label: "Chế độ chuyển", value: String(val) });
+      entries.push({ label: "Promotion mode", value: String(val) });
     } else if (key === "changes" && typeof val === "object") {
       const changeMap = val as Record<string, { from?: boolean; to?: boolean }>;
       for (const [settingKey, diff] of Object.entries(changeMap)) {
         const settingName =
           settingKey === "require_email_ownership_for_password_reset"
-            ? "Sở hữu email cho đặt lại mật khẩu"
+            ? "Email ownership for password reset"
             : settingKey === "require_email_ownership_for_event_emails"
-              ? "Sở hữu email cho thông báo sự kiện"
+              ? "Email ownership for event notifications"
               : settingKey;
         entries.push({
           label: settingName,
-          value: `${diff?.from ? "Bật" : "Tắt"} → ${diff?.to ? "Bật" : "Tắt"}`,
+          value: `${diff?.from ? "On" : "Off"} → ${diff?.to ? "On" : "Off"}`,
         });
       }
     } else {
@@ -347,16 +347,16 @@ export function AdminAuditLogsPage() {
   return (
     <AdminPage>
       <AdminPageHeader
-        title="Nhật ký quản trị"
-        description="Lịch sử bất biến các thao tác quản trị quan trọng về người dùng, sự kiện, danh sách chờ và chính sách hệ thống."
+        title="Audit log"
+        description="Immutable history of key admin actions on users, events, waitlists, and system policy."
         meta={
           result ? (
             <>
-              Tổng cộng:{" "}
+              Total:{" "}
               <strong className="text-text-strong">
                 {result.meta.total_items}
               </strong>{" "}
-              bản ghi
+              records
             </>
           ) : undefined
         }
@@ -364,14 +364,14 @@ export function AdminAuditLogsPage() {
 
       <form onSubmit={handleApplyFormSubmit}>
         <AdminFilterBar gridClassName="xl:grid-cols-7">
-          <AdminFilterField label="Hành động" htmlFor="audit-filter-action">
+          <AdminFilterField label="Action" htmlFor="audit-filter-action">
             <NativeSelect
               id="audit-filter-action"
-              aria-label="Lọc hành động"
+              aria-label="Filter by action"
               value={actionParam}
               onChange={(e) => updateParam("action", e.target.value)}
             >
-              <option value="">Tất cả hành động</option>
+              <option value="">All actions</option>
               {ADMIN_AUDIT_ACTIONS.map((item) => (
                 <option key={item.value} value={item.value}>
                   {item.label}
@@ -380,55 +380,55 @@ export function AdminAuditLogsPage() {
             </NativeSelect>
           </AdminFilterField>
           <AdminFilterField
-            label="Loại đối tượng"
+            label="Target type"
             htmlFor="audit-filter-target-type"
           >
             <NativeSelect
               id="audit-filter-target-type"
-              aria-label="Lọc loại đối tượng"
+              aria-label="Filter by target type"
               value={targetTypeParam}
               onChange={(e) => updateParam("target_type", e.target.value)}
             >
-              <option value="">Tất cả đối tượng</option>
-              <option value="user">Người dùng</option>
-              <option value="event">Sự kiện</option>
-              <option value="registration">Đăng ký / Waitlist</option>
-              <option value="policy">Chính sách hệ thống</option>
+              <option value="">All targets</option>
+              <option value="user">User</option>
+              <option value="event">Event</option>
+              <option value="registration">Registration / Waitlist</option>
+              <option value="policy">System policy</option>
             </NativeSelect>
           </AdminFilterField>
           <AdminFilterField
-            label="Mã quản trị viên (Actor UUID)"
+            label="Admin ID (Actor UUID)"
             htmlFor="audit-filter-actor-id"
           >
             <Input
               id="audit-filter-actor-id"
-              aria-label="Lọc mã quản trị viên"
+              aria-label="Filter by admin ID"
               className="font-mono"
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="UUID quản trị viên"
+              placeholder="Admin UUID"
               value={actorInput}
               onChange={(e) => setActorInput(e.target.value)}
             />
           </AdminFilterField>
           <AdminFilterField
-            label="Mã đối tượng (Target UUID)"
+            label="Target ID (Target UUID)"
             htmlFor="audit-filter-target-id"
           >
             <Input
               id="audit-filter-target-id"
-              aria-label="Lọc mã đối tượng"
+              aria-label="Filter by target ID"
               className="font-mono"
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="UUID đối tượng"
+              placeholder="Target UUID"
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}
             />
           </AdminFilterField>
-          <AdminFilterField label="Từ thời điểm" htmlFor="audit-filter-from">
+          <AdminFilterField label="From" htmlFor="audit-filter-from">
             <Input
               id="audit-filter-from"
               type="datetime-local"
@@ -437,7 +437,7 @@ export function AdminAuditLogsPage() {
               onChange={(e) => handleDateChange("from", e.target.value)}
             />
           </AdminFilterField>
-          <AdminFilterField label="Đến thời điểm" htmlFor="audit-filter-to">
+          <AdminFilterField label="To" htmlFor="audit-filter-to">
             <Input
               id="audit-filter-to"
               type="datetime-local"
@@ -455,11 +455,11 @@ export function AdminAuditLogsPage() {
                 onClick={handleClearFilters}
               >
                 <FilterX size={14} aria-hidden="true" />
-                Xóa bộ lọc
+                Clear filters
               </Button>
             ) : null}
             <Button type="submit" variant="outline" size="lg">
-              Áp dụng bộ lọc
+              Apply filters
             </Button>
           </div>
         </AdminFilterBar>
@@ -467,14 +467,14 @@ export function AdminAuditLogsPage() {
       {errorMsg ? (
         <Alert
           tone="destructive"
-          title="Không tải được. Thử lại."
+          title="Could not load. Try again."
           action={
             <Button
               variant="secondary"
               size="sm"
               onClick={() => setRetryKey((value) => value + 1)}
             >
-              Thử lại
+              Try again
             </Button>
           }
         >
@@ -483,19 +483,19 @@ export function AdminAuditLogsPage() {
       ) : null}
 
       {errorMsg && !result ? null : loading && !result ? (
-        <LoadingState label="Đang tải nhật ký quản trị..." />
+        <LoadingState label="Loading audit log..." />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
-          title="Chưa có bản ghi nhật ký phù hợp"
+          title="No matching audit log entries"
           description={
             hasFilters
-              ? "Thử điều chỉnh bộ lọc hành động, đối tượng hoặc khoảng thời gian."
-              : "Các thay đổi quản trị quan trọng sẽ được ghi nhận tự động tại đây."
+              ? "Try adjusting the action, target, or time range filters."
+              : "Key admin changes are recorded here automatically."
           }
           action={
             hasFilters ? (
               <Button variant="outline" onClick={handleClearFilters}>
-                Xóa bộ lọc
+                Clear filters
               </Button>
             ) : undefined
           }
@@ -537,7 +537,7 @@ export function AdminAuditLogsPage() {
                           ))}
                         </dl>
                       ) : (
-                        "Không có chi tiết bổ sung."
+                        "No additional details."
                       )
                     }
                   />
@@ -546,15 +546,15 @@ export function AdminAuditLogsPage() {
             </div>
           ) : null}
           {!mobile ? (
-            <AdminTableRegion label="Bảng nhật ký quản trị">
+            <AdminTableRegion label="Audit log table">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Thời gian</TableHead>
-                    <TableHead>Quản trị viên</TableHead>
-                    <TableHead>Hành động</TableHead>
-                    <TableHead>Đối tượng</TableHead>
-                    <TableHead>Chi tiết</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Admin</TableHead>
+                    <TableHead>Action</TableHead>
+                    <TableHead>Target</TableHead>
+                    <TableHead>Details</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -588,7 +588,7 @@ export function AdminAuditLogsPage() {
                             </Badge>
                             {isOverrideFifo ? (
                               <Badge tone="outline" className="badge-warning">
-                                Bỏ qua FIFO
+                                Skip FIFO
                               </Badge>
                             ) : null}
                           </div>
@@ -610,7 +610,7 @@ export function AdminAuditLogsPage() {
                                 {row.target.display_name}
                               </span>
                               {!row.target.exists ? (
-                                <Badge tone="outline">Bản nháp đã xóa</Badge>
+                                <Badge tone="outline">Draft deleted</Badge>
                               ) : null}
                             </div>
                           )}

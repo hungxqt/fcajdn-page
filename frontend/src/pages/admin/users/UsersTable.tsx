@@ -55,10 +55,10 @@ function UserStatusBadge({ user }: { user: AdminUserView }) {
       )}
       <span>
         {user.status === "active"
-          ? "Hoạt động"
+          ? "Active"
           : user.status === "deactivated"
-            ? "Đã đóng"
-            : "Tạm khóa"}
+            ? "Deactivated"
+            : "Suspended"}
       </span>
     </Badge>
   );
@@ -94,11 +94,11 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
           disabled={detailLoadingId !== null && detailLoadingId !== u.id}
           onClick={() => openUserDetail(u.id)}
         >
-          {mobile ? "Xem nhanh" : "Chi tiết"}
+          {mobile ? "Quick view" : "Details"}
         </Button>
         <Button asChild variant="outline" size={mobile ? "lg" : "sm"}>
           <Link to={`/admin/users/${encodeURIComponent(u.id)}`}>
-            {mobile ? "Mở hồ sơ" : "Hồ sơ"}
+            {mobile ? "Open profile" : "Profile"}
           </Link>
         </Button>
         {showVerifyAction ? (
@@ -106,7 +106,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
             size={mobile ? "lg" : "sm"}
             onClick={(e) => openVerifyModal(u, e.currentTarget)}
           >
-            Xác minh tài khoản
+            Verify account
           </Button>
         ) : null}
       </>
@@ -114,12 +114,12 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
   };
 
   if (loading && !result)
-    return <LoadingState label="Đang tải danh sách người dùng..." />;
+    return <LoadingState label="Loading users..." />;
   if (!result || result.data.length === 0) {
     return (
       <EmptyState
-        title="Chưa có người dùng phù hợp."
-        description="Thử thay đổi từ khóa hoặc bộ lọc hiện tại."
+        title="No matching users."
+        description="Try a different keyword or adjust the current filters."
       />
     );
   }
@@ -146,7 +146,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                 status={<UserStatusBadge user={u} />}
                 summary={
                   <span>
-                    Vai trò:{" "}
+                    Role:{" "}
                     <strong>{u.role === "admin" ? "Admin" : "User"}</strong>
                   </span>
                 }
@@ -155,7 +155,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                     <div>
                       {isAccountVerified(u) ? (
                         <>
-                          <ShieldCheck size={13} aria-hidden="true" /> Đã xác
+                          <ShieldCheck size={13} aria-hidden="true" /> Verified
                           minh · {formatVerificationMethodLabel(method, true)}
                           {verifiedAt
                             ? ` · ${formatEventDateTime(verifiedAt)}`
@@ -163,13 +163,13 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                         </>
                       ) : (
                         <>
-                          <ShieldAlert size={13} aria-hidden="true" /> Chưa xác
+                          <ShieldAlert size={13} aria-hidden="true" /> Not verified
                           minh
                         </>
                       )}
                     </div>
                     <div className="tabular-nums">
-                      Ngày tạo: {formatEventDateTime(u.created_at)}
+                      Created: {formatEventDateTime(u.created_at)}
                     </div>
                   </div>
                 }
@@ -181,16 +181,16 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
       ) : null}
 
       {!mobile ? (
-        <AdminTableRegion label="Danh sách người dùng">
+        <AdminTableRegion label="User list">
           <Table className="min-w-full">
             <TableHeader>
               <TableRow>
-                <TableHead>Thành viên</TableHead>
-                <TableHead>Vai trò</TableHead>
-                <TableHead>Trạng thái</TableHead>
-                <TableHead>Xác minh</TableHead>
-                <TableHead>Ngày tạo</TableHead>
-                <TableHead>Thao tác</TableHead>
+                <TableHead>Member</TableHead>
+                <TableHead>Role</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Verification</TableHead>
+                <TableHead>Created</TableHead>
+                <TableHead>Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -221,7 +221,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                           {isSelf ? (
                             <span className="text-xs text-text-subtle">
                               {" "}
-                              (Bạn)
+                              (You)
                             </span>
                           ) : null}
                           <div
@@ -235,17 +235,17 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                     </TableCell>
                     <TableCell>
                       <NativeSelect
-                        aria-label={`Vai trò của ${u.name}`}
+                        aria-label={`Role for ${u.name}`}
                         value={u.role}
                         disabled={
                           isSelf || isDeactivated || roleBusyUserId === u.id
                         }
                         title={
                           isSelf
-                            ? "Không thể tự đổi vai trò của chính mình"
+                            ? "You cannot change your own role"
                             : isDeactivated
-                              ? "Không thể đổi vai trò của tài khoản đã đóng"
-                              : "Đổi vai trò người dùng"
+                              ? "You cannot change the role of a deactivated account"
+                              : "Change user role"
                         }
                         onChange={(e) =>
                           void handleRoleChange(u, e.target.value as UserRole)
@@ -258,7 +258,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                     <TableCell>
                       <UserStatusBadge user={u} />
                     </TableCell>
-                    <TableCell data-label="Xác minh tài khoản">
+                    <TableCell data-label="Account verification">
                       <Badge tone={verified ? "ink" : "neutral"}>
                         {verified ? (
                           <ShieldCheck size={13} aria-hidden="true" />
@@ -266,7 +266,7 @@ export function UsersTable({ model }: { model: AdminUsersModel }) {
                           <ShieldAlert size={13} aria-hidden="true" />
                         )}
                         <span>
-                          {verified ? "Đã xác minh" : "Chưa xác minh"}
+                          {verified ? "Verified" : "Not verified"}
                         </span>
                       </Badge>
                       {verified ? (

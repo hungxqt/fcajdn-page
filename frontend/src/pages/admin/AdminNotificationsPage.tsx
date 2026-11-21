@@ -109,7 +109,7 @@ export function AdminNotificationsPage() {
     setActionMsg(null);
     try {
       await resendAdminEmailNotification(id);
-      setActionMsg("Đã đưa email vào hàng đợi gửi lại.");
+      setActionMsg("Email queued for resend.");
       await loadEmails();
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
@@ -137,12 +137,12 @@ export function AdminNotificationsPage() {
   return (
     <AdminPage>
       <AdminPageHeader
-        title="Giám sát gửi email"
-        description="Theo dõi trạng thái gửi, gửi email thủ công và đưa các email đã kết thúc vào hàng đợi gửi lại."
+        title="Email delivery monitoring"
+        description="Track delivery status, send emails manually, and requeue finished emails for resend."
         meta={
           result ? (
             <>
-              Tổng cộng:{" "}
+              Total:{" "}
               <strong className="text-text-strong">
                 {result.meta.total_items}
               </strong>{" "}
@@ -153,34 +153,34 @@ export function AdminNotificationsPage() {
         actions={
           <Button size="lg" onClick={() => setManualModalOpen(true)}>
             <MailPlus size={14} aria-hidden="true" />
-            Gửi email thủ công
+            Send email manually
           </Button>
         }
       />
       <AdminFilterBar>
-        <AdminFilterField label="Trạng thái" htmlFor="notification-status">
+        <AdminFilterField label="Status" htmlFor="notification-status">
           <NativeSelect
             id="notification-status"
-            aria-label="Lọc trạng thái gửi email"
+            aria-label="Filter by email status"
             value={status}
             onChange={(e) => updateParam("status", e.target.value)}
           >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="failed">Thất bại (failed)</option>
-            <option value="pending">Đang chờ (pending)</option>
-            <option value="sending">Đang gửi (sending)</option>
-            <option value="sent">Đã gửi (sent)</option>
-            <option value="skipped">Bỏ qua (skipped)</option>
+            <option value="all">All statuses</option>
+            <option value="failed">Failed</option>
+            <option value="pending">Pending</option>
+            <option value="sending">Sending</option>
+            <option value="sent">Sent</option>
+            <option value="skipped">Skipped</option>
           </NativeSelect>
         </AdminFilterField>
-        <AdminFilterField label="Loại thông báo" htmlFor="notification-type">
+        <AdminFilterField label="Notification type" htmlFor="notification-type">
           <NativeSelect
             id="notification-type"
-            aria-label="Lọc loại thông báo"
+            aria-label="Filter by notification type"
             value={notificationType}
             onChange={(e) => updateParam("notification_type", e.target.value)}
           >
-            <option value="">Tất cả loại email</option>
+            <option value="">All email types</option>
             {EMAIL_NOTIFICATION_TYPES.map((type) => (
               <option key={type} value={type}>
                 {emailNotificationTypeLabel(type)}
@@ -195,7 +195,7 @@ export function AdminNotificationsPage() {
               size="lg"
               onClick={() => updateParam("event_id", "")}
             >
-              Xóa bộ lọc sự kiện ({eventIdFilter.slice(0, 8)}…)
+              Clear event filter ({eventIdFilter.slice(0, 8)}…)
             </Button>
           </div>
         ) : null}
@@ -203,14 +203,14 @@ export function AdminNotificationsPage() {
       {errorMsg ? (
         <Alert
           tone="destructive"
-          title="Không tải được. Thử lại."
+          title="Could not load. Try again."
           action={
             <Button
               variant="secondary"
               size="sm"
               onClick={() => void loadEmails()}
             >
-              Thử lại
+              Try again
             </Button>
           }
         >
@@ -219,11 +219,11 @@ export function AdminNotificationsPage() {
       ) : null}
       {actionMsg ? <Alert tone="success">{actionMsg}</Alert> : null}
       {errorMsg && !result ? null : loading && !result ? (
-        <LoadingState label="Đang tải nhật ký gửi email..." />
+        <LoadingState label="Loading email log..." />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
-          title="Chưa có email."
-          description="Không có bản ghi phù hợp với bộ lọc hiện tại."
+          title="No emails yet."
+          description="No records match the current filters."
         />
       ) : (
         <>
@@ -237,7 +237,7 @@ export function AdminNotificationsPage() {
                   status={<EmailStatus row={row} />}
                   summary={
                     <span className="tabular-nums">
-                      Số lần thử: <strong>{row.attempts}</strong>
+                      Attempts: <strong>{row.attempts}</strong>
                     </span>
                   }
                   details={
@@ -246,7 +246,7 @@ export function AdminNotificationsPage() {
                         {row.skipped_reason
                           ? (emailSkippedReasonLabel(row.skipped_reason) ??
                             row.skipped_reason)
-                          : (row.last_error ?? "Không có lỗi.")}
+                          : (row.last_error ?? "No error.")}
                       </div>
                       <div className="font-mono">
                         {formatEventDateTime(row.sent_at || row.created_at)}
@@ -262,7 +262,7 @@ export function AdminNotificationsPage() {
                         onClick={() => void handleRetry(row.id)}
                       >
                         <RotateCw size={13} aria-hidden="true" />
-                        Gửi lại
+                        Resend
                       </Button>
                     ) : undefined
                   }
@@ -271,17 +271,17 @@ export function AdminNotificationsPage() {
             </div>
           ) : null}
           {!mobile ? (
-            <AdminTableRegion label="Nhật ký gửi email">
+            <AdminTableRegion label="Email log">
               <Table className="min-w-full">
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Người nhận</TableHead>
-                    <TableHead>Loại</TableHead>
-                    <TableHead>Trạng thái</TableHead>
-                    <TableHead>Số lần thử</TableHead>
-                    <TableHead>Lỗi / Lý do bỏ qua</TableHead>
-                    <TableHead>Thời gian</TableHead>
-                    <TableHead>Thao tác</TableHead>
+                    <TableHead>Recipient</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Attempts</TableHead>
+                    <TableHead>Error / skip reason</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -320,7 +320,7 @@ export function AdminNotificationsPage() {
                             onClick={() => void handleRetry(row.id)}
                           >
                             <RotateCw size={13} aria-hidden="true" />
-                            Gửi lại
+                            Resend
                           </Button>
                         ) : (
                           "—"

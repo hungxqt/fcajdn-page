@@ -31,7 +31,7 @@ export function SubmissionOverview({
         to={`/admin/events/${submission.event.id}`}
         className="ui-flex min-h-7 ui-items-center text-sm text-subtle link-underline"
       >
-        Xem sự kiện: {submission.event.title}
+        View event: {submission.event.title}
       </Link>
     </div>
 
@@ -39,24 +39,24 @@ export function SubmissionOverview({
     {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
 
     {isPendingOrRevision && submission.event.status === 'completed' ? (
-      <Alert tone="info" title="Sự kiện đã kết thúc — Không thể xét duyệt">
-        Đề xuất này đang ở trạng thái chờ xử lý nhưng sự kiện đã kết thúc (trạng thái hiệu lực:{' '}
-        <strong>{submissionStatusLabel(effective)}</strong>), nên không thể phê duyệt, yêu cầu
-        chỉnh sửa hoặc từ chối. Tệp slide đính kèm (nếu còn trong thời hạn lưu trữ) vẫn có thể tải
-        xuống.
+      <Alert tone="info" title="Event has ended. Review is not possible">
+        This proposal is still pending, but the event has ended (effective status:{' '}
+        <strong>{submissionStatusLabel(effective)}</strong>), so it cannot be approved,
+        sent back for changes, or rejected. The attached slide file (if still within the retention period) can still be
+        downloaded.
       </Alert>
     ) : isPendingOrRevision && submission.event.status === 'cancelled' ? (
-      <Alert tone="warning" title="Sự kiện đã bị hủy — Không thể xét duyệt">
-        Sự kiện đã bị hủy (trạng thái hiệu lực:{' '}
-        <strong>{submissionStatusLabel(effective)}</strong>), nên đề xuất này không còn hiệu lực
-        xét duyệt. Tệp slide đính kèm (nếu còn trong thời hạn lưu trữ) vẫn có thể tải xuống.
+      <Alert tone="warning" title="Event was canceled. Review is not possible">
+        The event was canceled (effective status:{' '}
+        <strong>{submissionStatusLabel(effective)}</strong>), so this proposal can no longer be reviewed.
+        The attached slide file (if still within the retention period) can still be downloaded.
       </Alert>
     ) : null}
 
     {isSelfSubmission && isEventPublished && isPendingOrRevision ? (
-      <Alert tone="warning" title="Chính sách không tự xét duyệt">
-        Bạn là tác giả của đề xuất này nên không thể tự phê duyệt, yêu cầu chỉnh sửa hoặc từ chối.
-        Vui lòng nhờ một Quản trị viên khác xét duyệt.
+      <Alert tone="warning" title="Self-review is not allowed">
+        You authored this proposal, so you cannot approve, request changes to, or reject it.
+        Ask another admin to review it.
       </Alert>
     ) : null}
 
@@ -70,13 +70,13 @@ export function SubmissionOverview({
             {submission.estimated_duration_minutes ? (
               <Badge tone="outline" className="tabular-nums">
                 <Clock size={12} aria-hidden="true" />
-                {submission.estimated_duration_minutes} phút
+                {submission.estimated_duration_minutes} min
               </Badge>
             ) : null}
           </div>
           <h1 className="page-title mt-3">{submission.topic_title}</h1>
           <p className="page-subtitle">
-            Sự kiện: <strong>{submission.event.title}</strong> · Bắt đầu{' '}
+            Event: <strong>{submission.event.title}</strong> · Starts{' '}
             {formatEventDateTime(submission.event.starts_at)}
           </p>
         </div>
@@ -86,30 +86,30 @@ export function SubmissionOverview({
 
       <div className="grid-2">
         <div>
-          <div className="text-xs font-semibold text-subtle uppercase">Ứng viên diễn giả</div>
+          <div className="text-xs font-semibold text-subtle uppercase">Speaker applicant</div>
           <div className="font-semibold mt-1">{submission.applicant.name}</div>
           <div className="text-sm text-muted">{submission.applicant.email}</div>
         </div>
         <div className="text-xs text-subtle tabular-nums">
-          <div>Nộp lúc: {formatEventDateTime(submission.submitted_at)}</div>
-          <div className="mt-1">Cập nhật: {formatEventDateTime(submission.updated_at)}</div>
+          <div>Submitted at: {formatEventDateTime(submission.submitted_at)}</div>
+          <div className="mt-1">Updated: {formatEventDateTime(submission.updated_at)}</div>
         </div>
       </div>
 
       <div className="flex flex-col gap-4 mt-5">
         <div>
-          <div className="text-xs font-semibold text-subtle uppercase">Mô tả chủ đề</div>
+          <div className="text-xs font-semibold text-subtle uppercase">Topic description</div>
           {submission.topic_description ? (
             <SafeMarkdown content={submission.topic_description} className="mt-1" />
           ) : (
-            <p className="mt-1 text-muted m-0">Không có mô tả.</p>
+            <p className="mt-1 text-muted m-0">No description.</p>
           )}
         </div>
 
         <div>
-          <div className="text-xs font-semibold text-subtle uppercase">Giới thiệu diễn giả (Bio)</div>
+          <div className="text-xs font-semibold text-subtle uppercase">Speaker bio</div>
           <p className="mt-1 pre-line m-0">
-            {submission.speaker_bio || 'Chưa cung cấp.'}
+            {submission.speaker_bio || 'Not provided.'}
           </p>
         </div>
 
@@ -126,7 +126,7 @@ export function SubmissionOverview({
         {submission.notes_to_admin ? (
           <div className="card card-compact bg-sidebar">
             <div className="text-xs font-semibold text-subtle uppercase">
-              Ghi chú nội bộ từ ứng viên
+              Internal note from applicant
             </div>
             <p className="mt-1 pre-line m-0">{submission.notes_to_admin}</p>
           </div>
@@ -136,7 +136,7 @@ export function SubmissionOverview({
     </Card>
 
     <Card>
-      <h2 className="section-title">Slide thuyết trình đính kèm</h2>
+      <h2 className="section-title">Attached presentation slides</h2>
       {submission.file ? (
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div className="flex items-start gap-3">
@@ -149,9 +149,9 @@ export function SubmissionOverview({
                   ? ` · ${formatFileSize(submission.file.size_bytes)}`
                   : ''}
                 {submission.file.completed_at
-                  ? ` · Hoàn tất ${formatEventDateTime(submission.file.completed_at)}`
+                  ? ` · Completed ${formatEventDateTime(submission.file.completed_at)}`
                   : ''}
-                {` · Trạng thái: ${submission.file.status}`}
+                {` · Status: ${submission.file.status}`}
               </div>
               {downloadUrl ? (
                 <div className="mt-2 text-xs">
@@ -161,7 +161,7 @@ export function SubmissionOverview({
                     rel="noopener noreferrer"
                     className="link-underline font-medium"
                   >
-                    Mở liên kết tải xuống trực tiếp
+                    Open direct download link
                   </a>
                 </div>
               ) : null}
@@ -170,11 +170,11 @@ export function SubmissionOverview({
 
           <Button variant="outline" loading={downloadingSlide} onClick={handleDownloadSlide}>
             <Download size={15} />
-            Tải slide xuống
+            Download slides
           </Button>
         </div>
       ) : (
-        <p className="text-muted m-0">Ứng viên chưa tải lên slide cho đề xuất này.</p>
+        <p className="text-muted m-0">The applicant has not uploaded slides for this proposal.</p>
       )}
     </Card>
     </>

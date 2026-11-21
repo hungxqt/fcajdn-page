@@ -63,23 +63,23 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
       onFocusCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target; }}
       onClickCapture={(event) => { if (!inspectorOpen && event.target instanceof HTMLElement) drawerOpenerRef.current = event.target.closest('button, tr, a') as HTMLElement | null; }}
     >
-      <div className="ui-flex ui-justify-end"><Button className="ui-touch-target" size="sm" variant="outline" onClick={() => setShortcutsOpen(true)}><Keyboard className="size-ext-16" aria-hidden="true" /> Phím tắt</Button></div>
+      <div className="ui-flex ui-justify-end"><Button className="ui-touch-target" size="sm" variant="outline" onClick={() => setShortcutsOpen(true)}><Keyboard className="size-ext-16" aria-hidden="true" /> Shortcuts</Button></div>
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
         <div className="min-w-0 lg:col-span-9">{list}</div>
-        <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{hasSelection ? inspector : <div className="rounded-md border border-dashed border-border-default bg-surface-base p-6 text-sm text-text-muted">Chọn một hồ sơ để xem chi tiết.</div>}</div></div>
+        <div className="hidden lg:col-span-3 lg:block"><div className="sticky top-20 max-h-screen overflow-y-auto overscroll-contain">{hasSelection ? inspector : <div className="rounded-md border border-dashed border-border-default bg-surface-base p-6 text-sm text-text-muted">Select an applicant to see details.</div>}</div></div>
       </div>
       <Drawer open={inspectorOpen && hasSelection} onOpenChange={onInspectorOpenChange}>
         <DrawerContent className="lg:hidden">
-          <DrawerHeader><DrawerTitle>Chi tiết hồ sơ</DrawerTitle><DrawerDescription>Xem thông tin và xử lý hồ sơ đang chọn.</DrawerDescription></DrawerHeader>
-          <DrawerClose asChild><Button ref={closeButtonRef} className="absolute right-4 top-4" size="lg" variant="outline"><X className="size-ext-16" aria-hidden="true" /><span className="sr-only">Đóng</span></Button></DrawerClose>
+          <DrawerHeader><DrawerTitle>Applicant details</DrawerTitle><DrawerDescription>View information and process the selected applicant.</DrawerDescription></DrawerHeader>
+          <DrawerClose asChild><Button ref={closeButtonRef} className="absolute right-4 top-4" size="lg" variant="outline"><X className="size-ext-16" aria-hidden="true" /><span className="sr-only">Close</span></Button></DrawerClose>
           <div className="ui-mt-4 [&_[data-slot=button]]:min-h-control-lg">{inspector}</div>
         </DrawerContent>
       </Drawer>
-      <Modal open={shortcutsOpen} title="Phím tắt" onClose={() => setShortcutsOpen(false)} footer={<Button onClick={() => setShortcutsOpen(false)}>Đóng hướng dẫn</Button>}>
+      <Modal open={shortcutsOpen} title="Shortcuts" onClose={() => setShortcutsOpen(false)} footer={<Button onClick={() => setShortcutsOpen(false)}>Close guide</Button>}>
         <div className="ui-flex ui-flex-col ui-gap-4">
-          <Button variant={enabled ? 'primary' : 'outline'} onClick={toggleEnabled} aria-pressed={enabled}>{enabled ? 'Tắt phím tắt' : 'Bật phím tắt'}</Button>
-          <dl className="ui-m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm"><dt className="font-mono">J / K</dt><dd className="ui-m-0">Hồ sơ tiếp theo / trước đó</dd><dt className="font-mono">A</dt><dd className="ui-m-0">Duyệt hồ sơ</dd><dt className="font-mono">W</dt><dd className="ui-m-0">Đưa lên chờ duyệt (Waitlist)</dd><dt className="font-mono">R</dt><dd className="ui-m-0">Từ chối hồ sơ</dd></dl>
-          <p className="ui-m-0 text-sm text-text-muted">Phím tắt chỉ hoạt động trong khu vực này và dừng khi bạn nhập văn bản.</p>
+          <Button variant={enabled ? 'primary' : 'outline'} onClick={toggleEnabled} aria-pressed={enabled}>{enabled ? 'Turn off shortcuts' : 'Turn on shortcuts'}</Button>
+          <dl className="ui-m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm"><dt className="font-mono">J / K</dt><dd className="ui-m-0">Next / previous applicant</dd><dt className="font-mono">A</dt><dd className="ui-m-0">Approve applicant</dd><dt className="font-mono">W</dt><dd className="ui-m-0">Move to review (waitlist)</dd><dt className="font-mono">R</dt><dd className="ui-m-0">Reject applicant</dd></dl>
+          <p className="ui-m-0 text-sm text-text-muted">Shortcuts only work in this area and stop while you type text.</p>
         </div>
       </Modal>
       <div className="sr-only" role="status" aria-live="polite">{announcement}</div>

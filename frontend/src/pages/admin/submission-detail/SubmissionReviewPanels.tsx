@@ -32,12 +32,12 @@ export function SubmissionReviewPanels({
     <>
     {submission.status !== 'pending' ? (
       <Card>
-        <h2 className="section-title">Kết quả xét duyệt</h2>
+        <h2 className="section-title">Review outcome</h2>
         <div className="text-sm text-muted">
-          Trạng thái: <strong>{submissionStatusLabel(effective)}</strong>
-          {submission.reviewed_by ? ` · Xử lý bởi ${submission.reviewed_by.name}` : ''}
+          Status: <strong>{submissionStatusLabel(effective)}</strong>
+          {submission.reviewed_by ? ` · Handled by ${submission.reviewed_by.name}` : ''}
           {submission.reviewed_at
-            ? ` lúc ${formatEventDateTime(submission.reviewed_at)}`
+            ? ` at ${formatEventDateTime(submission.reviewed_at)}`
             : ''}
         </div>
         {submission.review_note ? (
@@ -59,19 +59,19 @@ export function SubmissionReviewPanels({
 
     {canShowRevoke ? (
       <Card className="danger-zone-card">
-        <h2 className="section-title">Thu hồi bài trình bày</h2>
+        <h2 className="section-title">Revoke talk</h2>
         <p className="text-sm text-muted">
-          Thao tác khẩn cấp trước khi sự kiện bắt đầu: gỡ bài trình bày khỏi chương trình sự kiện
-          công khai, giảm bộ đếm diễn giả đã duyệt và vô hiệu hóa vé check-in của phiên này.
+          Emergency action before the event starts: removes the talk from the public event agenda,
+          decreases the approved speaker count, and invalidates this session's check-in ticket.
         </p>
         {isSelfSubmission ? (
           <Alert tone="info">
-            Bạn là tác giả của đề xuất này nên không thể tự thu hồi với tư cách Quản trị viên. Hãy
-            mở{' '}
+            You authored this proposal, so you cannot revoke it as an admin.
+            Open{' '}
             <Link to={`/me/submissions/${submission.id}`} className="link-underline font-medium">
-              hồ sơ diễn giả của bạn
+              your speaker profile
             </Link>{' '}
-            để tự rút đề xuất hoặc nhờ một Quản trị viên khác xử lý.
+            to withdraw the proposal yourself, or ask another admin to handle it.
           </Alert>
         ) : (
           <Button
@@ -83,7 +83,7 @@ export function SubmissionReviewPanels({
             }}
           >
             <AlertTriangle size={14} aria-hidden="true" />
-            Thu hồi bài trình bày
+            Revoke talk
           </Button>
         )}
       </Card>
@@ -91,29 +91,29 @@ export function SubmissionReviewPanels({
 
     {isPendingOrRevision && !isEventPublished ? (
       <Card>
-        <h2 className="section-title">Trạng thái xét duyệt</h2>
+        <h2 className="section-title">Review status</h2>
         <div className="text-sm text-muted">
-          Trạng thái hiệu lực: <strong>{submissionStatusLabel(effective)}</strong>
+          Effective status: <strong>{submissionStatusLabel(effective)}</strong>
         </div>
         <p className="text-sm text-subtle mt-2 m-0">
           {submission.event.status === 'completed'
-            ? 'Sự kiện đã kết thúc nên các thao tác phê duyệt và từ chối đề xuất đã bị vô hiệu hóa.'
+            ? 'The event has ended, so approving and rejecting proposals is disabled.'
             : submission.event.status === 'cancelled'
-              ? 'Sự kiện đã bị hủy nên các thao tác phê duyệt và từ chối đề xuất đã bị vô hiệu hóa.'
-              : 'Sự kiện hiện chưa ở trạng thái đang mở để xét duyệt đề xuất.'}
+              ? 'The event was canceled, so approving and rejecting proposals is disabled.'
+              : 'The event is not published, so proposals cannot be reviewed.'}
         </p>
       </Card>
     ) : isPendingOrRevision && isEventPublished ? (
       <div className={submission.status === 'pending' ? 'grid-3' : 'grid-2'}>
         <Card>
-          <h2 className="section-title">Phê duyệt đề xuất</h2>
+          <h2 className="section-title">Approve proposal</h2>
           <p className="text-sm text-muted">
-            Khi phê duyệt, chủ đề và diễn giả sẽ xuất hiện trong Chương trình sự kiện công khai.
+            When approved, the topic and speaker appear in the public event agenda.
           </p>
           <TextareaField
             id="approve-note"
-            label="Ghi chú duyệt (tùy chọn)"
-            placeholder="Lời nhắn hoặc hướng dẫn chuẩn bị cho diễn giả..."
+            label="Approval note (optional)"
+            placeholder="A message or preparation guidance for the speaker..."
             value={approveNote}
             onChange={(e) => setApproveNote(e.target.value)}
           />
@@ -124,29 +124,29 @@ export function SubmissionReviewPanels({
               onClick={handleApprove}
             >
               <Check size={15} />
-              Phê duyệt diễn giả
+              Approve speaker
             </Button>
           </div>
         </Card>
 
         {submission.status === 'pending' ? (
           <Card>
-            <h2 className="section-title">Yêu cầu chỉnh sửa</h2>
+            <h2 className="section-title">Request changes</h2>
             <p className="text-sm text-muted">
-              Chuyển đề xuất sang trạng thái <strong>Cần chỉnh sửa</strong> để ứng viên cập nhật nội
-              dung hoặc slide và gửi duyệt lại trước khi sự kiện bắt đầu.
+              Move the proposal to <strong>Changes requested</strong> so the applicant can update the content
+              or slides and resubmit for review before the event starts.
             </p>
             {submission.attendee_fallback?.intent_status === 'requested' ? (
               <Alert tone="info" className="mb-3">
-                Nguyện vọng dự phòng tham dự của ứng viên vẫn được giữ nguyên trong thời gian chỉnh
-                sửa.
+                The applicant's attendee fallback request is kept while they make
+                changes.
               </Alert>
             ) : null}
             <TextareaField
               id="request-changes-note"
-              label="Nội dung yêu cầu chỉnh sửa"
+              label="Requested changes"
               required
-              placeholder="VD: Vui lòng bổ sung mục tiêu học tập và cập nhật slide minh họa kiến trúc..."
+              placeholder="e.g. Add learning objectives and update the slides that show the architecture..."
               value={changesNote}
               onChange={(e) => {
                 setChangesNote(e.target.value);
@@ -162,29 +162,29 @@ export function SubmissionReviewPanels({
                 onClick={handleRequestChanges}
               >
                 <Edit3 size={15} aria-hidden="true" />
-                Yêu cầu chỉnh sửa
+                Request changes
               </Button>
             </div>
           </Card>
         ) : null}
 
         <Card>
-          <h2 className="section-title">Từ chối đề xuất</h2>
+          <h2 className="section-title">Reject proposal</h2>
           <p className="text-sm text-muted">
-            Cần nhập lý do rõ ràng để ứng viên nắm được phản hồi xét duyệt.
+            Give a clear reason so the applicant understands the review feedback.
           </p>
           {submission.attendee_fallback?.intent_status === 'requested' ? (
             <Alert tone="info" className="mb-3">
-              Ứng viên đã đăng ký dự phòng tham dự. Khi từ chối, hệ thống tự tạo đơn tham dự chờ
-              xét duyệt (hoặc đưa vào danh sách chờ nếu sự kiện đã đủ chỗ). Đơn đó vẫn cần được
-              phê duyệt riêng.
+              The applicant requested an attendee fallback. If you reject, the system creates an attendance application pending
+              review (or adds it to the waitlist if the event is full). That application still needs
+              separate approval.
             </Alert>
           ) : null}
           <TextareaField
             id="reject-note"
-            label="Lý do từ chối"
+            label="Rejection reason"
             required
-            placeholder="VD: Chủ đề chưa phù hợp với trọng tâm kỹ thuật của sự kiện lần này..."
+            placeholder="e.g. The topic does not fit the technical focus of this event..."
             value={rejectNote}
             onChange={(e) => {
               setRejectNote(e.target.value);
@@ -200,7 +200,7 @@ export function SubmissionReviewPanels({
               onClick={handleReject}
             >
               <X size={15} />
-              Từ chối đề xuất
+              Reject proposal
             </Button>
           </div>
         </Card>

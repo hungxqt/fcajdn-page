@@ -42,7 +42,7 @@ export function UserRoleStatusCard({
     <>
       <Card>
         <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
-          Quản trị vai trò &amp; trạng thái tài khoản
+          Role &amp; account status
         </h2>
         <div className="ui-flex-col ui-gap-4">
           <div className="ui-flex-col ui-gap-2">
@@ -50,32 +50,32 @@ export function UserRoleStatusCard({
               className="text-sm font-medium text-text-default"
               htmlFor="detail-user-role"
             >
-              Vai trò toàn cục
+              Global role
             </label>
             <NativeSelect
               id="detail-user-role"
-              aria-label={`Vai trò của ${detail.name}`}
+              aria-label={`Role for ${detail.name}`}
               value={detail.role}
               disabled={isSelf || isDeactivated || roleBusy}
               title={
                 isSelf
-                  ? "Không thể tự đổi vai trò của chính mình"
+                  ? "You cannot change your own role"
                   : isDeactivated
-                    ? "Không thể đổi vai trò của tài khoản đã đóng"
-                    : "Đổi vai trò người dùng"
+                    ? "You cannot change the role of a deactivated account"
+                    : "Change user role"
               }
               onChange={(e) => onRoleChange(e.target.value as UserRole)}
             >
-              <option value="user">Thành viên (user)</option>
-              <option value="admin">Quản trị viên (admin)</option>
+              <option value="user">User</option>
+              <option value="admin">Admin</option>
             </NativeSelect>
             {isSelf ? (
               <span className="text-xs text-text-muted">
-                Bạn không thể tự thay đổi vai trò của chính mình.
+                You cannot change your own role.
               </span>
             ) : isDeactivated ? (
               <span className="text-xs text-text-muted">
-                Không thể thay đổi vai trò của tài khoản đã tự đóng.
+                The role of a self-deactivated account cannot be changed.
               </span>
             ) : null}
           </div>
@@ -89,7 +89,7 @@ export function UserRoleStatusCard({
                   disabled={statusBusy}
                   onClick={onOpenSuspend}
                 >
-                  Khóa tài khoản
+                  Suspend account
                 </Button>
               ) : (
                 <Button
@@ -99,16 +99,16 @@ export function UserRoleStatusCard({
                   disabled={statusBusy}
                   onClick={onReactivate}
                 >
-                  Mở khóa tài khoản
+                  Reactivate account
                 </Button>
               )
             ) : (
               <span className="text-xs text-subtle">
                 {isSelf
-                  ? "Không thể tự khóa tài khoản của chính mình."
+                  ? "You cannot suspend your own account."
                   : isDeactivated
-                    ? "Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn và không thể kích hoạt lại."
-                    : "Không thể khóa hoặc mở khóa tài khoản Admin khác qua giao diện."}
+                    ? "The account was permanently deactivated by its owner and cannot be reactivated."
+                    : "Another admin account cannot be suspended or reactivated from this interface."}
               </span>
             )}
           </div>
@@ -117,7 +117,7 @@ export function UserRoleStatusCard({
 
       <Modal
         open={suspendOpen}
-        title={`Tạm khóa tài khoản: ${detail.name}`}
+        title={`Suspend account: ${detail.name}`}
         onClose={() => !statusBusy && onCloseSuspend()}
         footer={
           <>
@@ -126,7 +126,7 @@ export function UserRoleStatusCard({
               disabled={statusBusy}
               onClick={onCloseSuspend}
             >
-              Hủy
+              Cancel
             </Button>
             <Button
               variant="destructive"
@@ -134,16 +134,16 @@ export function UserRoleStatusCard({
               disabled={statusBusy}
               onClick={onConfirmSuspend}
             >
-              Xác nhận khóa
+              Confirm suspension
             </Button>
           </>
         }
       >
         <TextareaField
           id="detail-suspend-reason"
-          label="Lý do tạm khóa tài khoản"
+          label="Suspension reason"
           required
-          placeholder="Nhập lý do khóa tài khoản..."
+          placeholder="Enter the reason for suspending the account..."
           value={suspendReason}
           error={suspendReasonError ?? undefined}
           onChange={(e) => onSuspendReasonChange(e.target.value)}

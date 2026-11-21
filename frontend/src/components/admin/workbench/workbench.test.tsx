@@ -14,21 +14,21 @@ describe('admin approval workbench', () => {
     render(
       <ApprovalSplitWorkbench
         hasSelection
-        inspector={<div>Hồ sơ</div>}
+        inspector={<div>Applicant</div>}
         inspectorOpen={false}
         onInspectorOpenChange={() => undefined}
         shortcuts={{ approve, next }}
-        list={<div><input aria-label="Ghi chú" /><button type="button">Hàng đang chọn</button></div>}
+        list={<div><input aria-label="Note" /><button type="button">Selected row</button></div>}
       />,
     );
-    const row = screen.getByRole('button', { name: 'Hàng đang chọn' });
+    const row = screen.getByRole('button', { name: 'Selected row' });
     row.focus();
     fireEvent.keyDown(row, { key: 'a' });
     fireEvent.keyDown(row, { key: 'j' });
     expect(approve).toHaveBeenCalledOnce();
     expect(next).toHaveBeenCalledOnce();
 
-    const input = screen.getByRole('textbox', { name: 'Ghi chú' });
+    const input = screen.getByRole('textbox', { name: 'Note' });
     input.focus();
     fireEvent.keyDown(input, { key: 'a' });
     expect(approve).toHaveBeenCalledOnce();
@@ -40,11 +40,11 @@ describe('admin approval workbench', () => {
 
   it('lets administrators disable single-key shortcuts', () => {
     const approve = vi.fn();
-    render(<ApprovalSplitWorkbench hasSelection inspector={<div />} inspectorOpen={false} onInspectorOpenChange={() => undefined} shortcuts={{ approve }} list={<button type="button">Hàng đang chọn</button>} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Phím tắt' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Tắt phím tắt' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Đóng hướng dẫn' }));
-    const row = screen.getByRole('button', { name: 'Hàng đang chọn' });
+    render(<ApprovalSplitWorkbench hasSelection inspector={<div />} inspectorOpen={false} onInspectorOpenChange={() => undefined} shortcuts={{ approve }} list={<button type="button">Selected row</button>} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Shortcuts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Turn off shortcuts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close guide' }));
+    const row = screen.getByRole('button', { name: 'Selected row' });
     row.focus();
     fireEvent.keyDown(row, { key: 'a' });
     expect(approve).not.toHaveBeenCalled();
@@ -54,23 +54,23 @@ describe('admin approval workbench', () => {
   it('moves focus into the drawer and returns it to the opener', async () => {
     function Harness() {
       const [open, setOpen] = useState(false);
-      return <ApprovalSplitWorkbench hasSelection inspector={<div>Hồ sơ</div>} inspectorOpen={open} onInspectorOpenChange={setOpen} shortcuts={{}} list={<button type="button" onClick={() => setOpen(true)}>Hàng</button>} />;
+      return <ApprovalSplitWorkbench hasSelection inspector={<div>Applicant</div>} inspectorOpen={open} onInspectorOpenChange={setOpen} shortcuts={{}} list={<button type="button" onClick={() => setOpen(true)}>Row</button>} />;
     }
     render(<Harness />);
-    const opener = screen.getByRole('button', { name: 'Hàng' });
+    const opener = screen.getByRole('button', { name: 'Row' });
     opener.focus();
     fireEvent.click(opener);
-    const close = screen.getByRole('button', { name: 'Đóng' });
+    const close = screen.getByRole('button', { name: 'Close' });
     await waitFor(() => expect(close).toHaveFocus());
     fireEvent.click(close);
     await waitFor(() => expect(opener).toHaveFocus());
   });
 
   it('shows recipient count, active filter, preview, and explicit final action', () => {
-    render(<OutboxConfirmDialog open action="cấp suất bổ sung" recipientCount={2} activeFilter="Sự kiện: Rust Conf" recipients={['An', 'Bình']} preview="Mẫu thông báo" finalLabel="Xác nhận cấp suất bổ sung" onClose={() => undefined} onConfirm={() => undefined} />);
+    render(<OutboxConfirmDialog open action="allocate extra slots" recipientCount={2} activeFilter="Event: Rust Conf" recipients={['An', 'Bình']} preview="Notification template" finalLabel="Confirm extra slot allocation" onClose={() => undefined} onConfirm={() => undefined} />);
     expect(screen.getByText('2')).toBeInTheDocument();
-    expect(screen.getByText('Sự kiện: Rust Conf')).toBeInTheDocument();
-    expect(screen.getByText('Mẫu thông báo')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Xác nhận cấp suất bổ sung' })).toBeInTheDocument();
+    expect(screen.getByText('Event: Rust Conf')).toBeInTheDocument();
+    expect(screen.getByText('Notification template')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirm extra slot allocation' })).toBeInTheDocument();
   });
 });

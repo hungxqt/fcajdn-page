@@ -29,7 +29,7 @@ export function RegistrationOverview({
     <>
     <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-3">
       <Link to={`/admin/events/${registration.event.id}`} className="btn btn-outline btn-sm">
-        Xem chi tiết sự kiện
+        View event details
       </Link>
     </div>
 
@@ -43,7 +43,7 @@ export function RegistrationOverview({
             <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
               {registrationStatusLabel(effectiveStatus, registration.status)}
             </Badge>
-            <Badge tone="outline">Sự kiện: {eventStatusLabel(registration.event.status)}</Badge>
+            <Badge tone="outline">Event: {eventStatusLabel(registration.event.status)}</Badge>
             <Badge tone={resolvedCategory === 'targeted_extra' ? 'ink' : 'neutral'}>
               {queueCategoryLabel(resolvedCategory)}
               {resolvedCategory === 'promoted_waitlist' &&
@@ -52,31 +52,31 @@ export function RegistrationOverview({
                 : ''}
             </Badge>
             {confirmedSourceText && registration.status === 'registered' ? (
-              <Badge tone="outline">Nguồn chỗ: {confirmedSourceText}</Badge>
+              <Badge tone="outline">Slot source: {confirmedSourceText}</Badge>
             ) : null}
             {!isPastOrInactiveEvent &&
               registration.status === 'pending' &&
               typeof registration.priority_rank === 'number' ? (
               <Badge tone="ink" className="tabular-nums">
-                Ưu tiên #{registration.priority_rank}
+                Priority #{registration.priority_rank}
               </Badge>
             ) : null}
-            {isStalledLive ? <Badge tone="destructive">Quá hạn xét duyệt</Badge> : null}
+            {isStalledLive ? <Badge tone="destructive">Review overdue</Badge> : null}
           </div>
           <h1 className="page-title page-title-sm">
-            Đơn tham dự sự kiện: {registration.event.title}
+            Attendance application: {registration.event.title}
           </h1>
           <div className="flex flex-wrap gap-4 text-xs text-muted tabular-nums">
-            <span>Nộp đơn: {formatEventDateTime(registration.applied_at)}</span>
-            {livePendingAge ? <span>Thời gian chờ duyệt: {livePendingAge}</span> : null}
+            <span>Submitted: {formatEventDateTime(registration.applied_at)}</span>
+            {livePendingAge ? <span>Time pending review: {livePendingAge}</span> : null}
             <span>
-              Xác nhận chỗ:{' '}
+              Slot confirmed:{' '}
               {registration.registered_at
                 ? formatEventDateTime(registration.registered_at)
                 : '—'}
             </span>
             {registration.cancelled_at ? (
-              <span>Hủy/rút đơn: {formatEventDateTime(registration.cancelled_at)}</span>
+              <span>Canceled/withdrawn: {formatEventDateTime(registration.cancelled_at)}</span>
             ) : null}
           </div>
         </div>
@@ -84,46 +84,46 @@ export function RegistrationOverview({
     </Card>
 
     {effectiveStatus === 'application_expired' ? (
-      <Alert tone="warning" title="Sự kiện đã bắt đầu — đơn đã hết hạn xử lý">
-        Sự kiện đã qua thời gian bắt đầu nên không thể phê duyệt hoặc cấp suất bổ sung thêm người
-        tham dự. Bạn vẫn có thể từ chối đơn này kèm ghi chú nếu muốn đóng hồ sơ.
+      <Alert tone="warning" title="Event has started. The application has expired">
+        The event start time has passed, so you can no longer approve or allocate extra slots for more
+        attendees. You can still reject this application with a note to close the record.
       </Alert>
     ) : null}
 
     {registration.status === 'pending' && registration.event.status !== 'published' ? (
-      <Alert tone="info" title="Sự kiện không còn ở trạng thái đang mở">
-        Sự kiện hiện đang ở trạng thái {eventStatusLabel(registration.event.status).toLowerCase()}
-        , các thao tác phê duyệt, cấp suất bổ sung và từ chối hiện không khả dụng.
+      <Alert tone="info" title="Event is no longer published">
+        The event is currently {eventStatusLabel(registration.event.status).toLowerCase()}
+        , so approving, allocating extra slots, and rejecting are unavailable.
       </Alert>
     ) : null}
 
     {canReviewPendingPublished && registration.review.approve_blocked_reason === 'own_application' ? (
-      <Alert tone="warning" title="Không thể tự duyệt đơn của chính mình">
-        Bạn là người nộp đơn này. Vui lòng nhờ quản trị viên khác xem xét phê duyệt hoặc từ chối.
+      <Alert tone="warning" title="You cannot approve your own application">
+        You submitted this application. Ask another admin to review it for approval or rejection.
       </Alert>
     ) : null}
 
     {canReviewPendingPublished &&
       registration.review.approve_blocked_reason === 'applicant_not_active' ? (
-      <Alert tone="warning" title="Tài khoản người nộp đang bị tạm khóa">
-        Không thể phê duyệt đơn cho tài khoản không hoạt động, nhưng bạn vẫn có thể từ chối đơn
-        kèm ghi chú.
+      <Alert tone="warning" title="Applicant account is suspended">
+        Applications for inactive accounts cannot be approved, but you can still reject them
+        with a note.
       </Alert>
     ) : null}
 
     {canReviewPendingPublished && registration.review.approve_blocked_reason === 'event_full' ? (
-      <Alert tone="warning" title="Sự kiện đã hết chỗ">
-        Sự kiện đã đạt sức chứa tối đa ({registration.event.registered_count}/
-        {registration.event.capacity}). Bạn không thể phê duyệt trên sức chứa thường trừ khi có chỗ
-        trống hoặc cấp suất bổ sung riêng cho ứng viên này, nhưng vẫn có thể từ chối đơn kèm ghi
-        chú.
+      <Alert tone="warning" title="Event is full">
+        The event has reached maximum capacity ({registration.event.registered_count}/
+        {registration.event.capacity}). You cannot approve on general capacity unless a slot opens up
+        or you allocate a targeted extra slot for this applicant, but you can still reject the application with a
+        note.
       </Alert>
     ) : null}
 
     {canApproveWithPriorityOverride ? (
       <Alert
         tone="warning"
-        title="Đang có ứng viên hợp lệ nộp sớm hơn phía trước"
+        title="Eligible applicants who applied earlier are ahead of this one"
         action={
           <Button
             size="sm"
@@ -131,28 +131,28 @@ export function RegistrationOverview({
             disabled={submitting !== null}
             onClick={() => openPriorityModal()}
           >
-            Duyệt vượt thứ tự ưu tiên
+            Approve with priority override
           </Button>
         }
       >
-        Ứng viên này đang xếp hạng{' '}
+        This applicant is ranked{' '}
         <strong>#{registration.priority_rank ?? '—'}</strong>
         {(registration.ahead_count ?? 0) > 0
-          ? ` (còn ${registration.ahead_count} ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt trên sức chứa chung)`
+          ? ` (${registration.ahead_count} eligible applicants who applied earlier are still pending review on general capacity)`
           : ''}
-        . Hãy xét duyệt đơn đầu hàng trước, hoặc xác nhận duyệt vượt thứ tự kèm lý do kiểm toán.
+        . Review the first application in line, or confirm a priority override with an audit reason.
       </Alert>
     ) : null}
 
     <div className="grid-2">
       <Card>
-        <h2 className="card-subtitle">Thông tin người nộp</h2>
+        <h2 className="card-subtitle">Applicant details</h2>
         <div className="flex flex-col gap-2 text-sm">
           <div className="flex items-center gap-2 flex-wrap">
             <UserIcon size={15} />
             <span className="font-medium">{registration.applicant.name}</span>
             <Badge tone={registration.applicant.status === 'active' ? 'ink' : 'destructive'}>
-              {registration.applicant.status === 'active' ? 'Hoạt động' : 'Tạm khóa'}
+              {registration.applicant.status === 'active' ? 'Active' : 'Suspended'}
             </Badge>
           </div>
           <div className="flex items-center gap-2 text-muted">
@@ -169,28 +169,28 @@ export function RegistrationOverview({
       </Card>
 
       <Card>
-        <h2 className="card-subtitle">Tình trạng sức chứa sự kiện</h2>
+        <h2 className="card-subtitle">Event capacity</h2>
         <div className="flex flex-col gap-2 text-sm">
           <div className="flex items-center gap-2 text-muted">
             <Calendar size={15} />
-            <span>Bắt đầu: {formatEventDateTime(registration.event.starts_at)}</span>
+            <span>Starts: {formatEventDateTime(registration.event.starts_at)}</span>
           </div>
           <div className="tabular-nums">
-            <strong>Đã xác nhận:</strong> {registration.event.registered_count} /{' '}
-            {registration.event.capacity} · <strong>Chỗ còn lại:</strong>{' '}
+            <strong>Confirmed:</strong> {registration.event.registered_count} /{' '}
+            {registration.event.capacity} · <strong>Seats left:</strong>{' '}
             {registration.event.seats_remaining}
           </div>
           {(registration.event.extra_registered_count ?? 0) > 0 ||
             (registration.event.active_allocated_extra_count ?? 0) > 0 ? (
             <div className="text-xs text-muted tabular-nums">
-              Suất bổ sung đã xác nhận: {registration.event.extra_registered_count ?? 0} · Suất bổ
-              sung đang mở chờ duyệt: {registration.event.active_allocated_extra_count ?? 0}
+              Confirmed extra slots: {registration.event.extra_registered_count ?? 0} · Extra
+              slots open for review: {registration.event.active_allocated_extra_count ?? 0}
             </div>
           ) : null}
           {registration.event.open_general_review_slots !== undefined ? (
             <div className="text-xs text-muted tabular-nums">
-              Đơn chờ duyệt chung hợp lệ: {registration.event.eligible_general_pending_count ?? 0}{' '}
-              · Slot xem xét trống: {registration.event.open_general_review_slots}
+              Eligible general applications pending review: {registration.event.eligible_general_pending_count ?? 0}{' '}
+              · Open review slots: {registration.event.open_general_review_slots}
             </div>
           ) : null}
         </div>

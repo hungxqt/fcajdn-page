@@ -9,10 +9,10 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
     <div className="flex flex-col gap-6">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hàng chờ duyệt tham dự</h1>
+          <h1 className="page-title">Attendee review queue</h1>
           <p className="page-subtitle">
-            Xem xét thứ tự ưu tiên FIFO, nguồn gốc hồ sơ và phê duyệt hoặc từ chối đơn đăng ký tham
-            dự sự kiện. Đơn chờ duyệt chưa giữ chỗ cho tới khi được phê duyệt.
+            Review the FIFO priority order and application sources, and approve or reject event registration
+            applications. Pending applications do not hold a seat until approved.
           </p>
         </div>
       </div>

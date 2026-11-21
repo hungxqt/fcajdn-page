@@ -26,19 +26,19 @@ export function OperationalEmailPanel({
         noValidate
       >
         {c.dispatchSuccess ? (
-          <Alert tone="success" title="Đã xếp hàng gửi email">
+          <Alert tone="success" title="Email queued">
             {c.dispatchSuccess}
           </Alert>
         ) : null}
         {c.dispatchError ? (
-          <Alert tone="destructive" title="Không thể xếp hàng gửi email">
+          <Alert tone="destructive" title="Could not queue email">
             {c.dispatchError}
           </Alert>
         ) : null}
 
         <SelectField
           id={`${c.baseId}-op-type`}
-          label="Loại email nghiệp vụ"
+          label="Operational email type"
           required
           value={c.opEmailType}
           onChange={(e) => c.handleOpTypeChange(e.target.value as ManualEmailType)}
@@ -46,13 +46,13 @@ export function OperationalEmailPanel({
           <EmailTypeOptgroups />
         </SelectField>
 
-        <Alert tone="info" title="Điều kiện trạng thái dữ liệu">
+        <Alert tone="info" title="Data state requirements">
           {c.opSpec.precondition}
         </Alert>
 
         {c.opSpec.supportsAudience ? (
           <div className="field">
-            <span className="field-label">Phạm vi gửi</span>
+            <span className="field-label">Send scope</span>
             <div className="flex flex-wrap gap-4 mt-1">
               <label className="flex items-center gap-2 text-sm cursor-pointer">
                 <input
@@ -65,7 +65,7 @@ export function OperationalEmailPanel({
                     c.setDispatchError(null);
                   }}
                 />
-                <span>Một người nhận</span>
+                <span>One recipient</span>
               </label>
               <label className="flex items-center gap-2 text-sm cursor-pointer">
                 <input
@@ -79,7 +79,7 @@ export function OperationalEmailPanel({
                     c.setDispatchError(null);
                   }}
                 />
-                <span>Toàn bộ người đủ điều kiện của sự kiện</span>
+                <span>All eligible recipients of the event</span>
               </label>
             </div>
           </div>
@@ -88,9 +88,9 @@ export function OperationalEmailPanel({
         {c.opSpec.requiresEvent ? (
           <SearchableEntityPicker
             id={`${c.baseId}-op-event`}
-            label="Sự kiện mục tiêu"
-            searchPlaceholder="Tìm sự kiện theo tên..."
-            emptyHint="Không tìm thấy sự kiện phù hợp."
+            label="Target event"
+            searchPlaceholder="Search events by name..."
+            emptyHint="No matching events."
             required
             selected={c.selectedEvent}
             error={c.opEventError ?? undefined}
@@ -103,7 +103,7 @@ export function OperationalEmailPanel({
             fetchItems={c.fetchEvents}
             renderTitle={(ev) => ev.title}
             renderSubtitle={(ev) =>
-              ev.status ? `ID: ${ev.id} • Trạng thái: ${ev.status}` : `ID: ${ev.id}`
+              ev.status ? `ID: ${ev.id} • Status: ${ev.status}` : `ID: ${ev.id}`
             }
           />
         ) : null}
@@ -111,9 +111,9 @@ export function OperationalEmailPanel({
         {c.needsUserForOp ? (
           <SearchableEntityPicker
             id={`${c.baseId}-op-user`}
-            label="Người nhận"
-            searchPlaceholder="Tìm người dùng theo tên hoặc email..."
-            emptyHint="Không tìm thấy người dùng phù hợp."
+            label="Recipient"
+            searchPlaceholder="Search users by name or email..."
+            emptyHint="No matching users."
             required
             selected={c.selectedUser}
             error={c.opUserError ?? undefined}
@@ -132,9 +132,9 @@ export function OperationalEmailPanel({
         {c.opSpec.optionalSubmission ? (
           <TextInput
             id={`${c.baseId}-op-submission-id`}
-            label="Mã đề xuất diễn giả (tùy chọn)"
-            placeholder="UUID đề xuất diễn giả nếu cần chỉ định rõ..."
-            hint="Để trống nếu người dùng chỉ có một đề xuất trong sự kiện này."
+            label="Speaker proposal ID (optional)"
+            placeholder="Speaker proposal UUID, if you need to specify one..."
+            hint="Leave blank if the user has only one proposal in this event."
             value={c.submissionId}
             onChange={(e) => c.setSubmissionId(e.target.value)}
           />

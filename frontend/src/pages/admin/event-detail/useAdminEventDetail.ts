@@ -198,7 +198,7 @@ export function useAdminEventDetail() {
       );
       setEvent(updated);
       setPublishOpen(false);
-      setActionSuccess('Đã công bố sự kiện và đưa thông báo vào hàng đợi gửi email.');
+      setActionSuccess('Event published and notification emails queued.');
       void loadEvent();
       void capacity.loadCapacityBreakdown();
     } catch (err) {
@@ -211,7 +211,7 @@ export function useAdminEventDetail() {
   const handleCancelEvent = async () => {
     if (!event) return;
     if (!cancelReason.trim()) {
-      setActionError('Vui lòng nhập lý do hủy sự kiện.');
+      setActionError('Enter a reason for canceling the event.');
       return;
     }
     setBusyAction(true);
@@ -225,7 +225,7 @@ export function useAdminEventDetail() {
       setEvent(updated);
       setCancelOpen(false);
       setCancelReason('');
-      setActionSuccess('Sự kiện đã được hủy.');
+      setActionSuccess('Event canceled.');
       void loadEvent();
       void capacity.loadCapacityBreakdown();
       void capacity.loadExtraSlots();

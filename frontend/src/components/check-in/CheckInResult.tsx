@@ -33,8 +33,8 @@ export function CheckInResult({
     const isNew = response.result === 'checked_in';
     const time = formatEventDateTime(response.check_in.checked_in_at);
     const sentence = isNew
-      ? `${response.participant.name} đã check-in lúc ${time}`
-      : `${response.participant.name} đã check-in trước đó lúc ${time}`;
+      ? `${response.participant.name} checked in at ${time}`
+      : `${response.participant.name} was already checked in at ${time}`;
 
     if (compact) {
       return (
@@ -65,7 +65,7 @@ export function CheckInResult({
           {isNew ? <CheckCircle2 className="size-6 shrink-0" aria-hidden="true" /> : <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />}
           <div className="min-w-0 ui-flex-1">
             <h3 className="ui-m-0 text-lg ui-font-semibold text-text-strong">
-              {isNew ? 'Check-in thành công' : 'Đã check-in'}
+              {isNew ? 'Check-in successful' : 'Checked in'}
             </h3>
             <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-default">{sentence}</p>
             <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-gap-2">
@@ -75,10 +75,10 @@ export function CheckInResult({
           </div>
         </div>
         <dl className="ui-m-0 grid gap-x-4 gap-y-2 ui-text-sm text-text-muted sm:grid-cols-2">
-          <div><dt className="ui-font-medium text-text-default">Mã vé</dt><dd className="ui-m-0 font-mono tabular-nums text-text-strong">{formatTicketId(response.ticket_id)}</dd></div>
-          <div><dt className="ui-font-medium text-text-default">Phương thức</dt><dd className="ui-m-0">{response.check_in.method === 'qr' ? 'Quét mã QR' : 'Nhập mã vé'} · {response.check_in.checked_in_by.name}</dd></div>
+          <div><dt className="ui-font-medium text-text-default">Ticket code</dt><dd className="ui-m-0 font-mono tabular-nums text-text-strong">{formatTicketId(response.ticket_id)}</dd></div>
+          <div><dt className="ui-font-medium text-text-default">Method</dt><dd className="ui-m-0">{response.check_in.method === 'qr' ? 'Scanned QR code' : 'Entered ticket code'} · {response.check_in.checked_in_by.name}</dd></div>
         </dl>
-        <p className="ui-m-0 ui-text-sm text-text-muted">Đối chiếu họ tên và vai trò với người đang có mặt tại cổng.</p>
+        <p className="ui-m-0 ui-text-sm text-text-muted">Match the name and role with the person at the entrance.</p>
         {nextScanAction ? <div className="ui-flex ui-flex-wrap ui-gap-3">{nextScanAction}</div> : null}
       </section>
     );
@@ -91,13 +91,13 @@ export function CheckInResult({
           <AlertTriangle className="size-6 shrink-0" aria-hidden="true" />
           <div className="min-w-0 ui-flex-1">
             <h3 className="ui-m-0 text-lg ui-font-semibold text-text-strong">{outcome.message}</h3>
-            <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Kết nối bị gián đoạn trước khi nhận phản hồi. Gửi lại cùng mã vé không tạo bản ghi trùng.</p>
+            <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">The connection was interrupted before a response arrived. Resubmitting the same ticket code does not create a duplicate record.</p>
           </div>
         </div>
         <div className="ui-flex ui-flex-wrap ui-gap-3">
           <Button size="lg" loading={submitting} onClick={() => onRetry(outcome.credential)}>
             <RotateCcw className="size-ext-16" aria-hidden="true" />
-            <span>Thử lại cùng mã vé</span>
+            <span>Retry with the same ticket code</span>
           </Button>
           {nextScanAction}
         </div>
@@ -110,7 +110,7 @@ export function CheckInResult({
       <div className="ui-flex ui-items-start ui-gap-3">
         <AlertCircle className="size-6 shrink-0" aria-hidden="true" />
         <div className="min-w-0 ui-flex-1">
-          <h3 className="ui-m-0 text-lg ui-font-semibold">Không thể check-in</h3>
+          <h3 className="ui-m-0 text-lg ui-font-semibold">Check-in failed</h3>
           <p className="ui-m-0 ui-mt-2 ui-text-sm">{outcome.message}</p>
         </div>
       </div>

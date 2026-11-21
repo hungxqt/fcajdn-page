@@ -39,12 +39,12 @@ export function UserParticipationSummary({
   return (
     <Card>
       <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
-        Hoạt động tham gia sự kiện
+        Event participation
       </h2>
       <div className="grid grid-cols-1 ui-gap-4 sm:grid-cols-3">
         <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-            Đăng ký tham dự
+            Registrations
           </div>
           <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.registration_count}
@@ -52,7 +52,7 @@ export function UserParticipationSummary({
         </div>
         <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-            Đơn chờ duyệt
+            Pending applications
           </div>
           <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.pending_application_count ?? 0}
@@ -60,7 +60,7 @@ export function UserParticipationSummary({
         </div>
         <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-            Đề xuất diễn giả
+            Speaker proposals
           </div>
           <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.speaker_submission_count ?? 0}
@@ -143,16 +143,16 @@ export function UserAttendanceHistoryCard({
       <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-3">
         <div>
           <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-            Lịch sử điểm danh &amp; Mức độ tham dự
+            Check-in history &amp; attendance
           </h2>
           <p className="ui-m-0 ui-mt-2 text-xs text-text-subtle">
-            Chỉ tính các sự kiện đã hoàn tất có tổ chức quét vé check-in và
-            người dùng giữ suất đã duyệt mà không hủy trước hạn.
+            Counts only completed events that ran ticket check-in and where the user
+            held an approved seat and did not cancel before the deadline.
           </p>
         </div>
         {detail.attendance_summary?.last_checked_in_at ? (
           <span className="text-xs text-text-muted tabular-nums">
-            Check-in gần nhất:{" "}
+            Latest check-in:{" "}
             {formatEventDateTime(detail.attendance_summary.last_checked_in_at)}
           </span>
         ) : null}
@@ -161,7 +161,7 @@ export function UserAttendanceHistoryCard({
       <div className="ui-mt-4 grid grid-cols-1 ui-gap-4 sm:grid-cols-3">
         <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-            Đã check-in (Người tham dự)
+            Checked in (attendee)
           </div>
           <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.attendance_summary?.checked_in_attendee_count ?? 0}
@@ -169,7 +169,7 @@ export function UserAttendanceHistoryCard({
         </div>
         <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-            Đã check-in (Diễn giả)
+            Checked in (speaker)
           </div>
           <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.attendance_summary?.checked_in_speaker_count ?? 0}
@@ -177,7 +177,7 @@ export function UserAttendanceHistoryCard({
         </div>
         <div className="rounded-md border border-solid border-border-hairline bg-surface-muted p-4">
           <div className="text-xs font-medium uppercase tracking-wider text-text-muted">
-            Vắng mặt không hủy (No-show)
+            No-shows (not canceled)
           </div>
           <div className="text-2xl font-semibold text-text-strong tabular-nums">
             {detail.attendance_summary?.no_show_count ?? 0} /{" "}
@@ -188,21 +188,21 @@ export function UserAttendanceHistoryCard({
 
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 py-4">
         <NativeSelect
-          aria-label="Lọc kết quả điểm danh"
+          aria-label="Filter attendance results"
           value={attendanceOutcome}
           onChange={(e) => {
             setAttendanceOutcome(e.target.value as UserAttendanceOutcomeFilter);
             setAttendancePage(1);
           }}
         >
-          <option value="all">Tất cả</option>
-          <option value="checked_in">Đã check-in</option>
-          <option value="no_show">Vắng mặt (No-show)</option>
+          <option value="all">All</option>
+          <option value="checked_in">Checked in</option>
+          <option value="no_show">No-show</option>
         </NativeSelect>
 
         {attendanceList ? (
           <span className="text-xs text-text-muted tabular-nums">
-            {attendanceList.meta.total_items} bản ghi
+            {attendanceList.meta.total_items} records
           </span>
         ) : null}
       </div>
@@ -216,18 +216,18 @@ export function UserAttendanceHistoryCard({
               variant="secondary"
               onClick={() => void loadAttendance()}
             >
-              Thử lại
+              Try again
             </Button>
           }
         >
           {attendanceError}
         </Alert>
       ) : attendanceLoading && !attendanceList ? (
-        <LoadingState label="Đang tải lịch sử điểm danh..." />
+        <LoadingState label="Loading check-in history..." />
       ) : !attendanceList || attendanceList.data.length === 0 ? (
         <EmptyState
-          title="Chưa có lịch sử điểm danh trong mục này"
-          description="Các lượt check-in hoặc vắng mặt thuộc sự kiện đã vận hành quét vé sẽ hiển thị tại đây."
+          title="No check-in history in this section yet"
+          description="Check-ins or no-shows from events that used ticket scanning appear here."
         />
       ) : (
         <div className="ui-flex-col ui-gap-4">
@@ -257,19 +257,19 @@ export function UserAttendanceHistoryCard({
                         tone={row.outcome === "checked_in" ? "ink" : "outline"}
                       >
                         {row.outcome === "checked_in"
-                          ? "Đã check-in"
-                          : "Vắng mặt"}
+                          ? "Checked in"
+                          : "No-show"}
                       </Badge>
                     }
                     summary={
                       row.participation_type === "speaker"
-                        ? "Diễn giả"
-                        : "Người tham dự"
+                        ? "Speaker"
+                        : "Attendee"
                     }
                     details={
                       row.checked_in_at
                         ? `${formatEventDateTime(row.checked_in_at)}${methodLabel ? ` · ${methodLabel}` : ""}`
-                        : "Chưa có thời gian check-in."
+                        : "No check-in time recorded."
                     }
                   />
                 );
@@ -277,14 +277,14 @@ export function UserAttendanceHistoryCard({
             </div>
           ) : null}
           {!mobile ? (
-            <AdminTableRegion label="Lịch sử điểm danh">
+            <AdminTableRegion label="Check-in history">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Sự kiện</TableHead>
-                    <TableHead>Vai trò</TableHead>
-                    <TableHead>Kết quả</TableHead>
-                    <TableHead>Thời gian check-in</TableHead>
+                    <TableHead>Event</TableHead>
+                    <TableHead>Role</TableHead>
+                    <TableHead>Result</TableHead>
+                    <TableHead>Check-in time</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -311,19 +311,19 @@ export function UserAttendanceHistoryCard({
                         </TableCell>
                         <TableCell>
                           {row.participation_type === "speaker"
-                            ? "Diễn giả"
-                            : "Người tham dự"}
+                            ? "Speaker"
+                            : "Attendee"}
                         </TableCell>
                         <TableCell>
                           {row.outcome === "checked_in" ? (
                             <Badge tone="ink">
                               <CheckCircle2 size={12} aria-hidden="true" />
-                              Đã check-in
+                              Checked in
                             </Badge>
                           ) : (
                             <Badge tone="outline">
                               <AlertTriangle size={12} aria-hidden="true" />
-                              Vắng mặt (No-show)
+                              No-show
                             </Badge>
                           )}
                         </TableCell>

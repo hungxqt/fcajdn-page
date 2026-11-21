@@ -22,8 +22,8 @@ export function ManualEntryPanel({ model }: { model: AdminCheckInModel }) {
     return (
       <aside className="ui-flex ui-flex-col ui-gap-4 rounded-md border border-solid border-border-hairline bg-surface-base p-6 shadow-card" aria-labelledby="manual-entry-heading">
         <div>
-          <h2 id="manual-entry-heading" className="ui-m-0 text-lg ui-font-semibold text-text-strong">Nhập thủ công</h2>
-          <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Dùng khi camera không khả dụng hoặc mã QR bị hỏng.</p>
+          <h2 id="manual-entry-heading" className="ui-m-0 text-lg ui-font-semibold text-text-strong">Manual entry</h2>
+          <p className="ui-m-0 ui-mt-2 ui-text-sm text-text-muted">Use when the camera is unavailable or the QR code is damaged.</p>
         </div>
         <ManualEntryForm model={model} />
       </aside>
@@ -33,10 +33,10 @@ export function ManualEntryPanel({ model }: { model: AdminCheckInModel }) {
   return (
     <>
       <Button ref={mobileTriggerRef} variant="outline" size="lg" className="w-full" onClick={() => model.setManualOpen(true)}>
-        <Keyboard className="size-ext-16" aria-hidden="true" /> Nhập mã vé thủ công
+        <Keyboard className="size-ext-16" aria-hidden="true" /> Enter ticket code manually
       </Button>
       {model.manualOpen ? (
-        <Suspense fallback={<span className="sr-only" role="status">Đang mở biểu mẫu nhập mã vé</span>}>
+        <Suspense fallback={<span className="sr-only" role="status">Opening ticket code form</span>}>
           <MobileManualDrawer model={model} triggerRef={mobileTriggerRef} />
         </Suspense>
       ) : null}

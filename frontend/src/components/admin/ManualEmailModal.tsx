@@ -46,23 +46,23 @@ function ManualEmailModalInner({
   });
 
   const operationalRecipientCount = controller.opScope === 'event_audience'
-    ? 'Toàn bộ người đủ điều kiện'
+    ? 'All eligible recipients'
     : 1;
   const operationalFilter = controller.opScope === 'event_audience'
-    ? `Sự kiện: ${controller.selectedEvent?.title ?? 'chưa chọn'} · Phạm vi: toàn bộ đối tượng đủ điều kiện`
-    : `Người nhận: ${controller.selectedUser?.email ?? 'chưa chọn'}${controller.selectedEvent ? ` · Sự kiện: ${controller.selectedEvent.title}` : ''}`;
+    ? `Event: ${controller.selectedEvent?.title ?? 'not selected'} · Scope: all eligible audience`
+    : `Recipient: ${controller.selectedUser?.email ?? 'not selected'}${controller.selectedEvent ? ` · Event: ${controller.selectedEvent.title}` : ''}`;
 
   return (
     <>
     <Modal
       open
       size="lg"
-      title="Gửi & Kiểm thử email thủ công"
+      title="Send and test emails manually"
       onClose={onClose}
       footer={
         <>
           <Button type="button" variant="outline" onClick={onClose}>
-            Đóng
+            Close
           </Button>
           {controller.activeMode === 'operational' ? (
             <Button
@@ -71,14 +71,14 @@ function ManualEmailModalInner({
               loading={controller.dispatching}
             >
               <Send size={14} aria-hidden="true" />
-              Gửi email thực tế
+              Send live email
             </Button>
           ) : null}
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <div className="tabs" role="tablist" aria-label="Chế độ gửi email thủ công">
+        <div className="tabs" role="tablist" aria-label="Manual email mode">
           <button
             type="button"
             role="tab"
@@ -86,7 +86,7 @@ function ManualEmailModalInner({
             className={`tab-btn ${controller.activeMode === 'operational' ? 'active' : ''}`}
             onClick={() => controller.setActiveMode('operational')}
           >
-            Gửi thực tế (Operational)
+            Send live (Operational)
           </button>
           <button
             type="button"
@@ -95,7 +95,7 @@ function ManualEmailModalInner({
             className={`tab-btn ${controller.activeMode === 'preview' ? 'active' : ''}`}
             onClick={() => controller.setActiveMode('preview')}
           >
-            Xem trước &amp; Gửi thử ([THỬ NGHIỆM])
+            Preview &amp; test send ([TEST])
           </button>
         </div>
 
@@ -112,27 +112,27 @@ function ManualEmailModalInner({
     </Modal>
     <OutboxConfirmDialog
       open={controller.operationalConfirmOpen}
-      action="gửi email thực tế"
+      action="send live email"
       recipientCount={operationalRecipientCount}
       activeFilter={operationalFilter}
       recipients={controller.selectedUser ? [`${controller.selectedUser.name} (${controller.selectedUser.email})`] : []}
       preview={<><strong>{controller.opSpec.label}</strong><p className="ui-m-0 ui-mt-2">{controller.opSpec.precondition}</p></>}
       error={controller.dispatchError}
       busy={controller.dispatching}
-      finalLabel={controller.opScope === 'event_audience' ? 'Gửi cho toàn bộ đối tượng' : 'Gửi email thực tế'}
+      finalLabel={controller.opScope === 'event_audience' ? 'Send to entire audience' : 'Send live email'}
       onClose={controller.closeOperationalConfirm}
       onConfirm={() => void controller.confirmOperationalSend()}
     />
     <OutboxConfirmDialog
       open={controller.testConfirmOpen}
-      action="gửi email thử nghiệm"
+      action="send test email"
       recipientCount={1}
-      activeFilter={`Người nhận thử: ${controller.testToEmail || 'tài khoản quản trị'} · Mẫu: ${controller.previewSpec.label}`}
+      activeFilter={`Test recipient: ${controller.testToEmail || 'admin account'} · Template: ${controller.previewSpec.label}`}
       recipients={controller.testToEmail ? [controller.testToEmail] : []}
       preview={controller.previewResult?.subject ?? controller.previewSpec.label}
       error={controller.testSendError}
       busy={controller.testSending}
-      finalLabel="Gửi email thử nghiệm"
+      finalLabel="Send test email"
       onClose={() => !controller.testSending && controller.setTestConfirmOpen(false)}
       onConfirm={() => void controller.confirmTestSend()}
     />

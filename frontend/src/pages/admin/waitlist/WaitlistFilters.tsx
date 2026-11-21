@@ -13,9 +13,9 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
   return (
     <>
       <div>
-        <h1 className="page-title">Danh sách chờ</h1>
+        <h1 className="page-title">Waitlist</h1>
         <p className="page-subtitle">
-          Thứ tự FIFO theo thời điểm vào danh sách chờ. {PROMOTION_NOTICE}
+          FIFO order by the time of joining the waitlist. {PROMOTION_NOTICE}
         </p>
       </div>
 
@@ -29,68 +29,68 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
         >
           <TextInput
             id="waitlist-event"
-            label="Mã sự kiện (event_id)"
+            label="Event ID (event_id)"
             value={eventId}
             onChange={(e) => setParam('event_id', e.target.value.trim())}
-            placeholder="UUID sự kiện"
+            placeholder="Event UUID"
           />
           <SelectField
             id="waitlist-lifecycle"
-            label="Vòng đời sự kiện"
+            label="Event lifecycle"
             value={lifecycle}
             onChange={(e) =>
               setParam('lifecycle', e.target.value === 'all' ? '' : e.target.value)
             }
           >
-            <option value="all">Tất cả</option>
-            <option value="active">Đang mở xử lý</option>
-            <option value="expired">Đã qua giờ / Đã đóng</option>
+            <option value="all">All</option>
+            <option value="active">Active</option>
+            <option value="expired">Expired / Closed</option>
           </SelectField>
           <SelectField
             id="waitlist-source"
-            label="Nguồn"
+            label="Source"
             value={sourceType}
             onChange={(e) => setParam('source_type', e.target.value)}
           >
-            <option value="">Tất cả</option>
-            <option value="direct">Đăng ký trực tiếp</option>
-            <option value="speaker_fallback">Dự phòng từ đơn trình bày</option>
+            <option value="">All</option>
+            <option value="direct">Direct application</option>
+            <option value="speaker_fallback">Fallback from speaker proposal</option>
           </SelectField>
           <SelectField
             id="waitlist-applicant-status"
-            label="Tài khoản"
+            label="Account"
             value={applicantStatus}
             onChange={(e) => setParam('applicant_status', e.target.value)}
           >
-            <option value="">Tất cả</option>
-            <option value="active">Đang hoạt động</option>
-            <option value="suspended">Bị tạm khóa</option>
-            <option value="deactivated">Đã đóng</option>
+            <option value="">All</option>
+            <option value="active">Active</option>
+            <option value="suspended">Suspended</option>
+            <option value="deactivated">Deactivated</option>
           </SelectField>
           <TextInput
             id="waitlist-q"
-            label="Tìm theo tên, email hoặc sự kiện"
+            label="Search by name, email, or event"
             type="search"
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="Tìm theo tên, email hoặc sự kiện..."
+            placeholder="Search by name, email, or event..."
             value={searchDraft}
             maxLength={100}
             onChange={(e) => setSearchDraft(e.target.value)}
           />
           <SelectField
             id="waitlist-sort"
-            label="Sắp xếp"
+            label="Sort by"
             value={sort}
             onChange={(e) => setParam('sort', e.target.value)}
           >
-            <option value="waitlisted_at">Vào sớm nhất trước (FIFO)</option>
-            <option value="-waitlisted_at">Vào gần nhất trước</option>
+            <option value="waitlisted_at">Joined earliest first (FIFO)</option>
+            <option value="-waitlisted_at">Joined latest first</option>
           </SelectField>
           <div className="ui-flex ui-items-end">
             <Button type="submit" size="lg" variant="secondary">
-              Lọc
+              Filter
             </Button>
           </div>
         </form>
@@ -100,27 +100,27 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
             {filteredEventSample ? (
               <div className="text-xs text-muted pill-balance-row tabular-nums">
                 <span>
-                  Sự kiện: <strong>{filteredEventSample.event_title}</strong>
+                  Event: <strong>{filteredEventSample.event_title}</strong>
                 </span>
                 <span>
-                  · Ghế thường: {filteredEventSample.event_registered_count}/
-                  {filteredEventSample.event_capacity} (còn {filteredEventSample.seats_remaining}{' '}
-                  chỗ)
+                  · General seats: {filteredEventSample.event_registered_count}/
+                  {filteredEventSample.event_capacity} ({filteredEventSample.seats_remaining}{' '}
+                  seats left)
                 </span>
                 {filteredEventSample.open_general_review_slots !== undefined ? (
                   <span>
-                    · Slot xem xét chung trống:{' '}
+                    · Open general review slots:{' '}
                     <strong>{filteredEventSample.open_general_review_slots}</strong>
                   </span>
                 ) : null}
                 {(filteredEventSample.allocated_extra_count ?? 0) > 0 ? (
                   <Badge tone="outline">
-                    {filteredEventSample.allocated_extra_count} suất bổ sung đang mở
+                    {filteredEventSample.allocated_extra_count} extra slots open
                   </Badge>
                 ) : null}
                 {!filteredEventExpired && (filteredEventSample.stalled_pending_count ?? 0) > 0 ? (
                   <Badge tone="destructive">
-                    {filteredEventSample.stalled_pending_count} đơn chờ duyệt quá hạn
+                    {filteredEventSample.stalled_pending_count} overdue applications pending review
                   </Badge>
                 ) : null}
               </div>
@@ -128,7 +128,7 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
             <form className="flex items-end gap-2 flex-wrap" onSubmit={promoteNext}>
               <TextInput
                 id="waitlist-batch-count"
-                label="Chuyển N người đầu danh sách sang chờ duyệt"
+                label="Move first N applicants to pending review"
                 type="number"
                 min={1}
                 max={50}
@@ -141,7 +141,7 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
                 loading={busyId === 'batch'}
                 disabled={busyId !== null || filteredEventExpired}
               >
-                Chuyển theo FIFO
+                Move in FIFO order
               </Button>
             </form>
             {filteredEventLockedExplain ? (
@@ -150,8 +150,8 @@ export function WaitlistFilters({ controller: c }: { controller: WaitlistControl
           </div>
         ) : (
           <p className="text-xs text-subtle mt-3 mb-0">
-            Chọn một sự kiện (event_id) để chuyển hàng loạt theo FIFO. Bạn cũng có thể tích chọn các
-            ứng viên cùng sự kiện bên dưới để cấp suất bổ sung đích danh.
+            Select an event (event_id) to move applicants in bulk in FIFO order. You can also tick applicants from the same event
+            below to allocate targeted extra slots.
           </p>
         )}
       </Card>

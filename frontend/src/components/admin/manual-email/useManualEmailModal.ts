@@ -25,12 +25,12 @@ import type { ManualEmailEventSeed, ManualEmailModalProps, ManualEmailUserSeed }
 function formatDispatchSuccessMessage(res: ManualDispatchResponse): string {
   if (res.kind === 'auth_queued') {
     const spec = getSpec(res.email_type as ManualEmailType);
-    return `Đã xếp hàng gửi email ${spec.label} tới ${res.recipient_email_masked}.`;
+    return `Queued ${spec.label} email to ${res.recipient_email_masked}.`;
   }
   if (res.kind === 'notification_queued') {
-    return `Đã đưa email thông báo tới ${res.email.recipient_email} vào hàng đợi gửi (trạng thái: ${res.email.status}).`;
+    return `Queued the notification email to ${res.email.recipient_email} (status: ${res.email.status}).`;
   }
-  return `Đã kích hoạt hàng đợi gửi cho toàn bộ đối tượng sự kiện (Outbox: ${res.outbox_status}).`;
+  return `Triggered the send queue for the entire event audience (Outbox: ${res.outbox_status}).`;
 }
 
 export function useManualEmailModal({
@@ -139,11 +139,11 @@ export function useManualEmailModal({
     let firstInvalid: 'event' | 'user' | null = null;
 
     if (opSpec.requiresEvent && !selectedEvent) {
-      setOpEventError('Vui lòng chọn sự kiện cho loại email này.');
+      setOpEventError('Select an event for this email type.');
       firstInvalid = 'event';
     }
     if (needsUserForOp && !selectedUser) {
-      setOpUserError('Vui lòng chọn người dùng nhận email.');
+      setOpUserError('Select the user who will receive the email.');
       if (!firstInvalid) firstInvalid = 'user';
     }
 
@@ -257,7 +257,7 @@ export function useManualEmailModal({
         to_email: trimmedEmail || null,
       });
       setTestSendSuccess(
-        `Đã gửi email thử nghiệm [THỬ NGHIỆM] tới ${res.to_email_masked}. Tiêu đề: ${res.subject}`,
+        `Sent test email [TEST] to ${res.to_email_masked}. Subject: ${res.subject}`,
       );
       setTestConfirmOpen(false);
     } catch (err) {

@@ -11,7 +11,7 @@ export function SubmissionRevokeDialog({ controller: c }: { controller: Submissi
     <>
     <Modal
       open={revokeOpen}
-      title="Thu hồi bài trình bày"
+      title="Revoke talk"
       onClose={() => !revoking && setRevokeOpen(false)}
       footer={
         <>
@@ -20,7 +20,7 @@ export function SubmissionRevokeDialog({ controller: c }: { controller: Submissi
             disabled={revoking}
             onClick={() => setRevokeOpen(false)}
           >
-            Hủy
+            Cancel
           </Button>
           <Button
             type="submit"
@@ -28,7 +28,7 @@ export function SubmissionRevokeDialog({ controller: c }: { controller: Submissi
             variant="destructive"
             loading={revoking}
           >
-            Xác nhận thu hồi bài trình bày
+            Confirm revoke talk
           </Button>
         </>
       }
@@ -40,16 +40,16 @@ export function SubmissionRevokeDialog({ controller: c }: { controller: Submissi
         noValidate
       >
         <Alert tone="warning">
-          Sau khi thu hồi: bài trình bày sẽ rời khỏi chương trình công khai, số diễn giả đã duyệt
-          của sự kiện giảm đi 1, và vé check-in của diễn giả cho bài nói này sẽ không còn hợp lệ.
+          After revoking, the talk leaves the public agenda, the event's approved speaker count
+          drops by 1, and the speaker's check-in ticket for this talk is no longer valid.
         </Alert>
         <TextareaField
           id="revoke-submission-note"
-          label="Lý do thu hồi bài trình bày"
+          label="Reason for revoking talk"
           required
           autoFocus
           rows={4}
-          placeholder="Nhập lý do thu hồi (từ 1 đến 1000 ký tự)..."
+          placeholder="Enter the reason for revoking (1 to 1000 characters)..."
           disabled={revoking}
           value={revokeNote}
           onChange={(e) => {
@@ -57,7 +57,7 @@ export function SubmissionRevokeDialog({ controller: c }: { controller: Submissi
             if (revokeNoteError) setRevokeNoteError(null);
           }}
           error={revokeNoteError ?? undefined}
-          hint="Bắt buộc từ 1 đến 1000 ký tự. Diễn giả sẽ thấy lý do này trong chi tiết đề xuất của họ."
+          hint="Required, 1 to 1000 characters. The speaker sees this reason in their proposal details."
         />
       </form>
     </Modal>

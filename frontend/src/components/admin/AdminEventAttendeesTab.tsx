@@ -78,20 +78,20 @@ export function AdminEventAttendeesTab({
     <div className="ui-flex-col ui-gap-4">
       <AdminFilterBar>
         <AdminFilterField
-          label="Tìm người tham dự"
+          label="Search attendees"
           htmlFor="event-attendee-search"
           className="md:col-span-2"
         >
           <Input
             id="event-attendee-search"
-            aria-label="Tìm người tham dự theo tên hoặc email"
+            aria-label="Search attendees by name or email"
             type="search"
-            placeholder="Tên hoặc email"
+            placeholder="Name or email"
             value={attendeeSearchInput}
             onChange={(e) => onSearchInputChange(e.target.value)}
           />
         </AdminFilterField>
-        <AdminFilterField label="Trạng thái" htmlFor="event-attendee-status">
+        <AdminFilterField label="Status" htmlFor="event-attendee-status">
           <NativeSelect
             id="event-attendee-status"
             value={attendeeStatus}
@@ -101,28 +101,28 @@ export function AdminEventAttendeesTab({
           >
             {attendees?.summary?.waitlisted !== undefined ? (
               <option value="waitlisted">
-                Danh sách chờ ({attendees.summary.waitlisted})
+                Waitlisted ({attendees.summary.waitlisted})
               </option>
             ) : null}
             <option value="pending">
-              Chờ duyệt
+              Pending review
               {attendees?.summary ? ` (${attendees.summary.pending})` : ""}
             </option>
             <option value="registered">
-              Đã được duyệt
+              Approved
               {attendees?.summary ? ` (${attendees.summary.registered})` : ""}
             </option>
             <option value="rejected">
-              Bị từ chối
+              Rejected
               {attendees?.summary ? ` (${attendees.summary.rejected})` : ""}
             </option>
             <option value="cancelled">
-              Đã hủy
+              Canceled
               {attendees?.summary ? ` (${attendees.summary.cancelled})` : ""}
             </option>
           </NativeSelect>
         </AdminFilterField>
-        <AdminFilterField label="Sắp xếp" htmlFor="event-attendee-sort">
+        <AdminFilterField label="Sort by" htmlFor="event-attendee-sort">
           <NativeSelect
             id="event-attendee-sort"
             value={attendeeSort}
@@ -130,21 +130,21 @@ export function AdminEventAttendeesTab({
               onSortChange(e.target.value as "-applied_at" | "applied_at")
             }
           >
-            <option value="-applied_at">Mới nhất trước</option>
-            <option value="applied_at">Cũ nhất trước</option>
+            <option value="-applied_at">Newest first</option>
+            <option value="applied_at">Oldest first</option>
           </NativeSelect>
         </AdminFilterField>
-        <AdminFilterField label="Phạm vi CSV" htmlFor="event-attendee-csv">
+        <AdminFilterField label="CSV scope" htmlFor="event-attendee-csv">
           <NativeSelect
             id="event-attendee-csv"
-            aria-label="Phạm vi xuất danh sách CSV"
+            aria-label="CSV export scope"
             value={csvInclude}
             onChange={(e) =>
               onCsvIncludeChange(e.target.value as "confirmed" | "all")
             }
           >
-            <option value="confirmed">Đã xác nhận</option>
-            <option value="all">Tất cả trạng thái</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="all">All statuses</option>
           </NativeSelect>
         </AdminFilterField>
         <div className="ui-flex ui-flex-wrap ui-items-end ui-gap-2 md:col-span-2 xl:col-span-3">
@@ -155,27 +155,27 @@ export function AdminEventAttendeesTab({
             onClick={onExportRosterCsv}
           >
             <Download size={14} aria-hidden="true" />
-            Xuất CSV khách mời
+            Export attendees CSV
           </Button>
           <Button asChild variant="secondary" size="lg">
             <Link
               to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
             >
-              Mở hàng chờ duyệt
+              Open review queue
             </Link>
           </Button>
           {attendees?.summary ? (
             <Badge tone="neutral">
-              Đã check-in: {attendees.summary.checked_in ?? 0} /{" "}
-              {attendees.summary.registered} người đã duyệt
+              Checked in: {attendees.summary.checked_in ?? 0} /{" "}
+              {attendees.summary.registered} approved
             </Badge>
           ) : null}
         </div>
       </AdminFilterBar>
       {attendeesLoading && !attendees ? (
-        <LoadingState label="Đang tải danh sách người tham dự..." />
+        <LoadingState label="Loading attendees..." />
       ) : !attendees || attendees.data.length === 0 ? (
-        <EmptyState title="Chưa có người tham dự." />
+        <EmptyState title="No attendees yet." />
       ) : (
         <>
           {mobile ? (
@@ -199,17 +199,17 @@ export function AdminEventAttendeesTab({
                             row.checked_in_at,
                             row.check_in_method,
                           )
-                        : "Chưa check-in"
+                        : "Not checked in"
                     }
                     details={
                       <div className="ui-flex-col ui-gap-2">
                         <div>
-                          {reason || "Đăng ký trực tiếp (phiên bản trước)"}
+                          {reason || "Direct registration (earlier version)"}
                         </div>
                         <div className="font-mono">
                           {row.applied_at
-                            ? `Nộp: ${formatEventDateTime(row.applied_at)}`
-                            : "Nộp: —"}
+                            ? `Submitted: ${formatEventDateTime(row.applied_at)}`
+                            : "Submitted: —"}
                         </div>
                         {row.capacity_source === "targeted_extra" ? (
                           <Badge tone="outline">
@@ -221,7 +221,7 @@ export function AdminEventAttendeesTab({
                     actions={
                       <Button asChild variant="outline" size="lg">
                         <Link to={`/admin/registrations/${row.id}`}>
-                          Chi tiết
+                          Details
                         </Link>
                       </Button>
                     }
@@ -231,17 +231,17 @@ export function AdminEventAttendeesTab({
             </div>
           ) : null}
           {!mobile ? (
-            <AdminTableRegion label="Danh sách người tham dự">
+            <AdminTableRegion label="Attendee list">
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>Họ tên</TableHead>
+                    <TableHead>Name</TableHead>
                     <TableHead>Email</TableHead>
-                    <TableHead>Trạng thái</TableHead>
-                    <TableHead>Điểm danh</TableHead>
-                    <TableHead>Lý do tham gia</TableHead>
-                    <TableHead>Thời gian</TableHead>
-                    <TableHead>Thao tác</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Check-in</TableHead>
+                    <TableHead>Reason for attending</TableHead>
+                    <TableHead>Time</TableHead>
+                    <TableHead>Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -267,10 +267,10 @@ export function AdminEventAttendeesTab({
                                 row.checked_in_at,
                                 row.check_in_method,
                               )
-                            : "Chưa check-in"}
+                            : "Not checked in"}
                         </TableCell>
                         <TableCell className="whitespace-normal text-xs text-text-muted">
-                          {reason || "Đăng ký trực tiếp (phiên bản trước)"}
+                          {reason || "Direct registration (earlier version)"}
                         </TableCell>
                         <TableCell className="whitespace-normal font-mono text-xs text-text-muted">
                           {row.applied_at
@@ -280,7 +280,7 @@ export function AdminEventAttendeesTab({
                         <TableCell>
                           <Button asChild variant="outline" size="sm">
                             <Link to={`/admin/registrations/${row.id}`}>
-                              Chi tiết
+                              Details
                             </Link>
                           </Button>
                         </TableCell>

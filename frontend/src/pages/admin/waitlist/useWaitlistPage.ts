@@ -33,7 +33,7 @@ export function useWaitlistActions(data: WaitlistData) {
       );
       setDialog(null);
       setSuccess(
-        `Đã chuyển ${item.user.name} sang chờ duyệt. Hãy duyệt đơn ở mục Duyệt tham dự — suất chưa được xác nhận.`,
+        `Moved ${item.user.name} to pending review. Approve the application in the attendee review queue. The seat is not confirmed yet.`,
       );
       await load();
     } catch (err) {
@@ -58,7 +58,7 @@ export function useWaitlistActions(data: WaitlistData) {
         { method: 'POST', body: { review_note: note } },
       );
       setDialog(null);
-      setSuccess(`Đã từ chối mục danh sách chờ của ${item.user.name}.`);
+      setSuccess(`Rejected the waitlist entry for ${item.user.name}.`);
       await load();
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -85,7 +85,7 @@ export function useWaitlistActions(data: WaitlistData) {
       );
       setOverCapacityPrompt(null);
       setSuccess(
-        `Đã chuyển ${res.promoted_count} người sang chờ duyệt theo thứ tự FIFO; còn ${res.remaining_eligible_waitlist_count} người đủ điều kiện đang chờ. Suất tham dự chưa được xác nhận cho tới khi Admin phê duyệt.`,
+        `Moved ${res.promoted_count} people to pending review in FIFO order; ${res.remaining_eligible_waitlist_count} eligible people are still waiting. Seats are not confirmed until an admin approves.`,
       );
       await load();
     } catch (err) {
@@ -124,7 +124,7 @@ export function useWaitlistActions(data: WaitlistData) {
     if (!eventId) return;
     const count = Number(batchCount);
     if (!Number.isInteger(count) || count < 1 || count > 50) {
-      setActionError('Số lượng cần là số nguyên từ 1 đến 50.');
+      setActionError('Count must be a whole number from 1 to 50.');
       return;
     }
     await executePromoteNext(count, false);
@@ -164,7 +164,7 @@ export function useWaitlistActions(data: WaitlistData) {
     const cleanGrantReason = grantReason.trim();
     const grantLen = countChars(cleanGrantReason);
     if (grantLen < 1 || grantLen > 500) {
-      errs.grant_reason = 'Vui lòng nhập lý do cấp suất bổ sung (1 đến 500 ký tự).';
+      errs.grant_reason = 'Enter a reason for allocating the extra slot (1 to 500 characters).';
     }
 
     const cleanFifoReason = grantFifoReason.trim();
@@ -172,7 +172,7 @@ export function useWaitlistActions(data: WaitlistData) {
       const fifoLen = countChars(cleanFifoReason);
       if (fifoLen < 1 || fifoLen > 500) {
         errs.fifo_override_reason =
-          'Vui lòng nhập lý do bỏ qua thứ tự FIFO danh sách chờ (1 đến 500 ký tự).';
+          'Enter a reason for skipping the waitlist FIFO order (1 to 500 characters).';
       }
     }
 
@@ -211,14 +211,14 @@ export function useWaitlistActions(data: WaitlistData) {
         return next;
       });
       setSuccess(
-        `Đã cấp ${res.granted_count} suất bổ sung đích danh và chuyển sang chờ duyệt. Hãy phê duyệt cuối cùng tại Hàng chờ duyệt tham dự — suất tham dự chưa được xác nhận.`,
+        `Allocated ${res.granted_count} targeted extra slots and moved them to pending review. Give final approval in the attendee review queue. Seats are not confirmed yet.`,
       );
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'waitlist_fifo_violation') {
         setForceFifoOverride(true);
         setGrantFormError(
-          'Có ứng viên hợp lệ đứng trước trong danh sách chờ chưa được chọn trong lô này. Vui lòng nhập lý do bỏ qua thứ tự FIFO để xác nhận.',
+          'An eligible applicant ahead in the waitlist was not selected in this batch. Enter a reason for skipping the FIFO order to confirm.',
         );
         return;
       }
@@ -245,13 +245,13 @@ export function useWaitlistActions(data: WaitlistData) {
     const text = dialogText.trim();
     if (dialog.kind === 'override') {
       if (text.length < 1 || text.length > 500) {
-        setDialogError('Vui lòng nhập lý do ưu tiên ngoại lệ (1 đến 500 ký tự).');
+        setDialogError('Enter a priority override reason (1 to 500 characters).');
         return;
       }
       await promote(dialog.item, text);
     } else {
       if (text.length < 1 || text.length > 1000) {
-        setDialogError('Vui lòng nhập lý do từ chối (1 đến 1000 ký tự).');
+        setDialogError('Enter a rejection reason (1 to 1000 characters).');
         return;
       }
       await reject(dialog.item, text);
@@ -264,11 +264,11 @@ export function useWaitlistActions(data: WaitlistData) {
   const filteredEventExpired = filteredEventSample ? isRowExpired(filteredEventSample) : false;
   const filteredEventLockedExplain = filteredEventSample
     ? filteredEventSample.event_status === 'completed'
-      ? 'Sự kiện đã kết thúc — không thể chuyển thêm ứng viên từ danh sách chờ.'
+      ? 'Event has ended. No more applicants can be moved from the waitlist.'
       : filteredEventSample.event_status === 'cancelled'
-        ? 'Sự kiện đã hủy — không thể chuyển ứng viên từ danh sách chờ.'
+        ? 'Event was canceled. Applicants cannot be moved from the waitlist.'
         : filteredEventExpired
-          ? 'Sự kiện đã bắt đầu — danh sách chờ đã hết hạn chuyển duyệt.'
+          ? 'Event has started. The waitlist has expired for moving to review.'
           : null
     : null;
 
