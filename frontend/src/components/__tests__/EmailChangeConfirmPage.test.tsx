@@ -99,7 +99,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Confirm email change' }));
 
-    expect(await screen.findByRole('heading', { name: 'Email changed successfully' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Email changed' })).toBeInTheDocument();
     expect(confirmCalls).toEqual([
       { url: '/api/v1/me/email-change/confirm', token: 'secret-change-token' },
     ]);
@@ -135,7 +135,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
         </MemoryRouter>
       </AuthProvider>,
     );
-    expect(await screen.findByText(/missing verification code/i)).toBeInTheDocument();
+    expect(await screen.findByText(/missing its verification token/i)).toBeInTheDocument();
     unmount();
 
     render(
