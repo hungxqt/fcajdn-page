@@ -35,6 +35,10 @@ export function useAdminCheckIn() {
   const [outcomesByEvent, setOutcomesByEvent] = useState<
     Record<string, CheckInSubmissionOutcome>
   >({});
+  const [scanMode, setScanMode] = useState<'standard' | 'express'>('standard');
+  const [feedbackEnabled, setFeedbackEnabled] = useState(true);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [scannerRestartToken, setScannerRestartToken] = useState(0);
 
   // History state for currently selected event
   const [historyRoleFilter, setHistoryRoleFilter] = useState<'all' | ViewerParticipationType>(
@@ -229,6 +233,7 @@ export function useAdminCheckIn() {
     setHistoryPage(1);
     setHistoryRoleFilter('all');
     setManualFieldError(null);
+    setManualOpen(false);
     setChooserOpen(false);
     const next = new URLSearchParams();
     next.set('event_id', eventId);
@@ -246,9 +251,9 @@ export function useAdminCheckIn() {
       credential:
         | { method: 'qr'; qr_payload: string }
         | { method: 'manual'; ticket_id: string },
-    ): Promise<void> => {
+    ): Promise<boolean> => {
       if (!eventId || inFlightRef.current) {
-        return;
+        return false;
       }
       inFlightRef.current = true;
       setSubmitting(true);
@@ -263,7 +268,7 @@ export function useAdminCheckIn() {
             retryOnTransient: false,
           },
         );
-        if (!mountedRef.current) return;
+        if (!mountedRef.current) return false;
 
         setOutcomesByEvent((prev) => ({
           ...prev,
@@ -273,12 +278,17 @@ export function useAdminCheckIn() {
         if (selectedEventIdRef.current === eventId) {
           if (credential.method === 'manual') {
             setManualInput('');
+            setManualOpen(false);
             manualInputRef.current?.focus();
           }
           void fetchHistory(eventId, historyPage, historyRoleFilter);
         }
+        if (scanMode === 'express' && credential.method === 'qr' && feedbackEnabled) {
+          playExpressFeedback();
+        }
+        return true;
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current) return false;
 
         if (isUncertainCheckInError(err)) {
           setOutcomesByEvent((prev) => ({
@@ -299,6 +309,7 @@ export function useAdminCheckIn() {
             },
           }));
         }
+        return false;
       } finally {
         inFlightRef.current = false;
         if (mountedRef.current) {
@@ -306,7 +317,7 @@ export function useAdminCheckIn() {
         }
       }
     },
-    [fetchHistory, historyPage, historyRoleFilter],
+    [feedbackEnabled, fetchHistory, historyPage, historyRoleFilter, scanMode],
   );
 
   const handleManualSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -329,6 +340,16 @@ export function useAdminCheckIn() {
     });
   };
 
+  const prepareNextScan = useCallback(() => {
+    if (!selectedEventId) return;
+    setOutcomesByEvent((prev) => {
+      const next = { ...prev };
+      delete next[selectedEventId];
+      return next;
+    });
+    setScannerRestartToken((token) => token + 1);
+  }, [selectedEventId]);
+
   const availability = selectedEvent
     ? describeEventAdmissionAvailability(selectedEvent)
     : { hardBlocked: true, notice: null };
@@ -336,6 +357,20 @@ export function useAdminCheckIn() {
     ? computeCheckInWindowBounds(selectedEvent.starts_at, selectedEvent.ends_at)
     : { opensAtIso: null, closesAtIso: null };
   const currentOutcome = selectedEventId ? (outcomesByEvent[selectedEventId] ?? null) : null;
+
+  useEffect(() => {
+    if (scanMode !== 'express' || currentOutcome?.kind !== 'response' || !selectedEventId) {
+      return undefined;
+    }
+    const timer = window.setTimeout(() => {
+      setOutcomesByEvent((prev) => {
+        const next = { ...prev };
+        delete next[selectedEventId];
+        return next;
+      });
+    }, 2500);
+    return () => window.clearTimeout(timer);
+  }, [currentOutcome, scanMode, selectedEventId]);
 
   const describedByIds = [
     'manual-ticket-id-hint',
@@ -350,8 +385,31 @@ export function useAdminCheckIn() {
     manualFieldError, setManualFieldError, submitting, historyRoleFilter, setHistoryRoleFilter, historyPage,
     setHistoryPage, history, historyLoading, historyError, manualInputRef, handleSelectEvent,
     submitCredential, handleManualSubmit, availability, windowBounds, currentOutcome,
-    describedByIds, fetchHistory,
+    describedByIds, fetchHistory, scanMode, setScanMode, feedbackEnabled, setFeedbackEnabled,
+    manualOpen, setManualOpen, scannerRestartToken, prepareNextScan,
   };
+}
+
+function playExpressFeedback(): void {
+  try {
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+    if (!reduceMotion && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(60);
+    }
+    const AudioContextClass = window.AudioContext;
+    if (!AudioContextClass) return;
+    const context = new AudioContextClass();
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    gain.gain.setValueAtTime(0.04, context.currentTime);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start();
+    oscillator.stop(context.currentTime + 0.08);
+    oscillator.addEventListener('ended', () => void context.close(), { once: true });
+  } catch {
+    // Device feedback is optional and must never block admission.
+  }
 }
 
 function activeSameController(
