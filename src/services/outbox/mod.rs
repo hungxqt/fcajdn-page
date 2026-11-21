@@ -20,9 +20,10 @@ use crate::{
         email_notifications::{ApplicationDecision, SpeakerReviewDecision},
         outbox_events::{
             self as outbox_model, ADMIN_FINALIZE_REMINDER, ADMIN_STALLED_PENDING_ALERT,
-            ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED, EVENT_CANCELLED,
-            EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED,
-            SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
+            ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
+            ATTENDEE_REGISTRATION_REVOKED, EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H,
+            EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE,
+            SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
             SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED,
             WAITLIST_PROMOTED,
         },
@@ -137,6 +138,13 @@ pub async fn insert_attendee_application_reviewed<C: sea_orm::ConnectionTrait>(
     decision: ApplicationDecision,
 ) -> Result<Option<i64>, DbErr> {
     outbox_model::insert_attendee_application_reviewed(db, application_id, decision).await
+}
+
+pub async fn insert_attendee_registration_revoked<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    application_id: i64,
+) -> Result<Option<i64>, sea_orm::DbErr> {
+    outbox_model::insert_attendee_registration_revoked(db, application_id).await
 }
 
 /// Insert a `waitlist.joined` outbox row inside the caller's transaction (design 10.18).
@@ -269,6 +277,7 @@ pub fn is_known_event_type(event_type: &str) -> bool {
             | ADMIN_FINALIZE_REMINDER
             | ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED
+            | ATTENDEE_REGISTRATION_REVOKED
             | WAITLIST_JOINED
             | WAITLIST_PROMOTED
             | SPEAKER_FALLBACK_UNAVAILABLE

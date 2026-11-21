@@ -76,6 +76,7 @@ fn resolve_application_target(
         EmailNotificationType::AttendeeApplicationReceived
         | EmailNotificationType::WaitlistJoined
         | EmailNotificationType::WaitlistPromoted
+        | EmailNotificationType::AttendeeRegistrationRevoked
         | EmailNotificationType::SpeakerFallbackUnavailable => None,
         EmailNotificationType::AttendeeApplicationReviewed => {
             let Some(dec) = outbox_decision.and_then(|d| d.parse::<ApplicationDecision>().ok())
@@ -424,6 +425,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         }
         EmailNotificationType::AttendeeApplicationReceived
         | EmailNotificationType::AttendeeApplicationReviewed
+        | EmailNotificationType::AttendeeRegistrationRevoked
         | EmailNotificationType::WaitlistJoined
         | EmailNotificationType::WaitlistPromoted => {
             let dedupe_key: String = r.try_get("", "dedupe_key")?;
@@ -444,6 +446,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 (EmailNotificationType::AttendeeApplicationReviewed, Some(dec)) => {
                     dec.expected_participation_status()
                 }
+                (EmailNotificationType::AttendeeRegistrationRevoked, None) => "rejected",
                 (EmailNotificationType::WaitlistJoined, None) => "waitlisted",
                 (EmailNotificationType::WaitlistPromoted, None) => "pending",
                 _ => return Ok(Prepared::Permanent("render_error")),
@@ -510,6 +513,18 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                             email_pid: claimed.pid,
                             event_title: &event_title,
                             decision,
+                        },
+                    )
+                }
+                (EmailNotificationType::AttendeeRegistrationRevoked, None) => {
+                    EventNotificationMailer::build_attendee_registration_revoked(
+                        settings,
+                        &AttendeeApplicationReceivedMail {
+                            to: &user_email,
+                            recipient_name: &user_name,
+                            email_pid: claimed.pid,
+                            event_title: &event_title,
+                            fallback_source: false,
                         },
                     )
                 }

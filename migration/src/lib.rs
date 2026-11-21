@@ -37,6 +37,8 @@ mod m20261901_000001_unified_capacity_priority_and_extra_slots;
 mod m20261902_000001_extra_slot_and_stalled_alert_notifications;
 
 mod m20261120_123145_curated_registration_phase1;
+mod m20261121_000001_allow_admin_revocation_tracking;
+mod m20261121_000002_allow_revoked_cancel_timestamp;
 pub struct Migrator;
 
 #[async_trait::async_trait]
@@ -77,6 +79,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261119_000001_add_email_change_and_account_deactivation::Migration),
             Box::new(m20261119_000001_speaker_revocation_and_revision_controls::Migration),
             Box::new(m20261120_123145_curated_registration_phase1::Migration),
+            Box::new(m20261121_000001_allow_admin_revocation_tracking::Migration),
+            Box::new(m20261121_000002_allow_revoked_cancel_timestamp::Migration),
             // inject-above (do not remove this comment)
         ]
     }

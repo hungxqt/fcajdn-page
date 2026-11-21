@@ -261,7 +261,7 @@ async fn finalize_keeps_pending_when_requested_and_later_sends_only_new_rejectio
         let (admin_id, admin_token) =
             admin(&request, &ctx, "finalize-later-admin@example.com").await;
         let (_, token) = user(&request, &ctx, "finalize-later-user@example.com").await;
-        let event = published(&ctx, &[]).await;
+        let event = published(&ctx, &[("capacity", "1")]).await;
         let applied = apply(&request, &token, &event).await;
         assert_eq!(applied.status, 201);
         let registration_id = applied.body["id"].as_str().unwrap();
@@ -1247,6 +1247,115 @@ async fn cr_a14_account_status_changes_promote_nobody() {
             outbox_count(&ctx, "waitlist.promoted").await,
             promoted_before
         );
+        assert_counters(&ctx).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_id, admin_token) = admin(&request, &ctx, "curated-admin-actions@example.com").await;
+        let (user_id, _) = user(&request, &ctx, "curated-manual-add@example.com").await;
+        let event = published(&ctx, &[("capacity", "1")]).await;
+        let target = event_platform::models::_entities::users::Entity::find_by_id(user_id)
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        let lookup = reply(
+            request
+                .get(&format!(
+                    "/api/v1/admin/events/{event}/people-lookup?q=curated-manual-add"
+                ))
+                .authorization_bearer(&admin_token)
+                .await,
+        )
+        .await;
+        assert_eq!(lookup.status, 200, "{}", lookup.raw);
+        let found = lookup.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["email"] == "curated-manual-add@example.com")
+            .unwrap();
+        assert_eq!(found["event_status"], "none");
+
+        let add = reply(
+            request
+                .post(&format!("/api/v1/admin/events/{event}/attendees"))
+                .authorization_bearer(&admin_token)
+                .json(&json!({"user_id": target.pid.to_string()}))
+                .await,
+        )
+        .await;
+        assert_eq!(add.status, 200, "{}", add.raw);
+        let registration_id = add.body["registration_id"].as_str().unwrap();
+        assert_eq!(
+            participation(&ctx, registration_id).await.status,
+            "registered"
+        );
+        assert_counters(&ctx).await;
+        let duplicate = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
+            .authorization_bearer(&admin_token).json(&json!({"user_id": target.pid})).await).await;
+        assert_eq!(duplicate.status, 409);
+        assert_eq!(duplicate.code(), "already_registered");
+        let admin_user = event_platform::models::_entities::users::Entity::find_by_id(admin_id).one(&ctx.db).await.unwrap().unwrap();
+        let self_add = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
+            .authorization_bearer(&admin_token).json(&json!({"user_id": admin_user.pid})).await).await;
+        assert_eq!(self_add.status, 403);
+
+        let (_, pending_token) = user(&request, &ctx, "curated-manual-pending@example.com").await;
+        let pending = apply(&request, &pending_token, &event).await;
+        assert_eq!(pending.status, 201, "{}", pending.raw);
+        let pending_id = pending.body["id"].as_str().unwrap();
+        let pending_user = event_platform::models::_entities::users::Entity::find()
+            .filter(event_platform::models::_entities::users::Column::Email.eq("curated-manual-pending@example.com"))
+            .one(&ctx.db).await.unwrap().unwrap();
+        let admitted_pending = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
+            .authorization_bearer(&admin_token).json(&json!({"user_id": pending_user.pid, "confirm_over_limit": true})).await).await;
+        assert_eq!(admitted_pending.status, 200, "{}", admitted_pending.raw);
+        assert_eq!(admitted_pending.body["registration_id"], pending_id);
+
+        let (second_user_id, _) = user(&request, &ctx, "curated-manual-over-limit@example.com").await;
+        let second_user = event_platform::models::_entities::users::Entity::find_by_id(second_user_id).one(&ctx.db).await.unwrap().unwrap();
+        let warned = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
+            .authorization_bearer(&admin_token).json(&json!({"user_id": second_user.pid})).await).await;
+        assert_eq!(warned.status, 409, "{}", warned.raw);
+        assert_eq!(warned.code(), "confirmation_required");
+        let confirmed = reply(request.post(&format!("/api/v1/admin/events/{event}/attendees"))
+            .authorization_bearer(&admin_token).json(&json!({"user_id": second_user.pid, "confirm_over_limit": true})).await).await;
+        assert_eq!(confirmed.status, 200, "{}", confirmed.raw);
+
+        let revoke = reply(
+            request
+                .post(&format!(
+                    "/api/v1/admin/registrations/{registration_id}/revoke"
+                ))
+                .authorization_bearer(&admin_token)
+                .json(&json!({"review_note": "The event plan changed"}))
+                .await,
+        )
+        .await;
+        assert_eq!(revoke.status, 200, "{}", revoke.raw);
+        let part = participation(&ctx, registration_id).await;
+        assert_eq!(part.status, "rejected");
+        assert_eq!(part.capacity_source, None);
+        assert_eq!(part.cancelled_by.as_deref(), Some("admin"));
+        assert_eq!(registered_count(&ctx, &event).await, 2);
+        let revoke_again = reply(request.post(&format!("/api/v1/admin/registrations/{registration_id}/revoke"))
+            .authorization_bearer(&admin_token).json(&json!({"review_note": "The event plan changed"})).await).await;
+        assert_eq!(revoke_again.status, 200, "{}", revoke_again.raw);
+        assert_eq!(outbox_count(&ctx, "attendee_registration.revoked").await, 1);
+        let revoke_outbox = outbox_events::Entity::find()
+            .filter(outbox_events::Column::EventType.eq("attendee_registration.revoked"))
+            .one(&ctx.db).await.unwrap().unwrap();
+        OutboxDispatchWorker::build(&ctx).perform(OutboxDispatchArgs { outbox_event_id: revoke_outbox.id }).await.unwrap();
+        let revoke_notifications = event_platform::models::_entities::email_notifications::Entity::find()
+            .filter(event_platform::models::_entities::email_notifications::Column::NotificationType.eq("attendee_registration_revoked"))
+            .all(&ctx.db).await.unwrap();
+        assert_eq!(revoke_notifications.len(), 1);
         assert_counters(&ctx).await;
     })
     .await;
