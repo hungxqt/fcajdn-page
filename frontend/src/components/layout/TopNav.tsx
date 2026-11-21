@@ -55,8 +55,8 @@ export function TopNav() {
   };
 
   const mainLinks = [
-    { to: '/events', label: 'Sự kiện' },
-    { to: '/events?tab=cfp', label: 'Nộp bài Speaker' },
+    { to: '/events', label: 'Events' },
+    { to: '/events?tab=cfp', label: 'Submit a talk' },
   ];
 
   return (
@@ -64,7 +64,7 @@ export function TopNav() {
       <div className="mx-auto flex h-full min-w-0 max-w-(--layout-container-max) items-center justify-between gap-4 px-ext-16 md:gap-6 md:px-7 lg:px-ext-32">
         <div className="flex min-w-0 items-center gap-6">
           <BrandLogo className="shell-brand-link md:max-w-none" />
-          <nav aria-label="Điều hướng chính" className="hidden items-center gap-1 md:flex">
+          <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">
             {mainLinks.map((item) => (
               <Link
                 key={item.to}
@@ -87,13 +87,13 @@ export function TopNav() {
                 aria-current={location.pathname === '/me' ? 'page' : undefined}
               >
                 <Ticket aria-hidden="true" className="size-ext-16" />
-                Vé của tôi
+                My tickets
               </Link>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
                   <button
                     type="button"
-                    aria-label="Mở menu tài khoản"
+                    aria-label="Open account menu"
                     className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-2 outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
                   >
                     <UserAvatar
@@ -114,21 +114,21 @@ export function TopNav() {
                   <DropdownMenuItem asChild>
                     <Link to="/me">
                       <UserRound aria-hidden="true" className="size-ext-16" />
-                      Cá nhân
+                      Profile
                     </Link>
                   </DropdownMenuItem>
                   {isAdmin ? (
                     <DropdownMenuItem asChild>
                       <Link to="/admin/events">
                         <Shield aria-hidden="true" className="size-ext-16" />
-                        Quản trị
+                        Admin
                       </Link>
                     </DropdownMenuItem>
                   ) : null}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={handleLogout}>
                     <LogOut aria-hidden="true" className="size-ext-16" />
-                    Đăng xuất
+                    Sign out
                   </DropdownMenuItem>
                 </DropdownMenuContent>
               </DropdownMenu>
@@ -139,10 +139,10 @@ export function TopNav() {
                 to="/login"
                 className="inline-flex min-h-ext-32 items-center rounded-md px-4 py-2 text-sm font-medium text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
-                Đăng nhập
+                Sign in
               </Link>
               <Link to="/register" data-slot="button" className={buttonVariants({ variant: 'primary', size: 'sm' })}>
-                Tạo tài khoản
+                Create account
               </Link>
             </>
           )}
@@ -152,7 +152,7 @@ export function TopNav() {
           {inAdminArea ? (
             <Link
               to="/admin/check-in"
-              aria-label="Quét QR"
+              aria-label="Scan QR code"
               className="inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
             >
               <QrCode aria-hidden="true" className="size-6" />
@@ -162,7 +162,7 @@ export function TopNav() {
             <SheetTrigger asChild>
               <button
                 type="button"
-                aria-label="Mở menu điều hướng"
+                aria-label="Open navigation menu"
                 className="m-0 inline-flex min-h-ext-48 min-w-ext-48 items-center justify-center rounded-lg border-0 bg-transparent p-0 text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none"
               >
                 <Menu aria-hidden="true" className="size-6" />
@@ -170,10 +170,10 @@ export function TopNav() {
             </SheetTrigger>
             <SheetContent side="right" className="w-full max-w-full">
               <SheetHeader>
-                <SheetTitle>Điều hướng</SheetTitle>
-                <SheetDescription>Đi đến sự kiện, vé và tài khoản của bạn.</SheetDescription>
+                <SheetTitle>Navigation</SheetTitle>
+                <SheetDescription>Go to events, tickets, and your account.</SheetDescription>
               </SheetHeader>
-              <nav aria-label="Điều hướng di động" className="flex flex-col gap-1">
+              <nav aria-label="Mobile navigation" className="flex flex-col gap-1">
                 {mainLinks.map((item) => (
                   <SheetClose asChild key={item.to}>
                     <Link
@@ -194,32 +194,32 @@ export function TopNav() {
                         aria-current={location.pathname === '/me' ? 'page' : undefined}
                       >
                         <Ticket aria-hidden="true" className="size-5" />
-                        Vé của tôi
+                        My tickets
                       </Link>
                     </SheetClose>
                     {isAdmin ? (
                       <SheetClose asChild>
                         <Link to="/admin/events" className={mobileLinkClass}>
                           <Shield aria-hidden="true" className="size-5" />
-                          Quản trị
+                          Admin
                         </Link>
                       </SheetClose>
                     ) : null}
                     <Button variant="secondary" className="mt-4 w-full" onClick={handleLogout}>
                       <LogOut aria-hidden="true" className="size-5" />
-                      Đăng xuất
+                      Sign out
                     </Button>
                   </>
                 ) : (
                   <div className="mt-4 flex flex-col gap-2 border-0 border-t border-solid border-border-hairline pt-4">
                     <SheetClose asChild>
                       <Link to="/login" data-slot="button" className={cn(buttonVariants({ variant: 'secondary' }), 'w-full')}>
-                        Đăng nhập
+                        Sign in
                       </Link>
                     </SheetClose>
                     <SheetClose asChild>
                       <Link to="/register" data-slot="button" className={cn(buttonVariants({ variant: 'primary' }), 'w-full')}>
-                        Tạo tài khoản
+                        Create account
                       </Link>
                     </SheetClose>
                   </div>

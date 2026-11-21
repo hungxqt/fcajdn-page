@@ -207,33 +207,33 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Đơn trước đây đã bị từ chối/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Your previous application was rejected/i)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Nộp đơn lại/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit another registration/i }));
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia/i);
+    const reasonInput = await screen.findByLabelText(/Reason for attending/i);
     fireEvent.change(reasonInput, { target: { value: 'Quá ngắn' } });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đăng ký/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
-    expect(await screen.findByText(/tối thiểu 10 ký tự/i)).toBeInTheDocument();
+    expect(await screen.findByText(/at least 10 characters/i)).toBeInTheDocument();
     expect(submittedReason).toBeNull();
 
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi đã làm việc với Rust 2 năm và muốn trao đổi về Loco.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đăng ký/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Submit registration/i }));
 
     expect(
-      await screen.findByText(/Đơn đăng ký của bạn đang chờ Admin xét duyệt\. Suất tham dự chưa được giữ/i),
+      await screen.findByText(/Your registration is waiting for admin review\. Your spot has not been reserved/i),
     ).toBeInTheDocument();
-    expect(screen.getAllByText(/^Đang chờ duyệt$/i).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/^Pending review$/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Online attendance link/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Rút đơn đăng ký/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận rút đơn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Withdraw registration/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm withdrawal/i }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Đã rút đơn đăng ký tham dự sự kiện/i)).toBeInTheDocument();
+      expect(screen.getByText(/Registration withdrawn/i)).toBeInTheDocument();
     });
     expect(fetchMock).toHaveBeenCalled();
   }, 10000);
@@ -270,9 +270,9 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     );
 
     expect(
-      await screen.findByText(/đơn đăng ký tham dự chờ duyệt cho sự kiện này/i),
+      await screen.findByText(/pending registration for this event/i),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Gửi đề xuất/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Submit proposal/i })).not.toBeInTheDocument();
   });
 
   it('renders MyParticipationsPage history, plain-text XSS protection, filters, legacy records, and withdraw vs cancel labels', async () => {
@@ -353,17 +353,17 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(screen.getByText(/<script>alert\("xss"\)<\/script> Tôi muốn học Loco/)).toBeInTheDocument();
     expect(container.querySelector('script')).toBeNull();
     expect(screen.getByText('Legacy Confirmed Event')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^Hủy đăng ký$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Cancel registration$/i })).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Lọc trạng thái đăng ký/i), {
+    fireEvent.change(screen.getByLabelText(/Filter registration status/i), {
       target: { value: 'rejected' },
     });
     await waitFor(() => {
       expect(requestedUrls.some((u) => u.includes('status=rejected'))).toBe(true);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: /^Rút đơn$/i }));
-    expect(await screen.findByText(/Xác nhận rút đơn đăng ký/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Withdraw$/i }));
+    expect(await screen.findByText(/Confirm registration withdrawal/i)).toBeInTheDocument();
   });
 
   it('shows AdminEventDetailPage separated counts, 4-status filter, and AdminRegistrationsQueuePage + DetailPage review actions', async () => {
@@ -603,9 +603,9 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText('Đơn chờ duyệt')).toBeInTheDocument();
+    expect(await screen.findByText('Pending applications')).toBeInTheDocument();
     expect(screen.getByText('49 / 50')).toBeInTheDocument();
-    expect(screen.getByText('Chờ duyệt (3)')).toBeInTheDocument();
+    expect(screen.getByText('Pending review (3)')).toBeInTheDocument();
     eventDetail.unmount();
 
     // 2. AdminRegistrationsQueuePage with own_application
@@ -616,10 +616,10 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText('Hàng chờ duyệt tham dự')).toBeInTheDocument();
-    const quickApproveBtn = screen.getByRole('button', { name: /Duyệt nhanh/i });
+    expect(await screen.findByText('Attendee review queue')).toBeInTheDocument();
+    const quickApproveBtn = screen.getByRole('button', { name: /Quick approve/i });
     expect(quickApproveBtn).toBeDisabled();
-    expect(screen.getByText(/không thể tự duyệt đơn/i)).toBeInTheDocument();
+    expect(screen.getByText(/cannot approve your own application/i)).toBeInTheDocument();
     queue.unmount();
 
     // 3. AdminRegistrationDetailPage with started/application_expired allowing reject
@@ -630,19 +630,19 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/Sự kiện đã bắt đầu — đơn đã hết hạn xử lý/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Phê duyệt đơn/i })).toBeDisabled();
-    const rejectBtn = screen.getByRole('button', { name: /Từ chối đơn/i });
+    expect(await screen.findByText(/Event started — application expired/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Approve application/i })).toBeDisabled();
+    const rejectBtn = screen.getByRole('button', { name: /Reject application/i });
     expect(rejectBtn).toBeEnabled();
 
     fireEvent.click(rejectBtn);
-    expect(await screen.findByText(/Vui lòng nhập lý do từ chối/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Enter a rejection reason/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Lý do từ chối/i), {
+    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
       target: { value: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' },
     });
     fireEvent.click(rejectBtn);
-    expect(await screen.findByText(/Đã từ chối đơn đăng ký tham dự/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Registration application rejected/i)).toBeInTheDocument();
     expect(rejectPayload).toEqual({ review_note: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' });
     startedDetail.unmount();
 
@@ -654,12 +654,12 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    const approveBtn = await screen.findByRole('button', { name: /Phê duyệt đơn/i });
+    const approveBtn = await screen.findByRole('button', { name: /Approve application/i });
     fireEvent.click(approveBtn);
 
-    expect(await screen.findByText(/Sự kiện đã đủ số lượng người tham dự/i)).toBeInTheDocument();
-    expect(await screen.findByText(/Sự kiện đã hết chỗ/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Phê duyệt đơn/i })).toBeDisabled();
+    expect(await screen.findByText(/Event has reached its attendee limit/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Event is full/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Approve application/i })).toBeDisabled();
   });
 
   it('enforces client online_url gate, event_cancelled pending helper, and registered_at cancel toast', async () => {
@@ -766,8 +766,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    expect(await screen.findByText(/Diễn giả: Chờ duyệt/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Speaker: Pending review/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Online attendance link/i)).not.toBeInTheDocument();
     view1.unmount();
 
     // Cancelled event + pending registration shows cancelled helper text and hides online_url
@@ -780,9 +780,9 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
     expect(
-      await screen.findByText(/Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt/i),
+      await screen.findByText(/Event canceled — pending applications can no longer be reviewed/i),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/Liên kết tham dự trực tuyến/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Online attendance link/i)).not.toBeInTheDocument();
     view2.unmount();
 
     // Concurrent approval before withdraw: cancel returns registered_at != null => cancel toast
@@ -794,10 +794,10 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole('button', { name: /Rút đơn đăng ký/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /Xác nhận rút đơn/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Withdraw registration/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Confirm withdrawal/i }));
 
-    expect(await screen.findByText(/Đã hủy đăng ký tham dự sự kiện/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Registration canceled/i)).toBeInTheDocument();
   });
 
   it('displays status_reason and pending_application_count on AdminUsersPage detail modal', async () => {
@@ -864,8 +864,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(await screen.findByRole('button', { name: /Chi tiết/i }));
-    expect(await screen.findByText(/Đã bị khóa: Vi phạm quy tắc sự kiện\./i)).toBeInTheDocument();
-    expect(screen.getByText(/Đơn chờ duyệt: 2/i)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: /Details/i }));
+    expect(await screen.findByText(/Suspended: Vi phạm quy tắc sự kiện\./i)).toBeInTheDocument();
+    expect(screen.getByText(/Pending applications: 2/i)).toBeInTheDocument();
   });
 });

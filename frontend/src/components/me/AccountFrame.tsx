@@ -3,23 +3,23 @@ import { Link, useLocation } from 'react-router-dom';
 import { cn } from '@/lib/utils';
 
 const links = [
-  { label: 'Vé của tôi', to: '/me', active: (path: string) => path === '/me' },
+  { label: 'My tickets', to: '/me', active: (path: string) => path === '/me' },
   {
-    label: 'Đăng ký & Bài nộp',
+    label: 'Registrations & proposals',
     to: '/me/participations',
     active: (path: string, search: string) =>
       (path === '/me/participations' || path === '/me/registrations') &&
       new URLSearchParams(search).get('tab') !== 'history',
   },
   {
-    label: 'Lịch sử',
+    label: 'History',
     to: '/me/participations?tab=history',
     active: (path: string, search: string) =>
       (path === '/me/participations' || path === '/me/registrations') &&
       new URLSearchParams(search).get('tab') === 'history',
   },
   {
-    label: 'Hồ sơ',
+    label: 'Profile',
     to: '/settings/notifications',
     active: (path: string) => path === '/settings/notifications',
   },
@@ -31,7 +31,7 @@ export function AccountFrame({ children, showNavigation = true }: { children: Re
   return (
     <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-[var(--layout-reading-max)]">
       {showNavigation ? (
-        <nav aria-label="Tài khoản" className="overflow-x-auto border-0 border-b border-solid border-border-hairline">
+        <nav aria-label="Account" className="overflow-x-auto border-0 border-b border-solid border-border-hairline">
           <div className="ui-flex min-w-max ui-items-center ui-gap-1">
             {links.map((link) => {
               const current = link.active(pathname, search);

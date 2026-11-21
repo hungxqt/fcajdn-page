@@ -77,13 +77,13 @@ export function StarRatingInput({
                   }`}
                   aria-hidden="true"
                 />
-                <span className="tabular-nums">{star} sao</span>
+                <span className="tabular-nums">{star}-star</span>
               </label>
             );
           })}
         </div>
         <span className="star-rating-status tabular-nums" aria-live="polite">
-          {value !== null ? `Đã chọn: ${value}/5 sao` : 'Chưa chọn mức sao'}
+          {value !== null ? `Selected: ${value}/5 stars` : 'No rating selected'}
         </span>
       </div>
       {error ? (

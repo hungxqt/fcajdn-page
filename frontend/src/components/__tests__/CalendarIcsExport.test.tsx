@@ -47,7 +47,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     clearSession();
   });
 
-  it('renders "Thêm vào lịch (.ics)" on published, completed, and cancelled EventDetailPage (hiding on draft), guards double clicks, and surfaces inline errors', async () => {
+  it('renders "Add to calendar (.ics)" on published, completed, and cancelled EventDetailPage (hiding on draft), guards double clicks, and surfaces inline errors', async () => {
     let currentStatus: 'draft' | 'published' | 'completed' | 'cancelled' = 'draft';
     let icsCalls = 0;
     let resolveIcs!: (res: Response) => void;
@@ -94,7 +94,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Event draft')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Thêm vào lịch \(\.ics\)/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Add to calendar \(\.ics\)/i })).not.toBeInTheDocument();
     draftView.unmount();
 
     // Completed & Cancelled events expose .ics export
@@ -110,7 +110,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
         </MemoryRouter>,
       );
       expect(await screen.findByText(`Event ${st}`)).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /Thêm vào lịch \(\.ics\)/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Add to calendar \(\.ics\)/i })).toBeInTheDocument();
       view.unmount();
     }
 
@@ -126,7 +126,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       </MemoryRouter>,
     );
 
-    const icsBtn = await screen.findByRole('button', { name: /Thêm vào lịch \(\.ics\)/i });
+    const icsBtn = await screen.findByRole('button', { name: /Add to calendar \(\.ics\)/i });
     fireEvent.click(icsBtn);
     fireEvent.click(icsBtn);
     expect(icsCalls).toBe(1);
@@ -140,16 +140,16 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       }),
     );
 
-    const readyBtn = await screen.findByRole('button', { name: /Thêm vào lịch \(\.ics\)/i });
+    const readyBtn = await screen.findByRole('button', { name: /Add to calendar \(\.ics\)/i });
     expect(readyBtn).not.toBeDisabled();
 
     failIcs = true;
     fireEvent.click(readyBtn);
-    expect(await screen.findByText(/tạm thời bận/i)).toBeInTheDocument();
+    expect(await screen.findByText(/temporarily unavailable/i)).toBeInTheDocument();
     expect(pubView.container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders per-row "Tải lịch (.ics)" on MyParticipationsPage ONLY for registered attendees and approved speakers across published, completed, and cancelled events', async () => {
+  it('renders per-row "Download calendar (.ics)" on MyParticipationsPage ONLY for registered attendees and approved speakers across published, completed, and cancelled events', async () => {
     saveSession('participant-token', 3600);
     const downloadedUrls: string[] = [];
 
@@ -375,9 +375,9 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     );
 
     expect(await screen.findByText('Confirmed Published Event')).toBeInTheDocument();
-    // Out of 6 attendee rows, ONLY reg-ok (published) and reg-completed-ev (completed) render "Tải lịch (.ics)"
+    // Out of 6 attendee rows, ONLY reg-ok (published) and reg-completed-ev (completed) render "Download calendar (.ics)"
     // while pending, waitlisted, rejected, and cancelled rows do NOT!
-    const regIcsButtons = screen.getAllByRole('button', { name: /Tải lịch \(\.ics\)/i });
+    const regIcsButtons = screen.getAllByRole('button', { name: /Add to calendar \(\.ics\)/i });
     expect(regIcsButtons).toHaveLength(2);
     fireEvent.click(regIcsButtons[0]);
     fireEvent.click(regIcsButtons[1]);
@@ -389,12 +389,12 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
       ]);
     });
 
-    // Switch to speaker submissions tab: out of 3 rows, sub-app-pub and sub-app-comp render "Tải lịch (.ics)"
+    // Switch to speaker submissions tab: out of 3 rows, sub-app-pub and sub-app-comp render "Download calendar (.ics)"
     // while pending speaker submission does NOT!
-    const participationNavigation = screen.getByRole('navigation', { name: 'Nội dung tham gia' });
-    fireEvent.click(within(participationNavigation).getByRole('link', { name: /Bài nộp/i }));
+    const participationNavigation = screen.getByRole('navigation', { name: 'Participation content' });
+    fireEvent.click(within(participationNavigation).getByRole('link', { name: /Submissions/i }));
     expect(await screen.findByText('Approved Talk')).toBeInTheDocument();
-    const subIcsButtons = screen.getAllByRole('button', { name: /Tải lịch \(\.ics\)/i });
+    const subIcsButtons = screen.getAllByRole('button', { name: /Add to calendar \(\.ics\)/i });
     expect(subIcsButtons).toHaveLength(2);
     fireEvent.click(subIcsButtons[0]);
     fireEvent.click(subIcsButtons[1]);

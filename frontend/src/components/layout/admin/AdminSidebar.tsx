@@ -12,7 +12,7 @@ export function AdminSidebar({ onNavigate, labelled = true }: AdminSidebarProps)
   const { pathname } = useLocation();
 
   return (
-    <nav aria-label={labelled ? 'Điều hướng quản trị' : undefined} className="ui-flex ui-flex-col ui-gap-6">
+    <nav aria-label={labelled ? 'Admin navigation' : undefined} className="ui-flex ui-flex-col ui-gap-6">
       {adminNavGroups.map((group, groupIndex) => (
         <section key={group.label} aria-labelledby={`admin-nav-group-${groupIndex}`}>
           <h2

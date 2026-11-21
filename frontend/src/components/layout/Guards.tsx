@@ -10,7 +10,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   if (loading) {
-    return <LoadingState label="Đang kiểm tra phiên đăng nhập..." />;
+    return <LoadingState label="Checking your session…" />;
   }
 
   if (suspendedReason) {
@@ -30,7 +30,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   const location = useLocation();
 
   if (loading) {
-    return <LoadingState label="Đang kiểm tra quyền truy cập..." />;
+    return <LoadingState label="Checking access…" />;
   }
 
   if (suspendedReason) {
@@ -45,12 +45,12 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   if (!isAdmin) {
     return (
       <Card>
-        <Alert tone="destructive" title="Không có quyền truy cập">
-          Trang quản trị chỉ dành cho tài khoản Quản trị viên (Admin).
+        <Alert tone="destructive" title="Access denied">
+          The admin area is only available to admin accounts.
         </Alert>
         <div className="mt-4">
           <Link to="/events" className="btn btn-primary">
-            Quay lại trang Sự kiện
+            Back to events
           </Link>
         </div>
       </Card>
@@ -64,7 +64,7 @@ export function GuestOnly({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
 
   if (loading) {
-    return <LoadingState label="Đang tải..." />;
+    return <LoadingState label="Loading…" />;
   }
 
   if (user) {

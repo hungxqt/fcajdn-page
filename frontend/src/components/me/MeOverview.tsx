@@ -74,40 +74,40 @@ export function MeOverview() {
   return (
     <AccountFrame>
       <header>
-        <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Vé của tôi</h1>
-        <p className="ui-m-0 ui-mt-2 text-base text-text-muted">Mở mã QR hoặc lưu vé trên thiết bị trước khi đến sự kiện.</p>
+        <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">My tickets</h1>
+        <p className="ui-m-0 ui-mt-2 text-base text-text-muted">Open your QR code or save your ticket to your device before the event.</p>
       </header>
 
       {bannerRegistration ? <UpcomingTicketBanner registration={bannerRegistration} now={now} /> : null}
 
       {loading ? (
-        <div className="grid ui-gap-6" role="status" aria-label="Đang tải vé">
+        <div className="grid ui-gap-6" role="status" aria-label="Loading tickets">
           <div className="h-ext-64 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
           <div className="h-ext-220 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
         </div>
       ) : error ? (
-        <Alert tone="destructive" action={<Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="size-ext-16" aria-hidden="true" /> Thử lại</Button>}>
-          Không tải được vé của bạn. {error}
+        <Alert tone="destructive" action={<Button variant="outline" size="sm" onClick={() => void load()}><RefreshCw className="size-ext-16" aria-hidden="true" /> Try again</Button>}>
+          Could not load your tickets. {error}
         </Alert>
       ) : ticket ? (
         <ActiveTicketHero ticket={ticket} headingLevel="h2" />
       ) : (
         <div className="rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
-          <h2 className="m-0 text-lg font-semibold text-text-strong">Bạn chưa có vé sắp diễn ra.</h2>
-          {ticketUnavailable ? <p className="ui-m-0 ui-mt-2 text-sm text-text-muted">Đơn của bạn đã được duyệt nhưng vé chưa được cấp. Hãy thử lại sau.</p> : null}
+          <h2 className="m-0 text-lg font-semibold text-text-strong">No upcoming tickets yet.</h2>
+          {ticketUnavailable ? <p className="ui-m-0 ui-mt-2 text-sm text-text-muted">Your application is approved, but your ticket has not been issued. Try again later.</p> : null}
           <Button asChild className="[margin-top:var(--spacing-5)] min-h-ext-48">
-            <Link to="/events">Khám phá sự kiện</Link>
+            <Link to="/events">Browse events</Link>
           </Button>
         </div>
       )}
 
       <section aria-labelledby="upcoming-title">
         <div className="ui-mb-4 ui-flex ui-items-center ui-justify-between ui-gap-3">
-          <h2 id="upcoming-title" className="m-0 text-lg font-semibold tracking-heading text-text-strong">Sắp diễn ra</h2>
-          <Link to="/me/participations" className="ui-flex min-h-7 ui-items-center text-sm font-medium text-text-default outline-none hover:underline focus-visible:shadow-focus">Xem tất cả</Link>
+          <h2 id="upcoming-title" className="m-0 text-lg font-semibold tracking-heading text-text-strong">Upcoming</h2>
+          <Link to="/me/participations" className="ui-flex min-h-7 ui-items-center text-sm font-medium text-text-default outline-none hover:underline focus-visible:shadow-focus">View all</Link>
         </div>
         {loading ? null : upcoming.length === 0 ? (
-          <p className="m-0 rounded-md bg-surface-muted p-5 text-sm text-text-muted">Không có lượt tham gia sắp tới.</p>
+          <p className="m-0 rounded-md bg-surface-muted p-5 text-sm text-text-muted">No upcoming participations.</p>
         ) : (
           <ul className="m-0 grid list-none ui-gap-3 p-0">
             {upcoming.map((registration) => (

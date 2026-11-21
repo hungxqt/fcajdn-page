@@ -65,37 +65,37 @@ export function resolveStatusBadgeState({
 
 const stateConfig = {
   approved: {
-    label: 'Đã duyệt',
+    label: 'Approved',
     icon: Check,
     className: 'border-action-primary bg-action-primary text-text-inverse',
   },
   pending: {
-    label: 'Chờ duyệt',
+    label: 'Pending review',
     icon: Clock3,
     className: 'border-border-default border-dashed bg-surface-base text-text-default',
   },
   waitlist: {
-    label: 'Danh sách chờ',
+    label: 'Waitlisted',
     icon: List,
     className: 'border-border-default bg-surface-muted text-text-default',
   },
   checked_in: {
-    label: 'Đã check-in',
+    label: 'Checked in',
     icon: CheckCircle2,
     className: 'border-2 border-border-focus bg-surface-base text-text-strong',
   },
   past: {
-    label: 'Đã diễn ra',
+    label: 'Completed',
     icon: Clock3,
     className: 'border-transparent bg-surface-muted text-text-muted',
   },
   declined: {
-    label: 'Từ chối',
+    label: 'Rejected',
     icon: X,
     className: 'border-status-error-ring bg-status-error-surface text-status-error-text',
   },
   canceled: {
-    label: 'Đã hủy',
+    label: 'Canceled',
     icon: X,
     className: 'border-status-error-ring bg-status-error-surface text-status-error-text',
   },
@@ -133,9 +133,9 @@ export function StatusBadge({
   const resolvedLabel =
     label ??
     (effectiveStatus === 'expired' && effectiveStatus !== status
-      ? 'Đã hết hạn'
+      ? 'Expired'
       : status === 'revision_requested'
-        ? 'Cần chỉnh sửa'
+        ? 'Changes requested'
         : config.label);
 
   return (

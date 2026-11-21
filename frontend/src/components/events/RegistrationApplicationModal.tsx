@@ -44,36 +44,36 @@ export function RegistrationApplicationModal({
   return (
     <Modal
       open={open}
-      title={mode === 'waitlist' ? 'Tham gia danh sách chờ' : isReapply ? 'Nộp lại đơn đăng ký' : 'Đăng ký tham dự'}
+      title={mode === 'waitlist' ? 'Join waitlist' : isReapply ? 'Submit another registration' : 'Register for event'}
       onClose={() => !submitting && onClose()}
       footer={
         <>
-          <Button size="lg" variant="secondary" onClick={onClose} disabled={submitting}>Hủy</Button>
+          <Button size="lg" variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button>
           <Button size="lg" type="submit" form="registration-apply-form" loading={submitting}>
-            {mode === 'waitlist' ? 'Vào danh sách chờ' : 'Gửi đăng ký'}
+            {mode === 'waitlist' ? 'Join waitlist' : 'Submit registration'}
           </Button>
         </>
       }
     >
       <form id="registration-apply-form" className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
-        <p className="ui-m-0 text-text-muted">Sự kiện: <strong className="text-text-strong">{eventTitle}</strong></p>
+        <p className="ui-m-0 text-text-muted">Event: <strong className="text-text-strong">{eventTitle}</strong></p>
         {notice ? <Alert tone="warning">{notice}</Alert> : null}
         {mode === 'waitlist' ? <Alert tone="info">{WAITLIST_NOTICE}</Alert> : null}
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
-        <TextInput id="registration-name" label="Họ tên" value={user.name} readOnly />
+        <TextInput id="registration-name" label="Full name" value={user.name} readOnly />
         <TextInput id="registration-email" label="Email" value={user.email} readOnly />
         <TextareaField
           autoFocus
           id="registration-reason"
-          label="Lý do tham gia"
+          label="Reason for attending"
           required
           rows={4}
-          placeholder="Chia sẻ ngắn gọn mục tiêu tham dự của bạn…"
+          placeholder="Briefly share what you hope to get from the event…"
           value={reason}
           onBlur={() => setLocalError(validateRegistrationReason(reason))}
           onChange={(event) => { setReason(event.target.value); if (localError) setLocalError(null); }}
           error={reasonError}
-          hint={`${trimmedLength}/${REGISTRATION_REASON_MAX} ký tự (tối thiểu ${REGISTRATION_REASON_MIN} ký tự).`}
+          hint={`${trimmedLength}/${REGISTRATION_REASON_MAX} characters (${REGISTRATION_REASON_MIN} minimum).`}
         />
       </form>
     </Modal>

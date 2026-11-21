@@ -4,9 +4,9 @@ import { Badge } from './badge';
 
 describe('Badge', () => {
   it('renders with FCAJ token-mapped Tailwind classes', () => {
-    render(<Badge>Chờ duyệt</Badge>);
+    render(<Badge>Pending review</Badge>);
 
-    const badge = screen.getByText('Chờ duyệt');
+    const badge = screen.getByText('Pending review');
     expect(badge).toHaveAttribute('data-slot', 'badge');
     expect(badge).toHaveClass(
       'rounded-lg',
@@ -17,9 +17,9 @@ describe('Badge', () => {
   });
 
   it('uses error tokens for the destructive variant', () => {
-    render(<Badge variant="destructive">Từ chối</Badge>);
+    render(<Badge variant="destructive">Rejected</Badge>);
 
-    expect(screen.getByText('Từ chối')).toHaveClass(
+    expect(screen.getByText('Rejected')).toHaveClass(
       'border-status-error-ring',
       'bg-status-error-surface',
       'text-status-error-text',

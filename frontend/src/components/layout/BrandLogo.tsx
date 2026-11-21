@@ -9,7 +9,7 @@ export function BrandLogo({ className }: BrandLogoProps) {
   return (
     <Link
       to="/"
-      aria-label="Trang chủ FCAJ"
+      aria-label="FCAJ home"
       className={cn(
         'inline-flex min-w-0 shrink items-center rounded-md text-text-strong outline-hidden transition-colors duration-instant hover:text-text-default focus-visible:shadow-focus active:text-text-muted motion-reduce:transition-none',
         className,

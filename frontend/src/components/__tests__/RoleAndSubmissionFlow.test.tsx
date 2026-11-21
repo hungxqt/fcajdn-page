@@ -58,11 +58,11 @@ describe('Role guards & slide uploader security', () => {
       </MemoryRouter>,
     );
 
-    const accountMenu = await screen.findByRole('button', { name: 'Mở menu tài khoản' });
+    const accountMenu = await screen.findByRole('button', { name: 'Open account menu' });
     fireEvent.pointerDown(accountMenu, { button: 0, ctrlKey: false });
-    expect(await screen.findByText('Quản trị')).toBeInTheDocument();
-    expect(screen.getByText('Vé của tôi')).toBeInTheDocument();
-    expect(screen.queryByText(/Sự kiện của tôi/i)).not.toBeInTheDocument();
+    expect(await screen.findByText('Admin')).toBeInTheDocument();
+    expect(screen.getByText('My tickets')).toBeInTheDocument();
+    expect(screen.queryByText(/My events/i)).not.toBeInTheDocument();
   });
 
   it('uploads slide directly to presigned URL via XHR without Authorization header', async () => {
@@ -136,11 +136,11 @@ describe('Role guards & slide uploader security', () => {
       />,
     );
 
-    const input = screen.getByLabelText(/Tải lên tệp slide/i);
+    const input = screen.getByLabelText(/Upload slides/i);
     const pdf = new File([new Uint8Array(100)], 'talk.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdf] } });
 
-    const btn = screen.getByRole('button', { name: /Tải slide lên/i });
+    const btn = screen.getByRole('button', { name: /Upload slides/i });
     fireEvent.click(btn);
 
     await waitFor(() => {
@@ -155,7 +155,7 @@ describe('Role guards & slide uploader security', () => {
     );
   });
 
-  it('shows "Xác minh lại" ONLY after transient 503/500 of API-27 and calls API-27 on same file_id (error -> verifying)', async () => {
+  it('shows "Verify again" ONLY after transient 503/500 of API-27 and calls API-27 on same file_id (error -> verifying)', async () => {
     saveSession('speaker-jwt', 3600);
 
     class MockXHR {
@@ -211,14 +211,14 @@ describe('Role guards & slide uploader security', () => {
             { status: 503, headers: { 'Retry-After': '0' } },
           );
         }
-        // Fourth attempt (user clicked "Xác minh lại") returns 500 with x-request-id.
+        // Fourth attempt (user clicked "Verify again") returns 500 with x-request-id.
         if (completeCalls === 4) {
           return new Response(
             JSON.stringify({ error: 'internal_server_error', description: 'Internal Server Error' }),
             { status: 500, headers: { 'x-request-id': 'req-trace-500' } },
           );
         }
-        // Fifth attempt (second "Xác minh lại") succeeds.
+        // Fifth attempt (second "Verify again") succeeds.
         return new Response(
           JSON.stringify({
             id: 'file-1',
@@ -245,27 +245,27 @@ describe('Role guards & slide uploader security', () => {
       />,
     );
 
-    const input = screen.getByLabelText(/Tải lên tệp slide/i);
+    const input = screen.getByLabelText(/Upload slides/i);
     const pdf = new File([new Uint8Array(100)], 'talk.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdf] } });
-    fireEvent.click(screen.getByRole('button', { name: /Tải slide lên/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Upload slides/i }));
 
-    // After 503 auto-retries exhaust, "Xác minh lại" is rendered.
-    const reverifyBtn = await screen.findByRole('button', { name: /^Xác minh lại$/i });
+    // After 503 auto-retries exhaust, "Verify again" is rendered.
+    const reverifyBtn = await screen.findByRole('button', { name: /^Verify again$/i });
     expect(initCalls).toBe(1);
     expect(completeCalls).toBe(3);
 
-    // Clicking "Xác minh lại" calls API-27 on file-1 without re-initing; 500 still keeps "Xác minh lại".
+    // Clicking "Verify again" calls API-27 on file-1 without re-initing; 500 still keeps "Verify again".
     fireEvent.click(reverifyBtn);
     await waitFor(() => {
       expect(screen.getByText(/req-trace-500/)).toBeInTheDocument();
     });
     expect(initCalls).toBe(1);
     expect(completeCalls).toBe(4);
-    expect(screen.getByRole('button', { name: /^Xác minh lại$/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Verify again$/i })).toBeInTheDocument();
 
-    // Clicking "Xác minh lại" again succeeds without calling init.
-    fireEvent.click(screen.getByRole('button', { name: /^Xác minh lại$/i }));
+    // Clicking "Verify again" again succeeds without calling init.
+    fireEvent.click(screen.getByRole('button', { name: /^Verify again$/i }));
     await waitFor(() => {
       expect(onChanged).toHaveBeenCalledTimes(1);
     });
@@ -273,7 +273,7 @@ describe('Role guards & slide uploader security', () => {
     expect(completeCalls).toBe(5);
   });
 
-  it('disables "Xác minh lại" during 503 Retry-After countdown and enables once expired', async () => {
+  it('disables "Verify again" during 503 Retry-After countdown and enables once expired', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       saveSession('speaker-jwt', 3600);
@@ -352,22 +352,22 @@ describe('Role guards & slide uploader security', () => {
         />,
       );
 
-      const input = screen.getByLabelText(/Tải lên tệp slide/i);
+      const input = screen.getByLabelText(/Upload slides/i);
       fireEvent.change(input, {
         target: {
           files: [new File([new Uint8Array(100)], 'talk.pdf', { type: 'application/pdf' })],
         },
       });
-      fireEvent.click(screen.getByRole('button', { name: /Tải slide lên/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Upload slides/i }));
 
-      const lockedBtn = await screen.findByRole('button', { name: /Xác minh lại \(2s\)/i });
+      const lockedBtn = await screen.findByRole('button', { name: /Verify again \(2s\)/i });
       expect(lockedBtn).toBeDisabled();
 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
 
-      const readyBtn = await screen.findByRole('button', { name: /^Xác minh lại$/i });
+      const readyBtn = await screen.findByRole('button', { name: /^Verify again$/i });
       expect(readyBtn).not.toBeDisabled();
 
       fireEvent.click(readyBtn);
@@ -379,7 +379,7 @@ describe('Role guards & slide uploader security', () => {
     }
   });
 
-  it('clears pendingFileId and hides "Xác minh lại" on 400/409 from API-27 and restarts fresh init on retry (error -> selected)', async () => {
+  it('clears pendingFileId and hides "Verify again" on 400/409 from API-27 and restarts fresh init on retry (error -> selected)', async () => {
     saveSession('speaker-jwt', 3600);
 
     class MockXHR {
@@ -471,28 +471,28 @@ describe('Role guards & slide uploader security', () => {
       />,
     );
 
-    const input = screen.getByLabelText(/Tải lên tệp slide/i);
+    const input = screen.getByLabelText(/Upload slides/i);
     const pdf = new File([new Uint8Array(100)], 'talk.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdf] } });
-    fireEvent.click(screen.getByRole('button', { name: /Tải slide lên/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Upload slides/i }));
 
-    // 400 validation_failed clears pendingFileId: NO "Xác minh lại", shows "Thử lại" & "Chọn tệp khác".
+    // 400 validation_failed clears pendingFileId: NO "Verify again", shows "Try again" & "Choose another file".
     await waitFor(() => {
-      expect(screen.getByText(/không khớp với định dạng PDF hoặc PPTX/i)).toBeInTheDocument();
+      expect(screen.getByText(/does not match the PDF or PPTX format/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Xác minh lại/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Chọn tệp khác/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Choose another file/i })).toBeInTheDocument();
 
-    // Clicking "Thử lại" starts a NEW init (file-2), which then fails with 409 upload_expired.
-    fireEvent.click(screen.getByRole('button', { name: /^Thử lại$/i }));
+    // Clicking "Try again" starts a NEW init (file-2), which then fails with 409 upload_expired.
+    fireEvent.click(screen.getByRole('button', { name: /^Try again$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Phiên tải tệp lên đã hết hạn/i)).toBeInTheDocument();
+      expect(screen.getByText(/Upload session has expired/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Xác minh lại/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
     expect(initCalls).toBe(2);
 
-    // Clicking "Thử lại" starts fresh init (file-3) and succeeds.
-    fireEvent.click(screen.getByRole('button', { name: /^Thử lại$/i }));
+    // Clicking "Try again" starts fresh init (file-3) and succeeds.
+    fireEvent.click(screen.getByRole('button', { name: /^Try again$/i }));
     await waitFor(() => {
       expect(onChanged).toHaveBeenCalledTimes(1);
     });
@@ -500,7 +500,7 @@ describe('Role guards & slide uploader security', () => {
     expect(completedIds).toEqual(['file-1', 'file-2', 'file-3']);
   });
 
-  it('clears pendingFileId and hides "Xác minh lại" on XHR PUT failure, timeout, abort, and file replacement', async () => {
+  it('clears pendingFileId and hides "Verify again" on XHR PUT failure, timeout, abort, and file replacement', async () => {
     saveSession('speaker-jwt', 3600);
 
     let xhrMode: 'fail_403' | 'timeout' | 'abort_manual' | 'ok' = 'fail_403';
@@ -576,51 +576,51 @@ describe('Role guards & slide uploader security', () => {
       />,
     );
 
-    const input = screen.getByLabelText(/Tải lên tệp slide/i);
+    const input = screen.getByLabelText(/Upload slides/i);
     const pdf1 = new File([new Uint8Array(100)], 'talk1.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdf1] } });
-    fireEvent.click(screen.getByRole('button', { name: /Tải slide lên/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Upload slides/i }));
 
-    // 1. PUT 403 -> no "Xác minh lại", complete NOT called.
+    // 1. PUT 403 -> no "Verify again", complete NOT called.
     await waitFor(() => {
       expect(screen.getByText(/HTTP 403/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Xác minh lại/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
     expect(completeCalled).toBe(0);
 
-    // 2. PUT timeout -> no "Xác minh lại", complete NOT called.
+    // 2. PUT timeout -> no "Verify again", complete NOT called.
     xhrMode = 'timeout';
-    fireEvent.click(screen.getByRole('button', { name: /^Thử lại$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Try again$/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Quá thời gian tải tệp/i)).toBeInTheDocument();
+      expect(screen.getByText(/File upload timed out/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Xác minh lại/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
     expect(completeCalled).toBe(0);
 
-    // 3. Manual abort -> returns to selected state, no "Xác minh lại".
+    // 3. Manual abort -> returns to selected state, no "Verify again".
     xhrMode = 'abort_manual';
-    fireEvent.click(screen.getByRole('button', { name: /^Thử lại$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Try again$/i }));
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Hủy tải lên/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Cancel upload/i })).toBeInTheDocument();
     });
     expect(sendCount).toBe(3);
-    fireEvent.click(screen.getByRole('button', { name: /Hủy tải lên/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Cancel upload/i }));
     await waitFor(() => {
-      expect(screen.getByText(/Bạn đã hủy quá trình tải tệp lên/i)).toBeInTheDocument();
+      expect(screen.getByText(/You canceled the file upload/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Xác minh lại/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
 
-    // 4. After 503 on complete, replacing or removing selected file clears "Xác minh lại".
+    // 4. After 503 on complete, replacing or removing selected file clears "Verify again".
     xhrMode = 'ok';
-    fireEvent.click(screen.getByRole('button', { name: /Tải slide lên/i }));
-    await screen.findByRole('button', { name: /^Xác minh lại$/i });
+    fireEvent.click(screen.getByRole('button', { name: /Upload slides/i }));
+    await screen.findByRole('button', { name: /^Verify again$/i });
 
     const pdf2 = new File([new Uint8Array(120)], 'talk2.pdf', { type: 'application/pdf' });
     fireEvent.change(input, { target: { files: [pdf2] } });
-    expect(screen.queryByRole('button', { name: /Xác minh lại/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Verify again/i })).not.toBeInTheDocument();
     expect(screen.getByText('talk2.pdf')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Bỏ chọn/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Clear selection/i }));
     expect(screen.queryByText('talk2.pdf')).not.toBeInTheDocument();
   });
 
@@ -633,7 +633,7 @@ describe('Role guards & slide uploader security', () => {
       description: 'Cannot demote last active admin',
     });
     expect(getFriendlyErrorMessage(apiErr)).toBe(
-      'Không thể hạ vai trò của Admin hoạt động cuối cùng.',
+      'Cannot demote the last active admin.',
     );
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -703,7 +703,7 @@ describe('Role guards & slide uploader security', () => {
     );
 
     const adminTwoSelect = (await screen.findByLabelText(
-      'Vai trò của Admin Two',
+      'Role for Admin Two',
     )) as HTMLSelectElement;
     expect(adminTwoSelect.value).toBe('admin');
 
@@ -711,7 +711,7 @@ describe('Role guards & slide uploader security', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('Không thể hạ vai trò của Admin hoạt động cuối cùng.'),
+        screen.getByText('Cannot demote the last active admin.'),
       ).toBeInTheDocument();
     });
     expect(adminTwoSelect.value).toBe('admin');
@@ -807,12 +807,12 @@ describe('Role guards & slide uploader security', () => {
     await waitFor(() => {
       expect(screen.getByText('Ended Event Talk')).toBeInTheDocument();
     });
-    expect(screen.getAllByText('Sự kiện đã kết thúc').length).toBeGreaterThan(0);
-    expect(screen.getByText(/Sự kiện đã kết thúc — Không thể xét duyệt/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Phê duyệt/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Từ chối/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Event completed').length).toBeGreaterThan(0);
+    expect(screen.getByText(/Event completed — cannot be reviewed/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Approve/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reject/i })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Tải slide xuống/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download slides/i }));
     await waitFor(() => {
       expect(openSpy).toHaveBeenCalledWith(
         'https://storage.example.test/deck.pdf?sig=ok',
@@ -838,11 +838,11 @@ describe('Role guards & slide uploader security', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Sự kiện đã bị hủy — Không thể xét duyệt/i)).toBeInTheDocument();
+      expect(screen.getByText(/Event canceled — cannot be reviewed/i)).toBeInTheDocument();
     });
-    expect(screen.getAllByText('Sự kiện đã hủy').length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /Phê duyệt/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Từ chối/i })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Event canceled').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /Approve/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Reject/i })).not.toBeInTheDocument();
   });
 
   it('disables edit/withdraw/upload on MySubmissionDetailPage for pending submission on completed/cancelled event while preserving download until retention purge', async () => {
@@ -959,16 +959,16 @@ describe('Role guards & slide uploader security', () => {
     await waitFor(() => {
       expect(screen.getByText('Pending Talk On Completed Event')).toBeInTheDocument();
     });
-    expect(screen.getByText('Sự kiện đã kết thúc')).toBeInTheDocument();
+    expect(screen.getByText('Event completed')).toBeInTheDocument();
     expect(
-      screen.getByText(/Sự kiện đã kết thúc — Đề xuất không được xét duyệt/i),
+      screen.getByText(/Event completed — proposals are not reviewed/i),
     ).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Chỉnh sửa đề xuất/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Rút đề xuất/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Xóa slide/i })).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Tải lên tệp slide/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit proposal/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Withdraw proposal/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Delete slides/i })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Upload slides/i)).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /Tải xuống/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Download/i }));
     await waitFor(() => {
       expect(openSpy).toHaveBeenCalledWith(
         'https://storage.example.test/retained.pdf?sig=1',
@@ -992,9 +992,9 @@ describe('Role guards & slide uploader security', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText(/Không có tệp slide khả dụng/i)).toBeInTheDocument();
+      expect(screen.getByText(/No slide file available/i)).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Tải xuống/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Download/i })).not.toBeInTheDocument();
     view2.unmount();
 
     // Cancelled event:
@@ -1010,10 +1010,10 @@ describe('Role guards & slide uploader security', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText('Sự kiện đã hủy')).toBeInTheDocument();
+      expect(screen.getByText('Event canceled')).toBeInTheDocument();
     });
-    expect(screen.queryByRole('button', { name: /Chỉnh sửa đề xuất/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Rút đề xuất/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Edit proposal/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Withdraw proposal/i })).not.toBeInTheDocument();
   });
 
   it('passes server-side time filter & resets page to 1 on MyParticipationsPage without client-side filtering (V46)', async () => {
@@ -1148,23 +1148,23 @@ describe('Role guards & slide uploader security', () => {
     await waitFor(() => {
       expect(screen.getByText('Submission Page 1')).toBeInTheDocument();
     });
-    expect(screen.getByText('Sự kiện đã kết thúc')).toBeInTheDocument();
+    expect(screen.getByText('Event completed')).toBeInTheDocument();
     expect(
-      within(screen.getByRole('navigation', { name: 'Nội dung tham gia' })).getByRole('link', {
-        name: /Bài nộp\s*\(25\)/,
+      within(screen.getByRole('navigation', { name: 'Participation content' })).getByRole('link', {
+        name: /Submissions\s*\(25\)/,
       }),
     ).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByText(/Trang 1 \/ 2 · Tổng 25 mục/)).toBeInTheDocument();
+    expect(screen.getByText(/Page 1 \/ 2 · Total 25 items/)).toBeInTheDocument();
 
     // Navigate to page 2.
-    fireEvent.click(screen.getByRole('button', { name: /Sau/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
     await waitFor(() => {
       expect(screen.getByText('Submission Page 2')).toBeInTheDocument();
     });
     expect(requestedUrls.some((u) => u.includes('page=2') && u.includes('time=all'))).toBe(true);
 
     // Switch time filter to upcoming -> must reset page=1 and send time=upcoming.
-    fireEvent.change(screen.getByLabelText('Lọc thời gian sự kiện'), {
+    fireEvent.change(screen.getByLabelText('Filter by event time'), {
       target: { value: 'upcoming' },
     });
     await waitFor(() => {
@@ -1174,24 +1174,24 @@ describe('Role guards & slide uploader security', () => {
       requestedUrls.some((u) => u.includes('time=upcoming') && u.includes('page=1')),
     ).toBe(true);
     expect(
-      within(screen.getByRole('navigation', { name: 'Nội dung tham gia' })).getByRole('link', {
-        name: /Bài nộp\s*\(1\)/,
+      within(screen.getByRole('navigation', { name: 'Participation content' })).getByRole('link', {
+        name: /Submissions\s*\(1\)/,
       }),
     ).toHaveAttribute('aria-current', 'page');
 
     // Switch time filter to past -> empty filtered state rendered cleanly.
-    fireEvent.change(screen.getByLabelText('Lọc thời gian sự kiện'), {
+    fireEvent.change(screen.getByLabelText('Filter by event time'), {
       target: { value: 'past' },
     });
     await waitFor(() => {
       expect(
-        screen.getByText('Không có đề xuất diễn giả phù hợp bộ lọc'),
+        screen.getByText('No speaker proposals match the filters'),
       ).toBeInTheDocument();
     });
     expect(requestedUrls.some((u) => u.includes('time=past') && u.includes('page=1'))).toBe(true);
     expect(
-      within(screen.getByRole('navigation', { name: 'Nội dung tham gia' })).getByRole('link', {
-        name: /Bài nộp\s*\(0\)/,
+      within(screen.getByRole('navigation', { name: 'Participation content' })).getByRole('link', {
+        name: /Submissions\s*\(0\)/,
       }),
     ).toHaveAttribute('aria-current', 'page');
   });
@@ -1276,17 +1276,17 @@ describe('Role guards & slide uploader security', () => {
       expect(screen.getByText('Ended Event Pending Talk')).toBeInTheDocument();
     });
 
-    const completedBadge = screen.getByText('Sự kiện đã kết thúc', { selector: 'span.badge' });
+    const completedBadge = screen.getByText('Event completed', { selector: 'span.badge' });
     expect(completedBadge).toHaveClass('badge', 'badge-outline');
 
-    const cancelledBadge = screen.getByText('Sự kiện đã hủy', { selector: 'span.badge' });
+    const cancelledBadge = screen.getByText('Event canceled', { selector: 'span.badge' });
     expect(cancelledBadge).toHaveClass('badge', 'badge-destructive');
 
-    const pendingBadge = screen.getByText('Chờ duyệt', { selector: 'span.badge' });
+    const pendingBadge = screen.getByText('Pending review', { selector: 'span.badge' });
     expect(pendingBadge).toHaveClass('badge', 'badge-neutral');
 
-    expect(screen.getAllByRole('link', { name: 'Xem chi tiết' })).toHaveLength(2);
-    expect(screen.getAllByRole('link', { name: 'Xem & Xét duyệt' })).toHaveLength(1);
+    expect(screen.getAllByRole('link', { name: 'View details' })).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'View & review' })).toHaveLength(1);
   });
 
   it('renders effective_status badges and tones on AdminEventDetailPage submissions tab for completed/cancelled events (V39)', async () => {
@@ -1413,17 +1413,17 @@ describe('Role guards & slide uploader security', () => {
       </MemoryRouter>,
     );
 
-    const subsTab = await screen.findByRole('tab', { name: /Đề xuất diễn giả \(2\)/i });
+    const subsTab = await screen.findByRole('tab', { name: /Speaker proposals \(2\)/i });
     fireEvent.click(subsTab);
 
     await waitFor(() => {
       expect(screen.getByText('Event Tab Pending Talk')).toBeInTheDocument();
     });
-    expect(screen.getByText('Sự kiện đã kết thúc')).toHaveClass('badge', 'badge-outline');
-    expect(screen.getByText('Bị từ chối')).toHaveClass('badge', 'badge-destructive');
-    expect(screen.queryByText('Chờ duyệt')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Xem & Duyệt' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('link', { name: 'Xem chi tiết' })).toHaveLength(2);
+    expect(screen.getByText('Event completed')).toHaveClass('badge', 'badge-outline');
+    expect(screen.getByText('Rejected')).toHaveClass('badge', 'badge-destructive');
+    expect(screen.queryByText('Pending review')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View & approve' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: 'View details' })).toHaveLength(2);
 
     completedView.unmount();
 
@@ -1437,14 +1437,14 @@ describe('Role guards & slide uploader security', () => {
       </MemoryRouter>,
     );
 
-    const cancelledSubsTab = await screen.findByRole('tab', { name: /Đề xuất diễn giả \(2\)/i });
+    const cancelledSubsTab = await screen.findByRole('tab', { name: /Speaker proposals \(2\)/i });
     fireEvent.click(cancelledSubsTab);
 
     await waitFor(() => {
       expect(screen.getByText('Event Tab Pending Talk')).toBeInTheDocument();
     });
-    expect(screen.getByText('Sự kiện đã hủy')).toHaveClass('badge', 'badge-destructive');
-    expect(screen.queryByText('Chờ duyệt')).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Xem & Duyệt' })).not.toBeInTheDocument();
+    expect(screen.getByText('Event canceled')).toHaveClass('badge', 'badge-destructive');
+    expect(screen.queryByText('Pending review')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View & approve' })).not.toBeInTheDocument();
   });
 });

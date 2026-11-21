@@ -42,7 +42,7 @@ export function LoginPage() {
     const localErrs: Record<string, string> = {};
     const emailErr = validateEmail(email);
     if (emailErr) localErrs.email = emailErr;
-    if (!password) localErrs.password = 'Vui lòng nhập mật khẩu.';
+    if (!password) localErrs.password = 'Enter your password.';
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
 
@@ -57,7 +57,7 @@ export function LoginPage() {
       }
       if (err instanceof ApiError && err.code === 'account_deactivated') {
         setFieldErrors({});
-        setErrorMsg('Tài khoản đã được đóng và không thể đăng nhập lại.');
+        setErrorMsg('This account has been deactivated and cannot sign in again.');
         return;
       }
       if (err instanceof ApiError && err.code === 'email_not_verified') {
@@ -95,15 +95,15 @@ export function LoginPage() {
     <div className="auth-container">
       <Card>
         <h1 className="page-title text-2xl!">
-          Đăng nhập
+          Sign in
         </h1>
-        <p className="page-subtitle">Truy cập tài khoản EventHub của bạn.</p>
+        <p className="page-subtitle">Access your EventHub account.</p>
 
         <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
           {showDeactivatedBanner && !errorMsg ? (
             <Alert tone="info">
               {deactivatedReason ||
-                'Tài khoản của bạn đã được đóng. Các phiên đăng nhập đã bị thu hồi.'}
+                'Your account has been deactivated. Your sessions have been revoked.'}
             </Alert>
           ) : null}
 
@@ -118,7 +118,7 @@ export function LoginPage() {
                     loading={resending}
                     onClick={handleResendVerification}
                   >
-                    Gửi lại email
+                    Resend email
                   </Button>
                 ) : undefined
               }
@@ -129,7 +129,7 @@ export function LoginPage() {
 
           {resendDone ? (
             <Alert tone="success">
-              Nếu email tồn tại và chưa được xác nhận, liên kết xác nhận mới đã được gửi vào hộp thư của bạn.
+              If the email exists and is not verified, a new verification link has been sent to your inbox.
             </Alert>
           ) : null}
 
@@ -139,7 +139,7 @@ export function LoginPage() {
             autoComplete="email"
             label="Email"
             required
-            placeholder="ban@example.com"
+            placeholder="you@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             error={fieldErrors.email}
@@ -149,7 +149,7 @@ export function LoginPage() {
             id="login-password"
             type="password"
             autoComplete="current-password"
-            label="Mật khẩu"
+            label="Password"
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
@@ -158,15 +158,15 @@ export function LoginPage() {
 
           <div className="flex items-center justify-between text-xs">
             <Link to="/forgot-password" className="ui-flex min-h-control-lg ui-items-center text-muted underline md:min-h-7">
-              Quên mật khẩu?
+              Forgot password?
             </Link>
             <Link to="/register" className="ui-flex min-h-control-lg ui-items-center text-muted underline md:min-h-7">
-              Chưa có tài khoản? Đăng ký
+              Need an account? Register
             </Link>
           </div>
 
           <Button type="submit" size="lg" loading={submitting} className="mt-2">
-            Đăng nhập
+            Sign in
           </Button>
         </form>
       </Card>

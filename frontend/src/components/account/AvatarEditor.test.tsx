@@ -80,25 +80,25 @@ describe('AvatarEditor characterization suite', () => {
       </AuthProvider>,
     );
 
-    const fileInput = await screen.findByLabelText(/Chọn ảnh/);
+    const fileInput = await screen.findByLabelText(/Choose photo/);
 
     // Unsupported MIME type
     const badFile = new File(['<svg></svg>'], 'icon.svg', { type: 'image/svg+xml' });
     fireEvent.change(fileInput, { target: { files: [badFile] } });
-    expect(await screen.findByText(/Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Lưu ảnh' })).toBeNull();
+    expect(await screen.findByText(/Only JPEG, PNG, or WebP image files are accepted/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save photo' })).toBeNull();
 
     // Oversize > 2 MiB
     const hugeFile = new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'huge.png', {
       type: 'image/png',
     });
     fireEvent.change(fileInput, { target: { files: [hugeFile] } });
-    expect(await screen.findByText(/vượt quá dung lượng tối đa 2 MiB/)).toBeInTheDocument();
+    expect(await screen.findByText(/exceeds the maximum file size of 2 MiB/)).toBeInTheDocument();
 
-    // Valid image creates preview URL and exposes Lưu ảnh button
+    // Valid image creates preview URL and exposes Save photo button
     const goodFile = new File([new Uint8Array(1024)], 'photo.webp', { type: 'image/webp' });
     fireEvent.change(fileInput, { target: { files: [goodFile] } });
-    expect(await screen.findByRole('button', { name: 'Lưu ảnh' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Save photo' })).toBeInTheDocument();
     expect(screen.getByText(/photo\.webp/)).toBeInTheDocument();
     expect(URL.createObjectURL).toHaveBeenCalledWith(goodFile);
   });
@@ -146,19 +146,19 @@ describe('AvatarEditor characterization suite', () => {
     );
 
     expect(
-      await screen.findByText('Ảnh đại diện từ lần tải trước đã hoàn tất lưu thành công.'),
+      await screen.findByText('The profile photo from the previous upload was saved.'),
     ).toBeInTheDocument();
     expect(loadPendingAvatarAttempt('user-1')).toBeNull();
 
-    const fileInput = await screen.findByLabelText(/Thay ảnh/);
+    const fileInput = await screen.findByLabelText(/Replace photo/);
     const nextFile = new File([new Uint8Array(2048)], 'avatar.png', { type: 'image/png' });
     fireEvent.change(fileInput, { target: { files: [nextFile] } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu ảnh' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save photo' }));
     await waitFor(() => {
       expect(uploadSpy).toHaveBeenCalledTimes(1);
     });
-    expect(await screen.findByText('Cập nhật ảnh đại diện thành công.')).toBeInTheDocument();
+    expect(await screen.findByText('Profile photo updated.')).toBeInTheDocument();
   });
 
   it('handles 412 conflict refresh on removal and completes subsequent deletion', async () => {
@@ -200,14 +200,14 @@ describe('AvatarEditor characterization suite', () => {
       </AuthProvider>,
     );
 
-    const removeBtn = await screen.findByRole('button', { name: 'Xóa ảnh' });
+    const removeBtn = await screen.findByRole('button', { name: 'Delete photo' });
     fireEvent.click(removeBtn);
 
     expect(
-      await screen.findByRole('button', { name: 'Xác nhận xóa ảnh' }),
+      await screen.findByRole('button', { name: 'Confirm deletion' }),
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận xóa ảnh' }));
-    expect(await screen.findByText('Đã xóa ảnh đại diện.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm deletion' }));
+    expect(await screen.findByText('Profile photo deleted.')).toBeInTheDocument();
   });
 });

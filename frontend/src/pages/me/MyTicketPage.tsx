@@ -75,7 +75,7 @@ export function MyTicketPage() {
         if (err instanceof ApiError && err.status === 404) {
           setState({
             status: 'error',
-            message: 'Không tìm thấy vé tham dự hoặc bạn không có quyền truy cập vé này.',
+            message: 'This ticket could not be found, or you do not have permission to view it.',
           });
           return;
         }
@@ -156,7 +156,7 @@ export function MyTicketPage() {
     <AccountFrame>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
         <Link to="/me" className="ui-flex min-h-7 ui-items-center text-sm font-medium text-text-default outline-none hover:underline focus-visible:shadow-focus">
-          ← Quay lại Vé của tôi
+          ← Back to my tickets
         </Link>
         {activeTicket ? (
           <Button
@@ -166,30 +166,30 @@ export function MyTicketPage() {
             onClick={() => void fetchTicket(true)}
           >
             <RefreshCw className="size-ext-16" aria-hidden="true" />
-            <span>Làm mới trạng thái</span>
+            <span>Refresh status</span>
           </Button>
         ) : null}
       </div>
 
       {state.status === 'loading' && !activeTicket ? (
-        <div className="h-55 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" role="status" aria-label="Đang tải vé tham dự" />
+        <div className="h-55 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" role="status" aria-label="Loading ticket" />
       ) : state.status === 'not_issued' ? (
         <div className="ui-flex-col [gap:var(--spacing-5)] rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
           <div className="ui-flex ui-gap-3 rounded-md bg-surface-muted p-4 text-text-muted" role="status">
             <Info className="size-6 shrink-0" aria-hidden="true" />
-            <div><h1 className="m-0 text-lg font-semibold text-text-strong">Chưa cấp vé tham dự</h1><p className="ui-m-0 ui-mt-2 text-sm">Vé vào cửa và mã QR chỉ được cấp sau khi đơn đăng ký hoặc đề xuất diễn giả được Ban tổ chức phê duyệt.</p></div>
+            <div><h1 className="m-0 text-lg font-semibold text-text-strong">Ticket not issued</h1><p className="ui-m-0 ui-mt-2 text-sm">Tickets and QR codes are issued only after the organizers approve a registration or speaker proposal.</p></div>
           </div>
-          <Link to="/me/participations" className="ui-flex min-h-ext-48 w-fit ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none focus-visible:shadow-focus">Xem trạng thái đơn của tôi</Link>
+          <Link to="/me/participations" className="ui-flex min-h-ext-48 w-fit ui-items-center rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none focus-visible:shadow-focus">View my application status</Link>
         </div>
       ) : state.status === 'error' ? (
         <div className="ui-flex-col [gap:var(--spacing-5)] rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
           <div className="ui-flex ui-gap-3 rounded-md border border-solid border-status-error-ring bg-status-error-surface p-4 text-status-error-text" role="alert">
             <AlertCircle className="size-6 shrink-0" aria-hidden="true" />
-            <div><h1 className="m-0 text-lg font-semibold">Không thể mở vé tham dự</h1><p className="ui-m-0 ui-mt-2 text-sm">{state.message}</p></div>
+            <div><h1 className="m-0 text-lg font-semibold">Could not open ticket</h1><p className="ui-m-0 ui-mt-2 text-sm">{state.message}</p></div>
           </div>
           <div className="ui-flex ui-flex-wrap ui-gap-3">
-            <Button variant="outline" onClick={() => void fetchTicket(false)}>Thử tải lại</Button>
-            <Button asChild><Link to="/me">Quay lại Vé của tôi</Link></Button>
+            <Button variant="outline" onClick={() => void fetchTicket(false)}>Try again</Button>
+            <Button asChild><Link to="/me">Back to my tickets</Link></Button>
           </div>
         </div>
       ) : activeTicket ? (

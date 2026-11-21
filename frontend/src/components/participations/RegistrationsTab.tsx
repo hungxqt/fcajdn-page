@@ -8,13 +8,9 @@ import { Pagination } from '../ui/Pagination';
 import { NativeSelect } from '../ui/NativeSelect';
 import {
   computeEffectiveRegistrationStatus,
-  EXTRA_SLOT_PENDING_NOTICE,
   formatDateRange,
   formatEventDateTime,
-  PROMOTION_NOTICE,
   registrationStatusBadgeTone,
-  registrationStatusLabel,
-  WAITLIST_NOTICE,
 } from '../../lib/format';
 import type { ListResponse, RegistrationView } from '../../types/api';
 
@@ -33,6 +29,28 @@ export type RegistrationSortOption =
   | 'applied_at'
   | 'event_starts_at'
   | '-event_starts_at';
+
+const WAITLIST_NOTICE =
+  'A place is not guaranteed while you are waitlisted. When space becomes available, your application moves to pending review. Your place is confirmed only after admin approval.';
+const PROMOTION_NOTICE =
+  'Promotion from the waitlist to pending review does not mean approval and does not hold a place. Your place is confirmed only after admin approval.';
+const EXTRA_SLOT_PENDING_NOTICE =
+  'Your application received an extra slot for organizer review. Attendance is not confirmed, and no ticket has been issued. Your place is confirmed only after admin approval.';
+
+function registrationStatusLabel(effectiveStatus: string, rawStatus?: RegistrationView['status']): string {
+  switch (effectiveStatus) {
+    case 'waitlisted': return 'Waitlisted';
+    case 'waitlist_expired': return 'Waitlist expired';
+    case 'pending': return 'Pending review';
+    case 'registered': return 'Approved';
+    case 'rejected': return 'Rejected';
+    case 'cancelled': return 'Canceled';
+    case 'application_expired': return 'Application expired';
+    case 'event_cancelled': return 'Event canceled';
+    case 'event_completed': return 'Completed';
+    default: return rawStatus === 'cancelled' ? 'Canceled' : effectiveStatus;
+  }
+}
 
 export function RegistrationsTab({
   regs,
@@ -76,40 +94,40 @@ export function RegistrationsTab({
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
           <NativeSelect
-            aria-label="Lọc trạng thái đăng ký"
+            aria-label="Filter registration status"
             className="w-auto"
             value={regStatus}
             onChange={(e) => onStatusChange(e.target.value as RegistrationFilterStatus)}
           >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="waitlisted">Danh sách chờ</option>
-            <option value="pending">Chờ duyệt</option>
-            <option value="registered">Đã được duyệt</option>
-            <option value="rejected">Bị từ chối</option>
-            <option value="cancelled">Đã hủy</option>
+            <option value="all">All statuses</option>
+            <option value="waitlisted">Waitlisted</option>
+            <option value="pending">Pending review</option>
+            <option value="registered">Approved</option>
+            <option value="rejected">Rejected</option>
+            <option value="cancelled">Canceled</option>
           </NativeSelect>
 
           <NativeSelect
-            aria-label="Lọc thời gian sự kiện"
+            aria-label="Filter event time"
             className="w-auto"
             value={regTime}
             onChange={(e) => onTimeChange(e.target.value as RegistrationTimeFilter)}
           >
-            <option value="all">Tất cả thời gian</option>
-            <option value="upcoming">Sắp diễn ra</option>
-            <option value="past">Đã qua</option>
+            <option value="all">All time</option>
+            <option value="upcoming">Upcoming</option>
+            <option value="past">Past</option>
           </NativeSelect>
 
           <NativeSelect
-            aria-label="Sắp xếp đăng ký"
+            aria-label="Sort registrations"
             className="w-auto"
             value={regSort}
             onChange={(e) => onSortChange(e.target.value as RegistrationSortOption)}
           >
-            <option value="-applied_at">Mới nộp nhất trước</option>
-            <option value="applied_at">Nộp sớm nhất trước</option>
-            <option value="event_starts_at">Sự kiện gần nhất</option>
-            <option value="-event_starts_at">Sự kiện xa nhất</option>
+            <option value="-applied_at">Newest applications first</option>
+            <option value="applied_at">Oldest applications first</option>
+            <option value="event_starts_at">Nearest event first</option>
+            <option value="-event_starts_at">Farthest event first</option>
           </NativeSelect>
         </div>
       </Card>
@@ -118,25 +136,25 @@ export function RegistrationsTab({
       {regSuccess ? <Alert tone="success">{regSuccess}</Alert> : null}
 
       {regsLoading && !regs ? (
-        <LoadingState label="Đang tải danh sách đăng ký..." />
+        <LoadingState label="Loading registrations..." />
       ) : !regs || regs.data.length === 0 ? (
         hasRegFilter ? (
           <EmptyState
-            title="Không có đơn đăng ký phù hợp bộ lọc"
-            description="Thử thay đổi bộ lọc trạng thái hoặc khoảng thời gian sự kiện."
+            title="No registrations match these filters"
+            description="Try changing the status or event time filter."
             action={
               <Button variant="outline" onClick={onResetFilters}>
-                Xóa bộ lọc
+                Clear filters
               </Button>
             }
           />
         ) : (
           <EmptyState
-            title="Bạn chưa có đơn đăng ký tham dự nào"
-            description="Tìm sự kiện bạn quan tâm và nộp đơn tham dự ngay."
+            title="No registrations yet"
+            description="Find an event you are interested in and register."
             action={
               <Link to="/events" className="btn btn-primary">
-                Xem danh sách sự kiện
+                Browse events
               </Link>
             }
           />
@@ -206,26 +224,26 @@ export function RegistrationsTab({
                         <Badge tone={registrationStatusBadgeTone(effective)}>
                           {registrationStatusLabel(effective, reg.status)}
                           {effective === 'waitlisted' && reg.waitlist_position
-                            ? ` · vị trí #${reg.waitlist_position}`
+                            ? ` · position #${reg.waitlist_position}`
                             : ''}
                         </Badge>
                         {reg.status === 'registered' && effective !== 'registered' ? (
-                          <Badge tone="ink">Đã xác nhận tham dự</Badge>
+                          <Badge tone="ink">Registration confirmed</Badge>
                         ) : null}
                         {effective === 'pending' && hasTargetedExtraPending ? (
-                          <Badge tone="outline">Chờ duyệt suất bổ sung</Badge>
+                          <Badge tone="outline">Extra slot pending review</Badge>
                         ) : null}
                         {fromFallback ? (
-                          <Badge tone="outline">Dự phòng từ đơn trình bày</Badge>
+                          <Badge tone="outline">Fallback from speaker proposal</Badge>
                         ) : null}
                         {appliedAt ? (
                           <span className="text-xs text-subtle tabular-nums">
-                            Nộp đơn lúc {formatEventDateTime(appliedAt)}
+                            Applied {formatEventDateTime(appliedAt)}
                           </span>
                         ) : null}
                         {reg.registered_at && reg.application ? (
                           <span className="text-xs text-subtle tabular-nums">
-                            · Xác nhận lúc {formatEventDateTime(reg.registered_at)}
+                            · Confirmed {formatEventDateTime(reg.registered_at)}
                           </span>
                         ) : null}
                       </div>
@@ -245,15 +263,15 @@ export function RegistrationsTab({
                         </div>
                       ) : effective === 'waitlist_expired' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bắt đầu khi bạn vẫn đang trong danh sách chờ.
+                          The event started while you were still on the waitlist.
                         </div>
                       ) : reg.status === 'waitlisted' && effective === 'event_completed' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã kết thúc khi bạn vẫn đang trong danh sách chờ.
+                          The event ended while you were still on the waitlist.
                         </div>
                       ) : reg.status === 'waitlisted' && effective === 'event_cancelled' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bị hủy — danh sách chờ không còn hiệu lực.
+                          The event was canceled. The waitlist is no longer active.
                         </div>
                       ) : effective === 'pending' && hasTargetedExtraPending ? (
                         <div className="mt-2 text-xs text-subtle" role="note">
@@ -261,31 +279,31 @@ export function RegistrationsTab({
                         </div>
                       ) : effective === 'pending' && promoted ? (
                         <div className="mt-2 text-xs text-subtle" role="note">
-                          Bạn đã được chuyển từ danh sách chờ sang chờ duyệt. {PROMOTION_NOTICE}
+                          You were promoted from the waitlist to pending review. {PROMOTION_NOTICE}
                         </div>
                       ) : effective === 'pending' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Đơn đã nộp và đang chờ Ban tổ chức xét duyệt — suất tham dự chưa được giữ
-                          và chưa phải vé tham dự chính thức.
+                          Your application is pending organizer review. A place has not been held,
+                          and this is not an official ticket.
                         </div>
                       ) : effective === 'application_expired' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bắt đầu khi đơn vẫn đang chờ duyệt — không thể phê duyệt hoặc
-                          rút đơn.
+                          The event started while your application was pending review. It can no
+                          longer be approved or withdrawn.
                         </div>
                       ) : reg.status === 'pending' && effective === 'event_completed' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã kết thúc khi đơn vẫn đang chờ duyệt.
+                          The event ended while your application was pending review.
                         </div>
                       ) : reg.status === 'pending' && effective === 'event_cancelled' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.
+                          The event was canceled. The pending application will not be reviewed.
                         </div>
                       ) : null}
 
                       {reg.application?.reason ? (
                         <div className="mt-2 text-xs note-box">
-                          <strong>Lý do tham gia:</strong> {reg.application.reason}
+                          <strong>Reason for attending:</strong> {reg.application.reason}
                         </div>
                       ) : null}
 
@@ -295,7 +313,7 @@ export function RegistrationsTab({
                             reg.status === 'rejected' ? 'note-box-destructive' : 'note-box'
                           }`}
                         >
-                          <strong>Phản hồi xét duyệt:</strong> {reg.application.review_note}
+                          <strong>Review feedback:</strong> {reg.application.review_note}
                         </div>
                       ) : null}
                     </div>
@@ -311,7 +329,7 @@ export function RegistrationsTab({
                           }
                         >
                           <Ticket size={14} aria-hidden="true" />
-                          Xem vé
+                          View ticket
                         </Link>
                       ) : null}
                       {canExportRowIcs ? (
@@ -322,7 +340,7 @@ export function RegistrationsTab({
                           onClick={() => onDownloadRowIcs(reg.id, reg.event.id)}
                         >
                           <Calendar size={14} aria-hidden="true" />
-                          Tải lịch (.ics)
+                          Add to calendar (.ics)
                         </Button>
                       ) : null}
                       {canGiveFeedback ? (
@@ -331,11 +349,11 @@ export function RegistrationsTab({
                           className="btn btn-outline btn-sm"
                         >
                           <MessageSquare size={14} aria-hidden="true" />
-                          Đánh giá sự kiện
+                          Rate event
                         </Link>
                       ) : null}
                       <Link to={`/events/${reg.event.id}`} className="btn btn-secondary btn-sm">
-                        Xem sự kiện
+                        View event
                       </Link>
                       {canWithdrawPending ? (
                         <Button
@@ -343,7 +361,7 @@ export function RegistrationsTab({
                           size="sm"
                           onClick={() => onRequestCancel(reg)}
                         >
-                          Rút đơn
+                          Withdraw
                         </Button>
                       ) : null}
                       {canLeaveWaitlist ? (
@@ -352,7 +370,7 @@ export function RegistrationsTab({
                           size="sm"
                           onClick={() => onRequestCancel(reg)}
                         >
-                          Rời danh sách chờ
+                          Leave waitlist
                         </Button>
                       ) : null}
                       {canCancelConfirmed ? (
@@ -361,12 +379,12 @@ export function RegistrationsTab({
                           size="sm"
                           onClick={() => onRequestCancel(reg)}
                         >
-                          Hủy đăng ký
+                          Cancel registration
                         </Button>
                       ) : null}
                       {canReapply ? (
                         <Link to={`/events/${reg.event.id}`} className="btn btn-outline btn-sm">
-                          Nộp đơn lại
+                          Apply again
                         </Link>
                       ) : null}
                     </div>

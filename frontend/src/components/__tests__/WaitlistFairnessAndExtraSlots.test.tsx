@@ -68,32 +68,32 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
   });
 
   it('TC-UI-WL2-01: formats v1.10 Vietnamese labels/notices and maps friendly error messages without premature confirmation claims', () => {
-    expect(EXTRA_SLOT_PENDING_NOTICE).toMatch(/sau khi Admin phê duyệt/i);
-    expect(EXTRA_SLOT_PENDING_NOTICE).toMatch(/chưa phải xác nhận/i);
-    expect(PROMOTION_NOTICE).toMatch(/không có nghĩa là đã được duyệt/i);
-    expect(PROMOTION_NOTICE).toMatch(/chỉ được xác nhận khi Admin phê duyệt/i);
+    expect(EXTRA_SLOT_PENDING_NOTICE).toMatch(/after an admin approves/i);
+    expect(EXTRA_SLOT_PENDING_NOTICE).toMatch(/not a confirmation/i);
+    expect(PROMOTION_NOTICE).toMatch(/does not mean you have been approved/i);
+    expect(PROMOTION_NOTICE).toMatch(/confirmed only when an admin approves/i);
 
-    expect(extraSlotStatusLabel('allocated')).toBe('Đang mở chờ duyệt');
-    expect(extraSlotStatusLabel('consumed')).toBe('Đã xác nhận (đã tiêu thụ)');
-    expect(extraSlotStatusLabel('revoked')).toBe('Đã thu hồi');
-    expect(extraSlotStatusLabel('released_withdrawn')).toBe('Đã giải phóng (ứng viên rút đơn)');
-    expect(extraSlotStatusLabel('released_rejected')).toBe('Đã giải phóng (đơn bị từ chối)');
-    expect(extraSlotStatusLabel('released_cancelled')).toBe('Đã giải phóng (hủy đăng ký)');
-    expect(extraSlotStatusLabel('voided_event_cancelled')).toBe('Vô hiệu (sự kiện đã hủy)');
-    expect(extraSlotStatusLabel('expired')).toBe('Hết hạn chưa sử dụng');
+    expect(extraSlotStatusLabel('allocated')).toBe('Open for review');
+    expect(extraSlotStatusLabel('consumed')).toBe('Confirmed (used)');
+    expect(extraSlotStatusLabel('revoked')).toBe('Revoked');
+    expect(extraSlotStatusLabel('released_withdrawn')).toBe('Released (applicant withdrew)');
+    expect(extraSlotStatusLabel('released_rejected')).toBe('Released (application rejected)');
+    expect(extraSlotStatusLabel('released_cancelled')).toBe('Released (registration canceled)');
+    expect(extraSlotStatusLabel('voided_event_cancelled')).toBe('Voided (event canceled)');
+    expect(extraSlotStatusLabel('expired')).toBe('Expired unused');
 
-    expect(queueCategoryLabel('direct_pending')).toBe('Đăng ký trực tiếp');
-    expect(queueCategoryLabel('promoted_waitlist')).toBe('Chuyển từ danh sách chờ');
-    expect(queueCategoryLabel('targeted_extra')).toBe('Suất bổ sung riêng');
-    expect(promotionModeLabel('auto_fifo')).toBe('Tự động theo FIFO');
-    expect(promotionModeLabel('admin_override')).toBe('Admin ưu tiên ngoại lệ');
-    expect(capacitySourceLabel('general')).toBe('Sức chứa thường');
-    expect(capacitySourceLabel('targeted_extra')).toBe('Suất bổ sung riêng');
+    expect(queueCategoryLabel('direct_pending')).toBe('Direct application');
+    expect(queueCategoryLabel('promoted_waitlist')).toBe('Promoted from waitlist');
+    expect(queueCategoryLabel('targeted_extra')).toBe('Targeted extra slot');
+    expect(promotionModeLabel('auto_fifo')).toBe('Automatic FIFO');
+    expect(promotionModeLabel('admin_override')).toBe('Admin priority override');
+    expect(capacitySourceLabel('general')).toBe('General capacity');
+    expect(capacitySourceLabel('targeted_extra')).toBe('Targeted extra slot');
 
     expect(formatPendingAge(null)).toBeNull();
-    expect(formatPendingAge(1800)).toBe('30 phút');
-    expect(formatPendingAge(3 * 3600)).toBe('3 giờ');
-    expect(formatPendingAge(50 * 3600)).toBe('2 ngày 2 giờ');
+    expect(formatPendingAge(1800)).toBe('30 min');
+    expect(formatPendingAge(3 * 3600)).toBe('3 hr');
+    expect(formatPendingAge(50 * 3600)).toBe('2 days 2 hr');
 
     expect(
       getFriendlyErrorMessage(
@@ -107,7 +107,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
           },
         }),
       ),
-    ).toContain('hạng #3');
+    ).toContain('rank #3');
 
     expect(
       getFriendlyErrorMessage(
@@ -121,7 +121,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
           },
         }),
       ),
-    ).toContain('chỉ còn 2 chỗ xem xét thường trống');
+    ).toContain('only 2 general review spots left');
 
     expect(
       getFriendlyErrorMessage(
@@ -134,7 +134,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
           },
         }),
       ),
-    ).toContain('40 đơn');
+    ).toContain('40 applications');
 
     expect(
       getFriendlyErrorMessage(
@@ -153,22 +153,22 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       getFriendlyErrorMessage(
         new ApiError({ status: 409, code: 'capacity_below_registrations', description: 'Below reg' }),
       ),
-    ).toMatch(/Sức chứa không được thấp hơn/i);
+    ).toMatch(/Capacity cannot be lower than/i);
     expect(
       getFriendlyErrorMessage(
         new ApiError({ status: 409, code: 'extra_slot_already_allocated', description: 'Duplicate' }),
       ),
-    ).toMatch(/đã được cấp suất bổ sung/i);
+    ).toMatch(/has been allocated an extra slot/i);
     expect(
       getFriendlyErrorMessage(
         new ApiError({ status: 409, code: 'extra_slot_ineligible_status', description: 'Ineligible' }),
       ),
-    ).toMatch(/danh sách chờ hoặc đang chờ duyệt/i);
+    ).toMatch(/waitlisted or pending review/i);
     expect(
       getFriendlyErrorMessage(
         new ApiError({ status: 409, code: 'extra_slot_not_revocable', description: 'Not revocable' }),
       ),
-    ).toMatch(/đang mở chờ duyệt/i);
+    ).toMatch(/open for review/i);
   });
 
   it('TC-UI-WL2-02: EventDetailPage hides internal extra slots from public capacity, shows targeted extra-slot pending notice without ticket/online_url, and preserves waitlist fallback reason', async () => {
@@ -307,10 +307,10 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Chờ duyệt suất bổ sung')).toBeInTheDocument();
+    expect(await screen.findByText('Extra slot pending review')).toBeInTheDocument();
     expect(screen.getByText(EXTRA_SLOT_PENDING_NOTICE)).toBeInTheDocument();
-    expect(screen.getByText('Còn 0/50 chỗ')).toBeInTheDocument();
-    expect(screen.queryByText(/Xem vé trong Tham gia của tôi/i)).not.toBeInTheDocument();
+    expect(screen.getByText('0/50 spots remaining')).toBeInTheDocument();
+    expect(screen.queryByText(/View ticket in My events/i)).not.toBeInTheDocument();
     expect(firstRender.container.querySelector('[style]')).toBeNull();
     firstRender.unmount();
 
@@ -324,13 +324,13 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Đăng ký' }))[0]);
-    const reasonBox = await screen.findByLabelText(/Lý do tham gia/i);
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Register' }))[0]);
+    const reasonBox = await screen.findByLabelText(/Reason for attending/i);
     const enteredReason = 'Tôi muốn trao đổi kinh nghiệm tối ưu bộ nhớ trong dịch vụ Rust.';
     fireEvent.change(reasonBox, { target: { value: enteredReason } });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đăng ký' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 
-    const joinWaitlistBtn = await screen.findByRole('button', { name: 'Vào danh sách chờ' });
+    const joinWaitlistBtn = await screen.findByRole('button', { name: 'Join the waitlist' });
     expect(screen.getByDisplayValue(enteredReason)).toBeInTheDocument();
     fireEvent.click(joinWaitlistBtn);
 
@@ -453,23 +453,23 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     );
 
     expect(await screen.findByText('Live Extra Pending Event')).toBeInTheDocument();
-    expect(screen.getByText('Chờ duyệt suất bổ sung')).toBeInTheDocument();
+    expect(screen.getByText('Extra slot pending review')).toBeInTheDocument();
     expect(screen.getByText(EXTRA_SLOT_PENDING_NOTICE)).toBeInTheDocument();
-    expect(screen.getByText('Danh sách chờ đã hết hạn')).toBeInTheDocument();
+    expect(screen.getByText('Waitlist expired')).toBeInTheDocument();
 
     // Only the 2 confirmed ('registered') rows expose QR ticket links and .ics buttons (including completed & cancelled!)
-    const ticketLinks = screen.getAllByRole('link', { name: /Xem vé/i });
+    const ticketLinks = screen.getAllByRole('link', { name: /View ticket/i });
     expect(ticketLinks).toHaveLength(2);
     expect(ticketLinks.map((el) => el.getAttribute('href'))).toEqual([
       '/me/participations/reg-extra-completed/ticket',
       '/me/participations/reg-cancelled-ev/ticket',
     ]);
 
-    const icsButtons = screen.getAllByRole('button', { name: /Tải lịch \(\.ics\)/i });
+    const icsButtons = screen.getAllByRole('button', { name: /Download calendar \(\.ics\)/i });
     expect(icsButtons).toHaveLength(2);
 
     // Completed extra-slot attendee also gets post-event feedback link
-    const feedbackLink = screen.getByRole('link', { name: /Đánh giá sự kiện/i });
+    const feedbackLink = screen.getByRole('link', { name: /Event feedback/i });
     expect(feedbackLink).toHaveAttribute('href', '/events/ev-comp?tab=feedback');
 
     expect(rendered.container.querySelector('[style]')).toBeNull();
@@ -558,12 +558,12 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
 
     expect(await screen.findByText('Upcoming Rust Summit')).toBeInTheDocument();
     expect(screen.getByText('100 / 100')).toBeInTheDocument();
-    expect(screen.getByText('+3 bổ sung')).toBeInTheDocument();
-    expect(screen.getByText('2 suất bổ sung chờ duyệt')).toBeInTheDocument();
-    expect(screen.getByText('Trần địa điểm: 120')).toBeInTheDocument();
-    expect(screen.getByText('2 đơn quá hạn')).toBeInTheDocument();
+    expect(screen.getByText('+3 extra')).toBeInTheDocument();
+    expect(screen.getByText('2 extra slots pending review')).toBeInTheDocument();
+    expect(screen.getByText('Venue capacity limit: 120')).toBeInTheDocument();
+    expect(screen.getByText('2 overdue applications')).toBeInTheDocument();
     // Completed event's stale stalled_pending_count (4) is suppressed
-    expect(screen.queryByText('4 đơn quá hạn')).not.toBeInTheDocument();
+    expect(screen.queryByText('4 overdue applications')).not.toBeInTheDocument();
     expect(rendered.container.querySelector('[style]')).toBeNull();
   });
 
@@ -648,15 +648,15 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    const capInput = (await screen.findByLabelText(/Sức chứa tối đa/i)) as HTMLInputElement;
-    const venueInput = screen.getByLabelText(/Trần sức chứa địa điểm/i) as HTMLInputElement;
+    const capInput = (await screen.findByLabelText(/Maximum capacity/i)) as HTMLInputElement;
+    const venueInput = screen.getByLabelText(/Venue capacity limit/i) as HTMLInputElement;
     expect(capInput).toBeDisabled();
     expect(venueInput).toBeDisabled();
     expect(rendered.container.querySelector('[style]')).toBeNull();
 
     // Rescheduling starts_at & ends_at to future unlocks capacity + venue limit and shows capacity_change_reason when changed
-    const startsInput = screen.getByLabelText(/Thời gian bắt đầu/i);
-    const endsInput = screen.getByLabelText(/Thời gian kết thúc/i);
+    const startsInput = screen.getByLabelText(/Start time/i);
+    const endsInput = screen.getByLabelText(/End time/i);
     fireEvent.change(startsInput, { target: { value: '2027-06-15T09:00' } });
     fireEvent.change(endsInput, { target: { value: '2027-06-15T12:00' } });
 
@@ -665,10 +665,10 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
 
     fireEvent.change(capInput, { target: { value: '70' } });
     fireEvent.change(venueInput, { target: { value: '90' } });
-    const reasonField = await screen.findByLabelText(/Lý do thay đổi sức chứa/i);
+    const reasonField = await screen.findByLabelText(/Reason for capacity change/i);
     fireEvent.change(reasonField, { target: { value: 'Dời lịch sang hội trường lớn hơn' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
     await waitFor(() => {
       expect(patchPayloads).toHaveLength(1);
@@ -806,31 +806,31 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('79 / 80 ghế thường')).toBeInTheDocument();
-    expect(screen.getByText('1 đơn quá hạn')).toBeInTheDocument();
+    expect(await screen.findByText('79 / 80 general seats')).toBeInTheDocument();
+    expect(screen.getByText('1 overdue application')).toBeInTheDocument();
     expect(screen.getByText(/Bổ sung 10 ghế dãy giữa/i)).toBeInTheDocument();
     expect(rendered.container.querySelector('[style]')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: /Điều chỉnh sức chứa/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Adjust capacity/i }));
     const dialog = await screen.findByRole('dialog');
 
     // Empty reason is blocked client-side
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu điều chỉnh sức chứa' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save capacity adjustment' }));
     expect(
-      await within(dialog).findByText(/Vui lòng nhập lý do điều chỉnh sức chứa/i),
+      await within(dialog).findByText(/Enter a reason for the capacity adjustment/i),
     ).toBeInTheDocument();
     expect(capacityPatches).toHaveLength(0);
 
-    fireEvent.change(within(dialog).getByLabelText(/Sức chứa thường mới/i), {
+    fireEvent.change(within(dialog).getByLabelText(/New general capacity/i), {
       target: { value: '95' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Trần sức chứa địa điểm/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Venue capacity limit/i), {
       target: { value: '120' },
     });
-    fireEvent.change(within(dialog).getByLabelText(/Lý do điều chỉnh sức chứa/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Reason for capacity adjustment/i), {
       target: { value: 'Mở rộng thêm khu vực cánh phải hội trường' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Lưu điều chỉnh sức chứa' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save capacity adjustment' }));
 
     await waitFor(() => {
       expect(capacityPatches).toEqual([
@@ -842,7 +842,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       ]);
     });
     expect(
-      await screen.findByText(/Đã cập nhật sức chứa thường thành 95\. Đã tự động chuyển 3 ứng viên/i),
+      await screen.findByText(/General capacity updated to 95\. Automatically moved 3 applicants/i),
     ).toBeInTheDocument();
   });
 
@@ -960,15 +960,15 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     );
 
     expect(await screen.findByText('Pham Minh D')).toBeInTheDocument();
-    expect(screen.getByText(/Vị trí chờ gốc: #4/i)).toBeInTheDocument();
+    expect(screen.getByText(/Original waitlist position: #4/i)).toBeInTheDocument();
     expect(screen.getByText(/Đại diện khoa CNTT/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Thu hồi suất' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke slot' }));
 
     const revokeDialog = await screen.findByRole('dialog');
-    fireEvent.change(within(revokeDialog).getByLabelText(/Lý do thu hồi suất bổ sung/i), {
+    fireEvent.change(within(revokeDialog).getByLabelText(/Reason for revoking extra slot/i), {
       target: { value: 'Đổi đại diện tham dự từ phía đối tác' },
     });
-    fireEvent.click(within(revokeDialog).getByRole('button', { name: 'Xác nhận thu hồi suất' }));
+    fireEvent.click(within(revokeDialog).getByRole('button', { name: 'Confirm slot revocation' }));
 
     await waitFor(() => {
       expect(revokeCalls).toEqual([
@@ -991,15 +991,15 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     );
 
     expect(await screen.findByText('Completed Summit')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Điều chỉnh sức chứa/i })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /Adjust capacity/i })).toBeDisabled();
     expect(
-      screen.getByText('Sự kiện đã kết thúc — không thể điều chỉnh sức chứa.'),
+      screen.getByText('Event completed — capacity cannot be adjusted.'),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/không cộng vào tổng sức chứa hiệu lực/i),
+      screen.getByText(/not counted toward effective total capacity/i),
     ).toBeInTheDocument();
-    expect((await screen.findAllByText(/Hết hạn chưa sử dụng/i)).length).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByRole('button', { name: 'Thu hồi suất' })).not.toBeInTheDocument();
+    expect((await screen.findAllByText(/Expired unused/i)).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole('button', { name: 'Revoke slot' })).not.toBeInTheDocument();
   });
 
   it('TC-UI-WL2-08: AdminWaitlistPage filters by lifecycle and opens confirmation modal on 409 over_capacity_confirmation_required before re-submitting confirm_over_capacity=true', async () => {
@@ -1085,7 +1085,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     expect(rendered.container.querySelector('[style]')).toBeNull();
 
     // Lifecycle filter sends lifecycle=expired
-    fireEvent.change(screen.getByLabelText('Vòng đời sự kiện'), {
+    fireEvent.change(screen.getByLabelText('Event lifecycle'), {
       target: { value: 'expired' },
     });
     await waitFor(() => {
@@ -1093,17 +1093,17 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     });
 
     // Submit batch promote-next count=3 -> triggers 409 confirmation dialog
-    fireEvent.change(screen.getByLabelText(/Chuyển N người đầu danh sách sang chờ duyệt/i), {
+    fireEvent.change(screen.getByLabelText(/Move first N waitlisted people to review/i), {
       target: { value: '3' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Chuyển theo FIFO' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Promote by FIFO' }));
 
     const confirmModal = await screen.findByRole('dialog');
-    expect(within(confirmModal).getByText(/chỉ còn/i)).toBeInTheDocument();
+    expect(within(confirmModal).getByText(/only/i)).toBeInTheDocument();
     expect(promoteNextBodies).toEqual([{ count: 3 }]);
 
     fireEvent.click(
-      within(confirmModal).getByRole('button', { name: 'Xác nhận chuyển vượt chỗ trống' }),
+      within(confirmModal).getByRole('button', { name: 'Confirm promotion beyond available spots' }),
     );
 
     await waitFor(() => {
@@ -1112,7 +1112,7 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
         { count: 3, confirm_over_capacity: true },
       ]);
     });
-    expect(await screen.findByText(/Đã chuyển 3 người sang chờ duyệt/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Moved 3 people to review/i)).toBeInTheDocument();
   });
 
   it('TC-UI-WL2-09: AdminWaitlistPage multi-select API-86 targeted extra slots allows contiguous FIFO prefix (#1, #2) without override and requires fifo_override_reason when skipping #2 (#1, #3)', async () => {
@@ -1186,32 +1186,32 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    const cb1 = await screen.findByLabelText('Chọn cấp suất bổ sung cho User ev-1 #1');
+    const cb1 = await screen.findByLabelText('Select extra slot for User ev-1 #1');
 
     // Selecting #1 and #3 (skipping #2) disables cross-event checkbox and requires FIFO override reason
     fireEvent.click(cb1);
-    fireEvent.click(screen.getByLabelText('Chọn cấp suất bổ sung cho User ev-1 #3'));
-    expect(screen.getByLabelText('Chọn cấp suất bổ sung cho User ev-2 #1')).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Select extra slot for User ev-1 #3'));
+    expect(screen.getByLabelText('Select extra slot for User ev-2 #1')).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Cấp suất bổ sung (2)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allocate extra slot (2)' }));
     const modal = await screen.findByRole('dialog');
     expect(within(modal).getByText(EXTRA_SLOT_PENDING_NOTICE)).toBeInTheDocument();
-    expect(within(modal).getByLabelText(/Lý do bỏ qua thứ tự FIFO/i)).toBeInTheDocument();
+    expect(within(modal).getByLabelText(/Reason for skipping FIFO order/i)).toBeInTheDocument();
 
-    fireEvent.change(within(modal).getByLabelText(/Lý do cấp suất bổ sung/i), {
+    fireEvent.change(within(modal).getByLabelText(/Reason for allocating extra slot/i), {
       target: { value: 'Cấp suất đại diện đối tác đồng tổ chức' },
     });
     // Missing FIFO override reason is blocked
-    fireEvent.click(within(modal).getByRole('button', { name: 'Xác nhận cấp suất bổ sung' }));
+    fireEvent.click(within(modal).getByRole('button', { name: 'Confirm extra slot allocation' }));
     expect(
-      await within(modal).findByText(/Vui lòng nhập lý do bỏ qua thứ tự FIFO/i),
+      await within(modal).findByText(/Enter a reason for skipping FIFO order/i),
     ).toBeInTheDocument();
     expect(extraSlotPosts).toHaveLength(0);
 
-    fireEvent.change(within(modal).getByLabelText(/Lý do bỏ qua thứ tự FIFO/i), {
+    fireEvent.change(within(modal).getByLabelText(/Reason for skipping FIFO order/i), {
       target: { value: 'Hai đại diện thuộc đoàn khách mời chính thức' },
     });
-    fireEvent.click(within(modal).getByRole('button', { name: 'Xác nhận cấp suất bổ sung' }));
+    fireEvent.click(within(modal).getByRole('button', { name: 'Confirm extra slot allocation' }));
 
     await waitFor(() => {
       expect(extraSlotPosts).toEqual([
@@ -1225,19 +1225,19 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     });
 
     // Contiguous prefix (#1 and #2) does NOT require FIFO override
-    fireEvent.click(await screen.findByLabelText('Chọn cấp suất bổ sung cho User ev-1 #1'));
-    fireEvent.click(screen.getByLabelText('Chọn cấp suất bổ sung cho User ev-1 #2'));
-    fireEvent.click(screen.getByRole('button', { name: 'Cấp suất bổ sung (2)' }));
+    fireEvent.click(await screen.findByLabelText('Select extra slot for User ev-1 #1'));
+    fireEvent.click(screen.getByLabelText('Select extra slot for User ev-1 #2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Allocate extra slot (2)' }));
 
     const contiguousModal = await screen.findByRole('dialog');
     expect(
-      within(contiguousModal).queryByLabelText(/Lý do bỏ qua thứ tự FIFO/i),
+      within(contiguousModal).queryByLabelText(/Reason for skipping FIFO order/i),
     ).not.toBeInTheDocument();
-    fireEvent.change(within(contiguousModal).getByLabelText(/Lý do cấp suất bổ sung/i), {
+    fireEvent.change(within(contiguousModal).getByLabelText(/Reason for allocating extra slot/i), {
       target: { value: 'Bổ sung 2 ghế khu vực khách mời đầu hàng chờ' },
     });
     fireEvent.click(
-      within(contiguousModal).getByRole('button', { name: 'Xác nhận cấp suất bổ sung' }),
+      within(contiguousModal).getByRole('button', { name: 'Confirm extra slot allocation' }),
     );
 
     await waitFor(() => {
@@ -1322,26 +1322,26 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Danh sách chờ đã hết hạn')).toBeInTheDocument();
-    expect(screen.getByText('Sự kiện đã kết thúc')).toBeInTheDocument();
-    expect(screen.queryByText(/đơn quá hạn/i)).not.toBeInTheDocument();
+    expect(await screen.findByText('Waitlist expired')).toBeInTheDocument();
+    expect(screen.getByText('Event completed')).toBeInTheDocument();
+    expect(screen.queryByText(/overdue application/i)).not.toBeInTheDocument();
 
-    const promoteBtns = screen.getAllByRole('button', { name: 'Chuyển sang chờ duyệt' });
+    const promoteBtns = screen.getAllByRole('button', { name: 'Move to review' });
     promoteBtns.forEach((btn) => expect(btn).toBeDisabled());
-    const grantBtns = screen.getAllByRole('button', { name: 'Cấp suất bổ sung' });
+    const grantBtns = screen.getAllByRole('button', { name: 'Allocate extra slot' });
     grantBtns.forEach((btn) => expect(btn).toBeDisabled());
 
-    const rejectBtns = screen.getAllByRole('button', { name: 'Từ chối' });
-    // Started published event keeps Từ chối enabled; completed event disables it
+    const rejectBtns = screen.getAllByRole('button', { name: 'Reject' });
+    // Started published event keeps Reject enabled; completed event disables it
     expect(rejectBtns[0]).not.toBeDisabled();
     expect(rejectBtns[1]).toBeDisabled();
 
     fireEvent.click(rejectBtns[0]);
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText(/Lý do từ chối/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Rejection reason/i), {
       target: { value: 'Đóng hồ sơ danh sách chờ sau khi sự kiện đã bắt đầu.' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận từ chối' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm rejection' }));
 
     await waitFor(() => {
       expect(rejectCalls).toEqual([
@@ -1453,21 +1453,21 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
 
     expect(await screen.findByText('Promoted Applicant Two')).toBeInTheDocument();
     expect(getUrls[0]).toContain('sort=priority');
-    expect(screen.getByText('Hạng #2')).toBeInTheDocument();
-    expect(screen.getByText('Chuyển từ danh sách chờ (#1)')).toBeInTheDocument();
-    expect(screen.getByText('Tự động theo FIFO')).toBeInTheDocument();
-    expect(screen.getByText('Quá hạn xét duyệt')).toBeInTheDocument();
+    expect(screen.getByText('Rank #2')).toBeInTheDocument();
+    expect(screen.getByText('Promoted from waitlist (#1)')).toBeInTheDocument();
+    expect(screen.getByText('Automatic FIFO')).toBeInTheDocument();
+    expect(screen.getByText('Overdue for review')).toBeInTheDocument();
     expect(rendered.container.querySelector('[style]')).toBeNull();
 
     // Toggle stalled=true and queue_category=targeted_extra
-    const stalledToggle = screen.getByRole('button', { name: /Chỉ đơn quá hạn/i });
+    const stalledToggle = screen.getByRole('button', { name: /Overdue applications only/i });
     expect(stalledToggle).toHaveAttribute('aria-pressed', 'false');
     fireEvent.click(stalledToggle);
     await waitFor(() => {
       expect(getUrls.some((u) => u.includes('stalled=true'))).toBe(true);
     });
 
-    fireEvent.change(screen.getByLabelText('Lọc nguồn hàng đợi'), {
+    fireEvent.change(screen.getByLabelText('Filter by queue source'), {
       target: { value: 'targeted_extra' },
     });
     await waitFor(() => {
@@ -1475,16 +1475,16 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     });
 
     // Priority Override modal
-    fireEvent.click(screen.getByRole('button', { name: 'Duyệt vượt thứ tự' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Approve out of order' }));
     const overrideModal = await screen.findByRole('dialog');
-    fireEvent.change(within(overrideModal).getByLabelText(/Lý do duyệt vượt thứ tự ưu tiên/i), {
+    fireEvent.change(within(overrideModal).getByLabelText(/Reason for approving out of priority order/i), {
       target: { value: 'Cần xác nhận lịch công tác sớm cho đại biểu tỉnh xa' },
     });
-    fireEvent.change(within(overrideModal).getByLabelText(/Ghi chú phê duyệt gửi người nộp/i), {
+    fireEvent.change(within(overrideModal).getByLabelText(/Approval note for applicant/i), {
       target: { value: 'Chào mừng bạn đến với sự kiện!' },
     });
     fireEvent.click(
-      within(overrideModal).getByRole('button', { name: 'Xác nhận phê duyệt vượt thứ tự' }),
+      within(overrideModal).getByRole('button', { name: 'Confirm out-of-order approval' }),
     );
 
     await waitFor(() => {
@@ -1498,12 +1498,12 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     });
 
     // Grant targeted extra slot directly from pending row
-    fireEvent.click(await screen.findByRole('button', { name: /Cấp suất bổ sung/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Allocate extra slot/i }));
     const grantModal = await screen.findByRole('dialog');
-    fireEvent.change(within(grantModal).getByLabelText(/Lý do cấp suất bổ sung/i), {
+    fireEvent.change(within(grantModal).getByLabelText(/Reason for allocating extra slot/i), {
       target: { value: 'Chuyển sang suất khách mời riêng để nhường ghế thường' },
     });
-    fireEvent.click(within(grantModal).getByRole('button', { name: 'Xác nhận cấp suất bổ sung' }));
+    fireEvent.click(within(grantModal).getByRole('button', { name: 'Confirm extra slot allocation' }));
 
     await waitFor(() => {
       expect(grantCalls).toEqual([
@@ -1632,17 +1632,17 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
     );
 
     expect(await screen.findByText('Hoang Thi E')).toBeInTheDocument();
-    expect(screen.getByText('Suất bổ sung riêng')).toBeInTheDocument();
-    expect(screen.getByText('Quá hạn xét duyệt')).toBeInTheDocument();
+    expect(screen.getByText('Targeted extra slot')).toBeInTheDocument();
+    expect(screen.getByText('Overdue for review')).toBeInTheDocument();
     expect(liveRender.container.querySelector('[style]')).toBeNull();
 
     // Revoke unused allocated extra slot via API-88
-    fireEvent.click(screen.getByRole('button', { name: /Thu hồi suất bổ sung/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Revoke extra slot/i }));
     const revokeModal = await screen.findByRole('dialog');
-    fireEvent.change(within(revokeModal).getByLabelText(/Lý do thu hồi suất bổ sung/i), {
+    fireEvent.change(within(revokeModal).getByLabelText(/Reason for revoking extra slot/i), {
       target: { value: 'Chuyển về hàng chờ xét duyệt chung' },
     });
-    fireEvent.click(within(revokeModal).getByRole('button', { name: 'Xác nhận thu hồi suất' }));
+    fireEvent.click(within(revokeModal).getByRole('button', { name: 'Confirm slot revocation' }));
 
     await waitFor(() => {
       expect(revokeCalls).toEqual([
@@ -1653,16 +1653,16 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       ]);
     });
 
-    // Clicking Phê duyệt đơn hits live 409 approval_priority_violation -> opens Priority Override modal
-    fireEvent.click(await screen.findByRole('button', { name: 'Phê duyệt đơn' }));
+    // Clicking Approve application hits live 409 approval_priority_violation -> opens Priority Override modal
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve application' }));
     const priorityModal = await screen.findByRole('dialog');
-    expect(within(priorityModal).getByText(/xếp hạng #2/i)).toBeInTheDocument();
+    expect(within(priorityModal).getByText(/rank #2/i)).toBeInTheDocument();
 
-    fireEvent.change(within(priorityModal).getByLabelText(/Lý do duyệt vượt thứ tự ưu tiên/i), {
+    fireEvent.change(within(priorityModal).getByLabelText(/Reason for approving out of priority order/i), {
       target: { value: 'Đã xác minh lịch trình ưu tiên của diễn giả khách mời' },
     });
     fireEvent.click(
-      within(priorityModal).getByRole('button', { name: 'Xác nhận phê duyệt vượt thứ tự' }),
+      within(priorityModal).getByRole('button', { name: 'Confirm out-of-order approval' }),
     );
 
     await waitFor(() => {
@@ -1687,15 +1687,15 @@ describe('v1.10 Waitlist Fairness, Capacity Adjustment & Targeted Extra Slots (T
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Đơn hết hạn xử lý')).toBeInTheDocument();
-    expect(screen.queryByText('Quá hạn xét duyệt')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Phê duyệt đơn' })).toBeDisabled();
+    expect(await screen.findByText('Application expired')).toBeInTheDocument();
+    expect(screen.queryByText('Overdue for review')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Approve application' })).toBeDisabled();
 
-    const rejectBox = screen.getByLabelText(/Lý do từ chối/i);
+    const rejectBox = screen.getByLabelText(/Rejection reason/i);
     fireEvent.change(rejectBox, {
       target: { value: 'Đóng hồ sơ tồn đọng sau khi sự kiện đã bắt đầu.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Từ chối đơn' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Reject application' }));
 
     await waitFor(() => {
       expect(rejectPayloads).toEqual([

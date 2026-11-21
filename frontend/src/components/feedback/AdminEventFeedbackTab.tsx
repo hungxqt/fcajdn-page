@@ -136,8 +136,8 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
     return (
       <Card>
         <EmptyState
-          title="Sự kiện đang ở trạng thái bản nháp"
-          description="Thống kê và danh sách đánh giá sẽ khả dụng sau khi sự kiện được công bố và kết thúc."
+          title="Event is a draft"
+          description="Statistics and feedback will be available after the event is published and completed."
         />
       </Card>
     );
@@ -151,16 +151,16 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
   return (
     <div className="flex flex-col gap-4">
       <Card>
-        <h2 className="section-title">Tổng quan đánh giá sự kiện</h2>
+        <h2 className="section-title">Event feedback overview</h2>
 
         {summaryLoading && !summary ? (
-          <LoadingState label="Đang tải thống kê đánh giá..." />
+          <LoadingState label="Loading feedback statistics…" />
         ) : summaryError ? (
           <Alert
             tone="destructive"
             action={
               <Button size="sm" variant="secondary" onClick={() => void loadSummary()}>
-                Thử lại
+                Try again
               </Button>
             }
           >
@@ -170,19 +170,19 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
           <div className="flex flex-col gap-5">
             <div className="grid-3">
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">Tỷ lệ phản hồi</div>
+                <div className="stat-label">Response rate</div>
                 <div className="stat-value">
                   {summary.overall.rating_count} / {summary.registered_attendee_count}
                 </div>
                 {responseRatePercent !== null ? (
                   <div className="text-xs text-subtle mt-1 tabular-nums">
-                    {responseRatePercent}% người tham dự đã xác nhận
+                    {responseRatePercent}% of confirmed attendees
                   </div>
                 ) : null}
               </div>
 
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">Điểm trung bình sự kiện</div>
+                <div className="stat-label">Average event rating</div>
                 <div className="stat-value">
                   {summary.overall.average_rating !== null
                     ? `${summary.overall.average_rating.toFixed(2)} / 5`
@@ -191,26 +191,26 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
               </div>
 
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">Số phiên được duyệt</div>
+                <div className="stat-label">Approved sessions</div>
                 <div className="stat-value">{summary.sessions.length}</div>
               </div>
             </div>
 
             <div>
               <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                Phân bố đánh giá chung (1–5 sao)
+                Overall rating distribution (1–5 stars)
               </div>
               <div className="feedback-dist-list">
                 {STAR_ROWS.map((starKey) => {
                   const count = summary.overall.distribution?.[starKey] ?? 0;
                   return (
                     <div key={starKey} className="feedback-dist-row">
-                      <span className="feedback-dist-label tabular-nums">{starKey} sao</span>
+                      <span className="feedback-dist-label tabular-nums">{starKey}-star</span>
                       <progress
                         className="feedback-progress"
                         value={count}
                         max={Math.max(summary.overall.rating_count, 1)}
-                        aria-label={`Phân bố ${starKey} sao: ${count} trên ${summary.overall.rating_count}`}
+                        aria-label={`Rating distribution, ${starKey} stars: ${count} of ${summary.overall.rating_count}`}
                       />
                       <span className="feedback-dist-count tabular-nums">{count}</span>
                     </div>
@@ -222,16 +222,16 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
             {summary.sessions.length > 0 ? (
               <div>
                 <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                  Thống kê theo từng phiên trình bày
+                  Statistics by session
                 </div>
                 <div className="table-wrap">
                   <table className="table">
                     <thead>
                       <tr>
-                        <th>Phiên trình bày</th>
-                        <th>Diễn giả</th>
-                        <th>Lượt đánh giá</th>
-                        <th>Điểm trung bình</th>
+                        <th>Session</th>
+                        <th>Speaker</th>
+                        <th>Ratings</th>
+                        <th>Average rating</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -243,7 +243,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                           <td className="tabular-nums">
                             {s.average_rating !== null
                               ? `${s.average_rating.toFixed(2)} / 5`
-                              : 'Chưa có đánh giá'}
+                              : 'No ratings yet'}
                           </td>
                         </tr>
                       ))}
@@ -260,7 +260,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <NativeSelect
-              aria-label="Phạm vi đánh giá"
+              aria-label="Feedback scope"
               className="w-auto"
               value={scope}
               onChange={(e) => {
@@ -272,13 +272,13 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                 setPage(1);
               }}
             >
-              <option value="event">Đánh giá chung sự kiện</option>
-              <option value="sessions">Đánh giá từng phiên</option>
+              <option value="event">Overall event feedback</option>
+              <option value="sessions">Session feedback</option>
             </NativeSelect>
 
             {scope === 'sessions' ? (
               <NativeSelect
-                aria-label="Lọc theo phiên trình bày"
+                aria-label="Filter by session"
                 className="w-auto"
                 value={selectedSubmissionId}
                 onChange={(e) => {
@@ -286,7 +286,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                   setPage(1);
                 }}
               >
-                <option value="">Tất cả phiên trình bày</option>
+                <option value="">All sessions</option>
                 {summary?.sessions.map((s) => (
                   <option key={s.submission_id} value={s.submission_id}>
                     {s.topic_title} — {s.speaker_name}
@@ -296,7 +296,7 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
             ) : null}
 
             <NativeSelect
-              aria-label="Lọc theo mức sao"
+              aria-label="Filter by star rating"
               className="w-auto"
               value={selectedRating}
               onChange={(e) => {
@@ -304,18 +304,18 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                 setPage(1);
               }}
             >
-              <option value="">Tất cả</option>
-              <option value="5">5 sao</option>
-              <option value="4">4 sao</option>
-              <option value="3">3 sao</option>
-              <option value="2">2 sao</option>
-              <option value="1">1 sao</option>
+              <option value="">All</option>
+              <option value="5">5 stars</option>
+              <option value="4">4 stars</option>
+              <option value="3">3 stars</option>
+              <option value="2">2 stars</option>
+              <option value="1">1 star</option>
             </NativeSelect>
           </div>
 
           {feedbackList ? (
             <span className="text-xs text-muted tabular-nums">
-              {feedbackList.meta.total_items} phản hồi
+              {feedbackList.meta.total_items} feedback entries
             </span>
           ) : null}
         </div>
@@ -326,18 +326,18 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
           tone="destructive"
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadFeedbackList()}>
-              Thử lại
+              Try again
             </Button>
           }
         >
           {listError}
         </Alert>
       ) : listLoading && !feedbackList ? (
-        <LoadingState label="Đang tải danh sách đánh giá..." />
+        <LoadingState label="Loading feedback…" />
       ) : !feedbackList || feedbackList.data.length === 0 ? (
         <EmptyState
-          title="Chưa có phản hồi nào trong mục này"
-          description="Thử thay đổi bộ lọc phạm vi, phiên trình bày hoặc mức sao."
+          title="No feedback yet"
+          description="Try changing the scope, session, or star filter."
         />
       ) : (
         <>
@@ -345,11 +345,11 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
             <table className="table">
               <thead>
                 <tr>
-                  <th>Người tham dự</th>
-                  {scope === 'sessions' ? <th>Phiên trình bày</th> : null}
-                  <th>Mức đánh giá</th>
-                  <th>Nhận xét</th>
-                  <th>Thời gian</th>
+                  <th>Attendee</th>
+                  {scope === 'sessions' ? <th>Session</th> : null}
+                  <th>Rating</th>
+                  <th>Comment</th>
+                  <th>Time</th>
                 </tr>
               </thead>
               <tbody>
@@ -378,14 +378,14 @@ export function AdminEventFeedbackTab({ eventId, eventStatus }: AdminEventFeedba
                     <td>
                       <Badge tone="ink" className="tabular-nums">
                         <Star size={12} aria-hidden="true" />
-                        <span>{item.rating}/5 sao</span>
+                        <span>{item.rating}/5 stars</span>
                       </Badge>
                     </td>
                     <td className="pre-wrap-break">
                       {item.comment ? (
                         item.comment
                       ) : (
-                        <span className="text-subtle">Không có nhận xét</span>
+                        <span className="text-subtle">No comment</span>
                       )}
                     </td>
                     <td className="text-xs text-muted tabular-nums">

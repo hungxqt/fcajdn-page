@@ -32,7 +32,7 @@ describe('HomeUpcomingTicket', () => {
     auth.user = { id: 'user-1' };
     api.apiFetch.mockReset().mockResolvedValue({ data: [registration(24)], meta: {} });
     render(<MemoryRouter><HomeUpcomingTicket /></MemoryRouter>);
-    expect(await screen.findByRole('link', { name: /Mở vé QR/ })).toHaveAttribute(
+    expect(await screen.findByRole('link', { name: /View QR ticket/ })).toHaveAttribute(
       'href',
       '/me/participations/reg-1/ticket',
     );

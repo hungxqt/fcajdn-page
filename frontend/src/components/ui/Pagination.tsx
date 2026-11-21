@@ -15,10 +15,10 @@ export function Pagination({
   return (
     <nav
       className="flex items-center justify-between gap-3 mt-6 flex-wrap"
-      aria-label="Phân trang"
+      aria-label="Pagination"
     >
       <span className="text-sm text-subtle tabular-nums">
-        Trang {meta.page} / {meta.total_pages} · Tổng {meta.total_items} mục
+        Page {meta.page} of {meta.total_pages} · {meta.total_items} total items
       </span>
       <div className="flex items-center gap-2">
         <Button
@@ -28,7 +28,7 @@ export function Pagination({
           onClick={() => onPageChange(meta.page - 1)}
         >
           <ChevronLeft size={15} />
-          Trước
+          Previous
         </Button>
         <Button
           variant="outline"
@@ -36,7 +36,7 @@ export function Pagination({
           disabled={meta.page >= meta.total_pages}
           onClick={() => onPageChange(meta.page + 1)}
         >
-          Sau
+          Next
           <ChevronRight size={15} />
         </Button>
       </div>

@@ -30,7 +30,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
     try {
       const response = await getProgramSharedSlideDownloadUrl(eventId, item.submission_id);
       const url = extractPresignedDownloadUrl(response);
-      if (!url) throw new Error('Không nhận được liên kết tải tài liệu từ máy chủ.');
+      if (!url) throw new Error('The server did not return a presentation materials download link.');
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (downloadError) {
       setSlideErrors((current) => ({
@@ -45,7 +45,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
 
   if (loading && !program) {
     return (
-      <div className="ui-flex ui-flex-col ui-gap-4" aria-label="Đang tải chương trình">
+      <div className="ui-flex ui-flex-col ui-gap-4" aria-label="Loading agenda">
         {[0, 1].map((item) => (
           <div key={item} className="h-32 animate-pulse rounded-md bg-surface-muted motion-reduce:animate-none" />
         ))}
@@ -58,14 +58,14 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
       <Alert tone="destructive">
         <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
           <span>{error}</span>
-          <Button variant="outline" size="sm" onClick={onRetry}>Tải lại</Button>
+          <Button variant="outline" size="sm" onClick={onRetry}>Reload</Button>
         </div>
       </Alert>
     );
   }
 
   if (!program || program.data.length === 0) {
-    return <p className="ui-m-0 text-text-muted">Chương trình sẽ được cập nhật.</p>;
+    return <p className="ui-m-0 text-text-muted">The agenda will be announced soon.</p>;
   }
 
   return (
@@ -73,7 +73,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
       {program.data.map((item) => {
         const time = item.session_starts_at && item.session_ends_at
           ? formatSessionTimeSlot(item.session_starts_at, item.session_ends_at, true)
-          : 'Chưa xếp khung giờ';
+          : 'Time not scheduled';
         return (
           <li key={item.submission_id}>
             <Card className="ui-flex ui-flex-col ui-gap-4">
@@ -85,7 +85,7 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
                   <Badge tone="outline"><MapPin className="size-3" aria-hidden="true" />{item.session_room}</Badge>
                 ) : null}
                 {item.estimated_duration_minutes ? (
-                  <Badge tone="neutral">{item.estimated_duration_minutes} phút</Badge>
+                  <Badge tone="neutral">{item.estimated_duration_minutes} min</Badge>
                 ) : null}
               </div>
               <div>
@@ -105,9 +105,9 @@ export function AgendaList({ eventId, program, loading, error, onRetry }: Agenda
                     onClick={() => void downloadSlide(item)}
                   >
                     <Download className="size-ext-16" aria-hidden="true" />
-                    Tải tài liệu ({item.shared_slide.file_kind.toUpperCase()} · {formatFileSize(item.shared_slide.size_bytes)})
+                    Download materials ({item.shared_slide.file_kind.toUpperCase()} · {formatFileSize(item.shared_slide.size_bytes)})
                   </Button>
-                ) : <p className="ui-m-0 text-sm text-text-muted">Tài liệu trình bày dành cho người tham dự đã xác nhận</p>
+                ) : <p className="ui-m-0 text-sm text-text-muted">Presentation materials are available to confirmed attendees</p>
               ) : null}
               {slideErrors[item.submission_id] ? <Alert tone="destructive">{slideErrors[item.submission_id]}</Alert> : null}
             </Card>

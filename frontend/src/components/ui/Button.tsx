@@ -109,7 +109,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
             aria-hidden="true"
           />
           <span className="invisible">{children}</span>
-          <span className="sr-only">Đang xử lý</span>
+          <span className="sr-only">Processing</span>
         </>
       ) : (
         children

@@ -51,7 +51,7 @@ export function AvatarEditorAlerts({
             phase === 'needs_reconciliation' && unresolvedAttemptId ? (
               <Button size="sm" variant="outline" onClick={() => onReconcile(unresolvedAttemptId)}>
                 <RefreshCw size={14} aria-hidden="true" />
-                Kiểm tra lại
+                Check again
               </Button>
             ) : otherPendingAttempt ? (
               <Button
@@ -60,7 +60,7 @@ export function AvatarEditorAlerts({
                 loading={cancellingOther}
                 onClick={onAbandonOtherPending}
               >
-                Hủy lần tải đang chờ
+                Cancel pending upload
               </Button>
             ) : canImmediateRetry && selectedFile ? (
               <Button
@@ -69,7 +69,7 @@ export function AvatarEditorAlerts({
                 disabled={isBusy || blockedByReconciliation || retryCountdown > 0}
                 onClick={onRetryUpload}
               >
-                Thử lại ngay
+                Try again now
               </Button>
             ) : undefined
           }
@@ -77,12 +77,12 @@ export function AvatarEditorAlerts({
           <div id="avatar-editor-error">{errorMsg}</div>
           {otherPendingAttempt?.upload_expires_at ? (
             <div className="text-xs mt-1">
-              Hết hạn chờ lúc: {formatEventDateTime(otherPendingAttempt.upload_expires_at)}
+              Pending upload expires at: {formatEventDateTime(otherPendingAttempt.upload_expires_at)}
             </div>
           ) : null}
           {retryCountdown > 0 ? (
             <div className="text-xs mt-1 tabular-nums">
-              Vui lòng chờ {retryCountdown} giây trước khi thử lại.
+              Wait {retryCountdown} seconds before trying again.
             </div>
           ) : null}
         </Alert>

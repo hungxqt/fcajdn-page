@@ -22,7 +22,7 @@ export const QRCodePanel = forwardRef<SVGSVGElement, { value: string; ticketId: 
             bgColor={qrStyle.background}
             fgColor={qrStyle.foreground}
             role="img"
-            aria-label={`Mã QR vé ${ticketId}`}
+            aria-label={`Ticket QR code ${ticketId}`}
             className="block size-ext-188"
           />
         ) : null}

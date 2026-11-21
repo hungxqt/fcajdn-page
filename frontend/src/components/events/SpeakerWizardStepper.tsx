@@ -28,7 +28,7 @@ const EMPTY_DRAFT: DraftState = {
 };
 
 function formatDeadline(value: string | null): string {
-  if (!value) return 'khi sự kiện bắt đầu';
+  if (!value) return 'when the event starts';
   return new Intl.DateTimeFormat('en-US', {
     timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric',
     hour: '2-digit', minute: '2-digit', hour12: false,
@@ -79,10 +79,10 @@ export function SpeakerWizardStepper({
       const time = new Intl.DateTimeFormat('en-US', {
         timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hour12: false,
       }).format(new Date());
-      setSaveStatus(`Đã lưu nháp lúc ${time} GMT+7`);
+      setSaveStatus(`Draft saved at ${time} GMT+7`);
       setSaveFailed(false);
     } catch {
-      setSaveStatus('Không thể lưu nháp trên thiết bị này. Hãy sao chép nội dung trước khi rời trang.');
+      setSaveStatus('Could not save the draft on this device. Copy your content before leaving this page.');
       setSaveFailed(true);
     }
   };
@@ -97,21 +97,21 @@ export function SpeakerWizardStepper({
   const validate = (targetStep = step): Record<string, string> => {
     const errors: Record<string, string> = {};
     if (targetStep === 1 || targetStep === 3) {
-      if (draft.topic_title.trim().length < 3 || draft.topic_title.trim().length > 200) errors.topic_title = 'Tên chủ đề cần từ 3 đến 200 ký tự.';
-      if (draft.topic_description.trim().length > 5000) errors.topic_description = 'Mô tả chủ đề tối đa 5000 ký tự.';
+      if (draft.topic_title.trim().length < 3 || draft.topic_title.trim().length > 200) errors.topic_title = 'Topic title must be between 3 and 200 characters.';
+      if (draft.topic_description.trim().length > 5000) errors.topic_description = 'Topic description must be no more than 5,000 characters.';
       if (parsedTags.error) errors.tagsRaw = parsedTags.error;
       const duration = Number(draft.estimated_duration_minutes);
-      if (draft.estimated_duration_minutes && (!Number.isInteger(duration) || duration < 5 || duration > 480)) errors.estimated_duration_minutes = 'Thời lượng phải từ 5 đến 480 phút.';
+      if (draft.estimated_duration_minutes && (!Number.isInteger(duration) || duration < 5 || duration > 480)) errors.estimated_duration_minutes = 'Duration must be between 5 and 480 minutes.';
     }
     if (targetStep === 2 || targetStep === 3) {
-      if (draft.speaker_bio.trim().length > 2000) errors.speaker_bio = 'Hồ sơ diễn giả tối đa 2000 ký tự.';
+      if (draft.speaker_bio.trim().length > 2000) errors.speaker_bio = 'Speaker bio must be no more than 2,000 characters.';
       if (draft.attendee_fallback_requested) {
         const fallbackError = validateRegistrationReason(draft.attendee_fallback_reason);
         if (fallbackError) errors.attendee_fallback_reason = fallbackError;
       }
     }
-    if ((targetStep === 3) && draft.notes_to_admin.trim().length > 2000) errors.notes_to_admin = 'Ghi chú tối đa 2000 ký tự.';
-    if (targetStep === 3 && !consent) errors.consent = 'Bạn cần xác nhận trước khi gửi đề xuất.';
+    if ((targetStep === 3) && draft.notes_to_admin.trim().length > 2000) errors.notes_to_admin = 'Notes must be no more than 2,000 characters.';
+    if (targetStep === 3 && !consent) errors.consent = 'Confirm the information before submitting your proposal.';
     return errors;
   };
 
@@ -148,7 +148,7 @@ export function SpeakerWizardStepper({
 
   const copyDraft = async () => {
     const text = [draft.topic_title, draft.topic_description, draft.speaker_bio, draft.tagsRaw, draft.notes_to_admin].filter(Boolean).join('\n\n');
-    try { await navigator.clipboard.writeText(text); setSaveStatus('Đã sao chép nháp.'); } catch { setSaveStatus('Không thể sao chép tự động. Hãy chọn và sao chép nội dung trong biểu mẫu.'); }
+    try { await navigator.clipboard.writeText(text); setSaveStatus('Draft copied.'); } catch { setSaveStatus('Could not copy automatically. Select and copy the form content.'); }
   };
 
   const errors = { ...fieldErrors, ...localErrors };
@@ -156,55 +156,55 @@ export function SpeakerWizardStepper({
     <form className="ui-flex ui-flex-col ui-gap-6" onSubmit={submit} noValidate>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3 border-b border-border-hairline pb-5">
         <div>
-          <p className="ui-m-0 font-mono text-sm font-medium tabular-nums">Bước {step}/3</p>
+          <p className="ui-m-0 font-mono text-sm font-medium tabular-nums">Step {step}/3</p>
           <h2 className="ui-mt-2 ui-m-0 text-lg font-semibold text-text-strong">
-            {step === 1 ? 'Nội dung bài nói' : step === 2 ? 'Hồ sơ diễn giả' : 'Xác nhận'}
+            {step === 1 ? 'Talk content' : step === 2 ? 'Speaker profile' : 'Confirm'}
           </h2>
         </div>
-        <Button variant="outline" size="sm" onClick={saveDraft}><Save className="size-ext-16" aria-hidden="true" />Lưu nháp</Button>
+        <Button variant="outline" size="sm" onClick={saveDraft}><Save className="size-ext-16" aria-hidden="true" />Save draft</Button>
       </div>
 
       <p className="ui-m-0 font-mono text-sm tabular-nums text-text-muted">
-        {deadline ? `Nhận đề xuất đến ${formatDeadline(deadline)} GMT+7` : 'Nhận đề xuất đến khi sự kiện bắt đầu.'}
+        {deadline ? `Proposals accepted until ${formatDeadline(deadline)} GMT+7` : 'Proposals accepted until the event starts.'}
       </p>
-      {isClosed ? <Alert tone="destructive">Đợt nhận đề xuất đã đóng. Bạn vẫn có thể đọc và sao chép bản nháp.</Alert> : null}
+      {isClosed ? <Alert tone="destructive">The call for proposals is closed. You can still read and copy your draft.</Alert> : null}
       {formError ? <Alert tone="destructive">{formError}</Alert> : null}
       <p className={`ui-m-0 text-sm ${saveFailed ? 'text-status-error-text' : 'text-text-muted'}`} role="status" aria-live="polite">{saveStatus}</p>
-      {saveFailed ? <Button variant="outline" size="sm" className="self-start" onClick={() => void copyDraft()}><Copy className="size-ext-16" aria-hidden="true" />Sao chép nháp</Button> : null}
+      {saveFailed ? <Button variant="outline" size="sm" className="self-start" onClick={() => void copyDraft()}><Copy className="size-ext-16" aria-hidden="true" />Copy draft</Button> : null}
 
       {step === 1 ? (
         <div className="ui-flex ui-flex-col ui-gap-4">
-          <TextInput id="topic_title" label="Tiêu đề chủ đề" required value={draft.topic_title} onBlur={() => setLocalErrors(validate(1))} onChange={(event) => update('topic_title', event.target.value)} error={errors.topic_title} />
-          <TextareaField id="topic_description" label="Mô tả nội dung bài chia sẻ" rows={7} maxLength={5000} value={draft.topic_description} onChange={(event) => update('topic_description', event.target.value)} error={errors.topic_description} />
-          <TextInput id="tagsRaw" label="Thẻ chủ đề" placeholder="cloud, ai, serverless" value={draft.tagsRaw} onChange={(event) => update('tagsRaw', event.target.value)} error={errors.tagsRaw} />
-          <TextInput id="estimated_duration_minutes" type="number" min={5} max={480} label="Thời lượng dự kiến (phút)" value={draft.estimated_duration_minutes} onChange={(event) => update('estimated_duration_minutes', event.target.value)} error={errors.estimated_duration_minutes} />
+          <TextInput id="topic_title" label="Topic title" required value={draft.topic_title} onBlur={() => setLocalErrors(validate(1))} onChange={(event) => update('topic_title', event.target.value)} error={errors.topic_title} />
+          <TextareaField id="topic_description" label="Talk description" rows={7} maxLength={5000} value={draft.topic_description} onChange={(event) => update('topic_description', event.target.value)} error={errors.topic_description} />
+          <TextInput id="tagsRaw" label="Topic tags" placeholder="cloud, ai, serverless" value={draft.tagsRaw} onChange={(event) => update('tagsRaw', event.target.value)} error={errors.tagsRaw} />
+          <TextInput id="estimated_duration_minutes" type="number" min={5} max={480} label="Estimated duration (minutes)" value={draft.estimated_duration_minutes} onChange={(event) => update('estimated_duration_minutes', event.target.value)} error={errors.estimated_duration_minutes} />
         </div>
       ) : step === 2 ? (
         <div className="ui-flex ui-flex-col ui-gap-4">
-          <TextareaField id="speaker_bio" label="Giới thiệu diễn giả" rows={6} maxLength={2000} value={draft.speaker_bio} onChange={(event) => update('speaker_bio', event.target.value)} error={errors.speaker_bio} />
+          <TextareaField id="speaker_bio" label="Speaker bio" rows={6} maxLength={2000} value={draft.speaker_bio} onChange={(event) => update('speaker_bio', event.target.value)} error={errors.speaker_bio} />
           <Card compact className="ui-flex ui-flex-col ui-gap-4">
-            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="speaker_share_slides" checked={draft.speaker_share_slides} onChange={(event) => update('speaker_share_slides', event.target.checked)} /><Label htmlFor="speaker_share_slides">Cho phép chia sẻ slide với người tham dự đã xác nhận</Label></div>
-            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="attendee_fallback_requested" checked={draft.attendee_fallback_requested} disabled={!registrationOpen} onChange={(event) => update('attendee_fallback_requested', event.target.checked)} /><Label htmlFor="attendee_fallback_requested">Đăng ký tham dự dự phòng nếu bài nói của tôi bị từ chối</Label></div>
-            {!registrationOpen ? <p className="ui-m-0 text-sm text-text-muted">Cổng đăng ký tham dự đã đóng nên không thể chọn dự phòng.</p> : null}
-            {draft.attendee_fallback_requested ? <TextareaField id="attendee_fallback_reason" label="Lý do tham dự dự phòng" required rows={3} value={draft.attendee_fallback_reason} onChange={(event) => update('attendee_fallback_reason', event.target.value)} error={errors.attendee_fallback_reason} /> : null}
+            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="speaker_share_slides" checked={draft.speaker_share_slides} onChange={(event) => update('speaker_share_slides', event.target.checked)} /><Label htmlFor="speaker_share_slides">Share slides with confirmed attendees</Label></div>
+            <div className="ui-flex ui-items-start ui-gap-3"><Input type="checkbox" className="size-7 min-w-7 shrink-0 p-0 w-auto accent-action-primary" id="attendee_fallback_requested" checked={draft.attendee_fallback_requested} disabled={!registrationOpen} onChange={(event) => update('attendee_fallback_requested', event.target.checked)} /><Label htmlFor="attendee_fallback_requested">Request attendee fallback if my talk is rejected</Label></div>
+            {!registrationOpen ? <p className="ui-m-0 text-sm text-text-muted">Registration is closed, so attendee fallback is unavailable.</p> : null}
+            {draft.attendee_fallback_requested ? <TextareaField id="attendee_fallback_reason" label="Attendee fallback reason" required rows={3} value={draft.attendee_fallback_reason} onChange={(event) => update('attendee_fallback_reason', event.target.value)} error={errors.attendee_fallback_reason} /> : null}
           </Card>
         </div>
       ) : (
         <div className="ui-flex ui-flex-col ui-gap-4">
           <Card compact className="ui-flex ui-flex-col ui-gap-3">
-            <p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-medium"><Check className="size-ext-16" aria-hidden="true" />Kiểm tra trước khi gửi</p>
+            <p className="ui-m-0 ui-flex ui-items-center ui-gap-2 font-medium"><Check className="size-ext-16" aria-hidden="true" />Review before submitting</p>
             <dl className="ui-m-0 grid ui-gap-3 text-sm">
-              <div><dt className="font-medium">Chủ đề</dt><dd className="ui-m-0 break-words text-text-muted">{draft.topic_title || 'Chưa nhập'}</dd></div>
-              <div><dt className="font-medium">Mô tả</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.topic_description || 'Không có'}</dd></div>
-              <div><dt className="font-medium">Thẻ</dt><dd className="ui-m-0 break-words text-text-muted">{parsedTags.tags.join(', ') || 'Không có'}</dd></div>
-              <div><dt className="font-medium">Thời lượng</dt><dd className="ui-m-0 text-text-muted">{draft.estimated_duration_minutes ? `${draft.estimated_duration_minutes} phút` : 'Chưa chọn'}</dd></div>
-              <div><dt className="font-medium">Hồ sơ diễn giả</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.speaker_bio || 'Không có'}</dd></div>
-              <div><dt className="font-medium">Chia sẻ slide</dt><dd className="ui-m-0 text-text-muted">{draft.speaker_share_slides ? 'Có' : 'Không'}</dd></div>
-              <div><dt className="font-medium">Tham dự dự phòng</dt><dd className="ui-m-0 text-text-muted">{draft.attendee_fallback_requested ? `Có — ${draft.attendee_fallback_reason}` : 'Không'}</dd></div>
-              <div><dt className="font-medium">Ghi chú cho ban tổ chức</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.notes_to_admin || 'Không có'}</dd></div>
+              <div><dt className="font-medium">Topic</dt><dd className="ui-m-0 break-words text-text-muted">{draft.topic_title || 'Not entered'}</dd></div>
+              <div><dt className="font-medium">Description</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.topic_description || 'None'}</dd></div>
+              <div><dt className="font-medium">Tags</dt><dd className="ui-m-0 break-words text-text-muted">{parsedTags.tags.join(', ') || 'None'}</dd></div>
+              <div><dt className="font-medium">Duration</dt><dd className="ui-m-0 text-text-muted">{draft.estimated_duration_minutes ? `${draft.estimated_duration_minutes} min` : 'Not selected'}</dd></div>
+              <div><dt className="font-medium">Speaker profile</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.speaker_bio || 'None'}</dd></div>
+              <div><dt className="font-medium">Share slides</dt><dd className="ui-m-0 text-text-muted">{draft.speaker_share_slides ? 'Yes' : 'No'}</dd></div>
+              <div><dt className="font-medium">Attendee fallback</dt><dd className="ui-m-0 text-text-muted">{draft.attendee_fallback_requested ? `Yes — ${draft.attendee_fallback_reason}` : 'No'}</dd></div>
+              <div><dt className="font-medium">Notes to organizers</dt><dd className="ui-m-0 whitespace-pre-wrap break-words text-text-muted">{draft.notes_to_admin || 'None'}</dd></div>
             </dl>
           </Card>
-          <TextareaField id="notes_to_admin" label="Ghi chú cho ban tổ chức (không bắt buộc)" rows={4} maxLength={2000} value={draft.notes_to_admin} onChange={(event) => update('notes_to_admin', event.target.value)} error={errors.notes_to_admin} />
+          <TextareaField id="notes_to_admin" label="Notes to organizers (optional)" rows={4} maxLength={2000} value={draft.notes_to_admin} onChange={(event) => update('notes_to_admin', event.target.value)} error={errors.notes_to_admin} />
           <div className="ui-flex ui-flex-col ui-gap-1">
             <div className="ui-flex ui-items-start ui-gap-3">
               <Input
@@ -219,7 +219,7 @@ export function SpeakerWizardStepper({
                   setLocalErrors((current) => { const next = { ...current }; delete next.consent; return next; });
                 }}
               />
-              <Label htmlFor="consent">Tôi xác nhận nội dung trên là chính xác và đồng ý để ban tổ chức xét duyệt.</Label>
+              <Label htmlFor="consent">I confirm that this information is accurate and agree to organizer review.</Label>
             </div>
             {attemptedSubmit && errors.consent ? <p id="consent-error" className="ui-m-0 text-sm font-medium text-status-error-text" role="alert">{errors.consent}</p> : null}
           </div>
@@ -227,8 +227,8 @@ export function SpeakerWizardStepper({
       )}
 
       <div className="ui-flex ui-flex-wrap ui-justify-between ui-gap-3 border-t border-border-hairline pt-5">
-        <Button size="lg" variant="secondary" onClick={step === 1 ? onCancel : () => setStep((current) => current - 1)}>{step === 1 ? 'Hủy' : 'Quay lại'}</Button>
-        {step < 3 ? <Button size="lg" onClick={continueStep}>Tiếp tục</Button> : <Button size="lg" type="submit" loading={submitting} disabled={isClosed} aria-disabled={isClosed || undefined}>Gửi đề xuất</Button>}
+        <Button size="lg" variant="secondary" onClick={step === 1 ? onCancel : () => setStep((current) => current - 1)}>{step === 1 ? 'Cancel' : 'Back'}</Button>
+        {step < 3 ? <Button size="lg" onClick={continueStep}>Continue</Button> : <Button size="lg" type="submit" loading={submitting} disabled={isClosed} aria-disabled={isClosed || undefined}>Submit a talk</Button>}
       </div>
     </form>
   );
