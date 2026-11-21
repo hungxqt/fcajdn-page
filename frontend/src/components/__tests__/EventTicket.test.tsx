@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import QrScanner from 'qr-scanner';
 import { AppRoutes } from '../../App';
@@ -195,12 +195,16 @@ async function decodeRenderedQrSvgWithQrScanner(svg: SVGElement): Promise<string
 
 describe('Participant Ticket UI (Task 4)', () => {
   beforeEach(() => {
+    document.documentElement.style.setProperty('--color-surface-base', '#ffffff');
+    document.documentElement.style.setProperty('--color-surface-inverse', '#000000');
     clearSession();
     localStorage.clear();
     sessionStorage.clear();
   });
 
   afterEach(() => {
+    document.documentElement.style.removeProperty('--color-surface-base');
+    document.documentElement.style.removeProperty('--color-surface-inverse');
     vi.restoreAllMocks();
     clearSession();
     localStorage.clear();
@@ -218,13 +222,12 @@ describe('Participant Ticket UI (Task 4)', () => {
     expect(screen.getByText('Nguyễn Văn An')).toBeInTheDocument();
     expect(screen.getByText('Người tham dự')).toBeInTheDocument();
     expect(screen.getByText('Community Rust & React Sharing')).toBeInTheDocument();
-    expect(screen.getByText('0012-9C10-BD63-E084-52AC')).toBeInTheDocument();
-    expect(container.querySelectorAll('[style]')).toHaveLength(0);
+    expect(screen.getByLabelText('Mã vé 0012 9C10 BD63 E084 52AC')).toBeInTheDocument();
+    expect(container.querySelector('[style]')).toBeNull();
 
-    const qrImg = screen.getByRole('img', { name: 'Mã QR check-in' });
+    const qrImg = screen.getByRole('img', { name: 'Mã QR vé 00129C10BD63E08452AC' });
     expect(qrImg.tagName.toLowerCase()).toBe('svg');
-    expect(qrImg.getAttribute('width')).toBe('240');
-    expect(qrImg.getAttribute('height')).toBe('240');
+    expect(qrImg).toHaveClass('size-ext-188');
 
     const decoded = await decodeRenderedQrSvgWithQrScanner(qrImg as unknown as SVGElement);
     expect(decoded).toBe('EH1:00129C10BD63E08452AC');
@@ -241,7 +244,7 @@ describe('Participant Ticket UI (Task 4)', () => {
     );
     expect(screen.getByText('Trần Diễn Giả')).toBeInTheDocument();
     expect(screen.getByText('Diễn giả')).toBeInTheDocument();
-    expect(screen.getByText(/Đã check-in lúc/i)).toBeInTheDocument();
+    expect(screen.getByText(/Check-in lúc/i)).toBeInTheDocument();
   });
 
   it('hides QR for ineligible tickets while preserving grouped ticket ID and attendance history', () => {
@@ -257,11 +260,11 @@ describe('Participant Ticket UI (Task 4)', () => {
       </MemoryRouter>,
     );
 
-    expect(screen.queryByRole('img', { name: 'Mã QR check-in' })).toBeNull();
-    expect(screen.getByText('Vé không còn hiệu lực')).toBeInTheDocument();
-    expect(screen.getByText(/Sự kiện đã bị hủy/i)).toBeInTheDocument();
-    expect(screen.getByText('0012-9C10-BD63-E084-52AC')).toBeInTheDocument();
-    expect(screen.getByText(/Đã check-in lúc/i)).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Mã QR vé 00129C10BD63E08452AC' })).toBeNull();
+    expect(screen.getByText('Đã check-in')).toBeInTheDocument();
+    expect(screen.getByText('Sự kiện đã bị hủy nên vé không còn hiệu lực check-in.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Mã vé 0012 9C10 BD63 E084 52AC')).toBeInTheDocument();
+    expect(screen.getByText(/Check-in lúc/i)).toBeInTheDocument();
   });
 
   it('copies the grouped ticket ID preserving leading zeroes and announces status', async () => {
@@ -280,7 +283,7 @@ describe('Participant Ticket UI (Task 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Sao chép mã vé/i }));
 
     await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith('0012-9C10-BD63-E084-52AC');
+      expect(writeText).toHaveBeenCalledWith('0012 9C10 BD63 E084 52AC');
     });
     expect(await screen.findByRole('status')).toHaveTextContent(/Đã sao chép mã vé/i);
   });
@@ -445,9 +448,13 @@ describe('Participant Ticket UI (Task 4)', () => {
       'href',
       '/me/participations/part-att-ok/ticket',
     );
-    expect(screen.queryByRole('img', { name: 'Mã QR check-in' })).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Mã QR vé 00129C10BD63E08452AC' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('tab', { name: /Đề xuất diễn giả/i }));
+    const participationNavigation = screen.getByRole('navigation', { name: 'Nội dung tham gia' });
+    const submissionsLink = within(participationNavigation).getByRole('link', { name: /Bài nộp/i });
+    expect(submissionsLink).not.toHaveAttribute('aria-current');
+    fireEvent.click(submissionsLink);
+    expect(within(participationNavigation).getByRole('link', { name: /Bài nộp/i })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByText('Approved Rust Talk')).toBeInTheDocument();
     expect(screen.getByText('Pending Rust Talk')).toBeInTheDocument();
 
@@ -550,7 +557,7 @@ describe('Participant Ticket UI (Task 4)', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText(/Chưa cấp vé tham dự/i)).toBeInTheDocument();
-    expect(screen.queryByRole('img', { name: 'Mã QR check-in' })).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Mã QR vé 00129C10BD63E08452AC' })).toBeNull();
     pendingView.unmount();
 
     // 2. Another owner's participation -> 404 error, no ticket
@@ -564,7 +571,7 @@ describe('Participant Ticket UI (Task 4)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /Không tìm thấy|không có quyền/i,
     );
-    expect(screen.queryByText('0012-9C10-BD63-E084-52AC')).toBeNull();
+    expect(screen.queryByLabelText('Mã vé 0012 9C10 BD63 E084 52AC')).toBeNull();
     otherView.unmount();
 
     // 3. Valid ticket -> revalidates on visibility restore, never persists in storage, clears on logout
@@ -576,7 +583,7 @@ describe('Participant Ticket UI (Task 4)', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('0012-9C10-BD63-E084-52AC')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Mã vé 0012 9C10 BD63 E084 52AC')).toBeInTheDocument();
     expect(ticketFetches).toBe(1);
 
     // Verify ticket code & QR payload are never stored in web storage
@@ -599,15 +606,15 @@ describe('Participant Ticket UI (Task 4)', () => {
     await waitFor(() => {
       expect(ticketFetches).toBe(2);
     });
-    expect(await screen.findByText(/Đã check-in lúc/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Check-in lúc/i)).toBeInTheDocument();
 
     // Logout clears ticket immediately through the account menu.
     const accountMenu = screen.getByRole('button', { name: 'Mở menu tài khoản' });
     fireEvent.pointerDown(accountMenu, { button: 0, ctrlKey: false });
     fireEvent.click(await screen.findByRole('menuitem', { name: /Đăng xuất/i }));
     await waitFor(() => {
-      expect(screen.queryByText('0012-9C10-BD63-E084-52AC')).toBeNull();
-      expect(screen.queryByRole('img', { name: 'Mã QR check-in' })).toBeNull();
+      expect(screen.queryByLabelText('Mã vé 0012 9C10 BD63 E084 52AC')).toBeNull();
+      expect(screen.queryByRole('img', { name: 'Mã QR vé 00129C10BD63E08452AC' })).toBeNull();
     });
     validView.unmount();
     expect(signals.length).toBeGreaterThan(0);

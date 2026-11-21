@@ -1,7 +1,8 @@
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { AppShell } from './components/layout/AppShell';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
+import { HomePage } from './pages/public/HomePage';
 import { EventsDiscoveryPage } from './pages/public/EventsDiscoveryPage';
 import { EventDetailPage } from './pages/public/EventDetailPage';
 import { UnsubscribePage } from './pages/public/UnsubscribePage';
@@ -41,7 +42,7 @@ export function AppRoutes() {
   return (
     <AppShell>
       <Routes>
-        <Route path="/" element={<Navigate to="/events" replace />} />
+        <Route path="/" element={<HomePage />} />
         <Route path="/events" element={<EventsDiscoveryPage />} />
         <Route path="/events/:eventId" element={<EventDetailPage />} />
 

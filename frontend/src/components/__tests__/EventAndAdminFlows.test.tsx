@@ -122,21 +122,18 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
       expect(screen.getByText('Rust Conf Vietnam')).toBeInTheDocument();
     });
 
-    const registerBtn = screen.getByRole('button', { name: /Đăng ký tham dự/i });
+    const registerBtn = screen.getAllByRole('button', { name: /^Đăng ký$/i })[0];
     fireEvent.click(registerBtn);
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    const reasonInput = await screen.findByLabelText(/Lý do tham gia/i);
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi muốn tham dự để học hỏi về kiến trúc hệ thống.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi đơn đăng ký/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Gửi đăng ký/i }));
 
     await waitFor(() => {
       expect(screen.getByText(/chỉ có thể tham gia với một vai trò/i)).toBeInTheDocument();
     });
-
-    const programTab = screen.getByRole('tab', { name: /Chương trình & Diễn giả/i });
-    fireEvent.click(programTab);
 
     await waitFor(() => {
       expect(screen.getByText('Async Rust Internals')).toBeInTheDocument();

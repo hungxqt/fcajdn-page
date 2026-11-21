@@ -2,31 +2,19 @@ import { useState, type FormEvent } from 'react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import { TextareaField } from '../ui/FormFields';
-import {
-  countChars,
-  REGISTRATION_REASON_MAX,
-  REGISTRATION_REASON_MIN,
-  validateRegistrationReason,
-} from '../../lib/validation';
+import { TextareaField, TextInput } from '../ui/FormFields';
+import { countChars, REGISTRATION_REASON_MAX, REGISTRATION_REASON_MIN, validateRegistrationReason } from '../../lib/validation';
 import { WAITLIST_NOTICE } from '../../lib/format';
+import type { UserView } from '../../types/api';
 
 export function RegistrationApplicationModal({
-  open,
-  eventTitle,
-  isReapply = false,
-  mode = 'apply',
-  notice = null,
-  submitting,
-  formError,
-  fieldErrors,
-  onClose,
-  onSubmit,
+  open, eventTitle, user, isReapply = false, mode = 'apply', notice = null,
+  submitting, formError, fieldErrors, onClose, onSubmit,
 }: {
   open: boolean;
   eventTitle: string;
+  user: UserView;
   isReapply?: boolean;
-  /** v1.7: `waitlist` submits to API-65 instead of API-17; the typed reason is kept. */
   mode?: 'apply' | 'waitlist';
   notice?: string | null;
   submitting: boolean;
@@ -37,17 +25,16 @@ export function RegistrationApplicationModal({
 }) {
   const [reason, setReason] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
-
   if (!open) return null;
 
   const trimmedLength = countChars(reason.trim());
   const reasonError = localError ?? fieldErrors.reason;
-
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    const err = validateRegistrationReason(reason);
-    if (err) {
-      setLocalError(err);
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
+    const error = validateRegistrationReason(reason);
+    if (error) {
+      setLocalError(error);
+      document.getElementById('registration-reason')?.focus();
       return;
     }
     setLocalError(null);
@@ -57,65 +44,36 @@ export function RegistrationApplicationModal({
   return (
     <Modal
       open={open}
-      title={
-        mode === 'waitlist'
-          ? 'Tham gia danh sách chờ'
-          : isReapply
-            ? 'Nộp lại đơn đăng ký tham dự'
-            : 'Nộp đơn đăng ký tham dự'
-      }
+      title={mode === 'waitlist' ? 'Tham gia danh sách chờ' : isReapply ? 'Nộp lại đơn đăng ký' : 'Đăng ký tham dự'}
       onClose={() => !submitting && onClose()}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={submitting}>
-            Hủy
-          </Button>
-          <Button type="submit" form="registration-apply-form" loading={submitting}>
-            {mode === 'waitlist' ? 'Vào danh sách chờ' : isReapply ? 'Gửi đơn mới' : 'Gửi đơn đăng ký'}
+          <Button size="lg" variant="secondary" onClick={onClose} disabled={submitting}>Hủy</Button>
+          <Button size="lg" type="submit" form="registration-apply-form" loading={submitting}>
+            {mode === 'waitlist' ? 'Vào danh sách chờ' : 'Gửi đăng ký'}
           </Button>
         </>
       }
     >
-      <form id="registration-apply-form" className="form-stack" onSubmit={handleSubmit} noValidate>
-        <p className="text-muted m-0">
-          Sự kiện: <strong>{eventTitle}</strong>
-        </p>
-
-        {notice ? (
-          <div role="status" aria-live="polite">
-            <Alert tone="warning">{notice}</Alert>
-          </div>
-        ) : null}
-
-        {mode === 'waitlist' ? (
-          <Alert tone="info">
-            Sự kiện đã đủ chỗ hoặc đang có người chờ. {WAITLIST_NOTICE}
-          </Alert>
-        ) : (
-          <Alert tone="info">
-            Đơn đăng ký sẽ được Ban tổ chức xét duyệt. Việc nộp đơn không tự động giữ chỗ cho đến khi
-            đơn được phê duyệt.
-            {isReapply
-              ? ' Lịch sử các đơn trước đây vẫn được giữ lại và đơn mới cũng cần xét duyệt lại.'
-              : ''}
-          </Alert>
-        )}
-
+      <form id="registration-apply-form" className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSubmit} noValidate>
+        <p className="ui-m-0 text-text-muted">Sự kiện: <strong className="text-text-strong">{eventTitle}</strong></p>
+        {notice ? <Alert tone="warning">{notice}</Alert> : null}
+        {mode === 'waitlist' ? <Alert tone="info">{WAITLIST_NOTICE}</Alert> : null}
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
-
+        <TextInput id="registration-name" label="Họ tên" value={user.name} readOnly />
+        <TextInput id="registration-email" label="Email" value={user.email} readOnly />
         <TextareaField
+          autoFocus
           id="registration-reason"
-          label="Lý do tham gia sự kiện"
+          label="Lý do tham gia"
           required
           rows={4}
-          placeholder="Chia sẻ ngắn gọn mục tiêu tham dự hoặc kinh nghiệm liên quan của bạn (từ 10 đến 1000 ký tự)..."
+          placeholder="Chia sẻ ngắn gọn mục tiêu tham dự của bạn…"
           value={reason}
-          onChange={(e) => {
-            setReason(e.target.value);
-            if (localError) setLocalError(null);
-          }}
+          onBlur={() => setLocalError(validateRegistrationReason(reason))}
+          onChange={(event) => { setReason(event.target.value); if (localError) setLocalError(null); }}
           error={reasonError}
-          hint={`${trimmedLength}/${REGISTRATION_REASON_MAX} ký tự (tối thiểu ${REGISTRATION_REASON_MIN} ký tự). Thông tin này chỉ hiển thị cho bạn và Quản trị viên xét duyệt.`}
+          hint={`${trimmedLength}/${REGISTRATION_REASON_MAX} ký tự (tối thiểu ${REGISTRATION_REASON_MIN} ký tự).`}
         />
       </form>
     </Modal>

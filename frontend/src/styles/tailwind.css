@@ -91,6 +91,8 @@
   --spacing-ext-32: 32px;
   --spacing-ext-48: 48px;
   --spacing-ext-64: 64px;
+  --spacing-ext-188: 188px;
+  --spacing-ext-220: 220px;
   /* Component heights composed from approved spacing tokens. */
   --spacing-control-sm: calc(var(--spacing-7) + var(--spacing-2));
   --spacing-control-md: calc(var(--spacing-7) + var(--spacing-4));
@@ -241,17 +243,20 @@
 .ui-items-center { align-items: center; }
 .ui-items-start { align-items: flex-start; }
 .ui-justify-between { justify-content: space-between; }
+.ui-justify-center { justify-content: center; }
 .ui-justify-end { justify-content: flex-end; }
 .ui-gap-1 { gap: var(--spacing-1); }
 .ui-gap-2 { gap: var(--spacing-2); }
 .ui-gap-3 { gap: var(--spacing-3); }
 .ui-gap-4 { gap: var(--spacing-4); }
 .ui-gap-6 { gap: var(--spacing-6); }
+.ui-m-0 { margin: 0; }
 .ui-mt-2 { margin-top: var(--spacing-2); }
 .ui-mt-4 { margin-top: var(--spacing-4); }
 .ui-mt-6 { margin-top: var(--spacing-6); }
+.ui-mb-2 { margin-bottom: var(--spacing-2); }
 .ui-mb-4 { margin-bottom: var(--spacing-4); }
-.ui-m-0 { margin: 0; }
+.ui-mb-ext-16 { margin-bottom: var(--spacing-ext-16); }
 .ui-w-full { width: 100%; }
 .ui-dialog-max-height { max-height: calc(100dvh - 2 * var(--layout-gutter)); }
 .ui-text-sm { font-size: var(--typography-body-sm-font-size); line-height: var(--typography-body-sm-line-height); }
@@ -352,6 +357,36 @@ html {
   padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
 }
 
+.event-detail-scroll-safe {
+  padding-block-end: calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16));
+}
+
+.sticky-register-bar-layout {
+  display: flex;
+}
+
+[data-slot="capacity-meter"] progress {
+  appearance: none;
+  border: 0;
+  background: var(--color-surface-muted);
+}
+
+[data-slot="capacity-meter"] progress::-webkit-progress-bar {
+  background: var(--color-surface-muted);
+}
+
+[data-slot="capacity-meter"] progress::-webkit-progress-value {
+  background: var(--color-action-primary);
+}
+
+[data-slot="capacity-meter"] progress::-moz-progress-bar {
+  background: var(--color-action-primary);
+}
+
+html:has([data-slot="event-detail-page"]) {
+  scroll-padding-block-end: calc(var(--layout-sticky-bar-height) + var(--spacing-ext-16));
+}
+
 html:has([data-bottom-nav-visible="true"]) {
   scroll-padding-block-end: calc(var(--layout-bottom-nav-height) + var(--spacing-4));
 }
@@ -367,5 +402,9 @@ html:has([data-bottom-nav-visible="true"]) {
 
   .shell-main-with-bottom-nav {
     padding-block-end: var(--spacing-8);
+  }
+
+  .sticky-register-bar-layout {
+    display: none;
   }
 }

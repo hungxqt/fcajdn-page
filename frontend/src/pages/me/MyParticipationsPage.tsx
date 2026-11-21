@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Toggle } from '../../components/ui/Toggle';
-import { Mic, Ticket } from 'lucide-react';
+import { Button } from '../../components/ui/Button';
+import { cn } from '../../lib/utils';
+import { Mic, Ticket, History } from 'lucide-react';
+import { AccountFrame } from '../../components/me/AccountFrame';
+import { ParticipationHistory } from '../../components/me/ParticipationHistory';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import {
   RegistrationsTab,
@@ -25,8 +28,11 @@ export function MyParticipationsPage({
   defaultTab?: 'registrations' | 'submissions';
 }) {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab =
-    (searchParams.get('tab') as 'registrations' | 'submissions' | null) || defaultTab;
+  const requestedTab = searchParams.get('tab');
+  const activeTab: 'registrations' | 'submissions' | 'history' =
+    requestedTab === 'submissions' || requestedTab === 'history' || requestedTab === 'registrations'
+      ? requestedTab
+      : defaultTab;
 
   // Attendee registrations filters & state
   const [regStatus, setRegStatus] = useState<RegistrationFilterStatus>('all');
@@ -113,10 +119,10 @@ export function MyParticipationsPage({
       const res = await apiFetch<ListResponse<RegistrationView>>('/api/v1/me/registrations', {
         query: {
           status: regStatus === 'all' ? undefined : regStatus,
-          time: regTime,
+          time: activeTab === 'history' ? 'past' : regTime,
           sort: regSort,
-          page: regPage,
-          page_size: 20,
+          page: activeTab === 'history' ? 1 : regPage,
+          page_size: activeTab === 'history' ? 100 : 20,
         },
       });
       if (reqId !== regsReqIdRef.current) return;
@@ -130,7 +136,7 @@ export function MyParticipationsPage({
         setRegsLoading(false);
       }
     }
-  }, [regStatus, regTime, regSort, regPage]);
+  }, [activeTab, regStatus, regTime, regSort, regPage]);
 
   const loadSubmissions = useCallback(async () => {
     const reqId = ++subsReqIdRef.current;
@@ -219,54 +225,74 @@ export function MyParticipationsPage({
     }
   };
 
-  const switchTab = (tab: 'registrations' | 'submissions') => {
+  const tabHref = (tab: 'registrations' | 'submissions' | 'history') => {
     const next = new URLSearchParams(searchParams);
     next.set('tab', tab);
-    setSearchParams(next, { replace: true });
+    return `/me/participations?${next.toString()}`;
   };
+  const pageTitle =
+    activeTab === 'history'
+      ? 'Lịch sử tham gia'
+      : activeTab === 'submissions'
+        ? 'Bài nộp diễn giả'
+        : 'Đăng ký tham dự';
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="page-header mb-0">
+    <AccountFrame>
+      <div className="ui-flex-col ui-gap-6">
+      <header className="grid ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div>
-          <h1 className="page-title">Tham gia của tôi</h1>
-          <p className="page-subtitle">
-            Theo dõi lịch sử đơn đăng ký tham dự, kết quả xét duyệt và đề xuất diễn giả bạn đã gửi.
+          <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{pageTitle}</h1>
+          <p className="ui-m-0 ui-mt-2 text-base text-text-muted">
+            Theo dõi đơn đăng ký, bài nộp diễn giả và lịch sử tham gia.
           </p>
         </div>
-        <Link to="/events" className="btn btn-primary">
-          Khám phá sự kiện mới
-        </Link>
-      </div>
+        <Button asChild className="min-h-ext-48">
+          <Link to="/events">Khám phá sự kiện mới</Link>
+        </Button>
+      </header>
 
-      <div className="tabs" role="tablist" aria-label="Loại hình tham gia">
-        <Toggle
-          variant="tab"
-          selected={activeTab === 'registrations'}
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'registrations'}
-          onClick={() => switchTab('registrations')}
+      <nav className="grid grid-cols-3 ui-gap-1 rounded-md bg-surface-muted p-1" aria-label="Nội dung tham gia">
+        <Link
+          to={tabHref('registrations')}
+          aria-current={activeTab === 'registrations' ? 'page' : undefined}
+          className={cn(
+            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
+            activeTab === 'registrations'
+              ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
+              : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
+          )}
         >
-          <span className="flex items-center gap-2">
-            <Ticket size={14} />
-            Đăng ký tham dự ({regs?.meta.total_items ?? 0})
-          </span>
-        </Toggle>
-        <Toggle
-          variant="tab"
-          selected={activeTab === 'submissions'}
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'submissions'}
-          onClick={() => switchTab('submissions')}
+          <Ticket className="size-ext-16 shrink-0" aria-hidden="true" />
+          <span>Đăng ký<span className="hidden sm:inline"> ({regs?.meta.total_items ?? 0})</span></span>
+        </Link>
+        <Link
+          to={tabHref('submissions')}
+          aria-current={activeTab === 'submissions' ? 'page' : undefined}
+          className={cn(
+            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
+            activeTab === 'submissions'
+              ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
+              : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
+          )}
         >
-          <span className="flex items-center gap-2">
-            <Mic size={14} />
-            Đề xuất diễn giả ({subs?.meta.total_items ?? 0})
-          </span>
-        </Toggle>
-      </div>
+          <Mic className="size-ext-16 shrink-0" aria-hidden="true" />
+          <span>Bài nộp<span className="hidden sm:inline"> ({subs?.meta.total_items ?? 0})</span></span>
+        </Link>
+        <Link
+          to={tabHref('history')}
+          aria-current={activeTab === 'history' ? 'page' : undefined}
+          className={cn(
+            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
+            activeTab === 'history'
+              ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
+              : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
+          )}
+        >
+          <History className="size-ext-16 shrink-0" aria-hidden="true" />
+          <span>Lịch sử</span>
+        </Link>
+      </nav>
 
       {activeTab === 'registrations' ? (
         <RegistrationsTab
@@ -304,7 +330,7 @@ export function MyParticipationsPage({
             void handleDownloadRowIcs(rowId, eventId, 'registrations')
           }
         />
-      ) : (
+      ) : activeTab === 'submissions' ? (
         <SubmissionsTab
           subs={subs}
           subsLoading={subsLoading}
@@ -342,6 +368,8 @@ export function MyParticipationsPage({
             void handleDownloadRowIcs(rowId, eventId, 'submissions')
           }
         />
+      ) : (
+        <ParticipationHistory registrations={regs?.data ?? []} />
       )}
 
       <CancelRegistrationModal
@@ -350,6 +378,7 @@ export function MyParticipationsPage({
         onClose={() => setCancelTarget(null)}
         onConfirm={() => void handleConfirmCancelRegistration()}
       />
-    </div>
+      </div>
+    </AccountFrame>
   );
 }

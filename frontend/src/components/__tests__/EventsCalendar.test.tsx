@@ -420,11 +420,11 @@ describe('EventsCalendar', () => {
     expect(screen.getByText('Đã hủy')).toBeInTheDocument();
     expect(screen.queryByText('Đang diễn ra')).not.toBeInTheDocument();
 
-    // Verify toolbar accessibility contract: aria-pressed only on persistent view toggles.
+    // The page-level List/Calendar control is the only view switch.
     const toolbar = screen.getByRole('toolbar');
     expect(toolbar).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Tháng' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Danh sách' })).toHaveAttribute('aria-pressed', 'false');
+    expect(screen.queryByRole('button', { name: 'Tháng' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Danh sách' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Hôm nay' })).not.toHaveAttribute('aria-pressed');
     expect(lastRenderedFullCalendarProps?.firstDay).toBe(1);
     expect(lastRenderedFullCalendarProps?.timeZone).toBe('Asia/Ho_Chi_Minh');
@@ -573,7 +573,7 @@ describe('EventsCalendar', () => {
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
   });
 
-  it('switches to listMonth on narrow screens, restores last desktop view on resize back, and cleans up listeners', async () => {
+  it('switches to listMonth only on narrow screens, returns to month view, and cleans up listeners', async () => {
     const mm = setupMatchMedia(false);
     vi.spyOn(eventCalendarApi, 'fetchCalendarEvents').mockResolvedValue([
       makeEvent({ id: 'ev-r', title: 'Responsive Event' }),
@@ -583,22 +583,17 @@ describe('EventsCalendar', () => {
     await screen.findByText('Responsive Event');
 
     expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'dayGridMonth');
-    fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
-    expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'listMonth');
+    expect(screen.queryByRole('button', { name: 'Danh sách' })).not.toBeInTheDocument();
 
-    // Shrink below 768px -> forces listMonth and hides desktop subview toggle.
     act(() => {
       mm.setMatches(true);
     });
     expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'listMonth');
-    expect(screen.queryByRole('button', { name: 'Tháng' })).not.toBeInTheDocument();
 
-    // Return to desktop -> restores last chosen desktop subview (listMonth).
     act(() => {
       mm.setMatches(false);
     });
-    expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'listMonth');
-    expect(screen.getByRole('button', { name: 'Tháng' })).toBeInTheDocument();
+    expect(screen.getByTestId('mock-fullcalendar')).toHaveAttribute('data-view', 'dayGridMonth');
 
     unmount();
     expect(mm.removeEventListener).toHaveBeenCalled();
@@ -700,7 +695,7 @@ describe('EventsCalendar', () => {
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Tháng 12, 2026');
     expect(onMonthChange).not.toHaveBeenCalled();
 
-    // Clicking Hôm nay in dayGridMonth does NOT defer an agenda scroll into a subsequent listMonth switch.
+    // Clicking Hôm nay in desktop month view never requests agenda scrolling.
     const scrollIntoViewMock = vi.fn();
     Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
       configurable: true,
@@ -712,17 +707,6 @@ describe('EventsCalendar', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Hôm nay' }));
       await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(3));
       expect(scrollIntoViewMock).not.toHaveBeenCalled();
-
-      // Switch to agenda listMonth: still no scroll until Hôm nay is clicked in agenda.
-      fireEvent.click(screen.getByRole('button', { name: 'Danh sách' }));
-      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(4));
-      expect(scrollIntoViewMock).not.toHaveBeenCalled();
-
-      fireEvent.click(screen.getByRole('button', { name: 'Hôm nay' }));
-      await waitFor(() => expect(scrollIntoViewMock).toHaveBeenCalledTimes(1));
-      expect(scrollIntoViewMock.mock.instances[0]).toBe(
-        document.querySelector('[aria-current="date"]'),
-      );
     } finally {
       delete (HTMLElement.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }

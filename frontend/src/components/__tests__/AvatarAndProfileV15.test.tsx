@@ -397,11 +397,11 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AppShell>
             <Routes>
-              <Route path="/me" element={<AccountPage />} />
+              <Route path="/settings/notifications" element={<AccountPage />} />
             </Routes>
           </AppShell>
         </AuthProvider>
@@ -531,7 +531,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     };
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
@@ -604,7 +604,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
@@ -700,7 +700,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
@@ -863,7 +863,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     const accountView = render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
