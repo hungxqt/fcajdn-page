@@ -355,7 +355,6 @@ export function EventDetailPage() {
   const waitlistAvailable = event.registration_window?.waitlist_available ?? false;
   const canAttend =
     isPublished &&
-    event.seats_remaining > 0 &&
     regWindowOpen &&
     !waitlistAvailable &&
     (event.viewer?.can_register_as_attendee ?? true);

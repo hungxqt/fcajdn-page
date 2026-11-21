@@ -88,7 +88,9 @@ export function EventParticipationSidebar({
               Số chỗ còn lại
             </span>
             <strong>
-              {event.seats_remaining} / {event.capacity}
+              {event.seats_remaining === null
+                ? `Sức chứa mục tiêu: ${event.capacity}`
+                : `${event.seats_remaining} / ${event.capacity}`}
             </strong>
           </div>
 
@@ -296,7 +298,9 @@ export function EventParticipationSidebar({
               </div>
             ) : (
               <Button disabled>
-                {event.seats_remaining <= 0 ? 'Sự kiện đã hết chỗ' : 'Đã đóng đăng ký tham dự'}
+                {event.seats_remaining !== null && event.seats_remaining <= 0
+                  ? 'Sự kiện đã hết chỗ'
+                  : 'Đã đóng đăng ký tham dự'}
               </Button>
             )}
 
