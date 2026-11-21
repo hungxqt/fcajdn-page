@@ -83,6 +83,8 @@ export function ParticipationHistory({ registrations }: { registrations: Registr
                   <Alert tone="destructive">Không tải được bản ghi check-in. {errors[registration.id]}</Alert>
                 ) : ticket?.checked_in_at ? (
                   <span className="font-mono tabular-nums text-text-strong">Check-in lúc {formatEventDateTime(ticket.checked_in_at)} (GMT+7)</span>
+                ) : ticket === null ? (
+                  <span>Vé chưa được cấp.</span>
                 ) : (
                   <span>Không có bản ghi check-in</span>
                 )}

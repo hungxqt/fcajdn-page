@@ -257,7 +257,7 @@ export function MyParticipationsPage({
           to={tabHref('registrations')}
           aria-current={activeTab === 'registrations' ? 'page' : undefined}
           className={cn(
-            'ui-flex min-h-ext-48 min-w-0 ui-items-center [justify-content:center] ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
+            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
             activeTab === 'registrations'
               ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
               : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
@@ -270,7 +270,7 @@ export function MyParticipationsPage({
           to={tabHref('submissions')}
           aria-current={activeTab === 'submissions' ? 'page' : undefined}
           className={cn(
-            'ui-flex min-h-ext-48 min-w-0 ui-items-center [justify-content:center] ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
+            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
             activeTab === 'submissions'
               ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
               : 'text-text-muted hover:bg-surface-base hover:text-text-strong',
@@ -283,7 +283,7 @@ export function MyParticipationsPage({
           to={tabHref('history')}
           aria-current={activeTab === 'history' ? 'page' : undefined}
           className={cn(
-            'ui-flex min-h-ext-48 min-w-0 ui-items-center [justify-content:center] ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
+            'ui-flex min-h-ext-48 min-w-0 ui-items-center ui-justify-center ui-gap-1 rounded-lg px-2 text-sm font-medium no-underline outline-none focus-visible:shadow-focus',
             activeTab === 'history'
               ? 'border border-solid border-border-hairline bg-surface-base text-text-strong shadow-card'
               : 'text-text-muted hover:bg-surface-base hover:text-text-strong',

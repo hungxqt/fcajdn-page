@@ -243,6 +243,7 @@
 .ui-items-center { align-items: center; }
 .ui-items-start { align-items: flex-start; }
 .ui-justify-between { justify-content: space-between; }
+.ui-justify-center { justify-content: center; }
 .ui-justify-end { justify-content: flex-end; }
 .ui-gap-1 { gap: var(--spacing-1); }
 .ui-gap-2 { gap: var(--spacing-2); }

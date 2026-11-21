@@ -55,9 +55,9 @@ export function EmailChangeConfirmPage() {
             đăng nhập mới đã được kích hoạt và các phiên cũ đã bị thu hồi.
           </Alert>
           <div className="[margin-top:var(--spacing-5)] ui-flex ui-gap-3 ui-flex-wrap">
-            <Link to="/me" className="btn btn-primary">
-              Quay lại trang tài khoản
-            </Link>
+            <Button asChild>
+              <Link to="/me">Quay lại trang tài khoản</Link>
+            </Button>
           </div>
         </Card>
       </div>
@@ -78,9 +78,9 @@ export function EmailChangeConfirmPage() {
               trang tài khoản.
             </Alert>
             <div className="[margin-top:var(--spacing-5)]">
-              <Link to="/me" className="btn btn-secondary">
-                Quay lại trang tài khoản
-              </Link>
+              <Button asChild variant="secondary">
+                <Link to="/me">Quay lại trang tài khoản</Link>
+              </Button>
             </div>
           </>
         ) : (
@@ -116,9 +116,9 @@ export function EmailChangeConfirmPage() {
               <Button type="button" loading={confirming} onClick={() => void handleConfirm()}>
                 Xác nhận đổi email
               </Button>
-              <Link to="/me" className="btn btn-secondary">
-                Quay lại trang tài khoản
-              </Link>
+              <Button asChild variant="secondary">
+                <Link to="/me">Quay lại trang tài khoản</Link>
+              </Button>
             </div>
           </div>
         )}

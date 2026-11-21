@@ -104,9 +104,9 @@ export function EmailOwnershipConfirmPage() {
               {confirmedAt ? ` vào ${formatEventDateTime(confirmedAt)}` : ''}.
             </Alert>
             <div>
-              <Link to="/me" className="btn btn-primary">
-                Quay lại Tài khoản
-              </Link>
+              <Button asChild>
+                <Link to="/me">Quay lại Tài khoản</Link>
+              </Button>
             </div>
           </div>
         ) : alreadyProven ? (
@@ -119,9 +119,9 @@ export function EmailOwnershipConfirmPage() {
               .
             </Alert>
             <div>
-              <Link to="/me" className="btn btn-primary">
-                Quay lại Tài khoản
-              </Link>
+              <Button asChild>
+                <Link to="/me">Quay lại Tài khoản</Link>
+              </Button>
             </div>
           </div>
         ) : !token ? (
@@ -131,9 +131,9 @@ export function EmailOwnershipConfirmPage() {
               email hoặc yêu cầu liên kết mới trong phần Cài đặt tài khoản.
             </Alert>
             <div>
-              <Link to="/me#email-ownership" className="btn btn-outline">
-                Quay lại Tài khoản
-              </Link>
+              <Button asChild variant="outline">
+                <Link to="/me#email-ownership">Quay lại Tài khoản</Link>
+              </Button>
             </div>
           </div>
         ) : (
@@ -155,9 +155,9 @@ export function EmailOwnershipConfirmPage() {
               >
                 Xác nhận sở hữu hộp thư
               </Button>
-              <Link to="/me" className="btn btn-secondary">
-                Hủy
-              </Link>
+              <Button asChild variant="secondary">
+                <Link to="/me">Hủy</Link>
+              </Button>
             </div>
           </div>
         )}
