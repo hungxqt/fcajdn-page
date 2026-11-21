@@ -91,6 +91,8 @@
   --spacing-ext-32: 32px;
   --spacing-ext-48: 48px;
   --spacing-ext-64: 64px;
+  --spacing-ext-188: 188px;
+  --spacing-ext-220: 220px;
   /* Component heights composed from approved spacing tokens. */
   --spacing-control-sm: calc(var(--spacing-7) + var(--spacing-2));
   --spacing-control-md: calc(var(--spacing-7) + var(--spacing-4));

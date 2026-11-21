@@ -1,22 +1,31 @@
-import { forwardRef } from 'react';
+import { forwardRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 
 export const QRCodePanel = forwardRef<SVGSVGElement, { value: string; ticketId: string }>(
   function QRCodePanel({ value, ticketId }, ref) {
+    const [qrStyle] = useState(() => {
+      const styles = getComputedStyle(document.documentElement);
+      return {
+        background: styles.getPropertyValue('--color-surface-base').trim(),
+        foreground: styles.getPropertyValue('--color-surface-inverse').trim(),
+      };
+    });
+
     return (
-      <div className="ui-flex size-[220px] min-h-[220px] min-w-[220px] ui-items-center [justify-content:center] rounded-md border border-solid border-border-default bg-surface-base p-ext-16 shadow-ring">
-        <QRCodeSVG
-          ref={ref}
-          value={value}
-          size={188}
-          level="M"
-          marginSize={4}
-          bgColor="#ffffff"
-          fgColor="#000000"
-          role="img"
-          aria-label={`Mã QR vé ${ticketId}`}
-          className="block size-[188px]"
-        />
+      <div className="ui-flex size-ext-220 min-h-ext-220 min-w-ext-220 ui-items-center [justify-content:center] rounded-md bg-surface-base p-ext-16">
+        {qrStyle ? (
+          <QRCodeSVG
+            ref={ref}
+            value={value}
+            level="M"
+            marginSize={4}
+            bgColor={qrStyle.background}
+            fgColor={qrStyle.foreground}
+            role="img"
+            aria-label={`Mã QR vé ${ticketId}`}
+            className="block size-ext-188"
+          />
+        ) : null}
       </div>
     );
   },

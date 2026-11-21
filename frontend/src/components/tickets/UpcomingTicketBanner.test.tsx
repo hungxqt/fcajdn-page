@@ -36,10 +36,32 @@ describe('UpcomingTicketBanner', () => {
     expect(findUpcomingTicketRegistration([ongoing], now)?.id).toBe(ongoing.id);
   });
 
+  it('floors relative days and keeps sub-48-hour values in hours', () => {
+    const cases = [
+      ['2026-11-21T01:00:00Z', 'Sự kiện bắt đầu trong 25 giờ'],
+      ['2026-11-21T23:00:00Z', 'Sự kiện bắt đầu trong 47 giờ'],
+      ['2026-11-22T00:00:00Z', 'Sự kiện bắt đầu trong 2 ngày'],
+      ['2026-11-22T23:00:00Z', 'Sự kiện bắt đầu trong 2 ngày'],
+    ] as const;
+
+    for (const [startsAt, label] of cases) {
+      const view = render(
+        <MemoryRouter>
+          <UpcomingTicketBanner
+            registration={registration(startsAt, '2026-11-24T00:00:00Z')}
+            now={now}
+          />
+        </MemoryRouter>,
+      );
+      expect(screen.getByText(label)).toBeInTheDocument();
+      view.unmount();
+    }
+  });
+
   it('links to the existing ticket route and explains offline use', () => {
     const item = registration('2026-11-21T00:00:00Z', '2026-11-21T04:00:00Z');
     render(<MemoryRouter><UpcomingTicketBanner registration={item} now={now} /></MemoryRouter>);
-    expect(screen.getByText('Sự kiện bắt đầu trong 1 ngày')).toBeInTheDocument();
+    expect(screen.getByText('Sự kiện bắt đầu trong 24 giờ')).toBeInTheDocument();
     expect(screen.getByText('Hãy lưu vé để dùng khi mất mạng.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Mở vé QR/i })).toHaveAttribute('href', '/me/participations/registration-1/ticket');
   });

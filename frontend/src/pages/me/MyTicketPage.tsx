@@ -155,7 +155,7 @@ export function MyTicketPage() {
   return (
     <AccountFrame>
       <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-        <Link to="/me" className="text-sm font-medium text-text-default outline-none hover:underline focus-visible:shadow-focus">
+        <Link to="/me" className="ui-flex min-h-7 ui-items-center text-sm font-medium text-text-default outline-none hover:underline focus-visible:shadow-focus">
           ← Quay lại Vé của tôi
         </Link>
         {activeTicket ? (

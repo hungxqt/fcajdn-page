@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AppRoutes } from '../../App';
 import { AuthProvider } from '../../context/AuthContext';
@@ -1149,7 +1149,11 @@ describe('Role guards & slide uploader security', () => {
       expect(screen.getByText('Submission Page 1')).toBeInTheDocument();
     });
     expect(screen.getByText('Sự kiện đã kết thúc')).toBeInTheDocument();
-    expect(screen.getByText(/Bài nộp \(25\)/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Nội dung tham gia' })).getByRole('link', {
+        name: /Bài nộp\s*\(25\)/,
+      }),
+    ).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText(/Trang 1 \/ 2 · Tổng 25 mục/)).toBeInTheDocument();
 
     // Navigate to page 2.
@@ -1169,7 +1173,11 @@ describe('Role guards & slide uploader security', () => {
     expect(
       requestedUrls.some((u) => u.includes('time=upcoming') && u.includes('page=1')),
     ).toBe(true);
-    expect(screen.getByText(/Bài nộp \(1\)/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Nội dung tham gia' })).getByRole('link', {
+        name: /Bài nộp\s*\(1\)/,
+      }),
+    ).toHaveAttribute('aria-current', 'page');
 
     // Switch time filter to past -> empty filtered state rendered cleanly.
     fireEvent.change(screen.getByLabelText('Lọc thời gian sự kiện'), {
@@ -1181,7 +1189,11 @@ describe('Role guards & slide uploader security', () => {
       ).toBeInTheDocument();
     });
     expect(requestedUrls.some((u) => u.includes('time=past') && u.includes('page=1'))).toBe(true);
-    expect(screen.getByText(/Bài nộp \(0\)/)).toBeInTheDocument();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Nội dung tham gia' })).getByRole('link', {
+        name: /Bài nộp\s*\(0\)/,
+      }),
+    ).toHaveAttribute('aria-current', 'page');
   });
 
   it('renders effective_status badges and tones on AdminReviewQueuePage for completed/cancelled events (V39)', async () => {

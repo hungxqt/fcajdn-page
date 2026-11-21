@@ -138,11 +138,16 @@ describe('MyParticipationsPage characterization suite', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }));
     expect(await screen.findByText('Hội thảo Tokio Async')).toBeInTheDocument();
 
-    // Switch to submissions tab -> updates ?tab=submissions and renders speaker ticket link
-    fireEvent.click(screen.getByRole('tab', { name: /Bài nộp/i }));
+    // Switch to submissions link -> updates ?tab=submissions and renders speaker ticket link.
+    const participationNavigation = screen.getByRole('navigation', { name: 'Nội dung tham gia' });
+    const submissionsLink = within(participationNavigation).getByRole('link', { name: /Bài nộp/i });
+    expect(within(participationNavigation).getByRole('link', { name: /^Đăng ký/i })).toHaveAttribute('aria-current', 'page');
+    expect(submissionsLink).not.toHaveAttribute('aria-current');
+    fireEvent.click(submissionsLink);
     await waitFor(() => {
       expect(screen.getByTestId('search-echo')).toHaveTextContent('tab=submissions');
     });
+    expect(within(participationNavigation).getByRole('link', { name: /Bài nộp/i })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByText('Tối ưu câu truy vấn PostgreSQL')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /Xem vé/i })).toHaveAttribute(
       'href',

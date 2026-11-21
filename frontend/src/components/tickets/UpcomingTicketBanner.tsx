@@ -1,5 +1,6 @@
 import { Clock3, Ticket } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Button } from '../ui/Button';
 import type { RegistrationView } from '../../types/api';
 
 const WINDOW_MS = 72 * 60 * 60 * 1000;
@@ -34,9 +35,9 @@ function relativeStart(startsAt: string, now: Date) {
   if (difference <= 0) return null;
   const minutes = Math.max(1, Math.ceil(difference / 60000));
   if (minutes < 60) return `${minutes} phút`;
-  const hours = Math.ceil(minutes / 60);
-  if (hours < 24) return `${hours} giờ`;
-  return `${Math.ceil(hours / 24)} ngày`;
+  const hours = Math.max(1, Math.floor(minutes / 60));
+  if (hours < 48) return `${hours} giờ`;
+  return `${Math.floor(hours / 24)} ngày`;
 }
 
 export function UpcomingTicketBanner({
@@ -56,9 +57,11 @@ export function UpcomingTicketBanner({
           <p className="ui-m-0 [margin-top:var(--spacing-1)] text-sm text-text-muted">Hãy lưu vé để dùng khi mất mạng.</p>
         </div>
       </div>
-      <Link to={`/me/participations/${encodeURIComponent(registration.id)}/ticket`} className="ui-flex min-h-ext-48 shrink-0 ui-items-center [justify-content:center] ui-gap-2 rounded-lg border border-solid border-action-primary bg-action-primary px-7 py-2 text-sm font-medium text-text-inverse no-underline outline-none hover:bg-action-primary-hover focus-visible:shadow-focus">
-        <Ticket className="size-ext-16" aria-hidden="true" /> Mở vé QR
-      </Link>
+      <Button asChild className="min-h-ext-48 w-full sm:w-auto">
+        <Link to={`/me/participations/${encodeURIComponent(registration.id)}/ticket`}>
+          <Ticket className="size-ext-16" aria-hidden="true" /> Mở vé QR
+        </Link>
+      </Button>
     </aside>
   );
 }

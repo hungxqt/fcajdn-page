@@ -246,7 +246,7 @@ export function MySubmissionDetailPage() {
       <div className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap">
         <Link
           to="/me/participations?tab=submissions"
-          className="text-sm text-subtle link-underline"
+          className="ui-flex min-h-7 ui-items-center text-sm text-subtle link-underline"
         >
           ← Quay lại Tham gia của tôi
         </Link>

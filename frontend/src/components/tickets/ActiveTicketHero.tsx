@@ -33,12 +33,21 @@ function drawWrappedText(
   return lineY;
 }
 
-export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketView; compact?: boolean }) {
+export function ActiveTicketHero({
+  ticket,
+  compact = false,
+  headingLevel = 'h1',
+}: {
+  ticket: TicketView;
+  compact?: boolean;
+  headingLevel?: 'h1' | 'h2';
+}) {
   const qrRef = useRef<SVGSVGElement>(null);
   const resetTimer = useRef<number | null>(null);
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'error'>('idle');
   const [downloadState, setDownloadState] = useState<'idle' | 'loading' | 'error'>('idle');
-  const ticketCode = formatTicketId(ticket.ticket_id);
+  const ticketCode = formatTicketId(ticket.ticket_id).replaceAll('-', ' ');
+  const Heading = headingLevel;
   const eligible = ticket.admission_status === 'eligible';
 
   useEffect(() => () => {
@@ -66,9 +75,10 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
       const context = canvas.getContext('2d');
       if (!context) throw new Error('Canvas unavailable');
 
-      context.fillStyle = '#ffffff';
+      const rootStyles = getComputedStyle(document.documentElement);
+      context.fillStyle = rootStyles.getPropertyValue('--color-surface-base').trim();
       context.fillRect(0, 0, canvas.width, canvas.height);
-      context.fillStyle = '#171717';
+      context.fillStyle = rootStyles.getPropertyValue('--color-action-primary').trim();
       context.font = '600 34px Geist, sans-serif';
       const titleBottom = drawWrappedText(context, ticket.event.title, 64, 78, 592, 44);
       context.font = '500 22px Geist, sans-serif';
@@ -124,21 +134,21 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
                 {participationRoleLabel(ticket.participant.type)}
               </span>
             </div>
-            <h1 className="m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong md:text-5xl">
+            <Heading className="m-0 break-words text-2xl font-semibold leading-heading tracking-heading text-text-strong md:text-5xl">
               {ticket.event.title}
-            </h1>
+            </Heading>
           </div>
           <Link to={`/events/${encodeURIComponent(ticket.event.id)}`} className="ui-flex min-h-ext-48 ui-items-center ui-gap-2 rounded-lg px-4 text-sm font-medium text-text-default outline-none hover:bg-surface-muted focus-visible:shadow-focus">
             Xem sự kiện <ExternalLink className="size-ext-16" aria-hidden="true" />
           </Link>
         </div>
 
-        <div className={compact ? 'grid ui-gap-6 md:grid-cols-[220px_minmax(0,1fr)]' : 'grid [gap:var(--spacing-7)] md:grid-cols-[220px_minmax(0,1fr)]'}>
+        <div className={compact ? 'grid ui-gap-6 md:grid-cols-[var(--spacing-ext-220)_minmax(0,1fr)]' : 'grid [gap:var(--spacing-7)] md:grid-cols-[var(--spacing-ext-220)_minmax(0,1fr)]'}>
           <div className="ui-flex-col ui-items-center ui-gap-3">
             {eligible ? (
               <QRCodePanel ref={qrRef} value={ticket.qr_payload} ticketId={ticket.ticket_id} />
             ) : (
-              <div className="ui-flex size-[220px] min-h-[220px] min-w-[220px] ui-items-center [justify-content:center] rounded-md border border-solid border-status-error-ring bg-status-error-surface p-ext-16 text-center text-sm text-status-error-text">
+              <div className="ui-flex size-ext-220 min-h-ext-220 min-w-ext-220 ui-items-center [justify-content:center] rounded-md border border-solid border-status-error-ring bg-status-error-surface p-ext-16 text-center text-sm text-status-error-text">
                 {ticketBlockedReasonLabel(ticket.blocked_reason)}
               </div>
             )}
@@ -177,7 +187,11 @@ export function ActiveTicketHero({ ticket, compact = false }: { ticket: TicketVi
             <div className="rounded-md bg-surface-muted p-4">
               <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-muted">Mã vé</div>
               <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-                <code className="select-all break-all font-mono text-lg font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-text-strong">{ticketCode}</code>
+                <code aria-label={`Mã vé ${ticketCode}`} className="ui-flex select-all ui-flex-wrap ui-gap-2 font-mono text-base font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-text-strong">
+                  {ticketCode.split(' ').map((block) => (
+                    <span key={block} className="whitespace-nowrap">{block}</span>
+                  ))}
+                </code>
                 <Button variant="outline" size="sm" onClick={() => void copyCode()}>
                   {copyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
                   {copyState === 'done' ? 'Đã sao chép' : 'Sao chép mã vé'}

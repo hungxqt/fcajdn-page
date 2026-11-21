@@ -59,7 +59,7 @@ export function ParticipationHistory({ registrations }: { registrations: Registr
           <li key={registration.id} className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
             <div className="grid ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
               <div className="min-w-0">
-                <Link to={`/events/${registration.event.id}`} className="break-words font-semibold text-text-strong outline-none hover:underline focus-visible:shadow-focus">{registration.event.title}</Link>
+                <Link to={`/events/${registration.event.id}`} className="ui-flex min-h-7 ui-items-center break-words font-semibold text-text-strong outline-none hover:underline focus-visible:shadow-focus">{registration.event.title}</Link>
                 <div className="ui-mt-2 font-mono text-sm tabular-nums text-text-subtle">{formatEventDateTime(registration.event.ends_at)}</div>
               </div>
               <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-3">
