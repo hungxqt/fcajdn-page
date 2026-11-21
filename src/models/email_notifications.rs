@@ -27,6 +27,7 @@ pub const TYPE_EVENT_SCHEDULE_CHANGED: &str = "event_schedule_changed";
 pub const TYPE_EVENT_REMINDER_24H: &str = "event_reminder_24h";
 pub const TYPE_EXTRA_SLOT_ALLOCATED: &str = "extra_slot_allocated";
 pub const TYPE_ADMIN_STALLED_PENDING_ALERT: &str = "admin_stalled_pending_alert";
+pub const TYPE_ADMIN_FINALIZE_REMINDER: &str = "admin_finalize_reminder";
 
 /// Catalogue of `email_notifications.notification_type` (`ck_email_notifications_type`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,10 +47,11 @@ pub enum EmailNotificationType {
     EventReminder24h,
     ExtraSlotAllocated,
     AdminStalledPendingAlert,
+    AdminFinalizeReminder,
 }
 
 impl EmailNotificationType {
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::EventPublished,
         Self::AttendeeApplicationReceived,
         Self::AttendeeApplicationReviewed,
@@ -65,6 +67,7 @@ impl EmailNotificationType {
         Self::EventReminder24h,
         Self::ExtraSlotAllocated,
         Self::AdminStalledPendingAlert,
+        Self::AdminFinalizeReminder,
     ];
 
     #[must_use]
@@ -85,6 +88,7 @@ impl EmailNotificationType {
             Self::EventReminder24h => TYPE_EVENT_REMINDER_24H,
             Self::ExtraSlotAllocated => TYPE_EXTRA_SLOT_ALLOCATED,
             Self::AdminStalledPendingAlert => TYPE_ADMIN_STALLED_PENDING_ALERT,
+            Self::AdminFinalizeReminder => TYPE_ADMIN_FINALIZE_REMINDER,
         }
     }
 }
@@ -111,6 +115,7 @@ impl FromStr for EmailNotificationType {
             TYPE_EVENT_REMINDER_24H => Ok(Self::EventReminder24h),
             TYPE_EXTRA_SLOT_ALLOCATED => Ok(Self::ExtraSlotAllocated),
             TYPE_ADMIN_STALLED_PENDING_ALERT => Ok(Self::AdminStalledPendingAlert),
+            TYPE_ADMIN_FINALIZE_REMINDER => Ok(Self::AdminFinalizeReminder),
             other => Err(AppError::Internal(format!(
                 "unknown email notification type in database: {other}"
             ))),
@@ -677,7 +682,7 @@ mod tests {
         for t in EmailNotificationType::ALL {
             assert_eq!(t.as_str().parse::<EmailNotificationType>().unwrap(), t);
         }
-        assert_eq!(EmailNotificationType::ALL.len(), 15);
+        assert_eq!(EmailNotificationType::ALL.len(), 16);
         assert!("newsletter".parse::<EmailNotificationType>().is_err());
 
         assert_eq!(

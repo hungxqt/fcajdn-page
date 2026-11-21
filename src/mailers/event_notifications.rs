@@ -58,6 +58,8 @@ static extra_slot_allocated: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/extra_slot_allocated");
 static admin_stalled_pending_alert: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_stalled_pending_alert");
+static admin_finalize_reminder: Dir<'_> =
+    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_finalize_reminder");
 
 pub struct EventNotificationMailer {}
 
@@ -281,6 +283,16 @@ pub struct AdminStalledPendingAlertMail<'a> {
     pub timezone: &'a str,
     pub stalled_pending_count: i64,
     pub oldest_pending_hours: i64,
+}
+
+#[derive(Debug)]
+pub struct AdminFinalizeReminderMail<'a> {
+    pub to: &'a str,
+    pub recipient_name: &'a str,
+    pub email_pid: Uuid,
+    pub event_pid: Uuid,
+    pub event_title: &'a str,
+    pub pending_count: i64,
 }
 
 /// `<en-<pid>@<domain>>`, the header value (angle brackets included).
@@ -788,6 +800,31 @@ impl EventNotificationMailer {
         render_from_dir(
             settings,
             &admin_stalled_pending_alert,
+            &context,
+            input.to,
+            input.email_pid,
+        )
+    }
+
+    pub fn build_admin_finalize_reminder(
+        settings: &AppSettings,
+        input: &AdminFinalizeReminderMail<'_>,
+    ) -> Result<Email, AppError> {
+        let mut context = Context::new();
+        context.insert("recipient_name", input.recipient_name);
+        context.insert("event_title", input.event_title);
+        context.insert("pending_count", &input.pending_count);
+        context.insert(
+            "review_queue_url",
+            &format!(
+                "{}/admin/registrations?event_id={}&status=pending",
+                settings.frontend_url.trim_end_matches('/'),
+                input.event_pid
+            ),
+        );
+        render_from_dir(
+            settings,
+            &admin_finalize_reminder,
             &context,
             input.to,
             input.email_pid,

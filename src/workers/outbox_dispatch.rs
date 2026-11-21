@@ -12,11 +12,12 @@ use uuid::Uuid;
 
 use crate::{
     models::outbox_events::{
-        ADMIN_STALLED_PENDING_ALERT, ATTENDEE_APPLICATION_RECEIVED, ATTENDEE_APPLICATION_REVIEWED,
-        EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H, EVENT_SCHEDULE_CHANGED,
-        EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE, SPEAKER_SUBMISSION_RECEIVED,
-        SPEAKER_SUBMISSION_REVIEWED, SPEAKER_SUBMISSION_REVISION_REQUESTED,
-        SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED, WAITLIST_PROMOTED,
+        ADMIN_FINALIZE_REMINDER, ADMIN_STALLED_PENDING_ALERT, ATTENDEE_APPLICATION_RECEIVED,
+        ATTENDEE_APPLICATION_REVIEWED, EVENT_CANCELLED, EVENT_PUBLISHED, EVENT_REMINDER_24H,
+        EVENT_SCHEDULE_CHANGED, EXTRA_SLOT_ALLOCATED, SPEAKER_FALLBACK_UNAVAILABLE,
+        SPEAKER_SUBMISSION_RECEIVED, SPEAKER_SUBMISSION_REVIEWED,
+        SPEAKER_SUBMISSION_REVISION_REQUESTED, SPEAKER_SUBMISSION_REVOKED, WAITLIST_JOINED,
+        WAITLIST_PROMOTED,
     },
     services::outbox::{self, Claimed, FanOutResult},
     settings::AppSettings,
@@ -111,6 +112,7 @@ fn log_run(
                     | EVENT_SCHEDULE_CHANGED
                     | EVENT_REMINDER_24H
                     | ADMIN_STALLED_PENDING_ALERT
+                    | ADMIN_FINALIZE_REMINDER
             ) {
                 c.aggregate_id
             } else {
@@ -187,6 +189,9 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
                 )
                 .await,
             ),
+            ADMIN_FINALIZE_REMINDER => {
+                Some(outbox::fan_out_admin_finalize_reminder(&self.ctx, s, id, token).await)
+            }
             ATTENDEE_APPLICATION_RECEIVED
             | ATTENDEE_APPLICATION_REVIEWED
             | WAITLIST_JOINED

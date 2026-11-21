@@ -115,6 +115,9 @@ pub async fn submit_proposal(
     if !event.speaker_applications_enabled {
         return Err(AppError::EventNotOpenForSpeakerApplications { reason: "disabled" });
     }
+    if event.finalized_at.is_some() {
+        return Err(AppError::EventNotOpenForSpeakerApplications { reason: "closed" });
+    }
     let deadline = event
         .speaker_application_closes_at
         .unwrap_or(event.starts_at);
@@ -310,6 +313,9 @@ pub async fn edit_pending_proposal(
     } else {
         if !event.speaker_applications_enabled {
             return Err(AppError::EventNotOpenForSpeakerApplications { reason: "disabled" });
+        }
+        if event.finalized_at.is_some() {
+            return Err(AppError::EventNotOpenForSpeakerApplications { reason: "closed" });
         }
         let deadline = event
             .speaker_application_closes_at

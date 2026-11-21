@@ -15,3 +15,5 @@ pub mod backfill_event_tickets;
 pub mod enqueue_event_reminders;
 
 pub mod reconcile_waitlist;
+
+pub mod enqueue_finalize_reminders;
