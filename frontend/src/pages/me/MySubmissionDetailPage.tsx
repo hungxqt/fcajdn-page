@@ -178,10 +178,12 @@ export function MySubmissionDetailPage() {
     return (
       <Card>
         <Alert tone="destructive">{loadError || 'Không tìm thấy đề xuất.'}</Alert>
-        <div className="mt-4">
-          <Link to="/me/participations?tab=submissions" className="btn btn-primary">
-            Quay lại Tham gia của tôi
-          </Link>
+        <div className="ui-mt-4">
+          <Button asChild>
+            <Link to="/me/participations?tab=submissions">
+              Quay lại Tham gia của tôi
+            </Link>
+          </Button>
         </div>
       </Card>
     );
@@ -250,9 +252,11 @@ export function MySubmissionDetailPage() {
         >
           ← Quay lại Tham gia của tôi
         </Link>
-        <Link to={`/events/${submission.event.id}`} className="btn btn-secondary btn-sm">
-          Xem trang sự kiện
-        </Link>
+        <Button asChild variant="secondary" size="sm">
+          <Link to={`/events/${submission.event.id}`}>
+            Xem trang sự kiện
+          </Link>
+        </Button>
       </div>
 
       {actionMsg ? <Alert tone="success">{actionMsg}</Alert> : null}
@@ -293,8 +297,8 @@ export function MySubmissionDetailPage() {
                 </Badge>
               ) : null}
             </div>
-            <h1 className="page-title mt-3">{submission.topic_title}</h1>
-            <p className="page-subtitle">
+            <h1 className="ui-m-0 ui-mt-3 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{submission.topic_title}</h1>
+            <p className="ui-m-0 ui-mt-2 text-base text-text-muted">
               Sự kiện: <strong>{submission.event.title}</strong> · Bắt đầu{' '}
               {formatEventDateTime(submission.event.starts_at)}
             </p>
@@ -324,13 +328,12 @@ export function MySubmissionDetailPage() {
 
           <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap">
             {canViewTicket ? (
-              <Link
-                to={`/me/participations/${encodeURIComponent(submission.participation_id)}/ticket`}
-                className="btn btn-primary btn-sm"
-              >
-                <Ticket size={14} aria-hidden="true" />
-                Xem vé
-              </Link>
+              <Button asChild size="sm">
+                <Link to={`/me/participations/${encodeURIComponent(submission.participation_id)}/ticket`}>
+                  <Ticket size={14} aria-hidden="true" />
+                  Xem vé
+                </Link>
+              </Button>
             ) : null}
             {canEdit && !editing ? (
               <Button variant="outline" size="sm" onClick={() => setEditing(true)}>

@@ -113,6 +113,7 @@ export function QrScannerPanel({
   const onManualRequestRef = useRef(onManualRequest);
   const startCameraRef = useRef<() => Promise<void>>(async () => undefined);
   const previousRestartTokenRef = useRef(restartToken);
+  const previousContinuousRef = useRef(continuous);
   const prevAuthUserIdRef = useRef<string | null>(authUserId);
 
   useEffect(() => {
@@ -266,10 +267,8 @@ export function QrScannerPanel({
       }
 
       setPhase('scanning');
-      if (focusAfterRestartRef.current) {
-        focusAfterRestartRef.current = false;
-        window.setTimeout(() => stopControlRef.current?.focus(), 0);
-      }
+      focusAfterRestartRef.current = false;
+      window.setTimeout(() => stopControlRef.current?.focus(), 0);
     } catch (err) {
       const partial = scannerRef.current;
       if (partial) {
@@ -283,10 +282,8 @@ export function QrScannerPanel({
       }
       setPhase('idle');
       setCameraError(classifyCameraError(err));
-      if (focusAfterRestartRef.current) {
-        focusAfterRestartRef.current = false;
-        window.setTimeout(() => startControlRef.current?.focus(), 0);
-      }
+      focusAfterRestartRef.current = false;
+      window.setTimeout(() => startControlRef.current?.focus(), 0);
     }
   }, [disposeActiveScanner]);
   useEffect(() => {
@@ -301,8 +298,16 @@ export function QrScannerPanel({
   }, [restartToken, startCamera]);
 
   useEffect(() => {
-    if (phase === 'requesting' && focusAfterRestartRef.current) {
-      stopControlRef.current?.focus();
+    const modeChanged = continuous !== previousContinuousRef.current;
+    previousContinuousRef.current = continuous;
+    if (!modeChanged || phase !== 'accepted') return;
+    focusAfterRestartRef.current = true;
+    void startCamera();
+  }, [continuous, phase, startCamera]);
+
+  useEffect(() => {
+    if (phase === 'requesting') {
+      window.setTimeout(() => stopControlRef.current?.focus(), 0);
     }
   }, [phase]);
 
@@ -384,7 +389,7 @@ export function QrScannerPanel({
         {effectivePhase === 'idle' ? (
           <Button
             ref={startControlRef}
-            aria-label="Bật camera để quét QR"
+            aria-label="Quét QR bằng camera"
             variant="primary"
             className="min-h-control-lg"
             disabled={!enabled}
@@ -446,7 +451,7 @@ export function QrScannerPanel({
       {pausedByBackground && effectivePhase === 'idle' ? (
         <div className="ui-flex ui-gap-3 rounded-md border border-solid border-border-default bg-surface-muted p-4 ui-text-sm text-text-muted" role="status">
           <div className="min-w-0 ui-flex-1">
-            Camera đã tạm dừng khi rời màn hình. Nhấn <strong>Bật camera</strong> để tiếp tục quét.
+            Camera đã tạm dừng khi rời màn hình. Nhấn <strong>Quét QR</strong> để tiếp tục quét.
           </div>
         </div>
       ) : null}

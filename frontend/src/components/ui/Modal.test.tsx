@@ -23,6 +23,20 @@ function ModalHarness({ onClose = () => undefined }: { onClose?: () => void }) {
   );
 }
 
+function ConditionalModalHarness() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Mở đăng ký</button>
+      {open ? (
+        <Modal open title="Đăng ký tham dự" onClose={() => setOpen(false)}>
+          <button type="button">Gửi đăng ký</button>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
 describe('Modal', () => {
   it('keeps Tab focus inside the dialog', async () => {
     const user = userEvent.setup();
@@ -56,6 +70,16 @@ describe('Modal', () => {
     const user = userEvent.setup();
     render(<ModalHarness />);
     const opener = screen.getByRole('button', { name: 'Mở hộp thoại' });
+    await user.click(opener);
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => expect(opener).toHaveFocus());
+  });
+
+  it('returns focus when the controlled modal unmounts after Escape', async () => {
+    const user = userEvent.setup();
+    render(<ConditionalModalHarness />);
+    const opener = screen.getByRole('button', { name: 'Mở đăng ký' });
     await user.click(opener);
     await user.keyboard('{Escape}');
 

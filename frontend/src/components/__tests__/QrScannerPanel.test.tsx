@@ -105,7 +105,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     clearSession();
   });
 
-  it('does not request camera until clicking Bật camera, explains local QR decoding, configures playsInline + muted + environment camera, and handles permission denial with recoverable restart', async () => {
+  it('does not request camera until clicking Quét QR, explains local QR decoding, configures playsInline + muted + environment camera, and handles permission denial with recoverable restart', async () => {
     const media = installMediaDevicesStub();
     const onDecoded = vi.fn();
 
@@ -123,15 +123,17 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     expect(video.playsInline).toBe(true);
     expect(video.muted).toBe(true);
 
-    // Click Bật camera -> permission denied -> concise explanation, no repeated auto-prompts
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    // Click Quét QR -> permission denied -> concise explanation, no repeated auto-prompts
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText('Cần quyền camera để quét QR. Bạn có thể nhập mã vé thủ công.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Quét QR/i })).toHaveFocus());
     expect(scannerMocks.instances).toHaveLength(0);
     expect(media.getUserMedia).toHaveBeenCalledTimes(1);
 
     // Recoverable restart: next click succeeds
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dừng camera' })).toHaveFocus());
     expect(scannerMocks.instances).toHaveLength(1);
     expect(scannerMocks.instances[0].start).toHaveBeenCalledTimes(1);
     expect(scannerMocks.instances[0].options).toMatchObject({
@@ -150,7 +152,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
       value: undefined,
     });
     const { unmount } = render(<QrScannerPanel enabled={true} onDecoded={onDecoded} />);
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/không hỗ trợ camera/i)).toBeInTheDocument();
     expect(scannerMocks.instances).toHaveLength(0);
     unmount();
@@ -161,7 +163,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
       throw 'Camera not found.';
     });
     render(<QrScannerPanel enabled={true} onDecoded={onDecoded} />);
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Không tìm thấy camera/i)).toBeInTheDocument();
     expect(scannerMocks.instances).toHaveLength(1);
     expect(scannerMocks.instances[0].destroy).toHaveBeenCalledTimes(1);
@@ -173,7 +175,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     const onDecoded = vi.fn();
 
     render(<QrScannerPanel enabled={true} onDecoded={onDecoded} />);
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
 
     const activeScanner = scannerMocks.instances[0];
@@ -219,6 +221,35 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     expect(onDecoded).toHaveBeenLastCalledWith('EH1:7A2F9C10BD63E08452AC');
   });
 
+  it('restarts an accepted scanner when switching either scan mode', async () => {
+    installMediaDevicesStub();
+    const onDecoded = vi.fn();
+    const { rerender } = render(
+      <QrScannerPanel enabled continuous={false} restartToken={0} onDecoded={onDecoded} />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
+    expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
+    act(() => {
+      scannerMocks.instances[0].onDecode({ data: 'EH1:00129C10BD63E08452AC', cornerPoints: [] });
+    });
+    expect(screen.getByText(/Đã đọc mã QR/i)).toBeInTheDocument();
+
+    rerender(<QrScannerPanel enabled continuous restartToken={0} onDecoded={onDecoded} />);
+    await waitFor(() => expect(scannerMocks.instances).toHaveLength(2));
+    expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
+
+    act(() => {
+      scannerMocks.instances[1].onDecode({ data: 'EH1:7A2F9C10BD63E08452AC', cornerPoints: [] });
+    });
+    expect(screen.getByText(/Đã đọc mã QR/i)).toBeInTheDocument();
+
+    rerender(<QrScannerPanel enabled continuous={false} restartToken={0} onDecoded={onDecoded} />);
+    await waitFor(() => expect(scannerMocks.instances).toHaveLength(3));
+    expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Dừng camera' })).toHaveFocus());
+  });
+
   it('destroys scanner and stops tracks on hidden visibility (without auto-resuming), enabled=false, and unmount during unresolved start', async () => {
     const { trackStop, fakeStream } = installMediaDevicesStub();
     const onDecoded = vi.fn();
@@ -232,7 +263,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     });
 
     const { rerender, unmount } = render(<QrScannerPanel enabled={true} onDecoded={onDecoded} />);
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
 
     const firstInstance = scannerMocks.instances[0];
@@ -258,10 +289,10 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     });
     // Must NOT auto-start a second scanner without user click
     expect(scannerMocks.instances).toHaveLength(1);
-    expect(screen.getByRole('button', { name: /Bật camera/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Quét QR/i })).toBeInTheDocument();
 
     // 2. Restart and then set enabled={false} (manual mode / closed event) -> destroys immediately
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
     const secondInstance = scannerMocks.instances[1];
 
@@ -279,7 +310,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     );
 
     const pendingRender = render(<QrScannerPanel enabled={true} onDecoded={onDecoded} />);
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     await waitFor(() => {
       expect(scannerMocks.instances).toHaveLength(3);
     });
@@ -418,7 +449,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     expect('BarcodeDetector' in window).toBe(false);
 
     // Start scanner & scan valid QR -> calls shared submitCredential with method: 'qr'
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
     const inst1 = scannerMocks.instances[0];
 
@@ -441,7 +472,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     expect(inst2.destroy).toHaveBeenCalledTimes(1);
 
     // Start scanner again, then switch event -> destroys scanner
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
     const inst3 = scannerMocks.instances[2];
 
@@ -451,7 +482,7 @@ describe('Phone Camera QR Scanner (Task 6)', () => {
     expect(inst3.destroy).toHaveBeenCalledTimes(1);
 
     // Start scanner on Event Two, then logout -> destroys scanner immediately
-    fireEvent.click(screen.getByRole('button', { name: /Bật camera/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Quét QR/i }));
     expect(await screen.findByText(/Đang quét mã QR/i)).toBeInTheDocument();
     const inst4 = scannerMocks.instances[3];
 

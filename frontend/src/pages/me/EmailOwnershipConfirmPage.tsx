@@ -74,7 +74,7 @@ export function EmailOwnershipConfirmPage() {
       <Card>
         <div className="ui-flex ui-items-center ui-gap-2">
           <ShieldCheck size={20} aria-hidden="true" />
-          <h1 className="page-title text-2xl">
+          <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
             Xác minh quyền sở hữu hộp thư
           </h1>
         </div>

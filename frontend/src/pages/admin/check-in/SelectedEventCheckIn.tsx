@@ -73,7 +73,7 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
       </section>
 
       <div className="grid gap-x-6 gap-y-6 md:grid-cols-8 lg:grid-cols-12">
-        <div className="ui-flex ui-flex-col ui-gap-6 md:col-span-5 lg:col-span-5">
+        <div className="ui-flex ui-flex-col ui-gap-6 md:col-span-4 lg:col-span-5">
           <section ref={scannerRegionRef} tabIndex={-1} className={`ui-flex ui-flex-col ui-gap-4 ${surfaceClass}`} aria-labelledby="checkin-scanner-heading">
             <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
               <div><p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-muted">Cổng vào</p><h2 id="checkin-scanner-heading" className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">Quét mã QR</h2></div>
@@ -114,7 +114,7 @@ export function SelectedEventCheckIn({ model }: { model: AdminCheckInModel }) {
           <ManualEntryPanel model={model} />
         </div>
 
-        <section className={`ui-flex ui-flex-col ui-gap-4 md:col-span-3 lg:col-span-7 ${surfaceClass}`} aria-labelledby="checkin-history-heading">
+        <section className={`ui-flex ui-flex-col ui-gap-4 md:col-span-4 lg:col-span-7 ${surfaceClass}`} aria-labelledby="checkin-history-heading">
           <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
             <div><p className="ui-m-0 ui-text-xs uppercase tracking-wider text-text-muted">Theo thời gian thực</p><h2 id="checkin-history-heading" className="ui-m-0 ui-mt-2 text-lg ui-font-semibold text-text-strong">Lịch sử điểm danh</h2></div>
             <Button size="lg" variant="outline" loading={historyLoading} onClick={() => void fetchHistory(selectedEvent.id, historyPage, historyRoleFilter)}><RefreshCw className="size-ext-16" aria-hidden="true" />Làm mới danh sách</Button>

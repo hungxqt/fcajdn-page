@@ -214,13 +214,11 @@ function AccountSettingsPage() {
 
   return (
     <AccountFrame>
-      <div className="ui-flex-col ui-gap-6">
-      <div className="page-header mb-0">
-        <div>
-          <h1 className="page-title">Tài khoản &amp; Cài đặt</h1>
-          <p className="page-subtitle">Quản lý hồ sơ cá nhân, bảo mật và thông báo qua email.</p>
-        </div>
-      </div>
+      <div className="ui-flex ui-flex-col ui-gap-6">
+      <header>
+        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Tài khoản &amp; Cài đặt</h1>
+        <p className="ui-m-0 ui-mt-2 text-base text-text-muted">Quản lý hồ sơ cá nhân, bảo mật và thông báo qua email.</p>
+      </header>
 
       <Card>
         <div className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap">
@@ -273,7 +271,7 @@ function AccountSettingsPage() {
 
       <Card>
         <h2 className="section-title">Cập nhật tên hiển thị</h2>
-        <form className="form-stack" onSubmit={handleSaveName} noValidate>
+        <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSaveName} noValidate>
           {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
           <TextInput
             id="profile-name"
@@ -344,9 +342,10 @@ function AccountSettingsPage() {
         ) : (
           <div className="ui-flex-col ui-gap-3">
             {prefs.map((pref) => (
-              <div
+              <Card
+                compact
                 key={pref.type}
-                className="card card-compact ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap"
+                className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap"
               >
                 <div>
                   <div className="font-medium">
@@ -368,7 +367,7 @@ function AccountSettingsPage() {
                 >
                   {pref.email_enabled ? 'Tắt thông báo' : 'Bật thông báo'}
                 </Button>
-              </div>
+              </Card>
             ))}
           </div>
         )}
@@ -376,7 +375,7 @@ function AccountSettingsPage() {
 
       <Card>
         <h2 className="section-title">Đổi mật khẩu</h2>
-        <form className="form-stack" onSubmit={handleChangePassword} noValidate>
+        <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>
           {pwMsg ? <Alert tone="success">{pwMsg}</Alert> : null}
           {pwError ? <Alert tone="destructive">{pwError}</Alert> : null}
 
