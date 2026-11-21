@@ -652,7 +652,7 @@ pub async fn emit_stalled_pending_alerts(
 ) -> Result<(usize, usize)> {
     let settings = AppSettings::get(ctx)?;
     let threshold_secs = settings.waitlist.pending_review_threshold_seconds();
-    let cooldown_hours = settings.waitlist.stalled_alert_cooldown_hours;
+    let cooldown_hours = settings.ops.stalled_alert_cooldown_hours;
     let batch_size = settings.waitlist.reconcile_batch_size;
     let bucket =
         outbox_events::stalled_alert_cooldown_bucket(Utc::now().timestamp(), cooldown_hours);

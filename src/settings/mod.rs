@@ -1,6 +1,7 @@
 //! Application settings read from the `settings:` block of `config/<env>.yaml` (design 13.4).
 
 mod notifications;
+mod ops;
 mod participation;
 mod production_guard;
 mod storage_assets;
@@ -14,6 +15,7 @@ pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
     MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN, MIN_UNSUBSCRIBE_SECRET_LEN,
 };
+pub use ops::OpsSettings;
 pub use participation::{
     RegistrationSettings, WaitlistSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
     WAITLIST_MAX_BATCH_PROMOTE_LIMIT,
@@ -44,6 +46,8 @@ pub struct AppSettings {
     pub registration: RegistrationSettings,
     #[serde(default)]
     pub waitlist: WaitlistSettings,
+    #[serde(default)]
+    pub ops: OpsSettings,
     #[serde(default)]
     pub avatars: AvatarsSettings,
     #[serde(default)]
@@ -146,6 +150,10 @@ impl AppSettings {
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
             .waitlist
+            .validate()
+            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
+        settings
+            .ops
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings

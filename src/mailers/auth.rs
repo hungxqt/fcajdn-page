@@ -161,6 +161,7 @@ mod tests {
             submission_files: Default::default(),
             registration: Default::default(),
             waitlist: Default::default(),
+            ops: Default::default(),
             avatars: Default::default(),
             event_banners: Default::default(),
             account_verification: Default::default(),

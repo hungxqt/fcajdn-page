@@ -84,6 +84,7 @@ impl Hooks for App {
         AppRoutes::with_default_routes() // controller routes below
             .add_route(controllers::admin_audit_logs::routes())
             .add_route(controllers::admin_ops::routes())
+            .add_route(controllers::admin_participation_tracking::routes())
             .add_route(controllers::event_banners::routes(ctx))
             .add_route(controllers::admin_check_ins::routes())
             .add_route(controllers::admin_feedback::routes())
@@ -150,6 +151,7 @@ impl Hooks for App {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
         tasks.register(tasks::reconcile_waitlist::ReconcileWaitlist);
+        tasks.register(tasks::stalled_pending_alert::StalledPendingAlert);
         tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);

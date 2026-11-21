@@ -18,6 +18,7 @@ pub mod notification_preferences;
 pub mod ops;
 pub mod outbox;
 pub mod participation;
+pub mod participation_tracking;
 pub mod rate_limiter;
 pub mod registrations;
 pub mod speaker_submissions;

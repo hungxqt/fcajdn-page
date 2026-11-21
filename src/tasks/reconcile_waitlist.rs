@@ -1,4 +1,4 @@
-//! Stalled-pending admin alert task (`reconcile_waitlist`, design `5.13.4`, `9.14`, `10.20.2`).
+//! Legacy no-op task retained until Phase 2 removes waitlist reconciliation.
 //!
 //! The curated registration model has no waiting list and no automatic promotion (`INV-06`), so
 //! the former FIFO reconciliation phase is gone. What remains is the deduplicated
@@ -7,8 +7,6 @@
 //! until Task 8 moves the alert into its own task and Phase 2 deletes this file.
 
 use loco_rs::prelude::*;
-
-use crate::services::ops;
 
 pub struct ReconcileWaitlist;
 
@@ -25,17 +23,10 @@ cargo loco task reconcile_waitlist [dry_run:true]"
     }
 
     async fn run(&self, app_context: &AppContext, vars: &task::Vars) -> Result<()> {
-        let dry_run = vars.cli_arg("dry_run").is_ok_and(|v| v == "true");
-
-        let (stalled_events, alerts_emitted) =
-            ops::emit_stalled_pending_alerts(app_context, dry_run).await?;
-
+        let _ = (app_context, vars);
         tracing::info!(
             task = "reconcile_waitlist",
-            dry_run,
-            stalled_events,
-            alerts_emitted,
-            "reconcile_waitlist finished"
+            "no waitlist reconciliation is performed"
         );
         Ok(())
     }

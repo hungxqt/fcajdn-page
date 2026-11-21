@@ -1360,3 +1360,42 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
     })
     .await;
 }
+
+/// Task 8: API-218 is Admin-only and returns the reliability counters for each user.
+#[tokio::test]
+#[serial]
+async fn api_218_participation_tracking_is_admin_only() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, member_token) = user(&request, &ctx, "tracking-member@example.com").await;
+        let (_, admin_token) = admin(&request, &ctx, "tracking-admin@example.com").await;
+
+        let denied = reply(
+            request
+                .get("/api/v1/admin/participation-tracking")
+                .authorization_bearer(&member_token)
+                .await,
+        )
+        .await;
+        assert_eq!(denied.status, 403, "{}", denied.raw);
+
+        let response = reply(
+            request
+                .get("/api/v1/admin/participation-tracking")
+                .authorization_bearer(&admin_token)
+                .await,
+        )
+        .await;
+        assert_eq!(response.status, 200, "{}", response.raw);
+        let item = response.body["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["email"] == "tracking-member@example.com")
+            .expect("member row");
+        assert_eq!(item["cancelled_after_approval"], 0);
+        assert_eq!(item["admin_revoked"], 0);
+        assert_eq!(item["no_shows"], 0);
+        assert_eq!(item["last_events"], json!([]));
+    })
+    .await;
+}
