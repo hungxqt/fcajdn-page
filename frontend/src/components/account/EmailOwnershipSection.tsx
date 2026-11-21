@@ -146,7 +146,7 @@ export function EmailOwnershipSection({
                   soát hộp thư. Xác minh hộp thư không chặn các thao tác đăng ký sự kiện thông
                   thường.
                 </div>
-                <ul className="m-0!" style={{ paddingLeft: 18 }}>
+                <ul className="ui-m-0 ps-7">
                   <li>
                     <strong>Khôi phục mật khẩu qua email:</strong>{' '}
                     {policy.require_email_ownership_for_password_reset

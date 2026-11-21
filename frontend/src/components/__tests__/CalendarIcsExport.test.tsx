@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthProvider } from '../../context/AuthContext';
 import { EventDetailPage } from '../../pages/public/EventDetailPage';
@@ -391,7 +391,8 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
 
     // Switch to speaker submissions tab: out of 3 rows, sub-app-pub and sub-app-comp render "Tải lịch (.ics)"
     // while pending speaker submission does NOT!
-    fireEvent.click(screen.getByRole('tab', { name: /Đề xuất diễn giả/i }));
+    const participationNavigation = screen.getByRole('navigation', { name: 'Nội dung tham gia' });
+    fireEvent.click(within(participationNavigation).getByRole('link', { name: /Bài nộp/i }));
     expect(await screen.findByText('Approved Talk')).toBeInTheDocument();
     const subIcsButtons = screen.getAllByRole('button', { name: /Tải lịch \(\.ics\)/i });
     expect(subIcsButtons).toHaveLength(2);
