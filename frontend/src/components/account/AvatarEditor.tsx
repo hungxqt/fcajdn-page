@@ -79,7 +79,7 @@ export function AvatarEditor() {
           previewUrl={localPreviewUrl}
         />
 
-        <div className="flex-col gap-3 min-w-0!" style={{ flex: '1 1 260px' }}>
+        <div className="ui-flex-1 min-w-0 ui-flex-col ui-gap-3">
           {user.avatar && !selectedFile ? (
             <div className="text-xs text-subtle tabular-nums">
               Ảnh hiện tại: WebP · {user.avatar.width}×{user.avatar.height} px ·{' '}
@@ -100,7 +100,6 @@ export function AvatarEditor() {
               disabled={isBusy || blockedByReconciliation}
               aria-describedby={describedByIds.join(' ')}
               aria-invalid={Boolean(errorMsg) || undefined}
-              style={{ maxWidth: 420 }}
               onChange={(e) => handleFileSelect(e.target.files)}
             />
           </div>
@@ -160,9 +159,12 @@ export function AvatarEditor() {
                   <span>{statusText}</span>
                 </div>
                 {phase === 'uploading' || phase === 'processing' ? (
-                  <div className="progress-track" aria-hidden="true">
-                    <div className="progress-fill" style={{ width: `${progress}%` }} />
-                  </div>
+                  <progress
+                    className="w-full"
+                    value={progress}
+                    max={100}
+                    aria-label="Tiến độ tải ảnh đại diện"
+                  />
                 ) : null}
               </div>
             ) : null}

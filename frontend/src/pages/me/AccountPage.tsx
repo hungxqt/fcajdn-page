@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { AccountFrame } from '../../components/me/AccountFrame';
+import { MeOverview } from '../../components/me/MeOverview';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
@@ -25,7 +27,7 @@ import type {
   UserView,
 } from '../../types/api';
 
-export function AccountPage() {
+function AccountSettingsPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
   const navigate = useNavigate();
 
@@ -211,8 +213,9 @@ export function AccountPage() {
   const isOwnershipProven = user.email_ownership?.status === 'proven';
 
   return (
-    <div className="flex flex-col gap-6" style={{ maxWidth: 820 }}>
-      <div className="page-header mb-0!">
+    <AccountFrame>
+      <div className="ui-flex-col ui-gap-6">
+      <div className="page-header mb-0">
         <div>
           <h1 className="page-title">Tài khoản &amp; Cài đặt</h1>
           <p className="page-subtitle">Quản lý hồ sơ cá nhân, bảo mật và thông báo qua email.</p>
@@ -220,8 +223,8 @@ export function AccountPage() {
       </div>
 
       <Card>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3">
+        <div className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap">
+          <div className="ui-flex ui-items-center ui-gap-3">
             <UserAvatar
               avatar={user.avatar ?? null}
               name={user.name}
@@ -230,13 +233,13 @@ export function AccountPage() {
               decorative
             />
             <div>
-              <div className="font-semibold text-base!">
+              <div className="font-semibold text-base">
                 {user.name}
               </div>
               <div className="text-sm text-muted mt-1">{user.email}</div>
             </div>
           </div>
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap">
             <Badge tone={user.role === 'admin' ? 'ink' : 'neutral'}>
               {user.role === 'admin' ? 'Quản trị viên' : 'Thành viên'}
             </Badge>
@@ -280,7 +283,7 @@ export function AccountPage() {
             onChange={(e) => setName(e.target.value)}
             error={nameError ?? undefined}
           />
-          <div className="flex justify-end">
+          <div className="ui-flex ui-justify-end">
             <Button type="submit" loading={nameSaving}>
               Lưu thay đổi
             </Button>
@@ -294,7 +297,7 @@ export function AccountPage() {
           policyError && !policy ? (
             <Alert
               tone="warning"
-              className="mb-4"
+              className="ui-mb-4"
               action={
                 <Button size="sm" variant="secondary" onClick={() => void loadPolicy()}>
                   Thử lại
@@ -307,14 +310,14 @@ export function AccountPage() {
             </Alert>
           ) : policy ? (
             policy.require_email_ownership_for_event_emails ? (
-              <Alert tone="info" className="mb-4">
+              <Alert tone="info" className="ui-mb-4">
                 Hộp thư của bạn chưa được chứng minh quyền sở hữu. Do chính sách hiện tại đang yêu
                 cầu chứng minh sở hữu hộp thư cho email thông báo sự kiện, hệ thống sẽ lưu lựa chọn
                 của bạn nhưng sẽ bỏ qua gửi email sự kiện cho đến khi bạn xác minh hộp thư (tài
                 khoản vẫn phải đang hoạt động và đã xác minh tài khoản).
               </Alert>
             ) : (
-              <Alert tone="info" className="mb-4">
+              <Alert tone="info" className="ui-mb-4">
                 Quản trị viên hiện cho phép gửi email thông báo sự kiện ngay cả khi chưa chứng minh
                 quyền sở hữu hộp thư, miễn là tài khoản của bạn đang hoạt động, đã xác minh tài
                 khoản và đang bật nhận thông báo bên dưới.
@@ -323,27 +326,27 @@ export function AccountPage() {
           ) : null
         ) : null}
         {prefsError ? (
-          <Alert tone="destructive" className="mb-4">
+          <Alert tone="destructive" className="ui-mb-4">
             {prefsError}
           </Alert>
         ) : null}
         {prefsMsg ? (
-          <Alert tone="success" className="mb-4">
+          <Alert tone="success" className="ui-mb-4">
             {prefsMsg}
           </Alert>
         ) : null}
         {prefsLoading ? (
           <LoadingState label="Đang tải cài đặt thông báo..." />
         ) : prefs.length === 0 ? (
-          <p className="text-sm text-subtle m-0!">
+          <p className="text-sm text-subtle ui-m-0">
             Không có tùy chọn thông báo khả dụng.
           </p>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="ui-flex-col ui-gap-3">
             {prefs.map((pref) => (
               <div
                 key={pref.type}
-                className="card card-compact flex items-center justify-between gap-3 flex-wrap"
+                className="card card-compact ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap"
               >
                 <div>
                   <div className="font-medium">
@@ -400,7 +403,7 @@ export function AccountPage() {
             hint="Tối thiểu 12 ký tự."
           />
 
-          <div className="flex justify-end">
+          <div className="ui-flex ui-justify-end">
             <Button type="submit" loading={pwSaving}>
               Cập nhật mật khẩu
             </Button>
@@ -409,12 +412,12 @@ export function AccountPage() {
       </Card>
 
       <Card>
-        <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 ui-flex-wrap">
           <div>
-            <h2 className="section-title mb-0-5!">
+            <h2 className="section-title [margin-bottom:var(--spacing-0-5)]">
               Phiên đăng nhập &amp; Bảo mật
             </h2>
-            <p className="text-sm text-muted m-0!">
+            <p className="text-sm text-muted ui-m-0">
               Thu hồi toàn bộ mã truy cập đang hoạt động trên tất cả thiết bị khác.
             </p>
           </div>
@@ -445,10 +448,16 @@ export function AccountPage() {
           </>
         }
       >
-        <p className="text-muted m-0!">
+        <p className="text-muted ui-m-0">
           Tất cả token đăng nhập hiện tại sẽ bị vô hiệu hóa ngay lập tức và bạn cần đăng nhập lại.
         </p>
       </Modal>
-    </div>
+      </div>
+    </AccountFrame>
   );
+}
+
+export function AccountPage() {
+  const { pathname } = useLocation();
+  return pathname === '/me' ? <MeOverview /> : <AccountSettingsPage />;
 }

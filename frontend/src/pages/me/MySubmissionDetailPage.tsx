@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Calendar, Clock, Edit3, MapPin, Send, Share2, Ticket } from 'lucide-react';
+import { AccountFrame } from '../../components/me/AccountFrame';
 import { Badge, Card } from '../../components/ui/Card';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -240,11 +241,12 @@ export function MySubmissionDetailPage() {
     hasEventEnded;
 
   return (
-    <div className="page-narrow-860 flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
+    <AccountFrame>
+      <div className="ui-flex-col [gap:var(--spacing-5)]">
+      <div className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap">
         <Link
           to="/me/participations?tab=submissions"
-          className="text-sm text-subtle link-underline"
+          className="ui-flex min-h-7 ui-items-center text-sm text-subtle link-underline"
         >
           ← Quay lại Tham gia của tôi
         </Link>
@@ -278,9 +280,9 @@ export function MySubmissionDetailPage() {
       ) : null}
 
       <Card>
-        <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="ui-flex ui-items-start ui-justify-between ui-gap-4 ui-flex-wrap">
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
+            <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap">
               <Badge tone={submissionStatusBadgeTone(effective)}>
                 {submissionStatusLabel(effective)}
               </Badge>
@@ -298,7 +300,7 @@ export function MySubmissionDetailPage() {
             </p>
 
             {hasScheduledSlot || submission.session_room ? (
-              <div className="flex items-center gap-2 flex-wrap mt-3">
+              <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap mt-3">
                 {hasScheduledSlot ? (
                   <Badge tone="neutral" className="tabular-nums">
                     <Calendar size={12} aria-hidden="true" />
@@ -320,7 +322,7 @@ export function MySubmissionDetailPage() {
             ) : null}
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap">
             {canViewTicket ? (
               <Link
                 to={`/me/participations/${encodeURIComponent(submission.participation_id)}/ticket`}
@@ -442,7 +444,7 @@ export function MySubmissionDetailPage() {
             />
           </div>
         ) : (
-          <div className="flex flex-col gap-4 mt-5">
+          <div className="ui-flex-col ui-gap-4 mt-5">
             <div>
               <div className="text-xs font-semibold text-subtle uppercase">Mô tả nội dung</div>
               {submission.topic_description ? (
@@ -492,7 +494,7 @@ export function MySubmissionDetailPage() {
       </Card>
 
       <Card>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
+        <div className="ui-flex ui-items-start ui-justify-between ui-gap-3 ui-flex-wrap">
           <div>
             <h2 className="section-title mb-1">Chia sẻ slide với người tham dự</h2>
             <p className="text-sm text-subtle m-0">
@@ -597,6 +599,7 @@ export function MySubmissionDetailPage() {
           Sau khi rút đề xuất, bài nói sẽ không còn trong hàng chờ/chương trình. Bạn vẫn có thể nộp đề xuất mới hoặc đăng ký tham dự sự kiện nếu cổng vẫn đang mở.
         </p>
       </Modal>
-    </div>
+      </div>
+    </AccountFrame>
   );
 }
