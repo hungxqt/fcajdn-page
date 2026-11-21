@@ -487,7 +487,7 @@ describe('Feature 5: Post-Event Feedback & Speaker Session Ratings', () => {
 
     // Self-rating session is blocked in UI
     expect(
-      screen.getByText(/Bạn là diễn giả của phiên trình bày này nên không thể tự đánh giá/i),
+      await screen.findByText(/Bạn là diễn giả của phiên trình bày này nên không thể tự đánh giá/i),
     ).toBeInTheDocument();
     expect(
       screen.getByText(
