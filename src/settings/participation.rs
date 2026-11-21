@@ -88,8 +88,6 @@ pub struct WaitlistSettings {
     pub max_outstanding_pending_per_event: i64,
     /// Age threshold in hours before a `pending` application is flagged `is_stalled` (`1..=720`).
     pub pending_review_threshold_hours: i64,
-    /// Cooldown window in hours between `admin.stalled_pending_alert` outbox rows (`1..=168`).
-    pub stalled_alert_cooldown_hours: i64,
     /// Global hard ceiling on physical venue capacity (`1..=100_000`).
     pub max_venue_capacity: i32,
     /// Maximum `registration_ids` per batch extra-slot grant (`API-86`, `1..=100`).
@@ -106,7 +104,6 @@ impl Default for WaitlistSettings {
             max_over_capacity_pending_per_event: 50,
             max_outstanding_pending_per_event: 200,
             pending_review_threshold_hours: 48,
-            stalled_alert_cooldown_hours: 24,
             max_venue_capacity: CAPACITY_MAX,
             max_batch_extra_slots: 50,
             reconcile_batch_size: 100,
@@ -176,12 +173,6 @@ impl WaitlistSettings {
                     .to_string(),
             );
         }
-        if !(1..=168).contains(&self.stalled_alert_cooldown_hours) {
-            return Err(
-                "settings.waitlist.stalled_alert_cooldown_hours must be between 1 and 168"
-                    .to_string(),
-            );
-        }
         if !(1..=CAPACITY_MAX).contains(&self.max_venue_capacity) {
             return Err(format!(
                 "settings.waitlist.max_venue_capacity must be between 1 and {CAPACITY_MAX}"
@@ -243,10 +234,6 @@ mod tests {
         reject(
             |w| w.pending_review_threshold_hours = 0,
             "pending_review_threshold_hours",
-        );
-        reject(
-            |w| w.stalled_alert_cooldown_hours = 169,
-            "stalled_alert_cooldown_hours",
         );
         reject(|w| w.max_venue_capacity = 0, "max_venue_capacity");
         reject(|w| w.max_batch_extra_slots = 101, "max_batch_extra_slots");

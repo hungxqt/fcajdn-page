@@ -213,7 +213,7 @@ async fn batch_summaries_and_history_respect_cutover_and_unscanned_event_rules()
 
         // 3. Tracked completed event with check-in operated:
         //    A = registered + checked in, B = registered + NOT checked in (no_show!),
-        //    C = cancelled before event, D = pending & waitlisted on another tracked event,
+        //    C = cancelled before event, D = pending attendee + approved speaker without check-in,
         //    E = speaker/approved + checked in.
         let ev_tracked_pid = insert_event(
             ctx,
@@ -249,6 +249,8 @@ async fn batch_summaries_and_history_respect_cutover_and_unscanned_event_rules()
             seed_participation(ctx, ev_tracked.id, user_c.id, "attendee", "cancelled", true).await;
         let _ =
             seed_participation(ctx, ev_tracked.id, user_d.id, "attendee", "pending", false).await;
+        let _ =
+            seed_participation(ctx, ev_tracked.id, user_d.id, "speaker", "approved", true).await;
         let (part_e_speaker, ticket_e_speaker) =
             seed_participation(ctx, ev_tracked.id, user_e.id, "speaker", "approved", true).await;
 
@@ -335,15 +337,18 @@ async fn batch_summaries_and_history_respect_cutover_and_unscanned_event_rules()
         assert_eq!(sb.no_show_count, 1);
         assert!(sb.last_checked_in_at.is_none());
 
-        for uid in [user_c.id, user_d.id, brand_new.id] {
+        for uid in [user_c.id, brand_new.id] {
             assert_eq!(summaries[&uid], UserAttendanceSummary::default());
         }
+
+        assert_eq!(summaries[&user_d.id].tracked_completed_registered_count, 1);
+        assert_eq!(summaries[&user_d.id].no_show_count, 1);
 
         let se = summaries[&user_e.id];
         assert_eq!(se.checked_in_attendee_count, 0);
         assert_eq!(se.checked_in_speaker_count, 1);
         assert_eq!(se.checked_in_count(), 1);
-        assert_eq!(se.tracked_completed_registered_count, 0);
+        assert_eq!(se.tracked_completed_registered_count, 1);
         assert_eq!(se.no_show_count, 0);
         assert!(se.last_checked_in_at.is_some());
 

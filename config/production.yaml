@@ -163,8 +163,8 @@ scheduler:
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
-    reconcile_waitlist:
-      run: "reconcile_waitlist"
+    stalled_pending_alert:
+      run: "stalled_pending_alert"
       schedule: "0 */5 * * * * *"
       output: silent
 
@@ -231,10 +231,11 @@ settings:
     max_over_capacity_pending_per_event: 50
     max_outstanding_pending_per_event: 200
     pending_review_threshold_hours: 48
-    stalled_alert_cooldown_hours: 24
     max_venue_capacity: 100000
     max_batch_extra_slots: 50
     reconcile_batch_size: 100
+  ops:
+    stalled_alert_cooldown_hours: 24
   avatars:
     enabled: true
     max_size_bytes: 2097152

@@ -517,6 +517,8 @@ export interface ApplicantAttendanceBriefView {
   checked_in_count: number;
   tracked_completed_registered_count: number;
   no_show_count: number;
+  cancelled_after_approval: number;
+  admin_revoked: number;
 }
 
 export interface AdminRegistrationView {

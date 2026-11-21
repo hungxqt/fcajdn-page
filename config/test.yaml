@@ -121,10 +121,11 @@ settings:
     max_over_capacity_pending_per_event: 50
     max_outstanding_pending_per_event: 200
     pending_review_threshold_hours: 48
-    stalled_alert_cooldown_hours: 24
     max_venue_capacity: 100000
     max_batch_extra_slots: 50
     reconcile_batch_size: 100
+  ops:
+    stalled_alert_cooldown_hours: 24
   avatars:
     enabled: true
     max_size_bytes: 2097152

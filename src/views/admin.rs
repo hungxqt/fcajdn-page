@@ -26,6 +26,8 @@ pub struct UserAttendanceSummaryView {
     pub checked_in_speaker_count: i64,
     pub tracked_completed_registered_count: i64,
     pub no_show_count: i64,
+    pub cancelled_after_approval: i64,
+    pub admin_revoked: i64,
     pub last_checked_in_at: Option<String>,
 }
 
@@ -36,6 +38,8 @@ impl From<UserAttendanceSummary> for UserAttendanceSummaryView {
             checked_in_speaker_count: s.checked_in_speaker_count,
             tracked_completed_registered_count: s.tracked_completed_registered_count,
             no_show_count: s.no_show_count,
+            cancelled_after_approval: s.cancelled_after_approval,
+            admin_revoked: s.admin_revoked,
             last_checked_in_at: s.last_checked_in_at.map(rfc3339),
         }
     }
@@ -48,6 +52,8 @@ pub struct ApplicantAttendanceBriefView {
     pub checked_in_count: i64,
     pub tracked_completed_registered_count: i64,
     pub no_show_count: i64,
+    pub cancelled_after_approval: i64,
+    pub admin_revoked: i64,
 }
 
 impl From<UserAttendanceSummary> for ApplicantAttendanceBriefView {
@@ -56,6 +62,8 @@ impl From<UserAttendanceSummary> for ApplicantAttendanceBriefView {
             checked_in_count: s.checked_in_count(),
             tracked_completed_registered_count: s.tracked_completed_registered_count,
             no_show_count: s.no_show_count,
+            cancelled_after_approval: s.cancelled_after_approval,
+            admin_revoked: s.admin_revoked,
         }
     }
 }

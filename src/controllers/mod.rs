@@ -3,6 +3,7 @@ pub mod admin_events;
 pub mod admin_extra_slots;
 pub mod admin_notifications;
 pub mod admin_ops;
+pub mod admin_participation_tracking;
 pub mod admin_registrations;
 pub mod admin_settings;
 pub mod admin_speaker_submissions;
