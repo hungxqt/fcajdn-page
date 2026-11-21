@@ -36,6 +36,14 @@ colors:
     warning-text: "#a65f00"
     warning-surface: "#fffbeb"
     warning-border: "#fee685"
+    # Event format tags (upcoming events only); past events use the neutral tag and text-past.
+    format-in-person-text: "#1447e6"
+    format-in-person-surface: "#eff6ff"
+    format-online-text: "#7008e7"
+    format-online-surface: "#f5f3ff"
+    format-hybrid-text: "#00786f"
+    format-hybrid-surface: "#f0fdfa"
+    text-past: "#737373"
 
 typography:
   display:

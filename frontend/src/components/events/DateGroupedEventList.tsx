@@ -1,6 +1,7 @@
 import { createElement, useMemo } from 'react';
 import type { EventSummaryView } from '@/types/api';
 import { eventDateKey, formatEventDateHeading } from '@/lib/eventFormat';
+import { isPastEvent } from '@/lib/eventPhase';
 import { EventRowCard } from './EventRowCard';
 
 interface EventGroup {
@@ -41,6 +42,9 @@ export function DateGroupedEventList({
     <div>
       {groups.map((group) => {
         const heading = formatEventDateHeading(group.startsAt);
+        const past = group.events.every((event) => isPastEvent(event));
+        const phase = past ? 'past' : 'upcoming';
+        const format = group.events.find((event) => !isPastEvent(event))?.location.type ?? group.events[0]?.location.type;
         const desktopId = `event-date-${group.key}-desktop`;
         const mobileId = `event-date-${group.key}-mobile`;
         return (
@@ -50,10 +54,12 @@ export function DateGroupedEventList({
                 `h${headingLevel}`,
                 {
                   id: desktopId,
-                  className: 'sticky top-ext-64 ui-m-0 border-0 border-t border-solid border-border-focus pt-4 font-mono text-sm font-semibold uppercase tracking-heading text-text-strong tabular-nums',
+                  className: 'event-date-heading sticky top-ext-64 ui-m-0 pt-4 font-mono text-sm font-semibold uppercase tracking-heading tabular-nums',
+                  'data-phase': phase,
+                  'data-format': format,
                 },
                 <>
-                  <span className="block text-text-muted">{heading.weekday}</span>
+                  <span className="event-date-weekday block">{heading.weekday}</span>
                   <span className="block pt-1 text-2xl">{heading.date}</span>
                 </>,
               )}
@@ -63,7 +69,9 @@ export function DateGroupedEventList({
                 `h${headingLevel}`,
                 {
                   id: mobileId,
-                  className: 'ui-m-0 border-0 border-t border-solid border-border-focus pt-3 pb-3 font-mono text-sm font-semibold uppercase tracking-heading text-text-strong tabular-nums md:hidden',
+                  className: 'event-date-heading ui-m-0 pt-3 pb-3 font-mono text-sm font-semibold uppercase tracking-heading tabular-nums md:hidden',
+                  'data-phase': phase,
+                  'data-format': format,
                 },
                 `${heading.weekday} ${heading.date}`,
               )}

@@ -37,6 +37,17 @@
   --color-status-warning-text: #a65f00;
   --color-status-warning-surface: #fffbeb;
   --color-status-warning-border: #fee685;
+  /* Event format colours (upcoming events only) and past-event text (owner request). */
+  --color-format-in-person-text: #1447e6;
+  --color-format-in-person-surface: #eff6ff;
+  --color-format-in-person-border: #bedbff;
+  --color-format-online-text: #7008e7;
+  --color-format-online-surface: #f5f3ff;
+  --color-format-online-border: #ddd6ff;
+  --color-format-hybrid-text: #00786f;
+  --color-format-hybrid-surface: #f0fdfa;
+  --color-format-hybrid-border: #96f7e4;
+  --color-text-past: #737373;
 
   --font-family: 'Geist', ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
     'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;

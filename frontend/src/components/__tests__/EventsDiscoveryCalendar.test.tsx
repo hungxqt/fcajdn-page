@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import type { EventSummaryView, ListResponse } from '../../types/api';
 import { EventsDiscoveryPage } from '../../pages/public/EventsDiscoveryPage';
@@ -41,7 +41,7 @@ function LocationProbe() {
 afterEach(() => vi.restoreAllMocks());
 
 describe('EventsDiscoveryPage', () => {
-  it('filters the loaded upcoming page client-side and stores filters in the URL', async () => {
+  it('loads all events newest first, filters client-side and stores filters in the URL', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(response([
       makeEvent(),
       makeEvent({ id: 'online', title: 'Serverless Online', location: { type: 'online', venue_name: null, venue_address: null, online_url: null }, seats_remaining: 0 }),
@@ -49,31 +49,35 @@ describe('EventsDiscoveryPage', () => {
     render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
     expect(await screen.findByText('Cloud Day Đà Nẵng')).toBeInTheDocument();
     const url = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
-    expect(url.searchParams.get('status')).toBe('published');
+    expect(url.searchParams.get('status')).toBe('all');
+    expect(url.searchParams.get('sort')).toBe('-starts_at');
+    expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue('');
+    expect(screen.queryByRole('option', { name: 'Upcoming' })).not.toBeInTheDocument();
     expect(url.searchParams.get('page_size')).toBe('100');
 
     fireEvent.change(screen.getByPlaceholderText('Search by name or location…'), { target: { value: 'serverless' } });
     expect(screen.getByTestId('location')).toHaveTextContent('q=serverless');
     expect(screen.getByText('Serverless Online')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Online' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Format' }), { target: { value: 'online' } });
     expect(screen.getByTestId('location')).toHaveTextContent('location_type=online');
-    fireEvent.click(screen.getByRole('button', { name: 'Spots available' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Spots available' }));
     expect(screen.getByTestId('location')).toHaveTextContent('available=1');
-    expect(screen.getByText('No matching events.')).toBeInTheDocument();
+    expect(screen.getByText('No matching events')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
-  it('maps CFP to published and past/cancelled deep links to status=all', async () => {
+  it('maps legacy CFP links to the checkbox and past/cancelled links to All events', async () => {
     const cancelled = makeEvent({ id: 'cancelled', title: 'Sự kiện đã hủy', status: 'cancelled' });
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([cancelled]));
     const view = render(<MemoryRouter initialEntries={['/events?tab=cfp']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost').searchParams.get('status')).toBe('published');
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost').searchParams.get('status')).toBe('all');
+    expect(screen.getByRole('checkbox', { name: 'CFP open' })).toHaveAttribute('data-state', 'checked');
     view.unmount();
 
     render(<MemoryRouter initialEntries={['/events?status=cancelled']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
     expect(await screen.findByText('Sự kiện đã hủy')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Past events' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue('');
     expect(new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost').searchParams.get('status')).toBe('all');
   });
 
@@ -104,13 +108,27 @@ describe('EventsDiscoveryPage', () => {
     expect(new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost').searchParams.get('sort')).toBe('-starts_at');
   });
 
-  it('restores tab, search and filters from a deep link and browser history', async () => {
+  it('filters by month and lists that month newest first', async () => {
+    const december = makeEvent({ id: 'dec', title: 'December meetup', starts_at: '2026-12-05T02:00:00Z', ends_at: '2026-12-05T04:00:00Z' });
+    const january = makeEvent({ id: 'jan', title: 'January meetup', starts_at: '2027-01-09T02:00:00Z', ends_at: '2027-01-09T04:00:00Z' });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([january, december]));
+    render(<MemoryRouter initialEntries={['/events?month=2026-12']}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
+    expect(await screen.findByText('December meetup')).toBeInTheDocument();
+    expect(screen.queryByText('January meetup')).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: 'Month' })).toHaveValue('2026-12');
+    expect(within(screen.getByRole('combobox', { name: 'Month' })).getByRole('option', { name: 'December 2026' })).toBeInTheDocument();
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost').searchParams.get('status')).toBe('all');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '' } });
+    expect(screen.getByTestId('location')).not.toHaveTextContent('month=');
+  });
+
+  it('restores search and filters from a deep link and browser history', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([makeEvent()]));
     render(<MemoryRouter initialEntries={['/events', '/events?tab=cfp&q=cloud&location_type=in_person&available=1']} initialIndex={1}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
     expect(await screen.findByDisplayValue('cloud')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'CFP open' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'In person' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Spots available' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('checkbox', { name: 'CFP open' })).toHaveAttribute('data-state', 'checked');
+    expect(screen.getByRole('combobox', { name: 'Format' })).toHaveValue('in_person');
+    expect(screen.getByRole('checkbox', { name: 'Spots available' })).toHaveAttribute('data-state', 'checked');
     fireEvent.click(screen.getByText('Back'));
     await waitFor(() => expect(screen.getByPlaceholderText('Search by name or location…')).toHaveValue(''));
     fireEvent.click(screen.getByText('Forward'));
@@ -133,7 +151,7 @@ describe('EventsDiscoveryPage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
-  it('hides list filters and their hint when loading the event list fails', async () => {
+  it('hides list filters when loading the event list fails', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(JSON.stringify({ error: 'network unavailable' }), { status: 400 }),
     );
@@ -141,10 +159,10 @@ describe('EventsDiscoveryPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load events. Try again.');
     expect(screen.queryByPlaceholderText('Search by name or location…')).not.toBeInTheDocument();
-    expect(screen.queryByText('Search and filters apply to loaded events.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Format' })).not.toBeInTheDocument();
   });
 
-  it('aborts in-flight list requests when switching to Calendar and hides list filters there', async () => {
+  it('aborts in-flight list requests when switching to Calendar and hides the search there', async () => {
     let signal: AbortSignal | undefined;
     vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {
       signal = init?.signal as AbortSignal;
@@ -158,12 +176,14 @@ describe('EventsDiscoveryPage', () => {
     expect(screen.queryByPlaceholderText('Search by name or location…')).not.toBeInTheDocument();
   });
 
-  it('keeps the page calendar as the only view toggle and passes CFP mode through', async () => {
+  it('uses one List | Calendar toggle and passes CFP mode through', async () => {
     render(<MemoryRouter initialEntries={['/events?tab=cfp&view=calendar']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
     const calendar = await screen.findByTestId('events-calendar');
     expect(calendar).toHaveAttribute('data-cfp-only', 'true');
-    expect(calendar).toHaveAttribute('data-period', 'upcoming');
+    expect(calendar).toHaveAttribute('data-period', 'all');
+    const toggle = screen.getByRole('group', { name: 'View mode' });
+    expect(within(toggle).getByRole('button', { name: 'Calendar' })).toHaveAttribute('aria-pressed', 'true');
+    expect(within(toggle).getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'false');
     expect(screen.getAllByRole('button', { name: 'List' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Calendar' })).toHaveLength(1);
   });
 });

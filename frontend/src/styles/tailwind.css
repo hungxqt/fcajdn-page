@@ -38,6 +38,16 @@
   --color-status-warning-text: #a65f00;
   --color-status-warning-surface: #fffbeb;
   --color-status-warning-border: #fee685;
+  --color-format-in-person-text: #1447e6;
+  --color-format-in-person-surface: #eff6ff;
+  --color-format-in-person-border: #bedbff;
+  --color-format-online-text: #7008e7;
+  --color-format-online-surface: #f5f3ff;
+  --color-format-online-border: #ddd6ff;
+  --color-format-hybrid-text: #00786f;
+  --color-format-hybrid-surface: #f0fdfa;
+  --color-format-hybrid-border: #96f7e4;
+  --color-text-past: #737373;
   --color-glass-bg: rgba(255, 255, 255, 0.8);
   --color-glass-bg-strong: rgba(255, 255, 255, 0.9);
   --color-glass-fallback: rgba(255, 255, 255, 0.95);
@@ -481,6 +491,145 @@
   .glass-strong,
   .glass-scrim,
   [data-slot="select-content"] {
+    transition: none;
+  }
+}
+
+/* Date column of the event list: format colour while upcoming, dark silver once past. */
+.event-date-heading {
+  border: 0;
+  border-block-start: 3px solid var(--color-border-focus);
+  color: var(--color-text-strong);
+}
+
+.event-date-heading .event-date-weekday {
+  color: var(--color-text-muted);
+}
+
+.event-date-heading[data-phase='upcoming'][data-format='in_person'] {
+  border-block-start-color: var(--color-format-in-person-text);
+  color: var(--color-format-in-person-text);
+}
+
+.event-date-heading[data-phase='upcoming'][data-format='online'] {
+  border-block-start-color: var(--color-format-online-text);
+  color: var(--color-format-online-text);
+}
+
+.event-date-heading[data-phase='upcoming'][data-format='hybrid'] {
+  border-block-start-color: var(--color-format-hybrid-text);
+  color: var(--color-format-hybrid-text);
+}
+
+.event-date-heading[data-phase='upcoming'] .event-date-weekday {
+  color: inherit;
+}
+
+.event-date-heading[data-phase='past'],
+.event-date-heading[data-phase='past'] .event-date-weekday {
+  border-block-start-color: var(--color-text-past);
+  color: var(--color-text-past);
+}
+
+/* Event list card: time sits in a recessed well (inset shadow) to give it depth. */
+.event-time-well {
+  display: flex;
+  box-sizing: border-box;
+  inline-size: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-1);
+  padding: var(--spacing-4) var(--spacing-5);
+  border-radius: var(--radius-md);
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-strong);
+  text-align: center;
+  box-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.1),
+    inset 0 0 0 1px var(--color-border-hairline);
+}
+
+.event-time-well .event-time-zone {
+  padding-block-end: var(--spacing-1);
+  margin-block-end: var(--spacing-1);
+  border-block-end: 1px solid var(--color-border-hairline);
+}
+
+.event-time-well .event-time-sep {
+  color: var(--color-text-muted);
+}
+
+@media (min-width: 1024px) {
+  .event-time-well {
+    inline-size: auto;
+    min-inline-size: calc(var(--spacing-ext-48) * 2);
+  }
+}
+
+.event-time-well-past {
+  color: var(--color-text-past);
+  box-shadow: inset 0 0 0 1px var(--color-border-hairline);
+}
+
+/* Filter dropdowns: custom chevron with the same inset as the text so both sides look balanced. */
+.filter-select {
+  appearance: none;
+  padding-inline: var(--spacing-ext-16) calc(var(--spacing-ext-16) * 3);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23525252' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right var(--spacing-ext-16) center;
+  background-size: var(--spacing-ext-16) var(--spacing-ext-16);
+  cursor: pointer;
+}
+
+/* Segmented List | Calendar toggle on the events page. */
+.view-toggle {
+  display: inline-flex;
+  box-sizing: border-box;
+  padding: var(--spacing-1);
+  gap: var(--spacing-1);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  background-color: var(--color-surface-muted);
+}
+
+.view-toggle-option {
+  display: inline-flex;
+  box-sizing: border-box;
+  min-block-size: var(--spacing-control-lg);
+  align-items: center;
+  gap: var(--spacing-2);
+  margin: 0;
+  padding-inline: var(--spacing-6);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background-color: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--typography-label-md-font-size);
+  font-weight: var(--typography-label-md-font-weight);
+  cursor: pointer;
+  transition:
+    background-color var(--motion-instant) ease-out,
+    color var(--motion-instant) ease-out;
+}
+
+.view-toggle-option:hover {
+  color: var(--color-text-strong);
+}
+
+.view-toggle-option[aria-pressed='true'] {
+  background-color: var(--color-action-primary);
+  color: var(--color-text-inverse);
+}
+
+.view-toggle-option:focus-visible {
+  outline: var(--radius-xs) solid var(--color-border-focus);
+  outline-offset: var(--radius-xs);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .view-toggle-option {
     transition: none;
   }
 }
