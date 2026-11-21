@@ -28,21 +28,22 @@ function list(data: EventSummaryView[], totalItems: number): ListResponse<EventS
 afterEach(() => vi.restoreAllMocks());
 
 describe('HomePage', () => {
-  it('shows only API-backed KPI totals, three-event feed data, CFP, and the empty ticket slot', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-      const url = new URL(String(input), 'http://localhost');
-      return new Response(JSON.stringify(url.searchParams.get('status') === 'completed' ? list([], 7) : list([event()], 12)), { status: 200 });
+  it('shows at most three upcoming meetings as cards, a View all link, CFP, and the empty ticket slot', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const events = [1, 2, 3, 4].map((n) => ({ ...event(), id: `event-${n}`, title: `Cloud Day ${n}` }));
+      return new Response(JSON.stringify(list(events, 12)), { status: 200 });
     });
     const { container } = render(<MemoryRouter><HomePage /></MemoryRouter>);
-    expect(await screen.findByText('Cloud Day Đà Nẵng')).toBeInTheDocument();
+    expect(await screen.findByText('Cloud Day 1')).toBeInTheDocument();
     expect(container.querySelectorAll('h1')).toHaveLength(1);
     expect(screen.getByRole('heading', { level: 1, name: 'FCAJ Da Nang' })).toBeInTheDocument();
-    expect(screen.getByText('12')).toBeInTheDocument();
-    expect(screen.getByText('7')).toBeInTheDocument();
-    expect(screen.getByText(/Chia sẻ câu chuyện của bạn/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Upcoming meetings' })).toBeInTheDocument();
+    expect(container.querySelectorAll('[data-slot="event-grid-card"]')).toHaveLength(3);
+    expect(screen.queryByText('Cloud Day 4')).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /View all/ })).toHaveAttribute('href', '/events');
+    expect(screen.getByText(/Share your story at Cloud Day 1/)).toBeInTheDocument();
     expect(container.querySelector('[data-slot="upcoming-ticket-banner"]')).toBeEmptyDOMElement();
-    expect(screen.queryByText('Câu hỏi thường gặp')).not.toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     const upcomingUrl = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost');
     expect(upcomingUrl.searchParams.get('page_size')).toBe('3');
   });
@@ -50,11 +51,11 @@ describe('HomePage', () => {
   it('uses the specified empty and error copy', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(JSON.stringify(list([], 0)), { status: 200 }));
     const empty = render(<MemoryRouter><HomePage /></MemoryRouter>);
-    expect(await screen.findByText('Chưa có sự kiện sắp tới.')).toBeInTheDocument();
+    expect(await screen.findByText('No upcoming meetings yet.')).toBeInTheDocument();
     empty.unmount();
 
     fetchMock.mockResolvedValue(new Response('{}', { status: 400 }));
     render(<MemoryRouter><HomePage /></MemoryRouter>);
-    expect(await screen.findByRole('alert')).toHaveTextContent('Chưa tải được sự kiện. Thử lại.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load events. Please try again.');
   });
 });
