@@ -376,6 +376,8 @@ async fn approval_services_issue_tickets_preserve_idempotency_and_rollback() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
+            apply_as_attendee: None,
+            attendee_reason: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
             speaker_share_slides: None,

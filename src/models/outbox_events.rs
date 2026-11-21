@@ -556,12 +556,22 @@ pub async fn insert_speaker_submission_reviewed<C: ConnectionTrait>(
     submission_id: i64,
     decision: SpeakerReviewDecision,
 ) -> Result<Option<i64>, DbErr> {
+    insert_speaker_submission_reviewed_with_transfer(db, submission_id, decision, false).await
+}
+
+pub async fn insert_speaker_submission_reviewed_with_transfer<C: ConnectionTrait>(
+    db: &C,
+    submission_id: i64,
+    decision: SpeakerReviewDecision,
+    attendee_application_cancelled: bool,
+) -> Result<Option<i64>, DbErr> {
     let dedupe_key = speaker_submission_reviewed_dedupe_key(submission_id, decision.as_str());
     db.query_one_raw(stmt(
         r"INSERT INTO outbox_events
        (event_type, aggregate_type, aggregate_id, dedupe_key, payload)
 VALUES ($1::text, $2::text, $3::bigint, $4::text,
-        jsonb_build_object('submission_id', $3::bigint, 'decision', $5::text))
+        jsonb_build_object('submission_id', $3::bigint, 'decision', $5::text,
+                           'attendee_application_cancelled', $6::boolean))
 ON CONFLICT (dedupe_key) DO NOTHING
 RETURNING id",
         vec![
@@ -570,6 +580,7 @@ RETURNING id",
             submission_id.into(),
             dedupe_key.into(),
             decision.as_str().into(),
+            attendee_application_cancelled.into(),
         ],
     ))
     .await?

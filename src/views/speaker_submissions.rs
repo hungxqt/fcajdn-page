@@ -264,6 +264,8 @@ pub struct SpeakerSubmissionView {
     pub effective_status: String,
     pub review_note: Option<String>,
     pub attendee_fallback: AttendeeFallbackView,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attendee_application_result: Option<&'static str>,
     pub can_edit: bool,
     pub can_manage_files: bool,
     pub file: Option<SubmissionFileView>,
@@ -325,6 +327,7 @@ impl SpeakerSubmissionView {
             effective_status,
             review_note: sub.review_note.clone(),
             attendee_fallback: AttendeeFallbackView::none(),
+            attendee_application_result: None,
             can_edit,
             can_manage_files,
             file: None,
@@ -354,6 +357,12 @@ impl SpeakerSubmissionView {
     #[must_use]
     pub fn with_fallback(mut self, fallback: AttendeeFallbackView) -> Self {
         self.attendee_fallback = fallback;
+        self
+    }
+
+    #[must_use]
+    pub fn with_attendee_application_result(mut self, result: Option<&'static str>) -> Self {
+        self.attendee_application_result = result;
         self
     }
 }
@@ -403,6 +412,7 @@ pub struct AdminSpeakerSubmissionView {
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
+    pub private_notes: Option<String>,
     pub attendee_fallback: AttendeeFallbackView,
     pub file: Option<SubmissionFileView>,
     pub session_starts_at: Option<String>,
@@ -446,6 +456,7 @@ impl AdminSpeakerSubmissionView {
             }),
             reviewed_at: sub.reviewed_at.map(rfc3339),
             review_note: sub.review_note.clone(),
+            private_notes: sub.private_notes.clone(),
             attendee_fallback: AttendeeFallbackView::none(),
             file: None,
             session_starts_at: sub.session_starts_at.map(rfc3339),

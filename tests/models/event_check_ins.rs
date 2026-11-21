@@ -158,6 +158,8 @@ async fn check_in_attendee_and_speaker() {
             tags: vec![],
             estimated_duration_minutes: None,
             notes_to_admin: None,
+            apply_as_attendee: None,
+            attendee_reason: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
             speaker_share_slides: None,

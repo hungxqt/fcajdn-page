@@ -154,7 +154,7 @@ async fn check_submission_status<C: ConnectionTrait>(
 ) -> Result<Result<SubmissionTarget, Prepared>, DbErr> {
     let sub_row = db
         .query_one_raw(stmt(
-            r"SELECT p.user_id, p.event_id, p.status, s.pid AS submission_pid, s.topic_title
+            r"SELECT p.user_id, p.event_id, p.status, s.pid AS submission_pid, s.topic_title, s.review_note
   FROM speaker_submissions s
   JOIN event_participations p ON p.id = s.participation_id
  WHERE s.id = $1::bigint",
@@ -186,12 +186,14 @@ async fn check_submission_status<C: ConnectionTrait>(
     Ok(Ok(SubmissionTarget {
         topic_title: sub_row.try_get("", "topic_title")?,
         submission_pid: sub_row.try_get("", "submission_pid")?,
+        review_note: sub_row.try_get("", "review_note")?,
     }))
 }
 
 struct SubmissionTarget {
     pub topic_title: String,
     pub submission_pid: Uuid,
+    pub review_note: Option<String>,
 }
 
 async fn check_application_status<C: ConnectionTrait>(
@@ -312,6 +314,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
             r"SELECT n.notification_type, n.dedupe_key, n.user_id, n.event_id,
        o.aggregate_id AS outbox_aggregate_id,
        o.payload ->> 'decision' AS outbox_decision,
+       COALESCE((o.payload ->> 'attendee_application_cancelled')::boolean, false) AS attendee_application_cancelled,
        (o.payload ->> 'schedule_revision')::integer AS outbox_schedule_revision,
        e.pid AS event_pid, e.title AS event_title, e.starts_at AS event_starts_at,
        e.ends_at AS event_ends_at, e.timezone AS event_timezone,
@@ -632,6 +635,9 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                             event_title: &event_title,
                             topic_title: &target.topic_title,
                             decision,
+                            review_note: target.review_note.as_deref(),
+                            attendee_application_cancelled: r
+                                .try_get("", "attendee_application_cancelled")?,
                             materials_closes_at,
                             timezone: &timezone,
                             submission_pid: target.submission_pid,

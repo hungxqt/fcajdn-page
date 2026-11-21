@@ -435,6 +435,8 @@ fn build_preview_email(
                         event_title,
                         topic_title,
                         decision,
+                        review_note: None,
+                        attendee_application_cancelled: false,
                         materials_closes_at,
                         timezone,
                         submission_pid: sample_submission_pid,

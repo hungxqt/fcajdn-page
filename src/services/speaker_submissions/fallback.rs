@@ -36,6 +36,8 @@ pub struct FallbackSnapshot {
     pub fallback: Option<FallbackModel>,
     /// The attendee participation a fallback activation created (`activated` fallbacks only).
     pub activated_participation: Option<event_participations::Model>,
+    /// Outcome of the optional independent attendee application on speaker submit.
+    pub attendee_application_result: Option<&'static str>,
 }
 
 /// Fallback rows of `submission_ids` with their activated participation, keyed by submission id,
@@ -86,6 +88,7 @@ pub(super) async fn snapshot_of(
     Ok(FallbackSnapshot {
         fallback,
         activated_participation,
+        attendee_application_result: None,
     })
 }
 

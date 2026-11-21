@@ -48,6 +48,44 @@ pub struct AdminApproveParams {
     #[serde(default, deserialize_with = "single_line_opt")]
     #[validate(length(min = 1, max = 1000, message = "Ghi chú tối đa 1000 ký tự."))]
     pub review_note: Option<String>,
+    #[serde(default)]
+    pub confirm_over_limit: bool,
+}
+
+#[derive(Debug, Deserialize, Validate)]
+#[serde(deny_unknown_fields)]
+pub struct PrivateNotesParams {
+    pub private_notes: Option<String>,
+}
+
+#[debug_handler]
+async fn update_private_notes(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(id): Path<String>,
+    ValidJson(params): ValidJson<PrivateNotesParams>,
+) -> Result<Response> {
+    let (sub, part, event, applicant, reviewer) = speaker_submissions::admin_update_private_notes(
+        &ctx,
+        &admin.actor,
+        &id,
+        params.private_notes,
+    )
+    .await?;
+    let profile =
+        crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
+    let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
+    format::json(
+        AdminSpeakerSubmissionView::new(
+            &sub,
+            &part,
+            &event,
+            &applicant,
+            profile.as_ref(),
+            reviewer.as_ref(),
+        )
+        .with_file(active_file.as_ref()),
+    )
 }
 
 #[derive(Debug, Deserialize, Validate)]
@@ -177,7 +215,14 @@ async fn approve(
     OptionalValidJson(params): OptionalValidJson<AdminApproveParams>,
 ) -> Result<Response> {
     let (sub, part, event, applicant, reviewer, fallback) =
-        speaker_submissions::admin_approve(&ctx, &admin.actor, &id, params.review_note).await?;
+        speaker_submissions::admin_approve_with_confirmation(
+            &ctx,
+            &admin.actor,
+            &id,
+            params.review_note,
+            params.confirm_over_limit,
+        )
+        .await?;
 
     let profile =
         crate::models::speaker_profiles::Model::find_by_user_id(&ctx.db, applicant.id).await?;
@@ -352,6 +397,7 @@ pub fn routes() -> Routes {
         .add("", get(index))
         .add("/{id}", get(show))
         .add("/{id}/approve", post(approve))
+        .add("/{id}/private-notes", patch(update_private_notes))
         .add("/{id}/reject", post(reject))
         .add("/{id}/revoke", post(revoke))
         .add("/{id}/request-changes", post(request_changes))
