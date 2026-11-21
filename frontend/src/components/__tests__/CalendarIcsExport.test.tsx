@@ -109,7 +109,7 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
           </AuthProvider>
         </MemoryRouter>,
       );
-      expect(await screen.findByText(`Event ${st}`)).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { level: 1, name: `Event ${st}` })).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /Add to calendar \(\.ics\)/i })).toBeInTheDocument();
       view.unmount();
     }
@@ -375,24 +375,21 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     );
 
     expect(await screen.findByText('Confirmed Published Event')).toBeInTheDocument();
-    // Out of 6 attendee rows, ONLY reg-ok (published) and reg-completed-ev (completed) render "Download calendar (.ics)"
-    // while pending, waitlisted, rejected, and cancelled rows do NOT!
-    const regIcsButtons = screen.getAllByRole('button', { name: /Add to calendar \(\.ics\)/i });
-    expect(regIcsButtons).toHaveLength(2);
+    // Out of 6 attendee rows, ONLY reg-ok (published, upcoming) renders "Add to calendar"; the completed
+    // event is past (owner decision: no calendar button on past rows), and pending, waitlisted, rejected
+    // and cancelled rows never show it.
+    const regIcsButtons = screen.getAllByRole('button', { name: /Add to calendar/i });
+    expect(regIcsButtons).toHaveLength(1);
     fireEvent.click(regIcsButtons[0]);
-    fireEvent.click(regIcsButtons[1]);
 
     await waitFor(() => {
-      expect(downloadedUrls).toEqual([
-        '/api/v1/events/ev-reg-pub/calendar.ics',
-        '/api/v1/events/ev-comp/calendar.ics',
-      ]);
+      expect(downloadedUrls).toEqual(['/api/v1/events/ev-reg-pub/calendar.ics']);
     });
 
     // Switch to speaker submissions tab: out of 3 rows, sub-app-pub and sub-app-comp render "Download calendar (.ics)"
     // while pending speaker submission does NOT!
-    const participationNavigation = screen.getByRole('navigation', { name: 'Participation content' });
-    fireEvent.click(within(participationNavigation).getByRole('link', { name: /Submissions/i }));
+    const participationNavigation = screen.getByRole('navigation', { name: 'Account' });
+    fireEvent.click(within(participationNavigation).getByRole('link', { name: /My proposals/i }));
     expect(await screen.findByText('Approved Talk')).toBeInTheDocument();
     const subIcsButtons = screen.getAllByRole('button', { name: /Add to calendar \(\.ics\)/i });
     expect(subIcsButtons).toHaveLength(2);
@@ -402,7 +399,6 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     await waitFor(() => {
       expect(downloadedUrls).toEqual([
         '/api/v1/events/ev-reg-pub/calendar.ics',
-        '/api/v1/events/ev-comp/calendar.ics',
         '/api/v1/events/ev-spk-pub/calendar.ics',
         '/api/v1/events/ev-spk-comp/calendar.ics',
       ]);

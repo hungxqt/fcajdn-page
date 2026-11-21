@@ -114,7 +114,7 @@ describe('Phase 3 application shell', () => {
     expect(screen.queryByRole('button', { name: 'Open admin navigation' })).not.toBeInTheDocument();
   });
 
-  it('keeps My tickets inactive on participation routes', async () => {
+  it('keeps My tickets in the account menu and marks the bottom Tickets link on participation routes', async () => {
     saveSession('user-token', 3600);
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       new Response(
@@ -133,8 +133,8 @@ describe('Phase 3 application shell', () => {
     );
 
     renderShell('/me/participations');
-    const ticketsLink = await screen.findByRole('link', { name: 'My tickets' });
-    expect(ticketsLink).not.toHaveAttribute('aria-current');
+    expect(await screen.findByRole('button', { name: 'Open account menu' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'My tickets' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Tickets' })).toHaveAttribute('aria-current', 'page');
   });
 

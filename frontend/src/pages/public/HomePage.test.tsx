@@ -38,7 +38,7 @@ describe('HomePage', () => {
     expect(container.querySelector('[data-slot="featured-meeting"]')).toHaveTextContent('Cloud Day 1');
     expect(screen.getByRole('link', { name: 'Register now' })).toHaveAttribute('href', '/events/event-1');
     expect(container.querySelectorAll('h1')).toHaveLength(1);
-    expect(screen.getByRole('heading', { level: 2, name: 'Meetings' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Events' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Past' })).not.toBeInTheDocument();
     const cards = container.querySelectorAll('[data-slot="event-grid-card"]');
     expect(cards).toHaveLength(3);

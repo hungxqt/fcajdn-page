@@ -28,7 +28,9 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); clearSession(); });
 describe('shared date/time rendering', () => {
   it('shows a Vietnam-time range in an event card and preserves meaningful badges', () => {
     const { container } = render(<MemoryRouter><ul><EventRowCard event={event} /></ul></MemoryRouter>);
-    expect(screen.getByText('09:00–11:00 GMT+7')).toBeInTheDocument();
+    expect(screen.getByText('09:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('GMT+7')).toBeInTheDocument();
     expect(screen.getByText('Draft')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
   });
@@ -49,7 +51,8 @@ describe('shared date/time rendering', () => {
       });
 
       const card = render(<MemoryRouter><ul><EventRowCard event={stored} /></ul></MemoryRouter>);
-      expect(card.container.textContent).toContain('09:00–11:00 GMT+7');
+      expect(card.container.textContent).toContain('Starts 09:00 AM');
+      expect(card.container.textContent).toContain('Ends 11:00 AM');
       expect(card.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
       card.unmount();
 
@@ -58,15 +61,16 @@ describe('shared date/time rendering', () => {
           <Route path="/events/:eventId" element={<EventDetailPage />} />
         </Routes></AuthProvider></MemoryRouter>,
       );
-      expect(await screen.findByText('20/12/2026, 09:00 – 11:00')).toBeInTheDocument();
+      expect(await screen.findByText('Sunday, Dec 20, 2026')).toBeInTheDocument();
+      expect(detail.container.textContent).toContain('Starts09:00 AMEnds11:00 AM');
       // Deadlines use the same zone: 17:00Z on the 19th is midnight of the 20th in Vietnam.
-      expect(screen.getByText('20/12/2026, 00:00')).toBeInTheDocument();
-      expect(screen.getByText('19/12/2026, 23:00')).toBeInTheDocument();
+      expect(screen.getByText('12/20/2026, 12:00 AM')).toBeInTheDocument();
+      expect(screen.getByText('12/19/2026, 11:00 PM')).toBeInTheDocument();
       expect(detail.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
       detail.unmount();
 
       const admin = render(<MemoryRouter><AdminEventsPage /></MemoryRouter>);
-      expect(await screen.findByText(/20\/12\/2026, 09:00 – 11:00/)).toBeInTheDocument();
+      expect(await screen.findByText(/12\/20\/2026, 09:00 AM . 11:00 AM/)).toBeInTheDocument();
       expect(admin.container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
     },
   );

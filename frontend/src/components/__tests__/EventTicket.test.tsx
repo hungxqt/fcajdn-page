@@ -220,7 +220,8 @@ describe('Participant Ticket UI (Task 4)', () => {
     );
 
     expect(screen.getByText('Nguyễn Văn An')).toBeInTheDocument();
-    expect(screen.getByText('Attendee')).toBeInTheDocument();
+    // The role badge was removed from the ticket by owner request.
+    expect(screen.queryByText('Attendee')).not.toBeInTheDocument();
     expect(screen.getByText('Community Rust & React Sharing')).toBeInTheDocument();
     expect(screen.getByLabelText('Ticket code 0012 9C10 BD63 E084 52AC')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
@@ -243,7 +244,6 @@ describe('Participant Ticket UI (Task 4)', () => {
       </MemoryRouter>,
     );
     expect(screen.getByText('Trần Diễn Giả')).toBeInTheDocument();
-    expect(screen.getByText('Speaker')).toBeInTheDocument();
     expect(screen.getByText(/Checked in at/i)).toBeInTheDocument();
   });
 
@@ -262,7 +262,7 @@ describe('Participant Ticket UI (Task 4)', () => {
 
     expect(screen.queryByRole('img', { name: 'Ticket QR code 00129C10BD63E08452AC' })).toBeNull();
     expect(screen.getByText('Checked in')).toBeInTheDocument();
-    expect(screen.getByText('Event canceled, so this ticket is no longer valid for check-in.')).toBeInTheDocument();
+    expect(screen.getByText('The event was canceled, so this ticket is no longer valid for check-in.')).toBeInTheDocument();
     expect(screen.getByLabelText('Ticket code 0012 9C10 BD63 E084 52AC')).toBeInTheDocument();
     expect(screen.getByText(/Checked in at/i)).toBeInTheDocument();
   });
@@ -280,7 +280,7 @@ describe('Participant Ticket UI (Task 4)', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Copy ticket code/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Copy$/i }));
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith('0012 9C10 BD63 E084 52AC');
@@ -450,11 +450,11 @@ describe('Participant Ticket UI (Task 4)', () => {
     );
     expect(screen.queryByRole('img', { name: 'Ticket QR code 00129C10BD63E08452AC' })).toBeNull();
 
-    const participationNavigation = screen.getByRole('navigation', { name: 'Participation content' });
-    const submissionsLink = within(participationNavigation).getByRole('link', { name: /Proposals/i });
+    const participationNavigation = screen.getByRole('navigation', { name: 'Account' });
+    const submissionsLink = within(participationNavigation).getByRole('link', { name: /My proposals/i });
     expect(submissionsLink).not.toHaveAttribute('aria-current');
     fireEvent.click(submissionsLink);
-    expect(within(participationNavigation).getByRole('link', { name: /Proposals/i })).toHaveAttribute('aria-current', 'page');
+    expect(within(participationNavigation).getByRole('link', { name: /My proposals/i })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByText('Approved Rust Talk')).toBeInTheDocument();
     expect(screen.getByText('Pending Rust Talk')).toBeInTheDocument();
 

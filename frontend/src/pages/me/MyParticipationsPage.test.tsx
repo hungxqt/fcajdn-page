@@ -139,15 +139,15 @@ describe('MyParticipationsPage characterization suite', () => {
     expect(await screen.findByText('Hội thảo Tokio Async')).toBeInTheDocument();
 
     // Switch to submissions link -> updates ?tab=submissions and renders speaker ticket link.
-    const participationNavigation = screen.getByRole('navigation', { name: 'Participation content' });
-    const submissionsLink = within(participationNavigation).getByRole('link', { name: /Proposals/i });
-    expect(within(participationNavigation).getByRole('link', { name: /^Registrations/i })).toHaveAttribute('aria-current', 'page');
+    const participationNavigation = screen.getByRole('navigation', { name: 'Account' });
+    const submissionsLink = within(participationNavigation).getByRole('link', { name: /My proposals/i });
+    expect(within(participationNavigation).getByRole('link', { name: /^Registrations$/i })).toHaveAttribute('aria-current', 'page');
     expect(submissionsLink).not.toHaveAttribute('aria-current');
     fireEvent.click(submissionsLink);
     await waitFor(() => {
       expect(screen.getByTestId('search-echo')).toHaveTextContent('tab=submissions');
     });
-    expect(within(participationNavigation).getByRole('link', { name: /Proposals/i })).toHaveAttribute('aria-current', 'page');
+    expect(within(participationNavigation).getByRole('link', { name: /My proposals/i })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByText('Tối ưu câu truy vấn PostgreSQL')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /View ticket/i })).toHaveAttribute(
       'href',
@@ -199,7 +199,7 @@ describe('MyParticipationsPage characterization suite', () => {
       </MemoryRouter>,
     );
 
-    const cancelTrigger = await screen.findByRole('button', { name: 'Cancel registration' });
+    const cancelTrigger = await screen.findByRole('button', { name: 'Cancel' });
     fireEvent.click(cancelTrigger);
 
     const dialog = await screen.findByRole('dialog');
