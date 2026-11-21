@@ -47,7 +47,7 @@ export function EmailChangeConfirmPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title text-2xl">
+          <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
             Đổi email thành công
           </h1>
           <Alert tone="success" className="ui-mt-4">
@@ -67,7 +67,7 @@ export function EmailChangeConfirmPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title text-2xl">
+        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
           Xác nhận đổi địa chỉ email
         </h1>
 

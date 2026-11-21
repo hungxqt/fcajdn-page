@@ -20,18 +20,18 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   return (
-    <div className="mx-auto w-full max-w-layout-container-max lg:flex!">
-      <aside aria-label="Điều hướng quản trị" className="hidden w-(--layout-sidebar-width) shrink-0 border-r border-border-hairline bg-surface-base px-4 py-6 lg:block!">
+    <div className="mx-auto w-full max-w-layout-container-max lg:flex">
+      <aside aria-label="Điều hướng quản trị" className="hidden w-(--layout-sidebar-width) shrink-0 border-r border-border-hairline bg-surface-base px-4 py-6 lg:block">
         <div className="sticky top-(--layout-header-height)">
           <AdminSidebar labelled={false} />
         </div>
       </aside>
 
       <div className="min-w-0 flex-1">
-        <div className="border-b border-border-hairline bg-surface-base px-ext-16 py-3 lg:hidden!">
+        <div className="border-b border-border-hairline bg-surface-base px-ext-16 py-3 lg:hidden">
           <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
             <SheetTrigger asChild>
-              <Button variant="outline" size="md" className="py-4!" aria-label="Mở điều hướng quản trị">
+              <Button variant="outline" size="lg" aria-label="Mở điều hướng quản trị">
                 <Menu aria-hidden="true" className="size-ext-16" />
                 Mở điều hướng quản trị
               </Button>

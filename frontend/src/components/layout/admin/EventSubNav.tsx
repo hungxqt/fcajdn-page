@@ -91,7 +91,7 @@ export function EventSubNav({ eventId }: { eventId: string }) {
         <nav
           ref={scrollRef}
           aria-label="Điều hướng sự kiện quản trị"
-          className="mt-3 overflow-x-auto px-ext-16 pb-1 pr-ext-64! md:px-7 lg:px-ext-32"
+          className="mt-3 overflow-x-auto px-ext-16 pb-1 pr-ext-64 md:px-7 lg:px-ext-32"
         >
         <ul className="ui-m-0 ui-flex w-max min-w-full list-none ui-gap-1 p-0">
           {items.map((item) => {
@@ -102,13 +102,14 @@ export function EventSubNav({ eventId }: { eventId: string }) {
                 : withEventQuery(item.path, search, eventId, item.status);
 
             return (
-              <li key={item.key}>
+              <li key={item.key} className="scroll-mr-ext-64 md:scroll-mr-0">
                 <Link
                   to={to}
+                  data-slot="event-subnav-link"
                   aria-current={isCurrent ? 'page' : undefined}
                   className={cn(
-                    'ui-flex min-h-11 box-border ui-items-center whitespace-nowrap rounded-lg border border-transparent px-4 py-2 font-sans text-sm font-medium text-text-muted no-underline outline-hidden transition-colors duration-instant hover:bg-surface-hover hover:text-text-strong focus-visible:shadow-focus active:bg-action-secondary-hover active:text-text-strong motion-reduce:transition-none',
-                    isCurrent && 'bg-action-primary text-text-inverse! hover:bg-action-primary-hover hover:text-text-inverse! active:bg-action-primary-hover active:text-text-inverse!',
+                    'ui-flex min-h-11 box-border ui-items-center whitespace-nowrap rounded-lg border border-transparent px-4 py-2 font-sans text-sm font-medium text-text-muted no-underline outline-hidden transition-colors duration-150 hover:bg-surface-hover hover:text-text-strong focus-visible:shadow-focus active:bg-action-secondary-hover active:text-text-strong motion-reduce:transition-none',
+                    isCurrent && 'bg-action-primary text-text-inverse hover:bg-action-primary-hover hover:text-text-inverse active:bg-action-primary-hover active:text-text-inverse',
                   )}
                 >
                   {item.label}
@@ -116,12 +117,13 @@ export function EventSubNav({ eventId }: { eventId: string }) {
               </li>
             );
           })}
+          <li aria-hidden="true" className="w-ext-64 shrink-0 md:hidden" />
         </ul>
         </nav>
         <button
           type="button"
           aria-label="Xem thêm mục điều hướng sự kiện"
-          className="absolute bottom-1 right-ext-16 inline-flex h-ext-48 w-ext-48 items-center justify-center rounded-l-md border-0 border-l border-solid border-border-hairline bg-surface-base text-text-default outline-hidden transition-colors duration-instant hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none md:hidden!"
+          className="absolute bottom-1 right-ext-16 inline-flex h-ext-48 w-ext-48 items-center justify-center rounded-l-md border-0 border-l border-solid border-border-hairline bg-surface-base text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none md:hidden"
           onClick={() => {
             const nav = scrollRef.current;
             if (!nav) return;

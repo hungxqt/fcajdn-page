@@ -84,11 +84,7 @@ export function EventActionCard({ event, children }: EventActionCardProps) {
 
       {event.status === 'published' ? (
         <CapacityMeter capacity={event.capacity} seatsRemaining={event.seats_remaining} />
-      ) : (
-        <p className="ui-m-0 rounded-md bg-surface-muted p-4 text-sm font-medium text-text-muted" role="status">
-          {event.status === 'cancelled' ? 'Sự kiện đã hủy, không nhận đăng ký.' : 'Sự kiện đã kết thúc, không nhận đăng ký.'}
-        </p>
-      )}
+      ) : null}
       {(event.registration_closes_at || event.cancellation_deadline) ? (
         <dl className="ui-m-0 ui-flex ui-flex-col ui-gap-2 border-t border-border-hairline pt-4 text-sm">
           {event.registration_closes_at ? <div className="ui-flex ui-justify-between ui-gap-3"><dt className="text-text-muted">Hạn đăng ký</dt><dd className="ui-m-0 font-mono tabular-nums">{formatEventDateTime(event.registration_closes_at)}</dd></div> : null}

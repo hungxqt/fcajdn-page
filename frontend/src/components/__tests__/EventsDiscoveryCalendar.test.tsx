@@ -133,6 +133,17 @@ describe('EventsDiscoveryPage', () => {
     expect(fetchMock).toHaveBeenCalledTimes(5);
   });
 
+  it('hides list filters and their hint when loading the event list fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: 'network unavailable' }), { status: 400 }),
+    );
+    render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được. Thử lại.');
+    expect(screen.queryByPlaceholderText('Tìm theo tên hoặc địa điểm…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Tìm kiếm và bộ lọc áp dụng trên các sự kiện đã tải.')).not.toBeInTheDocument();
+  });
+
   it('aborts in-flight list requests when switching to Calendar and hides list filters there', async () => {
     let signal: AbortSignal | undefined;
     vi.spyOn(globalThis, 'fetch').mockImplementation((_input, init) => {

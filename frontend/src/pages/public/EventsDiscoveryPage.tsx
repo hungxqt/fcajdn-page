@@ -186,7 +186,7 @@ export function EventsDiscoveryPage() {
             </div>
           </div>
 
-          {view === 'list' ? (
+          {view === 'list' && !error ? (
             <>
               <div className="grid min-w-0 grid-cols-4 ui-gap-3 md:grid-cols-8">
                 <label className="col-span-4 min-w-0 md:col-span-8 lg:col-span-4">
