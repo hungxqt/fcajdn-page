@@ -64,18 +64,6 @@ export function TopNav() {
       <div className="mx-auto flex h-full min-w-0 max-w-(--layout-container-max) items-center justify-between gap-4 px-ext-16 md:gap-6 md:px-7 lg:px-ext-32">
         <div className="flex min-w-0 items-center gap-6">
           <BrandLogo className="shell-brand-link md:max-w-none" />
-          <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">
-            {mainLinks.map((item) => (
-              <Link
-                key={item.to}
-                to={item.to}
-                className={desktopLinkClass}
-                aria-current={currentFor(location.pathname, location.search, item.to) ? 'page' : undefined}
-              >
-                {item.label}
-              </Link>
-            ))}
-          </nav>
         </div>
 
         <div className="hidden shrink-0 items-center gap-2 md:flex">

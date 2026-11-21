@@ -38,21 +38,15 @@ describe('Phase 3 application shell', () => {
       'href',
       '/',
     );
-    expect(screen.getByRole('img', { name: 'AWS First Cloud AI Journey Đà Nẵng' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'AWS First Cloud AI Journey Da Nang' })).toBeInTheDocument();
     expect(screen.queryByText('EventHub')).not.toBeInTheDocument();
   });
 
   it('renders the resolved public navigation and hides FAQ while no FAQ content exists', () => {
     renderShell();
 
-    expect(screen.getAllByRole('link', { name: 'Events' })[0]).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-    expect(screen.getAllByRole('link', { name: 'Submit a talk' })[0]).toHaveAttribute(
-      'href',
-      '/events?tab=cfp',
-    );
+    expect(screen.queryByRole('navigation', { name: 'Main navigation' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Submit a talk' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'FAQ' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Create account' })).toBeInTheDocument();
