@@ -103,7 +103,6 @@
   --text-muted: var(--color-text-muted);
   --text-subtle: var(--color-text-muted); /* legacy callers sit on muted surfaces; kept AA-safe */
   --text-placeholder: var(--color-text-subtle);
-  --text-inverse: var(--color-text-inverse);
 
   --border-hairline: var(--color-border-hairline);
   --border-strong: var(--color-border-default);
@@ -117,7 +116,6 @@
   --btn-secondary-text: var(--color-text-default);
 
   --destructive: var(--color-status-error-text);
-  --destructive-hover: var(--color-status-error-hover);
   --destructive-bg: var(--color-status-error-surface);
   --destructive-border: var(--color-status-error-border);
 
@@ -129,19 +127,10 @@
   --space-5: 20px;
   --space-6: 24px;
   --space-8: 32px;
-  --space-10: 40px;
-  --space-12: 48px;
 
   --radius-interactive: var(--radius-md);
   --radius-card: var(--radius-md);
   --radius-pill: var(--radius-lg);
-
-  --shadow-elevated: var(--shadow-overlay);
-  --shadow-modal: var(--shadow-overlay);
-
-  --container-max: 1280px;
-  --header-height: 64px;
-  --sidebar-width: 240px;
 }
 
 /* Keep existing screens on their baseline mono metrics during migration. */

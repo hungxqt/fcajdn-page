@@ -225,6 +225,27 @@
   }
 }
 
+/* Token-backed utilities missing from Tailwind's generated namespaces. */
+.leading-body-md {
+  line-height: var(--typography-body-md-line-height);
+}
+
+.duration-instant {
+  transition-duration: var(--motion-instant);
+}
+
+.font-inherit {
+  font-family: inherit;
+}
+
+.max-h-layout-reading-max {
+  max-height: var(--layout-reading-max);
+}
+
+.max-w-layout-container-max {
+  max-width: var(--layout-container-max);
+}
+
 /* Primitive internals opt out of the temporary legacy focus/display bridge. */
 [data-slot="sheet-content"] > button,
 [data-slot="dropdown-menu-checkbox-item"] > span,
@@ -426,6 +447,39 @@
   .glass-scrim,
   [data-slot="select-content"] {
     transition: none;
+  }
+}
+
+/* Route-level loading keeps the shell stable while a lazy page module resolves. */
+.route-loading-fallback {
+  min-block-size: calc(100dvh - var(--layout-header-height-mobile));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--spacing-3);
+  color: var(--color-text-muted);
+  font-size: var(--typography-body-sm-font-size);
+  line-height: var(--typography-body-sm-line-height);
+}
+
+.route-loading-indicator {
+  inline-size: var(--spacing-4);
+  block-size: var(--spacing-4);
+  border: var(--radius-xs) solid var(--color-border-default);
+  border-block-start-color: var(--color-text-default);
+  border-radius: var(--radius-lg);
+  animation: route-loading-spin var(--motion-instant) linear infinite;
+}
+
+@keyframes route-loading-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-loading-indicator {
+    animation: none;
   }
 }
 
