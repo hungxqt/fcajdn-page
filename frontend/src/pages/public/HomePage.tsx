@@ -83,7 +83,7 @@ export function HomePage() {
             <section aria-labelledby="meetings-title" className="pt-6 md:pt-8">
               <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-4 pb-5">
                 <h2 id="meetings-title" className="ui-m-0 text-balance text-2xl font-semibold leading-heading tracking-heading text-text-strong">
-                  Meetings
+                  Events
                 </h2>
                 <Link to="/events" className="ui-flex ui-items-center ui-gap-2 min-h-ext-48 rounded-lg px-3 text-sm font-medium text-text-strong hover:bg-surface-muted focus-visible:outline-hidden focus-visible:shadow-focus active:bg-surface-hover" data-slot="view-all-events">
                   View all <ArrowRight className="size-ext-16" aria-hidden="true" />

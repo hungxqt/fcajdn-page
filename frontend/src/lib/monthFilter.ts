@@ -39,3 +39,24 @@ export function sortByEventStart<T extends { event: { starts_at: string } }>(ite
   const sign = direction === 'asc' ? 1 : -1;
   return [...items].sort((a, b) => sign * (new Date(a.event.starts_at).getTime() - new Date(b.event.starts_at).getTime()));
 }
+
+/**
+ * Upcoming first (soonest at the top), then past events (most recent first).
+ * An event counts as past once it has ended.
+ */
+export function compareUpcomingThenPast(
+  a: { starts_at: string; ends_at?: string | null },
+  b: { starts_at: string; ends_at?: string | null },
+  nowMs: number = Date.now(),
+): number {
+  const aStart = new Date(a.starts_at).getTime();
+  const bStart = new Date(b.starts_at).getTime();
+  const aPast = new Date(a.ends_at ?? a.starts_at).getTime() < nowMs;
+  const bPast = new Date(b.ends_at ?? b.starts_at).getTime() < nowMs;
+  if (aPast !== bPast) return aPast ? 1 : -1;
+  return aPast ? bStart - aStart : aStart - bStart;
+}
+
+export function sortUpcomingThenPast<T extends { event: { starts_at: string; ends_at?: string | null } }>(items: T[], nowMs: number = Date.now()): T[] {
+  return [...items].sort((a, b) => compareUpcomingThenPast(a.event, b.event, nowMs));
+}

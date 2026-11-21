@@ -537,6 +537,79 @@
   color: var(--color-text-past);
 }
 
+/* Profile page: sticky summary column with section links, grouped settings on the right. */
+.account-summary {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-5);
+  min-inline-size: 0;
+}
+
+.account-summary-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--spacing-2);
+}
+
+.account-summary-links a {
+  display: flex;
+  box-sizing: border-box;
+  min-block-size: var(--spacing-control-lg);
+  align-items: center;
+  padding-inline: var(--spacing-5);
+  border-radius: var(--radius-md);
+  color: var(--color-text-muted);
+  font-size: var(--typography-label-md-font-size);
+  font-weight: var(--typography-label-md-font-weight);
+  text-decoration: none;
+}
+
+.account-summary-links a:hover {
+  background-color: var(--color-surface-muted);
+  color: var(--color-text-strong);
+}
+
+.account-summary-links a:focus-visible {
+  outline: var(--radius-xs) solid var(--color-border-focus);
+  outline-offset: var(--radius-xs);
+}
+
+.account-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-4);
+  scroll-margin-block-start: calc(var(--layout-header-height) + var(--spacing-6));
+}
+
+.account-group-title {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--typography-label-md-font-size);
+  font-weight: 600;
+  letter-spacing: var(--typography-caption-letter-spacing);
+  text-transform: uppercase;
+}
+
+@media (min-width: 1024px) {
+  .account-summary {
+    position: sticky;
+    inset-block-start: calc(var(--layout-header-height) + var(--spacing-6));
+    align-self: start;
+  }
+
+  .account-summary-links {
+    flex-direction: column;
+    flex-wrap: nowrap;
+    gap: 0;
+    border-inline-start: 1px solid var(--color-border-hairline);
+  }
+
+  .account-summary-links a {
+    border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  }
+}
+
 /* Account pages: horizontal tabs on mobile, sticky vertical list on the left from md up. */
 .account-nav {
   border-block-end: 1px solid var(--color-border-hairline);

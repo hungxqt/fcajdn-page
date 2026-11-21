@@ -35,7 +35,7 @@ export function MyParticipationsPage({
   // Attendee registrations filters & state
   const [regStatus, setRegStatus] = useState<RegistrationFilterStatus>('all');
   const [regTime, setRegTime] = useState<RegistrationTimeFilter>('');
-  const [regSort, setRegSort] = useState<RegistrationSortOption>('-event_starts_at');
+  const [regSort, setRegSort] = useState<RegistrationSortOption>('upcoming_first');
   const [regPage, setRegPage] = useState(1);
   const [regs, setRegs] = useState<ListResponse<RegistrationView> | null>(null);
   const [regsLoading, setRegsLoading] = useState(true);
@@ -49,7 +49,7 @@ export function MyParticipationsPage({
   const subEventId = searchParams.get('event_id') || undefined;
   const [subStatus, setSubStatus] = useState<string>('all');
   const [subTime, setSubTime] = useState<SubmissionTimeFilter>('');
-  const [subSort, setSubSort] = useState<SubmissionSortOption>('-event_starts_at');
+  const [subSort, setSubSort] = useState<SubmissionSortOption>('upcoming_first');
   const [subPage, setSubPage] = useState(1);
   const [subs, setSubs] = useState<ListResponse<SpeakerSubmissionView> | null>(null);
   const [subsLoading, setSubsLoading] = useState(true);
@@ -118,7 +118,7 @@ export function MyParticipationsPage({
         query: {
           status: regStatus === 'all' ? undefined : regStatus,
           time: activeTab === 'history' ? 'past' : 'all',
-          sort: regSort,
+          sort: regSort === 'upcoming_first' ? '-event_starts_at' : regSort,
           page: activeTab === 'history' ? 1 : regPage,
           page_size: 100,
         },
@@ -150,7 +150,7 @@ export function MyParticipationsPage({
             status: subStatus === 'all' ? undefined : subStatus,
             time: 'all',
             event_id: subEventId,
-            sort: subSort,
+            sort: subSort === 'upcoming_first' ? '-event_starts_at' : subSort,
             page: subPage,
             page_size: 100,
           },
@@ -270,7 +270,7 @@ export function MyParticipationsPage({
           onResetFilters={() => {
             setRegStatus('all');
             setRegTime('');
-            setRegSort('-event_starts_at');
+            setRegSort('upcoming_first');
             setRegPage(1);
           }}
           onPageChange={setRegPage}
@@ -304,7 +304,7 @@ export function MyParticipationsPage({
           onResetFilters={() => {
             setSubStatus('all');
             setSubTime('');
-            setSubSort('-event_starts_at');
+            setSubSort('upcoming_first');
             setSubPage(1);
             if (subEventId) {
               const next = new URLSearchParams(searchParams);

@@ -32,7 +32,7 @@ export function AccountFrame({ children, showNavigation = true }: { children: Re
   const { pathname, search } = useLocation();
 
   if (!showNavigation) {
-    return <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-[var(--layout-reading-max)]">{children}</div>;
+    return <div className="mx-auto box-border ui-flex-col [gap:var(--spacing-7)] w-full max-w-(--layout-container-max)">{children}</div>;
   }
 
   return (

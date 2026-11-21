@@ -10,7 +10,7 @@ import {
   computeEffectiveSubmissionStatus,
   formatEventDateTime,
 } from '../../lib/format';
-import { inMonth, monthOptions, sortByEventStart } from '../../lib/monthFilter';
+import { inMonth, monthOptions, sortByEventStart, sortUpcomingThenPast } from '../../lib/monthFilter';
 import { submissionTone } from '../../lib/statusTone';
 import { StatusPill } from '../ui/StatusPill';
 import type { ListResponse, SpeakerSubmissionView } from '../../types/api';
@@ -22,7 +22,8 @@ export type SubmissionSortOption =
   | '-submitted_at'
   | 'submitted_at'
   | 'event_starts_at'
-  | '-event_starts_at';
+  | '-event_starts_at'
+  | 'upcoming_first';
 
 function speakerApplicationStatusLabel(status: string): string {
   switch (status) {
@@ -89,9 +90,11 @@ export function SubmissionsTab({
   onDownloadRowIcs: (rowId: string, eventId: string) => void;
 }) {
   const months = monthOptions(subTime, subs?.data.map((sub) => sub.event.starts_at) ?? []);
-  const rows = subs
-    ? sortByEventStart(subs.data.filter((sub) => inMonth(sub.event.starts_at, subTime)), subSort === 'event_starts_at' ? 'asc' : 'desc')
-    : [];
+  const filtered = subs ? subs.data.filter((sub) => inMonth(sub.event.starts_at, subTime)) : [];
+  const rows =
+    subSort === 'upcoming_first'
+      ? sortUpcomingThenPast(filtered)
+      : sortByEventStart(filtered, subSort === 'event_starts_at' ? 'asc' : 'desc');
   return (
     <div className="flex flex-col gap-4">
       <Card compact>
@@ -127,6 +130,7 @@ export function SubmissionsTab({
             value={subSort}
             onChange={(e) => onSortChange(e.target.value as SubmissionSortOption)}
           >
+            <option value="upcoming_first">Upcoming first</option>
             <option value="-event_starts_at">Newest event first</option>
             <option value="event_starts_at">Oldest event first</option>
           </NativeSelect>

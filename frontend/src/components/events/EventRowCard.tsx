@@ -1,23 +1,15 @@
 import { createElement } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowDown, ArrowRight, MapPin, Users } from 'lucide-react';
-import type { EventSummaryView, LocationView } from '@/types/api';
+import type { EventSummaryView } from '@/types/api';
 import {
   eventStatusText,
   formatEventDate,
-  formatEventLocation,
   formatEventTime,
   locationTypeText,
 } from '@/lib/eventFormat';
-import { formatToneClass, isPastEvent, pastToneClass } from '@/lib/eventPhase';
+import { formatToneClass, isPastEvent, pastToneClass, venueText } from '@/lib/eventPhase';
 import { seatState, seatToneClass } from '@/lib/seatState';
-
-/** Venue text without the "Hybrid · " prefix, since the format tag already says it. */
-function venueText(location: LocationView): string {
-  if (location.type === 'online') return 'Online';
-  const venue = [location.venue_name, location.venue_address].filter(Boolean).join(' - ');
-  return venue || formatEventLocation(location);
-}
 
 export function EventRowCard({
   event,

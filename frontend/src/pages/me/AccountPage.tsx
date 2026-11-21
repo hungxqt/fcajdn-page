@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { AccountFrame } from '../../components/me/AccountFrame';
+import { StatusPill } from '../../components/ui/StatusPill';
 import { MeOverview } from '../../components/me/MeOverview';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
-import { Badge, Card } from '../../components/ui/Card';
+import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -204,73 +205,45 @@ function AccountSettingsPage() {
 
   const isAccountVerified =
     user.verification?.status === 'verified' || user.email_verified;
-  const verificationMethodLabel =
-    user.verification?.method === 'admin_manual'
-      ? 'Manually by admin'
-      : user.verification?.method === 'email_link'
-        ? 'Via email link'
-        : null;
   const isOwnershipProven = user.email_ownership?.status === 'proven';
 
   return (
     <AccountFrame showNavigation={false}>
       <div className="ui-flex ui-flex-col ui-gap-6">
       <header>
-        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Account &amp; settings</h1>
-        <p className="ui-m-0 ui-mt-2 text-base text-text-muted">Manage your profile, security, and email notifications.</p>
+        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Profile</h1>
       </header>
 
-      <Card>
-        <div className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap">
-          <div className="ui-flex ui-items-center ui-gap-3">
-            <UserAvatar
-              avatar={user.avatar ?? null}
-              name={user.name}
-              userId={user.id}
-              size={40}
-              decorative
-            />
-            <div>
-              <div className="font-semibold text-base">
-                {user.name}
-              </div>
-              <div className="text-sm text-muted mt-1">{user.email}</div>
+      <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-12">
+      <aside className="account-summary lg:col-span-4" aria-label="Account summary">
+        <Card>
+          <div className="ui-flex ui-flex-col ui-items-center ui-gap-3 text-center">
+            <UserAvatar avatar={user.avatar ?? null} name={user.name} userId={user.id} size={96} decorative />
+            <div className="min-w-0">
+              <div className="text-xl font-semibold leading-heading tracking-heading text-text-strong break-words">{user.name}</div>
+              <div className="text-sm text-text-muted break-words">{user.email}</div>
             </div>
+            <div className="ui-flex ui-flex-wrap ui-justify-center ui-gap-2">
+              <StatusPill tone={user.role === 'admin' ? 'info' : 'done'}>{user.role === 'admin' ? 'Admin' : 'Member'}</StatusPill>
+              <StatusPill tone={isAccountVerified ? 'success' : 'warning'}>{isAccountVerified ? 'Verified' : 'Not verified'}</StatusPill>
+              <StatusPill tone={isOwnershipProven ? 'success' : 'warning'}>{isOwnershipProven ? 'Email confirmed' : 'Email not confirmed'}</StatusPill>
+            </div>
+            <div className="text-xs text-text-muted tabular-nums">Joined {formatEventDateTime(user.created_at)}</div>
           </div>
-          <div className="ui-flex ui-items-center ui-gap-2 ui-flex-wrap">
-            <Badge tone={user.role === 'admin' ? 'ink' : 'neutral'}>
-              {user.role === 'admin' ? 'Admin' : 'Member'}
-            </Badge>
-            <Badge tone={isAccountVerified ? 'outline' : 'neutral'}>
-              {isAccountVerified
-                ? verificationMethodLabel
-                  ? `Account verified (${verificationMethodLabel})`
-                  : 'Account verified'
-                : 'Account not verified'}
-            </Badge>
-            <Badge tone={isOwnershipProven ? 'ink' : 'neutral'}>
-              {isOwnershipProven ? 'Email ownership verified' : 'Email not verified'}
-            </Badge>
-          </div>
-        </div>
-        <div className="text-xs text-subtle mt-3">
-          Joined: {formatEventDateTime(user.created_at)}
-        </div>
-      </Card>
+        </Card>
+        <nav aria-label="Profile sections" className="account-summary-links">
+          <a href="#profile-details">Profile details</a>
+          <a href="#email-settings">Email</a>
+          <a href="#notifications">Notifications</a>
+          <a href="#security">Security</a>
+        </nav>
+      </aside>
 
-      <AvatarEditor />
-
-      <EmailOwnershipSection
-        policy={policy}
-        policyLoading={policyLoading}
-        policyError={policyError}
-        onRetryPolicy={() => void loadPolicy()}
-      />
-
-      <EmailChangeSection />
-
+      <div className="ui-flex ui-flex-col ui-gap-6 min-w-0 lg:col-span-8">
+      <section id="profile-details" aria-labelledby="profile-details-title" className="account-group">
+        <h2 id="profile-details-title" className="account-group-title">Profile details</h2>
       <Card>
-        <h2 className="section-title">Update display name</h2>
+        <h3 className="section-title">Display name</h3>
         <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSaveName} noValidate>
           {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
           <TextInput
@@ -288,9 +261,26 @@ function AccountSettingsPage() {
           </div>
         </form>
       </Card>
+      <AvatarEditor />
+      </section>
 
-      <Card id="notifications">
-        <h2 className="section-title">Email notification preferences</h2>
+      <section id="email-settings" aria-labelledby="email-settings-title" className="account-group">
+        <h2 id="email-settings-title" className="account-group-title">Email</h2>
+
+      <EmailOwnershipSection
+        policy={policy}
+        policyLoading={policyLoading}
+        policyError={policyError}
+        onRetryPolicy={() => void loadPolicy()}
+      />
+
+      <EmailChangeSection />
+      </section>
+
+
+      <section id="notifications" aria-labelledby="notifications-title" className="account-group">
+        <h2 id="notifications-title" className="account-group-title">Notifications</h2>
+      <Card>
         {!isOwnershipProven ? (
           policyError && !policy ? (
             <Alert
@@ -354,9 +344,7 @@ function AccountSettingsPage() {
                       : pref.type}
                   </div>
                   <div className="text-xs text-subtle mt-1">
-                    {pref.email_enabled
-                      ? 'On — receive email when a new event is published.'
-                      : 'Off — do not send email about new events.'}
+                    {pref.email_enabled ? 'On: email me when a new event is published' : 'Off'}
                   </div>
                 </div>
                 <Button
@@ -365,7 +353,7 @@ function AccountSettingsPage() {
                   disabled={prefsSaving}
                   onClick={() => handleTogglePreference(pref.type, !pref.email_enabled)}
                 >
-                  {pref.email_enabled ? 'Turn off notifications' : 'Turn on notifications'}
+                  {pref.email_enabled ? 'Turn off' : 'Turn on'}
                 </Button>
               </Card>
             ))}
@@ -373,8 +361,12 @@ function AccountSettingsPage() {
         )}
       </Card>
 
+      </section>
+
+      <section id="security" aria-labelledby="security-title" className="account-group">
+        <h2 id="security-title" className="account-group-title">Security</h2>
       <Card>
-        <h2 className="section-title">Change password</h2>
+        <h3 className="section-title">Change password</h3>
         <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>
           {pwMsg ? <Alert tone="success">{pwMsg}</Alert> : null}
           {pwError ? <Alert tone="destructive">{pwError}</Alert> : null}
@@ -413,9 +405,9 @@ function AccountSettingsPage() {
       <Card>
         <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 ui-flex-wrap">
           <div>
-            <h2 className="section-title [margin-bottom:var(--spacing-0-5)]">
-              Sessions &amp; security
-            </h2>
+            <h3 className="section-title [margin-bottom:var(--spacing-0-5)]">
+              Signed-in devices
+            </h3>
             <p className="text-sm text-muted ui-m-0">
               Revoke every active access token on all other devices.
             </p>
@@ -427,6 +419,9 @@ function AccountSettingsPage() {
       </Card>
 
       <DeactivateAccountSection />
+      </section>
+      </div>
+      </div>
 
       <Modal
         open={logoutAllOpen}

@@ -276,7 +276,7 @@ export function EventsDiscoveryPage() {
               <DateGroupedEventList
                 events={visibleEvents}
                 headingLevel={2}
-                sortDirection="descending"
+                sortDirection="upcoming-first"
               />
               {meta && meta.page < meta.total_pages ? (
                 <div className="grid place-items-center pt-7">

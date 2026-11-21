@@ -1,7 +1,8 @@
-import { createElement, useMemo } from 'react';
+import { createElement, useMemo, useState } from 'react';
 import type { EventSummaryView } from '@/types/api';
 import { eventDateKey, formatEventDateHeading } from '@/lib/eventFormat';
 import { isPastEvent } from '@/lib/eventPhase';
+import { compareUpcomingThenPast } from '@/lib/monthFilter';
 import { EventRowCard } from './EventRowCard';
 
 interface EventGroup {
@@ -11,7 +12,7 @@ interface EventGroup {
 }
 
 type HeadingLevel = 2 | 3;
-type SortDirection = 'ascending' | 'descending';
+type SortDirection = 'ascending' | 'descending' | 'upcoming-first';
 
 export function DateGroupedEventList({
   events,
@@ -22,11 +23,16 @@ export function DateGroupedEventList({
   headingLevel?: HeadingLevel;
   sortDirection?: SortDirection;
 }) {
+  const [nowMs] = useState(() => Date.now());
   const groups = useMemo(() => {
     const direction = sortDirection === 'ascending' ? 1 : -1;
     const grouped = new Map<string, EventGroup>();
     [...events]
-      .sort((a, b) => direction * (new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()))
+      .sort((a, b) =>
+        sortDirection === 'upcoming-first'
+          ? compareUpcomingThenPast(a, b, nowMs)
+          : direction * (new Date(a.starts_at).getTime() - new Date(b.starts_at).getTime()),
+      )
       .forEach((event) => {
         const key = eventDateKey(event.starts_at);
         const group = grouped.get(key);
@@ -34,7 +40,7 @@ export function DateGroupedEventList({
         else grouped.set(key, { key, startsAt: event.starts_at, events: [event] });
       });
     return [...grouped.values()];
-  }, [events, sortDirection]);
+  }, [events, nowMs, sortDirection]);
 
   const eventHeadingLevel = headingLevel === 2 ? 3 : 4;
 

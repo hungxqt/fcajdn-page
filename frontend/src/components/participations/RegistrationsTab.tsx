@@ -7,7 +7,7 @@ import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
 import { NativeSelect } from '../ui/NativeSelect';
 import { computeEffectiveRegistrationStatus } from '../../lib/format';
-import { inMonth, monthOptions, sortByEventStart } from '../../lib/monthFilter';
+import { inMonth, monthOptions, sortByEventStart, sortUpcomingThenPast } from '../../lib/monthFilter';
 import { registrationTone } from '../../lib/statusTone';
 import { StatusPill } from '../ui/StatusPill';
 import { formatEventCardDate, formatEventTime } from '../../lib/eventFormat';
@@ -28,7 +28,8 @@ export type RegistrationSortOption =
   | '-applied_at'
   | 'applied_at'
   | 'event_starts_at'
-  | '-event_starts_at';
+  | '-event_starts_at'
+  | 'upcoming_first';
 
 
 function registrationStatusLabel(effectiveStatus: string, rawStatus?: RegistrationView['status']): string {
@@ -84,9 +85,11 @@ export function RegistrationsTab({
   onDownloadRowIcs: (rowId: string, eventId: string) => void;
 }) {
   const months = monthOptions(regTime, regs?.data.map((reg) => reg.event.starts_at) ?? []);
-  const rows = regs
-    ? sortByEventStart(regs.data.filter((reg) => inMonth(reg.event.starts_at, regTime)), regSort === 'event_starts_at' ? 'asc' : 'desc')
-    : [];
+  const filtered = regs ? regs.data.filter((reg) => inMonth(reg.event.starts_at, regTime)) : [];
+  const rows =
+    regSort === 'upcoming_first'
+      ? sortUpcomingThenPast(filtered)
+      : sortByEventStart(filtered, regSort === 'event_starts_at' ? 'asc' : 'desc');
   return (
     <div className="flex flex-col gap-4">
       <Card compact>
@@ -121,6 +124,7 @@ export function RegistrationsTab({
             value={regSort}
             onChange={(e) => onSortChange(e.target.value as RegistrationSortOption)}
           >
+            <option value="upcoming_first">Upcoming first</option>
             <option value="-event_starts_at">Newest event first</option>
             <option value="event_starts_at">Oldest event first</option>
           </NativeSelect>

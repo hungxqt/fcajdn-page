@@ -1,4 +1,4 @@
-import type { EventSummaryView, LocationType } from '@/types/api';
+import type { EventSummaryView, LocationType, LocationView } from '@/types/api';
 
 /** True once the event has ended, or when it is completed or cancelled. */
 export function isPastEvent(event: Pick<EventSummaryView, 'status' | 'ends_at'>, nowMs: number = Date.now()): boolean {
@@ -15,3 +15,10 @@ export const formatToneClass: Record<LocationType, string> = {
 };
 
 export const pastToneClass = 'border-border-hairline bg-surface-muted text-text-muted';
+
+/** Venue text without a format prefix (the format tag already says it). */
+export function venueText(location: LocationView): string {
+  if (location.type === 'online') return 'Online';
+  const venue = [location.venue_name, location.venue_address].filter(Boolean).join(' - ');
+  return venue || (location.type === 'hybrid' ? 'Hybrid' : 'In person');
+}
