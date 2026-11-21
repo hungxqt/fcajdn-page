@@ -63,8 +63,8 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
   const renderActions = () => {
     if (!user && (!isPublished || event.status === 'cancelled' || event.status === 'completed')) {
       return disabledAction(
-        event.status === 'cancelled' ? 'Sự kiện đã hủy' : event.status === 'completed' ? 'Sự kiện đã kết thúc' : 'Đã đóng',
-        event.status === 'cancelled' ? 'Ban tổ chức đã hủy sự kiện này.' : 'Sự kiện không còn nhận đăng ký.',
+        event.status === 'cancelled' ? 'Event canceled' : event.status === 'completed' ? 'Event completed' : 'Closed',
+        event.status === 'cancelled' ? 'The organizers canceled this event.' : 'Registration is closed.',
       );
     }
 
@@ -73,12 +73,12 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
         <div className="ui-flex ui-flex-col ui-gap-2">
           <Button asChild>
             <Link to="/login" state={{ from: locationPathWithSearch }}>
-              Đăng nhập để đăng ký
+              Sign in to register
             </Link>
           </Button>
-          <p className="ui-m-0 text-sm text-text-muted">Bạn cần đăng nhập trước khi đăng ký.</p>
+          <p className="ui-m-0 text-sm text-text-muted">Sign in before registering.</p>
         </div>
-      ) : disabledAction('Đã đóng', 'Sự kiện hiện không mở đăng ký.');
+      ) : disabledAction('Closed', 'Registration is not open.');
     }
 
     if (hasConfirmedAttendee) {
@@ -88,10 +88,10 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
             <Ticket className="size-3" aria-hidden="true" />
             {registrationStatusLabel(confirmedEffectiveStatus, 'registered')}
           </Badge>
-          <Button asChild><Link to="/me/participations">Mở vé QR</Link></Button>
+          <Button asChild><Link to="/me/participations">View QR ticket</Link></Button>
           {isPublished && !cancelWindowClosed ? (
-            <Button variant="destructive-outline" onClick={onOpenCancelConfirm}>Hủy đăng ký tham dự</Button>
-          ) : <p className="ui-m-0 text-sm text-text-muted">Đã quá hạn hủy đăng ký.</p>}
+            <Button variant="destructive-outline" onClick={onOpenCancelConfirm}>Cancel registration</Button>
+          ) : <p className="ui-m-0 text-sm text-text-muted">The cancellation deadline has passed.</p>}
         </div>
       );
     }
@@ -103,11 +103,11 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
             {registrationStatusLabel(waitlistEffectiveStatus, 'waitlisted')}
           </Badge>
           <p className="ui-m-0 text-sm font-medium text-text-strong" role="status">
-            Bạn đang ở vị trí {participation?.waitlist_position ?? '—'} trong danh sách chờ
+            Your waitlist position is {participation?.waitlist_position ?? '—'}
           </p>
           <p className="ui-m-0 text-sm text-text-muted">{WAITLIST_NOTICE}</p>
           {isPublished && !withdrawWindowClosed && waitlistEffectiveStatus === 'waitlisted' ? (
-            <Button variant="outline" onClick={onOpenCancelConfirm}>Rời danh sách chờ</Button>
+            <Button variant="outline" onClick={onOpenCancelConfirm}>Leave waitlist</Button>
           ) : null}
         </div>
       );
@@ -119,17 +119,17 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
           <Badge tone={registrationStatusBadgeTone(pendingEffectiveStatus)}>
             {registrationStatusLabel(pendingEffectiveStatus, 'pending')}
           </Badge>
-          {participation?.has_targeted_extra_slot ? <Badge tone="outline">Chờ duyệt suất bổ sung</Badge> : null}
+          {participation?.has_targeted_extra_slot ? <Badge tone="outline">Extra slot pending review</Badge> : null}
           {disabledAction(
-            'Đang chờ duyệt',
+            'Pending review',
             pendingEffectiveStatus === 'event_cancelled'
-              ? 'Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.'
+              ? 'The event was canceled. This pending application can no longer be reviewed.'
               : participation?.has_targeted_extra_slot
                 ? EXTRA_SLOT_PENDING_NOTICE
-                : 'Đơn đăng ký của bạn đang chờ Admin xét duyệt. Suất tham dự chưa được giữ — chưa phải vé tham dự chính thức.',
+                : 'Your registration application is pending admin review. Your spot is not reserved, and this is not an official ticket.',
           )}
           {isPublished && !withdrawWindowClosed ? (
-            <Button variant="outline" onClick={onOpenCancelConfirm}>Rút đơn đăng ký</Button>
+            <Button variant="outline" onClick={onOpenCancelConfirm}>Withdraw application</Button>
           ) : null}
         </div>
       );
@@ -137,28 +137,28 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
 
     if (hasActiveSpeaker && participation) {
       const speakerLabel = participation.status === 'pending'
-        ? 'Bài nộp đang chờ duyệt'
+        ? 'Talk pending review'
         : participation.status === 'revision_requested'
-          ? 'Chỉnh sửa bài nộp'
+          ? 'Edit submission'
           : participation.status === 'approved'
-            ? 'Mở vé QR'
+            ? 'View QR ticket'
             : participation.status === 'rejected'
-              ? 'Xem phản hồi'
+              ? 'View feedback'
               : submissionStatusLabel(participation.status);
       return (
         <div className="ui-flex ui-flex-col ui-gap-3">
-          <Badge tone={submissionStatusBadgeTone(participation.status)}><Mic className="size-3" aria-hidden="true" />Diễn giả: {submissionStatusLabel(participation.status)}</Badge>
+          <Badge tone={submissionStatusBadgeTone(participation.status)}><Mic className="size-3" aria-hidden="true" />Speaker: {submissionStatusLabel(participation.status)}</Badge>
           {participation.submission_id ? (
             <Button asChild><Link to={`/me/submissions/${participation.submission_id}`}>{speakerLabel}</Link></Button>
-          ) : disabledAction(speakerLabel, 'Không tìm thấy mã bài nộp để mở chi tiết.')}
+          ) : disabledAction(speakerLabel, 'The submission ID could not be found.')}
         </div>
       );
     }
 
     if (!isPublished || event.status === 'cancelled' || event.status === 'completed') {
       return disabledAction(
-        event.status === 'cancelled' ? 'Sự kiện đã hủy' : event.status === 'completed' ? 'Sự kiện đã kết thúc' : 'Đã đóng',
-        event.status === 'cancelled' ? 'Ban tổ chức đã hủy sự kiện này.' : 'Sự kiện không còn nhận đăng ký.',
+        event.status === 'cancelled' ? 'Event canceled' : event.status === 'completed' ? 'Event completed' : 'Closed',
+        event.status === 'cancelled' ? 'The organizers canceled this event.' : 'Registration is closed.',
       );
     }
 
@@ -166,28 +166,28 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
       <div className="ui-flex ui-flex-col ui-gap-3">
         {lastClosedReg ? (
           <Alert tone={lastClosedReg.status === 'rejected' ? 'destructive' : 'info'}>
-            {lastClosedReg.status === 'rejected' ? 'Đơn trước đây đã bị từ chối. Bạn có thể nộp đơn mới.' : 'Bạn đã hủy đơn trước đó.'}
+            {lastClosedReg.status === 'rejected' ? 'Your previous application was rejected. You can submit a new application.' : 'You canceled your previous application.'}
           </Alert>
         ) : null}
         {canAttend ? (
           <Button size="lg" loading={actionBusy} onClick={() => onOpenApplyModal('apply')}>
-            {lastClosedReg ? 'Nộp đơn lại' : 'Đăng ký'}
+            {lastClosedReg ? 'Apply again' : 'Register'}
           </Button>
         ) : canJoinWaitlist ? (
           <Button size="lg" loading={actionBusy} onClick={() => onOpenApplyModal('waitlist')}>
-            Tham gia danh sách chờ
+            Join waitlist
           </Button>
-        ) : disabledAction('Đã đóng', event.seats_remaining <= 0 ? 'Sự kiện đã đủ chỗ.' : 'Cổng đăng ký đã đóng.')}
+        ) : disabledAction('Closed', event.seats_remaining <= 0 ? 'The event is full.' : 'Registration is closed.')}
         {canSpeak ? (
-          <Button asChild variant="outline"><Link to={`/events/${event.id}/apply`}>Nộp bài Speaker</Link></Button>
+          <Button asChild variant="outline"><Link to={`/events/${event.id}/apply`}>Submit a talk</Link></Button>
         ) : event.speaker_application_window.enabled ? (
           <div className="ui-flex ui-flex-col ui-gap-2">
-            <Button variant="outline" disabled aria-disabled="true">{speakerQuotaFull ? 'Đã đủ diễn giả' : 'Đã đóng nhận bài'}</Button>
-            <p className="ui-m-0 text-sm text-text-muted">Đợt nhận đề xuất đã đóng.</p>
+            <Button variant="outline" disabled aria-disabled="true">{speakerQuotaFull ? 'Speaker capacity reached' : 'CFP closed'}</Button>
+            <p className="ui-m-0 text-sm text-text-muted">The call for proposals is closed.</p>
           </div>
         ) : null}
         {canAttend && canSpeak ? (
-          <Button variant="outline" size="sm" onClick={onOpenParticipationCompare}>So sánh hai vai trò</Button>
+          <Button variant="outline" size="sm" onClick={onOpenParticipationCompare}>Compare roles</Button>
         ) : null}
       </div>
     );
@@ -199,7 +199,7 @@ export function EventParticipationSidebar(props: EventParticipationSidebarProps)
         {renderActions()}
         {canExportIcs ? (
           <Button variant="outline" loading={downloadingIcs} onClick={onDownloadIcs}>
-            <Calendar className="size-ext-16" aria-hidden="true" />Thêm vào lịch (.ics)
+            <Calendar className="size-ext-16" aria-hidden="true" />Add to calendar (.ics)
           </Button>
         ) : null}
       </EventActionCard>

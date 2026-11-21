@@ -6,10 +6,10 @@ import { Button } from '@/components/ui/Button';
 export type QuickFilter = LocationType | 'available';
 
 const options: Array<{ value: QuickFilter; label: string }> = [
-  { value: 'in_person', label: 'Trực tiếp' },
-  { value: 'online', label: 'Trực tuyến' },
+  { value: 'in_person', label: 'In person' },
+  { value: 'online', label: 'Online' },
   { value: 'hybrid', label: 'Hybrid' },
-  { value: 'available', label: 'Còn chỗ' },
+  { value: 'available', label: 'Spots available' },
 ];
 
 export function QuickFilterBar({
@@ -39,7 +39,7 @@ export function QuickFilterBar({
   const scrollNext = () => scrollerRef.current?.scrollBy({ left: scrollerRef.current.clientWidth / 2, behavior: 'smooth' });
 
   return (
-    <div className="ui-flex ui-gap-2 min-w-0 items-stretch" aria-label="Bộ lọc nhanh" data-slot="quick-filter-bar">
+    <div className="ui-flex ui-gap-2 min-w-0 items-stretch" aria-label="Quick filters" data-slot="quick-filter-bar">
       <div
         ref={scrollerRef}
         data-slot="quick-filter-scroller"
@@ -65,7 +65,7 @@ export function QuickFilterBar({
         type="button"
         variant="outline"
         size="sm"
-        aria-label="Xem thêm bộ lọc"
+        aria-label="View more filters"
         disabled={!canScroll}
         onClick={scrollNext}
         className="h-ext-48 w-ext-48 shrink-0"

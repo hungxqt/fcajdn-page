@@ -17,12 +17,12 @@ function renderSidebar(pathname: string) {
 
 describe('AdminSidebar active route matching', () => {
   it.each([
-    ['/admin/events', 'Sự kiện'],
-    ['/admin/events/event-1/edit', 'Sự kiện'],
-    ['/admin/registrations/registration-1', 'Đăng ký'],
-    ['/admin/submissions/submission-1', 'Bài nộp speaker'],
-    ['/admin/users/user-1', 'Người dùng'],
-    ['/admin/audit-logs', 'Nhật ký kiểm toán'],
+    ['/admin/events', 'Events'],
+    ['/admin/events/event-1/edit', 'Events'],
+    ['/admin/registrations/registration-1', 'Registrations'],
+    ['/admin/submissions/submission-1', 'Speaker proposals'],
+    ['/admin/users/user-1', 'Users'],
+    ['/admin/audit-logs', 'Audit log'],
   ])('marks %s as %s', (pathname, label) => {
     renderSidebar(pathname);
 
@@ -69,15 +69,15 @@ describe('EventSubNav visibility and active route rules', () => {
     render(
       <MemoryRouter initialEntries={['/admin/review?event_id=event-2&q=cloud']}>
         <AdminLayout>
-          <p>Nội dung quản trị</p>
+          <p>Admin content</p>
         </AdminLayout>
       </MemoryRouter>,
     );
 
-    expect(screen.getByRole('navigation', { name: 'Điều hướng sự kiện quản trị' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Xem thêm mục điều hướng sự kiện' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Admin event navigation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'More event navigation items' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Submissions' })).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByRole('link', { name: 'Hàng chờ duyệt' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Pending review' })).toHaveAttribute(
       'href',
       '/admin/registrations?event_id=event-2&q=cloud&status=pending',
     );
@@ -92,13 +92,13 @@ describe('EventSubNav visibility and active route rules', () => {
     render(
       <MemoryRouter initialEntries={['/admin/users']}>
         <AdminLayout>
-          <p>Nội dung quản trị</p>
+          <p>Admin content</p>
         </AdminLayout>
       </MemoryRouter>,
     );
 
     expect(
-      screen.queryByRole('navigation', { name: 'Điều hướng sự kiện quản trị' }),
+      screen.queryByRole('navigation', { name: 'Admin event navigation' }),
     ).not.toBeInTheDocument();
   });
 });

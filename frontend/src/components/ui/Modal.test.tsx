@@ -7,17 +7,17 @@ function ModalHarness({ onClose = () => undefined }: { onClose?: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>Mở hộp thoại</button>
+      <button type="button" onClick={() => setOpen(true)}>Open dialog</button>
       <Modal
         open={open}
-        title="Xác nhận thao tác"
+        title="Confirm action"
         onClose={() => {
           onClose();
           setOpen(false);
         }}
-        footer={<button type="button">Xác nhận</button>}
+        footer={<button type="button">Confirm</button>}
       >
-        <button type="button">Hành động đầu tiên</button>
+        <button type="button">First action</button>
       </Modal>
     </>
   );
@@ -27,10 +27,10 @@ function ConditionalModalHarness() {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)}>Mở đăng ký</button>
+      <button type="button" onClick={() => setOpen(true)}>Open registration</button>
       {open ? (
-        <Modal open title="Đăng ký tham dự" onClose={() => setOpen(false)}>
-          <button type="button">Gửi đăng ký</button>
+        <Modal open title="Registration" onClose={() => setOpen(false)}>
+          <button type="button">Submit registration</button>
         </Modal>
       ) : null}
     </>
@@ -41,9 +41,9 @@ describe('Modal', () => {
   it('keeps Tab focus inside the dialog', async () => {
     const user = userEvent.setup();
     render(<ModalHarness />);
-    await user.click(screen.getByRole('button', { name: 'Mở hộp thoại' }));
+    await user.click(screen.getByRole('button', { name: 'Open dialog' }));
 
-    const dialog = screen.getByRole('dialog', { name: 'Xác nhận thao tác' });
+    const dialog = screen.getByRole('dialog', { name: 'Confirm action' });
     const controls = Array.from(dialog.querySelectorAll<HTMLElement>('button'));
     expect(controls.length).toBeGreaterThan(1);
 
@@ -60,7 +60,7 @@ describe('Modal', () => {
     const onClose = vi.fn();
     const user = userEvent.setup();
     render(<ModalHarness onClose={onClose} />);
-    await user.click(screen.getByRole('button', { name: 'Mở hộp thoại' }));
+    await user.click(screen.getByRole('button', { name: 'Open dialog' }));
 
     fireEvent.keyDown(document.activeElement ?? document, { key: 'Escape' });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -69,7 +69,7 @@ describe('Modal', () => {
   it('returns focus to the opener after closing', async () => {
     const user = userEvent.setup();
     render(<ModalHarness />);
-    const opener = screen.getByRole('button', { name: 'Mở hộp thoại' });
+    const opener = screen.getByRole('button', { name: 'Open dialog' });
     await user.click(opener);
     await user.keyboard('{Escape}');
 
@@ -79,7 +79,7 @@ describe('Modal', () => {
   it('returns focus when the controlled modal unmounts after Escape', async () => {
     const user = userEvent.setup();
     render(<ConditionalModalHarness />);
-    const opener = screen.getByRole('button', { name: 'Mở đăng ký' });
+    const opener = screen.getByRole('button', { name: 'Open registration' });
     await user.click(opener);
     await user.keyboard('{Escape}');
 
@@ -89,7 +89,7 @@ describe('Modal', () => {
   it('locks body scrolling while open', async () => {
     const user = userEvent.setup();
     render(<ModalHarness />);
-    await user.click(screen.getByRole('button', { name: 'Mở hộp thoại' }));
+    await user.click(screen.getByRole('button', { name: 'Open dialog' }));
 
     await waitFor(() => expect(document.body).toHaveAttribute('data-scroll-locked'));
     await user.keyboard('{Escape}');

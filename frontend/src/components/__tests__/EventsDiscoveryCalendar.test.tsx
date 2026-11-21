@@ -6,7 +6,7 @@ import { EventsDiscoveryPage } from '../../pages/public/EventsDiscoveryPage';
 
 vi.mock('../../components/events/EventsCalendar', () => ({
   EventsCalendar: ({ cfpOnly, period }: { cfpOnly?: boolean; period: string }) => (
-    <div data-testid="events-calendar" data-cfp-only={String(Boolean(cfpOnly))} data-period={period}>Lịch sự kiện</div>
+    <div data-testid="events-calendar" data-cfp-only={String(Boolean(cfpOnly))} data-period={period}>Event schedule</div>
   ),
 }));
 
@@ -52,14 +52,14 @@ describe('EventsDiscoveryPage', () => {
     expect(url.searchParams.get('status')).toBe('published');
     expect(url.searchParams.get('page_size')).toBe('100');
 
-    fireEvent.change(screen.getByPlaceholderText('Tìm theo tên hoặc địa điểm…'), { target: { value: 'serverless' } });
+    fireEvent.change(screen.getByPlaceholderText('Search by name or location…'), { target: { value: 'serverless' } });
     expect(screen.getByTestId('location')).toHaveTextContent('q=serverless');
     expect(screen.getByText('Serverless Online')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Trực tuyến' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Online' }));
     expect(screen.getByTestId('location')).toHaveTextContent('location_type=online');
-    fireEvent.click(screen.getByRole('button', { name: 'Còn chỗ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Spots available' }));
     expect(screen.getByTestId('location')).toHaveTextContent('available=1');
-    expect(screen.getByText('Không có sự kiện phù hợp.')).toBeInTheDocument();
+    expect(screen.getByText('No matching events.')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -73,7 +73,7 @@ describe('EventsDiscoveryPage', () => {
 
     render(<MemoryRouter initialEntries={['/events?status=cancelled']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
     expect(await screen.findByText('Sự kiện đã hủy')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Đã diễn ra' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Past events' })).toHaveAttribute('aria-pressed', 'true');
     expect(new URL(String(fetchMock.mock.calls[1]?.[0]), 'http://localhost').searchParams.get('status')).toBe('all');
   });
 
@@ -108,13 +108,13 @@ describe('EventsDiscoveryPage', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () => response([makeEvent()]));
     render(<MemoryRouter initialEntries={['/events', '/events?tab=cfp&q=cloud&location_type=in_person&available=1']} initialIndex={1}><Routes><Route path="/events" element={<><EventsDiscoveryPage /><LocationProbe /></>} /></Routes></MemoryRouter>);
     expect(await screen.findByDisplayValue('cloud')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Mở CFP' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Trực tiếp' })).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByRole('button', { name: 'Còn chỗ' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'CFP open' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'In person' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Spots available' })).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(screen.getByText('Back'));
-    await waitFor(() => expect(screen.getByPlaceholderText('Tìm theo tên hoặc địa điểm…')).toHaveValue(''));
+    await waitFor(() => expect(screen.getByPlaceholderText('Search by name or location…')).toHaveValue(''));
     fireEvent.click(screen.getByText('Forward'));
-    await waitFor(() => expect(screen.getByPlaceholderText('Tìm theo tên hoặc địa điểm…')).toHaveValue('cloud'));
+    await waitFor(() => expect(screen.getByPlaceholderText('Search by name or location…')).toHaveValue('cloud'));
   });
 
   it('fetches pages 1 through n on a page deep link and load-more exposes all rows', async () => {
@@ -126,7 +126,7 @@ describe('EventsDiscoveryPage', () => {
     expect(await screen.findByText('Sự kiện trang 1')).toBeInTheDocument();
     expect(screen.getByText('Sự kiện trang 2')).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Tải thêm sự kiện' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load more events' }));
     expect(screen.getByTestId('location')).toHaveTextContent('page=3');
     expect(await screen.findByText('Sự kiện trang 3')).toBeInTheDocument();
     expect(screen.getByText('Sự kiện trang 1')).toBeInTheDocument();
@@ -139,9 +139,9 @@ describe('EventsDiscoveryPage', () => {
     );
     render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Không tải được. Thử lại.');
-    expect(screen.queryByPlaceholderText('Tìm theo tên hoặc địa điểm…')).not.toBeInTheDocument();
-    expect(screen.queryByText('Tìm kiếm và bộ lọc áp dụng trên các sự kiện đã tải.')).not.toBeInTheDocument();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load events. Try again.');
+    expect(screen.queryByPlaceholderText('Search by name or location…')).not.toBeInTheDocument();
+    expect(screen.queryByText('Search and filters apply to loaded events.')).not.toBeInTheDocument();
   });
 
   it('aborts in-flight list requests when switching to Calendar and hides list filters there', async () => {
@@ -152,10 +152,10 @@ describe('EventsDiscoveryPage', () => {
     });
     render(<MemoryRouter initialEntries={['/events']}><Routes><Route path="/events" element={<EventsDiscoveryPage />} /></Routes></MemoryRouter>);
     await waitFor(() => expect(signal).toBeDefined());
-    fireEvent.click(screen.getByRole('button', { name: 'Lịch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
     await waitFor(() => expect(signal?.aborted).toBe(true));
     expect(await screen.findByTestId('events-calendar')).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('Tìm theo tên hoặc địa điểm…')).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('Search by name or location…')).not.toBeInTheDocument();
   });
 
   it('keeps the page calendar as the only view toggle and passes CFP mode through', async () => {
@@ -163,7 +163,7 @@ describe('EventsDiscoveryPage', () => {
     const calendar = await screen.findByTestId('events-calendar');
     expect(calendar).toHaveAttribute('data-cfp-only', 'true');
     expect(calendar).toHaveAttribute('data-period', 'upcoming');
-    expect(screen.getAllByRole('button', { name: 'Danh sách' })).toHaveLength(1);
-    expect(screen.getAllByRole('button', { name: 'Lịch' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'List' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Calendar' })).toHaveLength(1);
   });
 });

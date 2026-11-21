@@ -11,7 +11,7 @@ export function FaqSection({ items }: { items: FaqItem[] }) {
   return (
     <section id="faq" aria-labelledby="faq-title">
       <h2 id="faq-title" className="ui-m-0 pb-5 text-balance text-lg font-semibold leading-heading tracking-heading text-text-strong">
-        Câu hỏi thường gặp
+        Frequently asked questions
       </h2>
       <Accordion type="single" collapsible>
         {items.map((item, index) => (

@@ -29,7 +29,7 @@ describe('shared date/time rendering', () => {
   it('shows a Vietnam-time range in an event card and preserves meaningful badges', () => {
     const { container } = render(<MemoryRouter><ul><EventRowCard event={event} /></ul></MemoryRouter>);
     expect(screen.getByText('09:00–11:00 GMT+7')).toBeInTheDocument();
-    expect(screen.getByText('Bản nháp')).toBeInTheDocument();
+    expect(screen.getByText('Draft')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(TECHNICAL_ZONE_LABEL);
   });
 
@@ -84,11 +84,11 @@ describe('Admin event editor keeps instants intact', () => {
         <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
         <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
       </Routes></MemoryRouter>);
-      const input = await screen.findByLabelText(/Thời gian bắt đầu/);
+      const input = await screen.findByLabelText(/Start time/);
       expect(input).toHaveValue(zone === 'Asia/Ho_Chi_Minh' ? '2026-12-20T09:00:23.456' : '2026-12-20T03:00:23.456');
-      fireEvent.change(screen.getByLabelText('Múi giờ sự kiện'), { target: { value: 'Asia/Tokyo' } });
+      fireEvent.change(screen.getByLabelText('Event time zone'), { target: { value: 'Asia/Tokyo' } });
       expect(input).toHaveValue('2026-12-20T11:00:23.456');
-      fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
       await waitFor(() => expect(payload).toBeDefined());
       expect(payload).toMatchObject({
         starts_at: event.starts_at, ends_at: event.ends_at,
@@ -110,8 +110,8 @@ describe('Admin event editor keeps instants intact', () => {
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
       <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
     </Routes></MemoryRouter>);
-    await screen.findByLabelText(/Thời gian bắt đầu/);
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    await screen.findByLabelText(/Start time/);
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload).toMatchObject({
       starts_at: event.starts_at, ends_at: event.ends_at,
@@ -131,8 +131,8 @@ describe('Admin event editor keeps instants intact', () => {
       <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
       <Route path="/admin/events/:eventId" element={<div>Saved</div>} />
     </Routes></MemoryRouter>);
-    fireEvent.change(await screen.findByLabelText(/Thời gian bắt đầu/), { target: { value: '2026-12-20T10:00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Lưu thay đổi' }));
+    fireEvent.change(await screen.findByLabelText(/Start time/), { target: { value: '2026-12-20T10:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(payload).toBeDefined());
     expect(payload).toMatchObject({ starts_at: '2026-12-20T03:00:00.000Z', ends_at: event.ends_at, timezone: event.timezone });
   });

@@ -39,11 +39,11 @@ function formatSlideErrorMessage(err: unknown, phase: 'init' | 'put' | 'verify')
   if (err instanceof ApiError) {
     if (err.status === 500 || err.code === 'internal_server_error') {
       const base =
-        'Hệ thống chưa xử lý được tệp. Hãy thử lại sau hoặc báo quản trị kèm mã yêu cầu.';
-      return err.requestId ? `${base} (Mã yêu cầu: ${err.requestId})` : base;
+        'The service could not process the file. Try again later or contact an admin with the request ID.';
+      return err.requestId ? `${base} (Request ID: ${err.requestId})` : base;
     }
     if (phase === 'verify' && (err.status === 503 || err.code === 'service_unavailable')) {
-      return 'Chưa xác nhận được tệp vừa tải lên. Hãy thử lại sau ít phút.';
+      return 'The uploaded file could not be confirmed. Try again in a few minutes.';
     }
   }
   return getFriendlyErrorMessage(err);
@@ -189,13 +189,13 @@ export function SlideUploader({
         } else if (xhr.status === 403) {
           reject(
             new Error(
-              'Phiên tải tệp lên kho lưu trữ đã hết hạn hoặc bị từ chối (HTTP 403). Vui lòng tải lại tệp.',
+              'The object storage upload session expired or was denied (HTTP 403). Upload the file again.',
             ),
           );
         } else {
           reject(
             new Error(
-              `Tải tệp lên kho lưu trữ thất bại (HTTP ${xhr.status}). Vui lòng tải lại tệp.`,
+              `The object storage upload failed (HTTP ${xhr.status}). Upload the file again.`,
             ),
           );
         }
@@ -203,12 +203,12 @@ export function SlideUploader({
 
       xhr.onerror = () => {
         xhrRef.current = null;
-        reject(new Error('Không thể tải tệp trực tiếp lên kho lưu trữ (lỗi mạng hoặc CORS).'));
+        reject(new Error('Could not upload the file directly to object storage due to a network or CORS error.'));
       };
 
       xhr.ontimeout = () => {
         xhrRef.current = null;
-        reject(new Error('Quá thời gian tải tệp lên kho lưu trữ. Vui lòng thử lại.'));
+        reject(new Error('The object storage upload timed out. Try again.'));
       };
 
       xhr.onabort = () => {
@@ -266,7 +266,7 @@ export function SlideUploader({
       setFailureKind(null);
       setRetryCountdown(0);
       clearInputValue();
-      setSuccessMsg('Tải slide thuyết trình lên và xác minh thành công.');
+      setSuccessMsg('Slides uploaded and verified.');
       await onChanged();
     } catch (err) {
       setProgress(0);
@@ -275,7 +275,7 @@ export function SlideUploader({
         setFailureKind(null);
         setRetryCountdown(0);
         setStage(selectedFile ? 'selected' : 'idle');
-        setErrorMsg('Bạn đã hủy quá trình tải tệp lên.');
+        setErrorMsg('You canceled the upload.');
         return;
       }
 
@@ -309,7 +309,7 @@ export function SlideUploader({
       setSelectedFile(null);
       setFailureKind(null);
       clearInputValue();
-      setSuccessMsg('Xác minh tệp slide thành công.');
+      setSuccessMsg('Slide file verified.');
       await onChanged();
     } catch (err) {
       if (isTransientVerifyError(err)) {
@@ -338,7 +338,7 @@ export function SlideUploader({
       const res = await getOwnSubmissionFileDownloadUrl(submissionId, activeFile.id);
       const url = extractPresignedDownloadUrl(res);
       if (!url) {
-        throw new Error('Không nhận được liên kết tải xuống từ máy chủ.');
+        throw new Error('The server did not return a download link.');
       }
       setDownloadUrl(url);
       window.open(url, '_blank', 'noopener,noreferrer');
@@ -363,7 +363,7 @@ export function SlideUploader({
       if (stage === 'error') {
         setStage(selectedFile ? 'selected' : 'idle');
       }
-      setSuccessMsg('Đã xóa tệp slide thuyết trình.');
+      setSuccessMsg('Slide file deleted.');
       await onChanged();
     } catch (err) {
       setConfirmDeleteOpen(false);
@@ -375,26 +375,26 @@ export function SlideUploader({
 
   const disabledReason =
     eventStatus === 'completed' && submissionStatus === 'pending'
-      ? 'Sự kiện đã kết thúc trước khi đề xuất được xét duyệt, nên bộ tải lên và xóa slide đã đóng. Tệp hiện hành (nếu có) vẫn có thể tải xuống trong thời hạn lưu trữ trước khi hệ thống tự động dọn.'
+      ? 'The event ended before the proposal was reviewed, so slide upload and deletion are closed. The current file can still be downloaded while it is retained.'
       : eventStatus === 'completed'
-        ? 'Sự kiện đã kết thúc nên không thể tải lên hoặc xóa slide; tệp hiện hành (nếu có) vẫn có thể tải xuống.'
+        ? 'The event has ended, so slides cannot be uploaded or deleted. The current file can still be downloaded.'
         : eventStatus === 'cancelled'
-          ? 'Sự kiện đã bị hủy nên không thể tải lên hoặc xóa slide; tệp hiện hành (nếu có) chỉ giữ để tải xuống trong thời hạn lưu trữ.'
-          : 'Hiện không thể tải lên hoặc chỉnh sửa slide cho đề xuất này (đã bị từ chối/rút, sự kiện chưa mở hoặc đã quá hạn nộp tài liệu).';
+          ? 'The event was canceled, so slides cannot be uploaded or deleted. The current file is retained only for download during the retention period.'
+          : 'Slides cannot currently be uploaded or edited for this proposal. The proposal may be rejected or withdrawn, the event may not be open, or the materials deadline may have passed.';
 
   return (
     <Card>
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h3 className="section-title mb-1">
-            Tài liệu &amp; Slide thuyết trình
+            Presentation materials &amp; slides
           </h3>
           <p className="text-sm text-subtle m-0">
-            Hỗ trợ định dạng .pdf hoặc .pptx (tối đa 25 MB). Tài liệu này chỉ dành cho Ban tổ chức và bạn.
+            Supports .pdf and .pptx files up to 25 MB. These materials are visible only to you and the organizers.
           </p>
         </div>
         {materialsClosesAt ? (
-          <Badge tone="outline">Hạn nộp slide: {formatEventDateTime(materialsClosesAt)}</Badge>
+          <Badge tone="outline">Slides due: {formatEventDateTime(materialsClosesAt)}</Badge>
         ) : null}
       </div>
 
@@ -411,10 +411,10 @@ export function SlideUploader({
                   disabled={retryCountdown > 0}
                   onClick={handleRetryVerify}
                 >
-                  {retryCountdown > 0 ? `Xác minh lại (${retryCountdown}s)` : 'Xác minh lại'}
+                  {retryCountdown > 0 ? `Verify again (${retryCountdown}s)` : 'Verify again'}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={handleClearSelection}>
-                  Chọn tệp khác
+                  Choose another file
                 </Button>
               </div>
             ) : canRetryFreshUpload ? (
@@ -425,10 +425,10 @@ export function SlideUploader({
                   disabled={retryCountdown > 0}
                   onClick={handleUpload}
                 >
-                  {retryCountdown > 0 ? `Thử lại (${retryCountdown}s)` : 'Thử lại'}
+                  {retryCountdown > 0 ? `Try again (${retryCountdown}s)` : 'Try again'}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={handleClearSelection}>
-                  Chọn tệp khác
+                  Choose another file
                 </Button>
               </div>
             ) : undefined
@@ -437,7 +437,7 @@ export function SlideUploader({
           <div>{errorMsg}</div>
           {retryCountdown > 0 ? (
             <div className="text-xs mt-1 tabular-nums">
-              Vui lòng chờ {retryCountdown} giây trước khi thử lại.
+              Wait {retryCountdown} seconds before trying again.
             </div>
           ) : null}
         </Alert>
@@ -459,8 +459,8 @@ export function SlideUploader({
                 <div className="text-xs text-subtle mt-1 tabular-nums">
                   {activeFile.file_kind.toUpperCase()}
                   {activeFile.size_bytes != null ? ` · ${formatFileSize(activeFile.size_bytes)}` : ''}
-                  {activeFile.completed_at ? ` · Hoàn tất ${formatEventDateTime(activeFile.completed_at)}` : ''}
-                  {activeFile.status ? ` · Trạng thái: ${activeFile.status}` : ''}
+                  {activeFile.completed_at ? ` · Completed ${formatEventDateTime(activeFile.completed_at)}` : ''}
+                  {activeFile.status ? ` · Status: ${activeFile.status}` : ''}
                 </div>
               </div>
             </div>
@@ -473,7 +473,7 @@ export function SlideUploader({
                 onClick={handleDownload}
               >
                 <Download size={14} />
-                Tải xuống
+                Download
               </Button>
 
               {canManageFiles ? (
@@ -484,7 +484,7 @@ export function SlideUploader({
                   onClick={() => setConfirmDeleteOpen(true)}
                 >
                   <Trash2 size={14} />
-                  Xóa slide
+                  Delete slides
                 </Button>
               ) : null}
             </div>
@@ -492,14 +492,14 @@ export function SlideUploader({
 
           {downloadUrl ? (
             <div className="mt-3 text-xs text-muted">
-              Liên kết tải trực tiếp (hiệu lực ngắn hạn):{' '}
+              Temporary direct download link:{' '}
               <a
                 href={downloadUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="link-underline font-medium"
               >
-                Mở tệp slide
+                Open slide file
               </a>
             </div>
           ) : null}
@@ -507,15 +507,15 @@ export function SlideUploader({
       ) : (
         <div className="mt-4 text-sm text-subtle">
           {eventStatus === 'completed' || eventStatus === 'cancelled'
-            ? 'Không có tệp slide khả dụng (chưa tải lên hoặc đã được dọn theo thời hạn lưu trữ).'
-            : 'Chưa có tệp slide nào được tải lên cho đề xuất này.'}
+            ? 'No slide file is available. It was not uploaded or has been removed under the retention policy.'
+            : 'No slides have been uploaded for this proposal.'}
         </div>
       )}
 
       {canManageFiles ? (
         <div className="mt-5">
           <Label htmlFor="slide-file-input" className="mb-1 inline-block">
-            {activeFile ? 'Thay thế bằng tệp slide mới' : 'Tải lên tệp slide'}
+            {activeFile ? 'Replace with a new slide file' : 'Upload slides'}
           </Label>
           <div className="flex items-center gap-3 flex-wrap">
             <Input
@@ -531,12 +531,12 @@ export function SlideUploader({
             {!isBusy ? (
               <Button onClick={handleUpload} disabled={!selectedFile || retryCountdown > 0}>
                 <UploadCloud size={15} />
-                {activeFile ? 'Tải lên & thay thế' : 'Tải slide lên'}
+                {activeFile ? 'Upload & replace' : 'Upload slides'}
               </Button>
             ) : (
               <Button variant="destructive-outline" onClick={handleCancelUpload} disabled={stage !== 'uploading'}>
                 <XCircle size={15} />
-                Hủy tải lên
+                Cancel upload
               </Button>
             )}
           </div>
@@ -544,7 +544,7 @@ export function SlideUploader({
           {selectedFile ? (
             <div className="flex items-center gap-2 text-xs text-subtle mt-2 tabular-nums flex-wrap">
               <span>
-                Đã chọn: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
+                Selected: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
               </span>
               {!isBusy ? (
                 <Button
@@ -553,7 +553,7 @@ export function SlideUploader({
                   size="sm"
                   onClick={handleClearSelection}
                 >
-                  Bỏ chọn
+                  Clear selection
                 </Button>
               ) : null}
             </div>
@@ -564,10 +564,10 @@ export function SlideUploader({
               <div className="flex items-center justify-between text-xs text-muted mb-1 tabular-nums">
                 <span>
                   {stage === 'initializing'
-                    ? 'Đang khởi tạo phiên tải lên...'
+                    ? 'Starting upload session...'
                     : stage === 'uploading'
-                      ? 'Đang tải trực tiếp lên kho lưu trữ...'
-                      : 'Đang xác minh tệp với máy chủ...'}
+                      ? 'Uploading directly to object storage...'
+                      : 'Verifying file with the server...'}
                 </span>
                 <span>{progress}%</span>
               </div>
@@ -583,21 +583,21 @@ export function SlideUploader({
 
       <Modal
         open={confirmDeleteOpen}
-        title="Xác nhận xóa slide"
+        title="Confirm slide deletion"
         onClose={() => !deleting && setConfirmDeleteOpen(false)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setConfirmDeleteOpen(false)} disabled={deleting}>
-              Giữ lại
+              Keep file
             </Button>
             <Button variant="destructive" loading={deleting} onClick={handleDelete}>
-              Xóa slide
+              Delete slides
             </Button>
           </>
         }
       >
         <p className="text-muted m-0">
-          Bạn có chắc chắn muốn xóa tệp slide <strong>{activeFile?.original_filename}</strong>? Bạn có thể tải tệp mới lên nếu thời hạn nộp tài liệu vẫn mở.
+          Are you sure you want to delete <strong>{activeFile?.original_filename}</strong>? You can upload a new file while the presentation materials window is open.
         </p>
       </Modal>
     </Card>

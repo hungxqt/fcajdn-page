@@ -45,7 +45,7 @@ describe('RouteErrorBoundary', () => {
     render(
       <MemoryRouter>
         <RouteErrorBoundary resetKey="route-1" reloadPage={reloadPage}>
-          <Suspense fallback={<div>Đang tải</div>}>
+          <Suspense fallback={<div>Loading</div>}>
             <RejectedRoute />
           </Suspense>
         </RouteErrorBoundary>
@@ -53,11 +53,11 @@ describe('RouteErrorBoundary', () => {
     );
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Không tải được trang. Kiểm tra kết nối rồi thử lại.',
+      'Could not load the page. Check your connection and try again.',
     );
-    await userEvent.click(screen.getByRole('button', { name: 'Tải lại trang' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Reload page' }));
     expect(reloadPage).toHaveBeenCalledOnce();
-    expect(screen.getByRole('link', { name: 'Về trang chủ' })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute('href', '/');
   });
 
   it('auto-reloads a chunk failure only once per session', async () => {
@@ -69,7 +69,7 @@ describe('RouteErrorBoundary', () => {
     render(
       <MemoryRouter>
         <RouteErrorBoundary resetKey="route-1" reloadPage={reloadPage}>
-          <Suspense fallback={<div>Đang tải</div>}>
+          <Suspense fallback={<div>Loading</div>}>
             <RejectedChunk />
           </Suspense>
         </RouteErrorBoundary>
@@ -86,20 +86,20 @@ describe('RouteErrorBoundary', () => {
     render(
       <MemoryRouter initialEntries={['/broken']}>
         <nav>
-          <Link to="/healthy">Đi tới trang khác</Link>
+          <Link to="/healthy">Go to another page</Link>
         </nav>
         <Routes>
           <Route element={<BoundaryOutlet />}>
             <Route path="/broken" element={<ThrowError />} />
-            <Route path="/healthy" element={<h1>Trang đã tải</h1>} />
+            <Route path="/healthy" element={<h1>Page loaded</h1>} />
           </Route>
         </Routes>
       </MemoryRouter>,
     );
 
     expect(screen.getByRole('alert')).toBeInTheDocument();
-    await user.click(screen.getByRole('link', { name: 'Đi tới trang khác' }));
-    expect(await screen.findByRole('heading', { name: 'Trang đã tải' })).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: 'Go to another page' }));
+    expect(await screen.findByRole('heading', { name: 'Page loaded' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
 });

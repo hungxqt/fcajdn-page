@@ -15,7 +15,7 @@ export function UnsubscribePage() {
   );
   const [result, setResult] = useState<UnsubscribeResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(
-    token ? null : 'Liên kết hủy đăng ký nhận email thiếu mã xác thực.',
+    token ? null : 'The email unsubscribe link is missing its verification code.',
   );
 
   useEffect(() => {
@@ -46,18 +46,18 @@ export function UnsubscribePage() {
     <div className="auth-container">
       <Card>
         <h1 className="page-title text-2xl!">
-          Hủy nhận email thông báo
+          Unsubscribe from notification emails
         </h1>
 
         {status === 'loading' ? (
           <Alert tone="info" className="mt-4">
-            Đang xử lý yêu cầu hủy nhận thông báo...
+            Processing your unsubscribe request…
           </Alert>
         ) : null}
 
         {status === 'success' ? (
           <Alert tone="success" className="mt-4">
-            Bạn đã hủy nhận email cho loại thông báo <strong>{result?.type ?? 'event_published'}</strong>. Bạn vẫn có thể bật lại bất cứ lúc nào trong phần Cài đặt tài khoản.
+            You have unsubscribed from <strong>{result?.type ?? 'event_published'}</strong> notification emails. You can turn them back on at any time in account settings.
           </Alert>
         ) : null}
 
@@ -69,10 +69,10 @@ export function UnsubscribePage() {
 
         <div className="flex items-center gap-2 mt-6">
           <Link to="/events" className="btn btn-primary">
-            Xem sự kiện
+            Browse events
           </Link>
           <Link to="/settings/notifications" className="btn btn-secondary">
-            Quản lý cài đặt thông báo
+            Manage notification settings
           </Link>
         </div>
       </Card>

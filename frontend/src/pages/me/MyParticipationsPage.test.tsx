@@ -122,34 +122,34 @@ describe('MyParticipationsPage characterization suite', () => {
     );
 
     expect(await screen.findByText('Hội thảo Tokio Async')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Xem vé/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /View ticket/i })).toHaveAttribute(
       'href',
       '/me/participations/reg-1/ticket',
     );
     expect(container.querySelector('[style]')).toBeNull();
 
-    // Filter registrations to empty and click Xóa bộ lọc
-    fireEvent.change(screen.getByLabelText('Lọc trạng thái đăng ký'), {
+    // Filter registrations to empty and click Clear filters
+    fireEvent.change(screen.getByLabelText('Filter registration status'), {
       target: { value: 'rejected' },
     });
     expect(
-      await screen.findByText('Không có đơn đăng ký phù hợp bộ lọc'),
+      await screen.findByText('No registrations match these filters'),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Xóa bộ lọc' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
     expect(await screen.findByText('Hội thảo Tokio Async')).toBeInTheDocument();
 
     // Switch to submissions link -> updates ?tab=submissions and renders speaker ticket link.
-    const participationNavigation = screen.getByRole('navigation', { name: 'Nội dung tham gia' });
-    const submissionsLink = within(participationNavigation).getByRole('link', { name: /Bài nộp/i });
-    expect(within(participationNavigation).getByRole('link', { name: /^Đăng ký/i })).toHaveAttribute('aria-current', 'page');
+    const participationNavigation = screen.getByRole('navigation', { name: 'Participation content' });
+    const submissionsLink = within(participationNavigation).getByRole('link', { name: /Proposals/i });
+    expect(within(participationNavigation).getByRole('link', { name: /^Registrations/i })).toHaveAttribute('aria-current', 'page');
     expect(submissionsLink).not.toHaveAttribute('aria-current');
     fireEvent.click(submissionsLink);
     await waitFor(() => {
       expect(screen.getByTestId('search-echo')).toHaveTextContent('tab=submissions');
     });
-    expect(within(participationNavigation).getByRole('link', { name: /Bài nộp/i })).toHaveAttribute('aria-current', 'page');
+    expect(within(participationNavigation).getByRole('link', { name: /Proposals/i })).toHaveAttribute('aria-current', 'page');
     expect(await screen.findByText('Tối ưu câu truy vấn PostgreSQL')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Xem vé/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /View ticket/i })).toHaveAttribute(
       'href',
       '/me/participations/part-spk-1/ticket',
     );
@@ -199,16 +199,16 @@ describe('MyParticipationsPage characterization suite', () => {
       </MemoryRouter>,
     );
 
-    const cancelTrigger = await screen.findByRole('button', { name: 'Hủy đăng ký' });
+    const cancelTrigger = await screen.findByRole('button', { name: 'Cancel registration' });
     fireEvent.click(cancelTrigger);
 
     const dialog = await screen.findByRole('dialog');
-    expect(within(dialog).getByText('Xác nhận hủy đăng ký')).toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Hủy đăng ký' }));
+    expect(within(dialog).getByText('Confirm cancellation')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel registration' }));
 
     await waitFor(() => {
       expect(cancelCalls).toBe(1);
     });
-    expect(await screen.findByText('Đã hủy đăng ký tham dự sự kiện.')).toBeInTheDocument();
+    expect(await screen.findByText('Registration canceled.')).toBeInTheDocument();
   });
 });

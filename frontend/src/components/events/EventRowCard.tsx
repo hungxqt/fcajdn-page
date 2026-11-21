@@ -12,9 +12,9 @@ import {
 
 function availabilityText(event: EventSummaryView): string {
   if (event.status !== 'published') return eventStatusText(event.status);
-  if (event.seats_remaining > 0) return `Còn ${event.seats_remaining} chỗ`;
-  if (event.registration_window?.waitlist_available) return 'Đang nhận danh sách chờ';
-  return 'Hết chỗ';
+  if (event.seats_remaining > 0) return `${event.seats_remaining} spots remaining`;
+  if (event.registration_window?.waitlist_available) return 'Waitlist open';
+  return 'Full';
 }
 
 export function EventRowCard({
@@ -45,7 +45,7 @@ export function EventRowCard({
             </span>
             {event.speaker_application_window.is_open ? (
               <span className="ui-flex ui-items-center rounded-lg border border-dashed border-border-default bg-surface-base px-3 py-1 text-text-default" data-slot="event-cfp-status">
-                Mở CFP
+                CFP open
               </span>
             ) : null}
           </div>
@@ -73,9 +73,9 @@ export function EventRowCard({
             {availabilityText(event)}
           </span>
           <span className="ui-flex ui-items-center ui-gap-1 justify-self-end text-sm font-medium text-text-strong" data-slot="event-detail-link">
-            Chi tiết <ArrowRight className="size-ext-16 transition-transform duration-instant group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />
+            View details <ArrowRight className="size-ext-16 transition-transform duration-instant group-hover:translate-x-1 motion-reduce:transition-none" aria-hidden="true" />
           </span>
-          <span className="sr-only">{event.registered_count}/{event.capacity} chỗ đã xác nhận</span>
+          <span className="sr-only">{event.registered_count}/{event.capacity} spots confirmed</span>
         </div>
       </Link>
     </li>

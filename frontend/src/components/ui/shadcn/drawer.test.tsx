@@ -8,12 +8,12 @@ function DrawerHarness() {
   const [open, setOpen] = useState(false);
   return (
     <Drawer open={open} onOpenChange={setOpen}>
-      <DrawerTrigger>Mở nhập mã</DrawerTrigger>
+      <DrawerTrigger>Open code entry</DrawerTrigger>
       <DrawerContent>
-        <DrawerTitle>Nhập mã vé</DrawerTitle>
-        <label htmlFor="drawer-ticket">Mã vé</label>
+        <DrawerTitle>Enter ticket code</DrawerTitle>
+        <label htmlFor="drawer-ticket">Ticket code</label>
         <input id="drawer-ticket" autoFocus />
-        <button type="button">Xác nhận</button>
+        <button type="button">Confirm</button>
       </DrawerContent>
     </Drawer>
   );
@@ -26,18 +26,18 @@ describe('Drawer keyboard behavior', () => {
       value: vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
     });
     const user = userEvent.setup();
-    render(<><DrawerHarness /><button type="button">Nền trang</button></>);
-    const trigger = screen.getByRole('button', { name: 'Mở nhập mã' });
+    render(<><DrawerHarness /><button type="button">Page background</button></>);
+    const trigger = screen.getByRole('button', { name: 'Open code entry' });
 
     trigger.focus();
     await user.keyboard('{Enter}');
-    const dialog = await screen.findByRole('dialog', { name: 'Nhập mã vé' });
+    const dialog = await screen.findByRole('dialog', { name: 'Enter ticket code' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
-    expect(screen.getByLabelText('Mã vé')).toHaveFocus();
+    expect(screen.getByLabelText('Ticket code')).toHaveFocus();
 
     await user.keyboard('{Shift>}{Tab}{/Shift}');
     expect(dialog).toContainElement(document.activeElement as HTMLElement);
-    expect(screen.queryByRole('button', { name: 'Nền trang' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Page background' })).toBeNull();
 
     await user.keyboard('{Escape}');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());

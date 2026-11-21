@@ -44,8 +44,8 @@ export function ParticipationHistory({ registrations }: { registrations: Registr
   if (history.length === 0) {
     return (
       <div className="rounded-md border border-solid border-border-hairline bg-surface-base p-7 shadow-card">
-        <h2 className="m-0 text-lg font-semibold text-text-strong">Chưa có lịch sử tham gia.</h2>
-        <Button asChild className="[margin-top:var(--spacing-5)]"><Link to="/events">Xem sự kiện</Link></Button>
+        <h2 className="m-0 text-lg font-semibold text-text-strong">No participation history yet.</h2>
+        <Button asChild className="[margin-top:var(--spacing-5)]"><Link to="/events">Browse events</Link></Button>
       </div>
     );
   }
@@ -71,22 +71,22 @@ export function ParticipationHistory({ registrations }: { registrations: Registr
                 />
                 <Button variant="outline" size="sm" aria-expanded={expanded} onClick={() => void toggle(registration)}>
                   {expanded ? <ChevronUp className="size-ext-16" aria-hidden="true" /> : <ChevronDown className="size-ext-16" aria-hidden="true" />}
-                  {expanded ? 'Ẩn chi tiết' : 'Xem vé'}
+                  {expanded ? 'Hide details' : 'View ticket'}
                 </Button>
               </div>
             </div>
             {expanded ? (
               <div className="ui-mt-4 border-0 border-t border-solid border-border-hairline pt-4 text-sm text-text-muted">
                 {loadingId === registration.id ? (
-                  <span role="status">Đang tải bản ghi check-in…</span>
+                  <span role="status">Loading check-in record…</span>
                 ) : errors[registration.id] ? (
-                  <Alert tone="destructive">Không tải được bản ghi check-in. {errors[registration.id]}</Alert>
+                  <Alert tone="destructive">Could not load the check-in record. {errors[registration.id]}</Alert>
                 ) : ticket?.checked_in_at ? (
-                  <span className="font-mono tabular-nums text-text-strong">Check-in lúc {formatEventDateTime(ticket.checked_in_at)} (GMT+7)</span>
+                  <span className="font-mono tabular-nums text-text-strong">Checked in at {formatEventDateTime(ticket.checked_in_at)} (GMT+7)</span>
                 ) : ticket === null ? (
-                  <span>Vé chưa được cấp.</span>
+                  <span>Ticket not issued.</span>
                 ) : (
-                  <span>Không có bản ghi check-in</span>
+                  <span>No check-in record</span>
                 )}
               </div>
             ) : null}

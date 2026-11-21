@@ -31,10 +31,10 @@ const matchesSection = (section: string) => (pathname: string) => {
 
 export const adminNavGroups: AdminNavGroup[] = [
   {
-    label: 'Vận hành',
+    label: 'Operations',
     items: [
       {
-        label: 'Sự kiện',
+        label: 'Events',
         path: '/admin/events',
         icon: CalendarDays,
         match: matchesSection('events'),
@@ -48,22 +48,22 @@ export const adminNavGroups: AdminNavGroup[] = [
     ],
   },
   {
-    label: 'Duyệt hồ sơ',
+    label: 'Reviews',
     items: [
       {
-        label: 'Đăng ký',
+        label: 'Registrations',
         path: '/admin/registrations',
         icon: UserCheck,
         match: matchesSection('registrations'),
       },
       {
-        label: 'Danh sách chờ',
+        label: 'Waitlist',
         path: '/admin/waitlist',
         icon: ListOrdered,
         match: matchesSection('waitlist'),
       },
       {
-        label: 'Bài nộp speaker',
+        label: 'Speaker proposals',
         path: '/admin/review',
         icon: ClipboardCheck,
         match: (pathname) =>
@@ -72,16 +72,16 @@ export const adminNavGroups: AdminNavGroup[] = [
     ],
   },
   {
-    label: 'Cộng đồng',
+    label: 'Community',
     items: [
       {
-        label: 'Người dùng',
+        label: 'Users',
         path: '/admin/users',
         icon: Users,
         match: matchesSection('users'),
       },
       {
-        label: 'Thông báo',
+        label: 'Notifications',
         path: '/admin/notifications',
         icon: Mail,
         match: matchesSection('notifications'),
@@ -89,22 +89,22 @@ export const adminNavGroups: AdminNavGroup[] = [
     ],
   },
   {
-    label: 'Hệ thống',
+    label: 'System',
     items: [
       {
-        label: 'Cài đặt',
+        label: 'Settings',
         path: '/admin/settings',
         icon: Settings,
         match: matchesSection('settings'),
       },
       {
-        label: 'Sức khỏe hệ thống',
+        label: 'System status',
         path: '/admin/health',
         icon: Activity,
         match: matchesSection('health'),
       },
       {
-        label: 'Nhật ký kiểm toán',
+        label: 'Audit log',
         path: '/admin/audit-logs',
         icon: ScrollText,
         match: matchesSection('audit-logs'),

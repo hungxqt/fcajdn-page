@@ -33,7 +33,7 @@ export function EventBannerImage({
   rounded = false,
   priority = 'default',
   showPlaceholder = false,
-  placeholderLabel = 'Chưa có ảnh bìa sự kiện',
+  placeholderLabel = 'No event cover image',
   className = '',
 }: EventBannerImageProps) {
   const bannerUrl = banner?.url ?? null;
@@ -110,8 +110,8 @@ export function EventBannerImage({
   if (!resolvedSrc) {
     const label =
       requiresAuthFetch && failedDraftUrl === bannerUrl
-        ? 'Không thể tải ảnh bìa bản nháp'
-        : 'Đang tải ảnh bìa sự kiện...';
+        ? 'Could not load the draft cover image'
+        : 'Loading event cover image…';
     return (
       <div className={frameClass}>
         <div data-slot="event-banner-placeholder" className="ui-flex aspect-video w-full ui-items-center justify-center text-sm text-text-muted">{label}</div>
@@ -122,7 +122,7 @@ export function EventBannerImage({
   if (failedImgSrc === resolvedSrc) {
     return (
       <div className={frameClass}>
-        <div data-slot="event-banner-placeholder" className="ui-flex aspect-video w-full ui-items-center justify-center text-sm text-text-muted">Ảnh bìa sự kiện hiện không khả dụng</div>
+        <div data-slot="event-banner-placeholder" className="ui-flex aspect-video w-full ui-items-center justify-center text-sm text-text-muted">Event cover image is unavailable</div>
       </div>
     );
   }
@@ -135,7 +135,7 @@ export function EventBannerImage({
       <img
         className="h-full w-full object-cover"
         src={resolvedSrc}
-        alt={decorative ? '' : `Ảnh bìa sự kiện ${eventTitle}`}
+        alt={decorative ? '' : `Cover image for ${eventTitle}`}
         width={width}
         height={height}
         {...(priority === 'high'

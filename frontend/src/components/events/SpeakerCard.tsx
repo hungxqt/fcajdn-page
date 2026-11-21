@@ -11,7 +11,7 @@ export function SpeakerCard({ speaker }: { speaker: PublicSpeakerView }) {
       <div className="min-w-0">
         <h3 className="ui-m-0 break-words text-base font-semibold text-text-strong">{speaker.name}</h3>
         <p className="ui-mt-2 ui-m-0 whitespace-pre-wrap break-words text-sm text-text-muted">
-          {speaker.bio || 'Thông tin diễn giả sẽ được cập nhật.'}
+          {speaker.bio || 'Speaker information will be announced soon.'}
         </p>
       </div>
     </Card>

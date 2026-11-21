@@ -68,14 +68,14 @@ export class RouteErrorBoundary extends Component<
           role="alert"
         >
           <p className="ui-m-0 text-sm">
-            Không tải được trang. Kiểm tra kết nối rồi thử lại.
+            Could not load the page. Check your connection and try again.
           </p>
           <div className="ui-flex ui-flex-wrap ui-gap-3">
             <Button type="button" onClick={this.reloadPage}>
-              Tải lại trang
+              Reload page
             </Button>
             <Button asChild variant="secondary">
-              <Link to="/">Về trang chủ</Link>
+              <Link to="/">Back to home</Link>
             </Button>
           </div>
         </div>

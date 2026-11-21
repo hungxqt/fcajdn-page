@@ -157,10 +157,10 @@ describe('EventDetailPage characterization suite', () => {
     expect(screen.getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
 
     // online_url hidden because viewer is neither admin nor confirmed attendee/speaker
-    expect(screen.queryByRole('link', { name: /Liên kết tham dự trực tuyến/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Online event link/i })).toBeNull();
 
     // Download .ics calendar button triggers downloadEventIcs
-    fireEvent.click(screen.getByRole('button', { name: /Thêm vào lịch/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add to calendar/ }));
     await waitFor(() => {
       expect(icsSpy).toHaveBeenCalledWith('ev-1', expect.any(AbortSignal));
     });
@@ -251,28 +251,28 @@ describe('EventDetailPage characterization suite', () => {
       </AuthProvider>,
     );
 
-    const applyBtn = (await screen.findAllByRole('button', { name: 'Đăng ký' }))[0];
+    const applyBtn = (await screen.findAllByRole('button', { name: 'Register' }))[0];
     fireEvent.click(applyBtn);
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia/i);
+    const reasonInput = await screen.findByLabelText(/Reason for attending/i);
     expect(reasonInput).toHaveFocus();
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi muốn học hỏi sâu hơn về Rust và async runtime.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đăng ký' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 
     // 409 event_full transitions modal into waitlist mode preserving the reason
     expect(
-      await screen.findByText(/Sự kiện vừa hết chỗ hoặc đang có người chờ/),
+      await screen.findByText(/The event just filled up or already has a waitlist/),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Vào danh sách chờ' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Join waitlist' }));
 
     // Reloaded confirmed attendee sees online_url and cancel modal
-    const onlineLink = await screen.findByRole('link', { name: /Liên kết tham dự trực tuyến/i });
+    const onlineLink = await screen.findByRole('link', { name: /Online event link/i });
     expect(onlineLink).toHaveAttribute('href', 'https://meet.example.com/rust-hanoi');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Hủy đăng ký tham dự' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận hủy đăng ký' }));
-    expect(await screen.findByText('Đã hủy đăng ký tham dự sự kiện.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel registration' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm cancellation' }));
+    expect(await screen.findByText('Event registration canceled.')).toBeInTheDocument();
   });
 });

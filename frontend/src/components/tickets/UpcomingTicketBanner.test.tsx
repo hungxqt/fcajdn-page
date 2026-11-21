@@ -38,10 +38,10 @@ describe('UpcomingTicketBanner', () => {
 
   it('floors relative days and keeps sub-48-hour values in hours', () => {
     const cases = [
-      ['2026-11-21T01:00:00Z', 'Sự kiện bắt đầu trong 25 giờ'],
-      ['2026-11-21T23:00:00Z', 'Sự kiện bắt đầu trong 47 giờ'],
-      ['2026-11-22T00:00:00Z', 'Sự kiện bắt đầu trong 2 ngày'],
-      ['2026-11-22T23:00:00Z', 'Sự kiện bắt đầu trong 2 ngày'],
+      ['2026-11-21T01:00:00Z', 'Event starts in 25 hr'],
+      ['2026-11-21T23:00:00Z', 'Event starts in 47 hr'],
+      ['2026-11-22T00:00:00Z', 'Event starts in 2 days'],
+      ['2026-11-22T23:00:00Z', 'Event starts in 2 days'],
     ] as const;
 
     for (const [startsAt, label] of cases) {
@@ -61,8 +61,8 @@ describe('UpcomingTicketBanner', () => {
   it('links to the existing ticket route and explains offline use', () => {
     const item = registration('2026-11-21T00:00:00Z', '2026-11-21T04:00:00Z');
     render(<MemoryRouter><UpcomingTicketBanner registration={item} now={now} /></MemoryRouter>);
-    expect(screen.getByText('Sự kiện bắt đầu trong 24 giờ')).toBeInTheDocument();
-    expect(screen.getByText('Hãy lưu vé để dùng khi mất mạng.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Mở vé QR/i })).toHaveAttribute('href', '/me/participations/registration-1/ticket');
+    expect(screen.getByText('Event starts in 24 hr')).toBeInTheDocument();
+    expect(screen.getByText('Save your ticket for offline use.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /View QR ticket/i })).toHaveAttribute('href', '/me/participations/registration-1/ticket');
   });
 });

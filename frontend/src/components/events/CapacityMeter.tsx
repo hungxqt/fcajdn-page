@@ -11,14 +11,14 @@ export function CapacityMeter({ capacity, seatsRemaining }: CapacityMeterProps) 
   return (
     <div className="ui-flex ui-flex-col ui-gap-2" data-slot="capacity-meter">
       <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 text-sm text-text-muted">
-        <span>Sức chứa</span>
+        <span>Capacity</span>
         <strong className="font-mono tabular-nums text-text-strong">
-          Còn {safeRemaining}/{safeCapacity} chỗ
+          {safeRemaining}/{safeCapacity} spots remaining
         </strong>
       </div>
       <progress
         className="h-1 w-full overflow-hidden rounded-lg accent-action-primary"
-        aria-label={`Còn ${safeRemaining} trên ${safeCapacity} chỗ`}
+        aria-label={`${safeRemaining} of ${safeCapacity} spots remaining`}
         max={safeCapacity || 1}
         value={occupied}
       />

@@ -210,10 +210,10 @@ export function MyParticipationsPage({
       setCancelTarget(null);
       setRegSuccess(
         wasWaitlisted
-          ? 'Đã rời danh sách chờ.'
+          ? 'You left the waitlist.'
           : res.registered_at
-            ? 'Đã hủy đăng ký tham dự sự kiện.'
-            : 'Đã rút đơn đăng ký tham dự.',
+            ? 'Registration canceled.'
+            : 'Registration application withdrawn.',
       );
       await loadRegistrations();
     } catch (err) {
@@ -232,10 +232,10 @@ export function MyParticipationsPage({
   };
   const pageTitle =
     activeTab === 'history'
-      ? 'Lịch sử tham gia'
+      ? 'Participation history'
       : activeTab === 'submissions'
-        ? 'Bài nộp diễn giả'
-        : 'Đăng ký tham dự';
+        ? 'My proposals'
+        : 'Registrations';
 
   return (
     <AccountFrame>
@@ -244,15 +244,15 @@ export function MyParticipationsPage({
         <div>
           <h1 className="m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">{pageTitle}</h1>
           <p className="ui-m-0 ui-mt-2 text-base text-text-muted">
-            Theo dõi đơn đăng ký, bài nộp diễn giả và lịch sử tham gia.
+            Track your registrations, speaker proposals, and participation history.
           </p>
         </div>
         <Button asChild className="min-h-ext-48">
-          <Link to="/events">Khám phá sự kiện mới</Link>
+          <Link to="/events">Browse new events</Link>
         </Button>
       </header>
 
-      <nav className="grid grid-cols-3 ui-gap-1 rounded-md bg-surface-muted p-1" aria-label="Nội dung tham gia">
+      <nav className="grid grid-cols-3 ui-gap-1 rounded-md bg-surface-muted p-1" aria-label="Participation content">
         <Link
           to={tabHref('registrations')}
           aria-current={activeTab === 'registrations' ? 'page' : undefined}
@@ -264,7 +264,7 @@ export function MyParticipationsPage({
           )}
         >
           <Ticket className="size-ext-16 shrink-0" aria-hidden="true" />
-          <span>Đăng ký<span className="hidden sm:inline"> ({regs?.meta.total_items ?? 0})</span></span>
+          <span>Registrations<span className="hidden sm:inline"> ({regs?.meta.total_items ?? 0})</span></span>
         </Link>
         <Link
           to={tabHref('submissions')}
@@ -277,7 +277,7 @@ export function MyParticipationsPage({
           )}
         >
           <Mic className="size-ext-16 shrink-0" aria-hidden="true" />
-          <span>Bài nộp<span className="hidden sm:inline"> ({subs?.meta.total_items ?? 0})</span></span>
+          <span>Proposals<span className="hidden sm:inline"> ({subs?.meta.total_items ?? 0})</span></span>
         </Link>
         <Link
           to={tabHref('history')}
@@ -290,7 +290,7 @@ export function MyParticipationsPage({
           )}
         >
           <History className="size-ext-16 shrink-0" aria-hidden="true" />
-          <span>Lịch sử</span>
+          <span>History</span>
         </Link>
       </nav>
 

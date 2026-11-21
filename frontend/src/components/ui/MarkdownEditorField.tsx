@@ -21,7 +21,7 @@ export interface MarkdownEditorFieldProps {
 }
 
 const DEFAULT_MARKDOWN_HINT =
-  'Hỗ trợ Markdown cơ bản (**in đậm**, *in nghiêng*, danh sách, liên kết https://) — không hỗ trợ HTML hoặc chèn ảnh trực tiếp.';
+  'Basic Markdown is supported (**bold**, *italic*, lists, https:// links). HTML and inline images are not supported.';
 
 export function MarkdownEditorField({
   id,
@@ -79,7 +79,7 @@ export function MarkdownEditorField({
           {required ? <span aria-hidden="true"> *</span> : null}
         </Label>
 
-        <div className="tabs" role="tablist" aria-label={`Chế độ soạn thảo ${label}`}>
+        <div className="tabs" role="tablist" aria-label={`Editor mode for ${label}`}>
           <Toggle
             variant="tab"
             selected={mode === 'write'}
@@ -92,7 +92,7 @@ export function MarkdownEditorField({
             onClick={() => selectMode('write')}
             onKeyDown={handleTabKeyDown}
           >
-            Soạn thảo
+            Write
           </Toggle>
           <Toggle
             variant="tab"
@@ -106,7 +106,7 @@ export function MarkdownEditorField({
             onClick={() => selectMode('preview')}
             onKeyDown={handleTabKeyDown}
           >
-            Xem trước
+            Preview
           </Toggle>
         </div>
       </div>
@@ -135,7 +135,7 @@ export function MarkdownEditorField({
           {value.trim().length > 0 ? (
             <SafeMarkdown content={value} />
           ) : (
-            <p className="text-sm text-subtle m-0">Chưa có nội dung để xem trước.</p>
+            <p className="text-sm text-subtle m-0">Nothing to preview yet.</p>
           )}
         </div>
       </div>
@@ -154,7 +154,7 @@ export function MarkdownEditorField({
         )}
         {typeof maxLength === 'number' ? (
           <span className="text-xs text-subtle tabular-nums">
-            {charCount.toLocaleString('vi-VN')}/{maxLength.toLocaleString('vi-VN')} ký tự
+            {charCount.toLocaleString('vi-VN')}/{maxLength.toLocaleString('vi-VN')} characters
           </span>
         ) : null}
       </div>

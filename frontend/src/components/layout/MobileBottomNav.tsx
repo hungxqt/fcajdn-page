@@ -12,10 +12,10 @@ interface BottomNavItem {
 }
 
 const items: BottomNavItem[] = [
-  { label: 'Trang chủ', to: '/', icon: Home, active: (pathname) => pathname === '/' },
-  { label: 'Sự kiện', to: '/events', icon: CalendarDays, active: (pathname) => pathname === '/events' },
+  { label: 'Home', to: '/', icon: Home, active: (pathname) => pathname === '/' },
+  { label: 'Events', to: '/events', icon: CalendarDays, active: (pathname) => pathname === '/events' },
   {
-    label: 'Vé QR',
+    label: 'Tickets',
     to: '/me/participations',
     guestTo: '/login?next=%2Fme%2Fparticipations',
     icon: QrCode,
@@ -23,7 +23,7 @@ const items: BottomNavItem[] = [
       pathname.startsWith('/me/participations') || pathname === '/me/registrations',
   },
   {
-    label: 'Cá nhân',
+    label: 'Profile',
     to: '/me',
     guestTo: '/login?next=%2Fme',
     icon: UserRound,
@@ -52,7 +52,7 @@ export function MobileBottomNav() {
 
   return (
     <nav
-      aria-label="Điều hướng nhanh"
+      aria-label="Quick navigation"
       data-bottom-nav-visible="true"
       className="mobile-bottom-nav-layout glass fixed inset-x-0 bottom-0 z-40 border-0 border-t border-solid border-glass-border md:hidden"
     >

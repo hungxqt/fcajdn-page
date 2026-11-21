@@ -22,7 +22,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     clearSession();
   });
 
-  it('formats Feature 2 domain and contextual errors in Vietnamese', () => {
+  it('formats Feature 2 domain and contextual errors in English', () => {
     expect(
       getFriendlyErrorMessage(
         new ApiError({
@@ -32,13 +32,13 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           errors: { out_of_bounds_count: 2 },
         }),
       ),
-    ).toMatch(/2 phiên/);
+    ).toMatch(/2 sessions/);
 
     expect(
       getFriendlyErrorMessage(
         new ApiError({ status: 409, code: 'submission_not_approved', description: '' }),
       ),
-    ).toMatch(/phê duyệt/i);
+    ).toMatch(/approved/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -48,7 +48,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           description: '',
         }),
       ),
-    ).toMatch(/chia sẻ slide/i);
+    ).toMatch(/slide sharing/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -65,7 +65,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           errors: { reason: 'event_not_started' },
         }),
       ),
-    ).toMatch(/bắt đầu/i);
+    ).toMatch(/started/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -76,7 +76,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           errors: { reason: 'event_cancelled' },
         }),
       ),
-    ).toMatch(/hủy/i);
+    ).toMatch(/canceled/i);
 
     expect(
       getFriendlyErrorMessage(
@@ -87,7 +87,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
           errors: { reason: 'not_shared' },
         }),
       ),
-    ).toMatch(/chia sẻ/i);
+    ).toMatch(/shared/i);
   });
 
   it('renders Asia/Ho_Chi_Minh timeline, multi-day dates, room badges, unscheduled fallback, and gated API-75 slide downloads', async () => {
@@ -194,17 +194,17 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     expect(screen.getByText(/21\/12\/2026.*10:00 – 10:30/)).toBeInTheDocument();
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
     expect(screen.getByText('Phòng B')).toBeInTheDocument();
-    expect(screen.getAllByText('Chưa xếp khung giờ').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Time not scheduled').length).toBeGreaterThan(0);
     expect(container.textContent).not.toMatch(/Asia\/|UTC|GMT/);
 
     // can_download === false shows confirmed-attendee informational badge, no broken download button
     expect(
-      screen.getByText('Tài liệu trình bày dành cho người tham dự đã xác nhận'),
+      screen.getByText('Presentation materials are available to confirmed attendees'),
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /PPTX/i })).not.toBeInTheDocument();
 
     // can_download === true renders accessible download button with synchronous double-click guard
-    const downloadBtn = screen.getByRole('button', { name: /Tải tài liệu \(PDF · 2\.34 MB\)/i });
+    const downloadBtn = screen.getByRole('button', { name: /Download materials \(PDF · 2\.34 MB\)/i });
     fireEvent.click(downloadBtn);
     fireEvent.click(downloadBtn);
     expect(downloadCalls).toBe(1);
@@ -232,9 +232,9 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
 
     // Inline error alert when API-75 fails
     shouldFailDownload = true;
-    const retryBtn = await screen.findByRole('button', { name: /Tải tài liệu \(PDF · 2\.34 MB\)/i });
+    const retryBtn = await screen.findByRole('button', { name: /Download materials \(PDF · 2\.34 MB\)/i });
     fireEvent.click(retryBtn);
-    expect(await screen.findByText(/sau khi sự kiện bắt đầu/i)).toBeInTheDocument();
+    expect(await screen.findByText(/after the event starts/i)).toBeInTheDocument();
 
     expect(container.querySelector('[style]')).toBeNull();
   });
@@ -243,7 +243,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     const submittedPayloads: unknown[] = [];
     const formRender = render(
       <SubmissionForm
-        submitLabel="Gửi đề xuất"
+        submitLabel="Submit proposal"
         submitting={false}
         formError={null}
         fieldErrors={{}}
@@ -254,14 +254,14 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     );
 
     const shareCheckbox = screen.getByRole('checkbox', {
-      name: /Cho phép chia sẻ tệp slide với người tham dự đã xác nhận/i,
+      name: /Share slides with confirmed attendees after the event starts\. Admin file approval is required\./i,
     });
     expect(shareCheckbox).not.toBeChecked();
 
-    fireEvent.change(screen.getByLabelText(/Tiêu đề chủ đề/i), {
+    fireEvent.change(screen.getByLabelText(/Topic title/i), {
       target: { value: 'PostgreSQL Indexing Deep Dive' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề xuất' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit proposal' }));
     expect(submittedPayloads[0]).toMatchObject({
       topic_title: 'PostgreSQL Indexing Deep Dive',
       speaker_share_slides: false,
@@ -269,7 +269,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
 
     fireEvent.click(shareCheckbox);
     expect(shareCheckbox).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đề xuất' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit proposal' }));
     expect(submittedPayloads[1]).toMatchObject({
       speaker_share_slides: true,
     });
@@ -366,20 +366,20 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Chia sẻ slide với người tham dự')).toBeInTheDocument();
+    expect(await screen.findByText('Share slides with attendees')).toBeInTheDocument();
     expect(screen.getByText(/20\/12\/2026, 09:00 – 09:45/)).toBeInTheDocument();
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
-    expect(screen.getByText(/Diễn giả đồng ý/i)).toBeInTheDocument();
-    expect(screen.getByText(/Quản trị viên phê duyệt tệp/i)).toBeInTheDocument();
-    expect(screen.getByText(/đặt lại trạng thái phê duyệt tệp của Quản trị viên/i)).toBeInTheDocument();
+    expect(screen.getByText(/Speaker consent/i)).toBeInTheDocument();
+    expect(screen.getByText(/Admin approves the file/i)).toBeInTheDocument();
+    expect(screen.getByText(/reset the admin file approval status/i)).toBeInTheDocument();
 
-    const enableBtn = screen.getByRole('button', { name: /Bật chia sẻ slide/i });
+    const enableBtn = screen.getByRole('button', { name: /Enable slide sharing/i });
     fireEvent.click(enableBtn);
 
     await waitFor(() => {
       expect(patchCalls).toEqual([{ speaker_share_slides: true }]);
     });
-    expect(await screen.findByRole('button', { name: /Tắt chia sẻ slide/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Disable slide sharing/i })).toBeInTheDocument();
     expect(detailRender.container.querySelector('[style]')).toBeNull();
   });
 
@@ -577,10 +577,10 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Lịch trình phiên & Chia sẻ tài liệu/i)).toBeInTheDocument();
-    const selfApproveBtn = screen.getByRole('button', { name: /Phê duyệt chia sẻ slide/i });
+    expect(await screen.findByText(/Session agenda & material sharing/i)).toBeInTheDocument();
+    const selfApproveBtn = screen.getByRole('button', { name: /Approve slide sharing/i });
     expect(selfApproveBtn).toBeDisabled();
-    expect(screen.getByText(/không thể tự phê duyệt chia sẻ slide/i)).toBeInTheDocument();
+    expect(screen.getByText(/cannot approve your own slide sharing/i)).toBeInTheDocument();
     selfRender.unmount();
 
     // 2. Another admin, but submission.file === null -> slide approval disabled
@@ -596,8 +596,8 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Lịch trình phiên & Chia sẻ tài liệu/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Phê duyệt chia sẻ slide/i })).toBeDisabled();
+    expect(await screen.findByText(/Session agenda & material sharing/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Approve slide sharing/i })).toBeDisabled();
     noFileRender.unmount();
 
     // 3. Another admin with active file -> saves schedule & approves/revokes slide sharing via API-73
@@ -612,16 +612,16 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       </MemoryRouter>,
     );
 
-    const startInput = await screen.findByLabelText(/Giờ bắt đầu phiên/i);
-    const endInput = screen.getByLabelText(/Giờ kết thúc phiên/i);
-    const roomInput = screen.getByLabelText(/Phòng \/ Sân khấu/i);
-    const orderInput = screen.getByLabelText(/Thứ tự hiển thị/i);
+    const startInput = await screen.findByLabelText(/Session start time/i);
+    const endInput = screen.getByLabelText(/Session end time/i);
+    const roomInput = screen.getByLabelText(/Room \/ Stage/i);
+    const orderInput = screen.getByLabelText(/Display order/i);
 
     fireEvent.change(startInput, { target: { value: '2026-12-20T09:00' } });
     fireEvent.change(endInput, { target: { value: '2026-12-20T09:45' } });
     fireEvent.change(roomInput, { target: { value: 'Hội trường A' } });
     fireEvent.change(orderInput, { target: { value: '15' } });
-    fireEvent.click(screen.getByRole('button', { name: /Lưu lịch phiên/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save session schedule/i }));
 
     await waitFor(() => {
       expect(schedulePatches).toHaveLength(1);
@@ -633,7 +633,7 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       display_order: 15,
     });
 
-    const approveSlidesBtn = screen.getByRole('button', { name: /Phê duyệt chia sẻ slide/i });
+    const approveSlidesBtn = screen.getByRole('button', { name: /Approve slide sharing/i });
     expect(approveSlidesBtn).not.toBeDisabled();
     fireEvent.click(approveSlidesBtn);
 
@@ -642,11 +642,11 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
     });
     expect(schedulePatches[1]).toEqual({ admin_share_slides_approved: true });
     expect(
-      await screen.findByRole('button', { name: /Thu hồi phê duyệt chia sẻ/i }),
+      await screen.findByRole('button', { name: /Revoke sharing approval/i }),
     ).toBeInTheDocument();
 
     // Clear schedule slot
-    fireEvent.click(screen.getByRole('button', { name: /Xóa khung giờ/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Clear time slot/i }));
     await waitFor(() => {
       expect(schedulePatches).toHaveLength(3);
     });
@@ -666,13 +666,13 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
       </MemoryRouter>,
     );
 
-    const subsTab = await screen.findByRole('tab', { name: /Đề xuất diễn giả \(1\)/i });
+    const subsTab = await screen.findByRole('tab', { name: /Speaker proposals \(1\)/i });
     fireEvent.click(subsTab);
 
     expect(await screen.findByText('Lock-Free Queues in Rust')).toBeInTheDocument();
     expect(screen.getByText(/20\/12\/2026, 09:00 – 09:45/)).toBeInTheDocument();
     expect(screen.getByText('Hội trường A')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Xếp lịch/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /Schedule/i })).toHaveAttribute(
       'href',
       '/admin/submissions/sub-adm-1#schedule',
     );

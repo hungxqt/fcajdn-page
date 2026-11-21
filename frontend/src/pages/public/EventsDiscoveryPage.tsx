@@ -16,9 +16,9 @@ type DiscoveryTab = 'upcoming' | 'cfp' | 'past';
 type DiscoveryView = 'list' | 'calendar';
 
 const tabs: Array<{ value: DiscoveryTab; label: string }> = [
-  { value: 'upcoming', label: 'Sắp diễn ra' },
-  { value: 'cfp', label: 'Mở CFP' },
-  { value: 'past', label: 'Đã diễn ra' },
+  { value: 'upcoming', label: 'Upcoming' },
+  { value: 'cfp', label: 'CFP open' },
+  { value: 'past', label: 'Past events' },
 ];
 
 function parseTab(searchParams: URLSearchParams): DiscoveryTab {
@@ -35,9 +35,9 @@ function monthNow(): string {
 
 function ListSkeleton() {
   return (
-    <div role="status" aria-label="Đang tải danh sách sự kiện" className="ui-flex ui-flex-col ui-gap-3 animate-pulse motion-reduce:animate-none">
+    <div role="status" aria-label="Loading event list" className="ui-flex ui-flex-col ui-gap-3 animate-pulse motion-reduce:animate-none">
       {[0, 1, 2].map((item) => <div key={item} className="h-ext-64 rounded-md bg-surface-muted md:h-8" />)}
-      <span className="sr-only">Đang tải danh sách sự kiện…</span>
+      <span className="sr-only">Loading event list…</span>
     </div>
   );
 }
@@ -152,18 +152,18 @@ export function EventsDiscoveryPage() {
     <div className="grid min-w-0 grid-cols-4 ui-gap-4 md:grid-cols-8 lg:grid-cols-12">
       <div className="col-span-4 min-w-0 md:col-span-8 lg:col-span-12">
         <header className="border-0 border-b border-solid border-border-hairline pb-7 md:pb-8">
-          <p className="ui-m-0 font-mono text-xs font-medium uppercase tracking-heading text-text-muted">Lịch cộng đồng</p>
+          <p className="ui-m-0 font-mono text-xs font-medium uppercase tracking-heading text-text-muted">Community calendar</p>
           <h1 className="ui-m-0 pt-3 text-balance text-2xl font-semibold leading-(--typography-heading-lg-line-height) tracking-(--typography-heading-lg-letter-spacing) text-text-strong sm:text-5xl sm:leading-(--typography-display-lg-line-height) sm:tracking-(--typography-display-lg-letter-spacing)">
-            Khám phá sự kiện
+            Discover events
           </h1>
           <p className="ui-m-0 pt-4 text-base leading-body-md text-text-muted text-pretty">
-            Tìm ngày phù hợp, xem hình thức tổ chức và mở thông tin chi tiết trong một lịch duy nhất.
+            Find a date that works, compare event formats, and open event details from one calendar.
           </p>
         </header>
 
         <div className="ui-flex ui-flex-col ui-gap-4 pt-7 md:pt-8">
           <div className="grid min-w-0 grid-cols-1 ui-gap-3 lg:grid-cols-2">
-            <div className="ui-flex min-w-0 overflow-x-auto pb-1" role="group" aria-label="Nhóm sự kiện">
+            <div className="ui-flex min-w-0 overflow-x-auto pb-1" role="group" aria-label="Event groups">
               {tabs.map((item) => (
                 <Button
                   key={item.value}
@@ -176,12 +176,12 @@ export function EventsDiscoveryPage() {
                 </Button>
               ))}
             </div>
-            <div className="ui-flex shrink-0 lg:justify-self-end" role="group" aria-label="Chế độ xem">
+            <div className="ui-flex shrink-0 lg:justify-self-end" role="group" aria-label="View mode">
               <Button className="min-h-ext-48" variant={view === 'list' ? 'primary' : 'secondary'} aria-pressed={view === 'list'} onClick={() => updateParams({ view: null })}>
-                <List className="size-ext-16" aria-hidden="true" /> Danh sách
+                <List className="size-ext-16" aria-hidden="true" /> List
               </Button>
               <Button className="min-h-ext-48" variant={view === 'calendar' ? 'primary' : 'secondary'} aria-pressed={view === 'calendar'} onClick={() => updateParams({ view: 'calendar' })}>
-                <CalendarDays className="size-ext-16" aria-hidden="true" /> Lịch
+                <CalendarDays className="size-ext-16" aria-hidden="true" /> Calendar
               </Button>
             </div>
           </div>
@@ -190,7 +190,7 @@ export function EventsDiscoveryPage() {
             <>
               <div className="grid min-w-0 grid-cols-4 ui-gap-3 md:grid-cols-8">
                 <label className="col-span-4 min-w-0 md:col-span-8 lg:col-span-4">
-                  <span className="sr-only">Tìm sự kiện</span>
+                  <span className="sr-only">Search events</span>
                   <span className="ui-flex ui-items-center ui-gap-3 min-w-0" data-slot="event-search">
                     <span className="grid size-ext-48 shrink-0 place-items-center rounded-md border border-solid border-border-default bg-surface-base text-text-muted shadow-ring" aria-hidden="true" data-slot="search-icon">
                       <Search className="size-ext-16" />
@@ -199,7 +199,7 @@ export function EventsDiscoveryPage() {
                       type="search"
                       value={search}
                       onChange={(event) => updateParams({ q: event.target.value || null }, { replace: true, resetPage: true })}
-                      placeholder="Tìm theo tên hoặc địa điểm…"
+                      placeholder="Search by name or location…"
                       className="min-h-ext-48 min-w-0"
                     />
                   </span>
@@ -208,7 +208,7 @@ export function EventsDiscoveryPage() {
                   <QuickFilterBar active={filters} onToggle={toggleFilter} />
                 </div>
               </div>
-              <p className="ui-m-0 text-xs text-text-muted">Tìm kiếm và bộ lọc áp dụng trên các sự kiện đã tải.</p>
+              <p className="ui-m-0 text-xs text-text-muted">Search and filters apply to loaded events.</p>
             </>
           ) : null}
         </div>
@@ -226,9 +226,9 @@ export function EventsDiscoveryPage() {
             </Suspense>
           ) : error ? (
             <div role="alert" className="rounded-md border border-solid border-status-error-ring bg-status-error-surface p-5 text-sm text-status-error-text">
-              <p className="ui-m-0 ui-mb-ext-16">Không tải được. Thử lại.</p>
+              <p className="ui-m-0 ui-mb-ext-16">Could not load events. Try again.</p>
               <Button variant="destructive-outline" onClick={() => setRetry((value) => value + 1)}>
-                <RotateCcw className="size-ext-16" aria-hidden="true" /> Tải lại
+                <RotateCcw className="size-ext-16" aria-hidden="true" /> Reload
               </Button>
             </div>
           ) : loading && events.length === 0 ? (
@@ -236,23 +236,23 @@ export function EventsDiscoveryPage() {
           ) : visibleEvents.length === 0 ? (
             <div role="status" aria-live="polite" className="rounded-md border border-solid border-border-hairline bg-surface-base p-5 shadow-card">
               <h2 className="ui-m-0 text-lg font-semibold leading-heading text-text-strong">
-                {hasFilters ? 'Không có sự kiện phù hợp.' : tab === 'past' ? 'Chưa có sự kiện đã diễn ra.' : 'Chưa có sự kiện sắp tới.'}
+                {hasFilters ? 'No matching events.' : tab === 'past' ? 'No past events yet.' : 'No upcoming events yet.'}
               </h2>
               <p className="ui-m-0 ui-mt-2 ui-mb-ext-16 text-sm text-text-muted">
-                {hasFilters ? 'Xóa bộ lọc để xem lại.' : tab === 'past' ? 'Hãy quay lại sau để xem lịch sử sự kiện.' : 'Bạn có thể xem các sự kiện đã diễn ra.'}
+                {hasFilters ? 'Clear the filters to see all events.' : tab === 'past' ? 'Check back later to view event history.' : 'You can browse past events.'}
               </p>
               {hasFilters ? (
-                <Button variant="outline" onClick={clearFilters}>Xóa bộ lọc</Button>
+                <Button variant="outline" onClick={clearFilters}>Clear filters</Button>
               ) : tab === 'past' ? (
-                <Button variant="outline" onClick={() => changeTab('upcoming')}>Xem sự kiện sắp tới</Button>
+                <Button variant="outline" onClick={() => changeTab('upcoming')}>View upcoming events</Button>
               ) : (
-                <Button variant="outline" onClick={() => changeTab('past')}>Xem sự kiện đã diễn ra</Button>
+                <Button variant="outline" onClick={() => changeTab('past')}>View past events</Button>
               )}
             </div>
           ) : (
             <>
               <p role="status" aria-live="polite" className="ui-m-0 ui-mb-ext-16 text-xs text-text-muted">
-                Đang hiển thị {visibleEvents.length.toLocaleString('vi-VN')} sự kiện đã tải.
+                Showing {visibleEvents.length.toLocaleString('vi-VN')} loaded events.
               </p>
               <DateGroupedEventList
                 events={visibleEvents}
@@ -261,7 +261,7 @@ export function EventsDiscoveryPage() {
               />
               {meta && meta.page < meta.total_pages ? (
                 <div className="grid place-items-center pt-7">
-                  <Button loading={loading} onClick={() => updateParams({ page: String(page + 1) })}>Tải thêm sự kiện</Button>
+                  <Button loading={loading} onClick={() => updateParams({ page: String(page + 1) })}>Load more events</Button>
                 </div>
               ) : null}
             </>

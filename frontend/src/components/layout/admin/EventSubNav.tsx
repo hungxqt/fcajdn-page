@@ -58,10 +58,10 @@ export function EventSubNav({ eventId }: { eventId: string }) {
 
   const items = useMemo<EventSubNavItem[]>(
     () => [
-      { key: 'overview', label: 'Tổng quan', path: `/admin/events/${encodeURIComponent(eventId)}` },
+      { key: 'overview', label: 'Overview', path: `/admin/events/${encodeURIComponent(eventId)}` },
       {
         key: 'registrations',
-        label: 'Hàng chờ duyệt',
+        label: 'Pending review',
         path: '/admin/registrations',
         status: 'pending',
       },
@@ -84,13 +84,13 @@ export function EventSubNav({ eventId }: { eventId: string }) {
           )}
           aria-live="polite"
         >
-          {title ?? (loadError ? 'Không tải được tên sự kiện' : 'Đang tải sự kiện…')}
+          {title ?? (loadError ? 'Could not load event name' : 'Loading event…')}
         </p>
       </div>
       <div className="relative">
         <nav
           ref={scrollRef}
-          aria-label="Điều hướng sự kiện quản trị"
+          aria-label="Admin event navigation"
           className="mt-3 overflow-x-auto px-ext-16 pb-1 pr-ext-64 md:px-7 lg:px-ext-32"
         >
         <ul className="ui-m-0 ui-flex w-max min-w-full list-none ui-gap-1 p-0">
@@ -122,7 +122,7 @@ export function EventSubNav({ eventId }: { eventId: string }) {
         </nav>
         <button
           type="button"
-          aria-label="Xem thêm mục điều hướng sự kiện"
+          aria-label="More event navigation items"
           className="absolute bottom-1 right-ext-16 inline-flex h-ext-48 w-ext-48 items-center justify-center rounded-l-md border-0 border-l border-solid border-border-hairline bg-surface-base text-text-default outline-hidden transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-focus active:bg-surface-hover motion-reduce:transition-none md:hidden"
           onClick={() => {
             const nav = scrollRef.current;

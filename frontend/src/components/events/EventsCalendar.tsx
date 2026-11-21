@@ -54,10 +54,10 @@ interface CalendarLoadState {
 }
 
 const PHASE_LABELS: Record<EventPhase, string> = {
-  upcoming: 'Sắp diễn ra',
-  ongoing: 'Đang diễn ra',
-  past: 'Đã diễn ra',
-  cancelled: 'Đã hủy',
+  upcoming: 'Upcoming',
+  ongoing: 'In progress',
+  past: 'Completed',
+  cancelled: 'Canceled',
 };
 
 const NARROW_MEDIA_QUERY = '(max-width: 767px)';
@@ -66,10 +66,26 @@ function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
+const ENGLISH_MONTH_NAMES = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+] as const;
+
 function formatMonthHeading(month: string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(month);
   if (!match) return month;
-  return `Tháng ${Number(match[2])}, ${Number(match[1])}`;
+  const monthName = ENGLISH_MONTH_NAMES[Number(match[2]) - 1];
+  return monthName ? `${monthName} ${Number(match[1])}` : month;
 }
 
 function computeNextMonth(month: string): string {
@@ -416,7 +432,7 @@ export function EventsCalendar({
   );
 
   const renderMoreLinkContent = useCallback(
-    (info: MoreLinkRenderInfo) => `+${info.num} sự kiện`,
+    (info: MoreLinkRenderInfo) => `+${info.num} events`,
     [],
   );
 
@@ -426,27 +442,27 @@ export function EventsCalendar({
   const hideSurfaceBody = effectiveStatus === 'error' || (isEmptyLoaded && activeView === 'listMonth');
 
   return (
-    <section className="events-calendar-shell" aria-label="Lịch sự kiện">
-      <div className="events-cal-toolbar" role="toolbar" aria-label="Điều hướng lịch sự kiện">
+    <section className="events-calendar-shell" aria-label="Event calendar">
+      <div className="events-cal-toolbar" role="toolbar" aria-label="Event calendar navigation">
         <div className="events-cal-toolbar-group">
           <Button
             variant="outline"
             size="sm"
             className="events-cal-toolbar-btn"
-            aria-label="Tháng trước"
+            aria-label="Previous month"
             onClick={handlePrev}
           >
             <ChevronLeft size={16} aria-hidden="true" />
-            <span className="hide-mobile">Trước</span>
+            <span className="hide-mobile">Previous</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
             className="events-cal-toolbar-btn"
-            aria-label="Tháng sau"
+            aria-label="Next month"
             onClick={handleNext}
           >
-            <span className="hide-mobile">Sau</span>
+            <span className="hide-mobile">Next</span>
             <ChevronRight size={16} aria-hidden="true" />
           </Button>
           <Button
@@ -455,7 +471,7 @@ export function EventsCalendar({
             className="events-cal-toolbar-btn"
             onClick={handleToday}
           >
-            Hôm nay
+            Today
           </Button>
         </div>
 
@@ -463,15 +479,15 @@ export function EventsCalendar({
 
       </div>
 
-      {effectiveStatus === 'loading' ? <LoadingState label="Đang tải lịch sự kiện..." /> : null}
+      {effectiveStatus === 'loading' ? <LoadingState label="Loading event calendar…" /> : null}
 
       {effectiveStatus === 'error' && errorMessage ? (
         <Alert
           tone="destructive"
-          title="Không thể tải đầy đủ lịch sự kiện"
+          title="Could not load the complete event calendar"
           action={
             <Button variant="outline" size="sm" onClick={handleRetry}>
-              Thử lại
+              Try again
             </Button>
           }
         >
@@ -481,17 +497,17 @@ export function EventsCalendar({
 
       {isEmptyLoaded ? (
         <EmptyState
-          title="Không có sự kiện trong khoảng ngày này"
-          description="Thử đặt lại bộ lọc hiện tại hoặc chuyển sang tháng tiếp theo để xem thêm sự kiện."
+          title="No events in this date range"
+          description="Reset the current filters or go to the next month to see more events."
           action={
             <div className="ui-flex ui-flex-wrap ui-items-center ui-gap-2">
               {onResetFilters ? (
                 <Button variant="secondary" size="sm" onClick={onResetFilters}>
-                  Đặt lại bộ lọc
+                  Reset filters
                 </Button>
               ) : null}
               <Button variant="outline" size="sm" onClick={handleNext}>
-                Xem tháng sau
+                View next month
               </Button>
             </div>
           }
@@ -520,11 +536,11 @@ export function EventsCalendar({
           eventTimeFormat={{ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }}
           displayEventTime
           displayEventEnd={false}
-          moreLinkText={(num) => `+${num} sự kiện`}
-          moreLinkHint={(num) => `Xem thêm ${num} sự kiện trong ngày`}
+          moreLinkText={(num) => `+${num} events`}
+          moreLinkHint={(num) => `View ${num} more events on this day`}
           moreLinkContent={renderMoreLinkContent}
-          closeHint="Đóng danh sách sự kiện"
-          eventsHint="Danh sách sự kiện trong ngày"
+          closeHint="Close event list"
+          eventsHint="Events on this day"
           noEventsContent={renderNoEventsContent}
           events={calendarEvents}
           eventContent={renderEventContent}

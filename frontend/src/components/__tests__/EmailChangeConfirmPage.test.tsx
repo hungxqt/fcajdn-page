@@ -97,14 +97,14 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
     expect(await screen.findByText('Trần Minh')).toBeInTheDocument();
     expect(screen.getByText('new@example.com')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đổi email' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm email change' }));
 
-    expect(await screen.findByRole('heading', { name: 'Đổi email thành công' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Email changed successfully' })).toBeInTheDocument();
     expect(confirmCalls).toEqual([
       { url: '/api/v1/me/email-change/confirm', token: 'secret-change-token' },
     ]);
     expect(loadSession()?.accessToken).toBe('rotated-jwt');
-    expect(screen.getByRole('link', { name: 'Quay lại trang tài khoản' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Back to account' })).toHaveAttribute(
       'href',
       '/me',
     );
@@ -135,7 +135,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
         </MemoryRouter>
       </AuthProvider>,
     );
-    expect(await screen.findByText(/thiếu mã xác thực/i)).toBeInTheDocument();
+    expect(await screen.findByText(/missing verification code/i)).toBeInTheDocument();
     unmount();
 
     render(
@@ -148,7 +148,7 @@ describe('Finding 8 EmailChangeConfirmPage', () => {
       </AuthProvider>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận đổi email' }));
-    expect(await screen.findByText(/Liên kết đã hết hạn/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm email change' }));
+    expect(await screen.findByText(/Link has expired/i)).toBeInTheDocument();
   });
 });

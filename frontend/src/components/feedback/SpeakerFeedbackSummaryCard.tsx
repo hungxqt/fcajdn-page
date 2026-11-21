@@ -60,23 +60,23 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="section-title mb-1">Phản hồi ẩn danh từ người tham dự</h2>
+          <h2 className="section-title mb-1">Anonymous feedback from attendees</h2>
           <p className="text-sm text-subtle m-0">
-            Mọi điểm số và nhận xét dưới đây được ẩn danh hoàn toàn để đảm bảo góp ý khách quan.
+            All ratings and comments below are fully anonymous to keep feedback objective.
           </p>
         </div>
-        <Badge tone="outline">Ẩn danh</Badge>
+        <Badge tone="outline">Anonymous</Badge>
       </div>
 
       <div className="mt-4">
         {loading && !summary ? (
-          <LoadingState label="Đang tải phản hồi từ người tham dự..." />
+          <LoadingState label="Loading attendee feedback…" />
         ) : error ? (
           <Alert
             tone="destructive"
             action={
               <Button size="sm" variant="secondary" onClick={() => void loadSummary()}>
-                Thử lại
+                Try again
               </Button>
             }
           >
@@ -84,43 +84,43 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
           </Alert>
         ) : !summary || !summary.available ? (
           <p className="text-sm text-subtle m-0">
-            Phản hồi từ người tham dự sẽ hiển thị sau khi sự kiện kết thúc.
+            Attendee feedback will appear after the event ends.
           </p>
         ) : summary.rating_count === 0 ? (
           <EmptyState
-            title="Chưa có đánh giá nào cho bài trình bày này"
-            description="Khi người tham dự gửi đánh giá sau sự kiện, thống kê và nhận xét ẩn danh sẽ xuất hiện tại đây."
+            title="No ratings for this talk yet"
+            description="When attendees submit feedback after the event, anonymous statistics and comments will appear here."
           />
         ) : (
           <div className="flex flex-col gap-5">
             <div className="grid-2">
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">Điểm trung bình</div>
+                <div className="stat-label">Average rating</div>
                 <div className="stat-value">
                   {summary.average_rating !== null ? `${summary.average_rating.toFixed(2)} / 5` : '—'}
                 </div>
               </div>
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">Tổng lượt đánh giá</div>
+                <div className="stat-label">Total ratings</div>
                 <div className="stat-value">{summary.rating_count}</div>
               </div>
             </div>
 
             <div>
               <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                Phân bố mức sao
+                Star rating distribution
               </div>
               <div className="feedback-dist-list">
                 {STAR_ROWS.map((starKey) => {
                   const count = summary.distribution?.[starKey] ?? 0;
                   return (
                     <div key={starKey} className="feedback-dist-row">
-                      <span className="feedback-dist-label tabular-nums">{starKey} sao</span>
+                      <span className="feedback-dist-label tabular-nums">{starKey}-star</span>
                       <progress
                         className="feedback-progress"
                         value={count}
                         max={Math.max(summary.rating_count, 1)}
-                        aria-label={`Phân bố ${starKey} sao: ${count} trên ${summary.rating_count}`}
+                        aria-label={`Rating distribution, ${starKey} stars: ${count} of ${summary.rating_count}`}
                       />
                       <span className="feedback-dist-count tabular-nums">{count}</span>
                     </div>
@@ -131,16 +131,16 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
 
             <div>
               <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                Nhận xét ẩn danh
+                Anonymous comments
               </div>
               {!summary.comments_visible ? (
                 <p className="text-sm text-subtle m-0">
-                  Nhận xét văn bản tạm ẩn cho đến khi đạt ngưỡng số lượng phản hồi tối thiểu nhằm bảo
-                  vệ tính ẩn danh của người tham dự.
+                  Written comments stay hidden until enough feedback has been received to protect
+                  attendee anonymity.
                 </p>
               ) : summary.comments.length === 0 ? (
                 <p className="text-sm text-subtle m-0">
-                  Chưa có nhận xét văn bản nào từ người tham dự.
+                  No written comments from attendees yet.
                 </p>
               ) : (
                 <div className="feedback-comment-list">
@@ -149,7 +149,7 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
                       <div>
                         <Badge tone="neutral" className="tabular-nums">
                           <Star size={12} aria-hidden="true" />
-                          <span>{item.rating}/5 sao</span>
+                          <span>{item.rating}/5 stars</span>
                         </Badge>
                       </div>
                       <p className="feedback-comment-text">{item.comment}</p>

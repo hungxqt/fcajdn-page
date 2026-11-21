@@ -102,7 +102,7 @@ export function ActiveTicketHero({
       context.textAlign = 'center';
       context.fillText(ticketCode, 360, titleBottom + 604);
       context.font = '18px Geist, sans-serif';
-      context.fillText('Vé FCAJ · lưu trên thiết bị để dùng khi mất mạng', 360, titleBottom + 650);
+      context.fillText('FCAJ ticket · save on your device for offline use', 360, titleBottom + 650);
 
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
       if (!blob) throw new Error('PNG unavailable');
@@ -121,7 +121,7 @@ export function ActiveTicketHero({
   };
 
   return (
-    <article className="box-border overflow-hidden rounded-md border border-solid border-border-hairline bg-surface-base shadow-card" aria-label="Vé tham dự sự kiện">
+    <article className="box-border overflow-hidden rounded-md border border-solid border-border-hairline bg-surface-base shadow-card" aria-label="Event ticket">
       <div className="ui-flex-col ui-gap-6 p-6 md:p-7">
         <div className="ui-flex ui-flex-wrap ui-items-start ui-justify-between ui-gap-4">
           <div className="min-w-0">
@@ -139,7 +139,7 @@ export function ActiveTicketHero({
             </Heading>
           </div>
           <Link to={`/events/${encodeURIComponent(ticket.event.id)}`} className="ui-flex min-h-ext-48 ui-items-center ui-gap-2 rounded-lg px-4 text-sm font-medium text-text-default outline-none hover:bg-surface-muted focus-visible:shadow-focus">
-            Xem sự kiện <ExternalLink className="size-ext-16" aria-hidden="true" />
+            View event <ExternalLink className="size-ext-16" aria-hidden="true" />
           </Link>
         </div>
 
@@ -152,53 +152,53 @@ export function ActiveTicketHero({
                 {ticketBlockedReasonLabel(ticket.blocked_reason)}
               </div>
             )}
-            <span className="text-center text-xs text-text-subtle">Đưa mã QR hoặc mã vé cho Ban tổ chức.</span>
+            <span className="text-center text-xs text-text-subtle">Show the QR code or ticket code to the organizers.</span>
             {eligible ? (
               <Button className="w-full min-h-ext-48 md:hidden" loading={downloadState === 'loading'} onClick={() => void downloadTicket()}>
                 <Download className="size-ext-16" aria-hidden="true" />
-                {downloadState === 'loading' ? 'Đang tạo ảnh…' : 'Lưu ảnh vé trên thiết bị này'}
+                {downloadState === 'loading' ? 'Creating image…' : 'Save ticket image to this device'}
               </Button>
             ) : null}
             <div aria-live="polite" className="min-h-5 text-sm text-status-error-text md:hidden">
-              {downloadState === 'error' ? 'Không thể tạo ảnh. Thử lại.' : ''}
+              {downloadState === 'error' ? 'Could not create the image. Try again.' : ''}
             </div>
           </div>
 
           <div className="ui-flex-col min-w-0 [gap:var(--spacing-5)]">
             <dl className="m-0 grid ui-gap-4 sm:grid-cols-2">
               <div>
-                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Người tham gia</dt>
+                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Participant</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] text-sm font-medium text-text-strong">{ticket.participant.name}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Thời gian</dt>
+                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Date and time</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{formatDateRange(ticket.event.starts_at, ticket.event.ends_at)} · {ticket.event.timezone}</dd>
               </div>
               <div>
                 <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Check-in</dt>
-                <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{ticket.checked_in_at ? `Check-in lúc ${formatEventDateTime(ticket.checked_in_at)}` : `Mở ${formatEventDateTime(ticket.check_in_opens_at)}`}</dd>
+                <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{ticket.checked_in_at ? `Checked in at ${formatEventDateTime(ticket.checked_in_at)}` : `Opens ${formatEventDateTime(ticket.check_in_opens_at)}`}</dd>
               </div>
               <div>
-                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Cấp vé</dt>
+                <dt className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-subtle">Issued</dt>
                 <dd className="ui-m-0 [margin-top:var(--spacing-1)] font-mono text-sm tabular-nums text-text-strong">{formatEventDateTime(ticket.issued_at)}</dd>
               </div>
             </dl>
 
             <div className="rounded-md bg-surface-muted p-4">
-              <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-muted">Mã vé</div>
+              <div className="text-xs font-medium uppercase [letter-spacing:var(--typography-caption-letter-spacing)] text-text-muted">Ticket code</div>
               <div className="ui-mt-2 ui-flex ui-flex-wrap ui-items-center ui-justify-between ui-gap-3">
-                <code aria-label={`Mã vé ${ticketCode}`} className="ui-flex select-all ui-flex-wrap ui-gap-2 font-mono text-base font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-text-strong">
+                <code aria-label={`Ticket code ${ticketCode}`} className="ui-flex select-all ui-flex-wrap ui-gap-2 font-mono text-base font-semibold [letter-spacing:var(--typography-caption-letter-spacing)] text-text-strong">
                   {ticketCode.split(' ').map((block) => (
                     <span key={block} className="whitespace-nowrap">{block}</span>
                   ))}
                 </code>
                 <Button variant="outline" size="sm" onClick={() => void copyCode()}>
                   {copyState === 'done' ? <Check className="size-ext-16" aria-hidden="true" /> : <Copy className="size-ext-16" aria-hidden="true" />}
-                  {copyState === 'done' ? 'Đã sao chép' : 'Sao chép mã vé'}
+                  {copyState === 'done' ? 'Copied' : 'Copy ticket code'}
                 </Button>
               </div>
               <div role="status" aria-live="polite" className="ui-mt-2 min-h-5 text-xs text-text-muted">
-                {copyState === 'done' ? 'Đã sao chép mã vé.' : copyState === 'error' ? 'Không thể sao chép tự động. Hãy chọn mã vé và sao chép thủ công.' : ''}
+                {copyState === 'done' ? 'Ticket code copied.' : copyState === 'error' ? 'Could not copy automatically. Select the ticket code and copy it manually.' : ''}
               </div>
             </div>
 
@@ -206,12 +206,12 @@ export function ActiveTicketHero({
               <div className="hidden ui-flex-wrap ui-gap-3 md:flex">
                 <Button loading={downloadState === 'loading'} onClick={() => void downloadTicket()}>
                   <Download className="size-ext-16" aria-hidden="true" />
-                  {downloadState === 'loading' ? 'Đang tạo ảnh…' : 'Lưu ảnh vé trên thiết bị này'}
+                  {downloadState === 'loading' ? 'Creating image…' : 'Save ticket image to this device'}
                 </Button>
               </div>
             ) : null}
             <div aria-live="polite" className="hidden min-h-5 text-sm text-status-error-text md:block">
-              {downloadState === 'error' ? 'Không thể tạo ảnh. Thử lại.' : ''}
+              {downloadState === 'error' ? 'Could not create the image. Try again.' : ''}
             </div>
           </div>
         </div>

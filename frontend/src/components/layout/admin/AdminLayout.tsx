@@ -21,7 +21,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
   return (
     <div className="mx-auto w-full max-w-layout-container-max lg:flex">
-      <aside aria-label="Điều hướng quản trị" className="hidden w-(--layout-sidebar-width) shrink-0 border-r border-border-hairline bg-surface-base px-4 py-6 lg:block">
+      <aside aria-label="Admin navigation" className="hidden w-(--layout-sidebar-width) shrink-0 border-r border-border-hairline bg-surface-base px-4 py-6 lg:block">
         <div className="sticky top-(--layout-header-height)">
           <AdminSidebar labelled={false} />
         </div>
@@ -31,15 +31,15 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         <div className="border-b border-border-hairline bg-surface-base px-ext-16 py-3 lg:hidden">
           <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
             <SheetTrigger asChild>
-              <Button variant="outline" size="lg" aria-label="Mở điều hướng quản trị">
+              <Button variant="outline" size="lg" aria-label="Open admin navigation">
                 <Menu aria-hidden="true" className="size-ext-16" />
-                Mở điều hướng quản trị
+                Open admin navigation
               </Button>
             </SheetTrigger>
             <SheetContent side="left" className="w-(--layout-sidebar-width) px-4 py-6">
               <SheetHeader>
-                <SheetTitle>Quản trị</SheetTitle>
-                <SheetDescription>Chọn khu vực cần quản lý.</SheetDescription>
+                <SheetTitle>Admin</SheetTitle>
+                <SheetDescription>Choose an area to manage.</SheetDescription>
               </SheetHeader>
               <AdminSidebar onNavigate={() => setDrawerOpen(false)} />
             </SheetContent>
