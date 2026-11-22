@@ -174,35 +174,35 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     expect(await screen.findByText('Nguyễn Chưa Xác Minh')).toBeInTheDocument();
     expect(screen.getByText('Trần Legacy')).toBeInTheDocument();
     expect(screen.getByText('Lê Bị Khóa')).toBeInTheDocument();
-    expect(screen.getByText(/Không rõ \(dữ liệu trước revision\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Unknown \(legacy data\)/i)).toBeInTheDocument();
 
     // Default filter is 'all' (omitted from query string) and shows all 4 accounts.
     expect(
       requestedUrls.some((u) => u.startsWith('/api/v1/admin/users?') && !u.includes('verification=')),
     ).toBe(true);
-    expect(screen.getByText(/Tổng cộng:/i)).toHaveTextContent('Tổng cộng: 4 tài khoản');
+    expect(screen.getByText(/Total:/i)).toHaveTextContent('Total: 4 accounts');
 
     // Mobile-ready data-label attributes & no hover-only action buttons.
     const tableBody = document.querySelector('tbody')!;
-    expect(within(tableBody).getAllByText('Đã xác minh').length).toBeGreaterThanOrEqual(1);
-    expect(tableBody.querySelector('td[data-label="Xác minh tài khoản"]')).not.toBeNull();
+    expect(within(tableBody).getAllByText('Verified').length).toBeGreaterThanOrEqual(1);
+    expect(tableBody.querySelector('td[data-label="Account verification"]')).not.toBeNull();
 
     // Contextual verify button ONLY appears for unverified non-self rows (2 rows).
-    expect(screen.getAllByRole('button', { name: 'Xác minh tài khoản' })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Verify account' })).toHaveLength(2);
 
     // Date presentation never leaks raw timezone identifiers.
     const bodyText = document.body.textContent ?? '';
     expect(bodyText).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
 
     // Filter by unverified + suspended.
-    fireEvent.change(screen.getByLabelText('Lọc xác minh'), { target: { value: 'unverified' } });
+    fireEvent.change(screen.getByLabelText('Filter by verification'), { target: { value: 'unverified' } });
     await waitFor(() => {
       expect(requestedUrls.some((u) => u.includes('verification=unverified'))).toBe(true);
     });
     expect(screen.queryByText('Trần Legacy')).not.toBeInTheDocument();
     expect(screen.getByText('Nguyễn Chưa Xác Minh')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Lọc trạng thái'), { target: { value: 'suspended' } });
+    fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'suspended' } });
     await waitFor(() => {
       expect(
         requestedUrls.some(
@@ -214,8 +214,8 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     expect(screen.getByText('Lê Bị Khóa')).toBeInTheDocument();
 
     // Reset back to all.
-    fireEvent.change(screen.getByLabelText('Lọc xác minh'), { target: { value: 'all' } });
-    fireEvent.change(screen.getByLabelText('Lọc trạng thái'), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('Filter by verification'), { target: { value: 'all' } });
+    fireEvent.change(screen.getByLabelText('Filter by status'), { target: { value: 'all' } });
     await waitFor(() => {
       expect(screen.getByText('Trần Legacy')).toBeInTheDocument();
     });
@@ -335,12 +335,15 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
 
     // Filter unverified & move to page 2 (only 1 item on page 2).
     await screen.findByText('Phạm Bị Khóa');
-    fireEvent.change(screen.getByLabelText('Lọc xác minh'), { target: { value: 'unverified' } });
-    const nextBtn = await screen.findByRole('button', { name: /Sau/i });
+    fireEvent.change(screen.getByLabelText('Filter by verification'), { target: { value: 'unverified' } });
+    await waitFor(() => {
+      expect(screen.getByText(/Page 1 of 2/i)).toBeInTheDocument();
+    });
+    const nextBtn = screen.getByRole('button', { name: /Next/i });
     fireEvent.click(nextBtn);
     await screen.findByText('Phạm Bị Khóa');
 
-    const verifyTrigger = screen.getByRole('button', { name: 'Xác minh tài khoản' });
+    const verifyTrigger = screen.getByRole('button', { name: 'Verify account' });
     fireEvent.click(verifyTrigger);
 
     const dialog = await screen.findByRole('dialog');
@@ -353,11 +356,11 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     expect(within(dialog).getByText('susp-unv@example.com')).toBeInTheDocument();
     expect(
       within(dialog).getByText(
-        /Admin xác minh tài khoản; không chứng minh sở hữu hộp thư; không duyệt đăng ký sự kiện\./i,
+        /Admin verification confirms the account only\. It does not prove email ownership or approve event registration\./i,
       ),
     ).toBeInTheDocument();
-    expect(within(dialog).getByText(/Tài khoản đang bị tạm khóa/i)).toBeInTheDocument();
-    expect(within(dialog).getByText(/không thể đăng nhập sau khi xác minh/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Account is suspended/i)).toBeInTheDocument();
+    expect(within(dialog).getByText(/cannot sign in after verification/i)).toBeInTheDocument();
 
     // Cancel via Escape restores focus and does NOT call POST.
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -372,15 +375,15 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     // Re-open, test over-1000-char reason validation, then valid submit.
     fireEvent.click(verifyTrigger);
     const activeDialog = await screen.findByRole('dialog');
-    const reasonBox = within(activeDialog).getByLabelText(/Lý do xác minh/i);
+    const reasonBox = within(activeDialog).getByLabelText(/Verification reason/i);
 
     fireEvent.change(reasonBox, { target: { value: 'a'.repeat(1001) } });
-    fireEvent.click(within(activeDialog).getByRole('button', { name: 'Xác nhận xác minh' }));
-    expect(within(activeDialog).getByText(/tối đa 1000 ký tự/i)).toBeInTheDocument();
+    fireEvent.click(within(activeDialog).getByRole('button', { name: 'Confirm verification' }));
+    expect(within(activeDialog).getByText(/no more than 1000 characters/i)).toBeInTheDocument();
     expect(postBodies).toHaveLength(0);
 
     fireEvent.change(reasonBox, { target: { value: '  Đối chiếu qua hỗ trợ  ' } });
-    fireEvent.click(within(activeDialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+    fireEvent.click(within(activeDialog).getByRole('button', { name: 'Confirm verification' }));
 
     await waitFor(() => {
       expect(postBodies).toEqual([
@@ -395,7 +398,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     expect(listQueries.some((q) => q.includes('page=1') && q.includes('verification=unverified'))).toBe(
       true,
     );
-    expect(screen.getByText(/Tổng cộng:/i)).toHaveTextContent('Tổng cộng: 20 tài khoản');
+    expect(screen.getByText(/Total:/i)).toHaveTextContent('Total: 20 accounts');
     // Row disappeared -> focus moved to list heading (not lost to document.body).
     await waitFor(() => {
       expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1 }));
@@ -488,18 +491,18 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
 
     await screen.findByText('Trần Đua Lệnh');
     // Trigger a slow GET via sort change.
-    fireEvent.change(screen.getByLabelText('Sắp xếp người dùng'), { target: { value: 'email' } });
+    fireEvent.change(screen.getByLabelText('Sort users'), { target: { value: 'email' } });
     await waitFor(() => {
       expect(listCallCount).toBe(2);
     });
 
     // While the old GET is still pending, verify the user.
-    fireEvent.click(screen.getByRole('button', { name: 'Xác minh tài khoản' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify account' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm verification' }));
 
     await waitFor(() => {
-      expect(screen.getByText(/Đã xác minh tài khoản cho Trần Đua Lệnh/i)).toBeInTheDocument();
+      expect(screen.getByText(/Verified account for Trần Đua Lệnh/i)).toBeInTheDocument();
     });
 
     // Now resolve the stale GET with old unverified data: it MUST NOT overwrite verified state!
@@ -515,9 +518,9 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
       );
     });
 
-    expect(screen.queryByRole('button', { name: 'Xác minh tài khoản' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verify account' })).not.toBeInTheDocument();
     const tbody = document.querySelector('tbody')!;
-    expect(within(tbody).getByText('Đã xác minh')).toBeInTheDocument();
+    expect(within(tbody).getByText('Verified')).toBeInTheDocument();
   });
 
   it('closes dialog and refreshes permissions on 403 error during verify without faking success', async () => {
@@ -565,16 +568,16 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     );
 
     await screen.findByText('Hoàng Lỗi Quyền');
-    fireEvent.click(screen.getByRole('button', { name: 'Xác minh tài khoản' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify account' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm verification' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
-    expect(screen.getByText('Bạn không có quyền thực hiện thao tác này.')).toBeInTheDocument();
+    expect(screen.getByText('You do not have permission to do this.')).toBeInTheDocument();
     expect(meCalls).toBeGreaterThanOrEqual(2);
-    expect(screen.queryByText(/Đã xác minh tài khoản cho/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Verified account for/i)).not.toBeInTheDocument();
   });
 
   it('keeps dialog open with friendly error on 503 and traps keyboard focus inside dialog', async () => {
@@ -619,13 +622,13 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     );
 
     await screen.findByText('Đặng Tạm Bận');
-    fireEvent.click(screen.getByRole('button', { name: 'Xác minh tài khoản' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Verify account' }));
     const dialog = await screen.findByRole('dialog');
 
     const closeBtn = within(dialog).getByRole('button', {
-      name: 'Đóng hộp thoại xác minh tài khoản',
+      name: 'Close verify account dialog',
     });
-    const confirmBtn = within(dialog).getByRole('button', { name: 'Xác nhận xác minh' });
+    const confirmBtn = within(dialog).getByRole('button', { name: 'Confirm verification' });
 
     // Tab wrap from last focusable element back to first, and Shift+Tab back to last.
     confirmBtn.focus();
@@ -637,11 +640,11 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     fireEvent.click(confirmBtn);
     await waitFor(() => {
       expect(
-        within(dialog).getByText('Hệ thống tạm thời bận. Vui lòng thử lại sau giây lát.'),
+        within(dialog).getByText('The service is temporarily unavailable. Try again shortly.'),
       ).toBeInTheDocument();
     });
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(screen.queryByText(/Đã xác minh tài khoản cho/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Verified account for/i)).not.toBeInTheDocument();
   });
 
   it('renders AdminUserDetailPage with read-only avatar, audits, legacy fallback, and in-place manual verify', async () => {
@@ -715,11 +718,11 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     );
 
     expect(await screen.findByText('Đỗ Chi Tiết')).toBeInTheDocument();
-    expect(screen.getByText('Chưa chứng minh sở hữu hộp thư')).toBeInTheDocument();
+    expect(screen.getByText('Email ownership not verified')).toBeInTheDocument();
     // Read-only avatar: no file input or avatar edit/delete buttons exist on admin detail page.
     expect(document.querySelector('input[type="file"]')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Xóa ảnh/i })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /Thay ảnh/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Delete photo/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Replace photo/i })).not.toBeInTheDocument();
 
     // Participation counts shown.
     expect(screen.getByText('3')).toBeInTheDocument();
@@ -727,23 +730,23 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     expect(screen.getByText('2')).toBeInTheDocument();
 
     // Verify account in-place.
-    const verifyBtns = screen.getAllByRole('button', { name: 'Xác minh tài khoản' });
+    const verifyBtns = screen.getAllByRole('button', { name: 'Verify account' });
     fireEvent.click(verifyBtns[0]);
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText(/Lý do xác minh/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Verification reason/i), {
       target: { value: 'Xác nhận trực tiếp tại bàn đón tiếp' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận xác minh' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm verification' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
-    expect(screen.getByText(/Đã xác minh tài khoản cho Đỗ Chi Tiết/i)).toBeInTheDocument();
+    expect(screen.getByText(/Verified account for Đỗ Chi Tiết/i)).toBeInTheDocument();
     expect(screen.getByText('Xác nhận trực tiếp tại bàn đón tiếp')).toBeInTheDocument();
     expect(screen.getByText(adminMe.id)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Xác minh tài khoản' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verify account' })).not.toBeInTheDocument();
     // Email ownership stays unproven after manual verification.
-    expect(screen.getByText('Chưa chứng minh sở hữu hộp thư')).toBeInTheDocument();
+    expect(screen.getByText('Email ownership not verified')).toBeInTheDocument();
 
     // Date presentation has no raw timezone labels.
     const detailText = document.body.textContent ?? '';
@@ -784,9 +787,9 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
     );
 
     expect(await screen.findByText('Trần Legacy')).toBeInTheDocument();
-    expect(screen.getAllByText('Không rõ (dữ liệu trước revision)').length).toBeGreaterThanOrEqual(
+    expect(screen.getAllByText('Unknown (legacy data)').length).toBeGreaterThanOrEqual(
       1,
     );
-    expect(screen.queryByRole('button', { name: 'Xác minh tài khoản' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Verify account' })).not.toBeInTheDocument();
   });
 });

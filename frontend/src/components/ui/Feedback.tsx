@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Loader2 } from 'lucide-react';
 
-export function LoadingState({ label = 'Đang tải dữ liệu...' }: { label?: string }) {
+export function LoadingState({ label = 'Loading…' }: { label?: string }) {
   return (
     <div className="card flex items-center justify-center gap-3" role="status" aria-live="polite">
       <Loader2 size={18} className="spin" aria-hidden="true" />

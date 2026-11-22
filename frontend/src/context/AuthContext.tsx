@@ -117,7 +117,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPendingAvatarAttempt();
         applyUserState(null);
         setDeactivatedReason(null);
-        setSuspendedReason('Tài khoản của bạn đã bị tạm khóa.');
+        setSuspendedReason('Your account is suspended.');
         return null;
       }
       if (me.status === 'deactivated') {
@@ -126,7 +126,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPendingAvatarAttempt();
         applyUserState(null);
         setSuspendedReason(null);
-        setDeactivatedReason('Tài khoản của bạn đã được đóng.');
+        setDeactivatedReason('This account is deactivated.');
         return null;
       }
       applyUserState(me);
@@ -147,7 +147,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPendingAvatarAttempt();
         applyUserState(null);
         setDeactivatedReason(null);
-        setSuspendedReason(err.description);
+        setSuspendedReason('Your account is suspended.');
         return null;
       }
       if (err instanceof ApiError && err.code === 'account_deactivated') {
@@ -156,7 +156,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPendingAvatarAttempt();
         applyUserState(null);
         setSuspendedReason(null);
-        setDeactivatedReason(err.description || 'Tài khoản này đã được đóng.');
+        setDeactivatedReason('This account is deactivated.');
         return null;
       }
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {

@@ -5,24 +5,16 @@ use std::collections::HashMap;
 
 use chrono::Utc;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseTransaction,
-    EntityTrait, IntoActiveModel, QueryFilter,
+    ColumnTrait, ConnectionTrait, DatabaseTransaction, EntityTrait, IntoActiveModel, QueryFilter,
 };
-use uuid::Uuid;
 
 use crate::{
-    authz::AccountStatus,
     errors::AppError,
     models::{
-        _entities::{
-            attendee_applications, event_participations, events, speaker_submissions, users,
-        },
-        attendee_applications::SOURCE_TYPE_SPEAKER_FALLBACK,
-        event_participations::{ParticipationType, RegistrationStatus, ACTIVE_STATUSES},
-        events::EventStatus,
+        _entities::{event_participations, events},
         speaker_submission_fallbacks::{IntentStatus, Model as FallbackModel, OutcomeReason},
     },
-    services::{outbox, participation::normalize_reason_for_field, waitlist},
+    services::participation::normalize_reason_for_field,
     settings::RegistrationSettings,
 };
 
@@ -96,7 +88,7 @@ fn fallback_reason_not_allowed() -> AppError {
     AppError::validation(
         FALLBACK_REASON_FIELD,
         "not_allowed",
-        "Chỉ nhập lý do tham dự dự phòng khi bật tùy chọn đăng ký tham dự dự phòng.",
+        "Chá»‰ nháºp lÃ½ do tham dá»± dá»± phÃ²ng khi báºt tÃ¹y chá»n Ä‘Äƒng kÃ½ tham dá»± dá»± phÃ²ng.",
     )
 }
 
@@ -206,7 +198,7 @@ pub(super) async fn apply_fallback_patch(
                 FALLBACK_REASON_FIELD,
                 "required",
                 &format!(
-                    "Vui lòng nhập lý do tham dự dự phòng ({} đến {} ký tự).",
+                    "Vui lÃ²ng nháºp lÃ½ do tham dá»± dá»± phÃ²ng ({} Ä‘áº¿n {} kÃ½ tá»±).",
                     settings.reason_min_length, settings.reason_max_length
                 ),
                 serde_json::json!({
@@ -252,114 +244,4 @@ pub(super) async fn apply_fallback_patch(
             }
         },
     }
-}
-
-/// D4: resolve a `requested` fallback after the speaker row became `rejected`. Checks in the
-/// exact D4 order; `registration_closes_at` is deliberately not rechecked (grandfathered, ADR-034).
-/// Returns the resolved fallback and the id of the outbox row to enqueue after commit.
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn activate_fallback(
-    tx: &DatabaseTransaction,
-    settings: &RegistrationSettings,
-    event: &events::Model,
-    applicant: &users::Model,
-    locked_rows: &[event_participations::Model],
-    rejected_speaker: &event_participations::Model,
-    submission: &speaker_submissions::Model,
-    fallback: FallbackModel,
-) -> Result<(FallbackModel, Option<i64>), AppError> {
-    let unavailable_reason = match event.status_enum()? {
-        EventStatus::Cancelled | EventStatus::Draft => Some(OutcomeReason::EventCancelled),
-        EventStatus::Completed => Some(OutcomeReason::EventCompleted),
-        EventStatus::Published => {
-            if Utc::now() >= event.starts_at {
-                Some(OutcomeReason::EventStarted)
-            } else if applicant.account_status()? != AccountStatus::Active {
-                Some(OutcomeReason::ApplicantNotActive)
-            } else if locked_rows.iter().any(|p| {
-                p.id != rejected_speaker.id && ACTIVE_STATUSES.contains(&p.status.as_str())
-            }) {
-                Some(OutcomeReason::ActiveConflict)
-            } else {
-                let attendee_rows = locked_rows
-                    .iter()
-                    .filter(|p| p.participation_type == ParticipationType::Attendee.as_str())
-                    .count();
-                if u64::try_from(attendee_rows).unwrap_or(u64::MAX)
-                    >= settings.max_applications_per_event
-                {
-                    Some(OutcomeReason::ApplicationLimitReached)
-                } else {
-                    None
-                }
-            }
-        }
-    };
-
-    if let Some(reason) = unavailable_reason {
-        let fb = fallback
-            .into_active_model()
-            .resolve_with_outcome(tx, reason, None)
-            .await?;
-        let outbox_id =
-            outbox::insert_speaker_fallback_unavailable(tx, fb.id, reason.as_str()).await?;
-        return Ok((fb, outbox_id));
-    }
-
-    // Case A: a free general seat and nobody ahead on the waiting list -> `pending`.
-    // Case B: general capacity full, or the waiting list is not empty -> `waitlisted` (no overtaking).
-    let case_a = event.general_registered_count < event.capacity
-        && waitlist::eligible_waitlist_count(tx, event.id).await? == 0;
-    let now = Utc::now().fixed_offset();
-    let status = if case_a {
-        RegistrationStatus::Pending
-    } else {
-        RegistrationStatus::Waitlisted
-    };
-    let participation = event_participations::ActiveModel {
-        pid: Set(Uuid::new_v4()),
-        event_id: Set(event.id),
-        user_id: Set(applicant.id),
-        participation_type: Set(ParticipationType::Attendee.as_str().to_string()),
-        status: Set(status.as_str().to_string()),
-        registered_at: Set(now),
-        cancelled_at: Set(None),
-        ..Default::default()
-    }
-    .insert(tx)
-    .await?;
-    let application = attendee_applications::ActiveModel {
-        pid: Set(Uuid::new_v4()),
-        participation_id: Set(participation.id),
-        participation_type: Set(ParticipationType::Attendee.as_str().to_string()),
-        reason: Set(fallback.attendee_reason.clone()),
-        submitted_at: Set(now),
-        source_type: Set(SOURCE_TYPE_SPEAKER_FALLBACK.to_string()),
-        source_speaker_submission_id: Set(Some(submission.id)),
-        waitlisted_at: Set(if case_a { None } else { Some(now) }),
-        reviewed_by: Set(None),
-        reviewed_at: Set(None),
-        review_note: Set(None),
-        ..Default::default()
-    }
-    .insert(tx)
-    .await?;
-
-    let (outcome, outbox_id) = if case_a {
-        (
-            OutcomeReason::CreatedPending,
-            outbox::insert_attendee_application_received(tx, application.id).await?,
-        )
-    } else {
-        (
-            OutcomeReason::CreatedWaitlisted,
-            outbox::insert_waitlist_joined(tx, application.id, SOURCE_TYPE_SPEAKER_FALLBACK)
-                .await?,
-        )
-    };
-    let fb = fallback
-        .into_active_model()
-        .resolve_with_outcome(tx, outcome, Some(participation.id))
-        .await?;
-    Ok((fb, outbox_id))
 }

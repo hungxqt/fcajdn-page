@@ -146,9 +146,10 @@ describe('EventDetailPage characterization suite', () => {
 
     expect(await screen.findByRole('heading', { level: 1, name: 'Rust Summit Hanoi' })).toBeInTheDocument();
 
-    // Hero banner rendered with LCP fetchPriority="high"
-    const bannerImg = screen.getByRole('img', { name: 'Ảnh bìa sự kiện Rust Summit Hanoi' });
-    expect(bannerImg).toHaveAttribute('fetchpriority', 'high');
+    // Banner is decorative and lazy-loaded above the event title.
+    const bannerImg = container.querySelector('img[src="/api/v1/events/ev-1/banner/ban-1"]');
+    expect(bannerImg).toHaveAttribute('loading', 'lazy');
+    expect(bannerImg).toHaveAttribute('alt', '');
 
     // SafeMarkdown renders description and escapes <script>
     expect(screen.getByRole('heading', { level: 3, name: 'Tổng quan' })).toBeInTheDocument();
@@ -156,21 +157,20 @@ describe('EventDetailPage characterization suite', () => {
     expect(screen.getByText(/<script>alert\(1\)<\/script>/)).toBeInTheDocument();
 
     // online_url hidden because viewer is neither admin nor confirmed attendee/speaker
-    expect(screen.queryByRole('link', { name: /Liên kết tham dự trực tuyến/i })).toBeNull();
+    expect(screen.queryByRole('link', { name: /Online event link/i })).toBeNull();
 
     // Download .ics calendar button triggers downloadEventIcs
-    fireEvent.click(screen.getByRole('button', { name: /Thêm vào lịch/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Add to calendar/ }));
     await waitFor(() => {
       expect(icsSpy).toHaveBeenCalledWith('ev-1', expect.any(AbortSignal));
     });
 
-    // Switch to Program tab
-    fireEvent.click(screen.getByRole('tab', { name: /Chương trình & Diễn giả/ }));
+    // Program content is visible in the decision-first detail flow.
     expect(await screen.findByText('Async Rust Internals')).toBeInTheDocument();
     expect(screen.getByText('Tokio').tagName).toBe('STRONG');
   });
 
-  it('reveals online_url for confirmed attendee, handles apply -> waitlist 409 transition, and cancels registration', async () => {
+  it('accepts an attendee application at target capacity and keeps it independent from approval', async () => {
     saveSession('user-jwt', 3600);
     let currentEvent = makeEvent();
 
@@ -196,45 +196,34 @@ describe('EventDetailPage characterization suite', () => {
         );
       }
       if (url === '/api/v1/events/ev-1/registrations' && method === 'POST') {
-        return new Response(
-          JSON.stringify({
-            error: 'event_full',
-            description: 'Full',
-            errors: { waitlist_available: true },
-          }),
-          { status: 409 },
-        );
-      }
-      if (url === '/api/v1/events/ev-1/waitlist' && method === 'POST') {
         currentEvent = makeEvent({
+          capacity: 10,
+          registered_count: 10,
+          seats_remaining: 0,
           viewer: {
-            participation: {
-              type: 'attendee',
-              status: 'registered',
-              registration_id: 'reg-1',
-              submission_id: null,
-              waitlist_position: null,
-            },
             can_manage: false,
+            participation: null,
+            attendee_participation: {
+              type: 'attendee', status: 'pending', registration_id: 'reg-1', submission_id: null,
+            },
+            speaker_participation: null,
           },
         });
         return new Response(
           JSON.stringify({
             id: 'reg-1',
-            event_id: 'ev-1',
-            status: 'waitlisted',
-            effective_status: 'waitlisted',
-            waitlist_position: 2,
+            status: 'pending',
+            effective_status: 'pending',
           }),
           { status: 201 },
         );
       }
       if (url === '/api/v1/me/registrations/reg-1/cancel' && method === 'POST') {
         currentEvent = makeEvent({
-          viewer: { participation: null, can_manage: false, can_register_as_attendee: true },
+          viewer: { participation: null, attendee_participation: null, speaker_participation: null, can_manage: false },
         });
         return new Response(
-          JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: '2026-11-17T09:00:00Z' }),
+          JSON.stringify({ id: 'reg-1', status: 'cancelled', registered_at: null }),
           { status: 200 },
         );
       }
@@ -251,27 +240,22 @@ describe('EventDetailPage characterization suite', () => {
       </AuthProvider>,
     );
 
-    const applyBtn = await screen.findByRole('button', { name: 'Đăng ký tham dự' });
+    const applyBtn = (await screen.findAllByRole('button', { name: 'Register to attend' }))[0];
     fireEvent.click(applyBtn);
 
-    const reasonInput = await screen.findByLabelText(/Lý do tham gia sự kiện/i);
+    const reasonInput = await screen.findByLabelText(/Reason for attending/i);
+    expect(reasonInput).toHaveFocus();
     fireEvent.change(reasonInput, {
       target: { value: 'Tôi muốn học hỏi sâu hơn về Rust và async runtime.' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Gửi đơn đăng ký' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit registration' }));
 
-    // 409 event_full transitions modal into waitlist mode preserving the reason
-    expect(
-      await screen.findByText(/Sự kiện vừa hết chỗ hoặc đang có người chờ/),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Vào danh sách chờ' }));
+    expect(await screen.findByText('Application submitted for admin review.')).toBeInTheDocument();
+    expect(screen.getByText(/does not reserve a seat or provide a ticket/i)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Online event link/i })).not.toBeInTheDocument();
 
-    // Reloaded confirmed attendee sees online_url and cancel modal
-    const onlineLink = await screen.findByRole('link', { name: /Liên kết tham dự trực tuyến/i });
-    expect(onlineLink).toHaveAttribute('href', 'https://meet.example.com/rust-hanoi');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Hủy đăng ký tham dự' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Xác nhận hủy đăng ký' }));
-    expect(await screen.findByText('Đã hủy đăng ký tham dự sự kiện.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Withdraw application' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm withdrawal' }));
+    expect(await screen.findByText('Registration application withdrawn.')).toBeInTheDocument();
   });
 });

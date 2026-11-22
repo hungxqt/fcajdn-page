@@ -1,0 +1,110 @@
+import {
+  AdminFilterBar,
+  AdminFilterField,
+} from "../../../components/admin/AdminPage";
+import { Input } from "../../../components/ui/Input";
+import { NativeSelect } from "../../../components/ui/NativeSelect";
+import type {
+  AdminVerificationFilter,
+  UserRole,
+  UserStatus,
+} from "../../../types/api";
+import type { AdminUsersModel, UserSortValue } from "./useAdminUsers";
+
+export function UsersFilters({ model }: { model: AdminUsersModel }) {
+  const {
+    qInput,
+    setQInput,
+    role,
+    setRole,
+    status,
+    setStatus,
+    verification,
+    setVerification,
+    sort,
+    setSort,
+    setPage,
+  } = model;
+  return (
+    <AdminFilterBar gridClassName="xl:grid-cols-5">
+      <AdminFilterField
+        label="Search"
+        htmlFor="admin-users-search"
+        className="md:col-span-2 xl:col-span-1"
+      >
+        <Input
+          id="admin-users-search"
+          type="search"
+          maxLength={100}
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder="Search by name or email"
+          value={qInput}
+          onChange={(e) => setQInput(e.target.value)}
+        />
+      </AdminFilterField>
+      <AdminFilterField label="Role" htmlFor="admin-users-role">
+        <NativeSelect
+          id="admin-users-role"
+          aria-label="Filter by role"
+          value={role}
+          onChange={(e) => {
+            setRole(e.target.value as UserRole | "all");
+            setPage(1);
+          }}
+        >
+          <option value="all">All roles</option>
+          <option value="user">User</option>
+          <option value="admin">Admin</option>
+        </NativeSelect>
+      </AdminFilterField>
+      <AdminFilterField label="Status" htmlFor="admin-users-status">
+        <NativeSelect
+          id="admin-users-status"
+          aria-label="Filter by status"
+          value={status}
+          onChange={(e) => {
+            setStatus(e.target.value as UserStatus | "all");
+            setPage(1);
+          }}
+        >
+          <option value="all">All statuses</option>
+          <option value="active">Active</option>
+          <option value="suspended">Suspended</option>
+          <option value="deactivated">Deactivated</option>
+        </NativeSelect>
+      </AdminFilterField>
+      <AdminFilterField label="Verification" htmlFor="admin-users-verification">
+        <NativeSelect
+          id="admin-users-verification"
+          aria-label="Filter by verification"
+          value={verification}
+          onChange={(e) => {
+            setVerification(e.target.value as AdminVerificationFilter);
+            setPage(1);
+          }}
+        >
+          <option value="all">All verification</option>
+          <option value="verified">Verified</option>
+          <option value="unverified">Not verified</option>
+        </NativeSelect>
+      </AdminFilterField>
+      <AdminFilterField label="Sort by" htmlFor="admin-users-sort">
+        <NativeSelect
+          id="admin-users-sort"
+          aria-label="Sort users"
+          value={sort}
+          onChange={(e) => {
+            setSort(e.target.value as UserSortValue);
+            setPage(1);
+          }}
+        >
+          <option value="-created_at">Newest first</option>
+          <option value="created_at">Oldest first</option>
+          <option value="email">Email (A–Z)</option>
+        </NativeSelect>
+      </AdminFilterField>
+    </AdminFilterBar>
+  );
+}

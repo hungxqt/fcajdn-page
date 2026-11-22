@@ -223,28 +223,28 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     );
 
     expect(
-      await screen.findByRole('heading', { name: /Lịch sử điểm danh & Mức độ tham dự/i }),
+      await screen.findByRole('heading', { name: /Check-in history & attendance/i }),
     ).toBeInTheDocument();
 
     // Summary counters + cutover-safety explanation caption
-    expect(screen.getByText('Đã check-in (Người tham dự)')).toBeInTheDocument();
+    expect(screen.getByText('Checked in (attendee)')).toBeInTheDocument();
     expect(screen.getByText('4')).toBeInTheDocument();
-    expect(screen.getByText('Đã check-in (Diễn giả)')).toBeInTheDocument();
-    expect(screen.getByText('Vắng mặt không hủy (No-show)')).toBeInTheDocument();
+    expect(screen.getByText('Checked in (speaker)')).toBeInTheDocument();
+    expect(screen.getByText('No-shows (not canceled)')).toBeInTheDocument();
     expect(screen.getByText('1 / 5')).toBeInTheDocument();
     expect(
       screen.getByText(
-        /Chỉ tính các sự kiện đã hoàn tất có tổ chức quét vé check-in và người dùng giữ suất đã duyệt mà không hủy trước hạn/i,
+        /Counts only completed events that ran ticket check-in and where the user held an approved seat and did not cancel before the deadline/i,
       ),
     ).toBeInTheDocument();
 
     // Initial API-77 load (outcome=all, page=1) + link to /admin/events/:eventId
     const evLink = await screen.findByRole('link', { name: 'PostgreSQL Tuning Day' });
     expect(evLink).toHaveAttribute('href', '/admin/events/ev-ci-1');
-    expect(screen.getByText(/10\/11\/2026, 19:15 · QR/)).toBeInTheDocument();
+    expect(screen.getByText(/11\/10\/2026, 07:15 PM · QR/)).toBeInTheDocument();
 
     // Navigate to page 2
-    fireEvent.click(screen.getByRole('button', { name: /Sau/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Next/i }));
     expect(await screen.findByRole('link', { name: 'Rust Systems Night #4' })).toHaveAttribute(
       'href',
       '/admin/events/ev-ns-1',
@@ -254,7 +254,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     );
 
     // Switching outcome filter resets pagination back to page=1!
-    const outcomeSelect = screen.getByLabelText('Lọc kết quả điểm danh');
+    const outcomeSelect = screen.getByLabelText('Filter attendance results');
     fireEvent.change(outcomeSelect, { target: { value: 'checked_in' } });
 
     await waitFor(() => {
@@ -450,19 +450,19 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       </MemoryRouter>,
     );
 
-    const neutralBadge = await screen.findByRole('link', { name: /Chưa có lịch sử điểm danh/i });
+    const neutralBadge = await screen.findByRole('link', { name: /No check-in history/i });
     expect(neutralBadge).toHaveAttribute('href', '/admin/users/u-new');
 
-    const positiveBadge = screen.getByRole('link', { name: /Điểm danh: 5 lần · 0 vắng mặt/i });
+    const positiveBadge = screen.getByRole('link', { name: /Check-ins: 5 · 0 no-shows/i });
     expect(positiveBadge).toHaveAttribute('href', '/admin/users/u-good');
 
     const warningBadge = screen.getByRole('link', {
-      name: /Điểm danh: 2 lần · Vắng mặt: 3\/5 sự kiện/i,
+      name: /Check-ins: 2 · No-shows: 3\/5 events/i,
     });
     expect(warningBadge).toHaveAttribute('href', '/admin/users/u-warn');
 
     // Informational only: quick approve stays enabled even when no_show_count > 0!
-    const quickApproveButtons = screen.getAllByRole('button', { name: /Duyệt nhanh/i });
+    const quickApproveButtons = screen.getAllByRole('button', { name: /Quick approve/i });
     expect(quickApproveButtons).toHaveLength(3);
     for (const btn of quickApproveButtons) {
       expect(btn).toBeEnabled();
@@ -482,10 +482,10 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     );
 
     const detailBadge = await screen.findByRole('link', {
-      name: /Điểm danh: 2 lần · Vắng mặt: 3\/5 sự kiện/i,
+      name: /Check-ins: 2 · No-shows: 3\/5 events/i,
     });
     expect(detailBadge).toHaveAttribute('href', '/admin/users/u-warn');
-    expect(screen.getByRole('button', { name: /Phê duyệt đơn/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Approve application/i })).toBeEnabled();
     expect(detailRender.container.querySelector('[style]')).toBeNull();
     detailRender.unmount();
 
@@ -501,10 +501,10 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     );
 
     const wlBadge = await screen.findByRole('link', {
-      name: /Điểm danh: 3 lần · Vắng mặt: 1\/4 sự kiện/i,
+      name: /Check-ins: 3 · No-shows: 1\/4 events/i,
     });
     expect(wlBadge).toHaveAttribute('href', '/admin/users/u-wl');
-    expect(screen.getByRole('button', { name: /Chuyển sang chờ duyệt/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /Move to review/i })).toBeEnabled();
     expect(waitlistRender.container.querySelector('[style]')).toBeNull();
   });
 
@@ -629,14 +629,14 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText('Đã check-in: 19 / 25 người đã duyệt')).toBeInTheDocument();
+    expect(await screen.findByText('Checked in: 19 / 25 approved')).toBeInTheDocument();
 
     const table = screen.getByRole('table');
-    expect(within(table).getByRole('columnheader', { name: 'Điểm danh' })).toBeInTheDocument();
+    expect(within(table).getByRole('columnheader', { name: 'Check-in' })).toBeInTheDocument();
     // 11:45Z -> 18:45 10/11 in Asia/Ho_Chi_Minh
-    expect(within(table).getByText('Đã check-in (18:45 10/11 · QR)')).toBeInTheDocument();
-    expect(within(table).getByText('Đã check-in (19:05 10/11 · Thủ công)')).toBeInTheDocument();
-    expect(within(table).getByText('Chưa check-in')).toBeInTheDocument();
+    expect(within(table).getByText('Checked in (06:45 PM 11/10 · QR)')).toBeInTheDocument();
+    expect(within(table).getByText('Checked in (07:05 PM 11/10 · Manual)')).toBeInTheDocument();
+    expect(within(table).getByText('Not checked in')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
 });

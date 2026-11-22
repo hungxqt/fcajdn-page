@@ -16,7 +16,7 @@ use crate::{
         email_notifications::SpeakerReviewDecision,
         event_participations::{self, ParticipationType},
         events::{self, EventStatus},
-        speaker_submission_fallbacks::{IntentStatus, Model as FallbackModel, OutcomeReason},
+        speaker_submission_fallbacks::{Model as FallbackModel, OutcomeReason},
         speaker_submission_files,
         speaker_submissions::{
             self, ScheduleAndSharingUpdate, MAX_DISPLAY_ORDER, REVIEW_NOTE_MAX_LENGTH,
@@ -25,11 +25,10 @@ use crate::{
         users,
     },
     services::{begin_locking_tx, outbox},
-    settings::AppSettings,
 };
 
 use super::{
-    fallback::{activate_fallback, snapshot_of, FallbackSnapshot},
+    fallback::{snapshot_of, FallbackSnapshot},
     parse_pid,
 };
 
@@ -760,7 +759,6 @@ pub async fn admin_reject(
     }
 
     let pid = parse_pid(submission_pid)?;
-    let settings = AppSettings::get(ctx)?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
 
@@ -847,31 +845,14 @@ pub async fn admin_reject(
         .record_review(&tx, admin.id, Some(review_note), None, now)
         .await?;
 
-    let (fallback, outbox_id) = match fallback {
-        Some(fb) if fb.intent_status == IntentStatus::Requested.as_str() => {
-            let (fb, id) = activate_fallback(
-                &tx,
-                &settings.registration,
-                &event,
-                &applicant,
-                &locked_rows,
-                &updated_part,
-                &updated_sub,
-                fb,
-            )
-            .await?;
-            (Some(fb), id)
-        }
-        other => {
-            let id = outbox::insert_speaker_submission_reviewed(
-                &tx,
-                updated_sub.id,
-                SpeakerReviewDecision::Rejected,
-            )
-            .await?;
-            (other, id)
-        }
-    };
+    // Speaker rejection must never create an attendee application. Attendee applications are
+    // submitted independently through the explicit `apply_as_attendee` option.
+    let outbox_id = outbox::insert_speaker_submission_reviewed(
+        &tx,
+        updated_sub.id,
+        SpeakerReviewDecision::Rejected,
+    )
+    .await?;
     let snapshot = snapshot_of(&tx, fallback).await?;
 
     tx.commit().await?;

@@ -1,5 +1,6 @@
 import { useId, useRef, type KeyboardEvent } from 'react';
 import { Star } from 'lucide-react';
+import { Input } from '../ui/Input';
 import '../../styles/feedback.css';
 
 const STAR_VALUES = [1, 2, 3, 4, 5] as const;
@@ -56,7 +57,7 @@ export function StarRatingInput({
                   isFilled ? 'filled' : ''
                 } ${disabled ? 'disabled' : ''}`.trim()}
               >
-                <input
+                <Input
                   ref={(el) => {
                     inputRefs.current[idx] = el;
                   }}
@@ -76,13 +77,13 @@ export function StarRatingInput({
                   }`}
                   aria-hidden="true"
                 />
-                <span className="tabular-nums">{star} sao</span>
+                <span className="tabular-nums">{star}-star</span>
               </label>
             );
           })}
         </div>
         <span className="star-rating-status tabular-nums" aria-live="polite">
-          {value !== null ? `Đã chọn: ${value}/5 sao` : 'Chưa chọn mức sao'}
+          {value !== null ? `Selected: ${value}/5 stars` : 'No rating selected'}
         </span>
       </div>
       {error ? (

@@ -20,7 +20,10 @@ use crate::{
             CapacityAuditSource, Model as CapacityAuditModel, NewCapacityAudit,
             DEFAULT_EVENT_UPDATE_REASON,
         },
-        events::{ActiveModel, CloneEventInput, Entity, EventStatus, Model},
+        events::{
+            validate_schedule, ActiveModel, CloneEventInput, Entity, EventSchedule, EventStatus,
+            Model,
+        },
         speaker_submissions,
     },
     services::{begin_locking_tx, outbox},
@@ -188,6 +191,16 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
             "Trần sức chứa địa điểm phải từ 1 trở lên.",
         );
     }
+    if p.selection_criteria_note
+        .as_ref()
+        .is_some_and(|note| note.chars().count() > 2000)
+    {
+        errs.push(
+            "selection_criteria_note",
+            "too_long",
+            "Selection criteria must be no more than 2000 characters.",
+        );
+    }
     check_times(
         &mut errs,
         p.starts_at,
@@ -195,6 +208,13 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         p.registration_closes_at,
         p.cancellation_deadline,
     );
+    validate_schedule(&EventSchedule {
+        registration_opens_at: p.registration_opens_at,
+        registration_closes_at: p.registration_closes_at,
+        starts_at: p.starts_at,
+        speaker_applications_enabled: true,
+        speaker_application_closes_at: None,
+    })?;
     let location = p.location.normalized();
     check_location(&mut errs, &location);
     errs.finish()?;
@@ -244,10 +264,12 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         capacity: Set(p.capacity),
         // NOT NULL since the curated registration migration: no explicit limit means the global maximum.
         venue_capacity_limit: Set(p.venue_capacity_limit.unwrap_or(global_max)),
+        selection_criteria_note: Set(p.selection_criteria_note),
         registered_count: Set(0),
         general_registered_count: Set(0),
         extra_registered_count: Set(0),
         allocated_extra_count: Set(0),
+        registration_opens_at: Set(p.registration_opens_at.map(|d| d.fixed_offset())),
         registration_closes_at: Set(p.registration_closes_at.map(|d| d.fixed_offset())),
         cancellation_deadline: Set(p.cancellation_deadline.map(|d| d.fixed_offset())),
         speaker_applications_enabled: Set(true),
@@ -378,6 +400,9 @@ pub async fn update(
     let registration_closes_at = patch
         .registration_closes_at
         .unwrap_or_else(|| g.event.registration_closes_at.map(|d| d.to_utc()));
+    let registration_opens_at = patch
+        .registration_opens_at
+        .unwrap_or_else(|| g.event.registration_opens_at.map(|d| d.to_utc()));
     let cancellation_deadline = patch
         .cancellation_deadline
         .unwrap_or_else(|| g.event.cancellation_deadline.map(|d| d.to_utc()));
@@ -424,6 +449,18 @@ pub async fn update(
         },
     };
     let mut errs = FieldErrors::default();
+    if patch
+        .selection_criteria_note
+        .as_ref()
+        .and_then(Option::as_ref)
+        .is_some_and(|note| note.chars().count() > 2000)
+    {
+        errs.push(
+            "selection_criteria_note",
+            "too_long",
+            "Selection criteria must be no more than 2000 characters.",
+        );
+    }
     let stored_start = g.event.starts_at.to_utc();
     if patch
         .starts_at
@@ -442,6 +479,15 @@ pub async fn update(
         registration_closes_at,
         cancellation_deadline,
     );
+    validate_schedule(&EventSchedule {
+        registration_opens_at,
+        registration_closes_at,
+        starts_at,
+        speaker_applications_enabled: patch
+            .speaker_applications_enabled
+            .unwrap_or(g.event.speaker_applications_enabled),
+        speaker_application_closes_at,
+    })?;
     if speaker_application_closes_at.is_some_and(|d| d > starts_at) {
         errs.push(
             "speaker_application_closes_at",
@@ -520,6 +566,10 @@ pub async fn update(
     am.starts_at = Set(starts_at.fixed_offset());
     am.ends_at = Set(ends_at.fixed_offset());
     am.registration_closes_at = Set(registration_closes_at.map(|d| d.fixed_offset()));
+    am.registration_opens_at = Set(registration_opens_at.map(|d| d.fixed_offset()));
+    if let Some(note) = patch.selection_criteria_note {
+        am.selection_criteria_note = Set(note);
+    }
     am.cancellation_deadline = Set(cancellation_deadline.map(|d| d.fixed_offset()));
     am.location_type = Set(location.kind.as_str().to_string());
     am.venue_name = Set(location.venue_name);

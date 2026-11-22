@@ -70,24 +70,24 @@ export function VerifyEmailPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Xác nhận email
+        <h1 className="page-title text-2xl!">
+          Verify email
         </h1>
 
         {status === 'verifying' ? (
           <Alert tone="info" className="mt-4">
-            Đang xác nhận liên kết kích hoạt tài khoản...
+            Verifying your account activation link...
           </Alert>
         ) : null}
 
         {status === 'verified' ? (
           <>
             <Alert tone="success" className="mt-4">
-              Email của bạn đã được xác nhận thành công. Bây giờ bạn có thể đăng nhập.
+              Your email has been verified. You can now sign in.
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                Đăng nhập ngay
+                Sign in now
               </Link>
             </div>
           </>
@@ -101,12 +101,12 @@ export function VerifyEmailPage() {
 
         {status !== 'verified' && status !== 'verifying' ? (
           <form className="form-stack mt-6" onSubmit={handleResend} noValidate>
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
-              Chưa nhận được email hoặc liên kết đã hết hạn? Nhập email đăng ký để nhận liên kết mới.
+            <p className="text-sm text-muted m-0!">
+              Did not receive the email, or has the link expired? Enter your registered email to receive a new link.
             </p>
             {resendSent ? (
               <Alert tone="success">
-                Nếu email tồn tại và chưa xác nhận, một liên kết mới vừa được gửi đi.
+                If the email exists and is not verified, a new link has been sent.
               </Alert>
             ) : null}
             <TextInput
@@ -119,7 +119,7 @@ export function VerifyEmailPage() {
               error={resendError ?? undefined}
             />
             <Button type="submit" loading={resending}>
-              Gửi lại email xác nhận
+              Resend verification email
             </Button>
           </form>
         ) : null}

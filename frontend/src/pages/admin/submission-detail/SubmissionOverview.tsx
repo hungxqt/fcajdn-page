@@ -1,0 +1,182 @@
+import { Link } from 'react-router-dom';
+import { Clock, Download, FileText } from 'lucide-react';
+import { Alert } from '../../../components/ui/Alert';
+import { Button } from '../../../components/ui/Button';
+import { Badge, Card } from '../../../components/ui/Card';
+import { SafeMarkdown } from '../../../components/ui/SafeMarkdown';
+import { FallbackStatus } from '../../../components/submissions/FallbackStatus';
+import {
+  formatEventDateTime,
+  formatFileSize,
+  submissionStatusBadgeTone,
+  submissionStatusLabel,
+} from '../../../lib/format';
+import type { SubmissionDetailController } from './useSubmissionDetailPage';
+import type { SubmissionDetailDerived } from './derived';
+
+export function SubmissionOverview({
+  controller: c,
+  derived: d,
+}: {
+  controller: SubmissionDetailController;
+  derived: SubmissionDetailDerived;
+}) {
+  const { submission, actionError, actionSuccess, downloadUrl, downloadingSlide, handleDownloadSlide } = c;
+  const { effective, isEventPublished, isPendingOrRevision, isSelfSubmission } = d;
+  if (!submission) return null;
+  return (
+    <>
+    <div className="ui-flex ui-flex-wrap ui-items-center ui-justify-end ui-gap-3">
+      <Link
+        to={`/admin/events/${submission.event.id}`}
+        className="ui-flex min-h-7 ui-items-center text-sm text-subtle link-underline"
+      >
+        View event: {submission.event.title}
+      </Link>
+    </div>
+
+    {actionError ? <Alert tone="destructive">{actionError}</Alert> : null}
+    {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
+
+    {isPendingOrRevision && submission.event.status === 'completed' ? (
+      <Alert tone="info" title="Event has ended. Review is not possible">
+        This proposal is still pending, but the event has ended (effective status:{' '}
+        <strong>{submissionStatusLabel(effective)}</strong>), so it cannot be approved,
+        sent back for changes, or rejected. The attached slide file (if still within the retention period) can still be
+        downloaded.
+      </Alert>
+    ) : isPendingOrRevision && submission.event.status === 'cancelled' ? (
+      <Alert tone="warning" title="Event was canceled. Review is not possible">
+        The event was canceled (effective status:{' '}
+        <strong>{submissionStatusLabel(effective)}</strong>), so this proposal can no longer be reviewed.
+        The attached slide file (if still within the retention period) can still be downloaded.
+      </Alert>
+    ) : null}
+
+    {isSelfSubmission && isEventPublished && isPendingOrRevision ? (
+      <Alert tone="warning" title="Self-review is not allowed">
+        You authored this proposal, so you cannot approve, request changes to, or reject it.
+        Ask another admin to review it.
+      </Alert>
+    ) : null}
+
+    <Card>
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge tone={submissionStatusBadgeTone(effective)}>
+              {submissionStatusLabel(effective)}
+            </Badge>
+            {submission.estimated_duration_minutes ? (
+              <Badge tone="outline" className="tabular-nums">
+                <Clock size={12} aria-hidden="true" />
+                {submission.estimated_duration_minutes} min
+              </Badge>
+            ) : null}
+          </div>
+          <h1 className="page-title mt-3">{submission.topic_title}</h1>
+          <p className="page-subtitle">
+            Event: <strong>{submission.event.title}</strong> · Starts{' '}
+            {formatEventDateTime(submission.event.starts_at)}
+          </p>
+        </div>
+      </div>
+
+      <hr className="divider" />
+
+      <div className="grid-2">
+        <div>
+          <div className="text-xs font-semibold text-subtle uppercase">Speaker applicant</div>
+          <div className="font-semibold mt-1">{submission.applicant.name}</div>
+          <div className="text-sm text-muted">{submission.applicant.email}</div>
+        </div>
+        <div className="text-xs text-subtle tabular-nums">
+          <div>Submitted at: {formatEventDateTime(submission.submitted_at)}</div>
+          <div className="mt-1">Updated: {formatEventDateTime(submission.updated_at)}</div>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-4 mt-5">
+        <div>
+          <div className="text-xs font-semibold text-subtle uppercase">Topic description</div>
+          {submission.topic_description ? (
+            <SafeMarkdown content={submission.topic_description} className="mt-1" />
+          ) : (
+            <p className="mt-1 text-muted m-0">No description.</p>
+          )}
+        </div>
+
+        <div>
+          <div className="text-xs font-semibold text-subtle uppercase">Speaker bio</div>
+          <p className="mt-1 pre-line m-0">
+            {submission.speaker_bio || 'Not provided.'}
+          </p>
+        </div>
+
+        {submission.tags.length > 0 ? (
+          <div className="tag-list">
+            {submission.tags.map((tag) => (
+              <Badge key={tag} tone="outline">
+                #{tag}
+              </Badge>
+            ))}
+          </div>
+        ) : null}
+
+        {submission.notes_to_admin ? (
+          <div className="card card-compact bg-sidebar">
+            <div className="text-xs font-semibold text-subtle uppercase">
+              Internal note from applicant
+            </div>
+            <p className="mt-1 pre-line m-0">{submission.notes_to_admin}</p>
+          </div>
+        ) : null}
+        <FallbackStatus fallback={submission.attendee_fallback} audience="admin" />
+      </div>
+    </Card>
+
+    <Card>
+      <h2 className="section-title">Attached presentation slides</h2>
+      {submission.file ? (
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div className="flex items-start gap-3">
+            <FileText size={20} className="icon-inline-top" aria-hidden="true" />
+            <div>
+              <div className="font-medium">{submission.file.original_filename}</div>
+              <div className="text-xs text-subtle mt-1 tabular-nums">
+                {submission.file.file_kind.toUpperCase()}
+                {submission.file.size_bytes != null
+                  ? ` · ${formatFileSize(submission.file.size_bytes)}`
+                  : ''}
+                {submission.file.completed_at
+                  ? ` · Completed ${formatEventDateTime(submission.file.completed_at)}`
+                  : ''}
+                {` · Status: ${submission.file.status}`}
+              </div>
+              {downloadUrl ? (
+                <div className="mt-2 text-xs">
+                  <a
+                    href={downloadUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="link-underline font-medium"
+                  >
+                    Open direct download link
+                  </a>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <Button variant="outline" loading={downloadingSlide} onClick={handleDownloadSlide}>
+            <Download size={15} />
+            Download slides
+          </Button>
+        </div>
+      ) : (
+        <p className="text-muted m-0">The applicant has not uploaded slides for this proposal.</p>
+      )}
+    </Card>
+    </>
+  );
+}

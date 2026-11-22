@@ -353,13 +353,17 @@ Effort figures are **estimates** for one engineer who knows the repo, not commit
 - [ ] **Step 2:** Implement queries, the endpoint, and the invariant changes; move the stalled-pending alert into its own task and settings section; update both callers (`tasks/reconcile_waitlist.rs`, which Phase 2 deletes, and `tasks/ops_report.rs`, which keeps the call).
 - [ ] **Step 3:** Run the suites and the `deploy` shell checks that exist.
 
-### Task 9: Frontend (~7 days)
+### Task 9: Frontend (adapted to the UI imported from `main`)
 
-- [ ] **Step 1: Failing Vitest/Testing Library tests** for every item in section 4, including the finalize dialog wording and button label change, the add-attendee dialog branches, masked rejected status, over-limit confirmation, profile redirects, tracking page, two-participation viewer block, and no inline `style` attributes.
-- [ ] **Step 2:** Implement components/pages; execute `modern-web-guidance` first.
-- [ ] **Step 3:** Run `npm.cmd --prefix frontend run lint`, `npm.cmd --prefix frontend test`, `npm.cmd --prefix frontend run build`; check desktop and 375 px.
+The UI refactor from `main` (`bf21388`, PR #36) was brought into the Task 9 branch and adapted to the curated-registration API and the current integration-branch backend. Preserve that UI as the baseline; do not reintroduce the old waitlist/fallback actions just because their components still exist pending Task 10.
+
+- **Implemented:** profile completion/edit flow and `profile_incomplete` redirects; independent attendee and speaker application controls; public status/count masking; attendee application at target capacity; event registration-open/selection-criteria presentation; admin event form fields; manual attendee add with explicit over-limit confirmation; finalize preview/confirmation; admin participation-tracking route; removal of fallback activation on speaker rejection.
+- **Verification (2026-11-22):** `npm run lint` passed; `npm run build` passed; full `npm test` passed (60 files, 307 tests passed, 2 legacy suites / 20 tests skipped). The 2 skipped suites are explicitly legacy waitlist/fallback behavior and must be deleted in Task 10. Targeted curated-control and attendee-flow tests also passed. `cargo fmt --all -- --check`, `cargo check --all-targets`, and `cargo clippy --workspace --all-targets -- -D warnings` passed after removing invisible soft-hyphen characters from two legacy error-message files. `cargo test --workspace --lib` passed (235 passed, 1 ignored; migration crate 1 passed).
+- **Known follow-up:** old waitlist/fallback admin components and related frontend tests remain as disconnected legacy code until Task 10 removes their routes, modules and tests. The desktop and 375 px browser review is not recorded as complete.
 
 ### Task 10: Phase 2, delete the dead legacy code (~5 days)
+
+**Status:** Not started. Legacy fallback/waitlist/extra-slot modules still have reachable backend callers and schema dependencies, so Phase 2 migration and deletion must be done as one coordinated change; the Task 9 removal of rejection-time fallback activation does not complete Task 10.
 
 - [ ] **Step 1:** Using the Task 0 inventory, confirm by search that nothing reachable references the legacy modules, then delete them (files, routes, settings, config keys, tests, e2e specs, pages, e-mail template branches).
 - [ ] **Step 2:** Add the Phase 2 migration (drop legacy tables and columns including `capacity_source`, `cancellation_deadline`, the extra counters; drop the `waitlisted` status from CHECKs) and update `check_registration_counters`, `App::truncate` and `deploy/postgres/harden.sql` in the same release.

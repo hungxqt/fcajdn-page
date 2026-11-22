@@ -1,5 +1,21 @@
-import { useEffect, useId, type ReactNode } from 'react';
-import { X } from 'lucide-react';
+import { useCallback, useEffect, useInsertionEffect, useRef, type ReactNode } from 'react';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/shadcn/dialog';
+import { cn } from '@/lib/utils';
+
+export type ModalProps = {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  size?: 'md' | 'lg';
+};
 
 export function Modal({
   open,
@@ -8,60 +24,50 @@ export function Modal({
   children,
   footer,
   size = 'md',
-}: {
-  open: boolean;
-  title: string;
-  onClose: () => void;
-  children: ReactNode;
-  footer?: ReactNode;
-  size?: 'md' | 'lg';
-}) {
-  const titleId = useId();
+}: ModalProps) {
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useInsertionEffect(() => {
+    if (open && openerRef.current === null) {
+      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+  }, [open]);
+
+  const restoreOpenerFocus = useCallback(() => {
+    const opener = openerRef.current;
+    if (!opener?.isConnected) return;
+    opener.focus();
+    openerRef.current = null;
+  }, []);
 
   useEffect(() => {
     if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
+    return () => {
+      window.setTimeout(restoreOpenerFocus, 0);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onClose]);
-
-  if (!open) return null;
+  }, [open, restoreOpenerFocus]);
 
   return (
-    <div
-      className="modal-backdrop"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby={titleId}
-      onClick={(e) => {
-        if (e.target === e.currentTarget) {
-          onClose();
-        }
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
       }}
     >
-      <div className={size === 'lg' ? 'modal-panel modal-panel-lg' : 'modal-panel'}>
-        <div className="flex items-center justify-between gap-3">
-          <h2 id={titleId} className="section-title m-0">
-            {title}
-          </h2>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            aria-label="Đóng hộp thoại"
-            onClick={onClose}
-          >
-            <X size={16} />
-          </button>
-        </div>
-        <div className="mt-4">{children}</div>
-        {footer ? (
-          <div className="mt-6 flex items-center justify-end gap-2 flex-wrap">{footer}</div>
-        ) : null}
-      </div>
-    </div>
+      <DialogContent
+        aria-describedby={undefined}
+        className={cn(size === 'lg' && 'max-w-modal-lg')}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreOpenerFocus();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+        </DialogHeader>
+        <div>{children}</div>
+        {footer ? <DialogFooter>{footer}</DialogFooter> : null}
+      </DialogContent>
+    </Dialog>
   );
 }

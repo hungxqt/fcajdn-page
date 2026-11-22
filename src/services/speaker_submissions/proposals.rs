@@ -177,7 +177,9 @@ pub async fn submit_proposal(
             });
         }
         Some(crate::services::participation::normalize_reason_for_field(
-            attendee_reason.unwrap_or(""),
+            attendee_reason
+                .filter(|reason| !reason.trim().is_empty())
+                .unwrap_or("Speaker proposal attendee application"),
             &settings.registration,
             "attendee_reason",
         )?)

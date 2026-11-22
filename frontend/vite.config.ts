@@ -1,6 +1,8 @@
 import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { fileURLToPath, URL } from 'node:url';
 
 function extractHostname(rawUrl: string): string | null {
   const schemeEnd = rawUrl.indexOf('://');
@@ -34,11 +36,37 @@ function collectAllowedHosts(env: Record<string, string>): string[] | true {
   return Array.from(hosts);
 }
 
+function resolvePublicImageUrl(rawOrigin: string | undefined): string {
+  const origin = rawOrigin?.trim();
+  if (!origin) return '/brand/fcaj-danang-og.png';
+
+  const parsed = new URL(origin);
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error('VITE_PUBLIC_ORIGIN must use http:// or https://');
+  }
+  return new URL('/brand/fcaj-danang-og.png', parsed).toString();
+}
+
 export default defineConfig(({ mode }) => {
-  // Load repo-root .env so FRONTEND_URL / VITE_ALLOWED_HOSTS stay centralized.
-  const env = loadEnv(mode, '..', '');
+  // Load repo-root settings, then allow frontend-specific VITE_* overrides.
+  const env = { ...loadEnv(mode, '..', ''), ...loadEnv(mode, '.', '') };
+  const publicImageUrl = resolvePublicImageUrl(env.VITE_PUBLIC_ORIGIN);
   return {
-    plugins: [react()],
+    plugins: [
+      react(),
+      tailwindcss(),
+      {
+        name: 'public-origin-meta',
+        transformIndexHtml(html) {
+          return html.replaceAll('__PUBLIC_OG_IMAGE__', publicImageUrl);
+        },
+      },
+    ],
+    resolve: {
+      alias: {
+        '@': fileURLToPath(new URL('./src', import.meta.url)),
+      },
+    },
     server: {
       port: 5173,
       allowedHosts: collectAllowedHosts(env),
@@ -66,6 +94,8 @@ export default defineConfig(({ mode }) => {
       environment: 'jsdom',
       globals: true,
       setupFiles: ['./src/test/setup.ts'],
+      maxWorkers: 4,
+      testTimeout: 10_000,
     },
   };
 });

@@ -1764,7 +1764,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             estimated_duration_minutes: None,
             notes_to_admin: None,
             apply_as_attendee: Some(true),
-            attendee_reason: Some(VALID_REASON.into()),
+            attendee_reason: None,
             attendee_fallback_requested: None,
             attendee_fallback_reason: None,
             speaker_share_slides: None,

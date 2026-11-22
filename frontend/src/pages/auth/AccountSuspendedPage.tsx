@@ -25,28 +25,28 @@ export function AccountSuspendedPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          {isDeactivated ? 'Tài khoản đã được đóng' : 'Tài khoản tạm khóa'}
+        <h1 className="page-title text-2xl!">
+          {isDeactivated ? 'Account deactivated' : 'Account suspended'}
         </h1>
         <Alert tone="destructive" className="mt-4">
           {isDeactivated
             ? deactivatedReason ||
               navState?.reason ||
-              'Tài khoản này đã được đóng vĩnh viễn và không thể đăng nhập hoặc thực hiện thao tác.'
+              'This account has been permanently deactivated and cannot sign in or perform any actions.'
             : suspendedReason ||
-              'Tài khoản của bạn hiện đang bị tạm khóa và không thể đăng nhập hoặc thực hiện thao tác.'}
+              'Your account is currently suspended and cannot sign in or perform any actions.'}
         </Alert>
         <p className="text-sm text-muted mt-4">
           {isDeactivated
-            ? 'Việc đóng tài khoản là vĩnh viễn và không thể tự khôi phục. Bạn vẫn có thể xem các sự kiện công khai hoặc đăng nhập bằng tài khoản khác.'
-            : 'Nếu bạn cho rằng đây là nhầm lẫn, vui lòng liên hệ quản trị viên nền tảng để được hỗ trợ khôi phục.'}
+            ? 'Account deactivation is permanent and cannot be reversed. You can still view public events or sign in with another account.'
+            : 'If you think this is a mistake, contact the platform admin for help restoring access.'}
         </p>
         <div className="flex items-center gap-2 mt-6">
           <Link to="/events" className="btn btn-primary" onClick={handleClearFlags}>
-            Xem sự kiện công khai
+            View public events
           </Link>
           <Link to="/login" className="btn btn-secondary" onClick={handleClearFlags}>
-            Thử tài khoản khác
+            Try another account
           </Link>
         </div>
       </Card>

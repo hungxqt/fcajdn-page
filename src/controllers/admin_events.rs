@@ -147,6 +147,11 @@ pub struct CreateEventParams {
     #[serde(default)]
     pub venue_capacity_limit: Option<i64>,
     #[serde(default)]
+    pub registration_opens_at: Option<DateTime<FixedOffset>>,
+    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
+    #[validate(length(max = 2000))]
+    pub selection_criteria_note: Option<String>,
+    #[serde(default)]
     pub registration_closes_at: Option<DateTime<FixedOffset>>,
     #[serde(default)]
     pub cancellation_deadline: Option<DateTime<FixedOffset>>,
@@ -194,6 +199,10 @@ pub struct UpdateEventParams {
     pub venue_capacity_limit: Option<Option<i64>>,
     #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
     pub capacity_change_reason: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub registration_opens_at: Option<Option<DateTime<FixedOffset>>>,
+    #[serde(default, deserialize_with = "double_option")]
+    pub selection_criteria_note: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub registration_closes_at: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -355,7 +364,9 @@ async fn create(
             location: params.location.into_input()?,
             capacity: cap_i32,
             venue_capacity_limit,
+            registration_opens_at: params.registration_opens_at.map(utc),
             registration_closes_at: params.registration_closes_at.map(utc),
+            selection_criteria_note: params.selection_criteria_note,
             cancellation_deadline: params.cancellation_deadline.map(utc),
             speaker_id: None,
         },
@@ -363,6 +374,7 @@ async fn create(
     .await?;
 
     let event = if params.speaker_applications_enabled.is_some()
+        || params.registration_opens_at.is_some()
         || params.speaker_application_closes_at.is_some()
         || params.speaker_materials_closes_at.is_some()
         || params.max_speakers.is_some()
@@ -373,6 +385,7 @@ async fn create(
             &event.pid.to_string(),
             EventPatch {
                 speaker_applications_enabled: params.speaker_applications_enabled,
+                registration_opens_at: params.registration_opens_at.map(|d| Some(utc(d))),
                 speaker_application_closes_at: params
                     .speaker_application_closes_at
                     .map(|d| Some(utc(d))),
@@ -439,6 +452,8 @@ async fn update(
         capacity,
         venue_capacity_limit,
         capacity_change_reason: params.capacity_change_reason,
+        registration_opens_at: params.registration_opens_at.map(|o| o.map(utc)),
+        selection_criteria_note: params.selection_criteria_note,
         registration_closes_at: params.registration_closes_at.map(|o| o.map(utc)),
         cancellation_deadline: params.cancellation_deadline.map(|o| o.map(utc)),
         speaker_applications_enabled: params.speaker_applications_enabled,

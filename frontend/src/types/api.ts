@@ -109,7 +109,6 @@ export interface AvatarUploadErrorPayload {
 export type OccupationStatus = 'student' | 'working';
 export type CloudExperienceBand = 'lt_1' | '1_3' | '3_5' | 'gt_5';
 
-/** Applicant profile of the signed-in user (owner and Admin only). */
 export interface ProfileView {
   occupation_status: OccupationStatus | null;
   school_name: string | null;
@@ -118,12 +117,10 @@ export interface ProfileView {
   company_name: string | null;
   linkedin_url: string | null;
   facebook_url: string | null;
-  /** True when attendee applications and speaker proposals are accepted. */
   complete: boolean;
   missing_fields: string[];
 }
 
-/** `PATCH /api/v1/me` profile fields: absent = unchanged, empty string or null = clear. */
 export interface ProfileUpdatePayload {
   occupation_status?: OccupationStatus | null;
   school_name?: string | null;
@@ -205,7 +202,7 @@ export interface RegistrationWindowView {
   opens_at?: string | null;
   closes_at: string | null;
   is_open: boolean;
-  /** Legacy compatibility until the frontend waitlist flow is removed in Task 9. */
+  /** v1.7: full event or someone is waiting — offer the waiting list instead of API-17. */
   waitlist_available?: boolean;
 }
 
@@ -224,12 +221,10 @@ export interface ViewerParticipationView {
 
 export interface EventViewerView {
   participation: ViewerParticipationView | null;
-  /** Independent attendee and speaker sides; `participation` is the primary one. */
   attendee_participation?: ViewerParticipationView | null;
   speaker_participation?: ViewerParticipationView | null;
   can_manage: boolean;
   can_register_as_attendee?: boolean;
-  /** Legacy compatibility until the frontend waitlist flow is removed in Task 9. */
   can_join_waitlist?: boolean;
 }
 
@@ -253,6 +248,7 @@ export interface EventSummaryView {
   id: string;
   title: string;
   status: EventStatus;
+  selection_criteria_note?: string | null;
   starts_at: string;
   ends_at: string;
   timezone: string;
@@ -299,7 +295,12 @@ export interface AdminEventCapacitySummaryFields {
 
 export interface AdminEventSummaryView extends EventSummaryView, AdminEventCapacitySummaryFields {}
 
-export interface AdminEventView extends EventView, AdminEventCapacitySummaryFields {}
+export interface AdminEventView extends EventView {
+  venue_capacity_limit?: number | null;
+  general_registered_count?: number;
+  total_registered_count?: number;
+  pending_application_count?: number;
+}
 
 export interface PublicSpeakerView {
   id: string;
@@ -375,8 +376,6 @@ export interface RegistrationApplicationView {
   promoted_at?: string | null;
   promotion_mode?: PromotionMode | null;
   reviewed_at: string | null;
-  /** Never returned to the applicant (internal Admin note). */
-  review_note?: string | null;
 }
 
 export interface RegistrationView {
@@ -517,8 +516,6 @@ export interface ApplicantAttendanceBriefView {
   checked_in_count: number;
   tracked_completed_registered_count: number;
   no_show_count: number;
-  cancelled_after_approval: number;
-  admin_revoked: number;
 }
 
 export interface AdminRegistrationView {
@@ -546,8 +543,8 @@ export interface AdminRegistrationView {
 
 export interface ApproveRegistrationParams {
   review_note?: string;
-  /** Repeat after `409 confirmation_required` to approve over N or the room limit. */
-  confirm_over_limit?: boolean;
+  override_priority?: boolean;
+  override_reason?: string;
 }
 
 export type AdminRegistrationSort =
@@ -632,6 +629,7 @@ export interface SpeakerSubmissionView {
   reviewed_at: string | null;
   updated_at: string;
   attendee_fallback?: AttendeeFallbackView;
+  attendee_application_result?: 'created' | 'already_exists' | 'not_requested';
 }
 
 export type FallbackIntentStatus =
@@ -858,9 +856,9 @@ export interface EventMutationPayload {
   };
   capacity: number;
   venue_capacity_limit?: number | null;
-  capacity_change_reason?: string;
+  registration_opens_at?: string | null;
   registration_closes_at?: string | null;
-  cancellation_deadline?: string | null;
+  selection_criteria_note?: string | null;
   speaker_applications_enabled?: boolean;
   speaker_application_closes_at?: string | null;
   speaker_materials_closes_at?: string | null;
@@ -875,8 +873,8 @@ export interface SubmissionPayload {
   estimated_duration_minutes?: number | null;
   notes_to_admin?: string | null;
   speaker_share_slides?: boolean;
-  attendee_fallback_requested?: boolean;
-  attendee_fallback_reason?: string | null;
+  apply_as_attendee?: boolean;
+  attendee_reason?: string | null;
 }
 
 /** v1.7 / v1.10 API-66 item (flat structure). */

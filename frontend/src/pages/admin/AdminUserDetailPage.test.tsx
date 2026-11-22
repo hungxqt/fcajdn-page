@@ -135,22 +135,22 @@ describe('AdminUserDetailPage characterization suite', () => {
 
     expect(await screen.findByRole('heading', { name: 'Nguyễn Minh Quân' })).toBeInTheDocument();
     expect(
-      await screen.findByText(/đặt lại mật khẩu qua email đang yêu cầu chứng minh hộp thư/i),
+      await screen.findByText(/password reset by email currently requires email ownership verification/i),
     ).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 
-    const triggerBtn = screen.getAllByRole('button', { name: /Xác minh tài khoản/i })[0];
+    const triggerBtn = screen.getAllByRole('button', { name: /Verify account/i })[0];
     triggerBtn.focus();
     fireEvent.click(triggerBtn);
 
     const dialog = await screen.findByRole('dialog');
-    const reasonField = within(dialog).getByLabelText(/Lý do xác minh/i) as HTMLTextAreaElement;
+    const reasonField = within(dialog).getByLabelText(/Verification reason/i) as HTMLTextAreaElement;
     expect(document.activeElement).toBe(reasonField);
 
     // Tab trap keeps focus inside dialog
-    const confirmBtn = within(dialog).getByRole('button', { name: /Xác nhận xác minh/i });
+    const confirmBtn = within(dialog).getByRole('button', { name: /Confirm verification/i });
     const closeBtn = within(dialog).getByRole('button', {
-      name: /Đóng hộp thoại xác minh tài khoản/i,
+      name: /Close verify account dialog/i,
     });
     confirmBtn.focus();
     fireEvent.keyDown(window, { key: 'Tab' });
@@ -170,22 +170,22 @@ describe('AdminUserDetailPage characterization suite', () => {
     // Reopen, test NUL validation, then submit valid verification
     fireEvent.click(triggerBtn);
     const reopened = await screen.findByRole('dialog');
-    fireEvent.change(within(reopened).getByLabelText(/Lý do xác minh/i), {
+    fireEvent.change(within(reopened).getByLabelText(/Verification reason/i), {
       target: { value: 'bad\0reason' },
     });
-    fireEvent.click(within(reopened).getByRole('button', { name: /Xác nhận xác minh/i }));
-    expect(within(reopened).getByText('Lý do chứa ký tự không hợp lệ.')).toBeInTheDocument();
+    fireEvent.click(within(reopened).getByRole('button', { name: /Confirm verification/i }));
+    expect(within(reopened).getByText('The reason contains an invalid character.')).toBeInTheDocument();
 
-    fireEvent.change(within(reopened).getByLabelText(/Lý do xác minh/i), {
+    fireEvent.change(within(reopened).getByLabelText(/Verification reason/i), {
       target: { value: '  Đối chiếu CCCD hợp lệ  ' },
     });
-    fireEvent.click(within(reopened).getByRole('button', { name: /Xác nhận xác minh/i }));
+    fireEvent.click(within(reopened).getByRole('button', { name: /Confirm verification/i }));
 
     await waitFor(() => {
       expect(verifyBodies).toEqual([{ confirm: true, reason: 'Đối chiếu CCCD hợp lệ' }]);
     });
-    expect(await screen.findByText(/Đã xác minh tài khoản cho Nguyễn Minh Quân/i)).toBeInTheDocument();
-    expect(screen.getByText('Đã xác minh tài khoản')).toBeInTheDocument();
+    expect(await screen.findByText(/Verified account for Nguyễn Minh Quân/i)).toBeInTheDocument();
+    expect(screen.getByText('Account verified')).toBeInTheDocument();
   });
 
   it('handles role updates, mandatory suspend reason modal, and reactivation', async () => {
@@ -258,37 +258,37 @@ describe('AdminUserDetailPage characterization suite', () => {
     );
 
     const roleSelect = (await screen.findByLabelText(
-      'Vai trò của Nguyễn Minh Quân',
+      'Role for Nguyễn Minh Quân',
     )) as HTMLSelectElement;
     expect(roleSelect.value).toBe('user');
 
     // Change role to admin and back to user
     fireEvent.change(roleSelect, { target: { value: 'admin' } });
     expect(
-      await screen.findByText(/Đã đổi vai trò của Nguyễn Minh Quân thành Admin/i),
+      await screen.findByText(/Changed role for Nguyễn Minh Quân to Admin/i),
     ).toBeInTheDocument();
     fireEvent.change(roleSelect, { target: { value: 'user' } });
     expect(
-      await screen.findByText(/Đã đổi vai trò của Nguyễn Minh Quân thành User/i),
+      await screen.findByText(/Changed role for Nguyễn Minh Quân to User/i),
     ).toBeInTheDocument();
 
     // Suspend requires non-empty reason
-    fireEvent.click(screen.getByRole('button', { name: 'Khóa tài khoản' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Suspend account' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận khóa' }));
-    expect(within(dialog).getByText('Vui lòng nhập lý do khóa tài khoản.')).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm suspension' }));
+    expect(within(dialog).getByText('Enter a reason for suspending the account.')).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText(/Lý do tạm khóa tài khoản/i), {
+    fireEvent.change(within(dialog).getByLabelText(/Suspension reason/i), {
       target: { value: 'Vi phạm nội quy' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Xác nhận khóa' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm suspension' }));
 
-    expect(await screen.findByText('Tạm khóa')).toBeInTheDocument();
-    expect(screen.getByText('Lý do: Vi phạm nội quy')).toBeInTheDocument();
+    expect(await screen.findByText('Suspended')).toBeInTheDocument();
+    expect(screen.getByText('Reason: Vi phạm nội quy')).toBeInTheDocument();
 
     // Reactivate
-    fireEvent.click(screen.getByRole('button', { name: 'Mở khóa tài khoản' }));
-    expect(await screen.findByText('Đang hoạt động')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate account' }));
+    expect(await screen.findByText('Active')).toBeInTheDocument();
     expect(calls).toEqual([
       'role:admin',
       'role:user',
