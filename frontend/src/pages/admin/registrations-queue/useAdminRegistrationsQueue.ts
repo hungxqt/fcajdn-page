@@ -57,6 +57,7 @@ export function useAdminRegistrationsQueue() {
   const [approvingId, setApprovingId] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [overLimitItem, setOverLimitItem] = useState<AdminRegistrationView | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const reqIdRef = useRef(0);
 
@@ -119,18 +120,24 @@ export function useAdminRegistrationsQueue() {
     setSearchParams(next);
   };
 
-  const handleQuickApprove = async (item: AdminRegistrationView) => {
+  const handleQuickApprove = async (item: AdminRegistrationView, confirmOverLimit = false) => {
     setApprovingId(item.id);
     setActionError(null);
     setActionSuccess(null);
     try {
       await apiFetch<AdminRegistrationView>(`/api/v1/admin/registrations/${encodeURIComponent(item.id)}/approve`, {
         method: 'POST',
-        body: { confirm_over_limit: false },
+        body: { confirm_over_limit: confirmOverLimit },
       });
+      setOverLimitItem(null);
       setActionSuccess(`Approved the attendance application from ${item.applicant.name} for event "${item.event.title}".`);
       await load();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 409 && err.code === 'confirmation_required') {
+        setOverLimitItem(item);
+        return;
+      }
+      setOverLimitItem(null);
       setActionError(getFriendlyErrorMessage(err));
       if (err instanceof ApiError && (err.status === 409 || err.status === 404)) await load();
     } finally {
@@ -144,7 +151,7 @@ export function useAdminRegistrationsQueue() {
 
   return {
     user, eventIdParam, status, sort, occupation, experienceBand, hasLinks, searchInput, setSearchInput, result, loading,
-    loadError, approvingId, actionSuccess, actionError, nowMs, load, updateParam,
+    loadError, approvingId, overLimitItem, setOverLimitItem, actionSuccess, actionError, nowMs, load, updateParam,
     handleQuickApprove, filteredEventTitle,
   };
 }
