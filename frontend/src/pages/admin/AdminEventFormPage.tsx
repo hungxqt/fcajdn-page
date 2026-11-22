@@ -599,7 +599,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
           <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
             <TextInput
-              id="ev-reg-close"
+              id="ev-reg-open"
               type="datetime-local"
               step="any"
               label="Registration opens (optional)"

@@ -37,4 +37,18 @@ describe('AdminEventFormPage edit mode', () => {
     expect(urls.some((url) => url.endsWith('/api/v1/admin/events/edit-event'))).toBe(true);
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+
+  it('gives the registration opening and deadline inputs distinct ids and labels', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      new Response(JSON.stringify(event), { status: 200, headers: { 'Content-Type': 'application/json' } }));
+    const { container } = render(<MemoryRouter initialEntries={['/admin/events/edit-event/edit']}><Routes>
+      <Route path="/admin/events/:eventId/edit" element={<AdminEventFormPage mode="edit" />} />
+    </Routes></MemoryRouter>);
+    const opens = await screen.findByLabelText(/Registration opens/);
+    const closes = screen.getByLabelText(/Registration deadline/);
+    expect(opens).not.toBe(closes);
+    expect(opens.id).not.toBe(closes.id);
+    const ids = Array.from(container.querySelectorAll('[id]')).map((node) => node.id);
+    expect(ids.filter((id, index) => ids.indexOf(id) !== index)).toEqual([]);
+  });
 });
