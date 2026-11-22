@@ -150,7 +150,6 @@ impl Hooks for App {
     fn register_tasks(tasks: &mut Tasks) {
         tasks.register(tasks::backfill_event_tickets::BackfillEventTickets);
         tasks.register(tasks::enqueue_event_reminders::EnqueueEventReminders);
-        tasks.register(tasks::stalled_pending_alert::StalledPendingAlert);
         tasks.register(tasks::enqueue_finalize_reminders::EnqueueFinalizeReminders);
         // tasks-inject (do not remove)
         tasks.register(tasks::create_admin::CreateAdmin);

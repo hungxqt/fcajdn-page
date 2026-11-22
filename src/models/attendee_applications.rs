@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use loco_rs::prelude::*;
 use sea_orm::{
     prelude::DateTimeWithTimeZone, DatabaseTransaction, DbBackend, FromQueryResult, QueryOrder,
-    QuerySelect, Statement, Value,
+    QuerySelect, Statement,
 };
 use uuid::Uuid;
 
@@ -184,22 +184,13 @@ pub struct PendingQueueMetrics {
 }
 
 /// Detailed live pending queue breakdown distinguishing general vs targeted extra-slot pending
-/// applications and stalled count (`FR-FAIR-03`, `FR-FAIR-05`).
+/// applications (`FR-FAIR-03`, `FR-FAIR-05`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PendingQueueBreakdown {
     pub pending_application_count: i64,
     pub general_pending_count: i64,
     pub targeted_pending_count: i64,
-    pub stalled_pending_count: i64,
     pub pending_oldest_age_secs: i64,
-}
-
-/// Per-event stalled pending metrics (`API-30`, `API-66`, `API-85`; always `0` / `None` on
-/// started, `completed`, or `cancelled` events per `FR-FAIR-05`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EventStalledPendingStats {
-    pub stalled_pending_count: i64,
-    pub oldest_pending_age_seconds: Option<i64>,
 }
 
 /// Compute `pending_since` from the application submission time for pending attendees.
@@ -483,31 +474,24 @@ impl Model {
     }
 
     /// Live pending queue breakdown separating `general` vs `targeted_extra` pending applications
-    /// and counting stalled rows (`age >= threshold_hours`) across upcoming `published` events
-    /// (`e.starts_at > now()`) and `active` users (`FR-FAIR-03`, `FR-FAIR-05`).
+    /// across upcoming `published` events (`e.starts_at > now()`) and `active` users (`FR-FAIR-03`, `FR-FAIR-05`).
     pub async fn pending_queue_breakdown<C: ConnectionTrait>(
         db: &C,
-        threshold_hours: i64,
     ) -> ModelResult<PendingQueueBreakdown> {
         #[derive(Debug, FromQueryResult)]
         struct BreakdownRow {
             pending_application_count: i64,
             general_pending_count: i64,
             targeted_pending_count: i64,
-            stalled_pending_count: i64,
             pending_oldest_age_secs: i64,
         }
 
-        let threshold_secs = threshold_hours.max(1).saturating_mul(3600);
         let row = BreakdownRow::find_by_statement(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT
                COUNT(*) AS pending_application_count,
                COUNT(*) AS general_pending_count,
                0::bigint AS targeted_pending_count,
-               COUNT(*) FILTER (
-                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.submitted_at, ep.registered_at)))::bigint >= $1
-               ) AS stalled_pending_count,
                GREATEST(
                  COALESCE(
                    EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.submitted_at, ep.registered_at))))::bigint,
@@ -524,7 +508,7 @@ impl Model {
                AND e.status = 'published'
                AND e.starts_at > now()
                AND u.status = 'active'",
-            vec![threshold_secs.into()],
+            vec![],
         ))
         .one(db)
         .await?
@@ -534,69 +518,8 @@ impl Model {
             pending_application_count: row.pending_application_count,
             general_pending_count: row.general_pending_count,
             targeted_pending_count: row.targeted_pending_count,
-            stalled_pending_count: row.stalled_pending_count,
             pending_oldest_age_secs: row.pending_oldest_age_secs,
         })
-    }
-
-    /// Batch compute `(stalled_pending_count, oldest_pending_age_seconds)` keyed by `event_id`
-    /// (`API-30`, `API-66`, `API-85`). Started, `completed`, and `cancelled` events are excluded
-    /// by `e.status = 'published' AND e.starts_at > now()`, so they default to `(0, None)`.
-    pub async fn stalled_pending_stats_by_event_ids<C: ConnectionTrait>(
-        db: &C,
-        event_ids: &[i64],
-        threshold_hours: i64,
-    ) -> ModelResult<HashMap<i64, EventStalledPendingStats>> {
-        #[derive(Debug, FromQueryResult)]
-        struct StatRow {
-            event_id: i64,
-            stalled_pending_count: i64,
-            oldest_pending_age_seconds: Option<i64>,
-        }
-
-        if event_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let threshold_secs = threshold_hours.max(1).saturating_mul(3600);
-        let rows = StatRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT
-               ep.event_id,
-               COUNT(*) FILTER (
-                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.submitted_at, ep.registered_at)))::bigint >= $2
-               ) AS stalled_pending_count,
-               GREATEST(
-                 EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.submitted_at, ep.registered_at))))::bigint,
-                 0
-               ) AS oldest_pending_age_seconds
-             FROM event_participations ep
-             JOIN events e ON e.id = ep.event_id
-             JOIN users u ON u.id = ep.user_id
-             LEFT JOIN attendee_applications a ON a.participation_id = ep.id
-             WHERE ep.event_id = ANY($1::bigint[])
-               AND ep.participation_type = 'attendee'
-               AND ep.status = 'pending'
-               AND e.status = 'published'
-               AND e.starts_at > now()
-               AND u.status = 'active'
-             GROUP BY ep.event_id",
-            vec![Value::from(event_ids.to_vec()), threshold_secs.into()],
-        ))
-        .all(db)
-        .await?;
-
-        Ok(rows
-            .into_iter()
-            .map(|r| {
-                (
-                    r.event_id,
-                    EventStalledPendingStats {
-                        stalled_pending_count: r.stalled_pending_count,
-                        oldest_pending_age_seconds: r.oldest_pending_age_seconds,
-                    },
-                )
-            })
-            .collect())
     }
 
     /// Insert a new `attendee_applications` row for an existing `attendee` participation.

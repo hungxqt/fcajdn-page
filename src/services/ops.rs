@@ -3,19 +3,13 @@
 
 use std::{sync::Arc, time::Duration};
 
-use chrono::Utc;
 use loco_rs::{config::QueueConfig, environment::Environment, prelude::*};
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
-    QuerySelect, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
 };
 use serde::Serialize;
 
-use crate::{
-    models::{attendee_applications, events, outbox_events},
-    services::{begin_locking_tx, outbox},
-    settings::AppSettings,
-};
+use crate::{models::attendee_applications, settings::AppSettings};
 
 /// Bounded 1-connection pool targeting `QUEUE_URL` (`app_queue`) so `API-101` / `ops_report`
 /// reads `loco_queue.pg_loco_queue` without opening a transient TCP/SCRAM session per call
@@ -81,7 +75,6 @@ pub struct OpsSnapshot {
     pub active_participation_duplicates: i64,
     pub pending_application_count: i64,
     pub pending_oldest_age_secs: i64,
-    pub stalled_pending_count: i64,
     pub submission_files_stale_pending: i64,
     pub submission_files_unpurged_1h: i64,
     pub submission_files_unpurged_24h: i64,
@@ -447,11 +440,7 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     let settings = AppSettings::get(ctx)?;
     let queue = collect_queue_metrics(ctx).await?;
     let attendee_inv = attendee_applications::Model::reconcile_invariants(&ctx.db).await?;
-    let pending_breakdown = attendee_applications::Model::pending_queue_breakdown(
-        &ctx.db,
-        settings.participation.pending_review_threshold_hours,
-    )
-    .await?;
+    let pending_breakdown = attendee_applications::Model::pending_queue_breakdown(&ctx.db).await?;
     let storage_metrics = collect_storage_cleanup_metrics(
         ctx,
         settings.submission_files.pending_upload_grace_seconds,
@@ -487,7 +476,6 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         active_participation_duplicates: attendee_inv.active_participation_duplicates,
         pending_application_count: pending_breakdown.pending_application_count,
         pending_oldest_age_secs: pending_breakdown.pending_oldest_age_secs,
-        stalled_pending_count: pending_breakdown.stalled_pending_count,
         submission_files_stale_pending: storage_metrics.submission_files_stale_pending,
         submission_files_unpurged_1h: storage_metrics.submission_files_unpurged_1h,
         submission_files_unpurged_24h: storage_metrics.submission_files_unpurged_24h,
@@ -498,112 +486,4 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         event_banners_retired_unpurged_1h: storage_metrics.event_banners_retired_unpurged_1h,
         event_banners_retired_unpurged_24h: storage_metrics.event_banners_retired_unpurged_24h,
     })
-}
-
-/// Scan upcoming `published` events (`starts_at > now()`) with stalled pending applications
-/// (`age >= pending_review_threshold_hours`) and emit `admin.stalled_pending_alert` outbox rows
-/// deduplicated per `(event_id, cooldown_bucket)` (`design 5.13.4`, `10.20.2`).
-///
-/// Returns `(events_with_stalled, alerts_emitted)`.
-///
-/// # Errors
-/// Database or settings errors.
-pub async fn emit_stalled_pending_alerts(
-    ctx: &AppContext,
-    dry_run: bool,
-) -> Result<(usize, usize)> {
-    let settings = AppSettings::get(ctx)?;
-    let threshold_secs = settings.participation.pending_review_threshold_seconds();
-    let cooldown_hours = settings.ops.stalled_alert_cooldown_hours;
-    const BATCH_SIZE: i64 = 100;
-    let batch_size = BATCH_SIZE;
-    let bucket =
-        outbox_events::stalled_alert_cooldown_bucket(Utc::now().timestamp(), cooldown_hours);
-
-    let rows = ctx
-        .db
-        .query_all_raw(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            r"SELECT e.id
-  FROM events e
- WHERE e.status = 'published'
-   AND e.starts_at > now()
-   AND EXISTS (
-     SELECT 1
-       FROM event_participations ep
-       JOIN users u ON u.id = ep.user_id
-       LEFT JOIN attendee_applications a ON a.participation_id = ep.id
-      WHERE ep.event_id = e.id
-        AND ep.participation_type = 'attendee'
-        AND ep.status = 'pending'
-        AND u.status = 'active'
-        AND EXTRACT(EPOCH FROM (now() - COALESCE(a.promoted_at, a.submitted_at, ep.registered_at)))::bigint >= $1::bigint
-   )
- ORDER BY e.id ASC
- LIMIT $2::bigint",
-            vec![threshold_secs.into(), batch_size.into()],
-        ))
-        .await?;
-
-    let candidate_ids: Vec<i64> = rows
-        .iter()
-        .map(|r| r.try_get::<i64>("", "id"))
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-
-    if dry_run || candidate_ids.is_empty() {
-        return Ok((candidate_ids.len(), 0));
-    }
-
-    let mut emitted = 0_usize;
-    for event_id in &candidate_ids {
-        let step: std::result::Result<Option<i64>, crate::errors::AppError> = async {
-            let tx = begin_locking_tx(&ctx.db).await?;
-            let Some(event) = events::Entity::find_by_id(*event_id)
-                .lock_exclusive()
-                .one(&tx)
-                .await?
-            else {
-                return Ok(None);
-            };
-            if !event.is_live_published(Utc::now()) {
-                return Ok(None);
-            }
-            let stats_map = attendee_applications::Model::stalled_pending_stats_by_event_ids(
-                &tx,
-                &[event.id],
-                settings.participation.pending_review_threshold_hours,
-            )
-            .await?;
-            if stats_map
-                .get(&event.id)
-                .map_or(0, |s| s.stalled_pending_count)
-                <= 0
-            {
-                return Ok(None);
-            }
-            let ob_id =
-                outbox::insert_admin_stalled_pending_alert(&tx, event.id, event.pid, bucket)
-                    .await?;
-            tx.commit().await?;
-            Ok(ob_id)
-        }
-        .await;
-
-        match step {
-            Ok(Some(outbox_id)) => {
-                emitted += 1;
-                outbox::enqueue_after_commit(ctx, outbox_id).await;
-            }
-            Ok(None) => {}
-            Err(err) => {
-                tracing::warn!(
-                    event_id = *event_id,
-                    error_code = err.code(),
-                    "stalled pending alert emission skipped on lock/tx contention"
-                );
-            }
-        }
-    }
-
-    Ok((candidate_ids.len(), emitted))
 }

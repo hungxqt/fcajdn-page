@@ -123,10 +123,6 @@ scheduler:
     purge_history:
       run: "purge_history"
       schedule: "0 0 3 * * * *"
-    stalled_pending_alert:
-      run: "stalled_pending_alert"
-      schedule: "0 */5 * * * * *"
-      output: silent
 
 # Application settings (deserialized into src/settings.rs::AppSettings).
 settings:
@@ -190,8 +186,6 @@ settings:
   participation:
     pending_review_threshold_hours: 48
     max_venue_capacity: 100000
-  ops:
-    stalled_alert_cooldown_hours: 24
   avatars:
     enabled: true
     max_size_bytes: 2097152
