@@ -6,7 +6,7 @@
 //!   is proven blocked (`pg_blocking_pids`), the holder mutates and commits, and the call must
 //!   decide from the committed row.
 //! * **Randomised.** Calls are released together by one `Barrier`, each on its own task and pool
-//!   connection (`max_connections: 25`, `acquire_timeout` 10 s, `lock_timeout` 3 s).
+//!   connection (`max_connections: 25`, `acquire_timeout` 60 s, `lock_timeout` 3 s).
 //!
 //! The 19.3.1 counter invariant and 19.3.6 cross-table reconciliation report are checked after
 //! every scenario.
