@@ -1,1 +1,0 @@
-Đã vào danh sách chờ: {{ event.title }}

@@ -247,7 +247,12 @@ pub async fn submit_proposal(
         "speaker proposal submitted"
     );
 
-    Ok((submission, participation, event, attendee_application_result))
+    Ok((
+        submission,
+        participation,
+        event,
+        attendee_application_result,
+    ))
 }
 
 /// Edit a pending proposal by its applicant (API-24).
