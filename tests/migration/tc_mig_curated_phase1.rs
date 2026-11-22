@@ -668,7 +668,7 @@ async fn tc_curated_allowlists_columns_and_profile_constraints() {
         // attendee_applications: admin_added has no speaker submission; unknown sources fail.
         db.execute_unprepared(
             "INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, source_type, \
-             rejection_notified_at) VALUES (gen_random_uuid(), 1, 'attendee', 'Thêm thủ công bởi Ban tổ chức', \
+             rejection_notified_at) VALUES (gen_random_uuid(), 1, 'attendee', 'Manually added by an organizer', \
              'admin_added', now())",
         )
         .await

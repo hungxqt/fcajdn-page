@@ -181,14 +181,14 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         errs.push(
             "starts_at",
             "starts_in_past",
-            "Thời gian bắt đầu phải ở tương lai.",
+            "The start time must be in the future.",
         );
     }
     if p.venue_capacity_limit.is_some_and(|v| v < 1) {
         errs.push(
             "venue_capacity_limit",
             "range",
-            "Trần sức chứa địa điểm phải từ 1 trở lên.",
+            "The venue capacity limit must be at least 1.",
         );
     }
     if p.selection_criteria_note
@@ -219,7 +219,7 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     check_location(&mut errs, &location);
     errs.finish()?;
 
-    let global_max = settings.waitlist.max_venue_capacity;
+    let global_max = settings.participation.max_venue_capacity;
     if let Some(v) = p.venue_capacity_limit {
         if v > global_max {
             return Err(AppError::CapacityExceedsVenueLimit {
@@ -232,7 +232,7 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         }
     }
     let effective_venue_limit = settings
-        .waitlist
+        .participation
         .effective_venue_limit(p.venue_capacity_limit);
     if p.capacity > effective_venue_limit {
         return Err(AppError::CapacityExceedsVenueLimit {
@@ -333,7 +333,8 @@ pub async fn apply_capacity_adjustment_in_tx(
 
     let mut am = event.into_active_model();
     am.capacity = Set(new_capacity);
-    am.venue_capacity_limit = Set(new_venue_limit.unwrap_or(settings.waitlist.max_venue_capacity));
+    am.venue_capacity_limit =
+        Set(new_venue_limit.unwrap_or(settings.participation.max_venue_capacity));
     let updated_event = am.update(tx).await?;
 
     // Capacity is advisory in the curated model: nothing is ever promoted automatically (`INV-06`).
@@ -469,7 +470,7 @@ pub async fn update(
         errs.push(
             "starts_at",
             "starts_in_past",
-            "Thời gian bắt đầu phải ở tương lai.",
+            "The start time must be in the future.",
         );
     }
     check_times(
@@ -492,14 +493,14 @@ pub async fn update(
         errs.push(
             "speaker_application_closes_at",
             "deadline_after_start",
-            "Mốc đóng nhận đề xuất không được sau thời gian bắt đầu.",
+            "The proposal closing time must not be after the event start time.",
         );
     }
     if speaker_materials_closes_at.is_some_and(|d| d > starts_at) {
         errs.push(
             "speaker_materials_closes_at",
             "deadline_after_start",
-            "Mốc đóng nộp tài liệu không được sau thời gian bắt đầu.",
+            "The materials deadline must not be after the event start time.",
         );
     }
     if let Some(Some(max)) = patch.max_speakers {
@@ -507,7 +508,7 @@ pub async fn update(
             errs.push(
                 "max_speakers",
                 "out_of_range",
-                "Giới hạn số diễn giả phải từ 1 đến 1000.",
+                "The speaker limit must be between 1 and 1,000.",
             );
         }
     }
@@ -562,7 +563,8 @@ pub async fn update(
         am.timezone = Set(timezone);
     }
     am.capacity = Set(new_capacity);
-    am.venue_capacity_limit = Set(new_venue_limit.unwrap_or(settings.waitlist.max_venue_capacity));
+    am.venue_capacity_limit =
+        Set(new_venue_limit.unwrap_or(settings.participation.max_venue_capacity));
     am.starts_at = Set(starts_at.fixed_offset());
     am.ends_at = Set(ends_at.fixed_offset());
     am.registration_closes_at = Set(registration_closes_at.map(|d| d.fixed_offset()));
@@ -725,7 +727,7 @@ async fn publish_tx(
         errs.push(
             "starts_at",
             "starts_in_past",
-            "Thời gian bắt đầu phải ở tương lai.",
+            "The start time must be in the future.",
         );
     }
     if g.event
@@ -735,7 +737,7 @@ async fn publish_tx(
         errs.push(
             "registration_closes_at",
             "registration_closes_in_past",
-            "Mốc đóng đăng ký đã qua.",
+            "The registration deadline has passed.",
         );
     }
     errs.finish()?;

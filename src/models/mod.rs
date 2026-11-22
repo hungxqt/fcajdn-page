@@ -12,7 +12,6 @@ pub mod event_check_ins;
 pub mod event_extra_slot_allocations;
 pub mod event_feedbacks;
 pub mod event_participations;
-pub mod event_registrations;
 pub mod event_tickets;
 pub mod events;
 pub mod notification_preferences;

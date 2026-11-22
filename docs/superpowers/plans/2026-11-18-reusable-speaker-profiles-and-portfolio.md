@@ -1,5 +1,7 @@
 # Reusable Speaker Profile Defaults, Public Program Avatars (`Q61`), `Q45` Active-Speaker Filter & Speaker Portfolio Implementation Plan
 
+> **Dependency reconciliation (2026-11-22):** The curated-registration plan owns `users.linkedin_url` as `VARCHAR(512)` with HTTPS validation. This plan must not add or redefine that column. Before implementation, reuse the curated profile field and its validation in `PATCH /api/v1/me`; retain this plan's `headline`, `default_speaker_bio`, `github_url`, and `website_url` additions only if still approved. The curated profile gate requires occupation, school, cloud experience, job title, and social links; these fields share the same `users` row and update endpoint. The curated-registration rollout must complete first so generated entities and migrations reflect the final schema.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 >
 > **Execution boundary:** This document is a plan only. Do not implement code, run migrations, install dependencies, commit, or deploy until the user reviews this plan and explicitly authorizes execution. Resolve available equivalents of the template's skill names when implementation is requested. Do not modify `docs/SYSTEM_DESIGN.md`, `install.ps1`, or `docs/superpowers/2026-11-17-feature-recommendations.md` during planning.

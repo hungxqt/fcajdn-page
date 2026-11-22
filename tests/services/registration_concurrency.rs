@@ -1666,7 +1666,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
         .await;
 
     // 1. u0 has pending speaker submission -> attendee apply gets ParticipationConflict(speaker, submission_id)
-    let (sub0, _, _, _) = speaker_submissions::submit_proposal(
+    let (sub0, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[0],
         &pid,
@@ -1679,8 +1679,6 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: None,
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
@@ -1697,7 +1695,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     let (part1, _, _) = registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
         .await
         .unwrap();
-    let (sub1, _, _, submit1) = speaker_submissions::submit_proposal(
+    let (sub1, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[1],
         &pid,
@@ -1710,8 +1708,6 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: Some(true),
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
@@ -1719,10 +1715,15 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     .expect("pending attendee and speaker rows coexist");
     assert_eq!(part1.status, "pending");
     assert_eq!(sub1.topic_title, "Talk idea");
-    assert_eq!(submit1.attendee_application_result, Some("already_exists"));
+    assert!(matches!(
+        registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
+            .await
+            .expect_err("the existing attendee application remains independent"),
+        AppError::AlreadyApplied { .. }
+    ));
 
     // 3. u2 speaker is rejected -> attendee apply succeeds!
-    let (sub2, _, _, _) = speaker_submissions::submit_proposal(
+    let (sub2, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[2],
         &pid,
@@ -1735,8 +1736,6 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: None,
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
@@ -1752,7 +1751,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     assert_eq!(ev2.approved_speaker_count, 0);
 
     // 4. One submit request creates a pending speaker and attendee application atomically.
-    let (_, _, _, both_result) = speaker_submissions::submit_proposal(
+    let (_, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[3],
         &pid,
@@ -1765,14 +1764,11 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: Some(true),
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
     .await
     .unwrap();
-    assert_eq!(both_result.attendee_application_result, Some("created"));
     let duplicate = registrations::apply(&w.ctx, &users[3], &pid, VALID_REASON)
         .await
         .expect_err("the atomic speaker submit also inserted the attendee row");

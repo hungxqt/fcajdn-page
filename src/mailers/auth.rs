@@ -160,7 +160,7 @@ mod tests {
             notifications: NotificationSettings::default(),
             submission_files: Default::default(),
             registration: Default::default(),
-            waitlist: Default::default(),
+            participation: Default::default(),
             ops: Default::default(),
             avatars: Default::default(),
             event_banners: Default::default(),

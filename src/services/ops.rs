@@ -79,15 +79,9 @@ pub struct OpsSnapshot {
     pub attendee_decision_mismatch: i64,
     pub attendee_self_review: i64,
     pub active_participation_duplicates: i64,
-    pub waitlisted_with_active_conflict: i64,
-    pub waitlisted_without_application: i64,
-    pub orphan_requested_fallbacks: i64,
-    pub activated_fallback_mismatch: i64,
-    pub waitlist_promotion_stall: i64,
     pub pending_application_count: i64,
     pub pending_oldest_age_secs: i64,
     pub stalled_pending_count: i64,
-    pub v110_capacity_invariant_drift: i64,
     pub submission_files_stale_pending: i64,
     pub submission_files_unpurged_1h: i64,
     pub submission_files_unpurged_24h: i64,
@@ -175,21 +169,6 @@ impl OpsSnapshot {
         }
         if self.active_participation_duplicates > 0 {
             list.push("active_participation_duplicates_gt_0");
-        }
-        if self.v110_capacity_invariant_drift > 0 {
-            list.push("v110_capacity_invariant_drift_gt_0");
-        }
-        if self.waitlisted_with_active_conflict > 0 {
-            list.push("waitlisted_with_active_conflict_gt_0");
-        }
-        if self.waitlisted_without_application > 0 {
-            list.push("waitlisted_without_application_gt_0");
-        }
-        if self.orphan_requested_fallbacks > 0 {
-            list.push("orphan_requested_fallbacks_gt_0");
-        }
-        if self.activated_fallback_mismatch > 0 {
-            list.push("activated_fallback_mismatch_gt_0");
         }
         if self.submission_files_stale_pending > 0 {
             list.push("submission_files_stale_pending_gt_0");
@@ -283,15 +262,6 @@ async fn collect_queue_metrics(ctx: &AppContext) -> Result<QueueMetrics> {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-struct WaitlistOpsMetrics {
-    waitlisted_with_active_conflict: i64,
-    waitlisted_without_application: i64,
-    orphan_requested_fallbacks: i64,
-    activated_fallback_mismatch: i64,
-    waitlist_promotion_stall: i64,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
 struct StorageCleanupMetrics {
     submission_files_stale_pending: i64,
     submission_files_unpurged_1h: i64,
@@ -314,100 +284,6 @@ async fn table_exists<C: ConnectionTrait>(db: &C, qualified_name: &str) -> Resul
         .await?
         .ok_or_else(|| Error::string("to_regclass query returned no row"))?;
     row.try_get::<bool>("", "exists").map_err(Into::into)
-}
-
-async fn collect_waitlist_ops_metrics(ctx: &AppContext) -> Result<WaitlistOpsMetrics> {
-    if !table_exists(&ctx.db, "public.speaker_submission_fallbacks").await? {
-        return Ok(WaitlistOpsMetrics::default());
-    }
-    let has_extra_slots = table_exists(&ctx.db, "public.event_extra_slot_allocations").await?;
-    let has_two_ledger = table_exists(&ctx.db, "public.events").await?;
-    let _ = has_two_ledger;
-    let stall_sql = if has_extra_slots {
-        "(SELECT COUNT(*) FROM events e
-           WHERE e.status = 'published' AND e.starts_at > now()
-             AND e.capacity - e.general_registered_count - (
-                   SELECT COUNT(*) FROM event_participations p
-                     JOIN users u ON u.id = p.user_id
-                    WHERE p.event_id = e.id
-                      AND p.participation_type = 'attendee'
-                      AND p.status = 'pending'
-                      AND u.status = 'active'
-                      AND NOT EXISTS (
-                        SELECT 1 FROM event_extra_slot_allocations esa
-                         WHERE esa.participation_id = p.id
-                           AND esa.status IN ('allocated', 'consumed')
-                      )
-                 ) > 0
-             AND EXISTS (
-                   SELECT 1 FROM event_participations p
-                     JOIN users u ON u.id = p.user_id
-                    WHERE p.event_id = e.id
-                      AND p.participation_type = 'attendee'
-                      AND p.status = 'waitlisted'
-                      AND u.status = 'active'
-                 ))"
-    } else {
-        "(SELECT COUNT(*) FROM events e
-           WHERE e.status = 'published' AND e.starts_at > now()
-             AND e.capacity - e.registered_count - (
-                   SELECT COUNT(*) FROM event_participations p
-                     JOIN users u ON u.id = p.user_id
-                    WHERE p.event_id = e.id
-                      AND p.participation_type = 'attendee'
-                      AND p.status = 'pending'
-                      AND u.status = 'active'
-                 ) > 0
-             AND EXISTS (
-                   SELECT 1 FROM event_participations p
-                     JOIN users u ON u.id = p.user_id
-                    WHERE p.event_id = e.id
-                      AND p.participation_type = 'attendee'
-                      AND p.status = 'waitlisted'
-                      AND u.status = 'active'
-                 ))"
-    };
-
-    let sql = format!(
-        "SELECT
-           (SELECT COUNT(*) FROM event_participations p
-             WHERE p.status = 'waitlisted'
-               AND EXISTS (
-                 SELECT 1 FROM event_participations p2
-                  WHERE p2.event_id = p.event_id
-                    AND p2.user_id = p.user_id
-                    AND p2.id <> p.id
-                    AND p2.status IN ('registered', 'pending', 'waitlisted', 'approved', 'revision_requested')
-               )) AS waitlisted_with_active_conflict,
-           (SELECT COUNT(*) FROM event_participations p
-              LEFT JOIN attendee_applications a ON a.participation_id = p.id
-             WHERE p.participation_type = 'attendee'
-               AND p.status = 'waitlisted'
-               AND (a.id IS NULL OR a.waitlisted_at IS NULL)) AS waitlisted_without_application,
-           (SELECT COUNT(*) FROM speaker_submission_fallbacks f
-              JOIN speaker_submissions s ON s.id = f.submission_id
-              JOIN event_participations p ON p.id = s.participation_id
-             WHERE f.intent_status = 'requested'
-               AND p.status NOT IN ('pending', 'revision_requested')) AS orphan_requested_fallbacks,
-           (SELECT COUNT(*) FROM speaker_submission_fallbacks f
-              LEFT JOIN attendee_applications a ON a.participation_id = f.activated_participation_id
-             WHERE f.intent_status = 'activated'
-               AND (
-                 a.id IS NULL
-                 OR a.source_speaker_submission_id IS DISTINCT FROM f.submission_id
-                 OR a.source_type <> 'speaker_fallback'
-               )) AS activated_fallback_mismatch,
-           {stall_sql} AS waitlist_promotion_stall"
-    );
-
-    let row = query_one_row(&ctx.db, &sql).await?;
-    Ok(WaitlistOpsMetrics {
-        waitlisted_with_active_conflict: col_i64(&row, "waitlisted_with_active_conflict")?,
-        waitlisted_without_application: col_i64(&row, "waitlisted_without_application")?,
-        orphan_requested_fallbacks: col_i64(&row, "orphan_requested_fallbacks")?,
-        activated_fallback_mismatch: col_i64(&row, "activated_fallback_mismatch")?,
-        waitlist_promotion_stall: col_i64(&row, "waitlist_promotion_stall")?,
-    })
 }
 
 async fn collect_storage_cleanup_metrics(
@@ -573,17 +449,9 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     let attendee_inv = attendee_applications::Model::reconcile_invariants(&ctx.db).await?;
     let pending_breakdown = attendee_applications::Model::pending_queue_breakdown(
         &ctx.db,
-        settings.waitlist.pending_review_threshold_hours,
+        settings.participation.pending_review_threshold_hours,
     )
     .await?;
-    let v110_inv = events::Model::reconcile_v110_invariants(&ctx.db).await?;
-    let v110_drift = v110_inv.unified_capacity_counter_drift_events
-        + v110_inv.extra_slot_counter_drift_events
-        + v110_inv.inconsistent_extra_slot_binding_rows
-        + v110_inv.dangling_allocated_extra_slots_on_closed_events
-        + v110_inv.priority_override_audit_mismatch_rows
-        + v110_inv.premature_tickets_on_unconfirmed_rows;
-    let wl_metrics = collect_waitlist_ops_metrics(ctx).await?;
     let storage_metrics = collect_storage_cleanup_metrics(
         ctx,
         settings.submission_files.pending_upload_grace_seconds,
@@ -617,15 +485,9 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
         attendee_decision_mismatch: attendee_inv.attendee_decision_mismatch,
         attendee_self_review: attendee_inv.attendee_self_review,
         active_participation_duplicates: attendee_inv.active_participation_duplicates,
-        waitlisted_with_active_conflict: wl_metrics.waitlisted_with_active_conflict,
-        waitlisted_without_application: wl_metrics.waitlisted_without_application,
-        orphan_requested_fallbacks: wl_metrics.orphan_requested_fallbacks,
-        activated_fallback_mismatch: wl_metrics.activated_fallback_mismatch,
-        waitlist_promotion_stall: wl_metrics.waitlist_promotion_stall,
         pending_application_count: pending_breakdown.pending_application_count,
         pending_oldest_age_secs: pending_breakdown.pending_oldest_age_secs,
         stalled_pending_count: pending_breakdown.stalled_pending_count,
-        v110_capacity_invariant_drift: v110_drift,
         submission_files_stale_pending: storage_metrics.submission_files_stale_pending,
         submission_files_unpurged_1h: storage_metrics.submission_files_unpurged_1h,
         submission_files_unpurged_24h: storage_metrics.submission_files_unpurged_24h,
@@ -651,9 +513,10 @@ pub async fn emit_stalled_pending_alerts(
     dry_run: bool,
 ) -> Result<(usize, usize)> {
     let settings = AppSettings::get(ctx)?;
-    let threshold_secs = settings.waitlist.pending_review_threshold_seconds();
+    let threshold_secs = settings.participation.pending_review_threshold_seconds();
     let cooldown_hours = settings.ops.stalled_alert_cooldown_hours;
-    let batch_size = settings.waitlist.reconcile_batch_size;
+    const BATCH_SIZE: i64 = 100;
+    let batch_size = BATCH_SIZE;
     let bucket =
         outbox_events::stalled_alert_cooldown_bucket(Utc::now().timestamp(), cooldown_hours);
 
@@ -708,7 +571,7 @@ pub async fn emit_stalled_pending_alerts(
             let stats_map = attendee_applications::Model::stalled_pending_stats_by_event_ids(
                 &tx,
                 &[event.id],
-                settings.waitlist.pending_review_threshold_hours,
+                settings.participation.pending_review_threshold_hours,
             )
             .await?;
             if stats_map

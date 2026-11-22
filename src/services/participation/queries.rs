@@ -37,7 +37,7 @@ use crate::{
 use super::validation::{ensure_active_review_admin, parse_optional_event_id, parse_pid};
 
 fn invalid_status() -> AppError {
-    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+    AppError::validation("status", "invalid_status", "The status value is invalid.")
 }
 
 fn parse_status(raw: Option<&str>) -> Result<Option<RegistrationStatus>, AppError> {
@@ -86,7 +86,7 @@ pub fn parse_time_filter(value: Option<&str>) -> Result<TimeFilter, AppError> {
         Some(_) => Err(AppError::validation(
             "time",
             "invalid_time",
-            "Giá trị time không hợp lệ.",
+            "The time value is invalid.",
         )),
     }
 }
@@ -146,10 +146,6 @@ pub struct MyApplicationRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
     pub event: events::Model,
-    /// `pid` of the speaker submission a fallback application originates from (v1.7).
-    pub source_submission_pid: Option<Uuid>,
-    /// 1-based FIFO position among eligible waitlisted rows (D7); `None` unless it applies.
-    pub waitlist_position: Option<i64>,
 }
 
 /// `pid` of the source speaker submissions of `applications`, keyed by submission id.
@@ -234,7 +230,6 @@ pub async fn list_mine_with_applications(
     let part_ids: Vec<i64> = fetched.page.iter().map(|r| r.id).collect();
     let apps_by_part_id =
         AttendeeAppModel::find_map_by_participation_ids(&ctx.db, &part_ids).await?;
-    let source_pids = source_submission_pids(&ctx.db, apps_by_part_id.values()).await?;
     let mut rows = Vec::with_capacity(fetched.page.len());
     for part in fetched.page {
         let event = by_event_id
@@ -242,16 +237,10 @@ pub async fn list_mine_with_applications(
             .cloned()
             .ok_or_else(|| AppError::Internal("registration without event".into()))?;
         let application = apps_by_part_id.get(&part.id).cloned();
-        let source_submission_pid = application
-            .as_ref()
-            .and_then(|a| a.source_speaker_submission_id)
-            .and_then(|id| source_pids.get(&id).copied());
         rows.push(MyApplicationRow {
             participation: part,
             application,
             event,
-            source_submission_pid,
-            waitlist_position: None,
         });
     }
 
@@ -277,22 +266,10 @@ pub async fn get_mine_with_application(
         .await?
         .ok_or_else(|| AppError::Internal("registration without event".into()))?;
     let application = AttendeeAppModel::find_by_participation_id(&ctx.db, part.id).await?;
-    let source_submission_pid = match application
-        .as_ref()
-        .and_then(|a| a.source_speaker_submission_id)
-    {
-        Some(id) => speaker_submissions::Entity::find_by_id(id)
-            .one(&ctx.db)
-            .await?
-            .map(|s| s.pid),
-        None => None,
-    };
     Ok(MyApplicationRow {
         participation: part,
         application,
         event,
-        source_submission_pid,
-        waitlist_position: None,
     })
 }
 
@@ -372,7 +349,6 @@ impl AttendeeFilter {
 /// Summary counts for `GET /api/v1/admin/events/{event_id}/registrations` (API-36, design 8.6.6, 8.24.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AttendeeSummary {
-    pub waitlisted: i64,
     pub pending: i64,
     pub registered: i64,
     pub checked_in: i64,
@@ -565,7 +541,7 @@ pub async fn list_attendees_v14(
     let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
         &ctx.db,
         &[event.id],
-        settings.waitlist.pending_review_threshold_hours,
+        settings.participation.pending_review_threshold_hours,
     )
     .await?;
     let stalled_pending = stalled_map
@@ -573,7 +549,6 @@ pub async fn list_attendees_v14(
         .map_or(0, |s| s.stalled_pending_count);
 
     let summary = AttendeeSummary {
-        waitlisted: status_counts.waitlisted,
         pending: status_counts.pending,
         registered: i64::from(event.registered_count),
         checked_in,
@@ -935,7 +910,7 @@ pub async fn admin_list_applications(
     }
 
     if let Some(stalled_flag) = filter.stalled {
-        let threshold_secs = settings.waitlist.pending_review_threshold_seconds();
+        let threshold_secs = settings.participation.pending_review_threshold_seconds();
         let stalled_pred = r#"("event_participations"."status" = 'pending' AND "events"."status" = 'published' AND "events"."starts_at" > now() AND "users"."status" = 'active' AND EXTRACT(EPOCH FROM (now() - COALESCE("attendee_applications"."promoted_at", "attendee_applications"."submitted_at", "event_participations"."registered_at")))::bigint >= $1)"#;
         if stalled_flag {
             select = select.filter(Expr::cust_with_values(stalled_pred, [threshold_secs]));
@@ -1088,7 +1063,7 @@ async fn hydrate_admin_application_rows(
             event.starts_at,
             applicant_active,
             now,
-            settings.waitlist.pending_review_threshold_hours,
+            settings.participation.pending_review_threshold_hours,
         );
 
         let eligible_general_pending_count = eligible_general_pending_by_event

@@ -29,7 +29,7 @@ describe('v1.4 validation helpers', () => {
   });
 });
 
-describe('v1.4 formatters and effective registration statuses', () => {
+describe('curated registration formatters and effective statuses', () => {
   it('computes effective registration statuses including expired, canceled, and completed', () => {
     const now = Date.parse('2026-11-16T10:00:00Z');
     expect(computeEffectiveRegistrationStatus(

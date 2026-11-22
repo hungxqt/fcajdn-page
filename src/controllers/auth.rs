@@ -17,11 +17,11 @@ use crate::{
 };
 
 const REGISTER_MESSAGE: &str =
-    "Nếu email hợp lệ, chúng tôi đã gửi hướng dẫn xác minh tới hộp thư của bạn.";
+    "If the email is valid, verification instructions have been sent to the inbox.";
 const RESEND_MESSAGE: &str =
-    "Nếu tài khoản tồn tại và chưa được xác minh, chúng tôi đã gửi email xác minh.";
+    "If the account exists and is unverified, a verification email has been sent.";
 const FORGOT_MESSAGE: &str =
-    "Nếu tài khoản tồn tại, chúng tôi đã gửi hướng dẫn đặt lại mật khẩu tới hộp thư của bạn.";
+    "If the account exists, password reset instructions have been sent to the inbox.";
 
 #[derive(Deserialize, Validate)]
 pub struct VerifyEmailParams {
@@ -32,7 +32,7 @@ pub struct VerifyEmailParams {
 #[derive(Deserialize, Validate)]
 pub struct EmailParams {
     #[serde(deserialize_with = "normalized_email")]
-    #[validate(email(message = "Email không hợp lệ."), length(max = 254))]
+    #[validate(email(message = "The email address is invalid."), length(max = 254))]
     pub email: String,
 }
 
@@ -54,7 +54,7 @@ pub struct ResetParams {
     #[validate(length(
         min = PASSWORD_MIN_LENGTH,
         max = PASSWORD_MAX_LENGTH,
-        message = "Mật khẩu phải từ 12 đến 128 ký tự."
+        message = "The password must be between 12 and 128 characters."
     ))]
     pub password: String,
 }

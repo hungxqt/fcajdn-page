@@ -38,7 +38,7 @@ pub const SOURCE_TYPES: [&str; 3] = [
 
 /// Fixed `reason` stored for an application an Admin adds by hand (`T-02`); satisfies
 /// `ck_attendee_applications_reason` (10 to 1000 characters). The Admin's note goes to `review_note`.
-pub const MANUAL_ADD_REASON: &str = "Thêm thủ công bởi Ban tổ chức";
+pub const MANUAL_ADD_REASON: &str = "Manually added by an organizer";
 
 /// Whether the row is a rejection the applicant has not been told about yet (`INV-08`).
 #[must_use]
@@ -844,7 +844,6 @@ mod tests {
             RegistrationStatus::Pending,
             RegistrationStatus::Registered,
             RegistrationStatus::Cancelled,
-            RegistrationStatus::Waitlisted,
         ] {
             for n in [None, notified()] {
                 assert!(!is_masked_rejection(status, n));
@@ -870,6 +869,6 @@ mod tests {
             (REASON_MIN_LENGTH..=REASON_MAX_LENGTH).contains(&len),
             "{len}"
         );
-        assert_eq!(MANUAL_ADD_REASON, "Thêm thủ công bởi Ban tổ chức");
+        assert_eq!(MANUAL_ADD_REASON, "Manually added by an organizer");
     }
 }

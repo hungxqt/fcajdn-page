@@ -44,14 +44,6 @@ function makeAdminSub(
     file: null,
     submitted_at: '2026-11-10T09:00:00Z',
     updated_at: '2026-11-10T09:00:00Z',
-    attendee_fallback: {
-      requested: true,
-      reason: 'Muốn tham dự nếu không được chọn làm diễn giả.',
-      intent_status: 'requested',
-      effective_status: 'requested',
-      outcome_reason: null,
-      activated_registration_id: null,
-    },
     ...overrides,
   };
 }

@@ -51,12 +51,6 @@ impl RegistrationEventBrief {
 #[derive(Debug, Serialize)]
 pub struct MyRegistrationApplicationView {
     pub reason: String,
-    /// `direct` or `speaker_fallback` (v1.7).
-    pub source_type: String,
-    /// `pid` of the speaker submission a fallback application originates from (v1.7).
-    pub source_speaker_submission_id: Option<Uuid>,
-    pub waitlisted_at: Option<String>,
-    pub promoted_at: Option<String>,
     pub reviewed_at: Option<String>,
 }
 
@@ -75,12 +69,7 @@ fn confirmation_timestamp(
         (RegistrationStatus::Registered | RegistrationStatus::Cancelled, None) => {
             Some(rfc3339(part.registered_at))
         }
-        (
-            RegistrationStatus::Waitlisted
-            | RegistrationStatus::Pending
-            | RegistrationStatus::Rejected,
-            _,
-        ) => None,
+        (RegistrationStatus::Pending | RegistrationStatus::Rejected, _) => None,
     }
 }
 
@@ -93,8 +82,6 @@ pub struct RegistrationView {
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
     pub can_cancel_until: Option<String>,
-    /// 1-based FIFO position of an own `waitlisted` row (v1.7, D7), otherwise `null`.
-    pub waitlist_position: Option<i64>,
     pub application: Option<MyRegistrationApplicationView>,
     pub event: RegistrationEventBrief,
 }
@@ -106,8 +93,6 @@ impl RegistrationView {
         registration: &event_participations::Model,
         application: Option<&attendee_applications::Model>,
         event: &events::Model,
-        source_submission_pid: Option<Uuid>,
-        waitlist_position: Option<i64>,
     ) -> Result<Self, AppError> {
         let stored_status: RegistrationStatus = registration.status.parse()?;
         // INV-08: a rejection the applicant has not been e-mailed about is reported as pending.
@@ -119,17 +104,13 @@ impl RegistrationView {
         let event_status: EventStatus = event.status.parse()?;
         // No cancellation deadline in the curated model: a person may cancel until the event starts.
         let can_cancel_until = match reg_status {
-            RegistrationStatus::Waitlisted
-            | RegistrationStatus::Pending
-            | RegistrationStatus::Registered => Some(rfc3339(event.starts_at)),
+            RegistrationStatus::Pending | RegistrationStatus::Registered => {
+                Some(rfc3339(event.starts_at))
+            }
             RegistrationStatus::Rejected | RegistrationStatus::Cancelled => None,
         };
         let app_view = application.map(|app| MyRegistrationApplicationView {
             reason: app.reason.clone(),
-            source_type: app.source_type.clone(),
-            source_speaker_submission_id: source_submission_pid,
-            waitlisted_at: app.waitlisted_at.map(rfc3339),
-            promoted_at: app.promoted_at.map(rfc3339),
             reviewed_at: if masked {
                 None
             } else {
@@ -150,7 +131,6 @@ impl RegistrationView {
             registered_at: confirmation_timestamp(reg_status, registration, application),
             cancelled_at: registration.cancelled_at.map(rfc3339),
             can_cancel_until,
-            waitlist_position,
             application: app_view,
             event: RegistrationEventBrief::from_event(event),
         })
@@ -161,13 +141,7 @@ impl RegistrationView {
     /// # Errors
     /// `Internal` when a stored status is unknown.
     pub fn from_row(row: &MyApplicationRow) -> Result<Self, AppError> {
-        Self::new(
-            &row.participation,
-            row.application.as_ref(),
-            &row.event,
-            row.source_submission_pid,
-            row.waitlist_position,
-        )
+        Self::new(&row.participation, row.application.as_ref(), &row.event)
     }
 }
 
@@ -295,7 +269,6 @@ impl AttendeeView {
 /// Status & capacity summary of `GET /api/v1/admin/events/{id}/registrations` (API-36, design 8.6.6, 8.24.2).
 #[derive(Debug, Serialize)]
 pub struct AttendeeSummaryView {
-    pub waitlisted: i64,
     pub pending: i64,
     pub registered: i64,
     pub checked_in: i64,
@@ -316,7 +289,6 @@ pub struct AttendeeSummaryView {
 impl From<AttendeeSummary> for AttendeeSummaryView {
     fn from(s: AttendeeSummary) -> Self {
         Self {
-            waitlisted: s.waitlisted,
             pending: s.pending,
             registered: s.registered,
             checked_in: s.checked_in,

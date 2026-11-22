@@ -111,6 +111,10 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
 ```
 
 ## 4. Verify Recovery
+
+## 5. Curated Registration Rejection Notifications
+
+Rejection emails are deferred until an Admin finalizes the event. Confirm the notification row is eligible and unnotified before retrying; the application is reported as pending to its applicant until delivery is recorded. A retry must not create a duplicate email or expose the Admin's private review note. Approval and role-transfer notifications follow their own event types and must not be substituted with a rejection notification.
 Confirm `ops_report` returns healthy (`healthy: true`, exit 0):
 ```sh
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \

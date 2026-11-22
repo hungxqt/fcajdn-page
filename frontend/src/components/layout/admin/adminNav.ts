@@ -124,7 +124,6 @@ export function activeAdminPath(pathname: string): string | null {
 export type EventSubNavKey =
   | 'overview'
   | 'registrations'
-  | 'waitlist'
   | 'check-in'
   | 'submissions'
   | 'email';
@@ -147,7 +146,6 @@ export function getEventSubNavKey(pathname: string): EventSubNavKey | null {
   if (pathname === '/admin/registrations' || pathname.startsWith('/admin/registrations/')) {
     return 'registrations';
   }
-  if (pathname === '/admin/waitlist' || pathname.startsWith('/admin/waitlist/')) return 'waitlist';
   if (pathname === '/admin/check-in' || pathname.startsWith('/admin/check-in/')) return 'check-in';
   if (
     pathname === '/admin/review' ||

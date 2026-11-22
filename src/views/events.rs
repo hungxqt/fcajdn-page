@@ -74,7 +74,6 @@ pub struct RegistrationWindowView {
 fn build_registration_window(
     event: &events::Model,
     now: chrono::DateTime<Utc>,
-    _waitlist_available: bool,
 ) -> RegistrationWindowView {
     let deadline = event
         .registration_closes_at
@@ -115,8 +114,6 @@ pub struct ViewerParticipationView {
     pub effective_status: String,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
-    /// 1-based FIFO position for the viewer's own `waitlisted` row, otherwise `null` (v1.7).
-    pub waitlist_position: Option<i64>,
 }
 
 /// The viewer's attendee and speaker participations for one event (they are independent, `INV-03`).
@@ -196,14 +193,12 @@ impl EventView {
         viewer_is_admin: bool,
         viewer_participations: ViewerParticipations,
         is_guest: bool,
-        waitlist_available: bool,
-        _can_join_waitlist: bool,
     ) -> Self {
         let show_online_url =
             policies::can_view_online_url_any(viewer_is_admin, &viewer_participations.pairs());
 
         let now = Utc::now();
-        let registration_window = build_registration_window(event, now, waitlist_available);
+        let registration_window = build_registration_window(event, now);
         let speaker_application_window = build_speaker_application_window(event, now);
 
         let viewer = if is_guest {
@@ -302,9 +297,9 @@ pub struct EventSummaryView {
 
 impl EventSummaryView {
     #[must_use]
-    pub fn new(event: &events::Model, waitlist_available: bool) -> Self {
+    pub fn new(event: &events::Model) -> Self {
         let now = Utc::now();
-        let registration_window = build_registration_window(event, now, waitlist_available);
+        let registration_window = build_registration_window(event, now);
         let speaker_application_window = build_speaker_application_window(event, now);
 
         Self {
@@ -357,10 +352,7 @@ impl EventSummaryView {
 }
 
 /// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`, design 8.24.2): `EventView` plus
-/// two-ledger capacity figures, queue health counts, `pending_application_count` and
-/// `waitlisted_count` (never exposed on public `EventView` per design 8.5.1 & 8.24.1). The
-/// embedded `viewer.can_join_waitlist` is always `false`: the admin views are not a join decision
-/// surface.
+/// capacity figures and queue health counts.
 #[derive(Debug, Serialize)]
 pub struct AdminEventView {
     #[serde(flatten)]
@@ -375,7 +367,6 @@ pub struct AdminEventView {
     pub eligible_general_pending_count: i64,
     pub stalled_pending_count: i64,
     pub pending_application_count: i64,
-    pub waitlisted_count: i64,
 }
 
 impl AdminEventView {
@@ -383,14 +374,7 @@ impl AdminEventView {
     pub fn from_counts(event: &events::Model, counts: AdminEventCounts) -> Self {
         let now = Utc::now();
         Self {
-            event: EventView::new(
-                event,
-                true,
-                ViewerParticipations::default(),
-                false,
-                counts.waitlist_available,
-                false,
-            ),
+            event: EventView::new(event, true, ViewerParticipations::default(), false),
             venue_capacity_limit: Some(event.venue_capacity_limit),
             general_registered_count: event.general_registered_count,
             extra_registered_count: event.extra_registered_count,
@@ -401,23 +385,15 @@ impl AdminEventView {
             eligible_general_pending_count: counts.eligible_general_pending_count,
             stalled_pending_count: counts.stalled_pending_count,
             pending_application_count: counts.pending_application_count,
-            waitlisted_count: counts.waitlisted_count,
         }
     }
 
     #[must_use]
-    pub fn new(
-        event: &events::Model,
-        pending_application_count: i64,
-        waitlisted_count: i64,
-        waitlist_available: bool,
-    ) -> Self {
+    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
         Self::from_counts(
             event,
             AdminEventCounts {
                 pending_application_count,
-                waitlisted_count,
-                waitlist_available,
                 eligible_general_pending_count: 0,
                 stalled_pending_count: 0,
             },
@@ -439,7 +415,7 @@ impl AdminEventView {
 }
 
 /// Admin list item (`API-30`, design 8.24.2): `EventSummaryView` plus two-ledger capacity figures,
-/// queue health counts, `pending_application_count` and `waitlisted_count`.
+/// queue health counts and `pending_application_count`.
 #[derive(Debug, Serialize)]
 pub struct AdminEventSummaryView {
     #[serde(flatten)]
@@ -454,7 +430,6 @@ pub struct AdminEventSummaryView {
     pub eligible_general_pending_count: i64,
     pub stalled_pending_count: i64,
     pub pending_application_count: i64,
-    pub waitlisted_count: i64,
 }
 
 impl AdminEventSummaryView {
@@ -462,7 +437,7 @@ impl AdminEventSummaryView {
     pub fn from_row(row: &AdminEventRow) -> Self {
         let now = Utc::now();
         Self {
-            event: EventSummaryView::new(&row.event, row.waitlist_available),
+            event: EventSummaryView::new(&row.event),
             venue_capacity_limit: Some(row.event.venue_capacity_limit),
             general_registered_count: row.event.general_registered_count,
             extra_registered_count: row.event.extra_registered_count,
@@ -473,20 +448,14 @@ impl AdminEventSummaryView {
             eligible_general_pending_count: row.eligible_general_pending_count,
             stalled_pending_count: row.stalled_pending_count,
             pending_application_count: row.pending_application_count,
-            waitlisted_count: row.waitlisted_count,
         }
     }
 
     #[must_use]
-    pub fn new(
-        event: &events::Model,
-        pending_application_count: i64,
-        waitlisted_count: i64,
-        waitlist_available: bool,
-    ) -> Self {
+    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
         let now = Utc::now();
         Self {
-            event: EventSummaryView::new(event, waitlist_available),
+            event: EventSummaryView::new(event),
             venue_capacity_limit: Some(event.venue_capacity_limit),
             general_registered_count: event.general_registered_count,
             extra_registered_count: event.extra_registered_count,
@@ -497,7 +466,6 @@ impl AdminEventSummaryView {
             eligible_general_pending_count: 0,
             stalled_pending_count: 0,
             pending_application_count,
-            waitlisted_count,
         }
     }
 

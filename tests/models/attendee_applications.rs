@@ -535,7 +535,6 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
 
     let admin = create_admin(ctx, "admin-gtrans@example.test").await;
     let u1 = create_user(ctx, "u1-gtrans@example.test", TEST_PASSWORD, true).await;
-    let u2 = create_user(ctx, "u2-gtrans@example.test", TEST_PASSWORD, true).await;
     db.execute_unprepared(&event_insert_sql(
         admin.id,
         &[("status", "'published'"), ("published_at", "now()")],
@@ -544,8 +543,7 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
     .unwrap();
     let event = events::Entity::find().one(db).await.unwrap().unwrap();
 
-    let now_utc = chrono::Utc::now();
-    let now = now_utc.fixed_offset();
+    let now = chrono::Utc::now().fixed_offset();
     let tx = db.begin().await.unwrap();
 
     let p1 =
@@ -624,42 +622,6 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
         app1_reviewed.review_note.as_deref(),
         Some("Capacity full for track")
     );
-
-    // Waitlisted row can transition with explicit cancelled_at timestamp; status counts match
-    let p2 = ParticipationModel::insert_attendee(
-        &tx,
-        event.id,
-        u2.id,
-        RegistrationStatus::Waitlisted,
-        now,
-    )
-    .await
-    .unwrap();
-    let counts_before = ParticipationModel::attendee_status_counts_for_event(&tx, event.id)
-        .await
-        .unwrap();
-    assert_eq!(counts_before.rejected, 1);
-    assert_eq!(counts_before.waitlisted, 1);
-
-    let p2_cancelled = ParticipationModel::guarded_transition_attendee(
-        &tx,
-        p2.id,
-        RegistrationStatus::Waitlisted,
-        RegistrationStatus::Cancelled,
-        Some(now_utc),
-        now,
-    )
-    .await
-    .unwrap();
-    assert_eq!(p2_cancelled.status, RegistrationStatus::Cancelled.as_str());
-    assert!(p2_cancelled.cancelled_at.is_some());
-
-    let counts_after = ParticipationModel::attendee_status_counts_for_event(&tx, event.id)
-        .await
-        .unwrap();
-    assert_eq!(counts_after.rejected, 1);
-    assert_eq!(counts_after.cancelled, 1);
-    assert_eq!(counts_after.waitlisted, 0);
 
     tx.commit().await.unwrap();
     App::truncate(ctx).await.unwrap();

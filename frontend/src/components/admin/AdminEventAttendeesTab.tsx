@@ -22,7 +22,6 @@ import {
   TableRow,
 } from "../ui/shadcn/table";
 import {
-  capacitySourceLabel,
   computeEffectiveRegistrationStatus,
   formatCheckInRosterStatus,
   formatEventDateTime,
@@ -99,11 +98,6 @@ export function AdminEventAttendeesTab({
               onStatusChange(e.target.value as RegistrationStatus)
             }
           >
-            {attendees?.summary?.waitlisted !== undefined ? (
-              <option value="waitlisted">
-                Waitlisted ({attendees.summary.waitlisted})
-              </option>
-            ) : null}
             <option value="pending">
               Pending review
               {attendees?.summary ? ` (${attendees.summary.pending})` : ""}
@@ -211,11 +205,6 @@ export function AdminEventAttendeesTab({
                             ? `Submitted: ${formatEventDateTime(row.applied_at)}`
                             : "Submitted: —"}
                         </div>
-                        {row.capacity_source === "targeted_extra" ? (
-                          <Badge tone="outline">
-                            {capacitySourceLabel(row.capacity_source)}
-                          </Badge>
-                        ) : null}
                       </div>
                     }
                     actions={

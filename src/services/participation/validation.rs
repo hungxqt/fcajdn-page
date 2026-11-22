@@ -22,7 +22,7 @@ pub(crate) fn parse_optional_event_id(raw: Option<&str>) -> Result<Option<Uuid>,
             AppError::validation(
                 "event_id",
                 "invalid_event_id",
-                "Giá trị event_id không hợp lệ.",
+                "The event_id value is invalid.",
             )
         })
     })
@@ -61,7 +61,11 @@ pub(crate) fn normalize_reason_for_field(
     field: &str,
 ) -> Result<String, AppError> {
     let cleaned = clean_multi_line(raw).map_err(|_| {
-        AppError::validation(field, "contains_nul", "Giá trị không được chứa ký tự NUL.")
+        AppError::validation(
+            field,
+            "contains_nul",
+            "The value must not contain a NUL character.",
+        )
     })?;
     let len = cleaned.chars().count();
     let params = json!({
@@ -73,7 +77,7 @@ pub(crate) fn normalize_reason_for_field(
             field,
             "required",
             &format!(
-                "Vui lòng nhập lý do tham gia ({} đến {} ký tự).",
+                "Enter an attendance reason between {} and {} characters.",
                 settings.reason_min_length, settings.reason_max_length
             ),
             params,
@@ -84,7 +88,7 @@ pub(crate) fn normalize_reason_for_field(
             field,
             "length",
             &format!(
-                "Lý do tham dự phải từ {} đến {} ký tự.",
+                "The attendance reason must be between {} and {} characters.",
                 settings.reason_min_length, settings.reason_max_length
             ),
             params,
@@ -104,7 +108,7 @@ pub(super) fn normalize_optional_review_note(
         AppError::validation(
             "review_note",
             "contains_nul",
-            "Giá trị không được chứa ký tự NUL.",
+            "The value must not contain a NUL character.",
         )
     })?;
     if cleaned.is_empty() {
@@ -115,7 +119,7 @@ pub(super) fn normalize_optional_review_note(
             "review_note",
             "length",
             &format!(
-                "Ghi chú đánh giá tối đa {} ký tự.",
+                "The review note must not exceed {} characters.",
                 settings.review_note_max_length
             ),
             json!({
@@ -135,7 +139,7 @@ pub(crate) fn normalize_required_review_note(
         AppError::validation(
             "review_note",
             "contains_nul",
-            "Giá trị không được chứa ký tự NUL.",
+            "The value must not contain a NUL character.",
         )
     })?;
     let len = cleaned.chars().count();
@@ -148,7 +152,7 @@ pub(crate) fn normalize_required_review_note(
             "review_note",
             "required",
             &format!(
-                "Vui lòng nhập lý do từ chối (1 đến {} ký tự).",
+                "Enter a rejection reason between 1 and {} characters.",
                 settings.review_note_max_length
             ),
             params,
@@ -159,7 +163,7 @@ pub(crate) fn normalize_required_review_note(
             "review_note",
             "length",
             &format!(
-                "Ghi chú đánh giá phải từ 1 đến {} ký tự.",
+                "The review note must be between 1 and {} characters.",
                 settings.review_note_max_length
             ),
             params,

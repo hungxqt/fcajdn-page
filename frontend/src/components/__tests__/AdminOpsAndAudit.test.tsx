@@ -43,11 +43,6 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
       attendee_decision_mismatch: 0,
       attendee_self_review: 0,
       active_participation_duplicates: 0,
-      waitlisted_with_active_conflict: 0,
-      waitlisted_without_application: 0,
-      orphan_requested_fallbacks: 0,
-      activated_fallback_mismatch: 0,
-      waitlist_promotion_stall: 0,
       pending_application_count: 2,
       pending_oldest_age_secs: 180,
     },
@@ -198,7 +193,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(await screen.findByText(/Access denied/i)).toBeInTheDocument();
   });
 
-  it('renders healthy, degraded breaches, advisory stall, invariant checkmarks, and race-safe manual refresh on AdminHealthPage', async () => {
+  it('renders healthy and degraded system status, invariant checkmarks, and race-safe manual refresh on AdminHealthPage', async () => {
     saveSession('admin-jwt', 3600);
     let callCount = 0;
 
@@ -214,7 +209,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
             makeHealth({
               healthy: false,
               generated_at: '2026-11-17T16:50:00Z',
-              breaches: ['outbox_failed_gt_0', 'orphan_requested_fallbacks_gt_0'],
+              breaches: ['outbox_failed_gt_0'],
               outbox: {
                 pending: 2,
                 processing: 1,
@@ -224,8 +219,6 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
               },
               invariants: {
                 ...makeHealth().invariants,
-                orphan_requested_fallbacks: 2,
-                waitlist_promotion_stall: 1,
               },
             }),
           ),
@@ -244,19 +237,14 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     );
 
     expect(await screen.findByText('System is operating normally')).toBeInTheDocument();
-    expect(screen.getAllByText('OK').length).toBeGreaterThanOrEqual(11);
+    expect(screen.getAllByText('OK').length).toBeGreaterThanOrEqual(7);
 
     fireEvent.click(screen.getByRole('button', { name: /Refresh/i }));
 
     expect(
-      await screen.findByText(/System is degraded \(2 alert thresholds\)/i),
+      await screen.findByText(/System is degraded \(1 alert threshold\)/i),
     ).toBeInTheDocument();
     expect(screen.getByText('Outbox has failed records')).toBeInTheDocument();
-    expect(screen.getByText('Stuck attendee fallback (orphan fallback)')).toBeInTheDocument();
-    expect(screen.getByText('Mismatch: 2')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Advisory: 1 event has a waitlist promotion backlog/i),
-    ).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
   });
 

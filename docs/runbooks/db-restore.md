@@ -159,6 +159,12 @@ In v1.5, avatar lifecycle metadata lives in `user_avatars` (with optimistic vers
 
 ## 7. v1.11 (Wave 2) Object Storage (`event_banners`) & Append-Only Audit Tables Restore Synchronization
 
+## 8. Curated Registration Migration and Restore Pairing
+
+The curated-registration release contains a one-time event-domain data wipe and a later schema cleanup. A pre-cutover backup can only be paired with the pre-cutover application and schema. A post-cutover backup must be restored with the curated-registration application and its Phase 1 and Phase 2 migrations. Do not replay the one-time wipe manually, and do not attempt a down migration to recover legacy tables or columns.
+
+After a post-cutover restore, run `check-registration-counters`, compare `events.registered_count` with registered attendee participations, and verify speaker/attendee role-transfer invariants before reopening traffic. Preserve user accounts and `admin_audit_logs` during any approved data recovery procedure.
+
 In `v1.10`–`v1.11` (Wave 2), event cover banner lifecycle metadata lives in `event_banners` (with optimistic `events.banner_version` and `ON DELETE SET NULL` + immutable `event_pid`), transcoded `<= 1280x720` sRGB lossless WebP bytes live in `STORAGE_BUCKET` under `event-banners/<event_pid>/<banner_pid>.webp`, and `event_capacity_audits`, `attendee_approval_priority_audits`, and `admin_audit_logs` (`V53`) are strictly append-only (`REVOKE UPDATE, DELETE` in `deploy/postgres/harden.sql`):
 
 1. **Keep `api` and `worker` stopped (so `event_banner_cleanup` does not run) until storage reconciliation finishes.**

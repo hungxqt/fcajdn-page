@@ -365,7 +365,7 @@ async fn approval_services_issue_tickets_preserve_idempotency_and_rollback() {
     assert_eq!(att_ticket_1.ticket_code, att_ticket_2.ticket_code);
 
     // 2. Speaker submit -> pending (no ticket yet), then admin_approve -> ticket issued; repeat -> same ticket.
-    let (sub, spk_part, _, _) = speaker_submissions::submit_proposal(
+    let (sub, spk_part, _) = speaker_submissions::submit_proposal(
         ctx,
         &actor_of(&spk_user),
         &event_pid,
@@ -378,8 +378,6 @@ async fn approval_services_issue_tickets_preserve_idempotency_and_rollback() {
             notes_to_admin: None,
             apply_as_attendee: None,
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )

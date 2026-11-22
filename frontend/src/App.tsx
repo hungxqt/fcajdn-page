@@ -115,11 +115,6 @@ const AdminRegistrationsQueuePage = lazy(() =>
     default: module.AdminRegistrationsQueuePage,
   })),
 );
-const AdminWaitlistPage = lazy(() =>
-  import('./pages/admin/AdminWaitlistPage').then((module) => ({
-    default: module.AdminWaitlistPage,
-  })),
-);
 const AdminReviewQueuePage = lazy(() =>
   import('./pages/admin/AdminReviewQueuePage').then((module) => ({
     default: module.AdminReviewQueuePage,
@@ -361,14 +356,6 @@ export function AppRoutes() {
             element={
               <RequireAdmin>
                 <AdminParticipationTrackingPage />
-              </RequireAdmin>
-            }
-          />
-          <Route
-            path="/admin/waitlist"
-            element={
-              <RequireAdmin>
-                <AdminWaitlistPage />
               </RequireAdmin>
             }
           />

@@ -175,7 +175,7 @@ pub fn parse_vn_search_patterns(raw_q: &str) -> Result<(String, String), AppErro
         return Err(AppError::validation(
             "q",
             "length",
-            "q phải từ 2 đến 100 ký tự.",
+            "The search query must be between 2 and 100 characters.",
         ));
     }
     Ok((
@@ -187,7 +187,7 @@ pub fn parse_vn_search_patterns(raw_q: &str) -> Result<(String, String), AppErro
 /// Error for an unknown `sort` value (`validation_failed`, field `sort`).
 #[must_use]
 pub fn invalid_sort() -> AppError {
-    AppError::validation("sort", "invalid_sort", "Giá trị sort không hợp lệ.")
+    AppError::validation("sort", "invalid_sort", "The sort value is invalid.")
 }
 
 #[cfg(test)]

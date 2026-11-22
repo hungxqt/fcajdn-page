@@ -183,7 +183,7 @@ impl BackgroundWorker<OutboxDispatchArgs> for OutboxDispatchWorker {
                 outbox::fan_out_admin_stalled_alert(
                     &self.ctx,
                     s,
-                    app_settings.waitlist.pending_review_threshold_hours,
+                    app_settings.participation.pending_review_threshold_hours,
                     id,
                     token,
                 )

@@ -77,6 +77,19 @@ Complete every item before serving external production traffic. Items marked **(
 - [ ] **Scheduler & Two-Ledger Reconciliation (`reconcile_waitlist`, design `19.3.10`)**: Confirmed `reconcile_waitlist` (`*/5 * * * *`) is listed in `cargo loco scheduler --list`, and `deploy/monitoring/queries.sql` Query 18 (`unified_capacity_counter_drift_events`, `extra_slot_counter_drift_events`, `inconsistent_extra_slot_binding_rows`, `dangling_allocated_extra_slots_on_closed_events`, `priority_override_audit_mismatch_rows`, `premature_tickets_on_unconfirmed_rows`) returns `0` across all six columns.
 
 ## 12. Wave 2 UX, Organizer Operations, Observability & Security Gate Closures (`v1.11`, Findings 6–14, `API-89..106`)
+
+## 13. Curated Registration Acceptance
+
+- [ ] Every attendee application enters `pending`, regardless of current attendance or room counts.
+- [ ] Admin approval and manual addition remain possible above target capacity and require explicit confirmation when warnings are present.
+- [ ] Applicants cannot see internal review notes or rejection status before the finalize notification is sent.
+- [ ] Speaker proposals and attendee applications can coexist; approving a speaker cancels their live attendee application and invalidates its ticket.
+- [ ] Public event responses hide all registration counts and room capacity; Admin responses retain them.
+- [ ] Event-domain data was cleared by the release migration while users and `admin_audit_logs` were preserved.
+- [ ] Registration counter reconciliation passes, and no legacy waitlist/fallback/extra-slot routes are available.
+- [ ] All six curated-registration stop conditions in `docs/improvements/curated-registration/implementation-plan.md` have been checked.
+
+This cutover is forward-only. Do not use an application rollback against the new schema; restore the verified pre-cutover database backup together with the matching application release if recovery is required.
 - [ ] **Stop-then-Migrate Cutover (`--maintenance`, design `14.15`)**: Executed `deploy/release.sh --maintenance` as `NOSUPERUSER` `app_owner` to apply Wave 2 migrations (`m20262001+`: `pg_trgm` + `public.f_vn_fold` + 5 GIN trigram indexes, `event_banners` + `events.banner_version`, `users` email-change & `deactivated` status + `account_verification_audits` multi-change ownership index, `speaker_submissions.revision_count` + `'revision_requested'`/`'revoked'` + 15 outbox/email `CHECK` types, `admin_audit_logs`, and `speaker_submission_files.etag`).
 - [ ] **Hardened Grants & Role Isolation (`harden.sql`, `V42`, `V53`)**: Confirmed `has_function_privilege('app_runtime', 'public.f_vn_fold(text)', 'EXECUTE') = true`, `has_table_privilege('app_runtime', 'event_banners', 'DELETE') = false`, `has_table_privilege('app_runtime', 'admin_audit_logs', 'UPDATE,DELETE') = false`, and `/admin/health` (`API-101`) reads queue backlog via `QueueMonitorPool` (`app_queue`) while `app_runtime` remains denied on `loco_queue`.
 - [ ] **Edge Proxy, Body Limits & Production Email Safety (`SEC-02`, `Finding 7`, `Finding 14`)**: Verified `deploy/nginx/nginx.conf.template` routes `/api/v1/me/email-change` and `/api/v1/me/deactivate` through `zone=auth`, allows `5,308,416`-byte uploads only on `PUT /api/v1/admin/events/{event_id}/banner` (keeping `1m` global JSON limit), and `config/production.yaml` sets `settings.admin_manual_email.test_allow_any_recipient: false` so `[THỬ NGHIỆM]` test sends (`API-104`) only target active Admin addresses.

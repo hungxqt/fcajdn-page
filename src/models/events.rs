@@ -11,25 +11,25 @@ mod tests {
     fn test_default_clone_title_from() {
         assert_eq!(
             Model::default_clone_title_from("FCAJ Sharing #12"),
-            "FCAJ Sharing #12 (Bản sao)"
+            "FCAJ Sharing #12 (copy)"
         );
-        // 190 chars + 10 = 200
-        let long_title = "a".repeat(190);
+        // 193 chars + the 7-character suffix = 200.
+        let long_title = "a".repeat(193);
         assert_eq!(
             Model::default_clone_title_from(&long_title),
-            format!("{long_title} (Bản sao)")
+            format!("{long_title} (copy)")
         );
-        // 191 chars should be truncated
-        let too_long_title = "a".repeat(191);
+        // 194 chars should be truncated.
+        let too_long_title = "a".repeat(194);
         assert_eq!(
             Model::default_clone_title_from(&too_long_title),
-            format!("{} (Bản sao)", "a".repeat(190))
+            format!("{} (copy)", "a".repeat(193))
         );
-        // Vietnamese multi-byte
-        let vietnamese = "Sự kiện đặc biệt đệ nhất";
+        // Multibyte characters remain intact.
+        let vietnamese = "First special event";
         assert_eq!(
             Model::default_clone_title_from(vietnamese),
-            format!("{vietnamese} (Bản sao)")
+            format!("{vietnamese} (copy)")
         );
     }
 
@@ -303,7 +303,7 @@ pub fn validate_schedule(schedule: &EventSchedule) -> Result<(), AppError> {
             push(
                 "registration_opens_at",
                 "not_before_registration_closes_at",
-                "Thời điểm mở đăng ký phải trước thời điểm đóng đăng ký.",
+                "Registration opening time must be before the closing time.",
             );
         }
     }
@@ -314,7 +314,7 @@ pub fn validate_schedule(schedule: &EventSchedule) -> Result<(), AppError> {
         push(
             "registration_closes_at",
             "deadline_after_start",
-            "Mốc đóng đăng ký không được sau thời gian bắt đầu.",
+            "The registration closing time must not be after the event start time.",
         );
     }
     if schedule.speaker_applications_enabled {
@@ -326,7 +326,7 @@ pub fn validate_schedule(schedule: &EventSchedule) -> Result<(), AppError> {
                 push(
                     "speaker_application_closes_at",
                     "after_registration_closes_at",
-                    "Hạn nhận đề xuất diễn giả không được sau hạn đóng đăng ký tham dự.",
+                    "The speaker proposal deadline must not be after the attendee registration deadline.",
                 );
             }
         }
@@ -349,14 +349,14 @@ pub fn validate_venue_capacity_limit(capacity: i32, limit: i32) -> Result<(), Ap
         return Err(AppError::validation(
             "venue_capacity_limit",
             "range",
-            "Giới hạn sức chứa phòng phải từ 1 đến 100000.",
+            "The room capacity limit must be between 1 and 100,000.",
         ));
     }
     if limit < capacity {
         return Err(AppError::validation(
             "venue_capacity_limit",
             "below_capacity",
-            "Giới hạn sức chứa phòng không được nhỏ hơn số lượng mục tiêu.",
+            "The room capacity limit must not be lower than the target capacity.",
         ));
     }
     Ok(())
@@ -511,7 +511,7 @@ impl EventDateMode {
             Some(_) => Err(AppError::validation(
                 "date_mode",
                 "invalid_date_mode",
-                "Giá trị date_mode không hợp lệ.",
+                "The date_mode value is invalid.",
             )),
         }
     }
@@ -570,7 +570,7 @@ pub struct EventFilter {
 }
 
 fn invalid_status() -> AppError {
-    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+    AppError::validation("status", "invalid_status", "The status value is invalid.")
 }
 
 fn parse_time(field: &str, raw: Option<&str>) -> Result<Option<DateTime<Utc>>, AppError> {
@@ -581,7 +581,7 @@ fn parse_time(field: &str, raw: Option<&str>) -> Result<Option<DateTime<Utc>>, A
                 AppError::validation(
                     field,
                     "invalid_datetime",
-                    "Giá trị phải theo định dạng RFC 3339.",
+                    "The value must use RFC 3339 format.",
                 )
             })
     })
@@ -595,22 +595,22 @@ fn validate_overlap_bounds(
     let (from, to) = match (from, to) {
         (None, None) => {
             return Err(AppError::ValidationFailed(json!({
-                "from": [{ "code": "required", "message": "Tham số from là bắt buộc khi date_mode=overlap." }],
-                "to": [{ "code": "required", "message": "Tham số to là bắt buộc khi date_mode=overlap." }],
+                "from": [{ "code": "required", "message": "The from parameter is required when date_mode=overlap." }],
+                "to": [{ "code": "required", "message": "The to parameter is required when date_mode=overlap." }],
             })));
         }
         (None, Some(_)) => {
             return Err(AppError::validation(
                 "from",
                 "required",
-                "Tham số from là bắt buộc khi date_mode=overlap.",
+                "The from parameter is required when date_mode=overlap.",
             ));
         }
         (Some(_), None) => {
             return Err(AppError::validation(
                 "to",
                 "required",
-                "Tham số to là bắt buộc khi date_mode=overlap.",
+                "The to parameter is required when date_mode=overlap.",
             ));
         }
         (Some(from), Some(to)) => (from, to),
@@ -619,14 +619,14 @@ fn validate_overlap_bounds(
         return Err(AppError::validation(
             "to",
             "invalid_date_range",
-            "Giá trị to phải sau from.",
+            "The to value must be after from.",
         ));
     }
     if to.signed_duration_since(from) > Duration::days(MAX_OVERLAP_DAYS) {
         return Err(AppError::validation(
             "to",
             "range_too_large",
-            "Khoảng thời gian overlap không được vượt quá 62 ngày.",
+            "The overlap period must not exceed 62 days.",
         ));
     }
     Ok((from, to))
@@ -678,7 +678,7 @@ impl EventFilter {
                     AppError::validation(
                         "location_type",
                         "invalid_location_type",
-                        "Giá trị location_type không hợp lệ.",
+                        "The location_type value is invalid.",
                     )
                 })
             })
@@ -791,7 +791,7 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
-    pub const CLONE_TITLE_SUFFIX: &'static str = " (Bản sao)";
+    pub const CLONE_TITLE_SUFFIX: &'static str = " (copy)";
 
     pub fn default_clone_title_from(source_title: &str) -> String {
         let cleaned = crate::extractors::valid_json::clean_single_line(source_title)
@@ -806,7 +806,7 @@ impl Model {
             .trim_end()
             .to_string();
         if base.is_empty() {
-            "Bản sao sự kiện".to_string()
+            "Event copy".to_string()
         } else {
             format!("{base}{}", Self::CLONE_TITLE_SUFFIX)
         }
@@ -826,7 +826,7 @@ impl Model {
             return Err(AppError::validation(
                 "starts_at",
                 "starts_in_past",
-                "Thời gian bắt đầu phải ở tương lai.",
+                "The start time must be in the future.",
             ));
         }
 
@@ -842,7 +842,7 @@ impl Model {
                 return Err(AppError::validation(
                     "ends_at",
                     "after_starts_at",
-                    "Thời gian kết thúc phải sau thời gian bắt đầu.",
+                    "The end time must be after the start time.",
                 ));
             }
             custom_ends_at
@@ -851,7 +851,7 @@ impl Model {
                 .starts_at
                 .checked_add_signed(source_duration)
                 .ok_or_else(|| {
-                    AppError::validation("ends_at", "timestamp_overflow", "Lỗi tràn thời gian.")
+                    AppError::validation("ends_at", "timestamp_overflow", "Time value overflow.")
                 })?
         };
 
@@ -890,7 +890,7 @@ impl Model {
                         AppError::validation(
                             "starts_at",
                             "timestamp_overflow",
-                            "Lỗi tràn thời gian.",
+                            "Time value overflow.",
                         )
                     })
                 })

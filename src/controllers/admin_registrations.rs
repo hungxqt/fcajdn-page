@@ -51,7 +51,7 @@ fn parse_bool_query(
         _ => Err(AppError::validation(
             field,
             "invalid_boolean",
-            "Giá trị phải là true hoặc false.",
+            "The value must be true or false.",
         )),
     }
 }

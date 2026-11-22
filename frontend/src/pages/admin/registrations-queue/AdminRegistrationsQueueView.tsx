@@ -1,5 +1,4 @@
 import { Alert } from '../../../components/ui/Alert';
-import { QueueDialogs } from './QueueDialogs';
 import { QueueFilters } from './QueueFilters';
 import { QueueTable } from './QueueTable';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
@@ -11,8 +10,7 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
         <div>
           <h1 className="page-title">Attendee review queue</h1>
           <p className="page-subtitle">
-            Review the FIFO priority order and application sources, and approve or reject event registration
-            applications. Pending applications do not hold a seat until approved.
+            Review attendee applications and select participants manually. Pending applications do not hold a seat, and capacity warnings never prevent approval.
           </p>
         </div>
       </div>
@@ -20,7 +18,6 @@ export function AdminRegistrationsQueueView({ model }: { model: AdminRegistratio
       {model.actionError ? <Alert tone="destructive">{model.actionError}</Alert> : null}
       <QueueFilters model={model} />
       <QueueTable model={model} />
-      <QueueDialogs model={model} />
     </div>
   );
 }

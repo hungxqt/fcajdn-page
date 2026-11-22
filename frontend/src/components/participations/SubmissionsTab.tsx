@@ -39,25 +39,6 @@ function speakerApplicationStatusLabel(status: string): string {
   }
 }
 
-function fallbackStatusLabel(effectiveStatus: string | null, participationStatus?: string | null): string {
-  switch (effectiveStatus) {
-    case 'requested': return 'Fallback requested';
-    case 'activated':
-      switch (participationStatus) {
-        case 'waitlisted': return 'Waitlisted';
-        case 'pending': return 'Fallback pending review';
-        case 'registered': return 'Approved';
-        case 'rejected': return 'Rejected';
-        case 'cancelled': return 'Canceled';
-        default: return 'Fallback registration created';
-      }
-    case 'unavailable': return 'Registration unavailable';
-    case 'cancelled': return 'Fallback canceled';
-    case 'superseded_approved': return 'Fallback not needed (talk approved)';
-    default: return 'No fallback requested';
-  }
-}
-
 export function SubmissionsTab({
   subs,
   subsLoading,
@@ -191,15 +172,6 @@ export function SubmissionsTab({
                         <StatusPill tone={submissionTone(effective)}>
                           {speakerApplicationStatusLabel(effective)}
                         </StatusPill>
-                        {sub.attendee_fallback?.intent_status ? (
-                          <Badge tone="outline">
-                            {fallbackStatusLabel(
-                              sub.attendee_fallback.effective_status ??
-                                sub.attendee_fallback.intent_status,
-                              sub.attendee_fallback.activated_participation_status,
-                            )}
-                          </Badge>
-                        ) : null}
                         {sub.file ? (
                           <Badge tone="outline">
                             <FileText size={12} aria-hidden="true" />

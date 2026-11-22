@@ -45,7 +45,7 @@ pub async fn list(
             return Err(AppError::validation(
                 "sort",
                 "invalid_sort",
-                "Giá trị sort không hợp lệ.",
+                "The sort value is invalid.",
             ))
         }
     };

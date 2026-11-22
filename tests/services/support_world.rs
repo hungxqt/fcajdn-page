@@ -7,19 +7,13 @@ use event_platform::{
     errors::AppError,
     extractors::listing::PageParams,
     models::{
-        _entities::users,
-        attendee_applications::Model as AttendeeAppModel,
-        event_participations::RegistrationStatus,
-        events::Model as EventModel,
-        outbox_events::{
-            attendee_application_reviewed_dedupe_key, waitlist_joined_dedupe_key,
-            waitlist_promoted_dedupe_key,
-        },
+        _entities::users, attendee_applications::Model as AttendeeAppModel,
+        event_participations::RegistrationStatus, events::Model as EventModel,
+        outbox_events::attendee_application_reviewed_dedupe_key,
     },
     services::{
         events::{self, EventPatch},
         registrations::{self, AdminQueueFilter, AttendeeFilter, MyRegistrationFilter},
-        waitlist::{self, WaitlistFilter},
     },
 };
 use loco_rs::{app::AppContext, hash, testing::prelude::*};
@@ -190,23 +184,6 @@ impl World {
                 .unwrap();
         }
         (pid, id)
-    }
-
-    pub(crate) async fn join(&self, actor: &Actor, event_pid: &str) -> String {
-        let (part, app, _) = waitlist::join(&self.ctx, actor, event_pid, VALID_REASON)
-            .await
-            .expect("join waiting list");
-        assert_eq!(part.status, "waitlisted");
-        assert_eq!(app.source_type, "direct");
-        part.pid.to_string()
-    }
-
-    pub(crate) async fn join_all(&self, actors: &[Actor], event_pid: &str) -> Vec<String> {
-        let mut pids = Vec::new();
-        for actor in actors {
-            pids.push(self.join(actor, event_pid).await);
-        }
-        pids
     }
 
     pub(crate) async fn status_of(&self, reg_pid: &str) -> String {

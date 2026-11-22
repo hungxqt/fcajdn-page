@@ -8,7 +8,7 @@
 use axum::http::header;
 use event_platform::{
     app::App,
-    models::_entities::{email_notifications, speaker_submission_fallbacks, speaker_submissions},
+    models::_entities::{email_notifications, speaker_submissions},
 };
 use loco_rs::testing::prelude::*;
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
@@ -479,19 +479,6 @@ async fn api93_94_95_speaker_request_changes_resubmit_withdraw_and_revoke_lifecy
             .await;
         assert_eq!(withdraw_b.status_code(), 200, "{}", withdraw_b.text());
         assert_eq!(json_body(&withdraw_b.text())["status"], "withdrawn");
-        let sub_b_db = speaker_submissions::Entity::find()
-            .filter(speaker_submissions::Column::Pid.eq(Uuid::parse_str(&sub_b_pid).unwrap()))
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        let fb_b = speaker_submission_fallbacks::Entity::find()
-            .filter(speaker_submission_fallbacks::Column::SubmissionId.eq(sub_b_db.id))
-            .all(&ctx.db)
-            .await
-            .unwrap();
-        assert!(fb_b.is_empty(), "withdrawal leaves no legacy fallback rows");
-
         // 3. API-98 Revoke approved submission C: decrements speaker counter, sends email, removes from public program, blocks withdraw/resubmit.
         assert_eq!(
             request

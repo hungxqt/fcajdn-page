@@ -1,5 +1,7 @@
 # Ghi chú: Logic đăng ký Diễn giả & Người tham dự
 
+> **Implementation status (2026-11-22):** The curated-registration decisions in this document are implemented on the integration branch through Task 9. The business rule is that a speaker application does not automatically create an attendee application when it is rejected. A separate attendee application may be created only by the attendee apply action. Tasks 10–12 cover legacy schema cleanup, rollout documentation, and English non-email source copy; until those tasks are complete, this document is not a release sign-off.
+
 > Ghi chú thiết kế (chưa phải spec chính thức). Ngày: 2026-11-19.
 
 ## 1. Tách bạch Diễn giả và Người tham dự

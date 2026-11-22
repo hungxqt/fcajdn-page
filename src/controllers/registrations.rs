@@ -92,8 +92,7 @@ async fn register(
 ) -> Result<Response> {
     let (registration, application, event) =
         registrations::apply(&ctx, &current.actor, &event_id, &params.reason).await?;
-    // A direct application is `pending`: no waiting-list position, no source submission.
-    let view = RegistrationView::new(&registration, Some(&application), &event, None, None)?;
+    let view = RegistrationView::new(&registration, Some(&application), &event)?;
     format::render()
         .status(201)
         .header(
@@ -120,15 +119,10 @@ async fn cancel(
         params.reason.as_deref(),
     )
     .await?;
-    // A cancelled row has no waiting-list position; the source submission pid still applies.
-    let (source_submission_pid, _promoted_by) =
-        registrations::audit_extras(&ctx.db, application.as_ref()).await?;
     format::json(RegistrationView::new(
         &registration,
         application.as_ref(),
         &event,
-        source_submission_pid,
-        None,
     )?)
 }
 

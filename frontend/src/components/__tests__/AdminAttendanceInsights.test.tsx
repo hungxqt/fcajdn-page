@@ -5,7 +5,6 @@ import { AuthProvider } from '../../context/AuthContext';
 import { AdminUserDetailPage } from '../../pages/admin/AdminUserDetailPage';
 import { AdminRegistrationDetailPage } from '../../pages/admin/AdminRegistrationDetailPage';
 import { AdminRegistrationsQueuePage } from '../../pages/admin/AdminRegistrationsQueuePage';
-import { AdminWaitlistPage } from '../../pages/admin/AdminWaitlistPage';
 import { AdminEventDetailPage } from '../../pages/admin/AdminEventDetailPage';
 import { clearAvatarCache } from '../../lib/avatarCache';
 import { clearSession, saveSession } from '../../lib/storage';
@@ -399,43 +398,6 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
           { status: 200 },
         );
       }
-      if (url.startsWith('/api/v1/admin/waitlist')) {
-        return new Response(
-          JSON.stringify({
-            data: [
-              {
-                id: 'wl-1',
-                event_id: 'ev-1',
-                event_title: 'Systems Meetup',
-                event_starts_at: '2026-12-25T12:00:00Z',
-                event_status: 'published',
-                event_capacity: 50,
-                event_registered_count: 50,
-                seats_remaining: 0,
-                active_pending_count: 0,
-                user: { id: 'u-wl', name: 'Ứng Viên Chờ', email: 'wl@example.com', status: 'active' },
-                applicant_attendance: {
-                  checked_in_count: 3,
-                  tracked_completed_registered_count: 4,
-                  no_show_count: 1,
-                },
-                status: 'waitlisted',
-                effective_status: 'waitlisted',
-                reason: 'Mong có cơ hội tham dự khi có chỗ trống.',
-                source_type: 'direct',
-                source_speaker_submission_id: null,
-                waitlisted_at: '2026-12-02T09:00:00Z',
-                fifo_position: 1,
-                is_eligible_for_auto_promote: true,
-                can_promote_fifo: true,
-                can_promote_with_override: true,
-              },
-            ],
-            meta: { page: 1, page_size: 20, total_pages: 1, total_items: 1 },
-          }),
-          { status: 200 },
-        );
-      }
       return new Response('{}', { status: 404 });
     });
 
@@ -489,23 +451,6 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(detailRender.container.querySelector('[style]')).toBeNull();
     detailRender.unmount();
 
-    // 3. AdminWaitlistPage
-    const waitlistRender = render(
-      <MemoryRouter initialEntries={['/admin/waitlist']}>
-        <AuthProvider>
-          <Routes>
-            <Route path="/admin/waitlist" element={<AdminWaitlistPage />} />
-          </Routes>
-        </AuthProvider>
-      </MemoryRouter>,
-    );
-
-    const wlBadge = await screen.findByRole('link', {
-      name: /Check-ins: 3 · No-shows: 1\/4 events/i,
-    });
-    expect(wlBadge).toHaveAttribute('href', '/admin/users/u-wl');
-    expect(screen.getByRole('button', { name: /Move to review/i })).toBeEnabled();
-    expect(waitlistRender.container.querySelector('[style]')).toBeNull();
   });
 
   it('displays summary.checked_in and per-attendee check-in timestamp & method in AdminEventDetailPage roster', async () => {

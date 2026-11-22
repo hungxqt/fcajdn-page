@@ -135,77 +135,10 @@ pub fn can_review_attendee_application(actor: &Actor, applicant_id: i64) -> bool
     actor.role == Role::Admin && actor.status == AccountStatus::Active && actor.id != applicant_id
 }
 
-/// Joining the waiting list directly (API-65) is allowed for active users (design 7.10, v1.7).
-#[must_use]
-pub fn can_join_waitlist(actor_status: AccountStatus) -> bool {
-    actor_status == AccountStatus::Active
-}
-
-/// Listing and managing the waiting list (API-66..69, promote-next): active Admin only (v1.7).
-#[must_use]
-pub fn can_manage_waitlist(role: Role, status: AccountStatus) -> bool {
-    role == Role::Admin && status == AccountStatus::Active
-}
-
-/// Promoting a waitlisted entry to `pending`: active Admin only, never their own entry (v1.7).
-#[must_use]
-pub fn can_promote_waitlist_entry(admin: &Actor, applicant_id: i64) -> bool {
-    can_manage_waitlist(admin.role, admin.status) && admin.id != applicant_id
-}
-
-/// Rejecting a waitlisted entry: active Admin only, never their own entry (v1.7).
-#[must_use]
-pub fn can_reject_waitlist_entry(admin: &Actor, applicant_id: i64) -> bool {
-    can_manage_waitlist(admin.role, admin.status) && admin.id != applicant_id
-}
-
-/// Batch FIFO waitlist promotion (`API-68`, design `7.16.1`, `FR-FAIR-04.4`): active Admin only,
-/// and rejects the entire batch (`403 forbidden`) if `admin.id` appears anywhere among the top
-/// `N` candidate `user_id`s.
-#[must_use]
-pub fn can_promote_waitlist_batch(admin: &Actor, candidate_user_ids: &[i64]) -> bool {
-    can_manage_waitlist(admin.role, admin.status) && !candidate_user_ids.contains(&admin.id)
-}
-
-/// Overriding approval priority on `API-50` (`design 7.16.1`, `FR-FAIR-02`): active Admin only,
-/// and never on their own application.
-#[must_use]
-pub fn can_override_approval_priority(admin: &Actor, applicant_id: i64) -> bool {
-    can_review_attendee_application(admin, applicant_id)
-}
-
 /// Adjusting normal event capacity (`API-84`, `API-32`, design `7.16.1`): active Admin only.
 #[must_use]
 pub fn can_adjust_event_capacity(admin: &Actor) -> bool {
     can_manage_events(admin.role, admin.status)
-}
-
-/// Granting a targeted extra slot (`API-86`, design `7.16.1`, `FR-XSLOT-02`): active Admin only,
-/// and never to themselves (`granted_by != beneficiary_user_id`).
-#[must_use]
-pub fn can_grant_extra_slot(admin: &Actor, beneficiary_user_id: i64) -> bool {
-    admin.role == Role::Admin
-        && admin.status == AccountStatus::Active
-        && admin.id != beneficiary_user_id
-}
-
-/// Granting one or more targeted extra slots in a single atomic batch (`API-86`, design `7.16.1`):
-/// active Admin only, and fails the whole batch (`403 forbidden`) if `admin.id` is in
-/// `beneficiary_user_ids`.
-#[must_use]
-pub fn can_grant_extra_slots(admin: &Actor, beneficiary_user_ids: &[i64]) -> bool {
-    admin.role == Role::Admin
-        && admin.status == AccountStatus::Active
-        && !beneficiary_user_ids.contains(&admin.id)
-}
-
-/// Revoking an unused targeted extra slot (`API-88`, design `7.16.1`, `FR-XSLOT-06`): active Admin
-/// only, and never on a slot whose beneficiary is themselves.
-#[must_use]
-pub fn can_revoke_extra_slot(admin: &Actor, beneficiary_user_id: i64) -> bool {
-    admin.role == Role::Admin
-        && admin.status == AccountStatus::Active
-        && admin.id != beneficiary_user_id
 }
 
 /// Public program entries: non-draft event and approved speaker participation.
@@ -630,30 +563,6 @@ mod tests {
     }
 
     #[test]
-    fn waitlist_policies_truth_table() {
-        for status in STATUSES {
-            assert_eq!(can_join_waitlist(status), status == AccountStatus::Active);
-            for role in ROLES {
-                assert_eq!(
-                    can_manage_waitlist(role, status),
-                    role == Role::Admin && status == AccountStatus::Active
-                );
-            }
-        }
-        let admin = actor(1, Role::Admin, AccountStatus::Active);
-        let suspended_admin = actor(4, Role::Admin, AccountStatus::Suspended);
-        let user = actor(2, Role::User, AccountStatus::Active);
-        assert!(can_promote_waitlist_entry(&admin, 2));
-        assert!(!can_promote_waitlist_entry(&admin, 1));
-        assert!(!can_promote_waitlist_entry(&suspended_admin, 2));
-        assert!(!can_promote_waitlist_entry(&user, 3));
-        assert!(can_reject_waitlist_entry(&admin, 2));
-        assert!(!can_reject_waitlist_entry(&admin, 1));
-        assert!(!can_reject_waitlist_entry(&suspended_admin, 2));
-        assert!(!can_reject_waitlist_entry(&user, 3));
-    }
-
-    #[test]
     fn public_program_entry_approved_and_non_draft() {
         for status in EVENT_STATUSES {
             for part_status in ["pending", "approved", "rejected", "withdrawn"] {
@@ -1007,31 +916,12 @@ mod tests {
     }
 
     #[test]
-    fn v110_capacity_priority_and_extra_slot_policies_truth_table() {
+    fn curated_capacity_adjustment_policy_truth_table() {
         for role in ROLES {
             for acc_status in STATUSES {
                 let a = actor(7, role, acc_status);
                 let is_active_admin = role == Role::Admin && acc_status == AccountStatus::Active;
                 assert_eq!(can_adjust_event_capacity(&a), is_active_admin);
-
-                for same_id in [false, true] {
-                    let target_id = if same_id { 7 } else { 8 };
-                    let expected_other = is_active_admin && !same_id;
-                    assert_eq!(
-                        can_override_approval_priority(&a, target_id),
-                        expected_other
-                    );
-                    assert_eq!(can_grant_extra_slot(&a, target_id), expected_other);
-                    assert_eq!(can_revoke_extra_slot(&a, target_id), expected_other);
-                }
-
-                assert_eq!(can_promote_waitlist_batch(&a, &[8, 9, 10]), is_active_admin);
-                assert!(!can_promote_waitlist_batch(&a, &[8, 7, 10]));
-                assert!(!can_promote_waitlist_batch(&a, &[7]));
-
-                assert_eq!(can_grant_extra_slots(&a, &[8, 9]), is_active_admin);
-                assert!(!can_grant_extra_slots(&a, &[8, 7]));
-                assert!(!can_grant_extra_slots(&a, &[7]));
             }
         }
     }

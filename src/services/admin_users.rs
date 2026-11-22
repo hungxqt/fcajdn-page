@@ -77,7 +77,7 @@ impl VerificationFilter {
             Some(_) => Err(AppError::validation(
                 "verification",
                 "invalid_verification",
-                "Giá trị verification không hợp lệ.",
+                "The verification value is invalid.",
             )),
         }
     }
@@ -101,7 +101,7 @@ pub struct UserFilter {
 pub fn parse_role(value: &str) -> Result<Role, AppError> {
     value
         .parse::<Role>()
-        .map_err(|_| AppError::validation("role", "invalid_role", "Giá trị role không hợp lệ."))
+        .map_err(|_| AppError::validation("role", "invalid_role", "The role value is invalid."))
 }
 
 /// Parse the `role` filter.
@@ -120,7 +120,7 @@ pub fn parse_status_filter(value: Option<&str>) -> Result<Option<AccountStatus>,
     value
         .map(|v| {
             v.parse::<AccountStatus>().map_err(|_| {
-                AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+                AppError::validation("status", "invalid_status", "The status value is invalid.")
             })
         })
         .transpose()
@@ -535,7 +535,7 @@ pub async fn reactivate_with_reason_and_avatar(
             return Err(AppError::validation(
                 "reason",
                 "length",
-                "Lý do kích hoạt lại tối đa 500 ký tự.",
+                "The reactivation reason must not exceed 500 characters.",
             ));
         }
     }

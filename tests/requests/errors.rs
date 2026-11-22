@@ -68,7 +68,7 @@ fn assert_invalid_request(o: &Observed, status: u16) {
     assert_eq!(o.status, status, "{}: {}", o.label, o.body);
     let body = json_body(&o.body);
     assert_eq!(body["error"], "invalid_request", "{}: {}", o.label, o.body);
-    assert_eq!(body["description"], "Yêu cầu không hợp lệ.");
+    assert_eq!(body["description"], "The request could not be completed.");
     assert!(body.get("errors").is_none(), "{}: {}", o.label, o.body);
 }
 
@@ -188,7 +188,7 @@ async fn validation_failures_use_the_field_error_shape_and_never_echo_values() {
         assert_eq!(o.status, 400, "{}", o.body);
         let body = json_body(&o.body);
         assert_eq!(body["error"], "validation_failed");
-        assert_eq!(body["description"], "Dữ liệu không hợp lệ.");
+        assert_eq!(body["description"], "The request could not be completed.");
         for field in ["email", "password", "name"] {
             let items = body["errors"][field].as_array().unwrap_or_else(|| {
                 panic!("errors.{field} must be a list: {}", o.body);

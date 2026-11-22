@@ -12,7 +12,6 @@ function isTypingTarget(target: EventTarget | null) {
 
 export interface WorkbenchShortcuts {
   approve?: () => void;
-  waitlist?: () => void;
   reject?: () => void;
   next?: () => void;
   previous?: () => void;
@@ -28,7 +27,7 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
       if (!enabled || !hasSelection || isTypingTarget(event.target) || (event.target instanceof HTMLElement && event.target.closest('[role="dialog"]')) || event.altKey || event.ctrlKey || event.metaKey) return;
-      const action = ({ a: shortcuts.approve, w: shortcuts.waitlist, r: shortcuts.reject, j: shortcuts.next, k: shortcuts.previous } as const)[event.key.toLowerCase() as 'a'];
+      const action = ({ a: shortcuts.approve, r: shortcuts.reject, j: shortcuts.next, k: shortcuts.previous } as const)[event.key.toLowerCase() as 'a'];
       if (action) { event.preventDefault(); action(); }
     };
     document.addEventListener('keydown', handleKey);
@@ -78,7 +77,7 @@ export function ApprovalSplitWorkbench({ list, inspector, hasSelection, inspecto
       <Modal open={shortcutsOpen} title="Shortcuts" onClose={() => setShortcutsOpen(false)} footer={<Button onClick={() => setShortcutsOpen(false)}>Close guide</Button>}>
         <div className="ui-flex ui-flex-col ui-gap-4">
           <Button variant={enabled ? 'primary' : 'outline'} onClick={toggleEnabled} aria-pressed={enabled}>{enabled ? 'Turn off shortcuts' : 'Turn on shortcuts'}</Button>
-          <dl className="ui-m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm"><dt className="font-mono">J / K</dt><dd className="ui-m-0">Next / previous applicant</dd><dt className="font-mono">A</dt><dd className="ui-m-0">Approve applicant</dd><dt className="font-mono">W</dt><dd className="ui-m-0">Move to review (waitlist)</dd><dt className="font-mono">R</dt><dd className="ui-m-0">Reject applicant</dd></dl>
+          <dl className="ui-m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm"><dt className="font-mono">J / K</dt><dd className="ui-m-0">Next / previous applicant</dd><dt className="font-mono">A</dt><dd className="ui-m-0">Approve applicant</dd><dt className="font-mono">R</dt><dd className="ui-m-0">Reject applicant</dd></dl>
           <p className="ui-m-0 text-sm text-text-muted">Shortcuts only work in this area and stop while you type text.</p>
         </div>
       </Modal>

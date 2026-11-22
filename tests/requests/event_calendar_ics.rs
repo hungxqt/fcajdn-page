@@ -182,7 +182,7 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
                 "{label} leaked online_url: {unfolded}"
             );
             assert!(
-                unfolded.contains("LOCATION:Trực tuyến (xem liên kết trong ứng dụng)\r\n"),
+                unfolded.contains("LOCATION:Online (see the link in the app)\r\n"),
                 "{unfolded}"
             );
             assert!(unfolded.contains("SEQUENCE:3\r\n"), "{unfolded}");

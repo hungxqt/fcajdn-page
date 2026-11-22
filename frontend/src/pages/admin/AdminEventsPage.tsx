@@ -289,8 +289,7 @@ export function AdminEventsPage() {
                             Queue
                           </dt>
                           <dd className="ui-m-0">
-                            {ev.pending_application_count ?? 0} pending review ·{" "}
-                            {ev.waitlisted_count ?? 0} waitlisted
+                            {ev.pending_application_count ?? 0} pending review
                           </dd>
                         </div>
                       </dl>
@@ -317,10 +316,7 @@ export function AdminEventsPage() {
                 <TableBody>
                   {result.data.map((ev) => {
                     const generalReg =
-                      ev.general_registered_count ?? ev.registered_count;
-                    const extraReg = ev.extra_registered_count ?? 0;
-                    const activeAllocExtra =
-                      ev.active_allocated_extra_count ?? 0;
+                      ev.general_registered_count ?? ev.registered_count ?? 0;
                     const stalledCount =
                       ev.status === "completed" || ev.status === "cancelled"
                         ? 0
@@ -347,31 +343,14 @@ export function AdminEventsPage() {
                           <strong>
                             {generalReg} / {ev.capacity}
                           </strong>
-                          {extraReg > 0 ? (
-                            <div className="pt-1 text-xs text-text-muted">
-                              +{extraReg} extra
-                            </div>
-                          ) : null}
-                          {activeAllocExtra > 0 ? (
-                            <div className="pt-1">
-                              <Badge tone="outline">
-                                {activeAllocExtra} extra slots pending review
-                              </Badge>
-                            </div>
-                          ) : null}
-                          {ev.venue_capacity_limit ? (
+                          {ev.venue_capacity_limit && generalReg > ev.capacity ? (
                             <div className="pt-1 text-xs text-text-subtle">
-                              Venue limit: {ev.venue_capacity_limit}
+                              Target exceeded · room limit {ev.venue_capacity_limit}
                             </div>
                           ) : null}
                           {(ev.pending_application_count ?? 0) > 0 ? (
                             <div className="pt-1 text-xs text-text-muted">
                               {ev.pending_application_count} pending review
-                            </div>
-                          ) : null}
-                          {(ev.waitlisted_count ?? 0) > 0 ? (
-                            <div className="pt-1 text-xs text-text-muted">
-                              {ev.waitlisted_count} waitlisted
                             </div>
                           ) : null}
                           {stalledCount > 0 ? (

@@ -128,8 +128,7 @@ impl ImageDecodeSpec {
             output_max_height: settings.output_max_dimension,
             decode_memory_bytes: settings.decode_memory_bytes,
             max_output_bytes: usize::try_from(settings.max_size_bytes).unwrap_or(0),
-            dimensions_error_message:
-                "Kích thước mỗi chiều của ảnh phải nằm trong khoảng từ 32 đến 4096 pixel.",
+            dimensions_error_message: "Each image dimension must be between 32 and 4,096 pixels.",
         }
     }
 
@@ -145,7 +144,7 @@ impl ImageDecodeSpec {
             decode_memory_bytes: DEFAULT_DECODE_MEMORY_BYTES,
             max_output_bytes: usize::try_from(settings.max_size_bytes).unwrap_or(0),
             dimensions_error_message:
-                "Kích thước banner sự kiện phải tối thiểu 320x180 và tối đa 4096x4096 pixel.",
+                "Event banners must be at least 320×180 and no larger than 4,096×4,096 pixels.",
         }
     }
 }
@@ -192,7 +191,7 @@ pub fn normalize_image_blocking(
             if decoder.is_apng().unwrap_or(false) {
                 return Err(file_validation_error(
                     "animated_image",
-                    "Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh.",
+                    "Animated images are not supported. Choose a static image.",
                 ));
             }
             decode_with_limits(decoder, limits, spec)?
@@ -203,7 +202,7 @@ pub fn normalize_image_blocking(
             if decoder.has_animation() {
                 return Err(file_validation_error(
                     "animated_image",
-                    "Không hỗ trợ ảnh động. Vui lòng chọn ảnh tĩnh.",
+                    "Animated images are not supported. Choose a static image.",
                 ));
             }
             decode_with_limits(decoder, limits, spec)?

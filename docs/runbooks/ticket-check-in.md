@@ -267,6 +267,10 @@ SELECT
 
 ## 12. Real-Device HTTPS Acceptance Checklist (Staging / Pre-Go-Live Gate)
 
+## 13. Curated Registration Ticket Eligibility
+
+Only registered attendee participations and approved speaker participations have valid tickets. Pending or rejected attendee applications do not receive a usable ticket. When an Admin approves a speaker who has a registered attendee application, the attendee participation is cancelled in the same transaction and its QR code must fail check-in; the newly issued speaker QR code must remain valid. Recheck this role-transfer behavior after restore or migration before opening check-in.
+
 > **Execution Status:** **Pending / Not Executed** (`V83`).
 > Physical iOS Safari and Android Chrome camera/network acceptance tests over a trusted HTTPS staging origin **have NOT been executed** in this local CLI environment. Do not mark any row below `[x]` until an operator/QA runs the scenario on real hardware over `https://` (`http://<LAN-IP>` is invalid for `getUserMedia`) and records the exact device, OS, browser version, and observed result.
 

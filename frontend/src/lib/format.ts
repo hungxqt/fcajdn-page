@@ -225,14 +225,14 @@ export function computeEffectiveRegistrationStatus(
   nowMs = Date.now(),
 ): string {
   if (provided) return provided;
-  if ((status === 'pending' || status === 'registered' || status === 'waitlisted') &&
+  if ((status === 'pending' || status === 'registered') &&
       (eventStatus === 'cancelled' || eventStatus === 'completed')) {
     return `event_${eventStatus}`;
   }
-  if ((status === 'pending' || status === 'waitlisted') && eventStatus === 'published' && startsAt) {
+  if (status === 'pending' && eventStatus === 'published' && startsAt) {
     const startMs = new Date(startsAt).getTime();
     if (!Number.isNaN(startMs) && startMs <= nowMs) {
-      return status === 'waitlisted' ? 'waitlist_expired' : 'application_expired';
+      return 'application_expired';
     }
   }
   return status;
@@ -240,8 +240,6 @@ export function computeEffectiveRegistrationStatus(
 
 export function registrationStatusLabel(effectiveStatus: string, rawStatus?: RegistrationStatus): string {
   switch (effectiveStatus) {
-    case 'waitlisted': return 'Waitlisted';
-    case 'waitlist_expired': return 'Waitlist expired';
     case 'pending': return 'Pending review';
     case 'registered': return 'Approved';
     case 'rejected': return 'Rejected';
@@ -261,9 +259,9 @@ export function registrationStatusBadgeTone(effectiveStatus: string): StatusBadg
     case 'rejected':
     case 'event_cancelled': return 'destructive';
     case 'cancelled':
-    case 'event_completed':
     case 'application_expired':
-    case 'waitlist_expired': return 'outline';
+    case 'event_completed':
+      return 'outline';
     default: return 'neutral';
   }
 }
@@ -278,51 +276,6 @@ export function speakerApplicationStatusLabel(status: string): string {
     default: return submissionStatusLabel(status);
   }
 }
-
-export function fallbackStatusLabel(
-  effectiveStatus: string | null,
-  participationStatus?: string | null,
-): string {
-  switch (effectiveStatus) {
-    case 'requested': return 'Fallback requested';
-    case 'activated':
-      switch (participationStatus) {
-        case 'waitlisted': return 'Waitlisted';
-        case 'pending': return 'Fallback pending review';
-        case 'registered': return 'Approved';
-        case 'rejected': return 'Rejected';
-        case 'cancelled': return 'Canceled';
-        default: return 'Fallback registration created';
-      }
-    case 'unavailable': return 'Registration unavailable';
-    case 'cancelled': return 'Fallback canceled';
-    case 'superseded_approved': return 'Fallback not needed (talk approved)';
-    default: return 'No fallback requested';
-  }
-}
-
-export function fallbackOutcomeLabel(outcome: string | null): string | null {
-  switch (outcome) {
-    case 'event_started': return 'The event started before the proposal was reviewed.';
-    case 'event_cancelled': return 'The event was canceled.';
-    case 'event_completed': return 'The event has ended.';
-    case 'applicant_not_active': return 'Your account was suspended when the application was reviewed.';
-    case 'application_limit_reached': return 'You reached the registration application limit for this event.';
-    case 'active_conflict': return 'You already have another participation role for this event.';
-    case 'user_unchecked': return 'You opted out of attendee fallback.';
-    case 'speaker_withdrawn': return 'The fallback was not activated because you withdrew your talk.';
-    case 'created_waitlisted': return 'The event is full, so you were added to the waitlist.';
-    case 'created_pending': return 'A fallback registration was created and is pending admin review.';
-    default: return null;
-  }
-}
-
-export const WAITLIST_NOTICE =
-  'Joining the waitlist does not guarantee attendance. When space opens, your application moves to admin review. Your place is confirmed only after approval.';
-export const PROMOTION_NOTICE =
-  'Moving from the waitlist to review does not mean approval and does not reserve a place. Your place is confirmed only after admin approval.';
-export const EXTRA_SLOT_PENDING_NOTICE =
-  'An extra review slot has been assigned to this application. Attendance is not confirmed and no ticket is issued until an admin approves it.';
 
 export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string | null {
   switch (reason) {

@@ -225,15 +225,9 @@ settings:
     reason_max_length: 1000
     review_note_max_length: 1000
     max_applications_per_event: 5
-  waitlist:
-    max_batch_promote: 50
-    override_reason_max_length: 500
-    max_over_capacity_pending_per_event: 50
-    max_outstanding_pending_per_event: 200
+  participation:
     pending_review_threshold_hours: 48
     max_venue_capacity: 100000
-    max_batch_extra_slots: 50
-    reconcile_batch_size: 100
   ops:
     stalled_alert_cooldown_hours: 24
   avatars:

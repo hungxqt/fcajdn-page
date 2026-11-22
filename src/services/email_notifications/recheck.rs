@@ -849,7 +849,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
             let stats_map = attendee_app_model::Model::stalled_pending_stats_by_event_ids(
                 db,
                 &[event_id],
-                settings.waitlist.pending_review_threshold_hours,
+                settings.participation.pending_review_threshold_hours,
             )
             .await
             .map_err(|err| DbErr::Custom(err.to_string()))?;

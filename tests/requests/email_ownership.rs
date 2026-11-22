@@ -40,7 +40,7 @@ async fn tc_own_03_api58_and_api59_establish_ownership_for_manual_and_legacy_acc
         assert_eq!(req_res.status_code(), 202, "{}", req_res.text());
         assert_eq!(
             json_body(&req_res.text())["message"],
-            "Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký."
+            "If the request is valid, verification instructions have been sent to the registered email address."
         );
 
         let after_req = reload(&ctx, manual.id).await;

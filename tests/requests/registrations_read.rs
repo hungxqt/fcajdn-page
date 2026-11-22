@@ -205,8 +205,7 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "event",
                 "id",
                 "registered_at",
-                "status",
-                "waitlist_position"
+                "status"
             ]
         );
         assert_eq!(
@@ -852,16 +851,14 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "status": "registered",
                     "effective_status": "registered",
                     "registration_id": reg,
-                    "submission_id": null,
-                    "waitlist_position": null
+                    "submission_id": null
                 },
                 "attendee_participation": {
                     "type": "attendee",
                     "status": "registered",
                     "effective_status": "registered",
                     "registration_id": reg,
-                    "submission_id": null,
-                    "waitlist_position": null
+                    "submission_id": null
                 },
                 "speaker_participation": null,
                 "can_manage": false,
@@ -1198,7 +1195,6 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         assert_eq!(
             reg_tab["summary"],
             serde_json::json!({
-                "waitlisted": 0,
                 "pending": 1,
                 "registered": 1,
                 "checked_in": 0,

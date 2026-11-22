@@ -16,7 +16,7 @@ pub const REASON_MAX_LENGTH: usize = 500;
 pub const SOURCE_CAPACITY_PATCH: &str = "capacity_patch";
 pub const SOURCE_EVENT_UPDATE: &str = "event_update";
 pub const SOURCE_ADMIN_INCREASE_CAPACITY: &str = "admin_increase_capacity";
-pub const DEFAULT_EVENT_UPDATE_REASON: &str = "Cập nhật qua chỉnh sửa sự kiện";
+pub const DEFAULT_EVENT_UPDATE_REASON: &str = "Updated through event editing";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapacityAuditSource {

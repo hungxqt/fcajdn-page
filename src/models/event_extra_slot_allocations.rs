@@ -170,7 +170,7 @@ impl ExtraSlotListFilter {
                     AppError::validation(
                         "status",
                         "invalid_status",
-                        "Giá trị status của suất bổ sung không hợp lệ.",
+                        "The extra-slot allocation has an invalid status.",
                     )
                 }),
         }

@@ -1314,11 +1314,6 @@ export interface AdminOpsInvariantsHealth {
   attendee_decision_mismatch: number;
   attendee_self_review: number;
   active_participation_duplicates: number;
-  waitlisted_with_active_conflict: number;
-  waitlisted_without_application: number;
-  orphan_requested_fallbacks: number;
-  activated_fallback_mismatch: number;
-  waitlist_promotion_stall: number;
   pending_application_count: number;
   pending_oldest_age_secs: number;
 }

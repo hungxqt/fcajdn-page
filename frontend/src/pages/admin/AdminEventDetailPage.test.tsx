@@ -198,7 +198,7 @@ describe('AdminEventDetailPage characterization suite', () => {
       'href',
       '/admin/check-in?event_id=ev-admin-1',
     );
-    expect(screen.getByText('15 / 80')).toBeInTheDocument();
+    expect(screen.getByText('15 / 80 target')).toBeInTheDocument();
     expect(await screen.findByText('Phạm Bảo Anh')).toBeInTheDocument();
     expect(container.querySelector('[style]')).toBeNull();
 

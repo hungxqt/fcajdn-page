@@ -104,7 +104,7 @@ impl ManualEmailKind {
                     AppError::validation(
                         "email_type",
                         "invalid_email_type",
-                        "Loại email không hợp lệ.",
+                        "The email type is invalid.",
                     )
                 }),
         }
@@ -637,7 +637,7 @@ pub async fn send_test_email_with_options(
                 return Err(AppError::validation(
                     "to_email",
                     "invalid_email",
-                    "Địa chỉ email nhận thử nghiệm không hợp lệ.",
+                    "The test recipient email address is invalid.",
                 ));
             }
             addr.to_lowercase()
@@ -750,7 +750,7 @@ pub async fn dispatch_operational_with_submission(
             return Err(AppError::validation(
                 "scope",
                 "invalid_scope",
-                "Giá trị scope phải là single_user hoặc event_audience.",
+                "The scope must be single_user or event_audience.",
             ));
         }
     };
@@ -761,21 +761,21 @@ pub async fn dispatch_operational_with_submission(
                 return Err(AppError::validation(
                     "scope",
                     "invalid_scope",
-                    "Email xác thực chỉ hỗ trợ phạm vi single_user.",
+                    "Verification emails only support the single_user scope.",
                 ));
             }
             if event_id.is_some() {
                 return Err(AppError::validation(
                     "event_id",
                     "unexpected_field",
-                    "Email xác thực không nhận event_id.",
+                    "Verification emails do not accept event_id.",
                 ));
             }
             let Some(user_pid) = user_id else {
                 return Err(AppError::validation(
                     "user_id",
                     "required",
-                    "Vui lòng chọn người dùng nhận email xác thực.",
+                    "Select a user to receive the verification email.",
                 ));
             };
             dispatch_auth_operational(ctx, &settings, email_type.trim(), auth_kind, user_pid).await
@@ -785,7 +785,7 @@ pub async fn dispatch_operational_with_submission(
                 return Err(AppError::validation(
                     "event_id",
                     "required",
-                    "Vui lòng chọn sự kiện.",
+                    "Select an event.",
                 ));
             };
             if scope == "event_audience" {
@@ -793,7 +793,7 @@ pub async fn dispatch_operational_with_submission(
                     return Err(AppError::validation(
                         "user_id",
                         "unexpected_field",
-                        "Chế độ event_audience không nhận user_id.",
+                        "The event_audience scope does not accept user_id.",
                     ));
                 }
                 dispatch_event_audience_fanout(ctx, email_type.trim(), notif_type, event_pid).await
@@ -802,7 +802,7 @@ pub async fn dispatch_operational_with_submission(
                     return Err(AppError::validation(
                         "user_id",
                         "required",
-                        "Vui lòng chọn người nhận.",
+                        "Select a recipient.",
                     ));
                 };
                 dispatch_single_recipient_notification(
@@ -1045,7 +1045,7 @@ async fn dispatch_event_audience_fanout(
             return Err(AppError::validation(
                 "scope",
                 "invalid_scope",
-                "Loại email này chỉ hỗ trợ gửi theo từng người nhận (single_user).",
+                "This email type only supports single-recipient delivery (single_user).",
             ));
         }
     };
@@ -1303,7 +1303,7 @@ async fn resolve_and_validate_single_recipient_dedupe_key<C: ConnectionTrait>(
         | EmailNotificationType::AdminFinalizeReminder => Err(AppError::validation(
             "email_type",
             "invalid_email_type",
-            "Loại email này được quản lý tự động bởi hệ thống.",
+            "This email type is managed automatically by the system.",
         )),
     }
 }

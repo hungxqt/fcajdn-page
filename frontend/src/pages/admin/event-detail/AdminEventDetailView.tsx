@@ -24,8 +24,6 @@ export function AdminEventDetailView({
   model: AdminEventDetailModel;
 }) {
   const {
-    user,
-    nowMs,
     event,
     activeTab,
     setActiveTab,
@@ -67,37 +65,6 @@ export function AdminEventDetailView({
     handlePublish,
     handleCancelEvent,
     handleDeleteDraft,
-    capacityBreakdown,
-    capacityError,
-    adjustOpen,
-    setAdjustOpen,
-    adjustCapacityInput,
-    setAdjustCapacityInput,
-    adjustVenueLimitInput,
-    setAdjustVenueLimitInput,
-    adjustReasonInput,
-    setAdjustReasonInput,
-    adjustFieldErrors,
-    setAdjustFieldErrors,
-    adjustFormError,
-    adjustSubmitting,
-    extraSlotFilter,
-    setExtraSlotFilter,
-    setExtraSlotsPage,
-    extraSlots,
-    extraSlotsLoading,
-    extraSlotsError,
-    revokeTarget,
-    setRevokeTarget,
-    revokeReason,
-    setRevokeReason,
-    revokeError,
-    setRevokeError,
-    revoking,
-    openAdjustModal,
-    handleAdjustCapacitySubmit,
-    openRevokeModal,
-    handleRevokeSubmit,
   } = model;
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
   if (!event) return null;
@@ -128,25 +95,6 @@ export function AdminEventDetailView({
       <AdminEventHeaderStats
         event={event}
         attendeeSummary={attendees?.summary}
-        user={user}
-        nowMs={nowMs}
-        capacityBreakdown={capacityBreakdown}
-        capacityError={capacityError}
-        extraSlots={extraSlots}
-        extraSlotsLoading={extraSlotsLoading}
-        extraSlotsError={extraSlotsError}
-        extraSlotFilter={extraSlotFilter}
-        adjustOpen={adjustOpen}
-        adjustCapacityInput={adjustCapacityInput}
-        adjustVenueLimitInput={adjustVenueLimitInput}
-        adjustReasonInput={adjustReasonInput}
-        adjustFieldErrors={adjustFieldErrors}
-        adjustFormError={adjustFormError}
-        adjustSubmitting={adjustSubmitting}
-        revokeTarget={revokeTarget}
-        revokeReason={revokeReason}
-        revokeError={revokeError}
-        revoking={revoking}
         onOpenClone={(trigger) => {
           cloneTriggerRef.current = trigger;
           setCloneOpen(true);
@@ -154,42 +102,6 @@ export function AdminEventDetailView({
         onOpenPublish={() => setPublishOpen(true)}
         onOpenDelete={() => setDeleteOpen(true)}
         onOpenCancel={() => setCancelOpen(true)}
-        onOpenAdjustModal={openAdjustModal}
-        onCloseAdjustModal={() => setAdjustOpen(false)}
-        onAdjustCapacityInputChange={(val) => {
-          setAdjustCapacityInput(val);
-          if (adjustFieldErrors.capacity) {
-            setAdjustFieldErrors((prev) => ({ ...prev, capacity: "" }));
-          }
-        }}
-        onAdjustVenueLimitInputChange={(val) => {
-          setAdjustVenueLimitInput(val);
-          if (adjustFieldErrors.venue_capacity_limit) {
-            setAdjustFieldErrors((prev) => ({
-              ...prev,
-              venue_capacity_limit: "",
-            }));
-          }
-        }}
-        onAdjustReasonInputChange={(val) => {
-          setAdjustReasonInput(val);
-          if (adjustFieldErrors.reason) {
-            setAdjustFieldErrors((prev) => ({ ...prev, reason: "" }));
-          }
-        }}
-        onSubmitAdjustCapacity={(e) => void handleAdjustCapacitySubmit(e)}
-        onExtraSlotFilterChange={(filter) => {
-          setExtraSlotFilter(filter);
-          setExtraSlotsPage(1);
-        }}
-        onExtraSlotsPageChange={setExtraSlotsPage}
-        onOpenRevokeModal={openRevokeModal}
-        onCloseRevokeModal={() => setRevokeTarget(null)}
-        onRevokeReasonChange={(val) => {
-          setRevokeReason(val);
-          if (revokeError) setRevokeError(null);
-        }}
-        onSubmitRevoke={(e) => void handleRevokeSubmit(e)}
       />
 
       <CuratedRegistrationControls

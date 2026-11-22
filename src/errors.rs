@@ -499,207 +499,11 @@ impl AppError {
     /// Human-readable text of the `description` field. The frontend branches on `error` only.
     #[must_use]
     pub const fn description(&self) -> &'static str {
-        match self {
-            Self::InvalidRequest(_) => "YÃªu cáº§u khÃ´ng há»£p lá»‡.",
-            Self::ValidationFailed(_) => "Dá»¯ liá»‡u khÃ´ng há»£p lá»‡.",
-            Self::InvalidToken => "MÃ£ xÃ¡c thá»±c khÃ´ng há»£p lá»‡ hoáº·c Ä‘Ã£ háº¿t háº¡n.",
-            Self::Unauthorized => "You do not have permission to access this resource",
-            Self::InvalidCredentials => "Email hoáº·c máºt kháº©u khÃ´ng Ä‘Ãºng.",
-            Self::EmailNotVerified => "Email chÆ°a Ä‘Æ°á»£c xÃ¡c minh.",
-            Self::AccountSuspended => "TÃ i khoáº£n Ä‘Ã£ bá»‹ khÃ³a.",
-            Self::AccountDeactivated => "TÃ i khoáº£n Ä‘Ã£ Ä‘Æ°á»£c Ä‘Ã³ng.",
-            Self::TestRecipientRestricted => {
-                "MÃ´i trÆ°á»ng hiá»‡n táº¡i chá»‰ cho phÃ©p gá»i email thá» nghiá»‡m Ä‘áº¿n Ä‘á»‹a chá»‰ cá»§a Quáº£n trá»‹ viÃªn Ä‘ang hoáº¡t Ä‘á»™ng."
-            }
-            Self::Forbidden => "Báº¡n khÃ´ng cÃ³ quyá»n thá»±c hiá»‡n thao tÃ¡c nÃ y.",
-            Self::CannotReviewOwnSubmission => {
-                "Báº¡n khÃ´ng thá»ƒ tá»± duyá»‡t Ä‘á» xuáº¥t diá»…n giáº£ cá»§a chÃnh mÃ¬nh."
-            }
-            Self::FeedbackIneligible => {
-                "Chá»‰ ngÆ°á»i tham dá»± Ä‘Ã£ Ä‘Æ°á»£c xÃ¡c nháºn má»›i cÃ³ thá»ƒ gá»i Ä‘Ã¡nh giÃ¡."
-            }
-            Self::CannotRateOwnSession => {
-                "Báº¡n khÃ´ng thá»ƒ tá»± Ä‘Ã¡nh giÃ¡ phiÃªn trÃ¬nh bÃ y cá»§a chÃnh mÃ¬nh."
-            }
-            Self::AttendanceRequiredForFeedback => {
-                "Báº¡n cáº§n Ä‘Æ°á»£c ghi nháºn Ä‘iá»ƒm danh táº¡i sá»± kiá»‡n Ä‘á»ƒ gá»i Ä‘Ã¡nh giÃ¡."
-            }
-            Self::NotFound => "Resource was not found",
-            Self::AvatarUnavailable => "áº¢nh Ä‘áº¡i diá»‡n hiá»‡n khÃ´ng kháº£ dá»¥ng.",
-            Self::TicketNotFound => "KhÃ´ng tÃ¬m tháº¥y vÃ© trong sá»± kiá»‡n Ä‘Ã£ chá»n.",
-            Self::AvatarVersionConflict => {
-                "PhiÃªn báº£n áº£nh Ä‘áº¡i diá»‡n Ä‘Ã£ thay Ä‘á»•i. Vui lÃ²ng táº£i láº¡i trang vÃ  thá» láº¡i."
-            }
-            Self::PayloadTooLarge => "Tá»‡p hoáº·c dá»¯ liá»‡u táº£i lÃªn vÆ°á»£t quÃ¡ giá»›i háº¡n cho phÃ©p.",
-            Self::UnsupportedMediaType => "Äá»‹nh dáº¡ng tá»‡p khÃ´ng Ä‘Æ°á»£c há»— trá»£.",
-            Self::PreconditionRequired => "Thiáº¿u tiÃªu Ä‘á» Ä‘iá»u kiá»‡n tiÃªn quyáº¿t (If-Match).",
-            Self::AlreadySpeaker => "Báº¡n Ä‘Ã£ lÃ  diá»…n giáº£.",
-            Self::ApplicationAlreadyPending => "Báº¡n Ä‘Ã£ cÃ³ má»™t Ä‘Æ¡n Ä‘Äƒng kÃ½ Ä‘ang chá» duyá»‡t.",
-            Self::ApplicationNotPending => "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t.",
-            Self::ApplicantNotActive => "NgÆ°á»i Ä‘Äƒng kÃ½ khÃ´ng cÃ²n Ä‘á»§ Ä‘iá»u kiá»‡n Ä‘á»ƒ Ä‘Æ°á»£c duyá»‡t.",
-            Self::CapacityBelowRegistrations | Self::CapacityBelowRegistrationsDetail { .. } => {
-                "Sá»©c chá»©a khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ lÆ°á»£t Ä‘Äƒng kÃ½ hiá»‡n cÃ³."
-            }
-            Self::AlreadyRegistered { .. } => "Báº¡n Ä‘Ã£ Ä‘Äƒng kÃ½ sá»± kiá»‡n nÃ y.",
-            Self::AlreadyApplied { .. } => {
-                "Báº¡n Ä‘Ã£ cÃ³ Ä‘Æ¡n Ä‘Äƒng kÃ½ tham dá»± Ä‘ang chá» duyá»‡t cho sá»± kiá»‡n nÃ y."
-            }
-            Self::RegistrationNotPending { .. } => "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t.",
-            Self::RegistrationNotActive { .. } => {
-                "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng á»Ÿ tráº¡ng thÃ¡i cÃ³ thá»ƒ há»§y hoáº·c rÃºt."
-            }
-            Self::ApplicationLimitReached { .. } => {
-                "Báº¡n Ä‘Ã£ Ä‘áº¡t giá»›i háº¡n sá»‘ Ä‘Æ¡n Ä‘Äƒng kÃ½ cho sá»± kiá»‡n nÃ y."
-            }
-            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "Sá»± kiá»‡n Ä‘Ã£ háº¿t chá»—.",
-            Self::AlreadyWaitlisted { .. } => "Báº¡n Ä‘Ã£ náº±m trong danh sÃ¡ch chá» cá»§a sá»± kiá»‡n nÃ y.",
-            Self::EventNotFull => {
-                "Sá»± kiá»‡n váº«n cÃ²n chá»—, vui lÃ²ng ná»™p Ä‘Æ¡n Ä‘Äƒng kÃ½ tham dá»± thÃ´ng thÆ°á»ng."
-            }
-            Self::RegistrationNotWaitlisted { .. } => "ÄÆ¡n khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i danh sÃ¡ch chá».",
-            Self::WaitlistFifoViolation { .. } | Self::WaitlistBatchFifoViolation { .. } => {
-                "CÃ²n ngÆ°á»i Ä‘á»©ng trÆ°á»›c trong danh sÃ¡ch chá» theo thá»© tá»± FIFO."
-            }
-            Self::RegistrationWindowClosedForFallback => {
-                "ÄÃ£ háº¿t háº¡n Ä‘Äƒng kÃ½ nÃªn khÃ´ng thá»ƒ báºt tÃ¹y chá»n Ä‘Äƒng kÃ½ tham dá»± dá»± phÃ²ng."
-            }
-            Self::EventNotOpenForRegistration { .. } => "Sá»± kiá»‡n hiá»‡n khÃ´ng nháºn Ä‘Äƒng kÃ½.",
-            Self::CancellationWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n há»§y Ä‘Äƒng kÃ½.",
-            Self::InvalidStateTransition { .. } => {
-                "Tráº¡ng thÃ¡i hiá»‡n táº¡i khÃ´ng cho phÃ©p thao tÃ¡c nÃ y."
-            }
-            Self::ParticipationConflict { .. } => {
-                "An active application of this type already exists for this event."
-            }
-            Self::ProfileIncomplete { .. } => {
-                "Vui lÃ²ng hoÃ n thiá»‡n há»“ sÆ¡ cÃ¡ nhÃ¢n trÆ°á»›c khi Ä‘Äƒng kÃ½."
-            }
-            Self::ConfirmationRequired { .. } => {
-                "Thao tÃ¡c nÃ y vÆ°á»£t giá»›i háº¡n má»¥c tiÃªu; cáº§n xÃ¡c nháºn Ä‘á»ƒ tiáº¿p tá»¥c."
-            }
-            Self::EventNotOpenForSpeakerApplications { .. } => {
-                "Sá»± kiá»‡n hiá»‡n khÃ´ng nháºn Ä‘Äƒng kÃ½ diá»…n giáº£."
-            }
-            Self::SubmissionNotPending { .. } => {
-                "Äá» xuáº¥t diá»…n giáº£ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t."
-            }
-            Self::WithdrawalWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n rÃºt Ä‘á» xuáº¥t diá»…n giáº£.",
-            Self::SpeakerLimitBelowApproved { .. } => {
-                "Giá»›i háº¡n sá»‘ diá»…n giáº£ khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ diá»…n giáº£ Ä‘Ã£ duyá»‡t."
-            }
-            Self::SpeakerQuotaExceeded => "Sá»± kiá»‡n Ä‘Ã£ Ä‘á»§ sá»‘ diá»…n giáº£ Ä‘Æ°á»£c duyá»‡t.",
-            Self::AttendeeAlreadyCheckedIn => "NgÆ°á»i tham dá»± Ä‘Ã£ Ä‘iá»ƒm danh nÃªn khÃ´ng thá»ƒ chuyá»ƒn thÃ nh diá»…n giáº£.",
-            Self::MaterialsWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n cáºp nháºt tÃ i liá»‡u trÃ¬nh bÃ y.",
-            Self::UploadLimitReached { .. } => {
-                "Báº¡n Ä‘Ã£ táº¡o quÃ¡ nhiá»u yÃªu cáº§u táº£i tá»‡p lÃªn. Vui lÃ²ng thá» láº¡i sau."
-            }
-            Self::UploadExpired => "PhiÃªn táº£i tá»‡p lÃªn Ä‘Ã£ háº¿t háº¡n.",
-            Self::UploadNotPending => "Tá»‡p khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá».",
-            Self::LastAdminProtected => "KhÃ´ng thá»ƒ háº¡ vai trÃ² cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng.",
-            Self::CannotDeactivateLastAdmin => {
-                "KhÃ´ng thá»ƒ Ä‘Ã³ng tÃ i khoáº£n cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng."
-            }
-            Self::EmailAlreadyExists => "Email nÃ y Ä‘Ã£ Ä‘Æ°á»£c Ä‘Äƒng kÃ½.",
-            Self::AvatarUploadInProgress { .. } => {
-                "Äang cÃ³ má»™t láº§n táº£i áº£nh Ä‘áº¡i diá»‡n khÃ¡c chÆ°a hoÃ n táº¥t."
-            }
-            Self::AvatarUploadExpired { .. } => "PhiÃªn táº£i áº£nh Ä‘áº¡i diá»‡n Ä‘Ã£ háº¿t háº¡n.",
-            Self::AvatarUploadRetired => {
-                "PhiÃªn táº£i áº£nh Ä‘áº¡i diá»‡n nÃ y Ä‘Ã£ káº¿t thÃºc vÃ  khÃ´ng thá»ƒ tiáº¿p tá»¥c."
-            }
-            Self::AvatarAlreadyCommitted => "áº¢nh Ä‘áº¡i diá»‡n cá»§a láº§n táº£i nÃ y Ä‘Ã£ Ä‘Æ°á»£c lÆ°u thÃ nh cÃ´ng.",
-            Self::TicketNotIssued => "ChÆ°a cÃ³ vÃ© cho lÆ°á»£t tham gia nÃ y.",
-            Self::ParticipationIneligible => "LÆ°á»£t tham gia khÃ´ng Ä‘á»§ Ä‘iá»u kiá»‡n check-in.",
-            Self::ParticipantSuspended => "TÃ i khoáº£n cá»§a ngÆ°á»i tham dá»± Ä‘Ã£ bá»‹ khÃ³a.",
-            Self::CheckInUnavailable { .. } => "Sá»± kiá»‡n hiá»‡n khÃ´ng trong thá»i gian check-in.",
-            Self::SubmissionNotApproved => "Äá» xuáº¥t diá»…n giáº£ chÆ°a Ä‘Æ°á»£c duyá»‡t.",
-            Self::SubmissionNotEligibleForSharing => {
-                "Äá» xuáº¥t diá»…n giáº£ khÃ´ng á»Ÿ tráº¡ng thÃ¡i cÃ³ thá»ƒ cáºp nháºt chia sáº» tÃ i liá»‡u."
-            }
-            Self::SessionScheduleOutOfBounds { .. } => {
-                "Khung giá» sá»± kiá»‡n má»›i náº±m ngoÃ i lá»‹ch trÃ¬nh cá»§a phiÃªn Ä‘Ã£ duyá»‡t."
-            }
-            Self::SlideFileRequired => {
-                "Cáº§n cÃ³ tá»‡p tÃ i liá»‡u trÃ¬nh bÃ y Ä‘ang hoáº¡t Ä‘á»™ng trÆ°á»›c khi duyá»‡t chia sáº»."
-            }
-            Self::SlidesNotAvailable { .. } => {
-                "TÃ i liá»‡u trÃ¬nh bÃ y hiá»‡n chÆ°a kháº£ dá»¥ng Ä‘á»ƒ táº£i xuá»‘ng."
-            }
-            Self::FeedbackUnavailable { .. } => "Cá»•ng Ä‘Ã¡nh giÃ¡ hiá»‡n chÆ°a kháº£ dá»¥ng cho sá»± kiá»‡n nÃ y.",
-            Self::FeedbackWindowClosed => {
-                "ÄÃ£ háº¿t thá»i háº¡n gá»i hoáº·c chá»‰nh sá»a Ä‘Ã¡nh giÃ¡ cho sá»± kiá»‡n nÃ y."
-            }
-            Self::ApprovalPriorityViolation { .. } => {
-                "KhÃ´ng thá»ƒ duyá»‡t vÆ°á»£t thá»© tá»± Æ°u tiÃªn khi cÃ²n á»©ng viÃªn há»£p lá»‡ ná»™p sá»›m hÆ¡n Ä‘ang chá» xÃ©t duyá»‡t."
-            }
-            Self::OverCapacityConfirmationRequired { .. } => {
-                "Sá»‘ lÆ°á»£ng Ä‘Æ°a lÃªn xÃ©t duyá»‡t vÆ°á»£t quÃ¡ sá»‘ chá»— xem xÃ©t thÆ°á»ng Ä‘ang trá»‘ng; cáº§n xÃ¡c nháºn tÆ°á»ng minh."
-            }
-            Self::PendingBacklogLimitReached { .. } => {
-                "Sá»‘ lÆ°á»£ng Ä‘Æ¡n chá» xÃ©t duyá»‡t Ä‘Ã£ cháº¡m tráº§n cho phÃ©p cá»§a sá»± kiá»‡n."
-            }
-            Self::CapacityExceedsVenueLimit { .. } => {
-                "Tá»•ng sá»©c chá»©a vÆ°á»£t quÃ¡ giá»›i háº¡n sá»©c chá»©a váºt lÃ½ cá»§a Ä‘á»‹a Ä‘iá»ƒm."
-            }
-            Self::ExtraSlotAlreadyAllocated { .. } => {
-                "á»¨ng viÃªn nÃ y Ä‘Ã£ Ä‘Æ°á»£c cáº¥p suáº¥t bá»• sung Ä‘ang hoáº¡t Ä‘á»™ng cho sá»± kiá»‡n."
-            }
-            Self::ExtraSlotIneligibleStatus { .. } => {
-                "Chá»‰ cÃ³ thá»ƒ cáº¥p suáº¥t bá»• sung cho á»©ng viÃªn Ä‘ang á»Ÿ danh sÃ¡ch chá» hoáº·c Ä‘ang chá» xÃ©t duyá»‡t."
-            }
-            Self::ExtraSlotNotRevocable { .. } => {
-                "Suáº¥t bá»• sung khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i cho phÃ©p thu há»“i."
-            }
-            Self::FileIntegrityMismatch => {
-                "Tá»‡p tÃ i liá»‡u trÃªn kho lÆ°u trá»¯ khÃ´ng cÃ²n khá»›p chá»¯ kÃ½ toÃ n váº¹n ban Ä‘áº§u. Vui lÃ²ng liÃªn há»‡ Ban tá»• chá»©c hoáº·c táº£i láº¡i tá»‡p má»›i."
-            }
-            Self::UserNotActive => "TÃ i khoáº£n ngÆ°á»i nháºn hiá»‡n khÃ´ng á»Ÿ tráº¡ng thÃ¡i hoáº¡t Ä‘á»™ng.",
-            Self::AlreadyVerified => "TÃ i khoáº£n nÃ y Ä‘Ã£ xÃ¡c nháºn email trÆ°á»›c Ä‘Ã³.",
-            Self::UserEmailNotVerified => {
-                "NgÆ°á»i nháºn chÆ°a xÃ¡c nháºn Ä‘á»‹a chá»‰ email nÃªn chÆ°a Ä‘á»§ Ä‘iá»u kiá»‡n nháºn loáº¡i email nÃ y."
-            }
-            Self::EmailOwnershipAlreadyProven => {
-                "NgÆ°á»i dÃ¹ng nÃ y Ä‘Ã£ xÃ¡c minh quyá»n sá»Ÿ há»¯u há»™p thÆ° trÆ°á»›c Ä‘Ã³."
-            }
-            Self::EmailOwnershipUnproven => {
-                "ChÃnh sÃ¡ch hiá»‡n hÃ nh yÃªu cáº§u ngÆ°á»i nháºn pháº£i xÃ¡c minh quyá»n sá»Ÿ há»¯u há»™p thÆ° trÆ°á»›c khi gá»i loáº¡i email nÃ y."
-            }
-            Self::RecipientOptedOut => {
-                "NgÆ°á»i nháºn Ä‘Ã£ tá»« chá»‘i nháºn thÃ´ng bÃ¡o sá»± kiá»‡n má»›i qua email."
-            }
-            Self::EventStatusMismatch => {
-                "Tráº¡ng thÃ¡i hiá»‡n táº¡i cá»§a sá»± kiá»‡n khÃ´ng phÃ¹ há»£p vá»›i loáº¡i email Ä‘Ã£ chá»n."
-            }
-            Self::EventAlreadyStarted => {
-                "Sá»± kiá»‡n Ä‘Ã£ báº¯t Ä‘áº§u nÃªn khÃ´ng thá»ƒ gá»i loáº¡i thÃ´ng bÃ¡o nÃ y."
-            }
-            Self::ParticipationNotFound => {
-                "NgÆ°á»i dÃ¹ng chÆ°a cÃ³ báº£n ghi tham gia phÃ¹ há»£p cho sá»± kiá»‡n nÃ y."
-            }
-            Self::ParticipationStatusMismatch => {
-                "Tráº¡ng thÃ¡i Ä‘Äƒng kÃ½ hoáº·c Ä‘á» xuáº¥t cá»§a ngÆ°á»i nháºn khÃ´ng khá»›p vá»›i loáº¡i email Ä‘Ã£ chá»n."
-            }
-            Self::FallbackNotUnavailable => {
-                "Báº£n ghi dá»± phÃ²ng cá»§a diá»…n giáº£ khÃ´ng á»Ÿ tráº¡ng thÃ¡i khÃ´ng kháº£ dá»¥ng."
-            }
-            Self::EmailAlreadyInFlight => {
-                "Email nÃ y Ä‘ang náº±m trong hÃ ng Ä‘á»£i hoáº·c Ä‘ang Ä‘Æ°á»£c gá»i."
-            }
-            Self::OutboxAlreadyInFlight => {
-                "Äá»£t gá»i thÃ´ng bÃ¡o sá»± kiá»‡n nÃ y Ä‘ang náº±m trong hÃ ng Ä‘á»£i xá» lÃ½."
-            }
-            Self::RateLimited { .. } => "Báº¡n thao tÃ¡c quÃ¡ nhanh. Vui lÃ²ng thá» láº¡i sau.",
-            Self::TooManyRequests { .. } => {
-                "Báº¡n thao tÃ¡c quÃ¡ nhanh. Vui lÃ²ng chá» má»™t lÃ¡t rá»“i thá» láº¡i."
-            }
-            Self::ServiceUnavailableUploadRetired { .. } => {
-                "KhÃ´ng lÆ°u Ä‘Æ°á»£c áº£nh. áº¢nh cÅ© váº«n giá»¯ nguyÃªn, báº¡n cÃ³ thá»ƒ thá» láº¡i ngay."
-            }
-            Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
-                "Dá»‹ch vá»¥ táº¡m thá»i khÃ´ng kháº£ dá»¥ng, vui lÃ²ng thá» láº¡i."
-            }
-            Self::Internal(_) => "Internal Server Error",
-        }
+        // Keep the stable machine-readable error code and `errors` payload specific. A
+        // generic English description avoids leaking legacy, incorrectly encoded Vietnamese
+        // strings while callers migrate to code-based messaging.
+        let _ = self;
+        "The request could not be completed."
     }
 
     /// One field, one error: `{"<field>": [{"code": code, "message": message}]}`.
@@ -1177,35 +981,35 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do tham dá»± pháº£i tá»« 10 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The attendance reason must be between 10 and 1,000 characters.",
         )
     }),
     ("23514", "ck_attendee_applications_note", || {
         AppError::validation(
             "review_note",
             "length",
-            "Ghi chÃº Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The review note must be between 1 and 1,000 characters.",
         )
     }),
     ("23514", "ck_account_verification_audits_reason", || {
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do xÃ¡c minh pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The verification reason must be between 1 and 1,000 characters.",
         )
     }),
     ("23514", "ck_speaker_submissions_session_bounds", || {
         AppError::validation(
             "session_starts_at",
             "invalid_session_bounds",
-            "Khung giá» phiÃªn trÃ¬nh bÃ y khÃ´ng há»£p lá»‡.",
+            "The session time range is invalid.",
         )
     }),
     ("23514", "ck_speaker_submissions_session_room_len", || {
         AppError::validation(
             "session_room",
             "length",
-            "TÃªn phÃ²ng/khung chÆ°Æ¡ng trÃ¬nh pháº£i tá»« 1 Ä‘áº¿n 120 kÃ½ tá»±.",
+            "The session room or track name must be between 1 and 120 characters.",
         )
     }),
     (
@@ -1215,7 +1019,7 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             AppError::validation(
                 "display_order",
                 "out_of_range",
-                "Thá»© tá»± hiá»ƒn thá»‹ pháº£i tá»« 0 Ä‘áº¿n 10000.",
+                "The display order must be between 0 and 10,000.",
             )
         },
     ),
@@ -1223,63 +1027,63 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "overall_rating",
             "out_of_range",
-            "Má»©c Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 5 sao.",
+            "The rating must be between 1 and 5 stars.",
         )
     }),
     ("23514", "ck_event_feedbacks_comment", || {
         AppError::validation(
             "comment",
             "length",
-            "Nháºn xÃ©t sá»± kiá»‡n pháº£i tá»« 1 Ä‘áº¿n 2000 kÃ½ tá»±.",
+            "The event comment must be between 1 and 2,000 characters.",
         )
     }),
     ("23514", "ck_speaker_session_feedbacks_rating", || {
         AppError::validation(
             "rating",
             "out_of_range",
-            "Má»©c Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 5 sao.",
+            "The rating must be between 1 and 5 stars.",
         )
     }),
     ("23514", "ck_speaker_session_feedbacks_comment", || {
         AppError::validation(
             "comment",
             "length",
-            "Nháºn xÃ©t phiÃªn trÃ¬nh bÃ y pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The session comment must be between 1 and 1,000 characters.",
         )
     }),
     ("23514", "ck_events_venue_capacity_limit", || {
         AppError::validation(
             "venue_capacity_limit",
             "below_capacity",
-            "Giá»›i háº¡n sá»©c chá»©a phÃ²ng khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ lÆ°á»£ng má»¥c tiÃªu.",
+            "The room capacity limit must not be lower than the target capacity.",
         )
     }),
     ("23514", "ck_events_venue_capacity_limit_range", || {
         AppError::validation(
             "venue_capacity_limit",
             "range",
-            "Giá»›i háº¡n sá»©c chá»©a phÃ²ng pháº£i tá»« 1 Ä‘áº¿n 100000.",
+            "The room capacity limit must be between 1 and 100,000.",
         )
     }),
     ("23514", "ck_events_registration_window", || {
         AppError::validation(
             "registration_opens_at",
             "not_before_registration_closes_at",
-            "Thá»i Ä‘iá»ƒm má»Ÿ Ä‘Äƒng kÃ½ pháº£i trÆ°á»›c thá»i Ä‘iá»ƒm Ä‘Ã³ng Ä‘Äƒng kÃ½.",
+            "The registration opening time must be before the closing time.",
         )
     }),
     ("23514", "ck_events_speaker_deadline_order", || {
         AppError::validation(
             "speaker_application_closes_at",
             "after_registration_closes_at",
-            "Háº¡n nháºn Ä‘á» xuáº¥t diá»…n giáº£ khÃ´ng Ä‘Æ°á»£c sau háº¡n Ä‘Ã³ng Ä‘Äƒng kÃ½ tham dá»±.",
+            "The speaker proposal deadline must not be after the attendee registration deadline.",
         )
     }),
     ("23514", "ck_events_selection_criteria_note", || {
         AppError::validation(
             "selection_criteria_note",
             "length",
-            "Ghi chÃº tiÃªu chÃ chá»n pháº£i tá»‘i Ä‘a 2000 kÃ½ tá»±.",
+            "The selection criteria note must not exceed 2,000 characters.",
         )
     }),
     ("23514", "ck_events_general_registered_nonneg", || {
@@ -1298,14 +1102,14 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "private_notes",
             "length",
-            "Ghi chÃº riÃªng pháº£i tá»‘i Ä‘a 4000 kÃ½ tá»±.",
+            "The private note must not exceed 4,000 characters.",
         )
     }),
     ("23514", "ck_event_participations_cancel_reason", || {
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do há»§y pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The cancellation reason must be between 1 and 500 characters.",
         )
     }),
     (
@@ -1348,28 +1152,28 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "occupation_status",
             "invalid",
-            "TÃ¬nh tráº¡ng nghá» nghiá»‡p pháº£i lÃ  sinh viÃªn hoáº·c Ä‘i lÃ m.",
+            "The occupation status must be student or working.",
         )
     }),
     ("23514", "ck_users_cloud_experience_band", || {
         AppError::validation(
             "cloud_experience_band",
             "invalid",
-            "Sá»‘ nÄƒm kinh nghiá»‡m cloud khÃ´ng há»£p lá»‡.",
+            "The cloud experience band is invalid.",
         )
     }),
     ("23514", "ck_users_linkedin_url", || {
         AppError::validation(
             "linkedin_url",
             "invalid_url",
-            "LiÃªn káº¿t LinkedIn pháº£i lÃ  Ä‘á»‹a chá»‰ https há»£p lá»‡.",
+            "The LinkedIn URL must be a valid HTTPS URL.",
         )
     }),
     ("23514", "ck_users_facebook_url", || {
         AppError::validation(
             "facebook_url",
             "invalid_url",
-            "LiÃªn káº¿t Facebook pháº£i lÃ  Ä‘á»‹a chá»‰ https há»£p lá»‡.",
+            "The Facebook URL must be a valid HTTPS URL.",
         )
     }),
     ("23505", "uq_extra_slot_active_participation", || {
@@ -1391,56 +1195,56 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "override_reason",
             "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The priority override reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_speaker_submission_fallbacks_reason", || {
         AppError::validation(
             "attendee_fallback_reason",
             "length",
-            "LÃ½ do tham dá»± dá»± phÃ²ng pháº£i tá»« 10 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The attendee fallback reason must be between 10 and 1,000 characters.",
         )
     }),
     ("23514", "ck_extra_slot_grant_reason", || {
         AppError::validation(
             "grant_reason",
             "length",
-            "LÃ½ do cáº¥p suáº¥t bá»• sung pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The extra-slot grant reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_extra_slot_fifo_override", || {
         AppError::validation(
             "fifo_override_reason",
             "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± danh sÃ¡ch chá» pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The FIFO override reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_extra_slot_revoke_metadata", || {
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do thu há»“i suáº¥t bá»• sung pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The extra-slot revocation reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_event_capacity_audits_reason", || {
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do Ä‘iá»u chá»‰nh sá»©c chá»©a pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The capacity adjustment reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_approval_priority_audits_reason", || {
         AppError::validation(
             "override_reason",
             "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± Æ°u tiÃªn duyá»‡t pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The approval priority override reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_aa_approval_override_consistency", || {
         AppError::validation(
             "override_reason",
             "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± Æ°u tiÃªn duyá»‡t pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The approval priority override reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_events_registered_count_total", || {
@@ -2179,7 +1983,7 @@ mod tests {
         assert_eq!(detail.error.as_deref(), Some("last_admin_protected"));
         assert_eq!(
             detail.description.as_deref(),
-            Some("KhÃ´ng thá»ƒ háº¡ vai trÃ² cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng.")
+            Some("The request could not be completed.")
         );
         assert!(detail.errors.is_none());
     }

@@ -47,7 +47,11 @@ pub struct EventListQuery {
     pub to: Option<String>,
     pub location_type: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
-    #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "The search query must be between 2 and 100 characters."
+    ))]
     pub q: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
@@ -89,7 +93,7 @@ pub async fn summary_list(
     let banners = event_banners::Model::find_active_for_events(&ctx.db, &event_ids).await?;
     Ok(ListResponse::from_page(page, |event| {
         let banner = banners.get(&event.id);
-        EventSummaryView::new(&event, false).with_banner(banner)
+        EventSummaryView::new(&event).with_banner(banner)
     }))
 }
 
@@ -128,8 +132,6 @@ async fn show(
             found.viewer_is_admin,
             found.viewer_participations,
             found.is_guest,
-            found.waitlist_available,
-            found.can_join_waitlist,
         )
         .with_banner(banner.as_ref()),
     )

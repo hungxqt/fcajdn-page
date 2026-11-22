@@ -27,9 +27,9 @@ pub use lifecycle::{
 pub use queries::{
     build_capacity_breakdown, export_calendar_ics, get_capacity_breakdown, get_for_viewer,
     list_admin, list_admin_with_pending_counts, list_public, load_admin_event_counts,
-    pending_application_count_for_admin, public_program, waitlist_figures_for_admin,
-    AdminEventCounts, AdminEventRow, EventCapacityBreakdown, EventWithContext, PublicProgramRow,
-    PublicProgramSharedSlide, RECENT_CAPACITY_AUDITS_LIMIT,
+    pending_application_count_for_admin, public_program, AdminEventCounts, AdminEventRow,
+    EventCapacityBreakdown, EventWithContext, PublicProgramRow, PublicProgramSharedSlide,
+    RECENT_CAPACITY_AUDITS_LIMIT,
 };
 pub use validation::{EventPatch, LocationInput, NewEvent};
 

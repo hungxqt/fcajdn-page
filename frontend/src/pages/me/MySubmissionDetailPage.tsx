@@ -11,7 +11,6 @@ import { LoadingState } from '../../components/ui/Feedback';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { SlideUploader } from '../../components/submissions/SlideUploader';
 import { SpeakerFeedbackSummaryCard } from '../../components/feedback/SpeakerFeedbackSummaryCard';
-import { FallbackStatus } from '../../components/submissions/FallbackStatus';
 import { apiFetch, resubmitMySpeakerSubmission } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -425,10 +424,6 @@ export function MySubmissionDetailPage() {
           </Alert>
         ) : null}
 
-        {!editing ? (
-          <FallbackStatus fallback={submission.attendee_fallback} audience="owner" />
-        ) : null}
-
         {canEdit && editing ? (
           <div className="mt-6">
             <SubmissionForm
@@ -445,10 +440,6 @@ export function MySubmissionDetailPage() {
                 speaker_share_slides: speakerOptIn,
               }}
               submitLabel="Save changes"
-              fallback={{
-                alreadyRequested: submission.attendee_fallback?.intent_status === 'requested',
-                initialReason: submission.attendee_fallback?.reason ?? '',
-              }}
               submitting={savingEdit}
               formError={editError}
               fieldErrors={editFieldErrors}

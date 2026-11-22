@@ -82,4 +82,8 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
 `queue_table_missing` (production only) means `pg_loco_queue` was not found through `QUEUE_URL`: check that it connects as `app_queue` to the right database (see the `QUEUE_URL` invariant above).
 
 ## 3. Verify Recovery
+
+## 4. Curated Registration Mail Checks
+
+Finalize and rejection notifications are queued through the outbox. When a finalize or reminder message is missing, inspect its `outbox_events` and `email_notifications` rows using the read-only triage steps above; repair the delivery cause and use the documented retry operation. Do not change an application status to simulate successful delivery. Applicant-facing status remains masked until `rejection_notified_at` is recorded, and internal review notes must never be copied into a public response or an unrelated email.
 Run `ops_report` and confirm `healthy: true` (exit code 0), or inspect the in-app Admin System Health dashboard at `/admin/health` (`GET /api/v1/admin/ops/health`, `API-101`, which reads `loco_queue.pg_loco_queue` via `QueueMonitorPool` while preserving `app_runtime` vs `app_queue` role isolation).

@@ -123,21 +123,21 @@ pub(super) fn check_times(
         errs.push(
             "ends_at",
             "after_starts_at",
-            "Thời gian kết thúc phải sau thời gian bắt đầu.",
+            "The end time must be after the start time.",
         );
     }
     if registration_closes_at.is_some_and(|d| d > starts_at) {
         errs.push(
             "registration_closes_at",
             "deadline_after_start",
-            "Mốc đóng đăng ký không được sau thời gian bắt đầu.",
+            "The registration closing time must not be after the event start time.",
         );
     }
     if cancellation_deadline.is_some_and(|d| d > starts_at) {
         errs.push(
             "cancellation_deadline",
             "deadline_after_start",
-            "Hạn hủy đăng ký không được sau thời gian bắt đầu.",
+            "The cancellation deadline must not be after the event start time.",
         );
     }
 }
@@ -149,21 +149,25 @@ pub(super) fn check_location(errs: &mut FieldErrors, location: &LocationInput) {
         errs.push(
             "venue_name",
             "required_for_location_type",
-            "Địa điểm này cần có tên địa điểm.",
+            "A venue name is required for this location type.",
         );
     }
     if needs_url && location.online_url.is_none() {
         errs.push(
             "online_url",
             "required_for_location_type",
-            "Địa điểm này cần có đường dẫn trực tuyến.",
+            "An online URL is required for this location type.",
         );
     }
 }
 
 pub(super) fn normalize_capacity_reason(field: &str, raw: &str) -> Result<String, AppError> {
     let cleaned = clean_multi_line(raw).map_err(|_| {
-        AppError::validation(field, "contains_nul", "Giá trị không được chứa ký tự NUL.")
+        AppError::validation(
+            field,
+            "contains_nul",
+            "The value must not contain a NUL character.",
+        )
     })?;
     let len = cleaned.chars().count();
     let params = json!({
@@ -174,7 +178,7 @@ pub(super) fn normalize_capacity_reason(field: &str, raw: &str) -> Result<String
         return Err(AppError::validation_with_params(
             field,
             "required",
-            "Vui lòng nhập lý do điều chỉnh sức chứa (1 đến 500 ký tự).",
+            "Enter a capacity-change reason between 1 and 500 characters.",
             params,
         ));
     }
@@ -182,7 +186,7 @@ pub(super) fn normalize_capacity_reason(field: &str, raw: &str) -> Result<String
         return Err(AppError::validation_with_params(
             field,
             "length",
-            "Lý do điều chỉnh sức chứa phải từ 1 đến 500 ký tự.",
+            "The capacity-change reason must be between 1 and 500 characters.",
             params,
         ));
     }
@@ -208,18 +212,18 @@ pub(super) fn validate_capacity_adjustment_guards(
     }
     let mut errs = FieldErrors::default();
     if new_capacity < CAPACITY_MIN {
-        errs.push("capacity", "range", "Sức chứa phải từ 1 trở lên.");
+        errs.push("capacity", "range", "Capacity must be at least 1.");
     }
     if new_venue_limit.is_some_and(|v| v < 1) {
         errs.push(
             "venue_capacity_limit",
             "range",
-            "Trần sức chứa địa điểm phải từ 1 trở lên.",
+            "The venue capacity limit must be at least 1.",
         );
     }
     errs.finish()?;
 
-    let global_max = settings.waitlist.max_venue_capacity;
+    let global_max = settings.participation.max_venue_capacity;
     let active_extra = event
         .allocated_extra_count
         .saturating_add(event.extra_registered_count);
@@ -235,7 +239,9 @@ pub(super) fn validate_capacity_adjustment_guards(
             });
         }
     }
-    let effective_venue_limit = settings.waitlist.effective_venue_limit(new_venue_limit);
+    let effective_venue_limit = settings
+        .participation
+        .effective_venue_limit(new_venue_limit);
     if effective_cap > effective_venue_limit {
         return Err(AppError::CapacityExceedsVenueLimit {
             requested_capacity: Some(new_capacity),

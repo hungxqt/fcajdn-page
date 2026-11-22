@@ -23,13 +23,7 @@ use crate::errors::AppError;
 /// one active row per type (`uq_ep_active_*_per_event_user`); callers that assumed a single active
 /// row per `(event, user)` are migrated to [`active_statuses_for`] in Task 3 (v1.7 added
 /// `waitlisted`, v1.10 `revision_requested`).
-pub const ACTIVE_STATUSES: [&str; 5] = [
-    "registered",
-    "pending",
-    "waitlisted",
-    "revision_requested",
-    "approved",
-];
+pub const ACTIVE_STATUSES: [&str; 4] = ["registered", "pending", "revision_requested", "approved"];
 
 /// Active attendee statuses (`uq_ep_active_attendee_per_event_user`).
 pub const ACTIVE_ATTENDEE_STATUSES: [&str; 2] = ["registered", "pending"];
@@ -167,7 +161,7 @@ impl QueueCategory {
             Some(_) => Err(AppError::validation(
                 "queue_category",
                 "invalid_queue_category",
-                "Giá trị queue_category không hợp lệ.",
+                "The queue_category value is invalid.",
             )),
         }
     }
@@ -197,7 +191,7 @@ impl LifecycleFilter {
             Some(_) => Err(AppError::validation(
                 "lifecycle",
                 "invalid_lifecycle",
-                "Giá trị lifecycle không hợp lệ.",
+                "The lifecycle value is invalid.",
             )),
         }
     }
@@ -254,7 +248,6 @@ impl FromStr for ParticipationType {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RegistrationStatus {
-    Waitlisted,
     Pending,
     Registered,
     Rejected,
@@ -262,8 +255,7 @@ pub enum RegistrationStatus {
 }
 
 impl RegistrationStatus {
-    pub const ALL: [Self; 5] = [
-        Self::Waitlisted,
+    pub const ALL: [Self; 4] = [
         Self::Pending,
         Self::Registered,
         Self::Rejected,
@@ -281,7 +273,6 @@ impl RegistrationStatus {
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Waitlisted => "waitlisted",
             Self::Pending => "pending",
             Self::Registered => "registered",
             Self::Rejected => "rejected",
@@ -295,7 +286,6 @@ impl FromStr for RegistrationStatus {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "waitlisted" => Ok(Self::Waitlisted),
             "pending" => Ok(Self::Pending),
             "registered" => Ok(Self::Registered),
             "rejected" => Ok(Self::Rejected),
@@ -378,9 +368,6 @@ pub fn effective_status_for_participation(
     match (participation_type, status, event_status) {
         ("attendee", "cancelled", _) => "cancelled",
         ("attendee", "rejected", _) => "rejected",
-        ("attendee", "waitlisted", EventStatus::Cancelled) => "event_cancelled",
-        ("attendee", "waitlisted", EventStatus::Completed) => "event_completed",
-        ("attendee", "waitlisted", EventStatus::Draft | EventStatus::Published) => "waitlisted",
         ("attendee", "pending", EventStatus::Cancelled) => "event_cancelled",
         ("attendee", "pending", EventStatus::Completed) => "event_completed",
         ("attendee", "pending", EventStatus::Draft | EventStatus::Published) => "pending",
@@ -421,13 +408,6 @@ pub fn effective_status_for_participation_at(
     {
         return "application_expired";
     }
-    if participation_type == "attendee"
-        && status == "waitlisted"
-        && event_status == EventStatus::Published
-        && now >= event_starts_at.to_utc()
-    {
-        return "waitlist_expired";
-    }
     effective_status_for_participation(participation_type, status, event_status)
 }
 
@@ -445,12 +425,6 @@ pub fn effective_attendee_status(
     {
         return "application_expired";
     }
-    if registration == RegistrationStatus::Waitlisted
-        && event_status == EventStatus::Published
-        && now >= event_starts_at.to_utc()
-    {
-        return "waitlist_expired";
-    }
     effective_status(registration, event_status)
 }
 
@@ -463,11 +437,6 @@ pub const fn effective_status(
     match (registration, event) {
         (RegistrationStatus::Cancelled, _) => "cancelled",
         (RegistrationStatus::Rejected, _) => "rejected",
-        (RegistrationStatus::Waitlisted, EventStatus::Cancelled) => "event_cancelled",
-        (RegistrationStatus::Waitlisted, EventStatus::Completed) => "event_completed",
-        (RegistrationStatus::Waitlisted, EventStatus::Draft | EventStatus::Published) => {
-            "waitlisted"
-        }
         (RegistrationStatus::Pending, EventStatus::Cancelled) => "event_cancelled",
         (RegistrationStatus::Pending, EventStatus::Completed) => "event_completed",
         (RegistrationStatus::Pending, EventStatus::Draft | EventStatus::Published) => "pending",
@@ -1287,7 +1256,6 @@ impl Model {
         let mut counts = AttendeeStatusCounts::default();
         for (st, cnt) in status_counts {
             match st.as_str() {
-                "waitlisted" => counts.waitlisted = cnt,
                 "pending" => counts.pending = cnt,
                 "rejected" => counts.rejected = cnt,
                 "cancelled" => counts.cancelled = cnt,
@@ -1301,7 +1269,6 @@ impl Model {
 /// Non-registered attendee participation status totals for one event (`API-36`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct AttendeeStatusCounts {
-    pub waitlisted: i64,
     pub pending: i64,
     pub rejected: i64,
     pub cancelled: i64,
@@ -1566,47 +1533,8 @@ mod tests {
     }
 
     #[test]
-    fn waitlisted_effective_status_table() {
-        let now = chrono::Utc::now();
-        let future: DateTimeWithTimeZone = (now + chrono::Duration::hours(1)).into();
-        let past: DateTimeWithTimeZone = (now - chrono::Duration::hours(1)).into();
-        let exact: DateTimeWithTimeZone = now.into();
-        for (event, starts, expected) in [
-            (EventStatus::Published, future, "waitlisted"),
-            (EventStatus::Published, past, "waitlist_expired"),
-            (EventStatus::Published, exact, "waitlist_expired"),
-            (EventStatus::Cancelled, past, "event_cancelled"),
-            (EventStatus::Cancelled, future, "event_cancelled"),
-            (EventStatus::Completed, past, "event_completed"),
-        ] {
-            assert_eq!(
-                effective_attendee_status(RegistrationStatus::Waitlisted, event, starts, now),
-                expected,
-                "{event:?}"
-            );
-            assert_eq!(
-                effective_status_for_participation_at("attendee", "waitlisted", event, starts, now),
-                expected,
-                "{event:?}"
-            );
-        }
-        assert_eq!(
-            effective_status(RegistrationStatus::Waitlisted, EventStatus::Published),
-            "waitlisted"
-        );
-        assert_eq!(
-            effective_status_for_participation("attendee", "waitlisted", EventStatus::Published),
-            "waitlisted"
-        );
-        assert_eq!(ACTIVE_STATUSES.len(), 5);
-        assert!(ACTIVE_STATUSES.contains(&"waitlisted"));
-        assert!(ACTIVE_STATUSES.contains(&"revision_requested"));
-    }
-
-    #[test]
     fn status_round_trips_and_rejects_unknown() {
         for s in [
-            RegistrationStatus::Waitlisted,
             RegistrationStatus::Pending,
             RegistrationStatus::Registered,
             RegistrationStatus::Rejected,
@@ -1713,7 +1641,7 @@ mod tests {
 
     #[test]
     fn terminal_statuses_are_not_active() {
-        for s in ["rejected", "cancelled", "waitlisted"] {
+        for s in ["rejected", "cancelled"] {
             assert!(!s.parse::<RegistrationStatus>().unwrap().is_active(), "{s}");
         }
         for s in ["rejected", "withdrawn", "revoked"] {

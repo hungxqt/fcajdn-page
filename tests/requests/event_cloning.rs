@@ -140,7 +140,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
             .await;
         assert_eq!(short_title.status_code(), 400, "{}", short_title.text());
 
-        // 3. Clone without title/ends_at: derives " (Bản sao)" title, 4h duration, shifted deadlines, reset state.
+        // 3. Clone without title/ends_at: derives a " (copy)" title, 4h duration, shifted deadlines, reset state.
         let clone1 = request
             .post(&format!("/api/v1/admin/events/{src_pid}/clone"))
             .authorization_bearer(&admin2_tok)
@@ -160,7 +160,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
             clone1.header(header::LOCATION).to_str().unwrap(),
             format!("/api/v1/admin/events/{cloned1_pid}")
         );
-        assert_eq!(body1["title"], "Rust Conf 2026 (Bản sao)");
+        assert_eq!(body1["title"], "Rust Conf 2026 (copy)");
         assert_eq!(body1["description"], "Deep dive sessions");
         assert_eq!(body1["status"], "draft");
         assert_eq!(body1["timezone"], "Asia/Ho_Chi_Minh");
@@ -238,7 +238,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         assert_eq!(b_can["status"], "draft");
         assert!(b_can["cancellation_reason"].is_null());
         let cloned_title = b_can["title"].as_str().unwrap();
-        assert!(cloned_title.ends_with(" (Bản sao)"), "{cloned_title}");
+        assert!(cloned_title.ends_with(" (copy)"), "{cloned_title}");
         assert!(cloned_title.chars().count() <= 200);
 
         // Completed event with explicit custom title.

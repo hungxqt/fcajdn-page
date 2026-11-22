@@ -24,10 +24,7 @@ use crate::{
     authz::{policies, AccountStatus, Actor, Role},
     errors::{db_sqlstate, AppError},
     models::{
-        _entities::{
-            event_participations, events, speaker_submission_fallbacks, speaker_submissions,
-            user_avatars as user_avatars_entity, users,
-        },
+        _entities::{event_participations, events, user_avatars as user_avatars_entity, users},
         account_verification_audits::{
             self, AuditWithActor, EventKind, NewAudit, VerificationMethod, VerificationSource,
             REASON_MAX_LENGTH,
@@ -36,7 +33,6 @@ use crate::{
         event_participations::ACTIVE_STATUSES,
         events::EventStatus,
         notification_preferences::{Model as NotificationPreference, NotificationType},
-        speaker_submission_fallbacks::{IntentStatus, OutcomeReason},
         user_avatars::{self, AvatarRetiredReason, AvatarStatus},
         users::{
             profile_violations_error, Model, ProfilePatch, RegisterParams, VerificationPurpose,
@@ -104,7 +100,7 @@ fn normalize_audit_reason(reason: Option<&str>) -> Result<Option<String>, AppErr
         return Err(AppError::validation(
             "reason",
             "invalid_reason",
-            "Lý do không được chứa ký tự điều khiển.",
+            "The reason must not contain control characters.",
         ));
     }
     let trimmed = raw.trim();
@@ -115,7 +111,7 @@ fn normalize_audit_reason(reason: Option<&str>) -> Result<Option<String>, AppErr
         return Err(AppError::validation(
             "reason",
             "reason_too_long",
-            "Lý do tối đa 1000 ký tự.",
+            "The reason must not exceed 1,000 characters.",
         ));
     }
     Ok(Some(trimmed.to_string()))
@@ -725,7 +721,7 @@ pub async fn change_password(
         return Err(AppError::validation(
             "new_password",
             "same_as_current",
-            "Mật khẩu mới phải khác mật khẩu hiện tại.",
+            "The new password must differ from the current password.",
         ));
     }
     let password_hash = hash_blocking(new.to_string()).await?;
@@ -1271,7 +1267,7 @@ pub async fn request_email_change(
         return Err(AppError::validation(
             "new_email",
             "same_as_current",
-            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+            "The new email address must differ from your current email address.",
         ));
     }
 
@@ -1294,7 +1290,7 @@ pub async fn request_email_change(
         return Err(AppError::validation(
             "new_email",
             "same_as_current",
-            "Email mới phải khác địa chỉ email hiện tại của bạn.",
+            "The new email address must differ from your current email address.",
         ));
     }
 
@@ -1475,21 +1471,6 @@ async fn withdraw_speaker_participation_in_tx(
     part: event_participations::Model,
     tx_now: chrono::DateTime<chrono::FixedOffset>,
 ) -> Result<(), AppError> {
-    let sub = speaker_submissions::Entity::find()
-        .filter(speaker_submissions::Column::ParticipationId.eq(part.id))
-        .lock_exclusive()
-        .one(tx)
-        .await?;
-    let fallback = if let Some(ref s) = sub {
-        speaker_submission_fallbacks::Entity::find()
-            .filter(speaker_submission_fallbacks::Column::SubmissionId.eq(s.id))
-            .lock_exclusive()
-            .one(tx)
-            .await?
-    } else {
-        None
-    };
-
     let is_approved = part.status == "approved";
     if is_approved {
         let res = events::Entity::update_many()
@@ -1516,20 +1497,6 @@ async fn withdraw_speaker_participation_in_tx(
     part_am.cancelled_at = Set(Some(tx_now));
     part_am.updated_at = Set(tx_now);
     part_am.update(tx).await?;
-
-    if !is_approved {
-        if let Some(fb) = fallback {
-            if fb.intent_status == IntentStatus::Requested.as_str() {
-                let mut fb_am = fb.into_active_model();
-                fb_am.intent_status = Set(IntentStatus::Cancelled.as_str().to_string());
-                fb_am.outcome_reason =
-                    Set(Some(OutcomeReason::SpeakerWithdrawn.as_str().to_string()));
-                fb_am.resolved_at = Set(Some(tx_now));
-                fb_am.updated_at = Set(tx_now);
-                fb_am.update(tx).await?;
-            }
-        }
-    }
 
     Ok(())
 }

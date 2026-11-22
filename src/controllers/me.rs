@@ -38,9 +38,9 @@ use crate::{
 };
 
 const EMAIL_OWNERSHIP_REQUEST_MESSAGE: &str =
-    "Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký.";
+    "If the request is valid, verification instructions have been sent to the registered email address.";
 const EMAIL_CHANGE_REQUEST_MESSAGE: &str =
-    "Hướng dẫn xác nhận thay đổi email đã được gửi tới địa chỉ email mới của bạn.";
+    "Instructions to confirm the email change have been sent to the new email address.";
 
 #[derive(Deserialize, Validate)]
 pub struct UpdateMeParams {
@@ -48,7 +48,7 @@ pub struct UpdateMeParams {
     #[validate(length(
         min = NAME_MIN_LENGTH,
         max = NAME_MAX_LENGTH,
-        message = "Tên phải từ 2 đến 100 ký tự."
+        message = "The name must be between 2 and 100 characters."
     ))]
     pub name: Option<String>,
     /// Profile fields (plan 2.9). Absent leaves the column alone; `null` or an empty string
@@ -91,7 +91,7 @@ pub struct ChangePasswordParams {
     #[validate(length(
         min = PASSWORD_MIN_LENGTH,
         max = PASSWORD_MAX_LENGTH,
-        message = "Mật khẩu phải từ 12 đến 128 ký tự."
+        message = "The password must be between 12 and 128 characters."
     ))]
     pub new_password: String,
 }
@@ -115,7 +115,7 @@ pub struct EmailChangeRequestParams {
     #[validate(length(min = 1, max = 128))]
     pub current_password: String,
     #[serde(deserialize_with = "normalized_email")]
-    #[validate(email(message = "Email không hợp lệ."), length(max = 254))]
+    #[validate(email(message = "The email address is invalid."), length(max = 254))]
     pub new_email: String,
 }
 
@@ -131,7 +131,11 @@ pub struct DeactivateAccountParams {
     #[validate(length(min = 1, max = 128))]
     pub current_password: String,
     #[serde(default, deserialize_with = "single_line_nonempty_opt")]
-    #[validate(length(min = 1, max = 1000, message = "Lý do tối đa 1000 ký tự."))]
+    #[validate(length(
+        min = 1,
+        max = 1000,
+        message = "The reason must not exceed 1,000 characters."
+    ))]
     pub reason: Option<String>,
 }
 

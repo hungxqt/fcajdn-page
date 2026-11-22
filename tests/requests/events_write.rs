@@ -173,8 +173,7 @@ async fn admin_creates_a_draft() {
                 "total_registered_count",
                 "updated_at",
                 "venue_capacity_limit",
-                "viewer",
-                "waitlisted_count"
+                "viewer"
             ]
         );
         assert_eq!(body["pending_application_count"], 0);

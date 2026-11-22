@@ -603,7 +603,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Pending applications')).toBeInTheDocument();
-    expect(screen.getByText('49 / 50')).toBeInTheDocument();
+    expect(screen.getByText('49 / 50 target')).toBeInTheDocument();
     expect(screen.getByText('Pending review (3)')).toBeInTheDocument();
     eventDetail.unmount();
 
@@ -639,7 +639,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     fireEvent.click(rejectBtn);
     expect(await screen.findByText(/Enter a rejection reason/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
+    fireEvent.change(screen.getByLabelText(/Internal review note/i), {
       target: { value: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' },
     });
     fireEvent.click(rejectBtn);
