@@ -687,18 +687,13 @@ export type EmailNotificationType =
   | 'event_published'
   | 'attendee_application_received'
   | 'attendee_application_reviewed'
-  | 'waitlist_joined'
-  | 'waitlist_promoted'
-  | 'extra_slot_allocated'
-  | 'speaker_fallback_unavailable'
   | 'speaker_submission_received'
   | 'speaker_submission_reviewed'
   | 'speaker_submission_revoked'
   | 'speaker_submission_revision_requested'
   | 'event_cancelled'
   | 'event_schedule_changed'
-  | 'event_reminder_24h'
-  | 'admin_stalled_pending_alert';
+  | 'event_reminder_24h';
 
 export interface AdminEmailEventBrief {
   id: string;
@@ -1068,7 +1063,6 @@ export type AdminAuditAction =
   | 'event.published'
   | 'event.cancelled'
   | 'event.draft_deleted'
-  | 'waitlist.promoted'
   | 'policy.email_ownership_updated'
   | string;
 
@@ -1118,8 +1112,6 @@ export type ManualEmailType = AuthManualEmailType | EmailNotificationType;
 
 export interface EmailPreviewVariant {
   decision?: 'approved' | 'rejected';
-  fallback_source?: boolean;
-  outcome_reason?: string;
   location_type?: LocationType;
   topic_title?: string;
 }

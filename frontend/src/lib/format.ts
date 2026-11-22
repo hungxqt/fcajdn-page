@@ -319,10 +319,9 @@ export function submissionStatusBadgeTone(effectiveStatus: string): StatusBadgeT
 
 export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
   'event_published', 'attendee_application_received', 'attendee_application_reviewed',
-  'waitlist_joined', 'waitlist_promoted', 'extra_slot_allocated',
-  'speaker_fallback_unavailable', 'speaker_submission_received', 'speaker_submission_reviewed',
+  'speaker_submission_received', 'speaker_submission_reviewed',
   'speaker_submission_revoked', 'speaker_submission_revision_requested', 'event_cancelled',
-  'event_schedule_changed', 'event_reminder_24h', 'admin_stalled_pending_alert',
+  'event_schedule_changed', 'event_reminder_24h',
 ];
 
 export function emailNotificationTypeLabel(type: EmailNotificationType | string): string {
@@ -330,10 +329,6 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
     case 'event_published': return 'New event published';
     case 'attendee_application_received': return 'Registration application received';
     case 'attendee_application_reviewed': return 'Registration decision';
-    case 'waitlist_joined': return 'Added to waitlist';
-    case 'waitlist_promoted': return 'Moved from waitlist to review';
-    case 'extra_slot_allocated': return 'Extra review slot assigned';
-    case 'speaker_fallback_unavailable': return 'Attendee fallback unavailable';
     case 'speaker_submission_received': return 'Speaker proposal received';
     case 'speaker_submission_reviewed': return 'Speaker proposal decision';
     case 'speaker_submission_revoked': return 'Talk revoked';
@@ -341,7 +336,6 @@ export function emailNotificationTypeLabel(type: EmailNotificationType | string)
     case 'event_cancelled': return 'Event canceled';
     case 'event_schedule_changed': return 'Event schedule or location updated';
     case 'event_reminder_24h': return 'Event reminder (24 hr)';
-    case 'admin_stalled_pending_alert': return 'Overdue applications alert (admin)';
     default: return type;
   }
 }
@@ -416,9 +410,7 @@ export function emailSkippedReasonLabel(reason: string | null | undefined): stri
     case 'participation_status_changed':
     case 'submission_status_changed': return 'Registration or proposal status changed';
     case 'application_status_changed': return 'Registration status changed';
-    case 'fallback_status_changed': return 'Fallback status changed';
-    case 'allocation_status_changed': return 'Extra slot status changed';
-    case 'stalled_backlog_cleared': return 'No overdue applications remain';
+    case 'finalize_backlog_cleared': return 'No pending applications remain';
     default: return reason;
   }
 }

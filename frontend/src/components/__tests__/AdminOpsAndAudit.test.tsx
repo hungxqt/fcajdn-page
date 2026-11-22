@@ -61,7 +61,7 @@ function makeHealth(overrides: Partial<AdminOpsHealthView> = {}): AdminOpsHealth
 function makeAuditLog(overrides: Partial<AdminAuditLogView> = {}): AdminAuditLogView {
   return {
     id: '018f0000-0000-7000-8000-000000000099',
-    action: 'waitlist.promoted',
+    action: 'event.cancelled',
     actor: {
       id: '11111111-1111-4111-8111-111111111111',
       name: 'Quản trị viên A',
@@ -75,8 +75,6 @@ function makeAuditLog(overrides: Partial<AdminAuditLogView> = {}): AdminAuditLog
     metadata: {
       event_pid: '33333333-3333-4333-8333-333333333333',
       applicant_user_id: '44444444-4444-4444-8444-444444444444',
-      override_fifo: true,
-      promoted_mode: 'admin_override',
       reason: 'Diễn giả khách mời bổ sung',
     },
     created_at: '2026-11-17T16:40:12Z',
@@ -248,7 +246,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders AdminAuditLogsPage with URL-synced filters, override_fifo badge, live target links, and deleted draft text', async () => {
+  it('renders AdminAuditLogsPage with URL-synced filters, live target links, and deleted draft text', async () => {
     saveSession('admin-jwt', 3600);
     const requestedUrls: string[] = [];
 
@@ -304,7 +302,6 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     );
 
     expect(await screen.findByText('Nguyễn Văn B — Rust Meetup')).toBeInTheDocument();
-    expect(screen.getByText('Skip FIFO')).toBeInTheDocument();
 
     // Live registration target is linked
     const liveLink = screen.getByRole('link', { name: 'Nguyễn Văn B — Rust Meetup' });
@@ -320,7 +317,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
 
     // Sync filters with URL
     fireEvent.change(screen.getByLabelText('Filter by action'), {
-      target: { value: 'waitlist.promoted' },
+      target: { value: 'event.cancelled' },
     });
     fireEvent.change(screen.getByLabelText('Filter by target type'), {
       target: { value: 'registration' },
@@ -341,7 +338,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
 
     await waitFor(() => {
       const last = requestedUrls[requestedUrls.length - 1];
-      expect(last).toContain('action=waitlist.promoted');
+      expect(last).toContain('action=event.cancelled');
       expect(last).toContain('target_type=registration');
       expect(last).toContain('actor_id=11111111-1111-4111-8111-111111111111');
       expect(last).toContain('target_id=22222222-2222-4222-8222-222222222222');
@@ -350,7 +347,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
     });
 
     const locSearch = screen.getByTestId('location-search').textContent || '';
-    expect(locSearch).toContain('action=waitlist.promoted');
+    expect(locSearch).toContain('action=event.cancelled');
     expect(locSearch).toContain('target_type=registration');
 
     // Clear filters

@@ -227,7 +227,6 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
             effective_capacity: 120,
             total_registered_count: 0,
             eligible_waitlist_count: 0,
-            stalled_pending_count: 0,
             oldest_pending_age_seconds: null,
             pending_review_threshold_hours: 24,
             auto_promoted_count: 0,

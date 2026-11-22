@@ -156,7 +156,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   event_already_started: 'This email cannot be sent after the event starts.',
   participation_not_found: 'The user has no matching participation record for this event.',
   participation_status_mismatch: 'The recipient’s registration or proposal status does not match the selected email type.',
-  fallback_not_unavailable: 'The speaker fallback is not unavailable.',
   email_already_in_flight: 'This email is queued or already being sent.',
   outbox_already_in_flight: 'This event notification batch is already queued.',
 
