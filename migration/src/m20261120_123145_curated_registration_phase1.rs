@@ -346,6 +346,7 @@ ALTER TABLE admin_audit_logs
       'event.published',
       'event.cancelled',
       'event.draft_deleted',
+      'event.deleted',
       'waitlist.promoted',
       'policy.email_ownership_updated',
       'event.finalized',
@@ -355,7 +356,7 @@ ALTER TABLE admin_audit_logs
   ) NOT VALID,
   ADD CONSTRAINT ck_admin_audit_logs_action_target_pair CHECK (
     (action IN ('user.role_changed', 'user.suspended', 'user.reactivated', 'user.verified_by_admin') AND target_type = 'user')
-    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.finalized') AND target_type = 'event')
+    OR (action IN ('event.published', 'event.cancelled', 'event.draft_deleted', 'event.deleted', 'event.finalized') AND target_type = 'event')
     OR (action IN ('waitlist.promoted', 'attendee.manually_added', 'attendee.revoked') AND target_type = 'registration')
     OR (action = 'policy.email_ownership_updated' AND target_type = 'policy')
   ) NOT VALID;

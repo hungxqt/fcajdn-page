@@ -1059,6 +1059,7 @@ export type AdminAuditAction =
   | 'event.published'
   | 'event.cancelled'
   | 'event.draft_deleted'
+  | 'event.deleted'
   | 'policy.email_ownership_updated'
   | string;
 

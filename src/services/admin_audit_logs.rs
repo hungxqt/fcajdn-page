@@ -325,11 +325,16 @@ pub async fn list(
                 Ok(AuditTargetType::Event) => match events_by_pid.get(&audit.target_pid) {
                     Some(e) => (e.title.clone(), true),
                     None => {
+                        let default_label = if audit.action == "event.draft_deleted" {
+                            "Deleted draft"
+                        } else {
+                            "Deleted event"
+                        };
                         let fallback = audit
                             .metadata
                             .get("title")
                             .and_then(Value::as_str)
-                            .unwrap_or("Deleted draft")
+                            .unwrap_or(default_label)
                             .to_string();
                         (fallback, false)
                     }

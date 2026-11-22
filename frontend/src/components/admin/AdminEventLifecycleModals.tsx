@@ -1,6 +1,7 @@
 import { Button } from '../ui/Button';
 import { TextareaField } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
+import { RemoveEventModal } from './RemoveEventModal';
 import type { EventView } from '../../types/api';
 
 export function AdminEventLifecycleModals({
@@ -10,6 +11,7 @@ export function AdminEventLifecycleModals({
   cancelOpen,
   cancelReason,
   deleteOpen,
+  deleteError,
   onClosePublish,
   onConfirmPublish,
   onCloseCancel,
@@ -24,6 +26,7 @@ export function AdminEventLifecycleModals({
   cancelOpen: boolean;
   cancelReason: string;
   deleteOpen: boolean;
+  deleteError?: string | null;
   onClosePublish: () => void;
   onConfirmPublish: () => void;
   onCloseCancel: () => void;
@@ -80,26 +83,14 @@ export function AdminEventLifecycleModals({
         />
       </Modal>
 
-      <Modal
+      <RemoveEventModal
         open={deleteOpen}
-        title="Delete event draft"
-        onClose={() => !busyAction && onCloseDelete()}
-        footer={
-          <>
-            <Button variant="secondary" onClick={onCloseDelete} disabled={busyAction}>
-              Keep
-            </Button>
-            <Button variant="destructive" loading={busyAction} onClick={onConfirmDelete}>
-              Delete permanently
-            </Button>
-          </>
-        }
-      >
-        <p className="text-muted m-0">
-          Are you sure you want to delete the draft <strong>{event.title}</strong>? This cannot be
-          undone.
-        </p>
-      </Modal>
+        event={event}
+        busy={busyAction}
+        error={deleteError}
+        onClose={onCloseDelete}
+        onConfirm={onConfirmDelete}
+      />
     </>
   );
 }

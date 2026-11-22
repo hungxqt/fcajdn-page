@@ -466,6 +466,12 @@ pub enum ListScope {
 }
 
 #[derive(Debug, Clone)]
+pub struct OrphanedSubmissionFileObject {
+    pub file_pid: Uuid,
+    pub object_key: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct CloneEventInput {
     pub title: Option<String>,
     pub starts_at: DateTime<Utc>,
@@ -1321,6 +1327,34 @@ impl Model {
                 .order_by_desc(Column::Id),
         };
         fetch_page(db, select, page).await
+    }
+
+    /// Hard-delete an event and all dependent records in a single transaction via
+    /// `public.f_hard_delete_event(bigint)`. Callers must hold `events FOR UPDATE` and retire any
+    /// event banners first, then best-effort purge returned submission file keys after commit.
+    ///
+    /// # Errors
+    /// Database errors.
+    pub async fn hard_delete_with_relations_in_tx(
+        tx: &DatabaseTransaction,
+        event_id: i64,
+    ) -> Result<Vec<OrphanedSubmissionFileObject>, DbErr> {
+        let rows = tx
+            .query_all_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT file_pid, object_key FROM public.f_hard_delete_event($1::bigint)",
+                [event_id.into()],
+            ))
+            .await?;
+
+        let mut files = Vec::with_capacity(rows.len());
+        for row in rows {
+            files.push(OrphanedSubmissionFileObject {
+                file_pid: row.try_get::<Uuid>("", "file_pid")?,
+                object_key: row.try_get::<String>("", "object_key")?,
+            });
+        }
+        Ok(files)
     }
 }
 

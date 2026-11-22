@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { apiFetch, downloadApiFile } from '../../../lib/api';
+import { apiFetch, deleteAdminEvent, downloadApiFile } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
 import type { AdminEventView, AdminSpeakerSubmissionSummaryView, AttendeeListResponse,
@@ -38,6 +38,7 @@ export function useAdminEventDetail() {
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState('');
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [manualEmailOpen, setManualEmailOpen] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
@@ -225,14 +226,15 @@ export function useAdminEventDetail() {
     if (!event) return;
     setBusyAction(true);
     setActionError(null);
+    setDeleteError(null);
     try {
-      await apiFetch(`/api/v1/admin/events/${encodeURIComponent(event.id)}`, {
-        method: 'DELETE',
+      await deleteAdminEvent(event.id);
+      navigate('/admin/events', {
+        replace: true,
+        state: { notice: `Removed "${event.title}".` },
       });
-      navigate('/admin/events', { replace: true });
     } catch (err) {
-      setDeleteOpen(false);
-      setActionError(getFriendlyErrorMessage(err));
+      setDeleteError(getFriendlyErrorMessage(err));
       setBusyAction(false);
     }
   };
@@ -242,7 +244,8 @@ export function useAdminEventDetail() {
     setAttendeePage, attendees, attendeesLoading, loadAttendees, loadEvent, csvInclude, setCsvInclude,
     exportingCsv, submissions, setSubPage, subsLoading, notifSummary, setNotifSummary, publishOpen,
     setPublishOpen, cancelOpen, setCancelOpen, cancelReason, setCancelReason, deleteOpen,
-    setDeleteOpen, cloneOpen, setCloneOpen, manualEmailOpen, setManualEmailOpen, busyAction,
+    setDeleteOpen, deleteError, setDeleteError, cloneOpen, setCloneOpen, manualEmailOpen,
+    setManualEmailOpen, busyAction,
     actionError, actionSuccess, handleExportRosterCsv, handlePublish, handleCancelEvent,
     handleDeleteDraft,
   };

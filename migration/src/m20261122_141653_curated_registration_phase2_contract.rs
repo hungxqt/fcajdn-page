@@ -22,6 +22,9 @@
 //!    `allocated_extra_count`, `cancellation_deadline`, the `registered = general + extra` check
 //!    and the other checks on them; `ck_events_deadlines` is restated without
 //!    `cancellation_deadline`.
+//! 6. Redefines `public.f_hard_delete_event(bigint)` (admin event removal) without the dropped
+//!    tables and columns; the original body from `m20261120_000001_enable_full_event_removal`
+//!    would fail at execution time once they are gone.
 //!
 //! Deliberately NOT touched: the `outbox_events`, `email_notifications` and `admin_audit_logs`
 //! allowlist checks. They keep the historical waitlist / fallback / extra-slot values so old rows
@@ -157,6 +160,103 @@ ALTER TABLE events
     AND (speaker_application_closes_at IS NULL OR speaker_application_closes_at <= starts_at)
     AND (speaker_materials_closes_at IS NULL OR speaker_materials_closes_at <= starts_at)
   );
+
+-- ---------------------------------------------------------------------------------------------
+-- Admin event removal (m20261120_000001_enable_full_event_removal): its SECURITY DEFINER function
+-- still names the tables / columns dropped above. plpgsql resolves relations at execution time,
+-- so CREATE OR REPLACE the body with the contracted schema (same signature, owner and grants).
+-- ---------------------------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.f_hard_delete_event(p_event_id bigint)
+RETURNS TABLE(file_pid uuid, object_key text)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_participation_ids bigint[];
+  v_application_ids   bigint[];
+  v_submission_ids    bigint[];
+BEGIN
+  PERFORM 1 FROM public.events WHERE id = p_event_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RETURN;
+  END IF;
+
+  v_participation_ids := ARRAY(
+    SELECT ep.id
+      FROM public.event_participations ep
+     WHERE ep.event_id = p_event_id
+     ORDER BY ep.id
+     FOR UPDATE
+  );
+
+  v_application_ids := ARRAY(
+    SELECT aa.id
+      FROM public.attendee_applications aa
+     WHERE aa.participation_id = ANY(v_participation_ids)
+     ORDER BY aa.id
+     FOR UPDATE
+  );
+
+  v_submission_ids := ARRAY(
+    SELECT ss.id
+      FROM public.speaker_submissions ss
+     WHERE ss.participation_id = ANY(v_participation_ids)
+     ORDER BY ss.id
+     FOR UPDATE
+  );
+
+  RETURN QUERY
+  SELECT f.pid, f.object_key::text
+    FROM public.speaker_submission_files f
+   WHERE f.submission_id = ANY(v_submission_ids)
+     AND f.object_deleted_at IS NULL
+   ORDER BY f.id;
+
+  DELETE FROM public.speaker_session_feedbacks
+   WHERE event_id = p_event_id
+      OR submission_id = ANY(v_submission_ids)
+      OR attendee_participation_id = ANY(v_participation_ids);
+
+  DELETE FROM public.event_feedbacks
+   WHERE event_id = p_event_id
+      OR participation_id = ANY(v_participation_ids);
+
+  DELETE FROM public.event_check_ins
+   WHERE event_id = p_event_id
+      OR ticket_id IN (
+        SELECT t.id
+          FROM public.event_tickets t
+         WHERE t.participation_id = ANY(v_participation_ids)
+      );
+
+  DELETE FROM public.event_tickets
+   WHERE participation_id = ANY(v_participation_ids);
+
+  DELETE FROM public.speaker_submission_files
+   WHERE submission_id = ANY(v_submission_ids);
+
+  DELETE FROM public.attendee_applications
+   WHERE id = ANY(v_application_ids);
+
+  DELETE FROM public.speaker_submissions
+   WHERE id = ANY(v_submission_ids);
+
+  DELETE FROM public.email_notifications
+   WHERE event_id = p_event_id;
+
+  DELETE FROM public.outbox_events
+   WHERE (aggregate_type = 'event' AND aggregate_id = p_event_id)
+      OR (aggregate_type = 'attendee_application' AND aggregate_id = ANY(v_application_ids))
+      OR (aggregate_type = 'speaker_submission' AND aggregate_id = ANY(v_submission_ids));
+
+  DELETE FROM public.event_participations
+   WHERE id = ANY(v_participation_ids);
+
+  DELETE FROM public.events
+   WHERE id = p_event_id;
+END;
+$$;
 ";
 
 #[async_trait::async_trait]

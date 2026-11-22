@@ -104,6 +104,9 @@ function isNonRetryableMutation(method: string, path: string): boolean {
   if (/^\/api\/v1\/admin\/events\/[^/]+\/banner$/.test(cleanPath) && (method === 'PUT' || method === 'DELETE')) {
     return true;
   }
+  if (method === 'DELETE' && /^\/api\/v1\/admin\/events\/[^/]+$/.test(cleanPath)) {
+    return true;
+  }
   if (method === 'POST' && /^\/api\/v1\/admin\/events\/[^/]+\/clone$/.test(cleanPath)) {
     return true;
   }
@@ -800,6 +803,15 @@ export function cloneAdminEvent(
     {
       method: 'POST',
       body: payload,
+    },
+  );
+}
+
+export function deleteAdminEvent(eventId: string): Promise<void> {
+  return apiFetch<void>(
+    `/api/v1/admin/events/${encodeURIComponent(eventId)}`,
+    {
+      method: 'DELETE',
     },
   );
 }

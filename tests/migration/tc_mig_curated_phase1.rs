@@ -220,7 +220,7 @@ async fn tc_curated_wipe_with_confirmation_empties_the_event_domain_and_keeps_ac
         assert_eq!(count(&db, "users").await, 4);
         assert_eq!(count(&db, "admin_audit_logs").await, 1);
         assert_eq!(count(&db, "notification_preferences").await, 1);
-        assert_eq!(count(&db, "seaql_migrations").await, 34);
+        assert_eq!(count(&db, "seaql_migrations").await, 35);
 
         // Foreign keys are intact: every constraint is validated and the new schema applied.
         assert_eq!(
@@ -270,7 +270,7 @@ async fn tc_curated_wipe_on_an_empty_database_needs_no_confirmation() {
         Migrator::up(&db, None)
             .await
             .expect("fresh databases migrate without EVENT_DATA_WIPE_CONFIRM");
-        assert_eq!(count(&db, "seaql_migrations").await, 38);
+        assert_eq!(count(&db, "seaql_migrations").await, 39);
         // Accounts alone (a kept table) never trigger the guard.
         db.execute_unprepared(
             "INSERT INTO users (pid, email, password, name, api_key) \

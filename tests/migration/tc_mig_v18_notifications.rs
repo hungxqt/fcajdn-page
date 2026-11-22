@@ -64,7 +64,7 @@ async fn tc_mig_17_lifecycle_and_reminder_notifications_constraints_and_round_tr
             .expect("full Wave 1 schema succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            33
+            34
         );
         assert_eq!(
             query_scalar_i64(
@@ -225,13 +225,13 @@ async fn tc_mig_17_lifecycle_and_reminder_notifications_constraints_and_round_tr
             "ck_email_notifications_type"
         );
 
-        // 4. Disposable-DB down(5) + up(None) round-trip matches fresh migrate_to_pre_curated(&parity_db).
+        // 4. Disposable-DB down(8) + up(None) round-trip matches fresh migrate_to_pre_curated(&parity_db).
         db.execute_unprepared("DELETE FROM email_notifications; DELETE FROM outbox_events;")
             .await
             .unwrap();
-        Migrator::down(&db, Some(7))
+        Migrator::down(&db, Some(8))
             .await
-            .expect("down(7) for v1.10 + Wave 1 migrations succeeds");
+            .expect("down(8) for v1.10 + Wave 1 migrations succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
             26
@@ -241,7 +241,7 @@ async fn tc_mig_17_lifecycle_and_reminder_notifications_constraints_and_round_tr
             .expect("re-up Wave 1 migrations succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            33
+            34
         );
 
         let mut guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);

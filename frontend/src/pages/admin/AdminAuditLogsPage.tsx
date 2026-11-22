@@ -29,6 +29,7 @@ import { getAdminAuditLogs } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
 import {
   DEFAULT_DISPLAY_TIME_ZONE,
+  eventStatusLabel,
   formatEventDateTime,
   toDatetimeLocalValue,
   toIsoUtcOrNull,
@@ -51,6 +52,7 @@ const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{
   { value: "event.published", label: "Event published" },
   { value: "event.cancelled", label: "Event canceled" },
   { value: "event.draft_deleted", label: "Event draft deleted" },
+  { value: "event.deleted", label: "Event removed" },
   {
     value: "policy.email_ownership_updated",
     label: "Email ownership policy updated",
@@ -82,6 +84,7 @@ function actionBadgeTone(
     case "user.suspended":
     case "event.cancelled":
     case "event.draft_deleted":
+    case "event.deleted":
       return "destructive";
     case "event.published":
     case "user.verified_by_admin":
@@ -125,6 +128,11 @@ function formatMetadataEntries(
       entries.push({ label: "Reason", value: String(val) });
     } else if (key === "title") {
       entries.push({ label: "Title", value: String(val) });
+    } else if (key === "previous_status") {
+      entries.push({
+        label: "Previous status",
+        value: eventStatusLabel(String(val)),
+      });
     } else if (key === "verification_audit_id") {
       entries.push({ label: "Verification audit ID", value: String(val) });
     } else if (key === "event_pid") {
@@ -596,7 +604,11 @@ export function AdminAuditLogsPage() {
                                 {row.target.display_name}
                               </span>
                               {!row.target.exists ? (
-                                <Badge tone="outline">Draft deleted</Badge>
+                                <Badge tone="outline">
+                                  {row.action === "event.draft_deleted"
+                                    ? "Draft deleted"
+                                    : "Removed"}
+                                </Badge>
                               ) : null}
                             </div>
                           )}

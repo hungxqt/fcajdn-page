@@ -80,6 +80,7 @@ pub enum AuditAction {
     EventPublished,
     EventCancelled,
     EventDraftDeleted,
+    EventDeleted,
     WaitlistPromoted,
     PolicyEmailOwnershipUpdated,
     EventFinalized,
@@ -88,7 +89,7 @@ pub enum AuditAction {
 }
 
 impl AuditAction {
-    pub const ALL: [&'static str; 12] = [
+    pub const ALL: [&'static str; 13] = [
         "user.role_changed",
         "user.suspended",
         "user.reactivated",
@@ -96,6 +97,7 @@ impl AuditAction {
         "event.published",
         "event.cancelled",
         "event.draft_deleted",
+        "event.deleted",
         "waitlist.promoted",
         "policy.email_ownership_updated",
         "event.finalized",
@@ -113,6 +115,7 @@ impl AuditAction {
             Self::EventPublished => "event.published",
             Self::EventCancelled => "event.cancelled",
             Self::EventDraftDeleted => "event.draft_deleted",
+            Self::EventDeleted => "event.deleted",
             Self::WaitlistPromoted => "waitlist.promoted",
             Self::PolicyEmailOwnershipUpdated => "policy.email_ownership_updated",
             Self::EventFinalized => "event.finalized",
@@ -131,6 +134,7 @@ impl AuditAction {
             Self::EventPublished
             | Self::EventCancelled
             | Self::EventDraftDeleted
+            | Self::EventDeleted
             | Self::EventFinalized => AuditTargetType::Event,
             Self::WaitlistPromoted | Self::AttendeeManuallyAdded | Self::AttendeeRevoked => {
                 AuditTargetType::Registration
@@ -162,6 +166,7 @@ impl FromStr for AuditAction {
             "event.published" => Ok(Self::EventPublished),
             "event.cancelled" => Ok(Self::EventCancelled),
             "event.draft_deleted" => Ok(Self::EventDraftDeleted),
+            "event.deleted" => Ok(Self::EventDeleted),
             "waitlist.promoted" => Ok(Self::WaitlistPromoted),
             "policy.email_ownership_updated" => Ok(Self::PolicyEmailOwnershipUpdated),
             "event.finalized" => Ok(Self::EventFinalized),
@@ -198,6 +203,10 @@ pub enum AuditPayload {
     },
     EventDraftDeleted {
         title: String,
+    },
+    EventDeleted {
+        title: String,
+        previous_status: &'static str,
     },
     WaitlistPromoted {
         event_pid: Uuid,
@@ -238,6 +247,7 @@ impl AuditPayload {
             Self::EventPublished { .. } => AuditAction::EventPublished,
             Self::EventCancelled { .. } => AuditAction::EventCancelled,
             Self::EventDraftDeleted { .. } => AuditAction::EventDraftDeleted,
+            Self::EventDeleted { .. } => AuditAction::EventDeleted,
             Self::WaitlistPromoted { .. } => AuditAction::WaitlistPromoted,
             Self::PolicyEmailOwnershipUpdated { .. } => AuditAction::PolicyEmailOwnershipUpdated,
             Self::EventFinalized { .. } => AuditAction::EventFinalized,
@@ -279,6 +289,13 @@ impl AuditPayload {
             }
             Self::EventPublished { title } | Self::EventDraftDeleted { title } => json!({
                 "title": title,
+            }),
+            Self::EventDeleted {
+                title,
+                previous_status,
+            } => json!({
+                "title": title,
+                "previous_status": previous_status,
             }),
             Self::EventCancelled { title, reason } => json!({
                 "title": title,
@@ -511,6 +528,10 @@ mod tests {
             AuditPayload::EventDraftDeleted {
                 title: "Draft".to_string(),
             },
+            AuditPayload::EventDeleted {
+                title: "Published Meetup".to_string(),
+                previous_status: "published",
+            },
             AuditPayload::WaitlistPromoted {
                 event_pid,
                 applicant_user_id: user_pid,
@@ -596,7 +617,7 @@ mod tests {
 
     #[test]
     fn every_listed_action_round_trips() {
-        assert_eq!(AuditAction::ALL.len(), 12);
+        assert_eq!(AuditAction::ALL.len(), 13);
         for raw in AuditAction::ALL {
             let action = AuditAction::from_str(raw).expect(raw);
             assert_eq!(action.as_str(), raw);

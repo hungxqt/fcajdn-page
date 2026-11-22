@@ -54,6 +54,8 @@ export function AdminEventDetailView({
     setCancelReason,
     deleteOpen,
     setDeleteOpen,
+    deleteError,
+    setDeleteError,
     cloneOpen,
     setCloneOpen,
     manualEmailOpen,
@@ -100,7 +102,10 @@ export function AdminEventDetailView({
           setCloneOpen(true);
         }}
         onOpenPublish={() => setPublishOpen(true)}
-        onOpenDelete={() => setDeleteOpen(true)}
+        onOpenDelete={() => {
+          setDeleteError(null);
+          setDeleteOpen(true);
+        }}
         onOpenCancel={() => setCancelOpen(true)}
       />
 
@@ -208,12 +213,16 @@ export function AdminEventDetailView({
         cancelOpen={cancelOpen}
         cancelReason={cancelReason}
         deleteOpen={deleteOpen}
+        deleteError={deleteError}
         onClosePublish={() => setPublishOpen(false)}
         onConfirmPublish={() => void handlePublish()}
         onCloseCancel={() => setCancelOpen(false)}
         onCancelReasonChange={setCancelReason}
         onConfirmCancel={() => void handleCancelEvent()}
-        onCloseDelete={() => setDeleteOpen(false)}
+        onCloseDelete={() => {
+          setDeleteOpen(false);
+          setDeleteError(null);
+        }}
         onConfirmDelete={() => void handleDeleteDraft()}
       />
 
