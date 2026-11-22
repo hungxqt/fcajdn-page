@@ -11,6 +11,7 @@ use loco_rs::prelude::{
     debug_handler, format, get, AppContext, Path, Response, Result, Routes, State,
 };
 use serde::Deserialize;
+use sha2::Digest;
 use validator::Validate;
 
 use crate::{
@@ -124,16 +125,32 @@ async fn show(
 ) -> Result<Response> {
     let found = events::get_for_viewer(&ctx, viewer.as_ref().map(|c| &c.actor), &event_id).await?;
     let banner = event_banners::Model::find_active_for_event(&ctx.db, found.event.id).await?;
-    let etag = format!("\"banner-{}\"", found.event.banner_version);
-    format::render().header("ETag", etag).json(
-        EventView::new(
-            &found.event,
-            found.viewer_is_admin,
-            found.viewer_participations,
-            found.is_guest,
-        )
-        .with_banner(banner.as_ref()),
+    let banner_version = found.event.banner_version;
+    let view = EventView::new(
+        &found.event,
+        found.viewer_is_admin,
+        found.viewer_participations,
+        found.is_guest,
     )
+    .with_banner(banner.as_ref());
+    // The body carries per-viewer live data (participation, registration window state), so the
+    // validator is derived from the serialized body and never from the banner version alone.
+    let etag = body_etag(banner_version, &view)?;
+    format::render()
+        .header("ETag", etag)
+        .header("Cache-Control", "private, no-cache")
+        .header("Vary", "Authorization")
+        .json(view)
+}
+
+/// `"banner-{version}-{first 16 hex of sha256(body JSON)}"`: changes whenever the body does.
+fn body_etag<T: serde::Serialize>(banner_version: i64, view: &T) -> Result<String> {
+    let bytes = serde_json::to_vec(view).map_err(|e| AppError::Internal(e.to_string()))?;
+    let digest = sha2::Sha256::digest(&bytes);
+    Ok(format!(
+        "\"banner-{banner_version}-{}\"",
+        hex::encode(&digest[..8])
+    ))
 }
 
 /// `GET /api/v1/events/{event_id}/program` (API-16): public event program in agenda order.
