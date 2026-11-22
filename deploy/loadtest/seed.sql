@@ -254,7 +254,12 @@ WHERE (u.email IN ('load-speaker@loadtest.local', 'load-admin@loadtest.local', '
   AND u.account_verification_method = 'email_link'
   AND u.email_verified_at IS NOT NULL
   AND u.email_ownership_verified_at IS NOT NULL
-ON CONFLICT (target_user_id, event_kind) DO NOTHING;
+  -- The table has no unique key on (target_user_id, event_kind): `account_verified` is unique per
+  -- user through a partial index and `ownership_established` may repeat, so guard the re-run here.
+  AND NOT EXISTS (
+    SELECT 1 FROM account_verification_audits a
+    WHERE a.target_user_id = u.id AND a.event_kind = k.event_kind
+  );
 
 INSERT INTO notification_preferences (
   user_id, notification_type, email_enabled, consented_at, created_at, updated_at
