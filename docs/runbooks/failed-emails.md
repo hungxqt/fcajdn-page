@@ -107,12 +107,19 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
 
 ## 4. Verify Recovery
 
-## 5. Curated Registration Rejection Notifications
-
-Rejection emails are deferred until an Admin finalizes the event. Confirm the notification row is eligible and unnotified before retrying; the application is reported as pending to its applicant until delivery is recorded. A retry must not create a duplicate email or expose the Admin's private review note. Approval and role-transfer notifications follow their own event types and must not be substituted with a rejection notification.
 Confirm `ops_report` returns healthy (`healthy: true`, exit 0):
 ```sh
 docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
   --profile tools run --rm --no-deps api task ops_report
 ```
 Never paste unmasked recipient emails, tokens, or SMTP credentials into tickets or logs.
+
+## 5. Curated Registration Mail Checks
+
+The live e-mail catalogue is the **12 types** listed at the top of this runbook (`event_published`, `attendee_application_received`, `attendee_application_reviewed`, `attendee_registration_revoked`, `speaker_submission_received`, `speaker_submission_reviewed`, `speaker_submission_revoked`, `speaker_submission_revision_requested`, `event_cancelled`, `event_schedule_changed`, `event_reminder_24h`, `admin_finalize_reminder`). The waiting-list, speaker-fallback, extra-slot and stalled-alert types (`waitlist_joined`, `waitlist_promoted`, `speaker_fallback_unavailable`, `extra_slot_allocated`, `admin_stalled_pending_alert`) are retired: the application never produces them, and the Phase 1 wipe removed all old rows. If such a row ever appears (for example after restoring a pre-cutover backup), do **not** retry or resend it.
+
+- **Rejection mails are deferred.** Rejecting an application is silent. At finalize, the system sets `attendee_applications.rejection_notified_at` and enqueues one `attendee_application.reviewed` (decision `rejected`) outbox row per rejected application that has no notification yet. The applicant sees `rejected` only after that timestamp is set; delivery then follows the normal outbox and `email_notifications` path. Never reset `rejection_notified_at` to "re-trigger" a mail: use the retry (`API-48`) or resend (`API-106`) operations on the existing `email_notifications` row.
+- **Expected skips.** A rejection mail is skipped with `application_status_changed` if the person was re-admitted by an Admin manual add before sending (the stale mail is suppressed on purpose), or if the application left `rejected`. An `admin_finalize_reminder` is skipped with `finalize_backlog_cleared` once no `pending` application remains.
+- **Revoke mails** (`attendee_registration_revoked`) are sent immediately when an Admin revokes a `registered` attendee; they use their own wording and never reuse the rejection or approval template.
+- **Never** change an application status to simulate successful delivery, and never copy `review_note` or private speaker notes into a ticket or an unrelated mail.
+- After the curated cutover, if a mail is missing, check the outbox row first (`stuck-outbox.md`), then `email_notifications` by `notification_type` for the 12 types above.
