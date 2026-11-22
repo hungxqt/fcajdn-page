@@ -21,9 +21,7 @@ use crate::{
             applicant_visible_status_condition, pending_age_and_stalled, Model as AttendeeAppModel,
         },
         event_check_ins::{self, UserAttendanceSummary},
-        event_extra_slot_allocations::{
-            Model as ExtraSlotModel, STATUS_ALLOCATED, STATUS_CONSUMED,
-        },
+        event_extra_slot_allocations::Model as ExtraSlotModel,
         event_participations::{
             self, attendee_application_relation, LifecycleFilter, ParticipationType, QueueCategory,
             RegistrationStatus, Relation as ParticipationRelation,
@@ -840,12 +838,7 @@ async fn batch_priority_ranks_by_participation_id<C: ConnectionTrait>(
             AND ep.status = 'pending'
             AND e.status = 'published'
             AND e.starts_at > now()
-            AND u.status = 'active'
-            AND NOT EXISTS (
-              SELECT 1 FROM event_extra_slot_allocations esa
-               WHERE esa.participation_id = ep.id
-                 AND esa.status = 'allocated'
-            )",
+            AND u.status = 'active'",
         vec![Value::from(live_event_ids.to_vec())],
     ))
     .all(db)
@@ -896,17 +889,11 @@ pub async fn admin_list_applications(
         }
     }
 
-    if let Some(cat) = filter.queue_category {
-        let targeted_pred = r#"(("event_participations"."capacity_source" = 'targeted_extra') OR EXISTS (SELECT 1 FROM "event_extra_slot_allocations" "esa" WHERE "esa"."participation_id" = "event_participations"."id" AND "esa"."status" IN ('allocated', 'consumed')))"#;
-        select = match cat {
-            QueueCategory::TargetedExtra => select.filter(Expr::cust(targeted_pred)),
-            QueueCategory::PromotedWaitlist => select.filter(Expr::cust(format!(
-                r#"(NOT {targeted_pred}) AND "attendee_applications"."waitlisted_at" IS NOT NULL"#
-            ))),
-            QueueCategory::DirectPending => select.filter(Expr::cust(format!(
-                r#"(NOT {targeted_pred}) AND "attendee_applications"."waitlisted_at" IS NULL"#
-            ))),
-        };
+    if filter
+        .queue_category
+        .is_some_and(|cat| cat != QueueCategory::DirectPending)
+    {
+        select = select.filter(Expr::cust("FALSE"));
     }
 
     if let Some(stalled_flag) = filter.stalled {
@@ -992,9 +979,6 @@ async fn hydrate_admin_application_rows(
     let applicant_ids: Vec<i64> = parts.iter().map(|p| p.user_id).collect();
     let attendance_by_user =
         event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &applicant_ids).await?;
-    let part_ids: Vec<i64> = parts.iter().map(|p| p.id).collect();
-    let extra_slots_by_part =
-        ExtraSlotModel::find_latest_relevant_by_participation_ids(&ctx.db, &part_ids).await?;
     let eligible_general_pending_by_event =
         event_participations::Model::eligible_general_pending_counts_by_event_ids(
             &ctx.db, &event_ids,
@@ -1040,18 +1024,8 @@ async fn hydrate_admin_application_rows(
             .and_then(|a| a.promoted_by)
             .and_then(|id| users_by_id.get(&id).cloned());
 
-        let extra_slot = extra_slots_by_part.get(&part.id).cloned();
-        let has_active_db_extra_slot = extra_slot
-            .as_ref()
-            .is_some_and(|a| matches!(a.status.as_str(), STATUS_ALLOCATED | STATUS_CONSUMED));
-
-        let queue_category = QueueCategory::classify(
-            part.capacity_source.as_deref(),
-            has_active_db_extra_slot,
-            application
-                .as_ref()
-                .is_some_and(|a| a.waitlisted_at.is_some()),
-        );
+        let extra_slot = None;
+        let queue_category = QueueCategory::DirectPending;
         let priority_rank = priority_ranks_by_part.get(&part.id).copied();
         let ahead_count = priority_rank.map_or(0, |r| (r - 1).max(0));
         let requires_priority_override = ahead_count > 0;
