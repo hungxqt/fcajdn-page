@@ -374,7 +374,7 @@ async fn api_36_50_to_53_and_66_expose_attendance_only_to_admins() {
         assert!(app_item["checked_in_at"].is_null());
         assert!(app_item["check_in_method"].is_null());
 
-        // Upcoming capacity-1 event: seat_holder takes the 1 seat -> applicant joins waitlist -> promoted -> approved.
+        // Upcoming capacity-1 event: applicant applies and is approved.
         let next_pid = insert_event(&ctx, admin.id, "published", &[("capacity", "2")]).await;
         let reg_resp = request
             .post(&format!("/api/v1/events/{next_pid}/registrations"))

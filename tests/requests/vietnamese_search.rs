@@ -1,6 +1,6 @@
 //! Integration tests for Finding 6:
 //! Vietnamese NFC / NFD / unaccented search (`f_vn_fold` + `parse_vn_search_patterns`) and
-//! cross-program discovery across public events, admin events, admin users, waitlist,
+//! cross-program discovery across public events, admin events, admin users,
 //! event attendees, and admin registrations.
 
 use event_platform::app::App;
@@ -262,9 +262,9 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
             assert_eq!(udata[0]["id"], spk_approved.pid.to_string());
         }
 
-        // 5. Admin waitlist search matches applicant name & event title.
-        //    Seed on a separate full event after public event discovery checks above so `spk_approved`
-        //    does not conflict with their approved speaker participation on `ev_a_pid`.
+        // 5. Seed a separate full event after the public event discovery checks above so
+        //    `spk_approved` does not conflict with their approved speaker participation on
+        //    `ev_a_pid`.
         let wait_filler = create_user(&ctx, "filler.vn@example.test", TEST_PASSWORD, true).await;
         let wait_filler_tok = login(&request, &wait_filler.email, TEST_PASSWORD).await;
         let ev_wait_pid = insert_event(
@@ -285,7 +285,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
         let fill_res = request
             .post(&format!("/api/v1/events/{ev_wait_pid}/registrations"))
             .authorization_bearer(&wait_filler_tok)
-            .json(&json!({ "reason": "Filling waitlist test event" }))
+            .json(&json!({ "reason": "Filling the capacity-1 test event" }))
             .await;
         assert_eq!(fill_res.status_code(), 201, "{}", fill_res.text());
         let fill_id = json_body(&fill_res.text())["id"]
@@ -301,7 +301,6 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
                 .status_code(),
             200
         );
-        // (The admin waiting-list search was retired with the waiting list.)
 
         // 6. Event attendees search filters data by `q` while preserving unfiltered `summary`.
         let att_reg_res = request

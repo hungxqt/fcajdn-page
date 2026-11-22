@@ -104,7 +104,6 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
         return jsonResponse({
           data: [],
           summary: {
-            waitlisted: 0,
             pending: 0,
             registered: 0,
             checked_in: 0,

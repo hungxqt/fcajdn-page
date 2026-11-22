@@ -4,7 +4,7 @@
 //! - `API-94`: `DELETE /api/v1/me/email-change`
 //! - `API-95`: `POST /api/v1/me/deactivate`
 //! - Deactivated status enforcement across auth (`API-02`), extractor (`API-11`),
-//!   admin user actions (`API-43`, `API-45`, `API-46`, `API-49`, `API-57`), waitlist (`API-66`),
+//!   admin user actions (`API-43`, `API-45`, `API-46`, `API-49`, `API-57`),
 //!   no automatic promotion after an attendee cancellation, speaker withdrawal, avatar retirement,
 //!   and notification preference opt-out.
 

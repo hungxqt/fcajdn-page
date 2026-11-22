@@ -1,4 +1,4 @@
-//! Shared helpers for the v1.7 request tests (`waitlist.rs`, `speaker_fallback.rs`).
+//! Shared helpers for the v1.7 request tests.
 #![allow(dead_code)]
 
 use event_platform::models::events::Model as EventModel;

@@ -275,7 +275,7 @@ describe('Feature 4: Admin Attendance History & Cutover-Safe No-Show Insights', 
     expect(container.querySelector('[style]')).toBeNull();
   });
 
-  it('renders accessible reliability badges linking to /admin/users/:id across Queue, Detail, and Waitlist pages without auto-disabling approval', async () => {
+  it('renders accessible reliability badges linking to /admin/users/:id across the Queue and Detail pages without auto-disabling approval', async () => {
     const adminMe = makeAdminMe();
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {

@@ -59,7 +59,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         let _ = request
             .patch("/api/v1/me")
             .authorization_bearer(&att_wait_tok)
-            .json(&json!({ "name": "Waitlisted Dave" }))
+            .json(&json!({ "name": "Pending Dave" }))
             .await;
 
         let ev_pid = insert_event(
@@ -107,7 +107,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
             201
         );
 
-        // Confirmed attendee fills capacity=1; Dave joins waitlist.
+        // Confirmed attendee fills capacity=1; Dave stays pending.
         let reg_carol = request
             .post(&format!("/api/v1/events/{ev_pid}/registrations"))
             .authorization_bearer(&att_ok_tok)

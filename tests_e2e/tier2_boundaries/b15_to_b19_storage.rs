@@ -252,7 +252,6 @@ async fn test_b16_02_upload_init_past_materials_closes_at_fails_409() {
         let params = CreateTestEventParams::default().with_deadlines(
             None,
             None,
-            None,
             Some(past.to_rfc3339()),
         );
         let (event_pid, _) = create_published_event(&server, &admin.token, &params).await;

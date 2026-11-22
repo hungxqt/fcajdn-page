@@ -16,10 +16,10 @@
 //! - Scenario 13: Forward-Only Migration & Data Backfill Invariants
 //! - Scenario 14: High-Concurrency Registration Race Simulation
 //! - Scenario 15: Attendee Application Privacy, Self-Review Block, Queue & Expiration
-//! - Scenario 16: Rejected Speaker Fallback, Waiting List, Promotion, Approval (v1.7)
+//! - Scenario 16: retired (waiting list and speaker fallback were removed)
 //! - Scenario 17: Approved Speaker Never Receives an Attendee Application (v1.7)
 //!
-//! Total: 17 tests
+//! Total: 16 tests
 
 use crate::common::{
     apply_and_approve, apply_body, apply_pending, apply_registration, approve_registration,
@@ -1512,9 +1512,7 @@ async fn test_s15_attendee_application_review_privacy_and_expiration() {
     .await;
 }
 
-// =================================================================================================
-// Scenario 16: Rejected Speaker Fallback → Waiting List → Promotion → Approval (v1.7)
-// =================================================================================================
+// Shared helpers for the scenarios below.
 
 fn json_of(response: &TestResponse) -> Value {
     serde_json::from_str(&response.text()).unwrap_or(Value::Null)

@@ -2,7 +2,6 @@
 //! - `API-21` (`POST /api/v1/events/{event_id}/speaker-submissions`) -> `speaker_submission.received`
 //! - `API-40` (`POST /api/v1/admin/speaker-submissions/{id}/approve`) -> `speaker_submission.reviewed (approved)`
 //! - `API-41` (`POST /api/v1/admin/speaker-submissions/{id}/reject`) -> `speaker_submission.reviewed (rejected)`
-//!   ONLY when no `requested` fallback is active (Cases A, B, C emit ONLY the fallback outbox row)
 //! - `API-34` (`POST /api/v1/events/{id}/cancel`) -> `event.cancelled`
 //! - `API-32` (`PATCH /api/v1/events/{id}`) -> material time/venue diff bumps `schedule_revision` +
 //!   emits `event.schedule_changed:<id>:<rev>`; draft and non-material edits keep `schedule_revision = 0`.
