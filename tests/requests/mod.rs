@@ -27,6 +27,7 @@ mod registrations_read;
 mod registrations_write;
 mod retired_surface;
 mod roster_and_speaker_lifecycle;
+mod scheduler_config;
 mod security_fixes;
 mod speaker_submissions;
 mod submission_files;

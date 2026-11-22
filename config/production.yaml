@@ -157,6 +157,9 @@ scheduler:
     avatar_cleanup:
       run: "avatar_cleanup"
       schedule: "run every 10 minutes"
+    event_banner_cleanup:
+      run: "event_banner_cleanup"
+      schedule: "run every 10 minutes"
     avatar_inventory_sweep:
       run: "avatar_cleanup mode:inventory"
       schedule: "0 30 3 * * * *"
