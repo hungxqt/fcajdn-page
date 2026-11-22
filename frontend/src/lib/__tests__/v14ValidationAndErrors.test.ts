@@ -57,7 +57,6 @@ describe('curated registration formatters and effective statuses', () => {
 
   it('maps approve_blocked_reason codes to friendly English explanations', () => {
     expect(approveBlockedReasonLabel('own_application')).toContain('your own application');
-    expect(approveBlockedReasonLabel('event_full')).toContain('maximum capacity');
     expect(approveBlockedReasonLabel('started')).toContain('has started');
     expect(approveBlockedReasonLabel('applicant_not_active')).toContain('suspended');
     expect(approveBlockedReasonLabel('event_not_open')).toContain('no longer published');

@@ -629,22 +629,13 @@ async fn attendees_admin_sees_registered_list_with_emails() {
         assert_eq!(
             sorted_keys(&body["summary"]),
             [
-                "active_allocated_extra",
-                "allocated_extra",
-                "base_capacity",
                 "cancelled",
                 "capacity",
                 "checked_in",
-                "effective_capacity",
-                "expired_extra",
-                "extra_registered",
-                "general_registered",
                 "pending",
                 "registered",
                 "rejected",
-                "seats_remaining",
-                "stalled_pending",
-                "waitlisted"
+                "seats_remaining"
             ]
         );
         assert_eq!(body["summary"]["checked_in"], 0);
@@ -656,7 +647,6 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "application",
                 "applied_at",
                 "attendee",
-                "capacity_source",
                 "check_in_method",
                 "checked_in_at",
                 "effective_status",
@@ -1201,15 +1191,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
                 "rejected": 0,
                 "cancelled": 1,
                 "capacity": 10,
-                "seats_remaining": 9,
-                "base_capacity": 10,
-                "general_registered": 1,
-                "extra_registered": 0,
-                "allocated_extra": 0,
-                "active_allocated_extra": 0,
-                "expired_extra": 0,
-                "effective_capacity": 10,
-                "stalled_pending": 0
+                "seats_remaining": 9
             })
         );
         assert_eq!(

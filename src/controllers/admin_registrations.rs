@@ -27,33 +27,12 @@ pub struct AdminRegistrationsQuery {
     pub event_id: Option<String>,
     pub status: Option<String>,
     pub lifecycle: Option<String>,
-    pub queue_category: Option<String>,
-    pub stalled: Option<String>,
-    pub stalled_only: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
     pub q: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
     #[validate(nested)]
     pub page: PageParams,
-}
-
-fn parse_bool_query(
-    field: &'static str,
-    raw: Option<&str>,
-) -> std::result::Result<Option<bool>, AppError> {
-    let Some(s) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(None);
-    };
-    match s.to_ascii_lowercase().as_str() {
-        "true" | "1" => Ok(Some(true)),
-        "false" | "0" => Ok(Some(false)),
-        _ => Err(AppError::validation(
-            field,
-            "invalid_boolean",
-            "The value must be true or false.",
-        )),
-    }
 }
 
 #[derive(Debug, Default, Deserialize, Validate)]
@@ -165,16 +144,10 @@ async fn index(
     RequireAdmin(admin): RequireAdmin,
     ValidQuery(query): ValidQuery<AdminRegistrationsQuery>,
 ) -> Result<Response> {
-    let stalled = match parse_bool_query("stalled", query.stalled.as_deref())? {
-        Some(v) => Some(v),
-        None => parse_bool_query("stalled_only", query.stalled_only.as_deref())?,
-    };
-    let filter = AdminQueueFilter::parse_v110_with_q(
+    let filter = AdminQueueFilter::parse_with_q(
         query.event_id.as_deref(),
         query.status.as_deref(),
         query.lifecycle.as_deref(),
-        query.queue_category.as_deref(),
-        stalled,
         query.q.as_deref(),
         query.sort.as_deref(),
     )?;

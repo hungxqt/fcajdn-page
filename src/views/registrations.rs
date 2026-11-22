@@ -148,19 +148,8 @@ impl RegistrationView {
 #[derive(Debug, Serialize)]
 pub struct AdminApplicationDetailView {
     pub reason: String,
-    /// `direct` or `speaker_fallback` (v1.7).
+    /// `direct` (applicant) or `admin_added` (manual add, `API-216`).
     pub source_type: String,
-    pub source_speaker_submission_id: Option<Uuid>,
-    pub waitlisted_at: Option<String>,
-    pub promoted_at: Option<String>,
-    /// Admin who promoted the entry; `null` for auto-promotion or when never promoted (v1.7).
-    pub promoted_by: Option<ReviewerView>,
-    pub promotion_mode: Option<String>,
-    pub original_waitlist_position: Option<i64>,
-    pub promotion_override_reason: Option<String>,
-    pub approval_priority_overridden: bool,
-    pub approval_override_reason: Option<String>,
-    pub approval_priority_rank_at_decision: Option<i64>,
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
@@ -170,25 +159,10 @@ impl AdminApplicationDetailView {
     fn from_opt(
         application: Option<&attendee_applications::Model>,
         reviewer: Option<&users::Model>,
-        source_submission_pid: Option<Uuid>,
-        promoted_by: Option<&users::Model>,
     ) -> Option<Self> {
         application.map(|app| Self {
             reason: app.reason.clone(),
             source_type: app.source_type.clone(),
-            source_speaker_submission_id: source_submission_pid,
-            waitlisted_at: app.waitlisted_at.map(rfc3339),
-            promoted_at: app.promoted_at.map(rfc3339),
-            promoted_by: promoted_by.map(|u| ReviewerView {
-                id: u.pid,
-                name: u.name.clone(),
-            }),
-            promotion_mode: app.promotion_mode.clone(),
-            original_waitlist_position: app.original_waitlist_position,
-            promotion_override_reason: app.promotion_override_reason.clone(),
-            approval_priority_overridden: app.approval_priority_overridden,
-            approval_override_reason: app.approval_override_reason.clone(),
-            approval_priority_rank_at_decision: app.approval_priority_rank_at_decision,
             reviewed_by: reviewer.map(|u| ReviewerView {
                 id: u.pid,
                 name: u.name.clone(),
@@ -213,7 +187,6 @@ pub struct AttendeeView {
     pub id: Uuid,
     pub status: String,
     pub effective_status: String,
-    pub capacity_source: Option<String>,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub checked_in_at: Option<String>,
@@ -230,12 +203,8 @@ impl AttendeeView {
         let event_status: EventStatus = event.status_enum()?;
         let registered_at =
             confirmation_timestamp(reg_status, &row.participation, row.application.as_ref());
-        let application = AdminApplicationDetailView::from_opt(
-            row.application.as_ref(),
-            row.reviewer.as_ref(),
-            row.source_submission_pid,
-            row.promoted_by_user.as_ref(),
-        );
+        let application =
+            AdminApplicationDetailView::from_opt(row.application.as_ref(), row.reviewer.as_ref());
         let (checked_in_at, check_in_method) = match row.check_in {
             Some(ci) => (Some(rfc3339(ci.checked_in_at)), Some(ci.method)),
             None => (None, None),
@@ -250,7 +219,6 @@ impl AttendeeView {
                 Utc::now(),
             )
             .to_string(),
-            capacity_source: row.participation.capacity_source,
             applied_at: rfc3339(row.participation.registered_at),
             registered_at,
             checked_in_at,
@@ -275,14 +243,6 @@ pub struct AttendeeSummaryView {
     pub cancelled: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
-    pub base_capacity: i32,
-    pub general_registered: i32,
-    pub extra_registered: i32,
-    pub allocated_extra: i32,
-    pub active_allocated_extra: i32,
-    pub expired_extra: i64,
-    pub effective_capacity: i32,
-    pub stalled_pending: i64,
 }
 
 impl From<AttendeeSummary> for AttendeeSummaryView {
@@ -295,14 +255,6 @@ impl From<AttendeeSummary> for AttendeeSummaryView {
             cancelled: s.cancelled,
             capacity: s.capacity,
             seats_remaining: s.seats_remaining,
-            base_capacity: s.base_capacity,
-            general_registered: s.general_registered,
-            extra_registered: s.extra_registered,
-            allocated_extra: s.allocated_extra,
-            active_allocated_extra: s.active_allocated_extra,
-            expired_extra: s.expired_extra,
-            effective_capacity: s.effective_capacity,
-            stalled_pending: s.stalled_pending,
         }
     }
 }
@@ -337,7 +289,6 @@ pub struct AdminRegistrationEventBrief {
 #[derive(Debug, Serialize)]
 pub struct AdminReviewHintsView {
     pub can_approve: bool,
-    pub can_approve_with_priority_override: bool,
     pub can_reject: bool,
     pub approve_blocked_reason: Option<String>,
 }
@@ -349,14 +300,8 @@ pub struct AdminRegistrationView {
     pub id: Uuid,
     pub status: String,
     pub effective_status: String,
-    pub capacity_source: Option<String>,
-    pub queue_category: String,
-    pub priority_rank: Option<i64>,
-    pub ahead_count: i64,
-    pub requires_priority_override: bool,
     pub pending_since: Option<String>,
     pub pending_age_seconds: Option<i64>,
-    pub is_stalled: bool,
     pub applied_at: String,
     pub registered_at: Option<String>,
     pub cancelled_at: Option<String>,
@@ -389,14 +334,8 @@ impl AdminRegistrationView {
                 now,
             )
             .to_string(),
-            capacity_source: part.capacity_source.clone(),
-            queue_category: row.queue_category.as_str().to_string(),
-            priority_rank: row.priority_rank,
-            ahead_count: row.ahead_count,
-            requires_priority_override: row.requires_priority_override,
             pending_since: row.pending_since.map(|dt| rfc3339(dt.fixed_offset())),
             pending_age_seconds: row.pending_age_seconds,
-            is_stalled: row.is_stalled,
             applied_at: rfc3339(part.registered_at),
             registered_at: confirmation_timestamp(reg_status, part, application),
             cancelled_at: part.cancelled_at.map(rfc3339),
@@ -416,15 +355,9 @@ impl AdminRegistrationView {
                 registered_count: event.registered_count,
                 seats_remaining: (event.capacity - event.registered_count).max(0),
             },
-            application: AdminApplicationDetailView::from_opt(
-                application,
-                row.reviewer.as_ref(),
-                row.source_submission_pid,
-                row.promoted_by_user.as_ref(),
-            ),
+            application: AdminApplicationDetailView::from_opt(application, row.reviewer.as_ref()),
             review: AdminReviewHintsView {
                 can_approve: row.can_approve,
-                can_approve_with_priority_override: row.can_approve_with_priority_override,
                 can_reject: row.can_reject,
                 approve_blocked_reason: row.approve_blocked_reason.map(|r| r.as_str().to_string()),
             },

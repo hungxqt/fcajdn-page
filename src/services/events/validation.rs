@@ -53,7 +53,6 @@ pub struct NewEvent {
     pub registration_opens_at: Option<DateTime<Utc>>,
     pub registration_closes_at: Option<DateTime<Utc>>,
     pub selection_criteria_note: Option<String>,
-    pub cancellation_deadline: Option<DateTime<Utc>>,
     pub speaker_id: Option<String>,
 }
 
@@ -73,7 +72,6 @@ pub struct EventPatch {
     pub registration_opens_at: Option<Option<DateTime<Utc>>>,
     pub registration_closes_at: Option<Option<DateTime<Utc>>>,
     pub selection_criteria_note: Option<Option<String>>,
-    pub cancellation_deadline: Option<Option<DateTime<Utc>>>,
     pub speaker_applications_enabled: Option<bool>,
     pub speaker_application_closes_at: Option<Option<DateTime<Utc>>>,
     pub speaker_materials_closes_at: Option<Option<DateTime<Utc>>>,
@@ -117,7 +115,6 @@ pub(super) fn check_times(
     starts_at: DateTime<Utc>,
     ends_at: DateTime<Utc>,
     registration_closes_at: Option<DateTime<Utc>>,
-    cancellation_deadline: Option<DateTime<Utc>>,
 ) {
     if ends_at <= starts_at {
         errs.push(
@@ -131,13 +128,6 @@ pub(super) fn check_times(
             "registration_closes_at",
             "deadline_after_start",
             "The registration closing time must not be after the event start time.",
-        );
-    }
-    if cancellation_deadline.is_some_and(|d| d > starts_at) {
-        errs.push(
-            "cancellation_deadline",
-            "deadline_after_start",
-            "The cancellation deadline must not be after the event start time.",
         );
     }
 }

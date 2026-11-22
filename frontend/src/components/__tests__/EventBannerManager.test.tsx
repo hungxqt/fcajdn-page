@@ -37,7 +37,6 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -137,6 +136,8 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       }
       const nextEvent: AdminEventView = {
         ...makeEvent({ banner_version: '3', banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }) }),
+        venue_capacity_limit: 100,
+        pending_application_count: 0,
       };
       return new Response(JSON.stringify(nextEvent), { status: 200 });
     });
@@ -179,9 +180,13 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
   it('handles 412 version conflict with refresh action and deletes banner with If-Match', async () => {
     const refreshedEvent: AdminEventView = {
       ...makeEvent({ banner_version: '5', banner: makeBanner({ id: 'ban-5' }) }),
+      venue_capacity_limit: 100,
+      pending_application_count: 0,
     };
     const deletedEvent: AdminEventView = {
       ...makeEvent({ banner_version: '6', banner: null }),
+      venue_capacity_limit: 100,
+      pending_application_count: 0,
     };
 
     const requests: { url: string; method: string; ifMatch: string | null }[] = [];

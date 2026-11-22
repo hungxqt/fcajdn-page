@@ -27,7 +27,6 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         let base_start = Utc::now() + Duration::days(30);
         let base_end = base_start + Duration::hours(4);
         let reg_close = base_start - Duration::days(3);
-        let cancel_dl = base_start - Duration::days(1);
         let spk_close = base_start - Duration::days(5);
         let mat_close = base_start - Duration::hours(12);
 
@@ -46,9 +45,6 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
                 ("capacity", "40"),
                 ("max_speakers", "6"),
                 ("registered_count", "5"),
-                ("general_registered_count", "4"),
-                ("extra_registered_count", "1"),
-                ("allocated_extra_count", "2"),
                 ("approved_speaker_count", "2"),
                 ("schedule_revision", "3"),
                 ("banner_version", "4"),
@@ -63,10 +59,6 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
                 (
                     "registration_closes_at",
                     &format!("'{}'", reg_close.to_rfc3339_opts(SecondsFormat::Secs, true)),
-                ),
-                (
-                    "cancellation_deadline",
-                    &format!("'{}'", cancel_dl.to_rfc3339_opts(SecondsFormat::Secs, true)),
                 ),
                 (
                     "speaker_application_closes_at",
@@ -169,10 +161,7 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
         assert_eq!(body1["location"]["online_url"], "https://meet.example.test/rust");
         assert_eq!(body1["capacity"], 40);
         assert_eq!(body1["max_speakers"], 6);
-        assert_eq!(body1["total_registered_count"], 0);
-        assert_eq!(body1["general_registered_count"], 0);
-        assert_eq!(body1["extra_registered_count"], 0);
-        assert_eq!(body1["allocated_extra_count"], 0);
+        assert_eq!(body1["registered_count"], 0);
         assert_eq!(body1["approved_speaker_count"], 0);
         assert_eq!(body1["banner_version"], "0");
         assert!(body1["banner"].is_null());
@@ -188,11 +177,6 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
             .unwrap()
             .parse()
             .unwrap();
-        let c_cancel: DateTime<Utc> = body1["cancellation_deadline"]
-            .as_str()
-            .unwrap()
-            .parse()
-            .unwrap();
         let c_spk: DateTime<Utc> = body1["speaker_application_window"]["closes_at"]
             .as_str()
             .unwrap()
@@ -204,7 +188,6 @@ async fn api91_clone_event_validates_preserves_duration_shifts_deadlines_and_res
             .parse()
             .unwrap();
         assert_eq!((c_start - c_reg).num_days(), 3);
-        assert_eq!((c_start - c_cancel).num_days(), 1);
         assert_eq!((c_start - c_spk).num_days(), 5);
         assert_eq!((c_start - c_mat).num_hours(), 12);
 

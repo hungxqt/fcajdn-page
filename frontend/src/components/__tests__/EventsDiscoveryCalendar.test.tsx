@@ -16,7 +16,7 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     starts_at: '2026-12-20T02:00:00Z', ends_at: '2026-12-20T04:00:00Z', timezone: 'Asia/Ho_Chi_Minh',
     location: { type: 'in_person', venue_name: 'Hội trường A', venue_address: 'Đà Nẵng', online_url: null },
     capacity: 100, registered_count: 60, seats_remaining: 40, registration_closes_at: null,
-    cancellation_deadline: null, registration_window: { closes_at: null, is_open: true, waitlist_available: false },
+    registration_window: { closes_at: null, is_open: true },
     speaker_application_window: { enabled: false, closes_at: null, is_open: false },
     speaker_materials_closes_at: null, max_speakers: null, approved_speaker_count: 0,
     published_at: '2026-11-01T00:00:00Z', cancelled_at: null, cancellation_reason: null,

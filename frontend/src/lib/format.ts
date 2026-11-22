@@ -1,15 +1,11 @@
 import { replaceControlCharsWithSpace } from './search';
 import type {
   ApproveBlockedReason,
-  CapacitySource,
   EmailNotificationType,
   EventStatus,
-  ExtraSlotStatus,
   LifecycleFilter,
   LocationType,
   LocationView,
-  PromotionMode,
-  QueueCategory,
   RegistrationStatus,
   SubmissionStatus,
 } from '../types/api';
@@ -280,69 +276,10 @@ export function speakerApplicationStatusLabel(status: string): string {
 export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string | null {
   switch (reason) {
     case 'own_application': return 'You cannot approve your own application.';
-    case 'event_full': return 'The event has reached maximum capacity.';
     case 'event_not_open': return 'The event is no longer published.';
-    case 'started':
-    case 'event_started': return 'The event has started, so this application cannot be approved.';
+    case 'started': return 'The event has started, so this application cannot be approved.';
     case 'applicant_not_active': return 'The applicant account is suspended.';
     case 'not_pending': return 'The application is no longer pending review.';
-    case 'priority_ahead': return 'An eligible earlier applicant is still pending review for general capacity.';
-    default: return null;
-  }
-}
-
-export function extraSlotStatusLabel(status: ExtraSlotStatus | string): string {
-  switch (status) {
-    case 'allocated': return 'Open for review';
-    case 'consumed': return 'Confirmed (used)';
-    case 'revoked': return 'Revoked';
-    case 'released_withdrawn': return 'Released (applicant withdrew)';
-    case 'released_rejected': return 'Released (application rejected)';
-    case 'released_cancelled': return 'Released (registration canceled)';
-    case 'voided_event_cancelled': return 'Voided (event canceled)';
-    case 'expired': return 'Expired unused';
-    default: return status;
-  }
-}
-
-export function extraSlotStatusBadgeTone(status: ExtraSlotStatus | string): StatusBadgeTone {
-  switch (status) {
-    case 'consumed': return 'ink';
-    case 'allocated': return 'neutral';
-    case 'revoked':
-    case 'voided_event_cancelled':
-    case 'released_rejected': return 'destructive';
-    case 'expired':
-    case 'released_withdrawn':
-    case 'released_cancelled': return 'outline';
-    default: return 'neutral';
-  }
-}
-
-export function queueCategoryLabel(category: QueueCategory | string | undefined): string {
-  switch (category) {
-    case 'targeted_extra': return 'Targeted extra slot';
-    case 'promoted_waitlist': return 'Promoted from waitlist';
-    case 'direct_pending': return 'Direct application';
-    default: return 'Direct application';
-  }
-}
-
-export function promotionModeLabel(mode: PromotionMode | string | null | undefined): string | null {
-  switch (mode) {
-    case 'auto_fifo': return 'Automatic FIFO';
-    case 'admin_fifo': return 'Admin FIFO promotion';
-    case 'admin_override': return 'Admin priority override';
-    case 'admin_batch': return 'Admin batch FIFO promotion';
-    case 'targeted_extra': return 'Targeted extra slot';
-    default: return null;
-  }
-}
-
-export function capacitySourceLabel(source: CapacitySource | string | null | undefined): string | null {
-  switch (source) {
-    case 'targeted_extra': return 'Targeted extra slot';
-    case 'general': return 'General capacity';
     default: return null;
   }
 }

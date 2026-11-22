@@ -32,7 +32,6 @@ function makeEvent(id: string, title = `Event ${id}`): EventSummaryView {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: {
       enabled: false,
       closes_at: null,

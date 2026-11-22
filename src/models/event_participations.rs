@@ -110,63 +110,6 @@ impl FromStr for CapacitySource {
     }
 }
 
-/// Disjoint three-way queue provenance classification (`8.24.3`, `FR-FAIR-02`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum QueueCategory {
-    DirectPending,
-    PromotedWaitlist,
-    TargetedExtra,
-}
-
-impl QueueCategory {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::DirectPending => "direct_pending",
-            Self::PromotedWaitlist => "promoted_waitlist",
-            Self::TargetedExtra => "targeted_extra",
-        }
-    }
-
-    /// Disjoint classification (`8.24.3`):
-    /// - `TargetedExtra` when an active (`allocated | consumed`) extra-slot allocation exists OR
-    ///   `capacity_source == Some("targeted_extra")`
-    /// - else `PromotedWaitlist` when `waitlisted_at` is present
-    /// - else `DirectPending`
-    #[must_use]
-    pub fn classify(
-        capacity_source: Option<&str>,
-        has_active_extra_slot: bool,
-        waitlisted_at_present: bool,
-    ) -> Self {
-        if has_active_extra_slot || capacity_source == Some(CAPACITY_SOURCE_TARGETED_EXTRA) {
-            Self::TargetedExtra
-        } else if waitlisted_at_present {
-            Self::PromotedWaitlist
-        } else {
-            Self::DirectPending
-        }
-    }
-
-    /// Parse `queue_category` query filter on `API-52` (`None` / `"all"` -> `Ok(None)`).
-    ///
-    /// # Errors
-    /// `AppError::ValidationFailed` on `"queue_category"` when unknown.
-    pub fn parse_filter(raw: Option<&str>) -> Result<Option<Self>, AppError> {
-        match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            None | Some("all") => Ok(None),
-            Some("direct_pending") => Ok(Some(Self::DirectPending)),
-            Some("promoted_waitlist") => Ok(Some(Self::PromotedWaitlist)),
-            Some("targeted_extra") => Ok(Some(Self::TargetedExtra)),
-            Some(_) => Err(AppError::validation(
-                "queue_category",
-                "invalid_queue_category",
-                "The queue_category value is invalid.",
-            )),
-        }
-    }
-}
-
 /// Server-side `lifecycle` filter for `API-52` and `API-66` (`8.24.3`: `"all" | "active" | "expired"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum LifecycleFilter {
@@ -1563,30 +1506,6 @@ mod tests {
             assert_eq!(c.as_str().parse::<CapacitySource>().unwrap(), c);
         }
         assert!("other".parse::<CapacitySource>().is_err());
-
-        assert_eq!(
-            QueueCategory::classify(None, false, false),
-            QueueCategory::DirectPending
-        );
-        assert_eq!(
-            QueueCategory::classify(None, false, true),
-            QueueCategory::PromotedWaitlist
-        );
-        assert_eq!(
-            QueueCategory::classify(None, true, true),
-            QueueCategory::TargetedExtra
-        );
-        assert_eq!(
-            QueueCategory::classify(Some("targeted_extra"), false, false),
-            QueueCategory::TargetedExtra
-        );
-        assert_eq!(QueueCategory::parse_filter(None).unwrap(), None);
-        assert_eq!(QueueCategory::parse_filter(Some("all")).unwrap(), None);
-        assert_eq!(
-            QueueCategory::parse_filter(Some("targeted_extra")).unwrap(),
-            Some(QueueCategory::TargetedExtra)
-        );
-        assert!(QueueCategory::parse_filter(Some("bad")).is_err());
 
         assert_eq!(LifecycleFilter::parse(None).unwrap(), LifecycleFilter::All);
         assert_eq!(

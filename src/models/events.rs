@@ -900,9 +900,6 @@ impl Model {
         if let Some(reg) = shift_deadline(self.registration_closes_at)? {
             am.registration_closes_at = Set(Some(reg.min(input.starts_at).into()));
         }
-        if let Some(cancel) = shift_deadline(self.cancellation_deadline)? {
-            am.cancellation_deadline = Set(Some(cancel.min(input.starts_at).into()));
-        }
         if let Some(spk) = shift_deadline(self.speaker_application_closes_at)? {
             am.speaker_application_closes_at = Set(Some(spk.min(input.starts_at).into()));
         }

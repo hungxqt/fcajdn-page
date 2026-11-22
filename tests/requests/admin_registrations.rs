@@ -166,24 +166,17 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body),
             [
-                "ahead_count",
                 "applicant",
                 "applicant_attendance",
                 "application",
                 "applied_at",
                 "cancelled_at",
-                "capacity_source",
                 "effective_status",
                 "event",
-                "extra_slot",
                 "id",
-                "is_stalled",
                 "pending_age_seconds",
                 "pending_since",
-                "priority_rank",
-                "queue_category",
                 "registered_at",
-                "requires_priority_override",
                 "review",
                 "status",
             ]
@@ -205,50 +198,22 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
         assert_eq!(
             sorted_keys(&r1.body["event"]),
             [
-                "active_allocated_extra_count",
-                "allocated_extra_count",
                 "capacity",
-                "eligible_general_pending_count",
-                "extra_registered_count",
-                "general_registered_count",
                 "id",
-                "open_general_review_slots",
                 "registered_count",
                 "seats_remaining",
                 "starts_at",
                 "status",
                 "title",
-                "total_registered_count",
             ]
         );
         assert_eq!(
             sorted_keys(&r1.body["application"]),
-            [
-                "approval_override_reason",
-                "approval_priority_overridden",
-                "approval_priority_rank_at_decision",
-                "original_waitlist_position",
-                "promoted_at",
-                "promoted_by",
-                "promotion_mode",
-                "promotion_override_reason",
-                "reason",
-                "review_note",
-                "reviewed_at",
-                "reviewed_by",
-                "source_speaker_submission_id",
-                "source_type",
-                "waitlisted_at"
-            ]
+            ["reason", "review_note", "reviewed_at", "reviewed_by", "source_type"]
         );
         assert_eq!(
             sorted_keys(&r1.body["review"]),
-            [
-                "approve_blocked_reason",
-                "can_approve",
-                "can_approve_with_priority_override",
-                "can_reject"
-            ]
+            ["approve_blocked_reason", "can_approve", "can_reject"]
         );
         assert_eq!(r1.body["status"], "registered");
         assert_eq!(r1.body["effective_status"], "registered");
@@ -879,10 +844,9 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
             Value::Null
         );
         assert_eq!(d_own_a2.body["review"]["can_approve"], true);
-        assert_eq!(
-            d_own_a2.body["review"]["can_approve_with_priority_override"],
-            false
-        );
+        assert!(d_own_a2.body["review"]
+            .get("can_approve_with_priority_override")
+            .is_none());
 
         // Filter by event_id and -applied_at + status=registered (shows legacy & approved rows).
         let by_ev = get(

@@ -472,7 +472,6 @@ describe('Feature 2: Event Agenda & Opt-In Slide Sharing', () => {
             registered_count: 20,
             seats_remaining: 80,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: { enabled: true, closes_at: null, is_open: true },
             speaker_materials_closes_at: null,
             max_speakers: 10,

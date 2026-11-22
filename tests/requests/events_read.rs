@@ -95,11 +95,10 @@ fn keys(value: &Value) -> Vec<&str> {
     keys
 }
 
-const VIEW_KEYS: [&str; 27] = [
+const VIEW_KEYS: [&str; 26] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
-    "cancellation_deadline",
     "cancellation_reason",
     "cancelled_at",
     "capacity",
@@ -320,7 +319,6 @@ async fn event_view_has_the_documented_shape() {
         assert!(body["location"]["venue_address"].is_null());
         for field in [
             "registration_closes_at",
-            "cancellation_deadline",
             "speaker_materials_closes_at",
             "cancelled_at",
             "cancellation_reason",

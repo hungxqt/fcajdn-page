@@ -61,8 +61,6 @@ pub enum AppError {
     ApplicationNotPending,
     /// 409 `applicant_not_active`.
     ApplicantNotActive,
-    /// 409 `capacity_below_registrations`.
-    CapacityBelowRegistrations,
     /// 409 `capacity_below_registrations` with v1.10 two-ledger breakdown (`API-32`, `API-84`).
     CapacityBelowRegistrationsDetail {
         requested_capacity: i32,
@@ -79,36 +77,6 @@ pub enum AppError {
     RegistrationNotActive { status: Option<String> },
     /// 409 `application_limit_reached`. `limit` becomes `errors.limit`.
     ApplicationLimitReached { limit: u64 },
-    /// 409 `event_full`. `capacity` becomes `errors.capacity` and `waitlist_available` becomes
-    /// `errors.waitlist_available` when known (v1.7).
-    EventFull {
-        capacity: Option<i32>,
-        waitlist_available: Option<bool>,
-    },
-    /// 409 `event_full` on `API-50` ordinary approval (`v1.10` `8.24.3`), carrying both legacy
-    /// `capacity` and two-ledger `base_capacity` / `general_registered_count` / `can_grant_extra_slot`.
-    GeneralCapacityFull {
-        base_capacity: i32,
-        general_registered_count: i32,
-        can_grant_extra_slot: bool,
-    },
-    /// 409 `already_waitlisted` (v1.7). `registration_id` becomes `errors.registration_id` when known.
-    AlreadyWaitlisted { registration_id: Option<Uuid> },
-    /// 409 `event_not_full` (v1.7): the event still has seats and no eligible waitlist entry.
-    EventNotFull,
-    /// 409 `registration_not_waitlisted` (v1.7). `status` becomes `errors.status` when known.
-    RegistrationNotWaitlisted { status: Option<String> },
-    /// 409 `waitlist_fifo_violation` (v1.7). `head_registration_id` becomes `errors.head_registration_id`.
-    WaitlistFifoViolation { head_registration_id: Option<Uuid> },
-    /// 409 `waitlist_fifo_violation` on `API-86` batch targeted extra-slot grant (`FR-XSLOT-03`).
-    WaitlistBatchFifoViolation {
-        registration_id: Uuid,
-        fifo_position: i64,
-        skipped_ahead_count: i64,
-        first_unselected_head_registration_id: Uuid,
-    },
-    /// 409 `registration_window_closed_for_fallback` (v1.7). `errors.reason = "registration_closed"`.
-    RegistrationWindowClosedForFallback,
     /// 409 `event_not_open_for_registration`. `reason` becomes `errors.reason`
     /// (`cancelled`, `completed`, `registration_closed`, or `started`).
     EventNotOpenForRegistration { reason: &'static str },
@@ -140,8 +108,6 @@ pub enum AppError {
         approved_speaker_count: i32,
         max_speakers: i32,
     },
-    /// 409 `speaker_limit_reached`.
-    SpeakerQuotaExceeded,
     /// 409 `attendee_already_checked_in`.
     AttendeeAlreadyCheckedIn,
     /// 409 `materials_window_closed`.
@@ -193,28 +159,6 @@ pub enum AppError {
     FeedbackUnavailable { reason: &'static str },
     /// 409 `feedback_window_closed`. Feedback window `[ends_at, ends_at + window_days)` has closed.
     FeedbackWindowClosed,
-    /// 409 `approval_priority_violation` (`API-50`, v1.10 `FR-FAIR-02`, `8.24.3`).
-    ApprovalPriorityViolation {
-        head_registration_id: Uuid,
-        priority_rank: i64,
-        ahead_count: i64,
-        general_seats_remaining: i32,
-    },
-    /// 409 `over_capacity_confirmation_required` (`API-68`, v1.10 `FR-FAIR-04`, `8.24.3`).
-    OverCapacityConfirmationRequired {
-        candidate_promote_count: i64,
-        open_general_review_slots: i64,
-        over_capacity_count: i64,
-        base_capacity: i32,
-        general_registered_count: i32,
-        eligible_general_pending_count: i64,
-    },
-    /// 409 `pending_backlog_limit_reached` (`API-67`, `API-68`, v1.10 `FR-FAIR-04`, `8.24.3`).
-    PendingBacklogLimitReached {
-        current_general_pending: i64,
-        requested_promote_count: i64,
-        max_allowed_additional: i64,
-    },
     /// 409 `capacity_exceeds_venue_limit` (`API-31`, `API-32`, `API-84`, `API-86`, v1.10 `FR-CAP-02`, `8.24.2`).
     CapacityExceedsVenueLimit {
         requested_capacity: Option<i32>,
@@ -223,18 +167,6 @@ pub enum AppError {
         venue_capacity_limit: Option<i32>,
         global_max_venue_capacity: Option<i32>,
     },
-    /// 409 `extra_slot_already_allocated` (`API-86`, v1.10 `FR-XSLOT-02`, `12.2`).
-    ExtraSlotAlreadyAllocated {
-        registration_id: Option<Uuid>,
-        existing_allocation_id: Option<Uuid>,
-    },
-    /// 409 `extra_slot_ineligible_status` (`API-86`, v1.10 `FR-XSLOT-02`, `12.2`).
-    ExtraSlotIneligibleStatus {
-        registration_id: Uuid,
-        current_status: String,
-    },
-    /// 409 `extra_slot_not_revocable` (`API-88`, v1.10 `FR-XSLOT-06`, `8.24.4`, `12.2`).
-    ExtraSlotNotRevocable { current_status: String },
     /// 409 `file_integrity_mismatch` (`V26`, `API-27`, `API-29`, `API-42`, `API-75`).
     FileIntegrityMismatch,
     /// 409 `user_not_active` (`API-105`, `API-106`).
@@ -306,21 +238,12 @@ impl AppError {
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
             | Self::ApplicantNotActive
-            | Self::CapacityBelowRegistrations
             | Self::CapacityBelowRegistrationsDetail { .. }
             | Self::AlreadyRegistered { .. }
             | Self::AlreadyApplied { .. }
             | Self::RegistrationNotPending { .. }
             | Self::RegistrationNotActive { .. }
             | Self::ApplicationLimitReached { .. }
-            | Self::EventFull { .. }
-            | Self::GeneralCapacityFull { .. }
-            | Self::AlreadyWaitlisted { .. }
-            | Self::EventNotFull
-            | Self::RegistrationNotWaitlisted { .. }
-            | Self::WaitlistFifoViolation { .. }
-            | Self::WaitlistBatchFifoViolation { .. }
-            | Self::RegistrationWindowClosedForFallback
             | Self::EventNotOpenForRegistration { .. }
             | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. }
@@ -331,7 +254,6 @@ impl AppError {
             | Self::SubmissionNotPending { .. }
             | Self::WithdrawalWindowClosed
             | Self::SpeakerLimitBelowApproved { .. }
-            | Self::SpeakerQuotaExceeded
             | Self::AttendeeAlreadyCheckedIn
             | Self::MaterialsWindowClosed
             | Self::UploadLimitReached { .. }
@@ -355,13 +277,7 @@ impl AppError {
             | Self::SlidesNotAvailable { .. }
             | Self::FeedbackUnavailable { .. }
             | Self::FeedbackWindowClosed
-            | Self::ApprovalPriorityViolation { .. }
-            | Self::OverCapacityConfirmationRequired { .. }
-            | Self::PendingBacklogLimitReached { .. }
             | Self::CapacityExceedsVenueLimit { .. }
-            | Self::ExtraSlotAlreadyAllocated { .. }
-            | Self::ExtraSlotIneligibleStatus { .. }
-            | Self::ExtraSlotNotRevocable { .. }
             | Self::FileIntegrityMismatch
             | Self::UserNotActive
             | Self::AlreadyVerified
@@ -414,22 +330,12 @@ impl AppError {
             Self::ApplicationAlreadyPending => "application_already_pending",
             Self::ApplicationNotPending => "application_not_pending",
             Self::ApplicantNotActive => "applicant_not_active",
-            Self::CapacityBelowRegistrations | Self::CapacityBelowRegistrationsDetail { .. } => {
-                "capacity_below_registrations"
-            }
+            Self::CapacityBelowRegistrationsDetail { .. } => "capacity_below_registrations",
             Self::AlreadyRegistered { .. } => "already_registered",
             Self::AlreadyApplied { .. } => "already_applied",
             Self::RegistrationNotPending { .. } => "registration_not_pending",
             Self::RegistrationNotActive { .. } => "registration_not_active",
             Self::ApplicationLimitReached { .. } => "application_limit_reached",
-            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "event_full",
-            Self::AlreadyWaitlisted { .. } => "already_waitlisted",
-            Self::EventNotFull => "event_not_full",
-            Self::RegistrationNotWaitlisted { .. } => "registration_not_waitlisted",
-            Self::WaitlistFifoViolation { .. } | Self::WaitlistBatchFifoViolation { .. } => {
-                "waitlist_fifo_violation"
-            }
-            Self::RegistrationWindowClosedForFallback => "registration_window_closed_for_fallback",
             Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
             Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
@@ -442,7 +348,6 @@ impl AppError {
             Self::SubmissionNotPending { .. } => "submission_not_pending",
             Self::WithdrawalWindowClosed => "withdrawal_window_closed",
             Self::SpeakerLimitBelowApproved { .. } => "speaker_limit_below_approved",
-            Self::SpeakerQuotaExceeded => "speaker_limit_reached",
             Self::AttendeeAlreadyCheckedIn => "attendee_already_checked_in",
             Self::MaterialsWindowClosed => "materials_window_closed",
             Self::UploadLimitReached { .. } => "upload_limit_reached",
@@ -466,13 +371,7 @@ impl AppError {
             Self::SlidesNotAvailable { .. } => "slides_not_available",
             Self::FeedbackUnavailable { .. } => "feedback_unavailable",
             Self::FeedbackWindowClosed => "feedback_window_closed",
-            Self::ApprovalPriorityViolation { .. } => "approval_priority_violation",
-            Self::OverCapacityConfirmationRequired { .. } => "over_capacity_confirmation_required",
-            Self::PendingBacklogLimitReached { .. } => "pending_backlog_limit_reached",
             Self::CapacityExceedsVenueLimit { .. } => "capacity_exceeds_venue_limit",
-            Self::ExtraSlotAlreadyAllocated { .. } => "extra_slot_already_allocated",
-            Self::ExtraSlotIneligibleStatus { .. } => "extra_slot_ineligible_status",
-            Self::ExtraSlotNotRevocable { .. } => "extra_slot_not_revocable",
             Self::FileIntegrityMismatch => "file_integrity_mismatch",
             Self::UserNotActive => "user_not_active",
             Self::AlreadyVerified => "already_verified",
@@ -641,57 +540,6 @@ impl From<AppError> for loco_rs::Error {
                         "general_registered_count": general_registered_count,
                         "total_registered_count": total_registered_count,
                     })),
-                    AppError::EventFull {
-                        capacity,
-                        waitlist_available,
-                    } => {
-                        let mut map = serde_json::Map::new();
-                        if let Some(capacity) = capacity {
-                            map.insert("capacity".to_string(), json!(capacity));
-                        }
-                        if let Some(available) = waitlist_available {
-                            map.insert("waitlist_available".to_string(), json!(available));
-                        }
-                        if map.is_empty() {
-                            None
-                        } else {
-                            Some(Value::Object(map))
-                        }
-                    }
-                    AppError::GeneralCapacityFull {
-                        base_capacity,
-                        general_registered_count,
-                        can_grant_extra_slot,
-                    } => Some(json!({
-                        "capacity": base_capacity,
-                        "base_capacity": base_capacity,
-                        "general_registered_count": general_registered_count,
-                        "can_grant_extra_slot": can_grant_extra_slot,
-                    })),
-                    AppError::AlreadyWaitlisted {
-                        registration_id: Some(id),
-                    } => Some(json!({ "registration_id": id })),
-                    AppError::RegistrationNotWaitlisted {
-                        status: Some(status),
-                    } => Some(json!({ "status": status })),
-                    AppError::WaitlistFifoViolation {
-                        head_registration_id: Some(id),
-                    } => Some(json!({ "head_registration_id": id })),
-                    AppError::WaitlistBatchFifoViolation {
-                        registration_id,
-                        fifo_position,
-                        skipped_ahead_count,
-                        first_unselected_head_registration_id,
-                    } => Some(json!({
-                        "registration_id": registration_id,
-                        "fifo_position": fifo_position,
-                        "skipped_ahead_count": skipped_ahead_count,
-                        "first_unselected_head_registration_id": first_unselected_head_registration_id,
-                        "head_registration_id": first_unselected_head_registration_id,
-                    })),
-                    AppError::RegistrationWindowClosedForFallback => {
-                        Some(json!({ "reason": "registration_closed" }))
-                    }
                     AppError::ParticipationConflict {
                         participation_type,
                         registration_id,
@@ -769,41 +617,6 @@ impl From<AppError> for loco_rs::Error {
                             "retry": "new_attempt",
                         }
                     })),
-                    AppError::ApprovalPriorityViolation {
-                        head_registration_id,
-                        priority_rank,
-                        ahead_count,
-                        general_seats_remaining,
-                    } => Some(json!({
-                        "head_registration_id": head_registration_id,
-                        "priority_rank": priority_rank,
-                        "ahead_count": ahead_count,
-                        "general_seats_remaining": general_seats_remaining,
-                    })),
-                    AppError::OverCapacityConfirmationRequired {
-                        candidate_promote_count,
-                        open_general_review_slots,
-                        over_capacity_count,
-                        base_capacity,
-                        general_registered_count,
-                        eligible_general_pending_count,
-                    } => Some(json!({
-                        "candidate_promote_count": candidate_promote_count,
-                        "open_general_review_slots": open_general_review_slots,
-                        "over_capacity_count": over_capacity_count,
-                        "base_capacity": base_capacity,
-                        "general_registered_count": general_registered_count,
-                        "eligible_general_pending_count": eligible_general_pending_count,
-                    })),
-                    AppError::PendingBacklogLimitReached {
-                        current_general_pending,
-                        requested_promote_count,
-                        max_allowed_additional,
-                    } => Some(json!({
-                        "current_general_pending": current_general_pending,
-                        "requested_promote_count": requested_promote_count,
-                        "max_allowed_additional": max_allowed_additional,
-                    })),
                     AppError::CapacityExceedsVenueLimit {
                         requested_capacity,
                         active_extra_capacity,
@@ -833,33 +646,6 @@ impl From<AppError> for loco_rs::Error {
                             Some(Value::Object(map))
                         }
                     }
-                    AppError::ExtraSlotAlreadyAllocated {
-                        registration_id,
-                        existing_allocation_id,
-                    } => {
-                        let mut map = serde_json::Map::new();
-                        if let Some(id) = registration_id {
-                            map.insert("registration_id".to_string(), json!(id));
-                        }
-                        if let Some(id) = existing_allocation_id {
-                            map.insert("existing_allocation_id".to_string(), json!(id));
-                        }
-                        if map.is_empty() {
-                            None
-                        } else {
-                            Some(Value::Object(map))
-                        }
-                    }
-                    AppError::ExtraSlotIneligibleStatus {
-                        registration_id,
-                        current_status,
-                    } => Some(json!({
-                        "registration_id": registration_id,
-                        "current_status": current_status,
-                    })),
-                    AppError::ExtraSlotNotRevocable { current_status } => Some(json!({
-                        "current_status": current_status,
-                    })),
                     AppError::RateLimited {
                         retry_after_seconds,
                     }
@@ -1176,18 +962,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "The Facebook URL must be a valid HTTPS URL.",
         )
     }),
-    ("23505", "uq_extra_slot_active_participation", || {
-        AppError::ExtraSlotAlreadyAllocated {
-            registration_id: None,
-            existing_allocation_id: None,
-        }
-    }),
-    ("23505", "uq_extra_slot_active_event_beneficiary", || {
-        AppError::ExtraSlotAlreadyAllocated {
-            registration_id: None,
-            existing_allocation_id: None,
-        }
-    }),
     ("23505", "uq_approval_priority_audits_participation", || {
         AppError::Internal("duplicate attendee_approval_priority_audits for participation".into())
     }),
@@ -1475,11 +1249,6 @@ mod tests {
                 "applicant_not_active",
             ),
             (
-                AppError::CapacityBelowRegistrations,
-                StatusCode::CONFLICT,
-                "capacity_below_registrations",
-            ),
-            (
                 AppError::InvalidStateTransition {
                     from: "user".into(),
                     to: "user".into(),
@@ -1519,43 +1288,6 @@ mod tests {
                 AppError::ApplicationLimitReached { limit: 5 },
                 StatusCode::CONFLICT,
                 "application_limit_reached",
-            ),
-            (
-                AppError::EventFull {
-                    capacity: None,
-                    waitlist_available: None,
-                },
-                StatusCode::CONFLICT,
-                "event_full",
-            ),
-            (
-                AppError::AlreadyWaitlisted {
-                    registration_id: None,
-                },
-                StatusCode::CONFLICT,
-                "already_waitlisted",
-            ),
-            (
-                AppError::EventNotFull,
-                StatusCode::CONFLICT,
-                "event_not_full",
-            ),
-            (
-                AppError::RegistrationNotWaitlisted { status: None },
-                StatusCode::CONFLICT,
-                "registration_not_waitlisted",
-            ),
-            (
-                AppError::WaitlistFifoViolation {
-                    head_registration_id: None,
-                },
-                StatusCode::CONFLICT,
-                "waitlist_fifo_violation",
-            ),
-            (
-                AppError::RegistrationWindowClosedForFallback,
-                StatusCode::CONFLICT,
-                "registration_window_closed_for_fallback",
             ),
             (
                 AppError::EventNotOpenForRegistration {
@@ -1616,11 +1348,6 @@ mod tests {
                 },
                 StatusCode::CONFLICT,
                 "speaker_limit_below_approved",
-            ),
-            (
-                AppError::SpeakerQuotaExceeded,
-                StatusCode::CONFLICT,
-                "speaker_limit_reached",
             ),
             (
                 AppError::MaterialsWindowClosed,
@@ -1820,26 +1547,6 @@ mod tests {
         });
         assert_eq!(d.error.as_deref(), Some("event_not_open_for_registration"));
         assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
-        assert!(detail(AppError::EventFull {
-            capacity: None,
-            waitlist_available: None,
-        })
-        .errors
-        .is_none());
-        let d = detail(AppError::EventFull {
-            capacity: Some(100),
-            waitlist_available: None,
-        });
-        assert_eq!(d.errors, Some(json!({ "capacity": 100 })));
-        let d = detail(AppError::EventFull {
-            capacity: Some(100),
-            waitlist_available: Some(true),
-        });
-        assert_eq!(
-            d.errors,
-            Some(json!({ "capacity": 100, "waitlist_available": true }))
-        );
-
         let d = detail(AppError::AlreadyApplied {
             registration_id: Some(id),
         });
@@ -1888,51 +1595,6 @@ mod tests {
         .errors
         .is_none());
         assert!(detail(AppError::CancellationWindowClosed).errors.is_none());
-    }
-
-    #[test]
-    fn waitlist_errors_fill_errors() {
-        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
-            let loco_rs::Error::CustomError(status, detail) = loco_rs::Error::from(err) else {
-                panic!("expected CustomError");
-            };
-            assert_eq!(status, StatusCode::CONFLICT);
-            detail
-        }
-        let id = Uuid::new_v4();
-        let d = detail(AppError::AlreadyWaitlisted {
-            registration_id: Some(id),
-        });
-        assert_eq!(d.error.as_deref(), Some("already_waitlisted"));
-        assert_eq!(d.errors, Some(json!({ "registration_id": id })));
-        assert!(detail(AppError::AlreadyWaitlisted {
-            registration_id: None
-        })
-        .errors
-        .is_none());
-
-        let d = detail(AppError::EventNotFull);
-        assert_eq!(d.error.as_deref(), Some("event_not_full"));
-        assert!(d.errors.is_none());
-
-        let d = detail(AppError::RegistrationNotWaitlisted {
-            status: Some("pending".into()),
-        });
-        assert_eq!(d.error.as_deref(), Some("registration_not_waitlisted"));
-        assert_eq!(d.errors, Some(json!({ "status": "pending" })));
-
-        let d = detail(AppError::WaitlistFifoViolation {
-            head_registration_id: Some(id),
-        });
-        assert_eq!(d.error.as_deref(), Some("waitlist_fifo_violation"));
-        assert_eq!(d.errors, Some(json!({ "head_registration_id": id })));
-
-        let d = detail(AppError::RegistrationWindowClosedForFallback);
-        assert_eq!(
-            d.error.as_deref(),
-            Some("registration_window_closed_for_fallback")
-        );
-        assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
     }
 
     #[test]
@@ -2478,66 +2140,6 @@ mod tests {
             detail
         }
 
-        let head = Uuid::new_v4();
-        let reg = Uuid::new_v4();
-        let alloc = Uuid::new_v4();
-
-        let d = detail(AppError::ApprovalPriorityViolation {
-            head_registration_id: head,
-            priority_rank: 3,
-            ahead_count: 2,
-            general_seats_remaining: 1,
-        });
-        assert_eq!(d.error.as_deref(), Some("approval_priority_violation"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "head_registration_id": head,
-                "priority_rank": 3,
-                "ahead_count": 2,
-                "general_seats_remaining": 1
-            }))
-        );
-
-        let d = detail(AppError::OverCapacityConfirmationRequired {
-            candidate_promote_count: 10,
-            open_general_review_slots: 2,
-            over_capacity_count: 8,
-            base_capacity: 100,
-            general_registered_count: 95,
-            eligible_general_pending_count: 3,
-        });
-        assert_eq!(
-            d.error.as_deref(),
-            Some("over_capacity_confirmation_required")
-        );
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "candidate_promote_count": 10,
-                "open_general_review_slots": 2,
-                "over_capacity_count": 8,
-                "base_capacity": 100,
-                "general_registered_count": 95,
-                "eligible_general_pending_count": 3
-            }))
-        );
-
-        let d = detail(AppError::PendingBacklogLimitReached {
-            current_general_pending: 48,
-            requested_promote_count: 5,
-            max_allowed_additional: 2,
-        });
-        assert_eq!(d.error.as_deref(), Some("pending_backlog_limit_reached"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "current_general_pending": 48,
-                "requested_promote_count": 5,
-                "max_allowed_additional": 2
-            }))
-        );
-
         let d = detail(AppError::CapacityExceedsVenueLimit {
             requested_capacity: Some(148),
             active_extra_capacity: Some(5),
@@ -2571,72 +2173,6 @@ mod tests {
                 "total_registered_count": 53
             }))
         );
-
-        let d = detail(AppError::GeneralCapacityFull {
-            base_capacity: 100,
-            general_registered_count: 100,
-            can_grant_extra_slot: true,
-        });
-        assert_eq!(d.error.as_deref(), Some("event_full"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "capacity": 100,
-                "base_capacity": 100,
-                "general_registered_count": 100,
-                "can_grant_extra_slot": true
-            }))
-        );
-
-        let d = detail(AppError::WaitlistBatchFifoViolation {
-            registration_id: reg,
-            fifo_position: 3,
-            skipped_ahead_count: 1,
-            first_unselected_head_registration_id: head,
-        });
-        assert_eq!(d.error.as_deref(), Some("waitlist_fifo_violation"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "registration_id": reg,
-                "fifo_position": 3,
-                "skipped_ahead_count": 1,
-                "first_unselected_head_registration_id": head,
-                "head_registration_id": head
-            }))
-        );
-
-        let d = detail(AppError::ExtraSlotAlreadyAllocated {
-            registration_id: Some(reg),
-            existing_allocation_id: Some(alloc),
-        });
-        assert_eq!(d.error.as_deref(), Some("extra_slot_already_allocated"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "registration_id": reg,
-                "existing_allocation_id": alloc
-            }))
-        );
-
-        let d = detail(AppError::ExtraSlotIneligibleStatus {
-            registration_id: reg,
-            current_status: "registered".into(),
-        });
-        assert_eq!(d.error.as_deref(), Some("extra_slot_ineligible_status"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "registration_id": reg,
-                "current_status": "registered"
-            }))
-        );
-
-        let d = detail(AppError::ExtraSlotNotRevocable {
-            current_status: "consumed".into(),
-        });
-        assert_eq!(d.error.as_deref(), Some("extra_slot_not_revocable"));
-        assert_eq!(d.errors, Some(json!({ "current_status": "consumed" })));
     }
 
     #[test]

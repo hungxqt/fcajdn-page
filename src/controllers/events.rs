@@ -80,8 +80,7 @@ impl EventListQuery {
     }
 }
 
-/// A page of event rows formatted as `{data: [EventSummaryView], meta}`; `waitlist_available` is
-/// resolved for the whole page with one query (v1.7).
+/// A page of event rows formatted as `{data: [EventSummaryView], meta}`.
 ///
 /// # Errors
 /// A database error.

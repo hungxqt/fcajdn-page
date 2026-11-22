@@ -821,7 +821,7 @@ impl EventNotificationMailer {
         context.insert(
             "review_queue_url",
             &format!(
-                "{frontend}/admin/registrations?event_id={}&status=pending&stalled=true",
+                "{frontend}/admin/registrations?event_id={}&status=pending",
                 input.event_pid
             ),
         );

@@ -80,7 +80,7 @@ export function AdminEventHeaderStats({
 
       <div className="ui-mt-6 grid grid-cols-2 ui-gap-4 lg:grid-cols-4">
         {[
-          ["Pending applications", attendeeSummary?.pending ?? event.pending_application_count ?? 0],
+          ["Pending applications", attendeeSummary?.pending ?? 0],
           ["Confirmed attendees", `${event.registered_count ?? 0} / ${event.capacity} target`],
           ["Approved speakers", `${event.approved_speaker_count}${event.max_speakers ? ` / ${event.max_speakers}` : ""}`],
           ["Speaker applications", event.speaker_application_window.enabled ? event.speaker_application_window.is_open ? "Open" : "Closed" : "Off"],

@@ -32,7 +32,6 @@ use crate::{
 
 use super::{
     parse_pid,
-    queries::{build_capacity_breakdown, EventCapacityBreakdown},
     validation::{
         check_location, check_times, normalize_capacity_reason, transition,
         validate_capacity_adjustment_guards, EventPatch, FieldErrors, LocationInput, NewEvent,
@@ -101,35 +100,6 @@ async fn lock_and_guard(
 ) -> Result<Guarded, AppError> {
     let (guarded, _) = lock_and_guard_with_speaker(tx, actor, pid, None).await?;
     Ok(guarded)
-}
-
-/// Increase capacity for an event (FR-EVT-04, `API-ADMIN-84`).
-pub async fn admin_increase_capacity(
-    ctx: &AppContext,
-    actor: &Actor,
-    event_pid: &str,
-    new_capacity: i32,
-    new_venue_limit: Option<i32>,
-    reason: &str,
-) -> Result<Model, AppError> {
-    let settings = AppSettings::get(ctx)?;
-    let cleaned_reason = normalize_capacity_reason("reason", reason)?;
-    let tx = begin_locking_tx(&ctx.db).await?;
-    let guarded = lock_and_guard(&tx, actor, event_pid).await?;
-    let (event, _) = apply_capacity_adjustment_in_tx(
-        &tx,
-        &settings,
-        guarded.event,
-        guarded.status,
-        actor.id,
-        CapacityAuditSource::AdminIncreaseCapacity,
-        new_capacity,
-        new_venue_limit,
-        &cleaned_reason,
-    )
-    .await?;
-    tx.commit().await?;
-    Ok(event)
 }
 
 /// Clone any existing event (`draft`, `published`, `completed`, or `cancelled`) into a fresh
@@ -206,7 +176,6 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         p.starts_at,
         p.ends_at,
         p.registration_closes_at,
-        p.cancellation_deadline,
     );
     validate_schedule(&EventSchedule {
         registration_opens_at: p.registration_opens_at,
@@ -271,7 +240,7 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         allocated_extra_count: Set(0),
         registration_opens_at: Set(p.registration_opens_at.map(|d| d.fixed_offset())),
         registration_closes_at: Set(p.registration_closes_at.map(|d| d.fixed_offset())),
-        cancellation_deadline: Set(p.cancellation_deadline.map(|d| d.fixed_offset())),
+        cancellation_deadline: Set(None),
         speaker_applications_enabled: Set(true),
         speaker_application_closes_at: Set(None),
         speaker_materials_closes_at: Set(None),
@@ -287,80 +256,6 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     tx.commit().await?;
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event created");
     Ok(event)
-}
-
-/// Shared transactional primitive for normal capacity & venue-ceiling adjustments (`5.13.1` #3,
-/// `FR-CAP-01..05`). Used directly by `API-84` ([`adjust_capacity`]) and composed with full event
-/// updates in `API-32` ([`update`]).
-///
-/// Caller holds `events FOR UPDATE` and `users (actor) FOR SHARE`.
-///
-/// # Errors
-/// `invalid_state_transition`, `event_not_open_for_registration`, `validation_failed`,
-/// `capacity_exceeds_venue_limit`, `capacity_below_registrations`, database errors.
-#[allow(clippy::too_many_arguments)]
-pub async fn apply_capacity_adjustment_in_tx(
-    tx: &DatabaseTransaction,
-    settings: &AppSettings,
-    event: Model,
-    status: EventStatus,
-    actor_id: i64,
-    source: CapacityAuditSource,
-    new_capacity: i32,
-    new_venue_limit: Option<i32>,
-    reason: &str,
-) -> Result<(Model, i32), AppError> {
-    let starts_at = event.starts_at.to_utc();
-    validate_capacity_adjustment_guards(
-        &event,
-        status,
-        settings,
-        new_capacity,
-        new_venue_limit,
-        starts_at,
-        true,
-    )?;
-
-    let previous_capacity = event.capacity;
-    let previous_venue_limit = Some(event.venue_capacity_limit);
-    if new_capacity == previous_capacity && new_venue_limit == previous_venue_limit {
-        return Ok((event, 0));
-    }
-
-    let general_snapshot = event.general_registered_count;
-    let extra_snapshot = event.extra_registered_count;
-    let allocated_snapshot = event.allocated_extra_count;
-
-    let mut am = event.into_active_model();
-    am.capacity = Set(new_capacity);
-    am.venue_capacity_limit =
-        Set(new_venue_limit.unwrap_or(settings.participation.max_venue_capacity));
-    let updated_event = am.update(tx).await?;
-
-    // Capacity is advisory in the curated model: nothing is ever promoted automatically (`INV-06`).
-    let auto_promoted_count = 0_i32;
-
-    CapacityAuditModel::record_in_tx(
-        tx,
-        NewCapacityAudit {
-            event_id: updated_event.id,
-            event_pid: updated_event.pid,
-            actor_id,
-            source_endpoint: source,
-            previous_capacity,
-            new_capacity,
-            previous_venue_limit,
-            new_venue_limit,
-            general_registered_count_snapshot: general_snapshot,
-            extra_registered_count_snapshot: extra_snapshot,
-            allocated_extra_count_snapshot: allocated_snapshot,
-            auto_promoted_count,
-            reason,
-        },
-    )
-    .await?;
-
-    Ok((updated_event, auto_promoted_count))
 }
 
 /// Patch an event (FR-EVT-04, v1.10 `FR-CAP-01..05`, `FR-FAIR-06.4`).
@@ -404,9 +299,6 @@ pub async fn update(
     let registration_opens_at = patch
         .registration_opens_at
         .unwrap_or_else(|| g.event.registration_opens_at.map(|d| d.to_utc()));
-    let cancellation_deadline = patch
-        .cancellation_deadline
-        .unwrap_or_else(|| g.event.cancellation_deadline.map(|d| d.to_utc()));
     let speaker_application_closes_at = patch
         .speaker_application_closes_at
         .unwrap_or_else(|| g.event.speaker_application_closes_at.map(|d| d.to_utc()));
@@ -478,7 +370,6 @@ pub async fn update(
         starts_at,
         ends_at,
         registration_closes_at,
-        cancellation_deadline,
     );
     validate_schedule(&EventSchedule {
         registration_opens_at,
@@ -572,7 +463,6 @@ pub async fn update(
     if let Some(note) = patch.selection_criteria_note {
         am.selection_criteria_note = Set(note);
     }
-    am.cancellation_deadline = Set(cancellation_deadline.map(|d| d.fixed_offset()));
     am.location_type = Set(location.kind.as_str().to_string());
     am.venue_name = Set(location.venue_name);
     am.venue_address = Set(location.venue_address);
@@ -823,57 +713,4 @@ pub async fn cancel(
     }
     tracing::info!(event_pid = %event.pid, actor_pid = %actor.pid, "event cancelled");
     Ok(event)
-}
-
-/// Adjust normal event capacity (`PATCH /api/v1/admin/events/{event_id}/capacity`, `API-84`,
-/// design `FR-CAP-01..05`, `8.24.2`).
-///
-/// `venue_capacity_limit`: `None` = keep unchanged; `Some(None)` = clear per-event limit;
-/// `Some(Some(v))` = set per-event limit.
-///
-/// # Errors
-/// `forbidden`, `not_found`, `validation_failed` (`reason`, `capacity`, `venue_capacity_limit`),
-/// `invalid_state_transition`, `event_not_open_for_registration`, `capacity_exceeds_venue_limit`,
-/// `capacity_below_registrations`.
-pub async fn adjust_capacity(
-    ctx: &AppContext,
-    actor: &Actor,
-    event_pid: &str,
-    capacity: i32,
-    venue_capacity_limit: Option<Option<i32>>,
-    reason: &str,
-) -> Result<EventCapacityBreakdown, AppError> {
-    if !policies::can_adjust_event_capacity(actor) {
-        return Err(AppError::Forbidden);
-    }
-    let settings = AppSettings::get(ctx)?;
-    let cleaned_reason = normalize_capacity_reason("reason", reason)?;
-    let _ = parse_pid(event_pid)?;
-
-    let tx = begin_locking_tx(&ctx.db).await?;
-    let g = lock_and_guard(&tx, actor, event_pid).await?;
-    let merged_venue_limit = venue_capacity_limit.unwrap_or(Some(g.event.venue_capacity_limit));
-    let (updated_event, auto_promoted_count) = apply_capacity_adjustment_in_tx(
-        &tx,
-        &settings,
-        g.event,
-        g.status,
-        actor.id,
-        CapacityAuditSource::CapacityPatch,
-        capacity,
-        merged_venue_limit,
-        &cleaned_reason,
-    )
-    .await?;
-    tx.commit().await?;
-
-    tracing::info!(
-        event_pid = %updated_event.pid,
-        actor_pid = %actor.pid,
-        new_capacity = updated_event.capacity,
-        auto_promoted_count,
-        "event capacity adjusted"
-    );
-
-    build_capacity_breakdown(&ctx.db, &settings, &updated_event, auto_promoted_count).await
 }

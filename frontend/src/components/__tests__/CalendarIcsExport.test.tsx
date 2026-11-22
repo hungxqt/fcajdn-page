@@ -20,7 +20,6 @@ function makeEvent(status: 'draft' | 'published' | 'completed' | 'cancelled') {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: { enabled: false, closes_at: null, is_open: false },
     speaker_materials_closes_at: null,
     max_speakers: null,

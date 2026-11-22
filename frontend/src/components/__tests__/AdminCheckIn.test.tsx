@@ -27,7 +27,6 @@ function makeEvent(overrides: Partial<EventSummaryView> = {}): EventSummaryView 
     registered_count: 42,
     seats_remaining: 58,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: { enabled: true, closes_at: null, is_open: false },
     speaker_materials_closes_at: null,
     max_speakers: 5,

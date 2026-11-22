@@ -85,7 +85,6 @@ describe('Finding 14 — ManualEmailModal & AdminNotificationsPage integrations'
               registered_count: 45,
               seats_remaining: 155,
               registration_closes_at: null,
-              cancellation_deadline: null,
               speaker_application_window: { enabled: true, closes_at: null, is_open: true },
               speaker_materials_closes_at: null,
               max_speakers: 5,

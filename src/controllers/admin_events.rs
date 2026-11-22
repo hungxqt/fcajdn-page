@@ -157,8 +157,6 @@ pub struct CreateEventParams {
     #[serde(default)]
     pub registration_closes_at: Option<DateTime<FixedOffset>>,
     #[serde(default)]
-    pub cancellation_deadline: Option<DateTime<FixedOffset>>,
-    #[serde(default)]
     pub speaker_applications_enabled: Option<bool>,
     #[serde(default)]
     pub speaker_application_closes_at: Option<DateTime<FixedOffset>>,
@@ -208,8 +206,6 @@ pub struct UpdateEventParams {
     pub selection_criteria_note: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub registration_closes_at: Option<Option<DateTime<FixedOffset>>>,
-    #[serde(default, deserialize_with = "double_option")]
-    pub cancellation_deadline: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default)]
     pub speaker_applications_enabled: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
@@ -378,7 +374,6 @@ async fn create(
             registration_opens_at: params.registration_opens_at.map(utc),
             registration_closes_at: params.registration_closes_at.map(utc),
             selection_criteria_note: params.selection_criteria_note,
-            cancellation_deadline: params.cancellation_deadline.map(utc),
             speaker_id: None,
         },
     )
@@ -466,7 +461,6 @@ async fn update(
         registration_opens_at: params.registration_opens_at.map(|o| o.map(utc)),
         selection_criteria_note: params.selection_criteria_note,
         registration_closes_at: params.registration_closes_at.map(|o| o.map(utc)),
-        cancellation_deadline: params.cancellation_deadline.map(|o| o.map(utc)),
         speaker_applications_enabled: params.speaker_applications_enabled,
         speaker_application_closes_at: params.speaker_application_closes_at.map(|o| o.map(utc)),
         speaker_materials_closes_at: params.speaker_materials_closes_at.map(|o| o.map(utc)),

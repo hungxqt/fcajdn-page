@@ -55,7 +55,6 @@ describe('v1.3 EventDetail & Admin Submission Review flows', () => {
             registered_count: 10,
             seats_remaining: 90,
             registration_closes_at: null,
-            cancellation_deadline: null,
             speaker_application_window: {
               enabled: true,
               closes_at: '2026-12-05T00:00:00Z',

@@ -16,7 +16,7 @@ const event: EventView = {
   starts_at: '2026-12-20T02:00:23.456Z', ends_at: '2026-12-20T04:00:00Z',
   timezone: 'Asia/Ho_Chi_Minh', location: { type: 'in_person', venue_name: 'Hội trường', venue_address: null, online_url: null },
   capacity: 100, registered_count: 0, seats_remaining: 100,
-  registration_closes_at: '2026-12-19T17:00:00Z', cancellation_deadline: '2026-12-19T16:00:00Z',
+  registration_closes_at: '2026-12-19T17:00:00Z',
   speaker_application_window: { enabled: true, is_open: true, closes_at: '2026-12-18T17:00:00Z' },
   speaker_materials_closes_at: '2026-12-19T00:00:00Z', max_speakers: 5, approved_speaker_count: 0,
   published_at: null, cancelled_at: null, cancellation_reason: null,

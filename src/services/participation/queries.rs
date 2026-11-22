@@ -6,8 +6,8 @@ use std::{collections::HashMap, str::FromStr};
 use chrono::{DateTime, Utc};
 use loco_rs::{app::AppContext, model::query::PageResponse};
 use sea_orm::{
-    sea_query::Expr, ColumnTrait, Condition, ConnectionTrait, EntityTrait, JoinType, QueryFilter,
-    QueryOrder, QuerySelect, RelationTrait, Select,
+    sea_query::Expr, ColumnTrait, Condition, EntityTrait, JoinType, QueryFilter, QueryOrder,
+    QuerySelect, RelationTrait, Select,
 };
 use uuid::Uuid;
 
@@ -16,14 +16,13 @@ use crate::{
     errors::AppError,
     extractors::listing::{invalid_sort, parse_vn_search_patterns, PageParams},
     models::{
-        _entities::{speaker_submissions, users},
+        _entities::users,
         attendee_applications::{
             applicant_visible_status_condition, pending_age_and_stalled, Model as AttendeeAppModel,
         },
         event_check_ins::{self, UserAttendanceSummary},
-        event_extra_slot_allocations::Model as ExtraSlotModel,
         event_participations::{
-            self, attendee_application_relation, LifecycleFilter, ParticipationType, QueueCategory,
+            self, attendee_application_relation, LifecycleFilter, ParticipationType,
             RegistrationStatus, Relation as ParticipationRelation,
         },
         events::{self, EventStatus},
@@ -144,30 +143,6 @@ pub struct MyApplicationRow {
     pub participation: event_participations::Model,
     pub application: Option<AttendeeAppModel>,
     pub event: events::Model,
-}
-
-/// `pid` of the source speaker submissions of `applications`, keyed by submission id.
-pub(crate) async fn source_submission_pids<'a, I>(
-    db: &impl ConnectionTrait,
-    applications: I,
-) -> Result<HashMap<i64, Uuid>, AppError>
-where
-    I: IntoIterator<Item = &'a AttendeeAppModel>,
-{
-    let ids: Vec<i64> = applications
-        .into_iter()
-        .filter_map(|a| a.source_speaker_submission_id)
-        .collect();
-    if ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    Ok(speaker_submissions::Entity::find()
-        .filter(speaker_submissions::Column::Id.is_in(ids))
-        .all(db)
-        .await?
-        .into_iter()
-        .map(|s| (s.id, s.pid))
-        .collect())
 }
 
 /// `GET /me/registrations`: caller's historical & active attendee applications with application metadata.
@@ -354,14 +329,6 @@ pub struct AttendeeSummary {
     pub cancelled: i64,
     pub capacity: i32,
     pub seats_remaining: i32,
-    pub base_capacity: i32,
-    pub general_registered: i32,
-    pub extra_registered: i32,
-    pub allocated_extra: i32,
-    pub active_allocated_extra: i32,
-    pub expired_extra: i64,
-    pub effective_capacity: i32,
-    pub stalled_pending: i64,
 }
 
 /// One attendee/application row for `list_attendees_v14` (API-36).
@@ -372,10 +339,6 @@ pub struct AttendeeApplicationRow {
     pub attendee: users::Model,
     pub email: Option<String>,
     pub reviewer: Option<users::Model>,
-    /// `pid` of the source speaker submission of a fallback application (v1.7).
-    pub source_submission_pid: Option<Uuid>,
-    /// Admin who promoted a waitlisted entry (`None` for auto-promotion or no promotion).
-    pub promoted_by_user: Option<users::Model>,
     /// Recorded check-in for this registered attendee (`API-36`, v1.8).
     pub check_in: Option<event_check_ins::Model>,
 }
@@ -398,7 +361,6 @@ async fn batch_load_users_and_apps(
 
     let mut user_ids: Vec<i64> = parts.iter().map(|r| r.user_id).collect();
     user_ids.extend(apps.values().filter_map(|a| a.reviewed_by));
-    user_ids.extend(apps.values().filter_map(|a| a.promoted_by));
     user_ids.sort_unstable();
     user_ids.dedup();
 
@@ -472,7 +434,6 @@ pub async fn list_attendees_v14(
 
     let fetched = fetch_page(&ctx.db, select, page).await?;
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &fetched.page).await?;
-    let source_pids = source_submission_pids(&ctx.db, apps.values()).await?;
     let registered_user_ids: Vec<i64> = fetched
         .page
         .iter()
@@ -499,14 +460,6 @@ pub async fn list_attendees_v14(
             .and_then(|a| a.reviewed_by)
             .and_then(|id| users_by_id.get(&id).cloned());
         let email = show_email.then(|| attendee.email.clone());
-        let source_submission_pid = application
-            .as_ref()
-            .and_then(|a| a.source_speaker_submission_id)
-            .and_then(|id| source_pids.get(&id).copied());
-        let promoted_by_user = application
-            .as_ref()
-            .and_then(|a| a.promoted_by)
-            .and_then(|id| users_by_id.get(&id).cloned());
         let check_in = (part.status == RegistrationStatus::Registered.as_str())
             .then(|| check_ins_by_user.get(&part.user_id).cloned())
             .flatten();
@@ -516,8 +469,6 @@ pub async fn list_attendees_v14(
             attendee,
             email,
             reviewer,
-            source_submission_pid,
-            promoted_by_user,
             check_in,
         });
     }
@@ -526,25 +477,6 @@ pub async fn list_attendees_v14(
         event_participations::Model::attendee_status_counts_for_event(&ctx.db, event.id).await?;
     let checked_in =
         event_check_ins::Model::count_event_attendee_check_ins(&ctx.db, event.id).await?;
-    let settings = AppSettings::get(ctx)?;
-    let now = Utc::now();
-    let event_status = event.status_enum()?;
-    let slot_counts = ExtraSlotModel::status_counts_for_event(&ctx.db, event.id).await?;
-    let expired_extra = slot_counts.effective_expired_count(
-        event_status,
-        event.starts_at,
-        now,
-        event.allocated_extra_count,
-    );
-    let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
-        &ctx.db,
-        &[event.id],
-        settings.participation.pending_review_threshold_hours,
-    )
-    .await?;
-    let stalled_pending = stalled_map
-        .get(&event.id)
-        .map_or(0, |s| s.stalled_pending_count);
 
     let summary = AttendeeSummary {
         pending: status_counts.pending,
@@ -553,15 +485,7 @@ pub async fn list_attendees_v14(
         rejected: status_counts.rejected,
         cancelled: status_counts.cancelled,
         capacity: event.capacity,
-        seats_remaining: event.general_seats_remaining(),
-        base_capacity: event.capacity,
-        general_registered: event.general_registered_count,
-        extra_registered: event.extra_registered_count,
-        allocated_extra: event.allocated_extra_count,
-        active_allocated_extra: event.active_allocated_extra_count_at(now),
-        expired_extra,
-        effective_capacity: event.effective_capacity_at(now),
-        stalled_pending,
+        seats_remaining: (event.capacity - event.registered_count).max(0),
     };
 
     Ok((
@@ -600,16 +524,14 @@ pub async fn list_attendees(
 /// Sort order for `GET /api/v1/admin/registrations` (`API-52`, design `8.24.3`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AdminQueueSort {
-    /// `(ep.registered_at ASC, ep.id ASC)` — default for `status=pending`.
+    /// `(ep.registered_at ASC, ep.id ASC)` (`applied_at` / `registered_at`, the default).
     #[default]
-    Priority,
-    /// `(ep.registered_at ASC, ep.id ASC)` (`applied_at` / `registered_at`).
     AppliedAtAsc,
     /// `(ep.registered_at DESC, ep.id DESC)` (`-applied_at` / `-registered_at`).
     AppliedAtDesc,
-    /// `COALESCE(aa.promoted_at, aa.submitted_at, ep.registered_at) ASC, ep.id ASC`.
+    /// `COALESCE(aa.submitted_at, ep.registered_at) ASC, ep.id ASC`.
     PendingSinceAsc,
-    /// `COALESCE(aa.promoted_at, aa.submitted_at, ep.registered_at) DESC, ep.id DESC`.
+    /// `COALESCE(aa.submitted_at, ep.registered_at) DESC, ep.id DESC`.
     PendingSinceDesc,
 }
 
@@ -619,57 +541,31 @@ pub struct AdminQueueFilter {
     pub event_id: Option<Uuid>,
     pub status: RegistrationStatus,
     pub lifecycle: LifecycleFilter,
-    pub queue_category: Option<QueueCategory>,
-    pub stalled: Option<bool>,
     pub q: Option<String>,
     pub sort: AdminQueueSort,
 }
 
 impl AdminQueueFilter {
-    /// Legacy 3-argument parser (`lifecycle = All`, no category/stalled filter).
+    /// Parse `event_id`, `status` and `sort` with the default lifecycle and no search.
     pub fn parse(
         event_id: Option<&str>,
         status: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
-        Self::parse_v110(event_id, status, None, None, None, sort)
+        Self::parse_with_q(event_id, status, None, None, sort)
     }
 
-    /// Parse full `API-52` v1.10 query parameters (`8.24.3`).
-    pub fn parse_v110(
+    /// Parse the `API-52` query parameters.
+    pub fn parse_with_q(
         event_id: Option<&str>,
         status: Option<&str>,
         lifecycle: Option<&str>,
-        queue_category: Option<&str>,
-        stalled: Option<bool>,
-        sort: Option<&str>,
-    ) -> Result<Self, AppError> {
-        Self::parse_v110_with_q(
-            event_id,
-            status,
-            lifecycle,
-            queue_category,
-            stalled,
-            None,
-            sort,
-        )
-    }
-
-    /// Parse full `API-52` v1.10 + Wave 2 Finding 6 `q` query parameters.
-    #[allow(clippy::too_many_arguments)]
-    pub fn parse_v110_with_q(
-        event_id: Option<&str>,
-        status: Option<&str>,
-        lifecycle: Option<&str>,
-        queue_category: Option<&str>,
-        stalled: Option<bool>,
         q: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
         let event_id = parse_optional_event_id(event_id)?;
         let status = parse_status(status)?.unwrap_or(RegistrationStatus::Pending);
         let lifecycle = LifecycleFilter::parse(lifecycle)?;
-        let queue_category = QueueCategory::parse_filter(queue_category)?;
         let q = q
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -678,9 +574,7 @@ impl AdminQueueFilter {
             let _ = parse_vn_search_patterns(query)?;
         }
         let sort = match sort.map(str::trim).filter(|s| !s.is_empty()) {
-            None if status == RegistrationStatus::Pending => AdminQueueSort::Priority,
             None | Some("applied_at") | Some("registered_at") => AdminQueueSort::AppliedAtAsc,
-            Some("priority") => AdminQueueSort::Priority,
             Some("-applied_at") | Some("-registered_at") => AdminQueueSort::AppliedAtDesc,
             Some("pending_since") => AdminQueueSort::PendingSinceAsc,
             Some("-pending_since") => AdminQueueSort::PendingSinceDesc,
@@ -690,8 +584,6 @@ impl AdminQueueFilter {
             event_id,
             status,
             lifecycle,
-            queue_category,
-            stalled,
             q,
             sort,
         })
@@ -706,8 +598,6 @@ pub enum ApproveBlockReason {
     EventNotOpen,
     Started,
     ApplicantNotActive,
-    EventFull,
-    PriorityAhead,
 }
 
 impl ApproveBlockReason {
@@ -719,15 +609,11 @@ impl ApproveBlockReason {
             Self::EventNotOpen => "event_not_open",
             Self::Started => "started",
             Self::ApplicantNotActive => "applicant_not_active",
-            Self::EventFull => "event_full",
-            Self::PriorityAhead => "priority_ahead",
         }
     }
 }
 
-/// Compute `(can_approve, can_approve_with_priority_override, approve_blocked_reason)` matching the
-/// curated `API-50` rules: approval is never blocked by capacity or review order (those only
-/// produce `409 confirmation_required`), so the priority-override flag is always `false`.
+/// Compute approval eligibility and its advisory block reason.
 #[must_use]
 pub fn compute_review_hints(
     admin: &Actor,
@@ -735,23 +621,23 @@ pub fn compute_review_hints(
     part: &event_participations::Model,
     event: &events::Model,
     now: DateTime<Utc>,
-) -> (bool, bool, Option<ApproveBlockReason>) {
+) -> (bool, Option<ApproveBlockReason>) {
     if !policies::can_review_attendee_application(admin, applicant.id) {
-        return (false, false, Some(ApproveBlockReason::OwnApplication));
+        return (false, Some(ApproveBlockReason::OwnApplication));
     }
     if part.status != RegistrationStatus::Pending.as_str() {
-        return (false, false, Some(ApproveBlockReason::NotPending));
+        return (false, Some(ApproveBlockReason::NotPending));
     }
     if event.status != EventStatus::Published.as_str() {
-        return (false, false, Some(ApproveBlockReason::EventNotOpen));
+        return (false, Some(ApproveBlockReason::EventNotOpen));
     }
     if event.starts_at <= now {
-        return (false, false, Some(ApproveBlockReason::Started));
+        return (false, Some(ApproveBlockReason::Started));
     }
     if applicant.account_status().ok() != Some(AccountStatus::Active) {
-        return (false, false, Some(ApproveBlockReason::ApplicantNotActive));
+        return (false, Some(ApproveBlockReason::ApplicantNotActive));
     }
-    (true, false, None)
+    (true, None)
 }
 
 /// Compute advisory `approve_blocked_reason` matching API-50 server enforcement precedence (design 8.12).
@@ -763,7 +649,7 @@ pub fn compute_approve_block_reason(
     event: &events::Model,
     now: DateTime<Utc>,
 ) -> Option<ApproveBlockReason> {
-    compute_review_hints(admin, applicant, part, event, now).2
+    compute_review_hints(admin, applicant, part, event, now).1
 }
 
 /// Advisory `can_reject` matching API-51 rules (published events remain rejectable after `starts_at`).
@@ -788,62 +674,11 @@ pub struct AdminApplicationRow {
     pub applicant: users::Model,
     pub applicant_attendance: UserAttendanceSummary,
     pub reviewer: Option<users::Model>,
-    /// `pid` of the source speaker submission of a fallback application (v1.7).
-    pub source_submission_pid: Option<Uuid>,
-    /// Admin who promoted a waitlisted entry (`None` for auto-promotion or no promotion).
-    pub promoted_by_user: Option<users::Model>,
-    pub queue_category: QueueCategory,
-    pub priority_rank: Option<i64>,
-    pub ahead_count: i64,
-    pub requires_priority_override: bool,
     pub pending_since: Option<DateTime<Utc>>,
     pub pending_age_seconds: Option<i64>,
-    pub is_stalled: bool,
     pub can_approve: bool,
-    pub can_approve_with_priority_override: bool,
     pub can_reject: bool,
     pub approve_blocked_reason: Option<ApproveBlockReason>,
-}
-
-async fn batch_priority_ranks_by_participation_id<C: ConnectionTrait>(
-    db: &C,
-    live_event_ids: &[i64],
-) -> Result<HashMap<i64, i64>, AppError> {
-    use sea_orm::{DbBackend, FromQueryResult, Statement, Value};
-
-    #[derive(Debug, FromQueryResult)]
-    struct RankRow {
-        participation_id: i64,
-        priority_rank: i64,
-    }
-
-    if live_event_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let rows = RankRow::find_by_statement(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT ep.id AS participation_id,
-                ROW_NUMBER() OVER (
-                  PARTITION BY ep.event_id
-                  ORDER BY ep.registered_at ASC, ep.id ASC
-                )::bigint AS priority_rank
-           FROM event_participations ep
-           JOIN events e ON e.id = ep.event_id
-           JOIN users u ON u.id = ep.user_id
-          WHERE ep.event_id = ANY($1::bigint[])
-            AND ep.participation_type = 'attendee'
-            AND ep.status = 'pending'
-            AND e.status = 'published'
-            AND e.starts_at > now()
-            AND u.status = 'active'",
-        vec![Value::from(live_event_ids.to_vec())],
-    ))
-    .all(db)
-    .await?;
-    Ok(rows
-        .into_iter()
-        .map(|r| (r.participation_id, r.priority_rank))
-        .collect())
 }
 
 /// List attendee applications across events for admin review (`GET /api/v1/admin/registrations`, API-52).
@@ -886,26 +721,6 @@ pub async fn admin_list_applications(
         }
     }
 
-    if filter
-        .queue_category
-        .is_some_and(|cat| cat != QueueCategory::DirectPending)
-    {
-        select = select.filter(Expr::cust("FALSE"));
-    }
-
-    if let Some(stalled_flag) = filter.stalled {
-        let threshold_secs = settings.participation.pending_review_threshold_seconds();
-        let stalled_pred = r#"("event_participations"."status" = 'pending' AND "events"."status" = 'published' AND "events"."starts_at" > now() AND "users"."status" = 'active' AND EXTRACT(EPOCH FROM (now() - COALESCE("attendee_applications"."promoted_at", "attendee_applications"."submitted_at", "event_participations"."registered_at")))::bigint >= $1)"#;
-        if stalled_flag {
-            select = select.filter(Expr::cust_with_values(stalled_pred, [threshold_secs]));
-        } else {
-            select = select.filter(Expr::cust_with_values(
-                format!("NOT {stalled_pred}"),
-                [threshold_secs],
-            ));
-        }
-    }
-
     if let Some(q) = filter.q.as_deref() {
         let (folded_pattern, raw_pattern) = parse_vn_search_patterns(q)?;
         select = select.filter(
@@ -925,9 +740,9 @@ pub async fn admin_list_applications(
         );
     }
 
-    let pending_since_expr = r#"COALESCE("attendee_applications"."promoted_at", "attendee_applications"."submitted_at", "event_participations"."registered_at")"#;
+    let pending_since_expr = r#"COALESCE("attendee_applications"."submitted_at", "event_participations"."registered_at")"#;
     let select = match filter.sort {
-        AdminQueueSort::Priority | AdminQueueSort::AppliedAtAsc => select
+        AdminQueueSort::AppliedAtAsc => select
             .order_by_asc(event_participations::Column::RegisteredAt)
             .order_by_asc(event_participations::Column::Id),
         AdminQueueSort::AppliedAtDesc => select
@@ -972,19 +787,11 @@ async fn hydrate_admin_application_rows(
         .collect();
 
     let (apps, users_by_id) = batch_load_users_and_apps(ctx, &parts).await?;
-    let source_pids = source_submission_pids(&ctx.db, apps.values()).await?;
     let applicant_ids: Vec<i64> = parts.iter().map(|p| p.user_id).collect();
     let attendance_by_user =
         event_check_ins::Model::batch_user_attendance_summaries(&ctx.db, &applicant_ids).await?;
 
     let now = Utc::now();
-    let live_event_ids: Vec<i64> = events_by_id
-        .values()
-        .filter(|e| e.is_live_published(now))
-        .map(|e| e.id)
-        .collect();
-    let priority_ranks_by_part =
-        batch_priority_ranks_by_participation_id(&ctx.db, &live_event_ids).await?;
 
     let mut rows = Vec::with_capacity(parts.len());
     for part in parts {
@@ -1007,20 +814,8 @@ async fn hydrate_admin_application_rows(
             .as_ref()
             .and_then(|a| a.reviewed_by)
             .and_then(|id| users_by_id.get(&id).cloned());
-        let source_submission_pid = application
-            .as_ref()
-            .and_then(|a| a.source_speaker_submission_id)
-            .and_then(|id| source_pids.get(&id).copied());
-        let promoted_by_user = application
-            .as_ref()
-            .and_then(|a| a.promoted_by)
-            .and_then(|id| users_by_id.get(&id).cloned());
 
-        let queue_category = QueueCategory::DirectPending;
-        let priority_rank = priority_ranks_by_part.get(&part.id).copied();
-        let ahead_count = priority_rank.map_or(0, |r| (r - 1).max(0));
-        let requires_priority_override = ahead_count > 0;
-        let (pending_since, pending_age_seconds, is_stalled) = pending_age_and_stalled(
+        let (pending_since, pending_age_seconds, _) = pending_age_and_stalled(
             &part.status,
             part.registered_at,
             application.as_ref(),
@@ -1031,7 +826,7 @@ async fn hydrate_admin_application_rows(
             settings.participation.pending_review_threshold_hours,
         );
 
-        let (can_approve, can_approve_with_priority_override, approve_blocked_reason) =
+        let (can_approve, approve_blocked_reason) =
             compute_review_hints(actor, &applicant, &part, &event, now);
         let can_reject = can_reject_application(actor, applicant.id, &part, &event);
 
@@ -1042,45 +837,14 @@ async fn hydrate_admin_application_rows(
             applicant,
             applicant_attendance,
             reviewer,
-            source_submission_pid,
-            promoted_by_user,
-            queue_category,
-            priority_rank,
-            ahead_count,
-            requires_priority_override,
             pending_since,
             pending_age_seconds,
-            is_stalled,
             can_approve,
-            can_approve_with_priority_override,
             can_reject,
             approve_blocked_reason,
         });
     }
     Ok(rows)
-}
-
-/// v1.7 audit extras of one application for admin views: `pid` of the source speaker submission
-/// and the Admin who promoted it off the waiting list (`None` for auto-promotion).
-///
-/// # Errors
-/// A database error.
-pub async fn audit_extras(
-    db: &impl ConnectionTrait,
-    application: Option<&AttendeeAppModel>,
-) -> Result<(Option<Uuid>, Option<users::Model>), AppError> {
-    let promoted_by_user = match application.and_then(|a| a.promoted_by) {
-        Some(promoter_id) => users::Entity::find_by_id(promoter_id).one(db).await?,
-        None => None,
-    };
-    let source_submission_pid = match application.and_then(|a| a.source_speaker_submission_id) {
-        Some(id) => speaker_submissions::Entity::find_by_id(id)
-            .one(db)
-            .await?
-            .map(|s| s.pid),
-        None => None,
-    };
-    Ok((source_submission_pid, promoted_by_user))
 }
 
 /// Get one attendee application detail for admin review (`GET /api/v1/admin/registrations/{id}`, API-53).

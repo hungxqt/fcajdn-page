@@ -29,12 +29,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   registration_window_closed: 'The registration deadline has passed.',
   cancellation_window_closed: 'The cancellation deadline for this event has passed.',
   withdrawal_window_closed: 'Applications cannot be withdrawn after the event starts.',
-  event_full: 'This event is full or already has a waitlist.',
-  event_not_full: 'This event still has space. Submit a registration instead of joining the waitlist.',
-  already_waitlisted: 'You are already on the waitlist for this event.',
-  registration_not_waitlisted: 'This registration is no longer waitlisted.',
-  waitlist_fifo_violation: 'This application is not first on the waitlist. Use a priority override and provide a reason if needed.',
-  registration_window_closed_for_fallback: 'Attendee fallback cannot be enabled after registration closes.',
   already_registered: 'You are already registered for this event.',
   already_applied: 'Your registration application is already pending review.',
   registration_not_pending: 'This registration is no longer pending review.',
@@ -131,15 +125,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_scope: 'Select a valid feedback scope.',
   invalid_rating: 'Select a rating from 1 to 5 stars.',
 
-  approval_priority_violation: 'An eligible earlier applicant must be reviewed first.',
-  over_capacity_confirmation_required: 'The requested promotions exceed the open general review slots. Confirm the override to continue.',
-  pending_backlog_limit_reached: 'This event has reached its pending review backlog limit.',
-  capacity_exceeds_venue_limit: 'Effective capacity exceeds the venue capacity limit.',
-  extra_slot_already_allocated: 'This applicant already has an active extra slot for this event.',
-  extra_slot_ineligible_status: 'Extra slots can be assigned only to waitlisted or pending applications.',
-  extra_slot_not_revocable: 'This extra slot is no longer open for review and cannot be revoked.',
+  capacity_exceeds_venue_limit: 'The target capacity exceeds the venue capacity limit.',
   invalid_lifecycle: 'Select a valid lifecycle filter.',
-  invalid_queue_category: 'Select a valid queue category.',
 
   concurrent_upload_in_progress: 'An event cover upload is still in progress. Wait a moment and try again.',
   banner_upload_in_progress: 'An event cover upload is still in progress. Wait a moment and try again.',
@@ -298,53 +285,15 @@ function getContextualErrorMessage(err: ApiError): string | null {
     }
   }
 
-  if (err.code === 'approval_priority_violation' && err.errors) {
-    const rank = readErrorNumber(err.errors, 'priority_rank');
-    const ahead = readErrorNumber(err.errors, 'ahead_count');
-    if (rank !== null && ahead !== null && ahead > 0) {
-      return `This applicant is ranked #${rank}, with ${ahead} eligible earlier applicants ahead. Confirm the priority override and provide a reason.`;
-    }
-  }
-
-  if (err.code === 'over_capacity_confirmation_required' && err.errors) {
-    const cand = readErrorNumber(err.errors, 'candidate_promote_count');
-    const open = readErrorNumber(err.errors, 'open_general_review_slots');
-    const over = readErrorNumber(err.errors, 'over_capacity_count') ??
-      (cand !== null && open !== null ? Math.max(1, cand - open) : null);
-    if (cand !== null && open !== null && over !== null) {
-      return `You are moving ${cand} applicants to review, but only ${open} general review slots are open, exceeding capacity by ${over}. Confirm to continue.`;
-    }
-  }
-
-  if (err.code === 'pending_backlog_limit_reached' && err.errors) {
-    const maxAdd = readErrorNumber(err.errors, 'max_allowed_additional');
-    if (maxAdd !== null) {
-      return maxAdd > 0
-        ? `This exceeds the pending review backlog limit. You can move up to ${maxAdd} more applications.`
-        : 'This event has reached its pending review backlog limit. Review current applications before adding more.';
-    }
-    const cap = readErrorNumber(err.errors, 'effective_pending_cap');
-    if (cap !== null) return `Pending applications exceed this event’s backlog limit of ${cap}.`;
-  }
-
   if (err.code === 'capacity_exceeds_venue_limit' && err.errors) {
     const limit = readErrorNumber(err.errors, 'venue_capacity_limit') ??
       readErrorNumber(err.errors, 'effective_venue_limit');
-    const eff = readErrorNumber(err.errors, 'effective_capacity');
-    if (limit !== null && eff !== null) return `Effective capacity (${eff}) exceeds the venue limit (${limit}).`;
     if (limit !== null) return `Capacity exceeds the venue limit (${limit}).`;
   }
 
   if (err.code === 'capacity_below_registrations' && err.errors) {
     const count = readErrorNumber(err.errors, 'general_registered_count');
     if (count !== null) return `General capacity cannot be lower than the ${count} confirmed general attendees.`;
-  }
-
-  if (err.code === 'extra_slot_not_revocable' && err.errors) {
-    const current = typeof err.errors.current_status === 'string' ? err.errors.current_status : null;
-    if (current === 'consumed') return 'This extra slot was used to confirm attendance and cannot be revoked.';
-    if (current === 'expired') return 'This extra slot expired when the event ended and cannot be revoked.';
-    if (current === 'revoked') return 'This extra slot was already revoked.';
   }
 
   return null;
