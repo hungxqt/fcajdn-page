@@ -202,8 +202,7 @@ pub struct EventStalledPendingStats {
     pub oldest_pending_age_seconds: Option<i64>,
 }
 
-/// Compute `pending_since` (`coalesce(promoted_at, submitted_at, registered_at)`) when
-/// `participation_status == "pending"`, or `None` otherwise (`FR-FAIR-05`).
+/// Compute `pending_since` from the application submission time for pending attendees.
 #[must_use]
 pub fn pending_since_for(
     participation_status: &str,
@@ -213,9 +212,7 @@ pub fn pending_since_for(
     if participation_status != "pending" {
         return None;
     }
-    let ts = app
-        .and_then(|a| a.promoted_at.or(Some(a.submitted_at)))
-        .unwrap_or(registered_at);
+    let ts = app.map_or(registered_at, |a| a.submitted_at);
     Some(ts.to_utc())
 }
 
@@ -388,7 +385,7 @@ impl Model {
                    SELECT event_id, user_id, participation_type
                      FROM event_participations
                     WHERE status IN (
-                       'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
+                       'registered', 'pending', 'approved', 'revision_requested'
                    )
                     GROUP BY event_id, user_id, participation_type
                    HAVING count(*) > 1
@@ -424,7 +421,7 @@ impl Model {
                   SELECT event_id, user_id, participation_type
                     FROM event_participations
                    WHERE status IN (
-                       'registered', 'pending', 'waitlisted', 'approved', 'revision_requested'
+                       'registered', 'pending', 'approved', 'revision_requested'
                    )
                    GROUP BY event_id, user_id, participation_type
                   HAVING count(*) > 1
@@ -460,7 +457,7 @@ impl Model {
                COUNT(*) AS pending_application_count,
                GREATEST(
                  COALESCE(
-                   EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, a.submitted_at, ep.registered_at))))::bigint,
+                   EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.submitted_at, ep.registered_at))))::bigint,
                    0
                  ),
                  0
@@ -506,24 +503,14 @@ impl Model {
             DbBackend::Postgres,
             "SELECT
                COUNT(*) AS pending_application_count,
+               COUNT(*) AS general_pending_count,
+               0::bigint AS targeted_pending_count,
                COUNT(*) FILTER (
-                 WHERE NOT EXISTS (
-                   SELECT 1 FROM event_extra_slot_allocations esa
-                    WHERE esa.participation_id = ep.id AND esa.status = 'allocated'
-                 )
-               ) AS general_pending_count,
-               COUNT(*) FILTER (
-                 WHERE EXISTS (
-                   SELECT 1 FROM event_extra_slot_allocations esa
-                    WHERE esa.participation_id = ep.id AND esa.status = 'allocated'
-                 )
-               ) AS targeted_pending_count,
-               COUNT(*) FILTER (
-                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.promoted_at, a.submitted_at, ep.registered_at)))::bigint >= $1
+                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.submitted_at, ep.registered_at)))::bigint >= $1
                ) AS stalled_pending_count,
                GREATEST(
                  COALESCE(
-                   EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, a.submitted_at, ep.registered_at))))::bigint,
+                   EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.submitted_at, ep.registered_at))))::bigint,
                    0
                  ),
                  0
@@ -576,10 +563,10 @@ impl Model {
             "SELECT
                ep.event_id,
                COUNT(*) FILTER (
-                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.promoted_at, a.submitted_at, ep.registered_at)))::bigint >= $2
+                 WHERE EXTRACT(EPOCH FROM (now() - COALESCE(a.submitted_at, ep.registered_at)))::bigint >= $2
                ) AS stalled_pending_count,
                GREATEST(
-                 EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.promoted_at, a.submitted_at, ep.registered_at))))::bigint,
+                 EXTRACT(EPOCH FROM (now() - MIN(COALESCE(a.submitted_at, ep.registered_at))))::bigint,
                  0
                ) AS oldest_pending_age_seconds
              FROM event_participations ep
