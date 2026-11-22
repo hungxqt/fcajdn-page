@@ -33,8 +33,8 @@ docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod \
 ```
 `outbox_sweep` reclaims rows whose `lease_expires_at < now()`, increments `attempts`, and safely resumes:
 - For `event.published` (`aggregate_type = 'event'`): resumes keyset fan-out from `fanout_cursor` without creating duplicate `email_notifications` (Q13 idempotency via `dedupe_key = 'event_published:' || event_id || ':' || user_id`).
-- For participant/admin keyset fan-outs (`v1.9` `event.cancelled`, `event.schedule_changed`, `event.reminder_24h` keyed on `event_participations.id`, and `v1.10` `admin.stalled_pending_alert` keyed on `users.id`): resumes from `fanout_cursor` idempotently via `ON CONFLICT (dedupe_key) DO NOTHING`.
-- For single-recipient transactional types (`v1.4` `attendee_application.*`, `v1.7` `waitlist.*` & `speaker_fallback.unavailable`, `v1.9` `speaker_submission.received` & `reviewed`, `v1.10` `extra_slot.allocated`, and `v1.11` `speaker_submission.revoked` & `speaker_submission.revision_requested`; `fanout_upper_bound IS NULL`): inserts or skips idempotently via `dedupe_key` and sends no email if the live entity state changed before dispatch.
+- For participant/admin keyset fan-outs (`v1.9` `event.cancelled`, `event.schedule_changed`, `event.reminder_24h` keyed on `event_participations.id`, and `admin.finalize_reminder` keyed on `users.id`): resumes from `fanout_cursor` idempotently via `ON CONFLICT (dedupe_key) DO NOTHING`.
+- For single-recipient transactional types (`v1.4` `attendee_application.*`, `v1.9` `speaker_submission.received` & `reviewed`, and `v1.11` `speaker_submission.revoked` & `speaker_submission.revision_requested`; `fanout_upper_bound IS NULL`): inserts or skips idempotently via `dedupe_key` and sends no email if the live entity state changed before dispatch.
 
 ### Case B: `outbox_events` in `failed` State (`outbox_failed > 0`)
 The outbox row exhausted `outbox_max_attempts` (6) or failed permanently (`unknown_event_type`, e.g. an older worker binary claimed a `attendee_application.*` row before upgrade per `V58`). Inspect `last_error` first (do not log or copy any user PII):
