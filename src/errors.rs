@@ -189,8 +189,6 @@ pub enum AppError {
     ParticipationNotFound,
     /// 409 `participation_status_mismatch` (`API-105`, `API-106`).
     ParticipationStatusMismatch,
-    /// 409 `fallback_not_unavailable` (`API-105`, `API-106`).
-    FallbackNotUnavailable,
     /// 409 `email_already_in_flight` (`API-105`, `API-106`).
     EmailAlreadyInFlight,
     /// 409 `outbox_already_in_flight` (`API-105`).
@@ -289,7 +287,6 @@ impl AppError {
             | Self::EventAlreadyStarted
             | Self::ParticipationNotFound
             | Self::ParticipationStatusMismatch
-            | Self::FallbackNotUnavailable
             | Self::EmailAlreadyInFlight
             | Self::OutboxAlreadyInFlight => StatusCode::CONFLICT,
             Self::RateLimited { .. } | Self::TooManyRequests { .. } => {
@@ -383,7 +380,6 @@ impl AppError {
             Self::EventAlreadyStarted => "event_already_started",
             Self::ParticipationNotFound => "participation_not_found",
             Self::ParticipationStatusMismatch => "participation_status_mismatch",
-            Self::FallbackNotUnavailable => "fallback_not_unavailable",
             Self::EmailAlreadyInFlight => "email_already_in_flight",
             Self::OutboxAlreadyInFlight => "outbox_already_in_flight",
             Self::RateLimited { .. } => "rate_limited",
@@ -733,24 +729,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             submission_id: None,
         },
     ),
-    (
-        "23505",
-        "uq_speaker_submission_fallbacks_submission",
-        || AppError::ParticipationConflict {
-            participation_type: None,
-            registration_id: None,
-            submission_id: None,
-        },
-    ),
-    (
-        "23505",
-        "uq_speaker_submission_fallbacks_participation",
-        || AppError::ParticipationConflict {
-            participation_type: None,
-            registration_id: None,
-            submission_id: None,
-        },
-    ),
     ("23505", "uq_speaker_submission_files_one_active", || {
         AppError::UploadNotPending
     }),
@@ -962,9 +940,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "The Facebook URL must be a valid HTTPS URL.",
         )
     }),
-    ("23505", "uq_approval_priority_audits_participation", || {
-        AppError::Internal("duplicate attendee_approval_priority_audits for participation".into())
-    }),
     ("23514", "ck_attendee_applications_override_reason", || {
         AppError::validation(
             "override_reason",
@@ -972,46 +947,11 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "The priority override reason must be between 1 and 500 characters.",
         )
     }),
-    ("23514", "ck_speaker_submission_fallbacks_reason", || {
-        AppError::validation(
-            "attendee_fallback_reason",
-            "length",
-            "The attendee fallback reason must be between 10 and 1,000 characters.",
-        )
-    }),
-    ("23514", "ck_extra_slot_grant_reason", || {
-        AppError::validation(
-            "grant_reason",
-            "length",
-            "The extra-slot grant reason must be between 1 and 500 characters.",
-        )
-    }),
-    ("23514", "ck_extra_slot_fifo_override", || {
-        AppError::validation(
-            "fifo_override_reason",
-            "length",
-            "The FIFO override reason must be between 1 and 500 characters.",
-        )
-    }),
-    ("23514", "ck_extra_slot_revoke_metadata", || {
-        AppError::validation(
-            "reason",
-            "length",
-            "The extra-slot revocation reason must be between 1 and 500 characters.",
-        )
-    }),
     ("23514", "ck_event_capacity_audits_reason", || {
         AppError::validation(
             "reason",
             "length",
             "The capacity adjustment reason must be between 1 and 500 characters.",
-        )
-    }),
-    ("23514", "ck_approval_priority_audits_reason", || {
-        AppError::validation(
-            "override_reason",
-            "length",
-            "The approval priority override reason must be between 1 and 500 characters.",
         )
     }),
     ("23514", "ck_aa_approval_override_consistency", || {
@@ -1657,7 +1597,6 @@ mod tests {
             let expected_status = match *name {
                 "uq_attendee_applications_participation"
                 | "fk_attendee_applications_participation"
-                | "uq_approval_priority_audits_participation"
                 | "ck_events_registered_count_total"
                 | "ck_events_extra_registered_nonneg"
                 | "ck_events_allocated_extra_nonneg"
@@ -1682,7 +1621,6 @@ mod tests {
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
                 | "ck_attendee_applications_override_reason"
-                | "ck_speaker_submission_fallbacks_reason"
                 | "ck_account_verification_audits_reason"
                 | "ck_speaker_submissions_session_bounds"
                 | "ck_speaker_submissions_session_room_len"
@@ -1691,11 +1629,7 @@ mod tests {
                 | "ck_event_feedbacks_comment"
                 | "ck_speaker_session_feedbacks_rating"
                 | "ck_speaker_session_feedbacks_comment"
-                | "ck_extra_slot_grant_reason"
-                | "ck_extra_slot_fifo_override"
-                | "ck_extra_slot_revoke_metadata"
                 | "ck_event_capacity_audits_reason"
-                | "ck_approval_priority_audits_reason"
                 | "ck_events_venue_capacity_limit"
                 | "ck_events_venue_capacity_limit_range"
                 | "ck_events_registration_window"
@@ -1733,6 +1667,14 @@ mod tests {
             ("23505", "uq_event_participations_active"),
             ("23514", "ck_events_general_registered_range"),
             ("23514", "ck_events_approved_speaker_count_range"),
+            ("23505", "uq_speaker_submission_fallbacks_submission"),
+            ("23505", "uq_speaker_submission_fallbacks_participation"),
+            ("23514", "ck_speaker_submission_fallbacks_reason"),
+            ("23505", "uq_approval_priority_audits_participation"),
+            ("23514", "ck_approval_priority_audits_reason"),
+            ("23514", "ck_extra_slot_grant_reason"),
+            ("23514", "ck_extra_slot_fifo_override"),
+            ("23514", "ck_extra_slot_revoke_metadata"),
         ] {
             assert!(find(state, name).is_none(), "{name} is dead");
         }
@@ -1791,19 +1733,13 @@ mod tests {
                 "{name}"
             );
         }
-        for name in [
-            "uq_attendee_applications_source_submission",
-            "uq_speaker_submission_fallbacks_submission",
-            "uq_speaker_submission_fallbacks_participation",
-        ] {
-            assert!(
-                matches!(
-                    find("23505", name),
-                    Some(AppError::ParticipationConflict { .. })
-                ),
-                "{name}"
-            );
-        }
+        assert!(
+            matches!(
+                find("23505", "uq_attendee_applications_source_submission"),
+                Some(AppError::ParticipationConflict { .. })
+            ),
+            "uq_attendee_applications_source_submission"
+        );
         assert!(matches!(
             find("23505", "uq_attendee_applications_participation"),
             Some(AppError::Internal(_))
@@ -2259,11 +2195,6 @@ mod tests {
                 AppError::ParticipationStatusMismatch,
                 StatusCode::CONFLICT,
                 "participation_status_mismatch",
-            ),
-            (
-                AppError::FallbackNotUnavailable,
-                StatusCode::CONFLICT,
-                "fallback_not_unavailable",
             ),
             (
                 AppError::EmailAlreadyInFlight,
