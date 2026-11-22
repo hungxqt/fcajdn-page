@@ -275,6 +275,7 @@ export interface EventView extends EventSummaryView {
 export interface AdminEventFigures {
   venue_capacity_limit: number;
   pending_application_count: number;
+  finalized_at: string | null;
 }
 
 export interface AdminEventSummaryView extends EventSummaryView, AdminEventFigures {}

@@ -146,6 +146,7 @@ async fn admin_creates_a_draft() {
                 "created_at",
                 "description",
                 "ends_at",
+                "finalized_at",
                 "id",
                 "location",
                 "max_speakers",
@@ -571,6 +572,74 @@ async fn demoted_admin_loses_event_management_with_existing_token() {
         .await;
         assert_eq!((status, code(&body)), (403, "forbidden"));
         assert_eq!(event_count(&ctx).await, 1);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// GET /admin/events/{id}
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn admin_reads_one_event_with_admin_numbers_drafts_included() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "lan@example.com").await;
+        let mut create_body = valid_event_body();
+        create_body["selection_criteria_note"] = json!("Prefer hands-on cloud experience");
+        let id = create_via_api(&request, &token, &create_body).await;
+
+        let response = request
+            .get(&format!("{BASE}/{id}"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(
+            response.header("cache-control").to_str().unwrap(),
+            "no-store"
+        );
+        let body = json_body(&response.text());
+        assert_eq!(body["id"], id);
+        assert_eq!(body["status"], "draft");
+        assert_eq!(body["venue_capacity_limit"], 100_000);
+        assert_eq!(
+            body["selection_criteria_note"],
+            "Prefer hands-on cloud experience"
+        );
+        for key in [
+            "registration_opens_at",
+            "registered_count",
+            "pending_application_count",
+            "finalized_at",
+        ] {
+            assert!(body.get(key).is_some(), "missing {key}: {body}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn reading_one_admin_event_requires_admin_and_an_existing_id() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let id = insert_event(&ctx, boss.id, "draft", &[]).await;
+        create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
+        let plain = login(&request, "plain@example.com", TEST_PASSWORD).await;
+
+        let response = request
+            .get(&format!("{BASE}/{id}"))
+            .authorization_bearer(&plain)
+            .await;
+        assert_eq!(response.status_code(), 403, "{}", response.text());
+        assert_eq!(json_body(&response.text())["error"], "forbidden");
+
+        let missing = "00000000-0000-4000-8000-000000000000";
+        let response = request
+            .get(&format!("{BASE}/{missing}"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 404, "{}", response.text());
     })
     .await;
 }

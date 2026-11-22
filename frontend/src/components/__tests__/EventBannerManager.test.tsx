@@ -138,6 +138,7 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
         ...makeEvent({ banner_version: '3', banner: makeBanner({ id: 'ban-new', width: 1600, height: 900 }) }),
         venue_capacity_limit: 100,
         pending_application_count: 0,
+        finalized_at: null,
       };
       return new Response(JSON.stringify(nextEvent), { status: 200 });
     });
@@ -182,11 +183,13 @@ describe('Finding 7 EventBannerImage & EventBannerManager', () => {
       ...makeEvent({ banner_version: '5', banner: makeBanner({ id: 'ban-5' }) }),
       venue_capacity_limit: 100,
       pending_application_count: 0,
+      finalized_at: null,
     };
     const deletedEvent: AdminEventView = {
       ...makeEvent({ banner_version: '6', banner: null }),
       venue_capacity_limit: 100,
       pending_application_count: 0,
+      finalized_at: null,
     };
 
     const requests: { url: string; method: string; ifMatch: string | null }[] = [];

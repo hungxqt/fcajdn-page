@@ -362,6 +362,7 @@ pub struct AdminEventView {
     pub event: EventView,
     pub venue_capacity_limit: i32,
     pub pending_application_count: i64,
+    pub finalized_at: Option<String>,
 }
 
 impl AdminEventView {
@@ -371,6 +372,7 @@ impl AdminEventView {
             event: EventView::new(event, true, ViewerParticipations::default(), false),
             venue_capacity_limit: event.venue_capacity_limit,
             pending_application_count: counts.pending_application_count,
+            finalized_at: event.finalized_at.map(rfc3339),
         }
     }
 
@@ -405,6 +407,7 @@ pub struct AdminEventSummaryView {
     pub event: EventSummaryView,
     pub venue_capacity_limit: i32,
     pub pending_application_count: i64,
+    pub finalized_at: Option<String>,
 }
 
 impl AdminEventSummaryView {
@@ -414,6 +417,7 @@ impl AdminEventSummaryView {
             event: EventSummaryView::new(&row.event).with_admin_counts(&row.event),
             venue_capacity_limit: row.event.venue_capacity_limit,
             pending_application_count: row.pending_application_count,
+            finalized_at: row.event.finalized_at.map(rfc3339),
         }
     }
 
@@ -423,6 +427,7 @@ impl AdminEventSummaryView {
             event: EventSummaryView::new(event).with_admin_counts(event),
             venue_capacity_limit: event.venue_capacity_limit,
             pending_application_count,
+            finalized_at: event.finalized_at.map(rfc3339),
         }
     }
 

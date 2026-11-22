@@ -73,7 +73,7 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith(`/api/v1/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         return jsonResponse(ev);
       }
       if (url.endsWith(`/api/v1/admin/events/${ev.id}/publish`) && init?.method === 'POST') {
@@ -245,7 +245,7 @@ describe('AdminEventDetailPage characterization suite', () => {
 
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith(`/api/v1/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
         return jsonResponse(ev);
       }
       if (url.endsWith(`/api/v1/admin/events/${ev.id}/cancel`) && init?.method === 'POST') {

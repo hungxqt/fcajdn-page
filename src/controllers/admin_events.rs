@@ -322,6 +322,20 @@ async fn index(
     }))
 }
 
+/// `GET /api/v1/admin/events/{event_id}`: one event with the real admin numbers, drafts included.
+#[debug_handler]
+async fn show(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let pid = uuid::Uuid::parse_str(&event_id).map_err(|_| AppError::NotFound)?;
+    let event = crate::models::events::Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
+}
+
 /// `POST /api/v1/admin/events` (API-31).
 #[debug_handler]
 async fn create(
@@ -671,6 +685,10 @@ pub fn routes() -> Routes {
         .add(
             "",
             post(create).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}",
+            get(show).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}",

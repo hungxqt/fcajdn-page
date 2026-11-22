@@ -3,13 +3,13 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { apiFetch, downloadApiFile } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
-import type { AdminSpeakerSubmissionSummaryView, AttendeeListResponse, EventView,
+import type { AdminEventView, AdminSpeakerSubmissionSummaryView, AttendeeListResponse,
   ListResponse, NotificationSummaryView, RegistrationStatus } from '../../../types/api';
 
 export function useAdminEventDetail() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
-  const [event, setEvent] = useState<EventView | null>(null);
+  const [event, setEvent] = useState<AdminEventView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<
@@ -49,7 +49,7 @@ export function useAdminEventDetail() {
     setLoading(true);
     setLoadError(null);
     try {
-      const ev = await apiFetch<EventView>(`/api/v1/events/${encodeURIComponent(eventId)}`);
+      const ev = await apiFetch<AdminEventView>(`/api/v1/admin/events/${encodeURIComponent(eventId)}`);
       setEvent(ev);
       if (ev.status !== 'draft') {
         apiFetch<NotificationSummaryView>(
@@ -180,7 +180,7 @@ export function useAdminEventDetail() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/publish`,
         { method: 'POST' },
       );
@@ -205,7 +205,7 @@ export function useAdminEventDetail() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const updated = await apiFetch<EventView>(
+      const updated = await apiFetch<AdminEventView>(
         `/api/v1/admin/events/${encodeURIComponent(event.id)}/cancel`,
         { method: 'POST', body: { reason: cancelReason.trim() } },
       );
