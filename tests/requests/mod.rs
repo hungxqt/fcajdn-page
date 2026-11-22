@@ -7,6 +7,7 @@ mod auth;
 mod avatars;
 mod client_ip;
 mod curated_registration;
+mod curated_speaker;
 mod email_change_and_deactivation;
 mod email_ownership;
 mod email_ownership_policies;

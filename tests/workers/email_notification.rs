@@ -2764,3 +2764,23 @@ async fn v16_recheck_sends_when_policy_off_enforces_on_toggle_no_replay_and_fail
     })
     .await;
 }
+
+/// Plan section 2.10: a queued job whose notification row no longer exists (a wiped event
+/// domain, a purged row) ends `Ok` without touching SMTP or any table.
+#[tokio::test]
+#[serial]
+async fn email_job_for_a_missing_notification_row_is_a_no_op() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let before = int(&env.ctx, "SELECT count(*) FROM email_notifications").await;
+        run_worker(&env.ctx, 987_654_321).await;
+        run_worker(&env.ctx, 987_654_321).await;
+        assert_eq!(
+            int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
+            before
+        );
+        assert!(env.smtp.messages().is_empty());
+        assert_eq!(env.smtp.connection_count(), 0);
+    })
+    .await;
+}
