@@ -24,6 +24,7 @@ mod ops_report;
 mod profile;
 mod registrations_read;
 mod registrations_write;
+mod retired_surface;
 mod roster_and_speaker_lifecycle;
 mod security_fixes;
 mod speaker_submissions;

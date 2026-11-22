@@ -314,8 +314,6 @@ export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancel
 /** `direct` (applicant) or `admin_added` (manual add, API-216). */
 export type ApplicationSourceType = 'direct' | 'admin_added';
 
-export type LifecycleFilter = 'all' | 'active' | 'expired';
-
 export interface RegistrationEventSummary {
   id: string;
   title: string;
@@ -438,7 +436,6 @@ export interface AdminRegistrationView {
   id: string;
   status: RegistrationStatus;
   effective_status: string;
-  pending_since?: string | null;
   pending_age_seconds?: number | null;
   applied_at: string;
   registered_at: string | null;
@@ -459,14 +456,11 @@ export interface ApproveRegistrationParams {
 export type AdminRegistrationSort =
   | 'applied_at'
   | '-applied_at'
-  | 'pending_since'
-  | '-pending_since'
   | 'links_first';
 
 export interface AdminRegistrationsQueryParams {
   event_id?: string;
   status?: RegistrationStatus;
-  lifecycle?: LifecycleFilter;
   q?: string;
   sort?: AdminRegistrationSort;
   occupation_status?: OccupationStatus;

@@ -110,36 +110,6 @@ impl FromStr for CapacitySource {
     }
 }
 
-/// Server-side `lifecycle` filter for `API-52` and `API-66` (`8.24.3`: `"all" | "active" | "expired"`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LifecycleFilter {
-    #[default]
-    All,
-    /// `e.status = 'published' AND e.starts_at > now()`.
-    Active,
-    /// `NOT (e.status = 'published' AND e.starts_at > now())`.
-    Expired,
-}
-
-impl LifecycleFilter {
-    /// Parse `lifecycle` query param (`"all"` default, `"active"`, `"expired"`).
-    ///
-    /// # Errors
-    /// `AppError::ValidationFailed` on `"lifecycle"` with code `"invalid_lifecycle"`.
-    pub fn parse(raw: Option<&str>) -> Result<Self, AppError> {
-        match raw.map(str::trim).filter(|s| !s.is_empty()) {
-            None | Some("all") => Ok(Self::All),
-            Some("active") => Ok(Self::Active),
-            Some("expired") => Ok(Self::Expired),
-            Some(_) => Err(AppError::validation(
-                "lifecycle",
-                "invalid_lifecycle",
-                "The lifecycle value is invalid.",
-            )),
-        }
-    }
-}
-
 /// Primary 1:1 relation from `event_participations` (`id, participation_type`) to
 /// `attendee_applications` (`participation_id, participation_type`).
 #[must_use]
@@ -1506,21 +1476,6 @@ mod tests {
             assert_eq!(c.as_str().parse::<CapacitySource>().unwrap(), c);
         }
         assert!("other".parse::<CapacitySource>().is_err());
-
-        assert_eq!(LifecycleFilter::parse(None).unwrap(), LifecycleFilter::All);
-        assert_eq!(
-            LifecycleFilter::parse(Some("all")).unwrap(),
-            LifecycleFilter::All
-        );
-        assert_eq!(
-            LifecycleFilter::parse(Some("active")).unwrap(),
-            LifecycleFilter::Active
-        );
-        assert_eq!(
-            LifecycleFilter::parse(Some("expired")).unwrap(),
-            LifecycleFilter::Expired
-        );
-        assert!(LifecycleFilter::parse(Some("future")).is_err());
     }
 
     fn sorted(statuses: &[&'static str]) -> Vec<&'static str> {

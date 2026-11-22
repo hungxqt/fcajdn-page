@@ -4,10 +4,10 @@ import { useSafeAuthUser } from '../../../components/admin/useSafeAuthUser';
 import { ApiError, apiFetch } from '../../../lib/api';
 import { getFriendlyErrorMessage } from '../../../lib/errors';
 import { hasMinSearchTermLength } from '../../../lib/search';
-import type { AdminRegistrationView, LifecycleFilter, ListResponse, RegistrationStatus } from '../../../types/api';
+import type { AdminRegistrationView, ListResponse, RegistrationStatus } from '../../../types/api';
 
 const VALID_STATUSES: RegistrationStatus[] = ['pending', 'registered', 'rejected', 'cancelled'];
-const VALID_SORTS = ['applied_at', '-applied_at', 'pending_since', '-pending_since', 'links_first'] as const;
+const VALID_SORTS = ['applied_at', '-applied_at', 'links_first'] as const;
 const VALID_OCCUPATIONS = ['student', 'working'] as const;
 const VALID_BANDS = ['lt_1', '1_3', '3_5', 'gt_5'] as const;
 type QueueOccupation = (typeof VALID_OCCUPATIONS)[number];
@@ -16,10 +16,6 @@ type QueueSort = (typeof VALID_SORTS)[number];
 
 function readStatus(raw: string | null): RegistrationStatus {
   return raw && VALID_STATUSES.includes(raw as RegistrationStatus) ? raw as RegistrationStatus : 'pending';
-}
-
-function readLifecycle(raw: string | null): LifecycleFilter {
-  return raw === 'active' || raw === 'expired' ? raw : 'all';
 }
 
 function readOccupation(raw: string | null): QueueOccupation | '' {
@@ -43,7 +39,6 @@ export function useAdminRegistrationsQueue() {
   const [searchParams, setSearchParams] = useSearchParams();
   const eventIdParam = searchParams.get('event_id') || '';
   const status = readStatus(searchParams.get('status'));
-  const lifecycle = readLifecycle(searchParams.get('lifecycle'));
   const qParam = searchParams.get('q') || '';
   const sort = readSort(searchParams.get('sort'));
   const occupation = readOccupation(searchParams.get('occupation_status'));
@@ -90,7 +85,6 @@ export function useAdminRegistrationsQueue() {
         query: {
           ...(eventIdParam ? { event_id: eventIdParam } : {}),
           status,
-          ...(lifecycle !== 'all' ? { lifecycle } : {}),
           ...(hasMinSearchTermLength(qParam) ? { q: qParam.trim() } : {}),
           ...(occupation ? { occupation_status: occupation } : {}),
           ...(experienceBand ? { cloud_experience_band: experienceBand } : {}),
@@ -108,7 +102,7 @@ export function useAdminRegistrationsQueue() {
     } finally {
       if (reqId === reqIdRef.current) setLoading(false);
     }
-  }, [eventIdParam, status, lifecycle, qParam, sort, page, occupation, experienceBand, hasLinks]);
+  }, [eventIdParam, status, qParam, sort, page, occupation, experienceBand, hasLinks]);
 
   useEffect(() => {
     Promise.resolve().then(() => void load());
@@ -149,7 +143,7 @@ export function useAdminRegistrationsQueue() {
     : undefined;
 
   return {
-    user, eventIdParam, status, lifecycle, sort, occupation, experienceBand, hasLinks, searchInput, setSearchInput, result, loading,
+    user, eventIdParam, status, sort, occupation, experienceBand, hasLinks, searchInput, setSearchInput, result, loading,
     loadError, approvingId, actionSuccess, actionError, nowMs, load, updateParam,
     handleQuickApprove, filteredEventTitle,
   };

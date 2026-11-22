@@ -7,7 +7,7 @@ import type { RegistrationStatus } from '../../../types/api';
 import type { AdminRegistrationsQueueModel } from './useAdminRegistrationsQueue';
 
 export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel }) {
-  const { eventIdParam, status, lifecycle, sort, occupation, experienceBand, hasLinks, searchInput, setSearchInput, result, updateParam, filteredEventTitle } = model;
+  const { eventIdParam, status, sort, occupation, experienceBand, hasLinks, searchInput, setSearchInput, result, updateParam, filteredEventTitle } = model;
   return (
     <Card compact>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -25,15 +25,9 @@ export function QueueFilters({ model }: { model: AdminRegistrationsQueueModel })
           </NativeSelect>
         </label>
         <label className="ui-flex ui-flex-col ui-gap-2">
-          <span className="text-sm font-medium text-text-strong">Timing</span>
-          <NativeSelect className="min-h-control-lg" value={lifecycle} onChange={(event) => updateParam({ lifecycle: event.target.value === 'all' ? null : event.target.value })}>
-            <option value="all">All time</option><option value="active">Active</option><option value="expired">Expired / Closed</option>
-          </NativeSelect>
-        </label>
-        <label className="ui-flex ui-flex-col ui-gap-2">
           <span className="text-sm font-medium text-text-strong">Sort by</span>
           <NativeSelect className="min-h-control-lg" value={sort} onChange={(event) => updateParam({ sort: event.target.value })}>
-            <option value="applied_at">Oldest submitted first</option><option value="-applied_at">Newest submitted first</option><option value="pending_since">Longest pending first</option><option value="-pending_since">Newest pending first</option><option value="links_first">Profile links first</option>
+            <option value="applied_at">Oldest submitted first</option><option value="-applied_at">Newest submitted first</option><option value="links_first">Profile links first</option>
           </NativeSelect>
         </label>
         <label className="ui-flex ui-flex-col ui-gap-2">

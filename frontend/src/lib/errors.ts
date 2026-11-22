@@ -126,7 +126,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_rating: 'Select a rating from 1 to 5 stars.',
 
   capacity_exceeds_venue_limit: 'The target capacity exceeds the venue capacity limit.',
-  invalid_lifecycle: 'Select a valid lifecycle filter.',
 
   concurrent_upload_in_progress: 'An event cover upload is still in progress. Wait a moment and try again.',
   banner_upload_in_progress: 'An event cover upload is still in progress. Wait a moment and try again.',

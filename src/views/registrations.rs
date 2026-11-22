@@ -308,7 +308,6 @@ pub struct AdminRegistrationView {
     pub id: Uuid,
     pub status: String,
     pub effective_status: String,
-    pub pending_since: Option<String>,
     pub pending_age_seconds: Option<i64>,
     pub applied_at: String,
     pub registered_at: Option<String>,
@@ -342,7 +341,6 @@ impl AdminRegistrationView {
                 now,
             )
             .to_string(),
-            pending_since: row.pending_since.map(|dt| rfc3339(dt.fixed_offset())),
             pending_age_seconds: row.pending_age_seconds,
             applied_at: rfc3339(part.registered_at),
             registered_at: confirmation_timestamp(reg_status, part, application),

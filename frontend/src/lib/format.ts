@@ -3,7 +3,6 @@ import type {
   ApproveBlockedReason,
   EmailNotificationType,
   EventStatus,
-  LifecycleFilter,
   LocationType,
   LocationView,
   RegistrationStatus,
@@ -281,23 +280,6 @@ export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string 
     case 'applicant_not_active': return 'The applicant account is suspended.';
     case 'not_pending': return 'The application is no longer pending review.';
     default: return null;
-  }
-}
-
-export function lifecycleFilterLabel(filter: LifecycleFilter): string {
-  switch (filter) {
-    case 'active': return 'Active';
-    case 'expired': return 'Expired / Closed';
-    case 'all':
-    default: return 'All time';
-  }
-}
-
-export function capacityAuditSourceLabel(source: string): string {
-  switch (source) {
-    case 'capacity_patch': return 'Capacity adjustment';
-    case 'event_update': return 'Event update';
-    default: return source;
   }
 }
 

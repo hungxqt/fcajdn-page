@@ -22,8 +22,8 @@ use crate::{
         },
         event_check_ins::{self, UserAttendanceSummary},
         event_participations::{
-            self, attendee_application_relation, LifecycleFilter, ParticipationType,
-            RegistrationStatus, Relation as ParticipationRelation,
+            self, attendee_application_relation, ParticipationType, RegistrationStatus,
+            Relation as ParticipationRelation,
         },
         events::{self, EventStatus},
         users::{CLOUD_EXPERIENCE_BANDS, OCCUPATION_STATUSES},
@@ -530,10 +530,6 @@ pub enum AdminQueueSort {
     AppliedAtAsc,
     /// `(ep.registered_at DESC, ep.id DESC)` (`-applied_at` / `-registered_at`).
     AppliedAtDesc,
-    /// `COALESCE(aa.submitted_at, ep.registered_at) ASC, ep.id ASC`.
-    PendingSinceAsc,
-    /// `COALESCE(aa.submitted_at, ep.registered_at) DESC, ep.id DESC`.
-    PendingSinceDesc,
     /// Applicants with a LinkedIn or Facebook link first, then `ep.registered_at ASC, ep.id ASC`.
     LinksFirst,
 }
@@ -547,7 +543,6 @@ const HAS_PROFILE_LINK_SQL: &str =
 pub struct AdminQueueFilter {
     pub event_id: Option<Uuid>,
     pub status: RegistrationStatus,
-    pub lifecycle: LifecycleFilter,
     pub q: Option<String>,
     pub sort: AdminQueueSort,
     /// `users.occupation_status` (`student` or `working`).
@@ -609,26 +604,24 @@ impl AdminQueueFilter {
         Ok(self)
     }
 
-    /// Parse `event_id`, `status` and `sort` with the default lifecycle and no search.
+    /// Parse `event_id`, `status` and `sort` with no search.
     pub fn parse(
         event_id: Option<&str>,
         status: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
-        Self::parse_with_q(event_id, status, None, None, sort)
+        Self::parse_with_q(event_id, status, None, sort)
     }
 
     /// Parse the `API-52` query parameters.
     pub fn parse_with_q(
         event_id: Option<&str>,
         status: Option<&str>,
-        lifecycle: Option<&str>,
         q: Option<&str>,
         sort: Option<&str>,
     ) -> Result<Self, AppError> {
         let event_id = parse_optional_event_id(event_id)?;
         let status = parse_status(status)?.unwrap_or(RegistrationStatus::Pending);
-        let lifecycle = LifecycleFilter::parse(lifecycle)?;
         let q = q
             .map(str::trim)
             .filter(|s| !s.is_empty())
@@ -639,15 +632,12 @@ impl AdminQueueFilter {
         let sort = match sort.map(str::trim).filter(|s| !s.is_empty()) {
             None | Some("applied_at") | Some("registered_at") => AdminQueueSort::AppliedAtAsc,
             Some("-applied_at") | Some("-registered_at") => AdminQueueSort::AppliedAtDesc,
-            Some("pending_since") => AdminQueueSort::PendingSinceAsc,
-            Some("-pending_since") => AdminQueueSort::PendingSinceDesc,
             Some("links_first") => AdminQueueSort::LinksFirst,
             Some(_) => return Err(invalid_sort()),
         };
         Ok(Self {
             event_id,
             status,
-            lifecycle,
             q,
             sort,
             occupation_status: None,
@@ -741,7 +731,6 @@ pub struct AdminApplicationRow {
     pub applicant: users::Model,
     pub applicant_attendance: UserAttendanceSummary,
     pub reviewer: Option<users::Model>,
-    pub pending_since: Option<DateTime<Utc>>,
     pub pending_age_seconds: Option<i64>,
     pub can_approve: bool,
     pub can_reject: bool,
@@ -770,22 +759,6 @@ pub async fn admin_list_applications(
 
     if let Some(event_pid) = filter.event_id {
         select = select.filter(events::Column::Pid.eq(event_pid));
-    }
-
-    match filter.lifecycle {
-        LifecycleFilter::All => {}
-        LifecycleFilter::Active => {
-            select = select
-                .filter(events::Column::Status.eq(EventStatus::Published.as_str()))
-                .filter(Expr::cust(r#""events"."starts_at" > now()"#));
-        }
-        LifecycleFilter::Expired => {
-            select = select.filter(
-                Condition::any()
-                    .add(events::Column::Status.ne(EventStatus::Published.as_str()))
-                    .add(Expr::cust(r#""events"."starts_at" <= now()"#)),
-            );
-        }
     }
 
     if let Some(value) = filter.occupation_status {
@@ -821,19 +794,12 @@ pub async fn admin_list_applications(
         );
     }
 
-    let pending_since_expr = r#"COALESCE("attendee_applications"."submitted_at", "event_participations"."registered_at")"#;
     let select = match filter.sort {
         AdminQueueSort::AppliedAtAsc => select
             .order_by_asc(event_participations::Column::RegisteredAt)
             .order_by_asc(event_participations::Column::Id),
         AdminQueueSort::AppliedAtDesc => select
             .order_by_desc(event_participations::Column::RegisteredAt)
-            .order_by_desc(event_participations::Column::Id),
-        AdminQueueSort::PendingSinceAsc => select
-            .order_by_asc(Expr::cust(pending_since_expr))
-            .order_by_asc(event_participations::Column::Id),
-        AdminQueueSort::PendingSinceDesc => select
-            .order_by_desc(Expr::cust(pending_since_expr))
             .order_by_desc(event_participations::Column::Id),
         AdminQueueSort::LinksFirst => select
             .order_by_asc(Expr::cust(format!(
@@ -902,7 +868,7 @@ async fn hydrate_admin_application_rows(
             .and_then(|a| a.reviewed_by)
             .and_then(|id| users_by_id.get(&id).cloned());
 
-        let (pending_since, pending_age_seconds, _) = pending_age_and_stalled(
+        let (_, pending_age_seconds, _) = pending_age_and_stalled(
             &part.status,
             part.registered_at,
             application.as_ref(),
@@ -924,7 +890,6 @@ async fn hydrate_admin_application_rows(
             applicant,
             applicant_attendance,
             reviewer,
-            pending_since,
             pending_age_seconds,
             can_approve,
             can_reject,

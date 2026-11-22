@@ -8,7 +8,6 @@ const item: AdminRegistrationView = {
   id: 'reg-1',
   status: 'pending',
   effective_status: 'pending',
-  pending_since: '2026-12-01T00:00:00Z',
   pending_age_seconds: 3600,
   applied_at: '2026-12-01T00:00:00Z',
   registered_at: null,

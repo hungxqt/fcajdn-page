@@ -26,7 +26,6 @@ use crate::{
 pub struct AdminRegistrationsQuery {
     pub event_id: Option<String>,
     pub status: Option<String>,
-    pub lifecycle: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
     pub q: Option<String>,
     pub sort: Option<String>,
@@ -151,7 +150,6 @@ async fn index(
     let filter = AdminQueueFilter::parse_with_q(
         query.event_id.as_deref(),
         query.status.as_deref(),
-        query.lifecycle.as_deref(),
         query.q.as_deref(),
         query.sort.as_deref(),
     )?
