@@ -175,7 +175,6 @@ async fn tc_app_04_approve_transitions_pending_and_consumes_one_seat() {
                 "event",
                 "id",
                 "pending_age_seconds",
-                "pending_since",
                 "registered_at",
                 "review",
                 "status",
