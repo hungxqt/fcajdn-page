@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAdminMobileLayout } from "../../components/admin/useAdminMobileLayout";
-import { Link, useSearchParams } from "react-router-dom";
-import { Copy, Plus } from "lucide-react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Copy, Plus, Trash2 } from "lucide-react";
 import {
   AdminFilterBar,
   AdminFilterField,
@@ -12,6 +11,7 @@ import {
   AdminTableRegion,
 } from "../../components/admin/AdminPage";
 import { CloneEventModal } from "../../components/admin/CloneEventModal";
+import { RemoveEventModal } from "../../components/admin/RemoveEventModal";
 import { Alert } from "../../components/ui/Alert";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Card";
@@ -27,7 +27,7 @@ import {
   TableHeader,
   TableRow,
 } from "../../components/ui/shadcn/table";
-import { apiFetch } from "../../lib/api";
+import { apiFetch, deleteAdminEvent } from "../../lib/api";
 import { getFriendlyErrorMessage } from "../../lib/errors";
 import {
   eventStatusBadgeTone,
@@ -42,6 +42,10 @@ import type {
 } from "../../types/api";
 
 export function AdminEventsPage() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const routeNotice =
+    (location.state as { notice?: string } | null)?.notice ?? null;
   const [searchParams, setSearchParams] = useSearchParams();
   const status =
     (searchParams.get("status") as EventStatus | "all" | null) || "all";
@@ -55,15 +59,31 @@ export function AdminEventsPage() {
     useState<ListResponse<AdminEventSummaryView> | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(routeNotice);
+  const [refreshKey, setRefreshKey] = useState(0);
   const [cloneTarget, setCloneTarget] = useState<AdminEventSummaryView | null>(
     null,
   );
+  const [removeTarget, setRemoveTarget] = useState<AdminEventSummaryView | null>(
+    null,
+  );
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const cloneTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   if (qParam !== syncedQParam) {
     setSyncedQParam(qParam);
     setSearchInput(qParam);
   }
+
+  useEffect(() => {
+    if (routeNotice) {
+      navigate(location.pathname + location.search, {
+        replace: true,
+        state: null,
+      });
+    }
+  }, [routeNotice, location.pathname, location.search, navigate]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -113,7 +133,7 @@ export function AdminEventsPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [status, sort, page, qParam]);
+  }, [status, sort, page, qParam, refreshKey]);
 
   const updateParam = (key: string, value: string) => {
     const next = new URLSearchParams(searchParams);
@@ -121,6 +141,27 @@ export function AdminEventsPage() {
     else next.delete(key);
     if (key !== "page") next.set("page", "1");
     setSearchParams(next);
+  };
+
+  const handleConfirmRemove = async () => {
+    if (!removeTarget || removing) return;
+    setRemoving(true);
+    setRemoveError(null);
+    const removedTitle = removeTarget.title;
+    try {
+      await deleteAdminEvent(removeTarget.id);
+      setRemoveTarget(null);
+      setNoticeMsg(`Removed "${removedTitle}".`);
+      if (result && result.data.length <= 1 && page > 1) {
+        updateParam("page", String(page - 1));
+      } else {
+        setRefreshKey((k) => k + 1);
+      }
+    } catch (err) {
+      setRemoveError(getFriendlyErrorMessage(err));
+    } finally {
+      setRemoving(false);
+    }
   };
 
   const mobile = useAdminMobileLayout();
@@ -149,6 +190,18 @@ export function AdminEventsPage() {
         <Copy size={13} aria-hidden="true" />
         Duplicate
       </Button>
+      <Button
+        variant="destructive-outline"
+        size={mobile ? "lg" : "sm"}
+        aria-label={`Remove ${ev.title}`}
+        onClick={() => {
+          setRemoveError(null);
+          setRemoveTarget(ev);
+        }}
+      >
+        <Trash2 size={13} aria-hidden="true" />
+        Remove
+      </Button>
     </>
   );
 
@@ -156,7 +209,7 @@ export function AdminEventsPage() {
     <AdminPage>
       <AdminPageHeader
         title="Manage events"
-        description="Create, edit, publish, and cancel events, and configure speakers."
+        description="Create, edit, publish, cancel, and remove events, and configure speakers."
         meta={
           result ? (
             <>
@@ -221,6 +274,8 @@ export function AdminEventsPage() {
           </NativeSelect>
         </AdminFilterField>
       </AdminFilterBar>
+
+      {noticeMsg ? <Alert tone="success">{noticeMsg}</Alert> : null}
 
       {errorMsg ? (
         <Alert tone="destructive" title="Could not load. Try again.">
@@ -411,6 +466,20 @@ export function AdminEventsPage() {
         source={cloneTarget}
         onClose={() => setCloneTarget(null)}
         returnFocusRef={cloneTriggerRef}
+      />
+
+      <RemoveEventModal
+        open={Boolean(removeTarget)}
+        event={removeTarget}
+        busy={removing}
+        error={removeError}
+        onClose={() => {
+          if (!removing) {
+            setRemoveTarget(null);
+            setRemoveError(null);
+          }
+        }}
+        onConfirm={() => void handleConfirmRemove()}
       />
     </AdminPage>
   );

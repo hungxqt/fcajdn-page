@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useInsertionEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useInsertionEffect, useRef, type ReactNode, type RefObject } from 'react';
 import {
   Dialog,
   DialogContent,
@@ -15,6 +15,7 @@ export type ModalProps = {
   children: ReactNode;
   footer?: ReactNode;
   size?: 'md' | 'lg';
+  initialFocusRef?: RefObject<HTMLElement | null>;
 };
 
 export function Modal({
@@ -24,6 +25,7 @@ export function Modal({
   children,
   footer,
   size = 'md',
+  initialFocusRef,
 }: ModalProps) {
   const openerRef = useRef<HTMLElement | null>(null);
 
@@ -57,6 +59,12 @@ export function Modal({
       <DialogContent
         aria-describedby={undefined}
         className={cn(size === 'lg' && 'max-w-modal-lg')}
+        onOpenAutoFocus={(event) => {
+          if (initialFocusRef?.current) {
+            event.preventDefault();
+            initialFocusRef.current.focus();
+          }
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           restoreOpenerFocus();

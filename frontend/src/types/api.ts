@@ -1319,6 +1319,7 @@ export type AdminAuditAction =
   | 'event.published'
   | 'event.cancelled'
   | 'event.draft_deleted'
+  | 'event.deleted'
   | 'waitlist.promoted'
   | 'policy.email_ownership_updated'
   | string;

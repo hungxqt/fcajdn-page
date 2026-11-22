@@ -64,7 +64,7 @@ async fn tc_mig_19_attendance_index_and_post_event_feedback_constraints_and_roun
             .expect("full Wave 1 Stage 2 schema succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            33
+            34
         );
 
         // 1. Verify ix_event_check_ins_user_time and feedback indexes exist.
@@ -323,14 +323,14 @@ async fn tc_mig_19_attendance_index_and_post_event_feedback_constraints_and_roun
             .expect("down(2) for Stage 2 migrations succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            31
+            32
         );
         Migrator::up(&db, None)
             .await
             .expect("re-up Stage 2 migrations succeeds");
         assert_eq!(
             query_scalar_i64(&db, "SELECT count(*)::bigint FROM seaql_migrations").await,
-            33
+            34
         );
 
         let mut guard = DbCleanupGuard::new(admin_url.clone(), MIGRATION_PARITY_DB);

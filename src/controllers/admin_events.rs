@@ -520,7 +520,7 @@ async fn update(
     format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
 }
 
-/// `DELETE /api/v1/admin/events/{event_id}` (API-33).
+/// Permanently remove an event in any status (`DELETE /api/v1/admin/events/{event_id}`, API-33).
 #[debug_handler]
 async fn remove(
     State(ctx): State<AppContext>,

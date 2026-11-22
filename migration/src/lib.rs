@@ -10,6 +10,7 @@ mod m20261118_140000_add_vietnamese_trgm_search;
 mod m20261118_150000_add_etag_to_speaker_submission_files;
 mod m20261119_000001_add_email_change_and_account_deactivation;
 mod m20261119_000001_speaker_revocation_and_revision_controls;
+mod m20261120_000001_enable_full_event_removal;
 mod m20261201_000001_extend_users;
 mod m20261215_000001_speakers;
 mod m20261220_000001_events;
@@ -75,6 +76,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261118_150000_add_etag_to_speaker_submission_files::Migration),
             Box::new(m20261119_000001_add_email_change_and_account_deactivation::Migration),
             Box::new(m20261119_000001_speaker_revocation_and_revision_controls::Migration),
+            Box::new(m20261120_000001_enable_full_event_removal::Migration),
             // inject-above (do not remove this comment)
         ]
     }

@@ -21,10 +21,10 @@ use crate::{
             DEFAULT_EVENT_UPDATE_REASON,
         },
         event_extra_slot_allocations::Model as ExtraSlotModel,
-        events::{ActiveModel, CloneEventInput, Entity, EventStatus, Model},
+        events::{ActiveModel, CloneEventInput, EventStatus, Model},
         speaker_submissions,
     },
-    services::{begin_locking_tx, outbox, waitlist},
+    services::{begin_locking_tx, outbox, submission_files, waitlist},
     settings::AppSettings,
 };
 
@@ -607,29 +607,39 @@ pub async fn update(
     Ok(event)
 }
 
-/// Hard-delete a draft (FR-EVT-05).
+/// Hard-delete an event in any lifecycle status and all dependent records (admin event removal).
 ///
 /// # Errors
-/// `not_found`, `forbidden`, `invalid_state_transition`, database errors.
+/// `not_found`, `forbidden`, database errors.
 pub async fn delete(ctx: &AppContext, actor: &Actor, pid: &str) -> Result<(), AppError> {
     let tx = begin_locking_tx(&ctx.db).await?;
     let g = lock_and_guard(&tx, actor, pid).await?;
-    if g.status != EventStatus::Draft {
-        return Err(transition(g.status, "deleted"));
-    }
+    let event_id = g.event.id;
     let event_pid = g.event.pid;
     let event_title = g.event.title.clone();
-    event_banners::Model::retire_for_deleted_event_in_tx(&tx, g.event.id).await?;
-    Entity::delete_by_id(g.event.id).exec(&tx).await?;
-    AdminAuditModel::record_in_tx(
-        &tx,
-        actor.id,
-        event_pid,
-        AuditPayload::EventDraftDeleted { title: event_title },
-    )
-    .await?;
+    let previous_status = g.status;
+
+    event_banners::Model::retire_for_deleted_event_in_tx(&tx, event_id).await?;
+    let orphaned_files = Model::hard_delete_with_relations_in_tx(&tx, event_id).await?;
+
+    let audit_payload = if previous_status == EventStatus::Draft {
+        AuditPayload::EventDraftDeleted { title: event_title }
+    } else {
+        AuditPayload::EventDeleted {
+            title: event_title,
+            previous_status: previous_status.as_str(),
+        }
+    };
+    AdminAuditModel::record_in_tx(&tx, actor.id, event_pid, audit_payload).await?;
     tx.commit().await?;
-    tracing::info!(event_pid = %event_pid, actor_pid = %actor.pid, "event deleted");
+
+    submission_files::purge_deleted_event_objects(ctx, &orphaned_files).await;
+    tracing::info!(
+        event_pid = %event_pid,
+        previous_status = previous_status.as_str(),
+        actor_pid = %actor.pid,
+        "event deleted"
+    );
     Ok(())
 }
 

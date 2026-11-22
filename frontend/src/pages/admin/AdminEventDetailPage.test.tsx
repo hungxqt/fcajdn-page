@@ -212,10 +212,10 @@ describe('AdminEventDetailPage characterization suite', () => {
       await screen.findByText(/No email delivery stats yet \(event is a draft\)/i),
     ).toBeInTheDocument();
 
-    // Test delete draft modal first
-    fireEvent.click(screen.getByRole('button', { name: /Delete draft/i }));
+    // Test remove event modal on draft first
+    fireEvent.click(screen.getByRole('button', { name: /Remove event/i }));
     const deleteDialog = await screen.findByRole('dialog');
-    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Delete permanently' }));
+    fireEvent.click(within(deleteDialog).getByRole('button', { name: 'Remove permanently' }));
     await waitFor(() => {
       expect(deleteCalls).toBe(1);
     });
@@ -301,5 +301,68 @@ describe('AdminEventDetailPage characterization suite', () => {
       expect(cancelBodies).toEqual([{ reason: 'Địa điểm bảo trì khẩn cấp' }]);
     });
     expect(await screen.findByText('Event canceled.')).toBeInTheDocument();
+  });
+
+  it('allows removing a published event after confirmation and redirects to /admin/events', async () => {
+    const ev = makeEvent('published');
+    let deleteCalls = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith(`/api/v1/events/${ev.id}`) && (!init?.method || init.method === 'GET')) {
+        return jsonResponse(ev);
+      }
+      if (url.endsWith(`/api/v1/admin/events/${ev.id}`) && init?.method === 'DELETE') {
+        deleteCalls += 1;
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      if (url.includes('/capacity')) {
+        return jsonResponse({ error: 'not_found' }, 404);
+      }
+      if (url.includes('/notification-summary')) {
+        return jsonResponse({
+          event_id: ev.id,
+          outbox_status: 'processed',
+          outbox_attempts: 1,
+          fanout_cursor: null,
+          fanout_upper_bound: null,
+          recipients_created: 5,
+          total: 5,
+          pending: 0,
+          sending: 0,
+          sent: 5,
+          failed: 0,
+          skipped: 0,
+        });
+      }
+      return jsonResponse({
+        data: [],
+        meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
+      });
+    });
+
+    render(
+      <MemoryRouter initialEntries={['/admin/events/ev-admin-1']}>
+        <Routes>
+          <Route path="/admin/events/:eventId" element={<AdminEventDetailPage />} />
+          <Route path="/admin/events" element={<PathEcho />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(await screen.findByRole('button', { name: /Cancel event/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Remove event/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByRole('button', { name: 'Keep event' })).toHaveFocus();
+    expect(within(dialog).getByText(/15 confirmed attendees/i)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/does not send cancellation emails to attendees/i),
+    ).toBeInTheDocument();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove permanently' }));
+    await waitFor(() => {
+      expect(deleteCalls).toBe(1);
+    });
+    expect(await screen.findByTestId('path-echo')).toHaveTextContent('/admin/events');
   });
 });

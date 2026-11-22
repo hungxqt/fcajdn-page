@@ -282,6 +282,22 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
         metadata: { title: 'Sự kiện nháp đã xóa' },
         created_at: '2026-11-17T15:00:00Z',
       }),
+      makeAuditLog({
+        id: '018f0000-0000-7000-8000-000000000101',
+        action: 'event.deleted',
+        actor: {
+          id: '11111111-1111-4111-8111-111111111111',
+          name: 'Quản trị viên A',
+        },
+        target: {
+          type: 'event',
+          id: '66666666-6666-4666-8666-666666666666',
+          display_name: 'Published Summit',
+          exists: false,
+        },
+        metadata: { title: 'Published Summit', previous_status: 'published' },
+        created_at: '2026-11-17T16:00:00Z',
+      }),
     ];
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
@@ -291,7 +307,7 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
         return new Response(
           JSON.stringify({
             data: logs,
-            meta: { page: 1, page_size: 25, total_pages: 1, total_items: 2 },
+            meta: { page: 1, page_size: 25, total_pages: 1, total_items: 3 },
           }),
           { status: 200 },
         );
@@ -325,10 +341,15 @@ describe('Finding 11 — AdminHealthPage, AdminAuditLogsPage, Sidebar & RequireA
       '/admin/registrations/22222222-2222-4222-8222-222222222222',
     );
 
-    // Deleted draft event target is plain text (not linked) with badge
+    // Deleted draft and removed published event targets are plain text (not linked) with badges
     expect(screen.queryByRole('link', { name: 'Sự kiện nháp đã xóa' })).toBeNull();
     expect(screen.getAllByText('Sự kiện nháp đã xóa').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Draft deleted')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Published Summit' })).toBeNull();
+    expect(screen.getAllByText('Published Summit').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText('Event removed').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText('Removed')).toBeInTheDocument();
+    expect(screen.getByText('Published')).toBeInTheDocument();
 
     // Sync filters with URL
     fireEvent.change(screen.getByLabelText('Filter by action'), {

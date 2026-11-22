@@ -197,20 +197,10 @@ export function AdminEventHeaderStats({
               </Link>
             ) : null}
             {event.status === "draft" ? (
-              <>
-                <Button size="lg" onClick={onOpenPublish}>
-                  <Globe size={14} />
-                  Publish
-                </Button>
-                <Button
-                  variant="destructive-outline"
-                  size="sm"
-                  onClick={onOpenDelete}
-                >
-                  <Trash2 size={14} />
-                  Delete draft
-                </Button>
-              </>
+              <Button size="lg" onClick={onOpenPublish}>
+                <Globe size={14} aria-hidden="true" />
+                Publish
+              </Button>
             ) : null}
             {event.status === "published" ? (
               <Button
@@ -218,10 +208,18 @@ export function AdminEventHeaderStats({
                 size="sm"
                 onClick={onOpenCancel}
               >
-                <XCircle size={14} />
+                <XCircle size={14} aria-hidden="true" />
                 Cancel event
               </Button>
             ) : null}
+            <Button
+              variant="destructive-outline"
+              size="sm"
+              onClick={onOpenDelete}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              Remove event
+            </Button>
           </div>
         </div>
 

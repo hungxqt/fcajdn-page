@@ -2,12 +2,19 @@
 
 use event_platform::{
     app::App,
-    models::_entities::{events, users},
+    models::{
+        _entities::{event_banners, events, users},
+        events::Model as EventModel,
+    },
+    services::ops,
 };
 use loco_rs::{app::AppContext, testing::prelude::*, TestServer};
-use sea_orm::{ColumnTrait, EntityTrait, PaginatorTrait, QueryFilter};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, PaginatorTrait, QueryFilter, Statement,
+};
 use serde_json::{json, Value};
 use serial_test::serial;
+use uuid::Uuid;
 
 use crate::support::{
     create_admin, create_user, execute, insert_event, login, row, valid_event_body, TEST_PASSWORD,
@@ -1027,36 +1034,417 @@ async fn editing_the_description_of_a_running_published_event_succeeds() {
 
 #[tokio::test]
 #[serial]
-async fn delete_a_draft_but_not_other_states() {
+async fn delete_events_in_all_statuses_and_exclude_from_lists() {
     request::<App, _, _>(|request, ctx| async move {
         let (lan, token) = admin(&request, &ctx, "lan@example.com").await;
-        let draft = create_via_api(&request, &token, &valid_event_body()).await;
-        let response = request
-            .delete(&format!("{BASE}/{draft}"))
+
+        let mut body_pub = valid_event_body();
+        body_pub["title"] = json!("Published Event To Remove");
+        let pub_id = create_via_api(&request, &token, &body_pub).await;
+        let (pub_status, _) = publish(&request, &token, &pub_id).await;
+        assert_eq!(pub_status, 200);
+
+        let mut body_draft = valid_event_body();
+        body_draft["title"] = json!("Draft Event To Remove");
+        let draft_id = create_via_api(&request, &token, &body_draft).await;
+
+        let cancelled_id = insert_event(
+            &ctx,
+            lan.id,
+            "cancelled",
+            &[("title", "'Cancelled Event To Remove'")],
+        )
+        .await;
+        let completed_id = insert_event(
+            &ctx,
+            lan.id,
+            "completed",
+            &[("title", "'Completed Event To Remove'")],
+        )
+        .await;
+
+        let targets = [
+            (draft_id.clone(), "draft", "event.draft_deleted"),
+            (pub_id.clone(), "published", "event.deleted"),
+            (cancelled_id.clone(), "cancelled", "event.deleted"),
+            (completed_id.clone(), "completed", "event.deleted"),
+        ];
+
+        let pre_admin_list = request
+            .get("/api/v1/admin/events?page_size=50")
             .authorization_bearer(&token)
             .await;
-        assert_eq!(response.status_code(), 204);
-        assert_eq!(response.text(), "", "204 has an empty body");
-        assert!(maybe_row(&ctx, &draft).await.is_none(), "the row is gone");
-
-        for status_name in ["published", "cancelled", "completed"] {
-            let id = insert_event(&ctx, lan.id, status_name, &[]).await;
-            let (status, resp) =
-                send(&request, "DELETE", &format!("{BASE}/{id}"), &token, None).await;
-            assert_eq!(
-                (status, code(&resp)),
-                (409, "invalid_state_transition"),
-                "{status_name}"
+        assert_eq!(pre_admin_list.status_code(), 200);
+        let pre_admin_ids: Vec<String> = json_body(&pre_admin_list.text())["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str().map(ToString::to_string))
+            .collect();
+        for (id, status_name, _) in &targets {
+            assert!(
+                pre_admin_ids.iter().any(|existing| existing == id),
+                "{status_name} must initially appear in admin event list"
             );
-            assert_eq!(
-                resp["errors"],
-                json!({"from": status_name, "to": "deleted"})
-            );
-            assert_eq!(row(&ctx, &id).await.status, status_name);
         }
-        // Gone means gone: a second delete is 404.
-        let (status, _) = send(&request, "DELETE", &format!("{BASE}/{draft}"), &token, None).await;
-        assert_eq!(status, 404);
+
+        for (id, status_name, expected_audit_action) in &targets {
+            let response = request
+                .delete(&format!("{BASE}/{id}"))
+                .authorization_bearer(&token)
+                .await;
+            assert_eq!(
+                response.status_code(),
+                204,
+                "{status_name}: {}",
+                response.text()
+            );
+            assert_eq!(response.text(), "", "204 has an empty body");
+            assert!(
+                maybe_row(&ctx, id).await.is_none(),
+                "{status_name} row is gone"
+            );
+
+            // Absent from public detail & admin list & public list.
+            let pub_get = request.get(&format!("/api/v1/events/{id}")).await;
+            assert_eq!(
+                pub_get.status_code(),
+                404,
+                "{status_name} detail must be 404"
+            );
+
+            let admin_list = request
+                .get("/api/v1/admin/events?page_size=50")
+                .authorization_bearer(&token)
+                .await;
+            assert_eq!(admin_list.status_code(), 200);
+            let admin_ids: Vec<String> = json_body(&admin_list.text())["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|item| item["id"].as_str().map(ToString::to_string))
+                .collect();
+            assert!(
+                !admin_ids.iter().any(|existing| existing == id),
+                "{status_name} must not remain in admin event list"
+            );
+
+            // Second DELETE is 404.
+            let (status, _) = send(&request, "DELETE", &format!("{BASE}/{id}"), &token, None).await;
+            assert_eq!(status, 404);
+
+            // Recorded in admin_audit_logs with target.exists = false.
+            let audit_resp = request
+                .get(&format!(
+                    "/api/v1/admin/audit-logs?action={expected_audit_action}&target_id={id}"
+                ))
+                .authorization_bearer(&token)
+                .await;
+            assert_eq!(audit_resp.status_code(), 200, "{}", audit_resp.text());
+            let audits = json_body(&audit_resp.text())["data"]
+                .as_array()
+                .unwrap()
+                .clone();
+            assert_eq!(audits.len(), 1, "{audits:?}");
+            assert_eq!(audits[0]["target"]["exists"], false);
+            if *status_name != "draft" {
+                assert_eq!(audits[0]["metadata"]["previous_status"], *status_name);
+            }
+        }
+
+        let public_list = request.get("/api/v1/events?status=all&page_size=50").await;
+        assert_eq!(public_list.status_code(), 200);
+        let public_ids: Vec<String> = json_body(&public_list.text())["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|item| item["id"].as_str().map(ToString::to_string))
+            .collect();
+        for (id, _, _) in &targets {
+            assert!(!public_ids.iter().any(|existing| existing == id));
+        }
+    })
+    .await;
+}
+
+async fn count_sql(ctx: &AppContext, sql: &str) -> i64 {
+    ctx.db
+        .query_one_raw(Statement::from_string(DbBackend::Postgres, sql.to_string()))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index::<i64>(0)
+        .unwrap()
+}
+
+async fn scalar_i64(ctx: &AppContext, sql: &str) -> i64 {
+    count_sql(ctx, sql).await
+}
+
+#[tokio::test]
+#[serial]
+#[allow(clippy::too_many_lines)]
+async fn delete_populated_event_cascades_all_relations_retires_banner_and_keeps_ops_clean() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (admin_user, token) = admin(&request, &ctx, "cascade-admin@example.com").await;
+        let att_reg = create_user(&ctx, "att-reg@example.com", TEST_PASSWORD, true).await;
+        let att_head = create_user(&ctx, "att-head@example.com", TEST_PASSWORD, true).await;
+        let att_extra = create_user(&ctx, "att-extra@example.com", TEST_PASSWORD, true).await;
+        let spk_user = create_user(&ctx, "spk-user@example.com", TEST_PASSWORD, true).await;
+
+        let ev_pid_str = insert_event(
+            &ctx,
+            admin_user.id,
+            "published",
+            &[
+                ("title", "'Populated Event To Remove'"),
+                ("capacity", "2"),
+                ("venue_capacity_limit", "5"),
+                ("registered_count", "1"),
+                ("general_registered_count", "1"),
+                ("extra_registered_count", "0"),
+                ("allocated_extra_count", "1"),
+                ("approved_speaker_count", "1"),
+                ("starts_at", "now() - interval '2 days'"),
+                ("ends_at", "now() - interval '2 days' + interval '2 hours'"),
+                ("published_at", "now() - interval '5 days'"),
+            ],
+        )
+        .await;
+        let ev = row(&ctx, &ev_pid_str).await;
+        let ev_id = ev.id;
+        let ev_pid = ev.pid;
+
+        // Participations: registered attendee, pending queue head, pending extra-slot nominee, approved speaker.
+        let p_head = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status, registered_at) \
+                 VALUES (gen_random_uuid(), {ev_id}, {}, 'attendee', 'pending', now() - interval '4 days') RETURNING id",
+                att_head.id
+            ),
+        )
+        .await;
+        let app_head = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO attendee_applications (pid, participation_id, reason) \
+                 VALUES (gen_random_uuid(), {p_head}, 'Head pending attendee reason') RETURNING id"
+            ),
+        )
+        .await;
+
+        let p_reg = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status, registered_at, capacity_source) \
+                 VALUES (gen_random_uuid(), {ev_id}, {}, 'attendee', 'registered', now() - interval '3 days', 'general') RETURNING id",
+                att_reg.id
+            ),
+        )
+        .await;
+        let app_reg = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO attendee_applications \
+                 (pid, participation_id, reason, reviewed_by, reviewed_at, approval_priority_overridden, approval_override_reason, approval_skipped_head_participation_id, approval_priority_rank_at_decision) \
+                 VALUES (gen_random_uuid(), {p_reg}, 'Priority attendee reason', {}, now() - interval '3 days', true, 'Priority guest override', {p_head}, 2) RETURNING id",
+                admin_user.id
+            ),
+        )
+        .await;
+
+        let p_extra = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status, registered_at) \
+                 VALUES (gen_random_uuid(), {ev_id}, {}, 'attendee', 'pending', now() - interval '3 days') RETURNING id",
+                att_extra.id
+            ),
+        )
+        .await;
+        let app_extra = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO attendee_applications (pid, participation_id, reason) \
+                 VALUES (gen_random_uuid(), {p_extra}, 'Extra slot attendee reason') RETURNING id"
+            ),
+        )
+        .await;
+        let extra_alloc_id = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO event_extra_slot_allocations \
+                 (pid, event_id, participation_id, application_id, beneficiary_user_id, status, granted_by, grant_reason) \
+                 VALUES (gen_random_uuid(), {ev_id}, {p_extra}, {app_extra}, {}, 'allocated', {}, 'Partner representative') RETURNING id",
+                att_extra.id, admin_user.id
+            ),
+        )
+        .await;
+
+        let p_spk = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO event_participations \
+                 (pid, event_id, user_id, participation_type, status, registered_at) \
+                 VALUES (gen_random_uuid(), {ev_id}, {}, 'speaker', 'approved', now() - interval '4 days') RETURNING id",
+                spk_user.id
+            ),
+        )
+        .await;
+        let sub_id = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO speaker_submissions (pid, participation_id, topic_title, reviewed_by, reviewed_at) \
+                 VALUES (gen_random_uuid(), {p_spk}, 'Deep Rust Cascades', {}, now() - interval '4 days') RETURNING id",
+                admin_user.id
+            ),
+        )
+        .await;
+        let fb_id = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO speaker_submission_fallbacks \
+                 (pid, submission_id, attendee_reason, intent_status, outcome_reason, resolved_at) \
+                 VALUES (gen_random_uuid(), {sub_id}, 'Join as attendee if rejected', 'superseded_approved', 'speaker_approved', now() - interval '4 days') RETURNING id"
+            ),
+        )
+        .await;
+        let file_pid = Uuid::new_v4();
+        execute(
+            &ctx,
+            &format!(
+                "INSERT INTO speaker_submission_files \
+                 (pid, submission_id, uploaded_by, object_key, original_filename, file_kind, content_type, declared_size_bytes, size_bytes, status, upload_expires_at, completed_at) \
+                 VALUES ('{file_pid}', {sub_id}, {}, 'submission-files/{file_pid}', 'slides.pdf', 'pdf', 'application/pdf', 1024, 1024, 'active', now() + interval '1 hour', now())",
+                spk_user.id
+            ),
+            vec![],
+        )
+        .await;
+
+        // Tickets, check-ins, priority audit, capacity audit, feedback, session feedback, banner, outbox, email.
+        let ticket_id = scalar_i64(
+            &ctx,
+            &format!(
+                "INSERT INTO event_tickets (pid, participation_id, ticket_code) \
+                 VALUES (gen_random_uuid(), {p_reg}, '0123456789ABCDEF0123') RETURNING id"
+            ),
+        )
+        .await;
+        ctx.db
+            .execute_unprepared(&format!(
+                "INSERT INTO event_check_ins (pid, event_id, ticket_id, user_id, checked_in_by, method) \
+                 VALUES (gen_random_uuid(), {ev_id}, {ticket_id}, {}, {}, 'qr'); \
+                 INSERT INTO attendee_approval_priority_audits \
+                 (pid, event_id, selected_participation_id, selected_application_id, selected_user_id, selected_registered_at, selected_queue_category, priority_rank, ahead_count, skipped_head_participation_id, skipped_head_user_id, skipped_head_registered_at, general_seats_remaining_before, actor_id, override_reason) \
+                 VALUES (gen_random_uuid(), {ev_id}, {p_reg}, {app_reg}, {}, now() - interval '3 days', 'direct_pending', 2, 1, {p_head}, {}, now() - interval '4 days', 1, {}, 'Priority override'); \
+                 INSERT INTO event_capacity_audits \
+                 (pid, event_id, event_pid, actor_id, source_endpoint, previous_capacity, new_capacity, general_registered_count_snapshot, extra_registered_count_snapshot, allocated_extra_count_snapshot, auto_promoted_count, reason) \
+                 VALUES (gen_random_uuid(), {ev_id}, '{ev_pid}', {}, 'event_update', 1, 2, 1, 0, 1, 0, 'Room expanded'); \
+                 INSERT INTO event_feedbacks (pid, event_id, participation_id, user_id, overall_rating, comment) \
+                 VALUES (gen_random_uuid(), {ev_id}, {p_reg}, {}, 5, 'Excellent event'); \
+                 INSERT INTO speaker_session_feedbacks (pid, event_id, submission_id, attendee_participation_id, user_id, rating, comment) \
+                 VALUES (gen_random_uuid(), {ev_id}, {sub_id}, {p_reg}, {}, 5, 'Great talk');",
+                att_reg.id,
+                admin_user.id,
+                att_reg.id,
+                att_head.id,
+                admin_user.id,
+                admin_user.id,
+                att_reg.id,
+                att_reg.id
+            ))
+            .await
+            .unwrap();
+
+        let banner_pid = Uuid::new_v4();
+        execute(
+            &ctx,
+            &format!(
+                "INSERT INTO event_banners \
+                 (pid, event_id, event_pid, uploaded_by, attempt_id, object_key, status, base_version, content_type, size_bytes, width, height, sha256, upload_expires_at, activated_at) \
+                 VALUES ('{banner_pid}', {ev_id}, '{ev_pid}', {}, gen_random_uuid(), 'event-banners/{banner_pid}', 'active', 0, 'image/webp', 512, 640, 360, repeat('a', 64), now() + interval '1 hour', now())",
+                admin_user.id
+            ),
+            vec![],
+        )
+        .await;
+
+        ctx.db
+            .execute_unprepared(&format!(
+                "INSERT INTO outbox_events (event_type, aggregate_type, aggregate_id, dedupe_key, status, processed_at, fanout_upper_bound) \
+                 VALUES ('event.published', 'event', {ev_id}, 'event.published:{ev_id}', 'processed', now(), 10), \
+                        ('attendee_application.received', 'attendee_application', {app_head}, 'attendee_application_received:{app_head}', 'pending', NULL, 0), \
+                        ('speaker_submission.received', 'speaker_submission', {sub_id}, 'speaker_submission_received:{sub_id}', 'pending', NULL, 0), \
+                        ('speaker_fallback.unavailable', 'speaker_submission_fallback', {fb_id}, 'speaker_fallback_unavailable:{fb_id}', 'pending', NULL, 0), \
+                        ('extra_slot.allocated', 'extra_slot_allocation', {extra_alloc_id}, 'extra_slot_allocated:{extra_alloc_id}', 'pending', NULL, 0); \
+                 INSERT INTO email_notifications (pid, notification_type, user_id, event_id, recipient_email, dedupe_key) \
+                 VALUES (gen_random_uuid(), 'event_published', {}, {ev_id}, '{}', 'email:{ev_id}:1');",
+                att_reg.id, att_reg.email
+            ))
+            .await
+            .unwrap();
+
+        let response = request
+            .delete(&format!("{BASE}/{ev_pid}"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 204, "{}", response.text());
+
+        // Event and every owned child/outbox/email row is completely deleted.
+        assert_eq!(
+            count_sql(&ctx, &format!("SELECT count(*)::bigint FROM events WHERE id = {ev_id}")).await,
+            0
+        );
+        for check_sql in [
+            format!("SELECT count(*)::bigint FROM event_participations WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM attendee_applications WHERE id IN ({app_head}, {app_reg}, {app_extra})"),
+            format!("SELECT count(*)::bigint FROM speaker_submissions WHERE id = {sub_id}"),
+            format!("SELECT count(*)::bigint FROM speaker_submission_files WHERE submission_id = {sub_id}"),
+            format!("SELECT count(*)::bigint FROM speaker_submission_fallbacks WHERE id = {fb_id}"),
+            format!("SELECT count(*)::bigint FROM event_tickets WHERE id = {ticket_id}"),
+            format!("SELECT count(*)::bigint FROM event_check_ins WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM event_feedbacks WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM speaker_session_feedbacks WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM attendee_approval_priority_audits WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM event_extra_slot_allocations WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM email_notifications WHERE event_id = {ev_id}"),
+            format!("SELECT count(*)::bigint FROM outbox_events WHERE (aggregate_type = 'event' AND aggregate_id = {ev_id}) OR (aggregate_type = 'attendee_application' AND aggregate_id = {app_head}) OR (aggregate_type = 'speaker_submission' AND aggregate_id = {sub_id}) OR (aggregate_type = 'speaker_submission_fallback' AND aggregate_id = {fb_id}) OR (aggregate_type = 'extra_slot_allocation' AND aggregate_id = {extra_alloc_id})"),
+        ] {
+            assert_eq!(count_sql(&ctx, &check_sql).await, 0, "expected 0 for: {check_sql}");
+        }
+
+        // Banner is retired and unlinked for async cleanup; capacity audit history survives with event_id = NULL.
+        let banner = event_banners::Entity::find()
+            .filter(event_banners::Column::Pid.eq(banner_pid))
+            .one(&ctx.db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(banner.status, "retired");
+        assert_eq!(banner.retired_reason.as_deref(), Some("event_deleted"));
+        assert!(banner.event_id.is_none());
+
+        assert_eq!(
+            count_sql(
+                &ctx,
+                &format!("SELECT count(*)::bigint FROM event_capacity_audits WHERE event_pid = '{ev_pid}' AND event_id IS NULL")
+            )
+            .await,
+            1
+        );
+
+        // Ops invariants remain completely clean after full event removal.
+        let snap = ops::collect_snapshot(&ctx).await.unwrap();
+        assert_eq!(snap.outbox_failed, 0);
+        assert_eq!(snap.registration_counter_drift, 0);
+        assert_eq!(snap.approved_speaker_count_drift, 0);
+        assert_eq!(snap.published_without_outbox, 0);
+        assert!(EventModel::reconcile_v110_invariants(&ctx.db).await.unwrap().is_clean());
     })
     .await;
 }
