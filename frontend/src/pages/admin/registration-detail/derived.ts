@@ -22,6 +22,7 @@ export function getRegistrationDetailDerived(c: RegistrationDetailController, re
     blockedLabel: approveBlockedReasonLabel(registration.review.approve_blocked_reason),
     approveCharCount: countChars(c.approveNote.trim()),
     rejectCharCount: countChars(c.rejectNote.trim()),
+    canRevoke: registration.status === 'registered' && registration.event.status === 'published',
     canReviewPendingPublished: registration.status === 'pending' && registration.event.status === 'published',
   };
 }

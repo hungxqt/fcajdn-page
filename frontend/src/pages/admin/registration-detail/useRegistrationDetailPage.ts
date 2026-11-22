@@ -6,8 +6,8 @@ import { useRegistrationDetailData, type RegistrationDetailData } from './useReg
 
 export function useRegistrationDetailActions(data: RegistrationDetailData) {
   const {
-    registration, approveNote, rejectNote, load, setRegistration, setApproveNote, setRejectNote,
-    setApproveNoteError, setRejectNoteError, setSubmitting, setActionError, setActionSuccess,
+    registration, approveNote, rejectNote, revokeNote, load, setRegistration, setApproveNote, setRejectNote,
+    setApproveNoteError, setRejectNoteError, setRevokeNoteError, setRevokeNote, setSubmitting, setActionError, setActionSuccess,
     setConfirmOverLimit,
   } = data;
 
@@ -79,7 +79,36 @@ export function useRegistrationDetailActions(data: RegistrationDetailData) {
     }
   };
 
-  return { handleApprove, handleReject };
+  const handleRevoke = async () => {
+    if (!registration) return;
+    setActionError(null);
+    setActionSuccess(null);
+    setRevokeNoteError(null);
+    const validationError = validateReviewNote(revokeNote, true);
+    if (validationError) {
+      setRevokeNoteError(validationError);
+      return;
+    }
+    setSubmitting('revoke');
+    try {
+      const updated = await apiFetch<AdminRegistrationView>(
+        `/api/v1/admin/registrations/${encodeURIComponent(registration.id)}/revoke`,
+        { method: 'POST', body: { review_note: revokeNote.trim() } },
+      );
+      setRegistration(updated);
+      setRevokeNote('');
+      setActionSuccess('Attendance revoked. One seat was freed; nobody was promoted automatically.');
+    } catch (error) {
+      const fields = extractFieldErrors(error);
+      if (fields.review_note) setRevokeNoteError(fields.review_note);
+      setActionError(getFriendlyErrorMessage(error));
+      if (error instanceof ApiError && error.status === 409) await load();
+    } finally {
+      setSubmitting(null);
+    }
+  };
+
+  return { handleApprove, handleReject, handleRevoke };
 }
 
 export function useRegistrationDetailPage() {

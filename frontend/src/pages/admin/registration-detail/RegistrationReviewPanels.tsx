@@ -1,10 +1,10 @@
-import { CheckCircle2, XCircle } from 'lucide-react';
+import { CheckCircle2, UserMinus, XCircle } from 'lucide-react';
 import { Alert } from '../../../components/ui/Alert';
 import { Button } from '../../../components/ui/Button';
 import { Card } from '../../../components/ui/Card';
 import { TextareaField } from '../../../components/ui/FormFields';
 import { formatEventDateTime, registrationStatusLabel } from '../../../lib/format';
-import { REVIEW_NOTE_MAX } from '../../../lib/validation';
+import { REVIEW_NOTE_MAX, countChars } from '../../../lib/validation';
 import type { RegistrationDetailController } from './useRegistrationDetailPage';
 import type { RegistrationDetailDerived } from './derived';
 
@@ -16,6 +16,7 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
   if (!registration) return null;
   if (registration.status !== 'pending') {
     return (
+      <>
       <Card>
         <h2 className="card-subtitle">Review outcome</h2>
         <div className="flex flex-col gap-2 text-sm">
@@ -25,6 +26,27 @@ export function RegistrationReviewPanels({ controller: c, derived: d }: {
           {registration.application?.review_note ? <div><strong>Review note:</strong><p className="text-muted mt-1 m-0 pre-wrap-break">{registration.application.review_note}</p></div> : <div className="text-muted">No review note.</div>}
         </div>
       </Card>
+      {d.canRevoke ? (
+        <Card>
+          <div className="flex items-center gap-2 mb-3"><UserMinus size={18} /><h2 className="card-subtitle-inline">Revoke attendance</h2></div>
+          <p className="text-xs text-muted mb-3">Revoking frees exactly one seat. Nobody is promoted automatically, and the person is not offered another seat.</p>
+          <div className="flex flex-col gap-3">
+            <TextareaField
+              id="revoke-review-note"
+              label="Revocation note"
+              required
+              rows={4}
+              value={c.revokeNote}
+              disabled={c.submitting !== null}
+              error={c.revokeNoteError ?? undefined}
+              hint={`Required, 1-${REVIEW_NOTE_MAX} characters (${countChars(c.revokeNote.trim())}/${REVIEW_NOTE_MAX}).`}
+              onChange={(event) => { c.setRevokeNote(event.target.value); if (c.revokeNoteError) c.setRevokeNoteError(null); }}
+            />
+            <Button variant="destructive" disabled={c.submitting !== null} loading={c.submitting === 'revoke'} onClick={() => void c.handleRevoke()}>Revoke attendance</Button>
+          </div>
+        </Card>
+      ) : null}
+      </>
     );
   }
   if (!d.canReviewPendingPublished) return null;

@@ -11,9 +11,11 @@ export function useRegistrationDetailData() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [approveNote, setApproveNote] = useState('');
   const [rejectNote, setRejectNote] = useState('');
+  const [revokeNote, setRevokeNote] = useState('');
+  const [revokeNoteError, setRevokeNoteError] = useState<string | null>(null);
   const [approveNoteError, setApproveNoteError] = useState<string | null>(null);
   const [rejectNoteError, setRejectNoteError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState<'approve' | 'reject' | null>(null);
+  const [submitting, setSubmitting] = useState<'approve' | 'reject' | 'revoke' | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [confirmOverLimit, setConfirmOverLimit] = useState(false);
@@ -41,7 +43,7 @@ export function useRegistrationDetailData() {
 
   return {
     registrationId, registration, setRegistration, loading, loadError, approveNote, setApproveNote,
-    rejectNote, setRejectNote, approveNoteError, setApproveNoteError, rejectNoteError,
+    rejectNote, setRejectNote, revokeNote, setRevokeNote, revokeNoteError, setRevokeNoteError, approveNoteError, setApproveNoteError, rejectNoteError,
     setRejectNoteError, submitting, setSubmitting, actionError, setActionError, actionSuccess,
     setActionSuccess, confirmOverLimit, setConfirmOverLimit, nowMs, load,
   };
