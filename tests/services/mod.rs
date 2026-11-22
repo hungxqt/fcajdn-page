@@ -2,6 +2,7 @@ mod auth_timing;
 mod avatar_concurrency;
 mod check_in_concurrency;
 mod concurrency;
+mod curated_concurrency;
 mod db_errors;
 pub(crate) mod event_concurrency;
 mod feedback_concurrency;
