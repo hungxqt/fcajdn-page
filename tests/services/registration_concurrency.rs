@@ -1666,7 +1666,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
         .await;
 
     // 1. u0 has pending speaker submission -> attendee apply gets ParticipationConflict(speaker, submission_id)
-    let (sub0, _, _) = speaker_submissions::submit_proposal(
+    let (sub0, _, _, result0) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[0],
         &pid,
@@ -1690,12 +1690,13 @@ async fn tc_app_15_speaker_conflict_both_directions() {
         .unwrap();
     assert_eq!(both.status, "pending");
     let _ = sub0;
+    assert_eq!(result0, "not_requested");
 
     // 2. A pending attendee application does not block a speaker proposal.
     let (part1, _, _) = registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
         .await
         .unwrap();
-    let (sub1, _, _) = speaker_submissions::submit_proposal(
+    let (sub1, _, _, result1) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[1],
         &pid,
@@ -1715,6 +1716,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     .expect("pending attendee and speaker rows coexist");
     assert_eq!(part1.status, "pending");
     assert_eq!(sub1.topic_title, "Talk idea");
+    assert_eq!(result1, "already_exists");
     assert!(matches!(
         registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
             .await
@@ -1723,7 +1725,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     ));
 
     // 3. u2 speaker is rejected -> attendee apply succeeds!
-    let (sub2, _, _) = speaker_submissions::submit_proposal(
+    let (sub2, _, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[2],
         &pid,
@@ -1751,7 +1753,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     assert_eq!(ev2.approved_speaker_count, 0);
 
     // 4. One submit request creates a pending speaker and attendee application atomically.
-    let (_, _, _) = speaker_submissions::submit_proposal(
+    let (_, _, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[3],
         &pid,

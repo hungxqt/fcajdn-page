@@ -55,7 +55,7 @@ async fn parallel_event_and_session_feedback_upserts_never_500_and_preserve_sing
     .await
     .unwrap();
 
-    let (sub, _, _) = speaker_submissions::submit_proposal(
+    let (sub, _, _, _) = speaker_submissions::submit_proposal(
         ctx,
         &speaker.to_actor().unwrap(),
         &event_pid_str,

@@ -314,7 +314,7 @@ async fn check_in_vs_participation_cancel_or_withdraw() {
         assert_eq!(post_cancel.code(), "participation_ineligible");
 
         // Speaker withdraw vs check-in
-        let (sub, spk_part, _) = speaker_submissions::submit_proposal(
+        let (sub, spk_part, _, _) = speaker_submissions::submit_proposal(
             ctx,
             &spk.to_actor().unwrap(),
             &event_pid_str,

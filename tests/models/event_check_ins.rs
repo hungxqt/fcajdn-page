@@ -147,7 +147,7 @@ async fn check_in_attendee_and_speaker() {
         .unwrap()
         .unwrap();
 
-    let (sub, spk_part, _) = speaker_submissions::submit_proposal(
+    let (sub, spk_part, _, _) = speaker_submissions::submit_proposal(
         ctx,
         &spk.to_actor().unwrap(),
         &event_pid_str,

@@ -50,6 +50,9 @@ pub struct UpdateProposalInput {
 }
 
 /// Submit a speaker proposal for a published event (API-21).
+///
+/// The last tuple element is `attendee_application_result`: `created`, `already_exists` or
+/// `not_requested`.
 pub async fn submit_proposal(
     ctx: &AppContext,
     actor: &Actor,
@@ -60,6 +63,7 @@ pub async fn submit_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
+        &'static str,
     ),
     AppError,
 > {
@@ -188,9 +192,10 @@ pub async fn submit_proposal(
     .await?;
 
     let mut attendee_outbox_id = None;
-    if apply_as_attendee {
+    let attendee_application_result = if apply_as_attendee {
         if attendee_existing {
             // Keep the existing independent attendee application.
+            "already_exists"
         } else {
             let attendee_part = event_participations::Model::insert_attendee(
                 &tx,
@@ -218,8 +223,11 @@ pub async fn submit_proposal(
                 // Enqueued after commit alongside the speaker-received event below.
                 attendee_outbox_id = Some(id);
             }
+            "created"
         }
-    }
+    } else {
+        "not_requested"
+    };
 
     let outbox_id = outbox::insert_speaker_submission_received(&tx, submission.id).await?;
 
@@ -239,7 +247,7 @@ pub async fn submit_proposal(
         "speaker proposal submitted"
     );
 
-    Ok((submission, participation, event))
+    Ok((submission, participation, event, attendee_application_result))
 }
 
 /// Edit a pending proposal by its applicant (API-24).

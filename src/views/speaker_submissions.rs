@@ -153,6 +153,9 @@ pub struct SpeakerSubmissionView {
     pub status: String,
     pub effective_status: String,
     pub review_note: Option<String>,
+    /// Outcome of the optional attendee application on submit (API-21 only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attendee_application_result: Option<&'static str>,
     pub can_edit: bool,
     pub can_manage_files: bool,
     pub file: Option<SubmissionFileView>,
@@ -213,6 +216,7 @@ impl SpeakerSubmissionView {
             status: part.status.clone(),
             effective_status,
             review_note: sub.review_note.clone(),
+            attendee_application_result: None,
             can_edit,
             can_manage_files,
             file: None,
@@ -227,6 +231,12 @@ impl SpeakerSubmissionView {
             reviewed_at: sub.reviewed_at.map(rfc3339),
             updated_at: rfc3339(sub.updated_at),
         }
+    }
+
+    #[must_use]
+    pub fn with_attendee_application_result(mut self, result: Option<&'static str>) -> Self {
+        self.attendee_application_result = result;
+        self
     }
 
     #[must_use]

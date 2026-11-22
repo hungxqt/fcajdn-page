@@ -154,7 +154,7 @@ async fn create(
     Path(event_id): Path<String>,
     ValidJson(params): ValidJson<CreateSubmissionParams>,
 ) -> Result<Response> {
-    let (submission, participation, event) = speaker_submissions::submit_proposal(
+    let (submission, participation, event, attendee_result) = speaker_submissions::submit_proposal(
         &ctx,
         &current.actor,
         &event_id,
@@ -172,7 +172,8 @@ async fn create(
     )
     .await?;
 
-    let view = SpeakerSubmissionView::new(&submission, &participation, &event);
+    let view = SpeakerSubmissionView::new(&submission, &participation, &event)
+        .with_attendee_application_result(Some(attendee_result));
     format::render()
         .status(201)
         .header(
