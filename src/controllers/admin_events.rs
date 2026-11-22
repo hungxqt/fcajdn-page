@@ -363,6 +363,27 @@ async fn create(
         .into());
     }
 
+    // The speaker settings are applied by a second write after the draft is inserted. Validate
+    // everything that write checks first, so a refused request never leaves a draft behind.
+    if params
+        .max_speakers
+        .is_some_and(|max| !(1..=1000).contains(&max))
+    {
+        return Err(AppError::validation(
+            "max_speakers",
+            "out_of_range",
+            "The speaker limit must be between 1 and 1,000.",
+        )
+        .into());
+    }
+    crate::models::events::validate_schedule(&crate::models::events::EventSchedule {
+        registration_opens_at: params.registration_opens_at.map(utc),
+        registration_closes_at: params.registration_closes_at.map(utc),
+        starts_at: starts_at_utc,
+        speaker_applications_enabled: params.speaker_applications_enabled.unwrap_or(true),
+        speaker_application_closes_at: params.speaker_application_closes_at.map(utc),
+    })?;
+
     let cap_i32 = capacity_i32(params.capacity)?;
     let venue_capacity_limit = params
         .venue_capacity_limit
