@@ -61,11 +61,10 @@ pub enum AppError {
     ApplicationNotPending,
     /// 409 `applicant_not_active`.
     ApplicantNotActive,
-    /// 409 `capacity_below_registrations` with v1.10 two-ledger breakdown (`API-32`, `API-84`).
+    /// 409 `capacity_below_registrations` (`API-32`).
     CapacityBelowRegistrationsDetail {
         requested_capacity: i32,
-        general_registered_count: i32,
-        total_registered_count: i32,
+        registered_count: i32,
     },
     /// 409 `already_registered`. `registration_id` becomes `errors.registration_id` when known.
     AlreadyRegistered { registration_id: Option<Uuid> },
@@ -162,8 +161,6 @@ pub enum AppError {
     /// 409 `capacity_exceeds_venue_limit` (`API-31`, `API-32`, `API-84`, `API-86`, v1.10 `FR-CAP-02`, `8.24.2`).
     CapacityExceedsVenueLimit {
         requested_capacity: Option<i32>,
-        active_extra_capacity: Option<i32>,
-        effective_capacity: Option<i32>,
         venue_capacity_limit: Option<i32>,
         global_max_venue_capacity: Option<i32>,
     },
@@ -529,12 +526,10 @@ impl From<AppError> for loco_rs::Error {
                     AppError::ApplicationLimitReached { limit } => Some(json!({ "limit": limit })),
                     AppError::CapacityBelowRegistrationsDetail {
                         requested_capacity,
-                        general_registered_count,
-                        total_registered_count,
+                        registered_count,
                     } => Some(json!({
                         "requested_capacity": requested_capacity,
-                        "general_registered_count": general_registered_count,
-                        "total_registered_count": total_registered_count,
+                        "registered_count": registered_count,
                     })),
                     AppError::ParticipationConflict {
                         participation_type,
@@ -615,20 +610,12 @@ impl From<AppError> for loco_rs::Error {
                     })),
                     AppError::CapacityExceedsVenueLimit {
                         requested_capacity,
-                        active_extra_capacity,
-                        effective_capacity,
                         venue_capacity_limit,
                         global_max_venue_capacity,
                     } => {
                         let mut map = serde_json::Map::new();
                         if let Some(v) = requested_capacity {
                             map.insert("requested_capacity".to_string(), json!(v));
-                        }
-                        if let Some(v) = active_extra_capacity {
-                            map.insert("active_extra_capacity".to_string(), json!(v));
-                        }
-                        if let Some(v) = effective_capacity {
-                            map.insert("effective_capacity".to_string(), json!(v));
                         }
                         if let Some(v) = venue_capacity_limit {
                             map.insert("venue_capacity_limit".to_string(), json!(v));
@@ -720,15 +707,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             submission_id: None,
         }
     }),
-    (
-        "23505",
-        "uq_attendee_applications_source_submission",
-        || AppError::ParticipationConflict {
-            participation_type: None,
-            registration_id: None,
-            submission_id: None,
-        },
-    ),
     ("23505", "uq_speaker_submission_files_one_active", || {
         AppError::UploadNotPending
     }),
@@ -853,6 +831,9 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     ("23514", "ck_events_general_registered_nonneg", || {
         AppError::Internal("events.general_registered_count became negative".into())
     }),
+    ("23514", "ck_events_registered_count_total", || {
+        AppError::Internal("events.registered_count ledger total mismatch".into())
+    }),
     ("23514", "ck_events_registered_count_nonneg", || {
         AppError::Internal("events.registered_count became negative".into())
     }),
@@ -890,12 +871,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     }),
     ("23514", "ck_event_participations_cancel_log_status", || {
         AppError::Internal("event_participations cancel log set on a non-cancelled row".into())
-    }),
-    ("23514", "ck_attendee_applications_source_type", || {
-        AppError::Internal("attendee_applications.source_type invariant violated".into())
-    }),
-    ("23514", "ck_attendee_applications_source_pair", || {
-        AppError::Internal("attendee_applications source_type/source submission mismatch".into())
     }),
     ("23514", "ck_outbox_events_type", || {
         AppError::Internal("outbox_events.event_type is not in the allowlist".into())
@@ -939,48 +914,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "invalid_url",
             "The Facebook URL must be a valid HTTPS URL.",
         )
-    }),
-    ("23514", "ck_attendee_applications_override_reason", || {
-        AppError::validation(
-            "override_reason",
-            "length",
-            "The priority override reason must be between 1 and 500 characters.",
-        )
-    }),
-    ("23514", "ck_event_capacity_audits_reason", || {
-        AppError::validation(
-            "reason",
-            "length",
-            "The capacity adjustment reason must be between 1 and 500 characters.",
-        )
-    }),
-    ("23514", "ck_aa_approval_override_consistency", || {
-        AppError::validation(
-            "override_reason",
-            "length",
-            "The approval priority override reason must be between 1 and 500 characters.",
-        )
-    }),
-    ("23514", "ck_events_registered_count_total", || {
-        AppError::Internal("events.registered_count ledger total mismatch".into())
-    }),
-    ("23514", "ck_events_extra_registered_nonneg", || {
-        AppError::Internal("events.extra_registered_count became negative".into())
-    }),
-    ("23514", "ck_events_allocated_extra_nonneg", || {
-        AppError::Internal("events.allocated_extra_count became negative".into())
-    }),
-    ("23514", "ck_event_participations_capacity_source", || {
-        AppError::Internal("event_participations.capacity_source invariant violated".into())
-    }),
-    ("23514", "ck_extra_slot_status", || {
-        AppError::Internal("event_extra_slot_allocations.status invariant violated".into())
-    }),
-    ("23514", "ck_extra_slot_lifecycle_timestamps", || {
-        AppError::Internal("event_extra_slot_allocations lifecycle timestamps violated".into())
-    }),
-    ("23514", "ck_extra_slot_self_grant_forbidden", || {
-        AppError::Internal("event_extra_slot_allocations self-grant invariant violated".into())
     }),
 ];
 
@@ -1597,30 +1530,21 @@ mod tests {
             let expected_status = match *name {
                 "uq_attendee_applications_participation"
                 | "fk_attendee_applications_participation"
-                | "ck_events_registered_count_total"
-                | "ck_events_extra_registered_nonneg"
-                | "ck_events_allocated_extra_nonneg"
-                | "ck_event_participations_capacity_source"
                 | "ck_events_approved_speaker_count_nonneg"
                 | "ck_events_general_registered_nonneg"
+                | "ck_events_registered_count_total"
                 | "ck_events_registered_count_nonneg"
                 | "ck_events_finalized_pair"
                 | "ck_event_participations_cancelled_from_status"
                 | "ck_event_participations_cancelled_by"
                 | "ck_event_participations_cancel_log_status"
-                | "ck_attendee_applications_source_type"
-                | "ck_attendee_applications_source_pair"
                 | "ck_outbox_events_type"
                 | "ck_outbox_events_fanout_bound"
                 | "ck_email_notifications_type"
                 | "ck_admin_audit_logs_action"
-                | "ck_admin_audit_logs_action_target_pair"
-                | "ck_extra_slot_status"
-                | "ck_extra_slot_lifecycle_timestamps"
-                | "ck_extra_slot_self_grant_forbidden" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_admin_audit_logs_action_target_pair" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
-                | "ck_attendee_applications_override_reason"
                 | "ck_account_verification_audits_reason"
                 | "ck_speaker_submissions_session_bounds"
                 | "ck_speaker_submissions_session_room_len"
@@ -1629,7 +1553,6 @@ mod tests {
                 | "ck_event_feedbacks_comment"
                 | "ck_speaker_session_feedbacks_rating"
                 | "ck_speaker_session_feedbacks_comment"
-                | "ck_event_capacity_audits_reason"
                 | "ck_events_venue_capacity_limit"
                 | "ck_events_venue_capacity_limit_range"
                 | "ck_events_registration_window"
@@ -1640,8 +1563,7 @@ mod tests {
                 | "ck_users_occupation_status"
                 | "ck_users_cloud_experience_band"
                 | "ck_users_linkedin_url"
-                | "ck_users_facebook_url"
-                | "ck_aa_approval_override_consistency" => StatusCode::BAD_REQUEST,
+                | "ck_users_facebook_url" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
             assert_eq!(build().status(), expected_status, "{name}");
@@ -1675,6 +1597,18 @@ mod tests {
             ("23514", "ck_extra_slot_grant_reason"),
             ("23514", "ck_extra_slot_fifo_override"),
             ("23514", "ck_extra_slot_revoke_metadata"),
+            ("23505", "uq_attendee_applications_source_submission"),
+            ("23514", "ck_attendee_applications_source_type"),
+            ("23514", "ck_attendee_applications_source_pair"),
+            ("23514", "ck_attendee_applications_override_reason"),
+            ("23514", "ck_aa_approval_override_consistency"),
+            ("23514", "ck_event_capacity_audits_reason"),
+            ("23514", "ck_events_extra_registered_nonneg"),
+            ("23514", "ck_events_allocated_extra_nonneg"),
+            ("23514", "ck_event_participations_capacity_source"),
+            ("23514", "ck_extra_slot_status"),
+            ("23514", "ck_extra_slot_lifecycle_timestamps"),
+            ("23514", "ck_extra_slot_self_grant_forbidden"),
         ] {
             assert!(find(state, name).is_none(), "{name} is dead");
         }
@@ -1714,14 +1648,12 @@ mod tests {
         for name in [
             "ck_events_approved_speaker_count_nonneg",
             "ck_events_general_registered_nonneg",
+            "ck_events_registered_count_total",
             "ck_events_registered_count_nonneg",
             "ck_events_finalized_pair",
-            "ck_event_participations_capacity_source",
             "ck_event_participations_cancelled_from_status",
             "ck_event_participations_cancelled_by",
             "ck_event_participations_cancel_log_status",
-            "ck_attendee_applications_source_type",
-            "ck_attendee_applications_source_pair",
             "ck_outbox_events_type",
             "ck_outbox_events_fanout_bound",
             "ck_email_notifications_type",
@@ -1733,13 +1665,6 @@ mod tests {
                 "{name}"
             );
         }
-        assert!(
-            matches!(
-                find("23505", "uq_attendee_applications_source_submission"),
-                Some(AppError::ParticipationConflict { .. })
-            ),
-            "uq_attendee_applications_source_submission"
-        );
         assert!(matches!(
             find("23505", "uq_attendee_applications_participation"),
             Some(AppError::Internal(_))
@@ -2078,8 +2003,6 @@ mod tests {
 
         let d = detail(AppError::CapacityExceedsVenueLimit {
             requested_capacity: Some(148),
-            active_extra_capacity: Some(5),
-            effective_capacity: Some(153),
             venue_capacity_limit: Some(150),
             global_max_venue_capacity: Some(100_000),
         });
@@ -2088,8 +2011,6 @@ mod tests {
             d.errors,
             Some(json!({
                 "requested_capacity": 148,
-                "active_extra_capacity": 5,
-                "effective_capacity": 153,
                 "venue_capacity_limit": 150,
                 "global_max_venue_capacity": 100_000
             }))
@@ -2097,16 +2018,14 @@ mod tests {
 
         let d = detail(AppError::CapacityBelowRegistrationsDetail {
             requested_capacity: 45,
-            general_registered_count: 50,
-            total_registered_count: 53,
+            registered_count: 53,
         });
         assert_eq!(d.error.as_deref(), Some("capacity_below_registrations"));
         assert_eq!(
             d.errors,
             Some(json!({
                 "requested_capacity": 45,
-                "general_registered_count": 50,
-                "total_registered_count": 53
+                "registered_count": 53
             }))
         );
     }

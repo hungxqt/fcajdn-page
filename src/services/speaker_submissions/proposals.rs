@@ -211,9 +211,6 @@ pub async fn submit_proposal(
                     participation_id: attendee_part.id,
                     reason: attendee_reason.expect("validated when requested"),
                     submitted_at: now,
-                    source_type: None,
-                    source_speaker_submission_id: None,
-                    waitlisted_at: None,
                 },
             )
             .await?;

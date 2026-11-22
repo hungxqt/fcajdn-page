@@ -16,10 +16,6 @@ use crate::{
         _entities::users,
         admin_audit_logs::{AuditPayload, Model as AdminAuditModel},
         event_banners,
-        event_capacity_audits::{
-            CapacityAuditSource, Model as CapacityAuditModel, NewCapacityAudit,
-            DEFAULT_EVENT_UPDATE_REASON,
-        },
         events::{
             validate_schedule, ActiveModel, CloneEventInput, Entity, EventSchedule, EventStatus,
             Model,
@@ -33,8 +29,8 @@ use crate::{
 use super::{
     parse_pid,
     validation::{
-        check_location, check_times, normalize_capacity_reason, transition,
-        validate_capacity_adjustment_guards, EventPatch, FieldErrors, LocationInput, NewEvent,
+        check_location, check_times, transition, validate_capacity_adjustment_guards, EventPatch,
+        FieldErrors, LocationInput, NewEvent,
     },
 };
 
@@ -188,8 +184,6 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         if v > global_max {
             return Err(AppError::CapacityExceedsVenueLimit {
                 requested_capacity: Some(p.capacity),
-                active_extra_capacity: Some(0),
-                effective_capacity: Some(p.capacity),
                 venue_capacity_limit: Some(v),
                 global_max_venue_capacity: Some(global_max),
             });
@@ -201,8 +195,6 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     if p.capacity > effective_venue_limit {
         return Err(AppError::CapacityExceedsVenueLimit {
             requested_capacity: Some(p.capacity),
-            active_extra_capacity: Some(0),
-            effective_capacity: Some(p.capacity),
             venue_capacity_limit: Some(effective_venue_limit),
             global_max_venue_capacity: Some(global_max),
         });
@@ -230,12 +222,8 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
         venue_capacity_limit: Set(p.venue_capacity_limit.unwrap_or(global_max)),
         selection_criteria_note: Set(p.selection_criteria_note),
         registered_count: Set(0),
-        general_registered_count: Set(0),
-        extra_registered_count: Set(0),
-        allocated_extra_count: Set(0),
         registration_opens_at: Set(p.registration_opens_at.map(|d| d.fixed_offset())),
         registration_closes_at: Set(p.registration_closes_at.map(|d| d.fixed_offset())),
-        cancellation_deadline: Set(None),
         speaker_applications_enabled: Set(true),
         speaker_application_closes_at: Set(None),
         speaker_materials_closes_at: Set(None),
@@ -253,7 +241,7 @@ pub async fn create(ctx: &AppContext, actor: &Actor, p: NewEvent) -> Result<Mode
     Ok(event)
 }
 
-/// Patch an event (FR-EVT-04, v1.10 `FR-CAP-01..05`, `FR-FAIR-06.4`).
+/// Patch an event (FR-EVT-04). `capacity` and `venue_capacity_limit` are advisory targets.
 ///
 /// # Errors
 /// `not_found`, `forbidden`, `invalid_state_transition`, `event_not_open_for_registration`,
@@ -266,12 +254,6 @@ pub async fn update(
     patch: EventPatch,
 ) -> Result<Model, AppError> {
     let settings = AppSettings::get(ctx)?;
-    let cleaned_cap_reason = patch
-        .capacity_change_reason
-        .as_deref()
-        .map(|r| normalize_capacity_reason("capacity_change_reason", r))
-        .transpose()?;
-
     let valid_speaker_pid = patch
         .speaker_id
         .as_ref()
@@ -419,9 +401,6 @@ pub async fn update(
     let old_venue_name = g.event.venue_name.clone();
     let old_venue_address = g.event.venue_address.clone();
     let old_schedule_revision = g.event.schedule_revision;
-    let general_snapshot = g.event.general_registered_count;
-    let extra_snapshot = g.event.extra_registered_count;
-    let allocated_snapshot = g.event.allocated_extra_count;
 
     let effective_timezone = patch.timezone.as_deref().unwrap_or(&old_timezone);
     let material_logistics_changed = starts_at != old_starts_at
@@ -482,34 +461,8 @@ pub async fn update(
         }
     }
 
+    // Capacity and the room limit are advisory targets; changing them writes nothing else.
     let event = am.update(&tx).await?;
-    // Capacity is advisory in the curated model: nothing is ever promoted automatically (`INV-06`).
-    let auto_promoted_count = 0_i32;
-
-    if capacity_or_venue_changed {
-        let audit_reason = cleaned_cap_reason
-            .as_deref()
-            .unwrap_or(DEFAULT_EVENT_UPDATE_REASON);
-        CapacityAuditModel::record_in_tx(
-            &tx,
-            NewCapacityAudit {
-                event_id: event.id,
-                event_pid: event.pid,
-                actor_id: actor.id,
-                source_endpoint: CapacityAuditSource::EventUpdate,
-                previous_capacity,
-                new_capacity,
-                previous_venue_limit,
-                new_venue_limit,
-                general_registered_count_snapshot: general_snapshot,
-                extra_registered_count_snapshot: extra_snapshot,
-                allocated_extra_count_snapshot: allocated_snapshot,
-                auto_promoted_count,
-                reason: audit_reason,
-            },
-        )
-        .await?;
-    }
 
     let schedule_changed_outbox_id = if notify_schedule_change {
         outbox::insert_event_schedule_changed(&tx, event.id, event.pid, event.schedule_revision)
@@ -657,11 +610,7 @@ RETURNING id",
     Ok((event, outbox_id))
 }
 
-/// Cancel a published event (FR-EVT-07, v1.10 `FR-XSLOT-07.4`). Cancelling a cancelled event
-/// returns it unchanged.
-///
-/// Atomically voids any lingering `'allocated'` targeted extra slots (`voided_event_cancelled`)
-/// and zeroes `events.allocated_extra_count` while keeping `'consumed'` rows intact.
+/// Cancel a published event (FR-EVT-07). Cancelling a cancelled event returns it unchanged.
 ///
 /// # Errors
 /// `not_found`, `forbidden`, `invalid_state_transition`, database errors.

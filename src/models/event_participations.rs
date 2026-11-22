@@ -76,40 +76,6 @@ impl FromStr for CancelledBy {
     }
 }
 
-pub const CAPACITY_SOURCE_GENERAL: &str = "general";
-pub const CAPACITY_SOURCE_TARGETED_EXTRA: &str = "targeted_extra";
-
-/// `event_participations.capacity_source` (`ck_event_participations_capacity_source`, v1.10).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapacitySource {
-    General,
-    TargetedExtra,
-}
-
-impl CapacitySource {
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::General => CAPACITY_SOURCE_GENERAL,
-            Self::TargetedExtra => CAPACITY_SOURCE_TARGETED_EXTRA,
-        }
-    }
-}
-
-impl FromStr for CapacitySource {
-    type Err = AppError;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s {
-            CAPACITY_SOURCE_GENERAL => Ok(Self::General),
-            CAPACITY_SOURCE_TARGETED_EXTRA => Ok(Self::TargetedExtra),
-            other => Err(AppError::Internal(format!(
-                "unknown event_participations.capacity_source in database: {other}"
-            ))),
-        }
-    }
-}
-
 /// Primary 1:1 relation from `event_participations` (`id, participation_type`) to
 /// `attendee_applications` (`participation_id, participation_type`).
 #[must_use]
@@ -117,16 +83,6 @@ pub fn attendee_application_relation() -> sea_orm::RelationDef {
     super::_entities::attendee_applications::Relation::EventParticipations1
         .def()
         .rev()
-}
-
-/// Priority rank row within `eligible_general_pending` for an event (`(registered_at ASC, id ASC)`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GeneralPendingPriorityItem {
-    pub participation_id: i64,
-    pub participation_pid: Uuid,
-    pub user_id: i64,
-    pub registered_at: DateTimeWithTimeZone,
-    pub priority_rank: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -512,10 +468,6 @@ impl Model {
         self.status.parse()
     }
 
-    pub fn capacity_source_enum(&self) -> Result<Option<CapacitySource>, AppError> {
-        self.capacity_source.as_deref().map(str::parse).transpose()
-    }
-
     /// `SELECT ... FOR UPDATE` locking all participations (across types and history) for
     /// `(event_id, user_id)` in ascending `id` order (design 6.11.8).
     pub async fn find_all_for_update(
@@ -791,143 +743,6 @@ impl Model {
             .await?)
     }
 
-    /// Count `eligible_general_pending` for a single event (`FR-FAIR-02`, `FR-FAIR-03`):
-    /// `0` when the event is not `published` or has already started (`starts_at <= now()`).
-    pub async fn eligible_general_pending_count_for_event<C: ConnectionTrait>(
-        db: &C,
-        event_id: i64,
-    ) -> ModelResult<i64> {
-        let map = Self::eligible_general_pending_counts_by_event_ids(db, &[event_id]).await?;
-        Ok(map.get(&event_id).copied().unwrap_or(0))
-    }
-
-    /// Batch-count `eligible_general_pending` keyed by `event_id` (`FR-FAIR-02`, `FR-FAIR-03`).
-    pub async fn eligible_general_pending_counts_by_event_ids<C: ConnectionTrait>(
-        db: &C,
-        event_ids: &[i64],
-    ) -> ModelResult<HashMap<i64, i64>> {
-        #[derive(Debug, FromQueryResult)]
-        struct CountRow {
-            event_id: i64,
-            cnt: i64,
-        }
-
-        if event_ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let rows = CountRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT ep.event_id, COUNT(*) AS cnt
-               FROM event_participations ep
-               JOIN events e ON e.id = ep.event_id
-               JOIN users u ON u.id = ep.user_id
-              WHERE ep.event_id = ANY($1::bigint[])
-                AND ep.participation_type = 'attendee'
-                AND ep.status = 'pending'
-                AND e.status = 'published'
-                AND e.starts_at > now()
-                AND u.status = 'active'
-                AND NOT EXISTS (
-                  SELECT 1 FROM event_extra_slot_allocations esa
-                   WHERE esa.participation_id = ep.id
-                     AND esa.status = 'allocated'
-                )
-              GROUP BY ep.event_id",
-            vec![Value::from(event_ids.to_vec())],
-        ))
-        .all(db)
-        .await?;
-
-        Ok(rows.into_iter().map(|r| (r.event_id, r.cnt)).collect())
-    }
-
-    /// Count active `attendee/pending` rows holding an `'allocated'` targeted extra slot on a live
-    /// `published` upcoming event (`FR-FAIR-03` `targeted_pending_count`).
-    pub async fn targeted_pending_count_for_event<C: ConnectionTrait>(
-        db: &C,
-        event_id: i64,
-    ) -> ModelResult<i64> {
-        #[derive(Debug, FromQueryResult)]
-        struct CountRow {
-            cnt: i64,
-        }
-
-        let row = CountRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT COUNT(*) AS cnt
-               FROM event_participations ep
-               JOIN events e ON e.id = ep.event_id
-               JOIN users u ON u.id = ep.user_id
-               JOIN event_extra_slot_allocations esa
-                 ON esa.participation_id = ep.id AND esa.status = 'allocated'
-              WHERE ep.event_id = $1
-                AND ep.participation_type = 'attendee'
-                AND ep.status = 'pending'
-                AND e.status = 'published'
-                AND e.starts_at > now()
-                AND u.status = 'active'",
-            vec![event_id.into()],
-        ))
-        .one(db)
-        .await?;
-
-        Ok(row.map_or(0, |r| r.cnt))
-    }
-
-    /// Compute deterministic 1-based FIFO approval-priority ranks (`(ep.registered_at ASC, ep.id ASC)`)
-    /// across `eligible_general_pending` for `event_id` (`FR-FAIR-02`). Returns an empty list if
-    /// the event is not `published` or `starts_at <= now()`.
-    pub async fn eligible_general_pending_priority_ranks<C: ConnectionTrait>(
-        db: &C,
-        event_id: i64,
-    ) -> ModelResult<Vec<GeneralPendingPriorityItem>> {
-        #[derive(Debug, FromQueryResult)]
-        struct RankRow {
-            participation_id: i64,
-            participation_pid: Uuid,
-            user_id: i64,
-            registered_at: DateTimeWithTimeZone,
-        }
-
-        let rows = RankRow::find_by_statement(Statement::from_sql_and_values(
-            DbBackend::Postgres,
-            "SELECT ep.id AS participation_id,
-                    ep.pid AS participation_pid,
-                    ep.user_id,
-                    ep.registered_at
-               FROM event_participations ep
-               JOIN events e ON e.id = ep.event_id
-               JOIN users u ON u.id = ep.user_id
-              WHERE ep.event_id = $1
-                AND ep.participation_type = 'attendee'
-                AND ep.status = 'pending'
-                AND e.status = 'published'
-                AND e.starts_at > now()
-                AND u.status = 'active'
-                AND NOT EXISTS (
-                  SELECT 1 FROM event_extra_slot_allocations esa
-                   WHERE esa.participation_id = ep.id
-                     AND esa.status = 'allocated'
-                )
-              ORDER BY ep.registered_at ASC, ep.id ASC",
-            vec![event_id.into()],
-        ))
-        .all(db)
-        .await?;
-
-        Ok(rows
-            .into_iter()
-            .enumerate()
-            .map(|(idx, r)| GeneralPendingPriorityItem {
-                participation_id: r.participation_id,
-                participation_pid: r.participation_pid,
-                user_id: r.user_id,
-                registered_at: r.registered_at,
-                priority_rank: i64::try_from(idx + 1).unwrap_or(i64::MAX),
-            })
-            .collect())
-    }
-
     async fn insert_participation<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
@@ -1000,7 +815,7 @@ impl Model {
         Ok(Entity::find_by_id(id).lock_exclusive().one(tx).await?)
     }
 
-    /// Insert a new `attendee` participation row inside an active transaction (`API-17`, waitlist).
+    /// Insert a new `attendee` participation row inside an active transaction (`API-17`).
     ///
     /// # Errors
     /// A database error.
@@ -1022,24 +837,19 @@ impl Model {
         .await
     }
 
-    /// Guarded `pending -> registered` attendee approval setting `capacity_source` and `registered_at`.
+    /// Guarded `pending -> registered` attendee approval setting `registered_at`.
     ///
     /// # Errors
     /// Returns `AppError::Internal` if the expected `pending` row did not transition, or a DB error.
     pub async fn guarded_approve_attendee(
         tx: &DatabaseTransaction,
         participation_id: i64,
-        capacity_source: CapacitySource,
         now: DateTimeWithTimeZone,
     ) -> Result<Self, AppError> {
         let result = Entity::update_many()
             .col_expr(
                 Column::Status,
                 Expr::value(RegistrationStatus::Registered.as_str()),
-            )
-            .col_expr(
-                Column::CapacitySource,
-                Expr::value(Some(capacity_source.as_str().to_string())),
             )
             .col_expr(Column::RegisteredAt, Expr::value(now))
             .col_expr(Column::UpdatedAt, Expr::value(now))
@@ -1471,11 +1281,6 @@ mod tests {
             assert_eq!(p.as_str().parse::<SpeakerParticipationStatus>().unwrap(), p);
         }
         assert!("nope".parse::<SpeakerParticipationStatus>().is_err());
-
-        for c in [CapacitySource::General, CapacitySource::TargetedExtra] {
-            assert_eq!(c.as_str().parse::<CapacitySource>().unwrap(), c);
-        }
-        assert!("other".parse::<CapacitySource>().is_err());
     }
 
     fn sorted(statuses: &[&'static str]) -> Vec<&'static str> {

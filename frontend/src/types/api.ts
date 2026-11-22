@@ -311,9 +311,6 @@ export interface PublicProgramItemView {
 
 export type RegistrationStatus = 'pending' | 'registered' | 'rejected' | 'cancelled';
 
-/** `direct` (applicant) or `admin_added` (manual add, API-216). */
-export type ApplicationSourceType = 'direct' | 'admin_added';
-
 export interface RegistrationEventSummary {
   id: string;
   title: string;
@@ -351,7 +348,6 @@ export interface AttendeeProfile {
 
 export interface AdminRegistrationApplicationDetail {
   reason: string;
-  source_type: ApplicationSourceType;
   reviewed_by: AdminReviewerSummary | null;
   reviewed_at: string | null;
   review_note: string | null;

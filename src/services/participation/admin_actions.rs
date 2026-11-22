@@ -10,10 +10,7 @@ use crate::{
     models::{
         _entities::users,
         admin_audit_logs::{AuditPayload, Model as AuditModel},
-        attendee_applications::{
-            Model as AppModel, NewAttendeeApplicationRow, MANUAL_ADD_REASON,
-            SOURCE_TYPE_ADMIN_ADDED,
-        },
+        attendee_applications::{Model as AppModel, NewAttendeeApplicationRow, MANUAL_ADD_REASON},
         event_participations::{self, ParticipationType, RegistrationStatus},
         events::{self, capacity_warnings, EventStatus},
     },
@@ -122,9 +119,6 @@ pub async fn manual_add(
                 participation_id: part.id,
                 reason: MANUAL_ADD_REASON.to_string(),
                 submitted_at: now,
-                source_type: Some(SOURCE_TYPE_ADMIN_ADDED.to_string()),
-                source_speaker_submission_id: None,
-                waitlisted_at: None,
             },
         )
         .await?;
@@ -239,19 +233,12 @@ pub async fn revoke(
     {
         return Err(AppError::Forbidden);
     }
-    let source = part
-        .capacity_source_enum()?
-        .ok_or_else(|| AppError::Internal("registered attendee has no capacity source".into()))?;
     let now = Utc::now();
     let now_fixed = now.fixed_offset();
     let update = event_participations::Entity::update_many()
         .col_expr(
             event_participations::Column::Status,
             Expr::value(RegistrationStatus::Rejected.as_str()),
-        )
-        .col_expr(
-            event_participations::Column::CapacitySource,
-            Expr::value(None::<String>),
         )
         .col_expr(
             event_participations::Column::CancelledAt,
@@ -282,7 +269,7 @@ pub async fn revoke(
             status: Some(part.status),
         });
     }
-    events::Model::drop_registered_count(&tx, event.id, source).await?;
+    events::Model::drop_registered_count(&tx, event.id).await?;
     let app = app
         .into_active_model()
         .record_review(&tx, admin.id, Some(note), now_fixed)

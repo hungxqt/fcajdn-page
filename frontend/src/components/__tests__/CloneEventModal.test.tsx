@@ -204,35 +204,6 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
         if (url.endsWith(`/api/v1/events/${ev.id}`) || url.endsWith(`/api/v1/admin/events/${ev.id}`)) {
           return jsonResponse(ev);
         }
-        if (url.includes('/capacity')) {
-          return jsonResponse({
-            event_id: ev.id,
-            event_status: status,
-            is_expired: false,
-            base_capacity: 120,
-            venue_capacity_limit: null,
-            effective_venue_limit: 120,
-            general_registered_count: 0,
-            general_seats_remaining: 120,
-            eligible_general_pending_count: 0,
-            open_general_review_slots: 120,
-            over_staged_general_pending_count: 0,
-            targeted_pending_count: 0,
-            allocated_extra_count: 0,
-            active_allocated_extra_count: 0,
-            consumed_extra_count: 0,
-            expired_extra_count: 0,
-            released_extra_count: 0,
-            active_extra_capacity: 0,
-            effective_capacity: 120,
-            total_registered_count: 0,
-            eligible_waitlist_count: 0,
-            oldest_pending_age_seconds: null,
-            pending_review_threshold_hours: 24,
-            auto_promoted_count: 0,
-            recent_audits: [],
-          });
-        }
         return jsonResponse({
           data: [],
           meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },

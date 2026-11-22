@@ -251,7 +251,7 @@ impl World {
             .await,
             0
         );
-        let v110 = EventModel::reconcile_v110_invariants(&self.ctx.db)
+        let v110 = EventModel::reconcile_ticket_gating(&self.ctx.db)
             .await
             .unwrap();
         assert!(v110.is_clean(), "19.3.10 reconciliation dirty: {v110:?}");

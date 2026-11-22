@@ -116,35 +116,6 @@ describe('AdminEventDetailPage Roster CSV + Attendees ?q= + AdminUserDetailPage 
           meta: { page: 1, page_size: 20, total_items: 0, total_pages: 1 },
         });
       }
-      if (url.includes('/capacity')) {
-        return jsonResponse({
-          event_id: ev.id,
-          event_status: 'published',
-          is_expired: false,
-          base_capacity: 100,
-          venue_capacity_limit: null,
-          effective_venue_limit: 100,
-          general_registered_count: 10,
-          general_seats_remaining: 90,
-          eligible_general_pending_count: 0,
-          open_general_review_slots: 90,
-          over_staged_general_pending_count: 0,
-          targeted_pending_count: 0,
-          allocated_extra_count: 0,
-          active_allocated_extra_count: 0,
-          consumed_extra_count: 0,
-          expired_extra_count: 0,
-          released_extra_count: 0,
-          active_extra_capacity: 0,
-          effective_capacity: 100,
-          total_registered_count: 10,
-          eligible_waitlist_count: 0,
-          oldest_pending_age_seconds: null,
-          pending_review_threshold_hours: 24,
-          auto_promoted_count: 0,
-          recent_audits: [],
-        });
-      }
       if (url.includes('/notification-summary')) {
         return jsonResponse({
           event_id: ev.id,

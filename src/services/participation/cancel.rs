@@ -16,9 +16,7 @@ use crate::{
     errors::AppError,
     models::{
         attendee_applications::Model as AttendeeAppModel,
-        event_participations::{
-            self, CancelledBy, CapacitySource, ParticipationType, RegistrationStatus,
-        },
+        event_participations::{self, CancelledBy, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
     services::begin_locking_tx,
@@ -179,9 +177,8 @@ async fn cancel_attendee_after_locks_in_tx(
                 now_utc,
             )
             .await?;
-            events::Model::drop_registered_count(tx, event.id, CapacitySource::General).await?;
+            events::Model::drop_registered_count(tx, event.id).await?;
             event.registered_count -= 1;
-            event.general_registered_count -= 1;
             updated
         }
         RegistrationStatus::Rejected => {

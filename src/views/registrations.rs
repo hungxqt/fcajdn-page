@@ -148,8 +148,6 @@ impl RegistrationView {
 #[derive(Debug, Serialize)]
 pub struct AdminApplicationDetailView {
     pub reason: String,
-    /// `direct` (applicant) or `admin_added` (manual add, `API-216`).
-    pub source_type: String,
     pub reviewed_by: Option<ReviewerView>,
     pub reviewed_at: Option<String>,
     pub review_note: Option<String>,
@@ -162,7 +160,6 @@ impl AdminApplicationDetailView {
     ) -> Option<Self> {
         application.map(|app| Self {
             reason: app.reason.clone(),
-            source_type: app.source_type.clone(),
             reviewed_by: reviewer.map(|u| ReviewerView {
                 id: u.pid,
                 name: u.name.clone(),

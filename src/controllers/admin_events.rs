@@ -198,8 +198,6 @@ pub struct UpdateEventParams {
     pub capacity: Option<i64>,
     #[serde(default, deserialize_with = "double_option")]
     pub venue_capacity_limit: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
-    pub capacity_change_reason: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     pub registration_opens_at: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default, deserialize_with = "double_option")]
@@ -289,8 +287,6 @@ fn parse_venue_limit_i32(
         .unwrap_or(100_000);
     i32::try_from(raw).map_err(|_| AppError::CapacityExceedsVenueLimit {
         requested_capacity,
-        active_extra_capacity: None,
-        effective_capacity: requested_capacity,
         venue_capacity_limit: None,
         global_max_venue_capacity: Some(global_max),
     })
@@ -471,7 +467,6 @@ async fn update(
             .transpose()?,
         capacity,
         venue_capacity_limit,
-        capacity_change_reason: params.capacity_change_reason,
         registration_opens_at: params.registration_opens_at.map(|o| o.map(utc)),
         selection_criteria_note: params.selection_criteria_note,
         registration_closes_at: params.registration_closes_at.map(|o| o.map(utc)),

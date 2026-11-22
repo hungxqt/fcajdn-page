@@ -85,35 +85,6 @@ describe('AdminEventDetailPage characterization suite', () => {
         deleteCalls += 1;
         return Promise.resolve(new Response(null, { status: 204 }));
       }
-      if (url.includes('/capacity')) {
-        return jsonResponse({
-          event_id: ev.id,
-          event_status: ev.status,
-          is_expired: false,
-          base_capacity: 80,
-          venue_capacity_limit: null,
-          effective_venue_limit: 80,
-          general_registered_count: 15,
-          general_seats_remaining: 65,
-          eligible_general_pending_count: 3,
-          open_general_review_slots: 65,
-          over_staged_general_pending_count: 0,
-          targeted_pending_count: 0,
-          allocated_extra_count: 0,
-          active_allocated_extra_count: 0,
-          consumed_extra_count: 0,
-          expired_extra_count: 0,
-          released_extra_count: 0,
-          active_extra_capacity: 0,
-          effective_capacity: 80,
-          total_registered_count: 15,
-          eligible_waitlist_count: 0,
-          oldest_pending_age_seconds: null,
-          pending_review_threshold_hours: 24,
-          auto_promoted_count: 0,
-          recent_audits: [],
-        });
-      }
       if (url.includes('/registrations')) {
         return jsonResponse({
           data: [

@@ -440,7 +440,7 @@ pub async fn collect_snapshot(ctx: &AppContext) -> Result<OpsSnapshot> {
     let settings = AppSettings::get(ctx)?;
     let queue = collect_queue_metrics(ctx).await?;
     let attendee_inv = attendee_applications::Model::reconcile_invariants(&ctx.db).await?;
-    let pending_breakdown = attendee_applications::Model::pending_queue_breakdown(&ctx.db).await?;
+    let pending_breakdown = attendee_applications::Model::pending_queue_metrics(&ctx.db).await?;
     let storage_metrics = collect_storage_cleanup_metrics(
         ctx,
         settings.submission_files.pending_upload_grace_seconds,

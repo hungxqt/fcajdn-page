@@ -646,7 +646,7 @@ async fn cancel_attendee_for_speaker_approval(
     rows: &[event_participations::Model],
     user_id: i64,
 ) -> Result<bool, AppError> {
-    use crate::models::event_participations::{CancelledBy, CapacitySource, RegistrationStatus};
+    use crate::models::event_participations::{CancelledBy, RegistrationStatus};
     let Some(attendee) = rows.iter().find(|p| {
         p.user_id == user_id
             && p.participation_type == ParticipationType::Attendee.as_str()
@@ -666,15 +666,8 @@ async fn cancel_attendee_for_speaker_approval(
     )
     .await?;
     if status == RegistrationStatus::Registered {
-        let source = attendee
-            .capacity_source_enum()?
-            .unwrap_or(CapacitySource::General);
-        events::Model::drop_registered_count(tx, event.id, source).await?;
+        events::Model::drop_registered_count(tx, event.id).await?;
         event.registered_count -= 1;
-        match source {
-            CapacitySource::General => event.general_registered_count -= 1,
-            CapacitySource::TargetedExtra => event.extra_registered_count -= 1,
-        }
     }
     Ok(true)
 }

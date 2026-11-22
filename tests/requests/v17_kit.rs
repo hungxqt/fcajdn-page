@@ -227,9 +227,7 @@ pub(crate) async fn assert_invariant(ctx: &AppContext) {
     )
     .await;
     assert_eq!(over, 0, "general_registered_count > capacity");
-    let v110 = EventModel::reconcile_v110_invariants(&ctx.db)
-        .await
-        .unwrap();
+    let v110 = EventModel::reconcile_ticket_gating(&ctx.db).await.unwrap();
     assert!(v110.is_clean(), "19.3.10 invariant violation: {v110:?}");
 }
 

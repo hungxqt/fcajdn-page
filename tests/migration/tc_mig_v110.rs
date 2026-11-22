@@ -182,9 +182,9 @@ async fn tc_mig_17_to_19_v110_backfill_constraints_and_runtime_role_hardening() 
         }
 
         // 7. Verify all 6 §19.3.10 reconciliation checks return 0 drift on the migrated DB!
-        let v110 = EventModel::reconcile_v110_invariants(&db)
+        let v110 = EventModel::reconcile_ticket_gating(&db)
             .await
-            .expect("reconcile_v110_invariants");
+            .expect("reconcile_ticket_gating");
         assert!(v110.is_clean(), "migrated DB drift: {v110:?}");
 
         // 8. Verify DB CHECK & partial UNIQUE constraints reject invalid rows:

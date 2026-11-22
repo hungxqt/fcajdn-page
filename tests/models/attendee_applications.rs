@@ -569,15 +569,11 @@ async fn participation_guarded_transitions_and_application_record_review_helpers
             participation_id: p1.id,
             reason: "Interested in Rust backend workshops".to_string(),
             submitted_at: now,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: None,
         },
     )
     .await
     .unwrap();
     assert_eq!(app1.participation_id, p1.id);
-    assert_eq!(app1.source_type, "direct");
     assert!(app1.reviewed_by.is_none());
 
     // Guarded transition succeeds once (pending -> rejected), then fails stale guard

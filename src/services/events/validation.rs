@@ -5,11 +5,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     errors::AppError,
-    extractors::valid_json::clean_multi_line,
-    models::{
-        event_capacity_audits,
-        events::{EventStatus, LocationType, Model, CAPACITY_MIN},
-    },
+    models::events::{EventStatus, LocationType, Model, CAPACITY_MIN},
     settings::AppSettings,
 };
 
@@ -68,7 +64,6 @@ pub struct EventPatch {
     pub location: Option<LocationInput>,
     pub capacity: Option<i32>,
     pub venue_capacity_limit: Option<Option<i32>>,
-    pub capacity_change_reason: Option<String>,
     pub registration_opens_at: Option<Option<DateTime<Utc>>>,
     pub registration_closes_at: Option<Option<DateTime<Utc>>>,
     pub selection_criteria_note: Option<Option<String>>,
@@ -151,38 +146,6 @@ pub(super) fn check_location(errs: &mut FieldErrors, location: &LocationInput) {
     }
 }
 
-pub(super) fn normalize_capacity_reason(field: &str, raw: &str) -> Result<String, AppError> {
-    let cleaned = clean_multi_line(raw).map_err(|_| {
-        AppError::validation(
-            field,
-            "contains_nul",
-            "The value must not contain a NUL character.",
-        )
-    })?;
-    let len = cleaned.chars().count();
-    let params = json!({
-        "min": event_capacity_audits::REASON_MIN_LENGTH,
-        "max": event_capacity_audits::REASON_MAX_LENGTH,
-    });
-    if len == 0 {
-        return Err(AppError::validation_with_params(
-            field,
-            "required",
-            "Enter a capacity-change reason between 1 and 500 characters.",
-            params,
-        ));
-    }
-    if len > event_capacity_audits::REASON_MAX_LENGTH {
-        return Err(AppError::validation_with_params(
-            field,
-            "length",
-            "The capacity-change reason must be between 1 and 500 characters.",
-            params,
-        ));
-    }
-    Ok(cleaned)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(super) fn validate_capacity_adjustment_guards(
     event: &Model,
@@ -214,16 +177,10 @@ pub(super) fn validate_capacity_adjustment_guards(
     errs.finish()?;
 
     let global_max = settings.participation.max_venue_capacity;
-    let active_extra = event
-        .allocated_extra_count
-        .saturating_add(event.extra_registered_count);
-    let effective_cap = new_capacity.saturating_add(active_extra);
     if let Some(v) = new_venue_limit {
         if v > global_max {
             return Err(AppError::CapacityExceedsVenueLimit {
                 requested_capacity: Some(new_capacity),
-                active_extra_capacity: Some(active_extra),
-                effective_capacity: Some(effective_cap),
                 venue_capacity_limit: Some(v),
                 global_max_venue_capacity: Some(global_max),
             });
@@ -232,20 +189,17 @@ pub(super) fn validate_capacity_adjustment_guards(
     let effective_venue_limit = settings
         .participation
         .effective_venue_limit(new_venue_limit);
-    if effective_cap > effective_venue_limit {
+    if new_capacity > effective_venue_limit {
         return Err(AppError::CapacityExceedsVenueLimit {
             requested_capacity: Some(new_capacity),
-            active_extra_capacity: Some(active_extra),
-            effective_capacity: Some(effective_cap),
             venue_capacity_limit: Some(effective_venue_limit),
             global_max_venue_capacity: Some(global_max),
         });
     }
-    if new_capacity < event.general_registered_count {
+    if new_capacity < event.registered_count {
         return Err(AppError::CapacityBelowRegistrationsDetail {
             requested_capacity: new_capacity,
-            general_registered_count: event.general_registered_count,
-            total_registered_count: event.registered_count,
+            registered_count: event.registered_count,
         });
     }
     Ok(())

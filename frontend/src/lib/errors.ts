@@ -290,8 +290,8 @@ function getContextualErrorMessage(err: ApiError): string | null {
   }
 
   if (err.code === 'capacity_below_registrations' && err.errors) {
-    const count = readErrorNumber(err.errors, 'general_registered_count');
-    if (count !== null) return `General capacity cannot be lower than the ${count} confirmed general attendees.`;
+    const count = readErrorNumber(err.errors, 'registered_count');
+    if (count !== null) return `Capacity cannot be lower than the ${count} confirmed attendees.`;
   }
 
   return null;
