@@ -228,6 +228,7 @@ export async function apiFetch<T>(path: string, options: ApiRequestOptions = {})
         method,
         headers,
         body: bodyStr,
+        cache: 'no-store',
         signal: options.signal,
       });
     } catch (err) {

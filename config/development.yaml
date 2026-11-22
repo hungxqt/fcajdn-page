@@ -21,6 +21,22 @@ server:
     secure_headers:
       enable: true
       preset: github
+      # Keep development CSP and security headers aligned with config/production.yaml (ADR-024, V76).
+      overrides:
+        Content-Security-Policy: "default-src 'self'; script-src 'self'; worker-src 'self' blob:; connect-src 'self' <%= get_env(name="STORAGE_PUBLIC_ORIGIN", default="http://localhost:9000") %>; img-src 'self' blob:; style-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        Permissions-Policy: "camera=(self), microphone=()"
+        Referrer-Policy: "no-referrer"
+        X-Frame-Options: "DENY"
+        Cross-Origin-Opener-Policy: "same-origin"
+    # Opt-in same-origin static SPA serving (`SERVE_STATIC_SPA=true`) for browser E2E runs.
+    static:
+      enable: <% if get_env(name="SERVE_STATIC_SPA", default="false") == "true" %>true<% else %>false<% endif %>
+      must_exist: false
+      precompressed: false
+      folder:
+        uri: "/"
+        path: "frontend/dist"
+      fallback: "frontend/dist/index.html"
     # SPA and API are same-origin via Vite dev proxy; keep CORS and Loco HTML fallback disabled.
     fallback:
       enable: false

@@ -1,0 +1,208 @@
+import { expect, test } from '@playwright/test';
+import {
+  E2E_ADMIN_EMAIL,
+  E2E_ADMIN_PASSWORD,
+  E2E_USER_PASSWORD,
+  assertCleanPage,
+  attachCspAndErrorGuards,
+  extractListUnsubscribeUri,
+  extractVerificationPath,
+  formatVietnamDatetimeLocal,
+  getHeaderValues,
+  loginViaUi,
+  uniqueEmail,
+  waitForMailpitMessage,
+} from './helpers';
+
+test.describe('Full user lifecycle & RFC 8058 one-click unsubscribe (V76, Q15)', () => {
+  test('admin publish, register -> Mailpit verify -> apply -> approve -> waitlist -> QR check-in -> RFC 8058 unsubscribe', async ({
+    browser,
+    request,
+  }) => {
+    test.setTimeout(90_000);
+
+    const adminCtx = await browser.newContext();
+    const userACtx = await browser.newContext();
+    const userBCtx = await browser.newContext();
+
+    const adminPage = await adminCtx.newPage();
+    const userAPage = await userACtx.newPage();
+    const userBPage = await userBCtx.newPage();
+
+    await Promise.all([
+      attachCspAndErrorGuards(adminPage),
+      attachCspAndErrorGuards(userAPage),
+      attachCspAndErrorGuards(userBPage),
+    ]);
+
+    try {
+      // Step A: Admin logs in, creates a capacity=1 event starting in +90m (check-in window open), and publishes it.
+      await loginViaUi(adminPage, E2E_ADMIN_EMAIL, E2E_ADMIN_PASSWORD);
+      await adminPage.goto('/admin/events/new');
+
+      const event1Title = `E2E Lifecycle Event ${Date.now()}`;
+      const startsAt = new Date(Date.now() + 90 * 60_000);
+      const endsAt = new Date(startsAt.getTime() + 90 * 60_000);
+
+      await adminPage.locator('#ev-title').fill(event1Title);
+      await adminPage
+        .locator('#ev-description')
+        .fill('End-to-end lifecycle verification event with capacity 1 and open check-in.');
+      await adminPage.locator('#ev-starts-at').fill(formatVietnamDatetimeLocal(startsAt));
+      await adminPage.locator('#ev-ends-at').fill(formatVietnamDatetimeLocal(endsAt));
+      await adminPage.locator('#ev-capacity').fill('1');
+      await adminPage.locator('#ev-venue-name').fill('FCAJ Main Hall');
+      await adminPage.getByRole('button', { name: 'Tạo bản nháp sự kiện' }).click();
+
+      await adminPage.waitForURL(/\/admin\/events\/[0-9a-f-]+$/);
+      const event1Id = adminPage.url().split('/').pop()!;
+      await adminPage.getByRole('button', { name: 'Công bố' }).click();
+      await adminPage.getByRole('button', { name: 'Xác nhận công bố' }).click();
+      await expect(adminPage.locator('.badge', { hasText: 'Đang mở' }).first()).toBeVisible();
+      await assertCleanPage(adminPage, 'admin-create-publish-event1');
+
+      // Step B: User A registers via UI with event_published subscription checked, verifies via Mailpit, logs in, and applies.
+      const userAEmail = uniqueEmail('e2e-user-a');
+      await userAPage.goto('/register');
+      await userAPage.locator('#reg-name').fill('E2E Attendee A');
+      await userAPage.locator('#reg-email').fill(userAEmail);
+      await userAPage.locator('#reg-password').fill(E2E_USER_PASSWORD);
+      await userAPage
+        .getByLabel('Nhận email thông báo khi có sự kiện mới được công bố')
+        .check();
+      await userAPage.getByRole('button', { name: 'Đăng ký tài khoản' }).click();
+      await expect(userAPage.getByText('Kiểm tra hộp thư của bạn')).toBeVisible();
+
+      const userAVerifyMail = await waitForMailpitMessage(request, userAEmail, {
+        predicate: (msg) => /\/verify-email\?token=/.test(`${msg.Text}\n${msg.HTML}`),
+      });
+      await userAPage.goto(extractVerificationPath(userAVerifyMail.message));
+      await expect(userAPage.getByText('Email của bạn đã được xác nhận thành công')).toBeVisible();
+
+      await loginViaUi(userAPage, userAEmail, E2E_USER_PASSWORD);
+      await userAPage.goto(`/events/${event1Id}`);
+      await userAPage.getByRole('button', { name: 'Đăng ký tham dự' }).click();
+      await userAPage
+        .locator('#registration-reason')
+        .fill('Joining first event to verify registration, QR ticket, and check-in.');
+      await userAPage.locator('#registration-apply-form').evaluate((form: HTMLFormElement) => {
+        form.requestSubmit();
+      });
+      await expect(userAPage.getByText(/Đang chờ duyệt|Đơn của bạn đã được gửi/)).toBeVisible();
+      await assertCleanPage(userAPage, 'user-a-register-verify-apply');
+
+      // Step C: Admin approves User A (fills capacity 1/1), then User B registers, verifies, and joins Waitlist.
+      await adminPage.goto(`/admin/registrations?event_id=${encodeURIComponent(event1Id)}&status=pending`);
+      const userARow = adminPage.locator('tr', { hasText: userAEmail });
+      await expect(userARow).toBeVisible();
+      await userARow.getByRole('button', { name: 'Duyệt nhanh' }).click();
+      await expect(adminPage.getByText(/Đã phê duyệt đơn tham dự/)).toBeVisible();
+
+      const userBEmail = uniqueEmail('e2e-user-b');
+      await userBPage.goto('/register');
+      await userBPage.locator('#reg-name').fill('E2E Waitlist B');
+      await userBPage.locator('#reg-email').fill(userBEmail);
+      await userBPage.locator('#reg-password').fill(E2E_USER_PASSWORD);
+      await userBPage.getByRole('button', { name: 'Đăng ký tài khoản' }).click();
+      await expect(userBPage.getByText('Kiểm tra hộp thư của bạn')).toBeVisible();
+
+      const userBVerifyMail = await waitForMailpitMessage(request, userBEmail, {
+        predicate: (msg) => /\/verify-email\?token=/.test(`${msg.Text}\n${msg.HTML}`),
+      });
+      await userBPage.goto(extractVerificationPath(userBVerifyMail.message));
+      await expect(userBPage.getByText('Email của bạn đã được xác nhận thành công')).toBeVisible();
+
+      await loginViaUi(userBPage, userBEmail, E2E_USER_PASSWORD);
+      await userBPage.goto(`/events/${event1Id}`);
+      await userBPage.getByRole('button', { name: 'Tham gia danh sách chờ' }).click();
+      await userBPage
+        .locator('#registration-reason')
+        .fill('Event is full at capacity 1; verifying waitlist flow end-to-end.');
+      await userBPage.locator('#registration-apply-form').evaluate((form: HTMLFormElement) => {
+        form.requestSubmit();
+      });
+      await expect(userBPage.getByText(/Danh sách chờ.*#1|hạng #1/i).first()).toBeVisible();
+
+      await userBPage.goto('/me/participations');
+      await expect(userBPage.getByText(event1Title)).toBeVisible();
+      await expect(userBPage.getByText(/Danh sách chờ.*#1|hạng #1/i).first()).toBeVisible();
+
+      await adminPage.goto(`/admin/waitlist?event_id=${encodeURIComponent(event1Id)}`);
+      await expect(adminPage.getByText(userBEmail)).toBeVisible();
+      await assertCleanPage(userBPage, 'user-b-waitlist');
+
+      // Step D: User A opens QR ticket, Admin checks User A in via manual ticket ID, User A sees attendance recorded.
+      await userAPage.goto('/me/participations');
+      await expect(userAPage.getByText(event1Title)).toBeVisible();
+      await userAPage.getByRole('link', { name: 'Xem vé' }).first().click();
+      await userAPage.waitForURL(/\/me\/participations\/[^/]+\/ticket$/);
+      await expect(userAPage.locator('svg.ticket-qr-svg')).toBeVisible();
+      const ticketCode = (await userAPage.locator('code.ticket-id-code').innerText()).trim();
+      expect(ticketCode.length).toBeGreaterThanOrEqual(20);
+
+      await adminPage.goto(`/admin/check-in?event_id=${encodeURIComponent(event1Id)}`);
+      await adminPage.locator('#manual-ticket-id').fill(ticketCode);
+      await adminPage.locator('form.checkin-manual-form button[type="submit"]').click();
+      await expect(adminPage.locator('section.checkin-result-success')).toBeVisible();
+      await expect(adminPage.getByText('Check-in thành công')).toBeVisible();
+
+      await userAPage.reload();
+      await expect(userAPage.getByText('Đã ghi nhận tham dự')).toBeVisible();
+      await assertCleanPage(userAPage, 'user-a-ticket-checked-in');
+
+      // Step E: Admin publishes a second event -> User A receives event_published with RFC 8058 headers -> unauthenticated POST unsubscribes User A.
+      await adminPage.goto('/admin/events/new');
+      const event2Title = `E2E Unsubscribe Announcement ${Date.now()}`;
+      const start2 = new Date(Date.now() + 24 * 60 * 60_000);
+      const end2 = new Date(start2.getTime() + 2 * 60 * 60_000);
+
+      await adminPage.locator('#ev-title').fill(event2Title);
+      await adminPage
+        .locator('#ev-description')
+        .fill('Second event published to trigger live RFC 8058 List-Unsubscribe email delivery.');
+      await adminPage.locator('#ev-starts-at').fill(formatVietnamDatetimeLocal(start2));
+      await adminPage.locator('#ev-ends-at').fill(formatVietnamDatetimeLocal(end2));
+      await adminPage.locator('#ev-capacity').fill('10');
+      await adminPage.locator('#ev-venue-name').fill('FCAJ Hall B');
+      await adminPage.getByRole('button', { name: 'Tạo bản nháp sự kiện' }).click();
+
+      await adminPage.waitForURL(/\/admin\/events\/[0-9a-f-]+$/);
+      await adminPage.getByRole('button', { name: 'Công bố' }).click();
+      await adminPage.getByRole('button', { name: 'Xác nhận công bố' }).click();
+      await expect(adminPage.locator('.badge', { hasText: 'Đang mở' }).first()).toBeVisible();
+
+      const announcementMail = await waitForMailpitMessage(request, userAEmail, {
+        timeoutMs: 30_000,
+        predicate: (msg, hdrs) =>
+          getHeaderValues(hdrs, 'List-Unsubscribe').length > 0 &&
+          `${msg.Subject}\n${msg.Text}\n${msg.HTML}`.includes(event2Title),
+      });
+
+      const listUnsubscribePost = getHeaderValues(announcementMail.headers, 'List-Unsubscribe-Post');
+      expect(listUnsubscribePost).toContain('List-Unsubscribe=One-Click');
+
+      const unsubscribeUri = extractListUnsubscribeUri(announcementMail.headers);
+      expect(unsubscribeUri).toContain('/api/v1/notification-preferences/unsubscribe-one-click?token=');
+
+      const unsubResponse = await request.post(unsubscribeUri, {
+        form: {
+          'List-Unsubscribe': 'One-Click',
+        },
+      });
+      expect(unsubResponse.status()).toBe(200);
+      const unsubBody = (await unsubResponse.json()) as { type: string; email_enabled: boolean };
+      expect(unsubBody).toEqual({
+        type: 'event_published',
+        email_enabled: false,
+      });
+
+      await userAPage.goto('/settings/notifications');
+      await expect(
+        userAPage.getByText('Đang tắt — không gửi email quảng bá sự kiện mới.'),
+      ).toBeVisible();
+      await assertCleanPage(userAPage, 'user-a-settings-notifications-after-one-click');
+    } finally {
+      await Promise.all([adminCtx.close(), userACtx.close(), userBCtx.close()]);
+    }
+  });
+});

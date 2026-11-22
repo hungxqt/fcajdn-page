@@ -3,4 +3,8 @@ dist
 dist/
 .vite
 coverage
+playwright-report
+test-results
+blob-report
+playwright/.cache
 *.local
