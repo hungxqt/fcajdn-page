@@ -487,3 +487,57 @@ async fn error_bodies_match_the_12_2_catalogue() {
         assert!(!o.body.contains("secret"), "{}", o.body);
     }
 }
+
+/// Error descriptions on the wire are clean English text (no mis-decoded Vietnamese) and every
+/// response keeps its stable machine-readable `error` code.
+#[tokio::test]
+#[serial]
+async fn error_descriptions_are_clean_text_with_stable_codes() {
+    request::<App, _, _>(|request, ctx| async move {
+        create_user(&ctx, "wire-user@example.com", TEST_PASSWORD, true).await;
+        let token = crate::support::login(&request, "wire-user@example.com", TEST_PASSWORD).await;
+
+        let observed = [
+            (
+                request.get("/api/v1/does-not-exist").await,
+                404,
+                "not_found",
+            ),
+            (request.get("/api/v1/me").await, 401, "unauthorized"),
+            (
+                request
+                    .get("/api/v1/admin/events")
+                    .authorization_bearer(&token)
+                    .await,
+                403,
+                "forbidden",
+            ),
+            (
+                request
+                    .post(LOGIN)
+                    .json(&json!({ "email": "not-an-email" }))
+                    .await,
+                400,
+                "invalid_request",
+            ),
+        ];
+        for (response, status, code) in observed {
+            assert_eq!(
+                response.status_code().as_u16(),
+                status,
+                "{}",
+                response.text()
+            );
+            let body = json_body(&response.text());
+            assert_eq!(body["error"], code, "{body}");
+            let description = body["description"].as_str().unwrap_or_default();
+            assert!(!description.is_empty(), "{body}");
+            assert!(description.is_ascii(), "mis-decoded text: {description}");
+            assert!(
+                !description.contains('\u{fffd}') && !description.contains('Ã'),
+                "mojibake: {description}"
+            );
+        }
+    })
+    .await;
+}
