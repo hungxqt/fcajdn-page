@@ -397,27 +397,27 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AppShell>
             <Routes>
-              <Route path="/me" element={<AccountPage />} />
+              <Route path="/settings/notifications" element={<AccountPage />} />
             </Routes>
           </AppShell>
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    const fileInput = (await screen.findByLabelText(/Chọn ảnh/i)) as HTMLInputElement;
+    const fileInput = (await screen.findByLabelText(/Choose photo/i)) as HTMLInputElement;
     expect(fileInput).toHaveAttribute('accept', 'image/jpeg,image/png,image/webp');
-    expect(screen.getByText(/JPEG, PNG hoặc WebP · tối đa 2 MiB/i)).toBeInTheDocument();
+    expect(screen.getByText(/JPEG, PNG, or WebP · up to 2 MiB/i)).toBeInTheDocument();
 
     const pngFile = new File([new Uint8Array([137, 80, 78, 71])], 'portrait.png', {
       type: 'image/png',
     });
     fireEvent.change(fileInput, { target: { files: [pngFile] } });
 
-    const saveBtn = await screen.findByRole('button', { name: /Lưu ảnh/i });
+    const saveBtn = await screen.findByRole('button', { name: /Save photo/i });
     fireEvent.click(saveBtn);
 
     await waitFor(() => {
@@ -432,11 +432,11 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     expect(req.headers['Upload-Attempt-ID']).toMatch(UUID_V4_RE);
     expect(loadPendingAvatarAttempt('user-1')).toBe(req.headers['Upload-Attempt-ID']);
 
-    // At 100% upload bytes, UI switches to "Đang xử lý ảnh..." while waiting for 200
+    // At 100% upload bytes, UI switches to "Processing photo..." while waiting for 200
     act(() => {
       req.xhr.emitProgress(4, 4);
     });
-    expect(await screen.findByText(/Đang xử lý ảnh\.\.\./i)).toBeInTheDocument();
+    expect(await screen.findByText(/Processing photo\.\.\./i)).toBeInTheDocument();
 
     // Complete with 200 UserView
     currentServerUser = updatedUser;
@@ -444,7 +444,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
       req.xhr.emitLoad(200, updatedUser, { ETag: '"avatar-1"' });
     });
 
-    expect(await screen.findByText(/Cập nhật ảnh đại diện thành công/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Profile photo updated/i)).toBeInTheDocument();
     expect(loadPendingAvatarAttempt('user-1')).toBeNull();
 
     // Both profile & AppShell header now render the authenticated blob image
@@ -454,10 +454,10 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     // Delete avatar -> returns placeholder and revokes old blob URL
-    const removeBtn = screen.getByRole('button', { name: /Xóa ảnh/i });
+    const removeBtn = screen.getByRole('button', { name: /Delete photo/i });
     fireEvent.click(removeBtn);
 
-    expect(await screen.findByText(/Đã xóa ảnh đại diện/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Profile photo deleted/i)).toBeInTheDocument();
     await waitFor(() => {
       expect(URL.revokeObjectURL).toHaveBeenCalled();
     });
@@ -531,22 +531,22 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     };
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    const fileInput = await screen.findByLabelText(/Chọn ảnh/i);
+    const fileInput = await screen.findByLabelText(/Choose photo/i);
     const file = new File([new Uint8Array([1, 2, 3])], 'pic.webp', { type: 'image/webp' });
     fireEvent.change(fileInput, { target: { files: [file] } });
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu ảnh/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save photo/i }));
 
     // Stops after 1 automatic retry (2 total requests) with distinct UUIDs and same If-Match
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Thử lại ngay/i })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /Try again now/i })).toBeInTheDocument();
     });
     expect(MockXMLHttpRequest.instances).toHaveLength(2);
     expect(MockXMLHttpRequest.instances[0].headers['Upload-Attempt-ID']).not.toBe(
@@ -555,19 +555,19 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     expect(MockXMLHttpRequest.instances[1].headers['If-Match']).toBe('"avatar-2"');
 
     // Explicit click triggers attempt #3 -> 412 -> refetches /me (version 4) and asks confirmation, NO silent retry!
-    fireEvent.click(screen.getByRole('button', { name: /Thử lại ngay/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Try again now/i }));
     await waitFor(() => {
-      expect(screen.getByText(/vừa thay đổi ở nơi khác/i)).toBeInTheDocument();
+      expect(screen.getByText(/changed elsewhere/i)).toBeInTheDocument();
     });
     expect(MockXMLHttpRequest.instances).toHaveLength(3);
 
     // Now user explicitly confirms with new version 4
-    fireEvent.click(screen.getByRole('button', { name: /Xác nhận lưu ảnh/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Confirm save/i }));
     await waitFor(() => {
       expect(MockXMLHttpRequest.instances).toHaveLength(4);
     });
     expect(MockXMLHttpRequest.instances[3].headers['If-Match']).toBe('"avatar-4"');
-    expect(await screen.findByText(/Cập nhật ảnh đại diện thành công/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Profile photo updated/i)).toBeInTheDocument();
   });
 
   it('calls API-60 abandon when cancelling after upload starts, and handles 409 in_progress from another tab explicitly (TC-AV-15)', async () => {
@@ -604,17 +604,17 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    const fileInput = await screen.findByLabelText(/Thay ảnh/i);
+    const fileInput = await screen.findByLabelText(/Replace photo/i);
     const file = new File([new Uint8Array([1, 2, 3])], 'new.jpg', { type: 'image/jpeg' });
     fireEvent.change(fileInput, { target: { files: [file] } });
-    fireEvent.click(screen.getByRole('button', { name: /Lưu ảnh/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save photo/i }));
 
     await waitFor(() => {
       expect(MockXMLHttpRequest.instances).toHaveLength(1);
@@ -622,7 +622,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     const inFlightAttempt = MockXMLHttpRequest.instances[0].headers['Upload-Attempt-ID'];
 
     // Cancel after XHR started -> must abort XHR AND call API-60 abandon
-    fireEvent.click(screen.getByRole('button', { name: /Hủy/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Cancel/i }));
 
     await waitFor(() => {
       expect(abandonCalls).toHaveLength(1);
@@ -648,13 +648,13 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
       }, 0);
     };
 
-    fireEvent.click(screen.getByRole('button', { name: /Lưu ảnh/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Save photo/i }));
 
-    expect(await screen.findByText(/Đang có một lần tải ảnh chưa hoàn tất/i)).toBeInTheDocument();
+    expect(await screen.findByText(/photo upload from another session or tab is still incomplete/i)).toBeInTheDocument();
     // Must NOT have auto-abandoned the other tab's attempt!
     expect(abandonCalls).toHaveLength(1);
 
-    const abandonOtherBtn = screen.getByRole('button', { name: /Hủy lần tải đang chờ/i });
+    const abandonOtherBtn = screen.getByRole('button', { name: /Cancel pending upload/i });
     fireEvent.click(abandonOtherBtn);
 
     await waitFor(() => {
@@ -700,20 +700,20 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    // Bounded to max 2 loops, stops cleanly, retains attemptId, offers "Kiểm tra lại", disables upload
+    // Bounded to max 2 loops, stops cleanly, retains attemptId, offers "Check again", disables upload
     await waitFor(() => {
       expect(abandonCount).toBe(2);
     });
-    expect(await screen.findByRole('button', { name: /Kiểm tra lại/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Check again/i })).toBeInTheDocument();
     expect(loadPendingAvatarAttempt('user-1')).toBe(savedAttempt);
-    expect(screen.getByLabelText(/Chọn ảnh/i)).toBeDisabled();
+    expect(screen.getByLabelText(/Choose photo/i)).toBeDisabled();
   });
 
   it('prevents stale focus GET /me from overwriting newer avatar mutation and clears blob cache on 401 (TC-AV-08)', async () => {
@@ -837,14 +837,14 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
           return new Response(
             JSON.stringify({
               error: 'invalid_credentials',
-              description: 'Mật khẩu không đúng.',
+              description: 'Incorrect password.',
             }),
             { status: 401 },
           );
         }
         return new Response(
           JSON.stringify({
-            message: 'Nếu yêu cầu hợp lệ, hướng dẫn xác minh sẽ được gửi tới email đã đăng ký.',
+            message: 'If the request is valid, verification instructions will be sent to the registered email.',
           }),
           { status: 202 },
         );
@@ -863,26 +863,26 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
     });
 
     const accountView = render(
-      <MemoryRouter initialEntries={['/me']}>
+      <MemoryRouter initialEntries={['/settings/notifications']}>
         <AuthProvider>
           <AccountPage />
         </AuthProvider>
       </MemoryRouter>,
     );
 
-    expect(await screen.findByText(/Chưa chứng minh sở hữu hộp thư/i)).toBeInTheDocument();
+    expect(await screen.findByText(/Email ownership not verified/i)).toBeInTheDocument();
 
-    const pwInput = screen.getByLabelText(/Mật khẩu hiện tại để xác thực yêu cầu/i);
+    const pwInput = screen.getByLabelText(/Current password to verify this request/i);
     fireEvent.change(pwInput, { target: { value: 'wrong-password' } });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi liên kết xác minh hộp thư/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Send email ownership verification link/i }));
 
     // 401 invalid_credentials shows error AND keeps user signed in!
-    expect(await screen.findByText(/Email hoặc mật khẩu không đúng/i)).toBeInTheDocument();
+    expect(await screen.findByText(/email or password is incorrect/i)).toBeInTheDocument();
     expect(screen.getByText('Nguyễn Lan')).toBeInTheDocument();
 
     fireEvent.change(pwInput, { target: { value: 'correct-password-123' } });
-    fireEvent.click(screen.getByRole('button', { name: /Gửi liên kết xác minh hộp thư/i }));
-    expect(await screen.findByText(/hướng dẫn xác minh sẽ được gửi/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Send email ownership verification link/i }));
+    expect(await screen.findByText(/verification instructions will be sent/i)).toBeInTheDocument();
     accountView.unmount();
 
     // Now test /me/email-ownership?token=...
@@ -904,7 +904,7 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
       </MemoryRouter>,
     );
 
-    const confirmBtn = await screen.findByRole('button', { name: /Xác nhận sở hữu hộp thư/i });
+    const confirmBtn = await screen.findByRole('button', { name: /Confirm email ownership/i });
     // Token removed from URL query immediately & no auto-submit before click
     await waitFor(() => {
       expect(screen.getByTestId('location-spy')).toHaveAttribute('data-search', '');
@@ -916,10 +916,10 @@ describe('v1.5 Avatar cache, AvatarEditor recovery, EmailOwnership & Auth sync',
       expect(confirmBodies).toEqual([{ token: 'tok_43_chars_secret_value' }]);
     });
     expect(
-      await screen.findByText(/Đã chứng minh quyền sở hữu hộp thư thành công/i),
-    ).toBeInTheDocument();
+      (await screen.findAllByText(/Email ownership verified/i)).length,
+    ).toBeGreaterThan(0);
     // Timestamp formatted in Vietnam time with no raw timezone label
-    expect(document.body.textContent).toContain('16/11/2026, 13:30');
+    expect(document.body.textContent).toContain('11/16/2026, 01:30 PM');
     expect(document.body.textContent).not.toMatch(/Asia\/Ho_Chi_Minh|\bUTC\b|GMT\+7|\bICT\b/);
   });
 

@@ -500,203 +500,203 @@ impl AppError {
     #[must_use]
     pub const fn description(&self) -> &'static str {
         match self {
-            Self::InvalidRequest(_) => "Yêu cầu không hợp lệ.",
-            Self::ValidationFailed(_) => "Dữ liệu không hợp lệ.",
-            Self::InvalidToken => "Mã xác thực không hợp lệ hoặc đã hết hạn.",
+            Self::InvalidRequest(_) => "YÃªu cáº§u khÃ´ng há»£p lá»‡.",
+            Self::ValidationFailed(_) => "Dá»¯ liá»‡u khÃ´ng há»£p lá»‡.",
+            Self::InvalidToken => "MÃ£ xÃ¡c thá»±c khÃ´ng há»£p lá»‡ hoáº·c Ä‘Ã£ háº¿t háº¡n.",
             Self::Unauthorized => "You do not have permission to access this resource",
-            Self::InvalidCredentials => "Email hoặc mật khẩu không đúng.",
-            Self::EmailNotVerified => "Email chưa được xác minh.",
-            Self::AccountSuspended => "Tài khoản đã bị khóa.",
-            Self::AccountDeactivated => "Tài khoản đã được đóng.",
+            Self::InvalidCredentials => "Email hoáº·c máºt kháº©u khÃ´ng Ä‘Ãºng.",
+            Self::EmailNotVerified => "Email chÆ°a Ä‘Æ°á»£c xÃ¡c minh.",
+            Self::AccountSuspended => "TÃ i khoáº£n Ä‘Ã£ bá»‹ khÃ³a.",
+            Self::AccountDeactivated => "TÃ i khoáº£n Ä‘Ã£ Ä‘Æ°á»£c Ä‘Ã³ng.",
             Self::TestRecipientRestricted => {
-                "Môi trường hiện tại chỉ cho phép gửi email thử nghiệm đến địa chỉ của Quản trị viên đang hoạt động."
+                "MÃ´i trÆ°á»ng hiá»‡n táº¡i chá»‰ cho phÃ©p gá»i email thá» nghiá»‡m Ä‘áº¿n Ä‘á»‹a chá»‰ cá»§a Quáº£n trá»‹ viÃªn Ä‘ang hoáº¡t Ä‘á»™ng."
             }
-            Self::Forbidden => "Bạn không có quyền thực hiện thao tác này.",
+            Self::Forbidden => "Báº¡n khÃ´ng cÃ³ quyá»n thá»±c hiá»‡n thao tÃ¡c nÃ y.",
             Self::CannotReviewOwnSubmission => {
-                "Bạn không thể tự duyệt đề xuất diễn giả của chính mình."
+                "Báº¡n khÃ´ng thá»ƒ tá»± duyá»‡t Ä‘á» xuáº¥t diá»…n giáº£ cá»§a chÃnh mÃ¬nh."
             }
             Self::FeedbackIneligible => {
-                "Chỉ người tham dự đã được xác nhận mới có thể gửi đánh giá."
+                "Chá»‰ ngÆ°á»i tham dá»± Ä‘Ã£ Ä‘Æ°á»£c xÃ¡c nháºn má»›i cÃ³ thá»ƒ gá»i Ä‘Ã¡nh giÃ¡."
             }
             Self::CannotRateOwnSession => {
-                "Bạn không thể tự đánh giá phiên trình bày của chính mình."
+                "Báº¡n khÃ´ng thá»ƒ tá»± Ä‘Ã¡nh giÃ¡ phiÃªn trÃ¬nh bÃ y cá»§a chÃnh mÃ¬nh."
             }
             Self::AttendanceRequiredForFeedback => {
-                "Bạn cần được ghi nhận điểm danh tại sự kiện để gửi đánh giá."
+                "Báº¡n cáº§n Ä‘Æ°á»£c ghi nháºn Ä‘iá»ƒm danh táº¡i sá»± kiá»‡n Ä‘á»ƒ gá»i Ä‘Ã¡nh giÃ¡."
             }
             Self::NotFound => "Resource was not found",
-            Self::AvatarUnavailable => "Ảnh đại diện hiện không khả dụng.",
-            Self::TicketNotFound => "Không tìm thấy vé trong sự kiện đã chọn.",
+            Self::AvatarUnavailable => "áº¢nh Ä‘áº¡i diá»‡n hiá»‡n khÃ´ng kháº£ dá»¥ng.",
+            Self::TicketNotFound => "KhÃ´ng tÃ¬m tháº¥y vÃ© trong sá»± kiá»‡n Ä‘Ã£ chá»n.",
             Self::AvatarVersionConflict => {
-                "Phiên bản ảnh đại diện đã thay đổi. Vui lòng tải lại trang và thử lại."
+                "PhiÃªn báº£n áº£nh Ä‘áº¡i diá»‡n Ä‘Ã£ thay Ä‘á»•i. Vui lÃ²ng táº£i láº¡i trang vÃ  thá» láº¡i."
             }
-            Self::PayloadTooLarge => "Tệp hoặc dữ liệu tải lên vượt quá giới hạn cho phép.",
-            Self::UnsupportedMediaType => "Định dạng tệp không được hỗ trợ.",
-            Self::PreconditionRequired => "Thiếu tiêu đề điều kiện tiên quyết (If-Match).",
-            Self::AlreadySpeaker => "Bạn đã là diễn giả.",
-            Self::ApplicationAlreadyPending => "Bạn đã có một đơn đăng ký đang chờ duyệt.",
-            Self::ApplicationNotPending => "Đơn đăng ký không còn ở trạng thái chờ duyệt.",
-            Self::ApplicantNotActive => "Người đăng ký không còn đủ điều kiện để được duyệt.",
+            Self::PayloadTooLarge => "Tá»‡p hoáº·c dá»¯ liá»‡u táº£i lÃªn vÆ°á»£t quÃ¡ giá»›i háº¡n cho phÃ©p.",
+            Self::UnsupportedMediaType => "Äá»‹nh dáº¡ng tá»‡p khÃ´ng Ä‘Æ°á»£c há»— trá»£.",
+            Self::PreconditionRequired => "Thiáº¿u tiÃªu Ä‘á» Ä‘iá»u kiá»‡n tiÃªn quyáº¿t (If-Match).",
+            Self::AlreadySpeaker => "Báº¡n Ä‘Ã£ lÃ  diá»…n giáº£.",
+            Self::ApplicationAlreadyPending => "Báº¡n Ä‘Ã£ cÃ³ má»™t Ä‘Æ¡n Ä‘Äƒng kÃ½ Ä‘ang chá» duyá»‡t.",
+            Self::ApplicationNotPending => "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t.",
+            Self::ApplicantNotActive => "NgÆ°á»i Ä‘Äƒng kÃ½ khÃ´ng cÃ²n Ä‘á»§ Ä‘iá»u kiá»‡n Ä‘á»ƒ Ä‘Æ°á»£c duyá»‡t.",
             Self::CapacityBelowRegistrations | Self::CapacityBelowRegistrationsDetail { .. } => {
-                "Sức chứa không được nhỏ hơn số lượt đăng ký hiện có."
+                "Sá»©c chá»©a khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ lÆ°á»£t Ä‘Äƒng kÃ½ hiá»‡n cÃ³."
             }
-            Self::AlreadyRegistered { .. } => "Bạn đã đăng ký sự kiện này.",
+            Self::AlreadyRegistered { .. } => "Báº¡n Ä‘Ã£ Ä‘Äƒng kÃ½ sá»± kiá»‡n nÃ y.",
             Self::AlreadyApplied { .. } => {
-                "Bạn đã có đơn đăng ký tham dự đang chờ duyệt cho sự kiện này."
+                "Báº¡n Ä‘Ã£ cÃ³ Ä‘Æ¡n Ä‘Äƒng kÃ½ tham dá»± Ä‘ang chá» duyá»‡t cho sá»± kiá»‡n nÃ y."
             }
-            Self::RegistrationNotPending { .. } => "Đơn đăng ký không còn ở trạng thái chờ duyệt.",
+            Self::RegistrationNotPending { .. } => "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t.",
             Self::RegistrationNotActive { .. } => {
-                "Đơn đăng ký không ở trạng thái có thể hủy hoặc rút."
+                "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng á»Ÿ tráº¡ng thÃ¡i cÃ³ thá»ƒ há»§y hoáº·c rÃºt."
             }
             Self::ApplicationLimitReached { .. } => {
-                "Bạn đã đạt giới hạn số đơn đăng ký cho sự kiện này."
+                "Báº¡n Ä‘Ã£ Ä‘áº¡t giá»›i háº¡n sá»‘ Ä‘Æ¡n Ä‘Äƒng kÃ½ cho sá»± kiá»‡n nÃ y."
             }
-            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "Sự kiện đã hết chỗ.",
-            Self::AlreadyWaitlisted { .. } => "Bạn đã nằm trong danh sách chờ của sự kiện này.",
+            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "Sá»± kiá»‡n Ä‘Ã£ háº¿t chá»—.",
+            Self::AlreadyWaitlisted { .. } => "Báº¡n Ä‘Ã£ náº±m trong danh sÃ¡ch chá» cá»§a sá»± kiá»‡n nÃ y.",
             Self::EventNotFull => {
-                "Sự kiện vẫn còn chỗ, vui lòng nộp đơn đăng ký tham dự thông thường."
+                "Sá»± kiá»‡n váº«n cÃ²n chá»—, vui lÃ²ng ná»™p Ä‘Æ¡n Ä‘Äƒng kÃ½ tham dá»± thÃ´ng thÆ°á»ng."
             }
-            Self::RegistrationNotWaitlisted { .. } => "Đơn không còn ở trạng thái danh sách chờ.",
+            Self::RegistrationNotWaitlisted { .. } => "ÄÆ¡n khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i danh sÃ¡ch chá».",
             Self::WaitlistFifoViolation { .. } | Self::WaitlistBatchFifoViolation { .. } => {
-                "Còn người đứng trước trong danh sách chờ theo thứ tự FIFO."
+                "CÃ²n ngÆ°á»i Ä‘á»©ng trÆ°á»›c trong danh sÃ¡ch chá» theo thá»© tá»± FIFO."
             }
             Self::RegistrationWindowClosedForFallback => {
-                "Đã hết hạn đăng ký nên không thể bật tùy chọn đăng ký tham dự dự phòng."
+                "ÄÃ£ háº¿t háº¡n Ä‘Äƒng kÃ½ nÃªn khÃ´ng thá»ƒ báºt tÃ¹y chá»n Ä‘Äƒng kÃ½ tham dá»± dá»± phÃ²ng."
             }
-            Self::EventNotOpenForRegistration { .. } => "Sự kiện hiện không nhận đăng ký.",
-            Self::CancellationWindowClosed => "Đã quá thời hạn hủy đăng ký.",
+            Self::EventNotOpenForRegistration { .. } => "Sá»± kiá»‡n hiá»‡n khÃ´ng nháºn Ä‘Äƒng kÃ½.",
+            Self::CancellationWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n há»§y Ä‘Äƒng kÃ½.",
             Self::InvalidStateTransition { .. } => {
-                "Trạng thái hiện tại không cho phép thao tác này."
+                "Tráº¡ng thÃ¡i hiá»‡n táº¡i khÃ´ng cho phÃ©p thao tÃ¡c nÃ y."
             }
             Self::ParticipationConflict { .. } => {
-                "Bạn đã có một lượt tham gia đang hoạt động ở sự kiện này."
+                "An active application of this type already exists for this event."
             }
             Self::ProfileIncomplete { .. } => {
-                "Vui lòng hoàn thiện hồ sơ cá nhân trước khi đăng ký."
+                "Vui lÃ²ng hoÃ n thiá»‡n há»“ sÆ¡ cÃ¡ nhÃ¢n trÆ°á»›c khi Ä‘Äƒng kÃ½."
             }
             Self::ConfirmationRequired { .. } => {
-                "Thao tác này vượt giới hạn mục tiêu; cần xác nhận để tiếp tục."
+                "Thao tÃ¡c nÃ y vÆ°á»£t giá»›i háº¡n má»¥c tiÃªu; cáº§n xÃ¡c nháºn Ä‘á»ƒ tiáº¿p tá»¥c."
             }
             Self::EventNotOpenForSpeakerApplications { .. } => {
-                "Sự kiện hiện không nhận đăng ký diễn giả."
+                "Sá»± kiá»‡n hiá»‡n khÃ´ng nháºn Ä‘Äƒng kÃ½ diá»…n giáº£."
             }
             Self::SubmissionNotPending { .. } => {
-                "Đề xuất diễn giả không còn ở trạng thái chờ duyệt."
+                "Äá» xuáº¥t diá»…n giáº£ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t."
             }
-            Self::WithdrawalWindowClosed => "Đã quá thời hạn rút đề xuất diễn giả.",
+            Self::WithdrawalWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n rÃºt Ä‘á» xuáº¥t diá»…n giáº£.",
             Self::SpeakerLimitBelowApproved { .. } => {
-                "Giới hạn số diễn giả không được nhỏ hơn số diễn giả đã duyệt."
+                "Giá»›i háº¡n sá»‘ diá»…n giáº£ khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ diá»…n giáº£ Ä‘Ã£ duyá»‡t."
             }
-            Self::SpeakerQuotaExceeded => "Sự kiện đã đủ số diễn giả được duyệt.",
-            Self::AttendeeAlreadyCheckedIn => "Người tham dự đã điểm danh nên không thể chuyển thành diễn giả.",
-            Self::MaterialsWindowClosed => "Đã quá thời hạn cập nhật tài liệu trình bày.",
+            Self::SpeakerQuotaExceeded => "Sá»± kiá»‡n Ä‘Ã£ Ä‘á»§ sá»‘ diá»…n giáº£ Ä‘Æ°á»£c duyá»‡t.",
+            Self::AttendeeAlreadyCheckedIn => "NgÆ°á»i tham dá»± Ä‘Ã£ Ä‘iá»ƒm danh nÃªn khÃ´ng thá»ƒ chuyá»ƒn thÃ nh diá»…n giáº£.",
+            Self::MaterialsWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n cáºp nháºt tÃ i liá»‡u trÃ¬nh bÃ y.",
             Self::UploadLimitReached { .. } => {
-                "Bạn đã tạo quá nhiều yêu cầu tải tệp lên. Vui lòng thử lại sau."
+                "Báº¡n Ä‘Ã£ táº¡o quÃ¡ nhiá»u yÃªu cáº§u táº£i tá»‡p lÃªn. Vui lÃ²ng thá» láº¡i sau."
             }
-            Self::UploadExpired => "Phiên tải tệp lên đã hết hạn.",
-            Self::UploadNotPending => "Tệp không còn ở trạng thái chờ.",
-            Self::LastAdminProtected => "Không thể hạ vai trò của Admin hoạt động cuối cùng.",
+            Self::UploadExpired => "PhiÃªn táº£i tá»‡p lÃªn Ä‘Ã£ háº¿t háº¡n.",
+            Self::UploadNotPending => "Tá»‡p khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá».",
+            Self::LastAdminProtected => "KhÃ´ng thá»ƒ háº¡ vai trÃ² cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng.",
             Self::CannotDeactivateLastAdmin => {
-                "Không thể đóng tài khoản của Admin hoạt động cuối cùng."
+                "KhÃ´ng thá»ƒ Ä‘Ã³ng tÃ i khoáº£n cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng."
             }
-            Self::EmailAlreadyExists => "Email này đã được đăng ký.",
+            Self::EmailAlreadyExists => "Email nÃ y Ä‘Ã£ Ä‘Æ°á»£c Ä‘Äƒng kÃ½.",
             Self::AvatarUploadInProgress { .. } => {
-                "Đang có một lần tải ảnh đại diện khác chưa hoàn tất."
+                "Äang cÃ³ má»™t láº§n táº£i áº£nh Ä‘áº¡i diá»‡n khÃ¡c chÆ°a hoÃ n táº¥t."
             }
-            Self::AvatarUploadExpired { .. } => "Phiên tải ảnh đại diện đã hết hạn.",
+            Self::AvatarUploadExpired { .. } => "PhiÃªn táº£i áº£nh Ä‘áº¡i diá»‡n Ä‘Ã£ háº¿t háº¡n.",
             Self::AvatarUploadRetired => {
-                "Phiên tải ảnh đại diện này đã kết thúc và không thể tiếp tục."
+                "PhiÃªn táº£i áº£nh Ä‘áº¡i diá»‡n nÃ y Ä‘Ã£ káº¿t thÃºc vÃ  khÃ´ng thá»ƒ tiáº¿p tá»¥c."
             }
-            Self::AvatarAlreadyCommitted => "Ảnh đại diện của lần tải này đã được lưu thành công.",
-            Self::TicketNotIssued => "Chưa có vé cho lượt tham gia này.",
-            Self::ParticipationIneligible => "Lượt tham gia không đủ điều kiện check-in.",
-            Self::ParticipantSuspended => "Tài khoản của người tham dự đã bị khóa.",
-            Self::CheckInUnavailable { .. } => "Sự kiện hiện không trong thời gian check-in.",
-            Self::SubmissionNotApproved => "Đề xuất diễn giả chưa được duyệt.",
+            Self::AvatarAlreadyCommitted => "áº¢nh Ä‘áº¡i diá»‡n cá»§a láº§n táº£i nÃ y Ä‘Ã£ Ä‘Æ°á»£c lÆ°u thÃ nh cÃ´ng.",
+            Self::TicketNotIssued => "ChÆ°a cÃ³ vÃ© cho lÆ°á»£t tham gia nÃ y.",
+            Self::ParticipationIneligible => "LÆ°á»£t tham gia khÃ´ng Ä‘á»§ Ä‘iá»u kiá»‡n check-in.",
+            Self::ParticipantSuspended => "TÃ i khoáº£n cá»§a ngÆ°á»i tham dá»± Ä‘Ã£ bá»‹ khÃ³a.",
+            Self::CheckInUnavailable { .. } => "Sá»± kiá»‡n hiá»‡n khÃ´ng trong thá»i gian check-in.",
+            Self::SubmissionNotApproved => "Äá» xuáº¥t diá»…n giáº£ chÆ°a Ä‘Æ°á»£c duyá»‡t.",
             Self::SubmissionNotEligibleForSharing => {
-                "Đề xuất diễn giả không ở trạng thái có thể cập nhật chia sẻ tài liệu."
+                "Äá» xuáº¥t diá»…n giáº£ khÃ´ng á»Ÿ tráº¡ng thÃ¡i cÃ³ thá»ƒ cáºp nháºt chia sáº» tÃ i liá»‡u."
             }
             Self::SessionScheduleOutOfBounds { .. } => {
-                "Khung giờ sự kiện mới nằm ngoài lịch trình của phiên đã duyệt."
+                "Khung giá» sá»± kiá»‡n má»›i náº±m ngoÃ i lá»‹ch trÃ¬nh cá»§a phiÃªn Ä‘Ã£ duyá»‡t."
             }
             Self::SlideFileRequired => {
-                "Cần có tệp tài liệu trình bày đang hoạt động trước khi duyệt chia sẻ."
+                "Cáº§n cÃ³ tá»‡p tÃ i liá»‡u trÃ¬nh bÃ y Ä‘ang hoáº¡t Ä‘á»™ng trÆ°á»›c khi duyá»‡t chia sáº»."
             }
             Self::SlidesNotAvailable { .. } => {
-                "Tài liệu trình bày hiện chưa khả dụng để tải xuống."
+                "TÃ i liá»‡u trÃ¬nh bÃ y hiá»‡n chÆ°a kháº£ dá»¥ng Ä‘á»ƒ táº£i xuá»‘ng."
             }
-            Self::FeedbackUnavailable { .. } => "Cổng đánh giá hiện chưa khả dụng cho sự kiện này.",
+            Self::FeedbackUnavailable { .. } => "Cá»•ng Ä‘Ã¡nh giÃ¡ hiá»‡n chÆ°a kháº£ dá»¥ng cho sá»± kiá»‡n nÃ y.",
             Self::FeedbackWindowClosed => {
-                "Đã hết thời hạn gửi hoặc chỉnh sửa đánh giá cho sự kiện này."
+                "ÄÃ£ háº¿t thá»i háº¡n gá»i hoáº·c chá»‰nh sá»a Ä‘Ã¡nh giÃ¡ cho sá»± kiá»‡n nÃ y."
             }
             Self::ApprovalPriorityViolation { .. } => {
-                "Không thể duyệt vượt thứ tự ưu tiên khi còn ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt."
+                "KhÃ´ng thá»ƒ duyá»‡t vÆ°á»£t thá»© tá»± Æ°u tiÃªn khi cÃ²n á»©ng viÃªn há»£p lá»‡ ná»™p sá»›m hÆ¡n Ä‘ang chá» xÃ©t duyá»‡t."
             }
             Self::OverCapacityConfirmationRequired { .. } => {
-                "Số lượng đưa lên xét duyệt vượt quá số chỗ xem xét thường đang trống; cần xác nhận tường minh."
+                "Sá»‘ lÆ°á»£ng Ä‘Æ°a lÃªn xÃ©t duyá»‡t vÆ°á»£t quÃ¡ sá»‘ chá»— xem xÃ©t thÆ°á»ng Ä‘ang trá»‘ng; cáº§n xÃ¡c nháºn tÆ°á»ng minh."
             }
             Self::PendingBacklogLimitReached { .. } => {
-                "Số lượng đơn chờ xét duyệt đã chạm trần cho phép của sự kiện."
+                "Sá»‘ lÆ°á»£ng Ä‘Æ¡n chá» xÃ©t duyá»‡t Ä‘Ã£ cháº¡m tráº§n cho phÃ©p cá»§a sá»± kiá»‡n."
             }
             Self::CapacityExceedsVenueLimit { .. } => {
-                "Tổng sức chứa vượt quá giới hạn sức chứa vật lý của địa điểm."
+                "Tá»•ng sá»©c chá»©a vÆ°á»£t quÃ¡ giá»›i háº¡n sá»©c chá»©a váºt lÃ½ cá»§a Ä‘á»‹a Ä‘iá»ƒm."
             }
             Self::ExtraSlotAlreadyAllocated { .. } => {
-                "Ứng viên này đã được cấp suất bổ sung đang hoạt động cho sự kiện."
+                "á»¨ng viÃªn nÃ y Ä‘Ã£ Ä‘Æ°á»£c cáº¥p suáº¥t bá»• sung Ä‘ang hoáº¡t Ä‘á»™ng cho sá»± kiá»‡n."
             }
             Self::ExtraSlotIneligibleStatus { .. } => {
-                "Chỉ có thể cấp suất bổ sung cho ứng viên đang ở danh sách chờ hoặc đang chờ xét duyệt."
+                "Chá»‰ cÃ³ thá»ƒ cáº¥p suáº¥t bá»• sung cho á»©ng viÃªn Ä‘ang á»Ÿ danh sÃ¡ch chá» hoáº·c Ä‘ang chá» xÃ©t duyá»‡t."
             }
             Self::ExtraSlotNotRevocable { .. } => {
-                "Suất bổ sung không còn ở trạng thái cho phép thu hồi."
+                "Suáº¥t bá»• sung khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i cho phÃ©p thu há»“i."
             }
             Self::FileIntegrityMismatch => {
-                "Tệp tài liệu trên kho lưu trữ không còn khớp chữ ký toàn vẹn ban đầu. Vui lòng liên hệ Ban tổ chức hoặc tải lại tệp mới."
+                "Tá»‡p tÃ i liá»‡u trÃªn kho lÆ°u trá»¯ khÃ´ng cÃ²n khá»›p chá»¯ kÃ½ toÃ n váº¹n ban Ä‘áº§u. Vui lÃ²ng liÃªn há»‡ Ban tá»• chá»©c hoáº·c táº£i láº¡i tá»‡p má»›i."
             }
-            Self::UserNotActive => "Tài khoản người nhận hiện không ở trạng thái hoạt động.",
-            Self::AlreadyVerified => "Tài khoản này đã xác nhận email trước đó.",
+            Self::UserNotActive => "TÃ i khoáº£n ngÆ°á»i nháºn hiá»‡n khÃ´ng á»Ÿ tráº¡ng thÃ¡i hoáº¡t Ä‘á»™ng.",
+            Self::AlreadyVerified => "TÃ i khoáº£n nÃ y Ä‘Ã£ xÃ¡c nháºn email trÆ°á»›c Ä‘Ã³.",
             Self::UserEmailNotVerified => {
-                "Người nhận chưa xác nhận địa chỉ email nên chưa đủ điều kiện nhận loại email này."
+                "NgÆ°á»i nháºn chÆ°a xÃ¡c nháºn Ä‘á»‹a chá»‰ email nÃªn chÆ°a Ä‘á»§ Ä‘iá»u kiá»‡n nháºn loáº¡i email nÃ y."
             }
             Self::EmailOwnershipAlreadyProven => {
-                "Người dùng này đã xác minh quyền sở hữu hộp thư trước đó."
+                "NgÆ°á»i dÃ¹ng nÃ y Ä‘Ã£ xÃ¡c minh quyá»n sá»Ÿ há»¯u há»™p thÆ° trÆ°á»›c Ä‘Ã³."
             }
             Self::EmailOwnershipUnproven => {
-                "Chính sách hiện hành yêu cầu người nhận phải xác minh quyền sở hữu hộp thư trước khi gửi loại email này."
+                "ChÃnh sÃ¡ch hiá»‡n hÃ nh yÃªu cáº§u ngÆ°á»i nháºn pháº£i xÃ¡c minh quyá»n sá»Ÿ há»¯u há»™p thÆ° trÆ°á»›c khi gá»i loáº¡i email nÃ y."
             }
             Self::RecipientOptedOut => {
-                "Người nhận đã từ chối nhận thông báo sự kiện mới qua email."
+                "NgÆ°á»i nháºn Ä‘Ã£ tá»« chá»‘i nháºn thÃ´ng bÃ¡o sá»± kiá»‡n má»›i qua email."
             }
             Self::EventStatusMismatch => {
-                "Trạng thái hiện tại của sự kiện không phù hợp với loại email đã chọn."
+                "Tráº¡ng thÃ¡i hiá»‡n táº¡i cá»§a sá»± kiá»‡n khÃ´ng phÃ¹ há»£p vá»›i loáº¡i email Ä‘Ã£ chá»n."
             }
             Self::EventAlreadyStarted => {
-                "Sự kiện đã bắt đầu nên không thể gửi loại thông báo này."
+                "Sá»± kiá»‡n Ä‘Ã£ báº¯t Ä‘áº§u nÃªn khÃ´ng thá»ƒ gá»i loáº¡i thÃ´ng bÃ¡o nÃ y."
             }
             Self::ParticipationNotFound => {
-                "Người dùng chưa có bản ghi tham gia phù hợp cho sự kiện này."
+                "NgÆ°á»i dÃ¹ng chÆ°a cÃ³ báº£n ghi tham gia phÃ¹ há»£p cho sá»± kiá»‡n nÃ y."
             }
             Self::ParticipationStatusMismatch => {
-                "Trạng thái đăng ký hoặc đề xuất của người nhận không khớp với loại email đã chọn."
+                "Tráº¡ng thÃ¡i Ä‘Äƒng kÃ½ hoáº·c Ä‘á» xuáº¥t cá»§a ngÆ°á»i nháºn khÃ´ng khá»›p vá»›i loáº¡i email Ä‘Ã£ chá»n."
             }
             Self::FallbackNotUnavailable => {
-                "Bản ghi dự phòng của diễn giả không ở trạng thái không khả dụng."
+                "Báº£n ghi dá»± phÃ²ng cá»§a diá»…n giáº£ khÃ´ng á»Ÿ tráº¡ng thÃ¡i khÃ´ng kháº£ dá»¥ng."
             }
             Self::EmailAlreadyInFlight => {
-                "Email này đang nằm trong hàng đợi hoặc đang được gửi."
+                "Email nÃ y Ä‘ang náº±m trong hÃ ng Ä‘á»£i hoáº·c Ä‘ang Ä‘Æ°á»£c gá»i."
             }
             Self::OutboxAlreadyInFlight => {
-                "Đợt gửi thông báo sự kiện này đang nằm trong hàng đợi xử lý."
+                "Äá»£t gá»i thÃ´ng bÃ¡o sá»± kiá»‡n nÃ y Ä‘ang náº±m trong hÃ ng Ä‘á»£i xá» lÃ½."
             }
-            Self::RateLimited { .. } => "Bạn thao tác quá nhanh. Vui lòng thử lại sau.",
+            Self::RateLimited { .. } => "Báº¡n thao tÃ¡c quÃ¡ nhanh. Vui lÃ²ng thá» láº¡i sau.",
             Self::TooManyRequests { .. } => {
-                "Bạn thao tác quá nhanh. Vui lòng chờ một lát rồi thử lại."
+                "Báº¡n thao tÃ¡c quÃ¡ nhanh. Vui lÃ²ng chá» má»™t lÃ¡t rá»“i thá» láº¡i."
             }
             Self::ServiceUnavailableUploadRetired { .. } => {
-                "Không lưu được ảnh. Ảnh cũ vẫn giữ nguyên, bạn có thể thử lại ngay."
+                "KhÃ´ng lÆ°u Ä‘Æ°á»£c áº£nh. áº¢nh cÅ© váº«n giá»¯ nguyÃªn, báº¡n cÃ³ thá»ƒ thá» láº¡i ngay."
             }
             Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
-                "Dịch vụ tạm thời không khả dụng, vui lòng thử lại."
+                "Dá»‹ch vá»¥ táº¡m thá»i khÃ´ng kháº£ dá»¥ng, vui lÃ²ng thá» láº¡i."
             }
             Self::Internal(_) => "Internal Server Error",
         }
@@ -1177,35 +1177,35 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "reason",
             "length",
-            "Lý do tham dự phải từ 10 đến 1000 ký tự.",
+            "LÃ½ do tham dá»± pháº£i tá»« 10 Ä‘áº¿n 1000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_attendee_applications_note", || {
         AppError::validation(
             "review_note",
             "length",
-            "Ghi chú đánh giá phải từ 1 đến 1000 ký tự.",
+            "Ghi chÃº Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_account_verification_audits_reason", || {
         AppError::validation(
             "reason",
             "length",
-            "Lý do xác minh phải từ 1 đến 1000 ký tự.",
+            "LÃ½ do xÃ¡c minh pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_speaker_submissions_session_bounds", || {
         AppError::validation(
             "session_starts_at",
             "invalid_session_bounds",
-            "Khung giờ phiên trình bày không hợp lệ.",
+            "Khung giá» phiÃªn trÃ¬nh bÃ y khÃ´ng há»£p lá»‡.",
         )
     }),
     ("23514", "ck_speaker_submissions_session_room_len", || {
         AppError::validation(
             "session_room",
             "length",
-            "Tên phòng/khung chương trình phải từ 1 đến 120 ký tự.",
+            "TÃªn phÃ²ng/khung chÆ°Æ¡ng trÃ¬nh pháº£i tá»« 1 Ä‘áº¿n 120 kÃ½ tá»±.",
         )
     }),
     (
@@ -1215,7 +1215,7 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             AppError::validation(
                 "display_order",
                 "out_of_range",
-                "Thứ tự hiển thị phải từ 0 đến 10000.",
+                "Thá»© tá»± hiá»ƒn thá»‹ pháº£i tá»« 0 Ä‘áº¿n 10000.",
             )
         },
     ),
@@ -1223,63 +1223,63 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "overall_rating",
             "out_of_range",
-            "Mức đánh giá phải từ 1 đến 5 sao.",
+            "Má»©c Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 5 sao.",
         )
     }),
     ("23514", "ck_event_feedbacks_comment", || {
         AppError::validation(
             "comment",
             "length",
-            "Nhận xét sự kiện phải từ 1 đến 2000 ký tự.",
+            "Nháºn xÃ©t sá»± kiá»‡n pháº£i tá»« 1 Ä‘áº¿n 2000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_speaker_session_feedbacks_rating", || {
         AppError::validation(
             "rating",
             "out_of_range",
-            "Mức đánh giá phải từ 1 đến 5 sao.",
+            "Má»©c Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 5 sao.",
         )
     }),
     ("23514", "ck_speaker_session_feedbacks_comment", || {
         AppError::validation(
             "comment",
             "length",
-            "Nhận xét phiên trình bày phải từ 1 đến 1000 ký tự.",
+            "Nháºn xÃ©t phiÃªn trÃ¬nh bÃ y pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_events_venue_capacity_limit", || {
         AppError::validation(
             "venue_capacity_limit",
             "below_capacity",
-            "Giới hạn sức chứa phòng không được nhỏ hơn số lượng mục tiêu.",
+            "Giá»›i háº¡n sá»©c chá»©a phÃ²ng khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ lÆ°á»£ng má»¥c tiÃªu.",
         )
     }),
     ("23514", "ck_events_venue_capacity_limit_range", || {
         AppError::validation(
             "venue_capacity_limit",
             "range",
-            "Giới hạn sức chứa phòng phải từ 1 đến 100000.",
+            "Giá»›i háº¡n sá»©c chá»©a phÃ²ng pháº£i tá»« 1 Ä‘áº¿n 100000.",
         )
     }),
     ("23514", "ck_events_registration_window", || {
         AppError::validation(
             "registration_opens_at",
             "not_before_registration_closes_at",
-            "Thời điểm mở đăng ký phải trước thời điểm đóng đăng ký.",
+            "Thá»i Ä‘iá»ƒm má»Ÿ Ä‘Äƒng kÃ½ pháº£i trÆ°á»›c thá»i Ä‘iá»ƒm Ä‘Ã³ng Ä‘Äƒng kÃ½.",
         )
     }),
     ("23514", "ck_events_speaker_deadline_order", || {
         AppError::validation(
             "speaker_application_closes_at",
             "after_registration_closes_at",
-            "Hạn nhận đề xuất diễn giả không được sau hạn đóng đăng ký tham dự.",
+            "Háº¡n nháºn Ä‘á» xuáº¥t diá»…n giáº£ khÃ´ng Ä‘Æ°á»£c sau háº¡n Ä‘Ã³ng Ä‘Äƒng kÃ½ tham dá»±.",
         )
     }),
     ("23514", "ck_events_selection_criteria_note", || {
         AppError::validation(
             "selection_criteria_note",
             "length",
-            "Ghi chú tiêu chí chọn phải tối đa 2000 ký tự.",
+            "Ghi chÃº tiÃªu chÃ chá»n pháº£i tá»‘i Ä‘a 2000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_events_general_registered_nonneg", || {
@@ -1298,11 +1298,15 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "private_notes",
             "length",
-            "Ghi chú riêng phải tối đa 4000 ký tự.",
+            "Ghi chÃº riÃªng pháº£i tá»‘i Ä‘a 4000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_event_participations_cancel_reason", || {
-        AppError::validation("reason", "length", "Lý do hủy phải từ 1 đến 500 ký tự.")
+        AppError::validation(
+            "reason",
+            "length",
+            "LÃ½ do há»§y pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+        )
     }),
     (
         "23514",
@@ -1344,28 +1348,28 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "occupation_status",
             "invalid",
-            "Tình trạng nghề nghiệp phải là sinh viên hoặc đi làm.",
+            "TÃ¬nh tráº¡ng nghá» nghiá»‡p pháº£i lÃ  sinh viÃªn hoáº·c Ä‘i lÃ m.",
         )
     }),
     ("23514", "ck_users_cloud_experience_band", || {
         AppError::validation(
             "cloud_experience_band",
             "invalid",
-            "Số năm kinh nghiệm cloud không hợp lệ.",
+            "Sá»‘ nÄƒm kinh nghiá»‡m cloud khÃ´ng há»£p lá»‡.",
         )
     }),
     ("23514", "ck_users_linkedin_url", || {
         AppError::validation(
             "linkedin_url",
             "invalid_url",
-            "Liên kết LinkedIn phải là địa chỉ https hợp lệ.",
+            "LiÃªn káº¿t LinkedIn pháº£i lÃ  Ä‘á»‹a chá»‰ https há»£p lá»‡.",
         )
     }),
     ("23514", "ck_users_facebook_url", || {
         AppError::validation(
             "facebook_url",
             "invalid_url",
-            "Liên kết Facebook phải là địa chỉ https hợp lệ.",
+            "LiÃªn káº¿t Facebook pháº£i lÃ  Ä‘á»‹a chá»‰ https há»£p lá»‡.",
         )
     }),
     ("23505", "uq_extra_slot_active_participation", || {
@@ -1387,56 +1391,56 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "override_reason",
             "length",
-            "Lý do vượt thứ tự phải từ 1 đến 500 ký tự.",
+            "LÃ½ do vÆ°á»£t thá»© tá»± pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_speaker_submission_fallbacks_reason", || {
         AppError::validation(
             "attendee_fallback_reason",
             "length",
-            "Lý do tham dự dự phòng phải từ 10 đến 1000 ký tự.",
+            "LÃ½ do tham dá»± dá»± phÃ²ng pháº£i tá»« 10 Ä‘áº¿n 1000 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_extra_slot_grant_reason", || {
         AppError::validation(
             "grant_reason",
             "length",
-            "Lý do cấp suất bổ sung phải từ 1 đến 500 ký tự.",
+            "LÃ½ do cáº¥p suáº¥t bá»• sung pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_extra_slot_fifo_override", || {
         AppError::validation(
             "fifo_override_reason",
             "length",
-            "Lý do vượt thứ tự danh sách chờ phải từ 1 đến 500 ký tự.",
+            "LÃ½ do vÆ°á»£t thá»© tá»± danh sÃ¡ch chá» pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_extra_slot_revoke_metadata", || {
         AppError::validation(
             "reason",
             "length",
-            "Lý do thu hồi suất bổ sung phải từ 1 đến 500 ký tự.",
+            "LÃ½ do thu há»“i suáº¥t bá»• sung pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_event_capacity_audits_reason", || {
         AppError::validation(
             "reason",
             "length",
-            "Lý do điều chỉnh sức chứa phải từ 1 đến 500 ký tự.",
+            "LÃ½ do Ä‘iá»u chá»‰nh sá»©c chá»©a pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_approval_priority_audits_reason", || {
         AppError::validation(
             "override_reason",
             "length",
-            "Lý do vượt thứ tự ưu tiên duyệt phải từ 1 đến 500 ký tự.",
+            "LÃ½ do vÆ°á»£t thá»© tá»± Æ°u tiÃªn duyá»‡t pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_aa_approval_override_consistency", || {
         AppError::validation(
             "override_reason",
             "length",
-            "Lý do vượt thứ tự ưu tiên duyệt phải từ 1 đến 500 ký tự.",
+            "LÃ½ do vÆ°á»£t thá»© tá»± Æ°u tiÃªn duyá»‡t pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
         )
     }),
     ("23514", "ck_events_registered_count_total", || {
@@ -2175,7 +2179,7 @@ mod tests {
         assert_eq!(detail.error.as_deref(), Some("last_admin_protected"));
         assert_eq!(
             detail.description.as_deref(),
-            Some("Không thể hạ vai trò của Admin hoạt động cuối cùng.")
+            Some("KhÃ´ng thá»ƒ háº¡ vai trÃ² cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng.")
         );
         assert!(detail.errors.is_none());
     }

@@ -14,7 +14,7 @@ vi.mock('../api', async (importOriginal) => {
 
 const mockedApiFetch = vi.mocked(apiFetch);
 
-function makeEvent(id: string, title = `Sự kiện ${id}`): EventSummaryView {
+function makeEvent(id: string, title = `Event ${id}`): EventSummaryView {
   return {
     id,
     title,
@@ -192,7 +192,7 @@ describe('fetchCalendarEvents', () => {
 
     await expect(
       fetchCalendarEvents(defaultRange, defaultFilters, controller.signal),
-    ).rejects.toThrow('Danh sách sự kiện đã thay đổi. Vui lòng tải lại.');
+    ).rejects.toThrow('The event list changed. Reload and try again.');
   });
 
   it('rejects instead of returning partial results when page 2 fails', async () => {
@@ -257,7 +257,7 @@ describe('fetchCalendarEvents', () => {
 
     await expect(
       fetchCalendarEvents(defaultRange, defaultFilters, controller.signal),
-    ).rejects.toThrow('Danh sách sự kiện đã thay đổi. Vui lòng tải lại.');
+    ).rejects.toThrow('The event list changed. Reload and try again.');
   });
 
   it('rejects duplicate event IDs across pages', async () => {
@@ -276,7 +276,7 @@ describe('fetchCalendarEvents', () => {
 
     await expect(
       fetchCalendarEvents(defaultRange, defaultFilters, controller.signal),
-    ).rejects.toThrow('Danh sách sự kiện đã thay đổi. Vui lòng tải lại.');
+    ).rejects.toThrow('The event list changed. Reload and try again.');
   });
 
   it('rejects immediately on page 1 when total_items > 5000 or total_pages > 50 without further fetches', async () => {
@@ -290,7 +290,7 @@ describe('fetchCalendarEvents', () => {
 
     await expect(
       fetchCalendarEvents(defaultRange, defaultFilters, controller.signal),
-    ).rejects.toThrow('Có quá nhiều sự kiện trong khoảng này. Hãy thêm bộ lọc.');
+    ).rejects.toThrow('There are too many events in this range. Add a filter.');
     expect(mockedApiFetch).toHaveBeenCalledTimes(1);
 
     mockedApiFetch.mockResolvedValueOnce({
@@ -300,7 +300,7 @@ describe('fetchCalendarEvents', () => {
 
     await expect(
       fetchCalendarEvents(defaultRange, defaultFilters, controller.signal),
-    ).rejects.toThrow('Có quá nhiều sự kiện trong khoảng này. Hãy thêm bộ lọc.');
+    ).rejects.toThrow('There are too many events in this range. Add a filter.');
     expect(mockedApiFetch).toHaveBeenCalledTimes(2);
   });
 
@@ -320,7 +320,7 @@ describe('fetchCalendarEvents', () => {
 
     await expect(
       fetchCalendarEvents(defaultRange, defaultFilters, controller.signal),
-    ).rejects.toThrow('Danh sách sự kiện đã thay đổi. Vui lòng tải lại.');
+    ).rejects.toThrow('The event list changed. Reload and try again.');
   });
 
   it('allows exactly 5000 items across 50 pages', async () => {

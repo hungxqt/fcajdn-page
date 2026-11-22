@@ -155,7 +155,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
             if (!mountedRef.current) return 'pending_reconcile';
             setUnresolvedAttemptId(attemptId);
             setPhase('needs_reconciliation');
-            setErrorMsg('Không thể đồng bộ trạng thái tài khoản. Vui lòng bấm Kiểm tra lại.');
+            setErrorMsg('Could not sync account status. Select Check again.');
             return 'pending_reconcile';
           }
           try {
@@ -188,8 +188,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(false);
           setSuccessMsg(
             options?.fromCancel
-              ? 'Ảnh đại diện đã kịp hoàn tất lưu trước khi hủy.'
-              : 'Ảnh đại diện từ lần tải trước đã hoàn tất lưu thành công.',
+              ? 'The profile photo finished saving before cancellation.'
+              : 'The profile photo from the previous upload was saved.',
           );
           return 'committed';
         }
@@ -202,8 +202,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(Boolean(selectedFile));
           setInfoMsg(
             options?.fromCancel
-              ? 'Đã hủy lần tải ảnh.'
-              : 'Lần tải ảnh trước đã kết thúc. Bạn có thể chọn hoặc lưu ảnh mới.',
+              ? 'Photo upload canceled.'
+              : 'The previous photo upload has ended. You can choose or save a new photo.',
           );
           return 'resolved';
         }
@@ -224,8 +224,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(Boolean(selectedFile));
           setInfoMsg(
             options?.fromCancel
-              ? 'Đã hủy lần tải ảnh.'
-              : 'Đã dọn lần tải ảnh dở dang trước đó. Bạn có thể tải ảnh mới.',
+              ? 'Photo upload canceled.'
+              : 'The incomplete photo upload was cleared. You can upload a new photo.',
           );
           return 'resolved';
         } catch (abandonErr) {
@@ -239,7 +239,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               resetLocalSelection();
               setPhase('idle');
               setCanImmediateRetry(false);
-              setSuccessMsg('Ảnh đại diện đã hoàn tất lưu thành công.');
+              setSuccessMsg('Profile photo saved.');
               return 'committed';
             }
             if (abandonErr.status === 412 || abandonErr.code === 'avatar_version_conflict') {
@@ -249,7 +249,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               setUnresolvedAttemptId(attemptId);
               setPhase('needs_reconciliation');
               setErrorMsg(
-                'Không thể đồng bộ phiên bản ảnh đại diện sau 2 lần kiểm tra. Vui lòng bấm Kiểm tra lại.',
+                'Could not sync the profile photo version after two checks. Select Check again.',
               );
               return 'pending_reconcile';
             }
@@ -385,7 +385,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setUnresolvedAttemptId(null);
           applyStatusSnapshot(abandonRes);
           setPhase('idle');
-          setInfoMsg('Đã hủy tải ảnh lên.');
+          setInfoMsg('Photo upload canceled.');
         } catch (abandonErr) {
           if (!mountedRef.current) return;
           if (abandonErr instanceof ApiError) {
@@ -396,7 +396,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               if (!mountedRef.current) return;
               resetLocalSelection();
               setPhase('idle');
-              setSuccessMsg('Ảnh đã kịp lưu hoàn tất trước khi hủy.');
+              setSuccessMsg('The photo finished saving before cancellation.');
               return;
             }
             if (abandonErr.status === 412 || abandonErr.code === 'avatar_version_conflict') {
@@ -421,7 +421,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       resetLocalSelection();
       setPhase('idle');
       setProgress(0);
-      setSuccessMsg('Cập nhật ảnh đại diện thành công.');
+      setSuccessMsg('Profile photo updated.');
       return;
     }
 
@@ -463,7 +463,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       setPhase('conflict_412');
       setProgress(0);
       setErrorMsg(
-        'Ảnh đại diện vừa thay đổi ở nơi khác. Hệ thống đã tải trạng thái mới nhất — vui lòng kiểm tra và bấm Lưu ảnh lại nếu bạn vẫn muốn thay thế.',
+        'The profile photo was changed elsewhere. We loaded the latest version. Review it and select Save photo again if you still want to replace it.',
       );
       return;
     }
@@ -478,7 +478,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       setPhase('idle');
       setProgress(0);
       setOtherPendingAttempt(outcome.pendingUpload);
-      setErrorMsg('Đang có một lần tải ảnh chưa hoàn tất từ phiên hoặc tab khác.');
+      setErrorMsg('A photo upload from another session or tab is still incomplete.');
       return;
     }
 
@@ -534,7 +534,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       if (!mountedRef.current) return;
       applyStatusSnapshot(res);
       setOtherPendingAttempt(null);
-      setInfoMsg('Đã hủy lần tải ảnh đang chờ. Bạn có thể thử lưu ảnh lại ngay.');
+      setInfoMsg('Pending photo upload canceled. You can try saving the photo again now.');
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ApiError) {
@@ -542,7 +542,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           await refreshUser();
           if (!mountedRef.current) return;
           setOtherPendingAttempt(null);
-          setInfoMsg('Lần tải ảnh đang chờ đã hoàn tất lưu trước đó.');
+          setInfoMsg('The pending photo upload was already saved.');
           return;
         }
         if (err.status === 412 || err.code === 'avatar_version_conflict') {
@@ -550,7 +550,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           if (!mountedRef.current) return;
           setOtherPendingAttempt(null);
           setErrorMsg(
-            'Trạng thái ảnh đại diện vừa thay đổi. Hệ thống đã đồng bộ lại — vui lòng thử lại.',
+            'The profile photo changed. We synced the latest version. Try again.',
           );
           return;
         }
@@ -577,7 +577,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       setUserDirectly(updated);
       resetLocalSelection();
       setPhase('idle');
-      setSuccessMsg('Đã xóa ảnh đại diện.');
+      setSuccessMsg('Profile photo deleted.');
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ApiError && (err.status === 412 || err.code === 'avatar_version_conflict')) {
@@ -585,12 +585,12 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         if (!mountedRef.current) return;
         if (latest && !latest.avatar) {
           setPhase('idle');
-          setInfoMsg('Ảnh đại diện đã được gỡ trước đó.');
+          setInfoMsg('The profile photo was already removed.');
           return;
         }
         setPhase('conflict_412');
         setErrorMsg(
-          'Ảnh đại diện vừa thay đổi ở phiên khác. Vui lòng kiểm tra ảnh hiện tại và xác nhận lại nếu bạn vẫn muốn xóa.',
+          'The profile photo was changed in another session. Review the current photo and confirm again if you still want to delete it.',
         );
         return;
       }
@@ -601,15 +601,15 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
 
   const statusText =
     phase === 'uploading'
-      ? `Đang tải ảnh lên (${progress}%)...`
+      ? `Uploading photo (${progress}%)...`
       : phase === 'processing'
-        ? 'Đang xử lý ảnh...'
+        ? 'Processing photo...'
         : phase === 'reconciling'
-          ? 'Đang kiểm tra trạng thái lần tải ảnh...'
+          ? 'Checking photo upload status...'
           : phase === 'cancelling'
-            ? 'Đang hủy lần tải ảnh...'
+            ? 'Canceling photo upload...'
             : phase === 'removing'
-              ? 'Đang xóa ảnh đại diện...'
+              ? 'Deleting profile photo...'
               : null;
 
   const describedByIds = ['avatar-file-hint'];

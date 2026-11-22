@@ -240,7 +240,9 @@ fn new_event() -> NewEvent {
         },
         capacity: 10,
         venue_capacity_limit: None,
+        registration_opens_at: None,
         registration_closes_at: None,
+        selection_criteria_note: None,
         cancellation_deadline: None,
         speaker_id: None,
     }

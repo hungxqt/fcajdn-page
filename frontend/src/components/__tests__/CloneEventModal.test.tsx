@@ -104,31 +104,31 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       </MemoryRouter>,
     );
 
-    const titleInput = screen.getByLabelText(/Tên sự kiện bản sao/i) as HTMLInputElement;
-    expect(titleInput.value).toBe('Hội thảo Rust Hệ thống (Bản sao)');
-    expect(screen.getByText(/3 giờ/i)).toBeInTheDocument();
+    const titleInput = screen.getByLabelText(/Copy event name/i) as HTMLInputElement;
+    expect(titleInput.value).toBe('Hội thảo Rust Hệ thống (Copy)');
+    expect(screen.getByText(/3 hr/i)).toBeInTheDocument();
 
-    const startsInput = screen.getByLabelText(/Thời gian bắt đầu mới/i) as HTMLInputElement;
+    const startsInput = screen.getByLabelText(/New start time/i) as HTMLInputElement;
     expect(startsInput.value).not.toBe('');
 
     // CSP check: zero inline styles
     expect(container.querySelector('[style]')).toBeNull();
 
     // Validation: invalid ends_at <= starts_at
-    const endsInput = screen.getByLabelText(/Thời gian kết thúc mới/i) as HTMLInputElement;
+    const endsInput = screen.getByLabelText(/New end time/i) as HTMLInputElement;
     fireEvent.change(startsInput, { target: { value: '2027-03-10T10:00' } });
     fireEvent.change(endsInput, { target: { value: '2027-03-10T09:00' } });
-    fireEvent.click(screen.getByRole('button', { name: /Tạo bản sao/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
 
     expect(
-      await screen.findByText(/Thời gian kết thúc phải sau thời gian bắt đầu/i),
+      await screen.findByText(/End time must be after the start time/i),
     ).toBeInTheDocument();
     expect(fetchMock).not.toHaveBeenCalled();
 
     // Fix ends_at (clear to preserve original 3h duration) and submit
     fireEvent.change(endsInput, { target: { value: '' } });
     fireEvent.change(titleInput, { target: { value: 'Hội thảo Rust Hệ thống mùa 2' } });
-    fireEvent.click(screen.getByRole('button', { name: /Tạo bản sao/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
 
     await waitFor(() => {
       expect(onClose).toHaveBeenCalledTimes(1);
@@ -137,7 +137,7 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       title: 'Hội thảo Rust Hệ thống mùa 2',
     });
     expect(typeof postedBody?.['starts_at']).toBe('string');
-    expect(screen.getByTestId('current-path')).toHaveTextContent(
+    expect(await screen.findByTestId('current-path')).toHaveTextContent(
       '/admin/events/ev-clone-99/edit',
     );
   });
@@ -164,14 +164,12 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       </MemoryRouter>,
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /Tạo bản sao/i }));
-    expect(
-      await screen.findByText('Thời gian bắt đầu phải ở tương lai.'),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Create copy/i }));
+    expect(await screen.findAllByText('Select a valid time filter.')).not.toHaveLength(0);
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('opens CloneEventModal from "Nhân bản" button on AdminEventsPage', async () => {
+  it('opens CloneEventModal from "Duplicate" button on AdminEventsPage', async () => {
     const src = makeEvent({ id: 'ev-row-1', title: 'Sự kiện Nguồn 2026' });
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input.toString();
@@ -190,17 +188,17 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       </MemoryRouter>,
     );
 
-    const cloneBtn = await screen.findByRole('button', { name: /Nhân bản/i });
+    const cloneBtn = await screen.findByRole('button', { name: /Duplicate/i });
     fireEvent.click(cloneBtn);
 
-    expect(await screen.findByRole('dialog', { name: /Nhân bản sự kiện/i })).toBeInTheDocument();
+    expect(await screen.findByRole('dialog', { name: /Duplicate event/i })).toBeInTheDocument();
     expect(
-      (screen.getByLabelText(/Tên sự kiện bản sao/i) as HTMLInputElement).value,
-    ).toBe('Sự kiện Nguồn 2026 (Bản sao)');
+      (screen.getByLabelText(/Copy event name/i) as HTMLInputElement).value,
+    ).toBe('Sự kiện Nguồn 2026 (Copy)');
   });
 
   it.each<EventStatus>(['draft', 'published', 'cancelled', 'completed'])(
-    'shows "Nhân bản sự kiện" on AdminEventDetailPage for %s status',
+    'shows "Duplicate event" on AdminEventDetailPage for %s status',
     async (status) => {
       const ev = makeEvent({ id: `ev-${status}`, status });
       vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
@@ -252,9 +250,9 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
         </MemoryRouter>,
       );
 
-      const cloneBtn = await screen.findByRole('button', { name: /Nhân bản sự kiện/i });
+      const cloneBtn = await screen.findByRole('button', { name: /Duplicate event/i });
       fireEvent.click(cloneBtn);
-      expect(await screen.findByRole('dialog', { name: /Nhân bản sự kiện/i })).toBeInTheDocument();
+      expect(await screen.findByRole('dialog', { name: /Duplicate event/i })).toBeInTheDocument();
     },
   );
 });

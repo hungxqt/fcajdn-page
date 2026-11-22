@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { AlertTriangle, CheckCircle2, RotateCw } from 'lucide-react';
-import { Alert } from '../../components/ui/Alert';
-import { Button } from '../../components/ui/Button';
-import { Badge, Card } from '../../components/ui/Card';
-import { LoadingState } from '../../components/ui/Feedback';
-import { getAdminOpsHealth } from '../../lib/api';
-import { getFriendlyErrorMessage } from '../../lib/errors';
-import { formatEventDateTime } from '../../lib/format';
-import type { AdminOpsHealthView } from '../../types/api';
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { AlertTriangle, CheckCircle2, RotateCw } from "lucide-react";
+import { Alert } from "../../components/ui/Alert";
+import { buttonVariants, Button } from "../../components/ui/Button";
+import { Badge, Card } from "../../components/ui/Card";
+import { LoadingState } from "../../components/ui/Feedback";
+import { getAdminOpsHealth } from "../../lib/api";
+import { getFriendlyErrorMessage } from "../../lib/errors";
+import { formatEventDateTime } from "../../lib/format";
+import type { AdminOpsHealthView } from "../../types/api";
 
 interface BreachMeta {
   title: string;
@@ -19,160 +19,182 @@ interface BreachMeta {
 
 const BREACH_METADATA: Record<string, BreachMeta> = {
   outbox_failed_gt_0: {
-    title: 'Outbox có bản ghi thất bại',
-    description: 'Một hoặc nhiều sự kiện outbox không thể phân phát xuống hàng đợi email.',
-    linkTo: '/admin/notifications',
-    linkLabel: 'Kiểm tra giám sát email',
+    title: "Outbox has failed records",
+    description:
+      "One or more outbox events could not be delivered to the email queue.",
+    linkTo: "/admin/notifications",
+    linkLabel: "Check email monitoring",
   },
   outbox_oldest_unfinished_age_gt_threshold: {
-    title: 'Outbox xử lý chậm bất thường',
-    description: 'Có sự kiện outbox chưa hoàn tất vượt quá ngưỡng thời gian chờ.',
-    linkTo: '/admin/notifications',
-    linkLabel: 'Xem nhật ký email',
+    title: "Outbox processing is unusually slow",
+    description:
+      "Some outbox events have not finished within the wait threshold.",
+    linkTo: "/admin/notifications",
+    linkLabel: "View email log",
   },
   outbox_expired_leases_5m_gt_0: {
-    title: 'Outbox hết hạn lease worker',
-    description: 'Worker xử lý outbox có thể đã dừng giữa chừng trong 5 phút gần đây.',
-    linkTo: '/admin/notifications',
-    linkLabel: 'Xem giám sát email',
+    title: "Outbox worker lease expired",
+    description:
+      "The outbox worker may have stopped partway through in the last 5 minutes.",
+    linkTo: "/admin/notifications",
+    linkLabel: "View email monitoring",
   },
   email_failed_1h_gt_5pct: {
-    title: 'Tỷ lệ gửi email lỗi vượt ngưỡng 5% (1h)',
-    description: 'Kiểm tra cấu hình SMTP và danh sách email thất bại để gửi lại.',
-    linkTo: '/admin/notifications?status=failed',
-    linkLabel: 'Xem email thất bại',
+    title: "Email failure rate is above 5% (1h)",
+    description:
+      "Check the SMTP configuration and the failed email list to resend.",
+    linkTo: "/admin/notifications?status=failed",
+    linkLabel: "View failed emails",
   },
   email_pending_stale_1h_gt_0: {
-    title: 'Có email chờ gửi tồn đọng trên 1 giờ',
-    description: 'Hàng đợi gửi email có bản ghi bị kẹt ở trạng thái chờ quá 1 giờ.',
-    linkTo: '/admin/notifications?status=pending',
-    linkLabel: 'Xem email đang chờ',
+    title: "Emails have been pending for over 1 hour",
+    description:
+      "The email queue has records stuck in pending for more than 1 hour.",
+    linkTo: "/admin/notifications?status=pending",
+    linkLabel: "View pending emails",
   },
   email_expired_leases_5m_gt_0: {
-    title: 'Worker gửi email hết hạn lease',
-    description: 'Phát hiện tác vụ gửi email hết hạn lease trong 5 phút gần nhất.',
-    linkTo: '/admin/notifications?status=sending',
-    linkLabel: 'Xem email đang gửi',
+    title: "Email sending worker lease expired",
+    description:
+      "An email sending task with an expired lease was found in the last 5 minutes.",
+    linkTo: "/admin/notifications?status=sending",
+    linkLabel: "View emails being sent",
   },
   queue_backlog_5m_gt_0: {
-    title: 'Hàng đợi nền tồn đọng trên 5 phút',
-    description: 'Các tác vụ nền trong pg_loco_queue đang chờ xử lý quá 5 phút.',
-    linkTo: '/admin/notifications',
-    linkLabel: 'Kiểm tra hàng đợi',
+    title: "Background queue backlog over 5 minutes",
+    description:
+      "Background tasks in pg_loco_queue have been waiting more than 5 minutes.",
+    linkTo: "/admin/notifications",
+    linkLabel: "Check queue",
   },
   queue_failed_1h_gt_0: {
-    title: 'Hàng đợi nền có tác vụ lỗi (1h)',
-    description: 'Có công việc nền thất bại trong 1 giờ qua.',
-    linkTo: '/admin/notifications?status=failed',
-    linkLabel: 'Kiểm tra email thất bại',
+    title: "Background queue has failed tasks (1h)",
+    description: "Background jobs failed in the past hour.",
+    linkTo: "/admin/notifications?status=failed",
+    linkLabel: "Check failed emails",
   },
   queue_table_missing: {
-    title: 'Thiếu bảng hàng đợi pg_loco_queue',
-    description: 'Không tìm thấy hoặc không thể đọc bảng hàng đợi nền.',
-    linkTo: '/admin/events',
-    linkLabel: 'Quay lại sự kiện',
+    title: "Queue table pg_loco_queue is missing",
+    description: "The background queue table could not be found or read.",
+    linkTo: "/admin/events",
+    linkLabel: "Back to events",
   },
   registration_counter_drift_gt_0: {
-    title: 'Lệch bộ đếm người tham dự (registered_count)',
-    description: 'Số registered_count trên sự kiện không khớp số bản ghi đã xác nhận.',
-    linkTo: '/admin/events',
-    linkLabel: 'Kiểm tra sự kiện',
+    title: "Attendee counter mismatch (registered_count)",
+    description:
+      "registered_count on the event does not match the number of confirmed records.",
+    linkTo: "/admin/events",
+    linkLabel: "Check event",
   },
   approved_speaker_count_drift_gt_0: {
-    title: 'Lệch bộ đếm diễn giả (approved_speaker_count)',
-    description: 'Số approved_speaker_count trên sự kiện không khớp số diễn giả đã duyệt.',
-    linkTo: '/admin/review',
-    linkLabel: 'Kiểm tra diễn giả',
+    title: "Speaker counter mismatch (approved_speaker_count)",
+    description:
+      "approved_speaker_count on the event does not match the number of approved speakers.",
+    linkTo: "/admin/review",
+    linkLabel: "Check speakers",
   },
   published_without_outbox_gt_0: {
-    title: 'Sự kiện công bố thiếu outbox thông báo',
-    description: 'Có sự kiện đang mở chưa có sự kiện outbox event.published tương ứng.',
-    linkTo: '/admin/events',
-    linkLabel: 'Kiểm tra sự kiện',
+    title: "Published event missing notification outbox",
+    description:
+      "A published event has no matching event.published outbox event.",
+    linkTo: "/admin/events",
+    linkLabel: "Check event",
   },
   attendee_without_application_gt_0: {
-    title: 'Tham dự viên thiếu hồ sơ đơn đăng ký',
-    description: 'Phát hiện bản ghi tham dự thiếu dòng attendee_applications đi kèm.',
-    linkTo: '/admin/registrations',
-    linkLabel: 'Mở hàng chờ tham dự',
+    title: "Attendee missing registration application record",
+    description:
+      "An attendance record is missing its attendee_applications row.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Open attendee queue",
   },
   attendee_decision_mismatch_gt_0: {
-    title: 'Trạng thái tham dự lệch quyết định duyệt',
-    description: 'Trạng thái event_participations không khớp kết quả xét duyệt.',
-    linkTo: '/admin/registrations',
-    linkLabel: 'Mở hàng chờ tham dự',
+    title: "Attendance status does not match approval decision",
+    description:
+      "event_participations status does not match the review outcome.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Open attendee queue",
   },
   attendee_self_review_gt_0: {
-    title: 'Phát hiện tự xét duyệt đơn tham dự',
-    description: 'Có bản ghi có actor xét duyệt trùng với người nộp đơn.',
-    linkTo: '/admin/audit-logs',
-    linkLabel: 'Xem nhật ký quản trị',
+    title: "Self-approved attendance application detected",
+    description: "A record has a reviewer who is the same as the applicant.",
+    linkTo: "/admin/audit-logs",
+    linkLabel: "View audit log",
   },
   active_participation_duplicates_gt_0: {
-    title: 'Trùng lặp tham gia đang hoạt động',
-    description: 'Phát hiện người dùng có nhiều hơn một bản ghi tham gia hoạt động trên cùng sự kiện.',
-    linkTo: '/admin/registrations',
-    linkLabel: 'Kiểm tra đăng ký',
+    title: "Duplicate active participation",
+    description:
+      "A user has more than one active participation record for the same event.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Check registrations",
   },
   waitlisted_with_active_conflict_gt_0: {
-    title: 'Danh sách chờ xung đột bản ghi hoạt động',
-    description: 'Có bản ghi waitlisted trùng người dùng với bản ghi hoạt động khác trên cùng sự kiện.',
-    linkTo: '/admin/waitlist',
-    linkLabel: 'Mở danh sách chờ',
+    title: "Waitlist conflicts with an active record",
+    description:
+      "A waitlisted record overlaps with another active record for the same user and event.",
+    linkTo: "/admin/waitlist",
+    linkLabel: "Open waitlist",
   },
   waitlisted_without_application_gt_0: {
-    title: 'Danh sách chờ thiếu hồ sơ hoặc mốc thời gian',
-    description: 'Phát hiện dòng waitlisted thiếu attendee_applications hoặc waitlisted_at.',
-    linkTo: '/admin/waitlist',
-    linkLabel: 'Mở danh sách chờ',
+    title: "Waitlist missing application or timestamp",
+    description:
+      "A waitlisted row is missing attendee_applications or waitlisted_at.",
+    linkTo: "/admin/waitlist",
+    linkLabel: "Open waitlist",
   },
   orphan_requested_fallbacks_gt_0: {
-    title: 'Dự phòng tham dự bị treo (orphan fallback)',
-    description: 'Có yêu cầu dự phòng còn ở trạng thái requested dù đề xuất diễn giả đã kết thúc.',
-    linkTo: '/admin/review',
-    linkLabel: 'Kiểm tra đề xuất diễn giả',
+    title: "Stuck attendee fallback (orphan fallback)",
+    description:
+      "A fallback request is still in requested status although the speaker proposal has ended.",
+    linkTo: "/admin/review",
+    linkLabel: "Check speaker proposals",
   },
   activated_fallback_mismatch_gt_0: {
-    title: 'Sai lệch liên kết dự phòng đã kích hoạt',
-    description: 'Bản ghi fallback đã kích hoạt nhưng thiếu liên kết attendee_applications khớp.',
-    linkTo: '/admin/registrations',
-    linkLabel: 'Kiểm tra đăng ký',
+    title: "Activated fallback link mismatch",
+    description:
+      "An activated fallback record is missing its matching attendee_applications link.",
+    linkTo: "/admin/registrations",
+    linkLabel: "Check registrations",
   },
   submission_files_stale_pending_gt_0: {
-    title: 'Tệp slide pending quá hạn chưa dọn',
-    description: 'Có tệp slide ở trạng thái pending quá thời hạn tải lên + ân hạn.',
-    linkTo: '/admin/review',
-    linkLabel: 'Kiểm tra đề xuất',
+    title: "Overdue pending slide file not cleaned up",
+    description:
+      "A slide file in pending status is past the upload deadline plus grace period.",
+    linkTo: "/admin/review",
+    linkLabel: "Check proposals",
   },
   submission_files_unpurged_24h_gt_0: {
-    title: 'Tệp slide đã thu hồi chưa xóa khỏi lưu trữ (>24h)',
-    description: 'Tệp slide hết hạn/xóa quá 24 giờ vẫn chưa được xóa vật lý trên S3.',
-    linkTo: '/admin/review',
-    linkLabel: 'Kiểm tra đề xuất',
+    title: "Revoked slide file not removed from storage (>24h)",
+    description:
+      "A slide file expired or deleted over 24 hours ago has not been physically removed from S3.",
+    linkTo: "/admin/review",
+    linkLabel: "Check proposals",
   },
   avatars_stale_pending_gt_0: {
-    title: 'Ảnh đại diện pending quá hạn chưa dọn',
-    description: 'Có phiên tải ảnh đại diện pending chưa được đánh dấu hết hạn.',
-    linkTo: '/admin/users',
-    linkLabel: 'Quản lý người dùng',
+    title: "Overdue pending profile photo not cleaned up",
+    description:
+      "A pending profile photo upload session has not been marked as expired.",
+    linkTo: "/admin/users",
+    linkLabel: "Manage users",
   },
   avatars_retired_unpurged_24h_gt_0: {
-    title: 'Ảnh đại diện cũ chưa xóa khỏi lưu trữ (>24h)',
-    description: 'Có ảnh đại diện đã ngừng dùng quá 24 giờ chưa được xóa khỏi S3.',
-    linkTo: '/admin/users',
-    linkLabel: 'Quản lý người dùng',
+    title: "Old profile photo not removed from storage (>24h)",
+    description:
+      "A profile photo that was replaced over 24 hours ago has not been removed from S3.",
+    linkTo: "/admin/users",
+    linkLabel: "Manage users",
   },
   event_banners_stale_pending_gt_0: {
-    title: 'Ảnh bìa sự kiện pending quá hạn chưa dọn',
-    description: 'Có phiên tải ảnh bìa sự kiện pending chưa được dọn sạch.',
-    linkTo: '/admin/events',
-    linkLabel: 'Quản lý sự kiện',
+    title: "Overdue pending event cover image not cleaned up",
+    description: "A pending event cover image upload session has not been cleaned up.",
+    linkTo: "/admin/events",
+    linkLabel: "Manage events",
   },
   event_banners_retired_unpurged_24h_gt_0: {
-    title: 'Ảnh bìa sự kiện cũ chưa xóa khỏi lưu trữ (>24h)',
-    description: 'Có ảnh bìa đã thay thế/gỡ bỏ quá 24 giờ chưa được xóa khỏi S3.',
-    linkTo: '/admin/events',
-    linkLabel: 'Quản lý sự kiện',
+    title: "Old event cover image not removed from storage (>24h)",
+    description:
+      "An event cover image that was replaced or removed over 24 hours ago has not been removed from S3.",
+    linkTo: "/admin/events",
+    linkLabel: "Manage events",
   },
 };
 
@@ -181,21 +203,22 @@ function describeBreach(code: string): BreachMeta {
     return BREACH_METADATA[code];
   }
   return {
-    title: `Ngưỡng cảnh báo: ${code}`,
-    description: 'Chỉ số vận hành vượt ngưỡng cho phép. Vui lòng kiểm tra nhật ký hệ thống.',
-    linkTo: '/admin/notifications',
-    linkLabel: 'Kiểm tra chi tiết',
+    title: `Alert threshold: ${code}`,
+    description:
+      "An operational metric exceeded the allowed threshold. Check the system logs.",
+    linkTo: "/admin/notifications",
+    linkLabel: "Check details",
   };
 }
 
 function formatAgeSeconds(secs: number): string {
-  if (!Number.isFinite(secs) || secs <= 0) return '0 giây';
-  if (secs < 60) return `${Math.round(secs)} giây`;
+  if (!Number.isFinite(secs) || secs <= 0) return "0 sec";
+  if (secs < 60) return `${Math.round(secs)} sec`;
   const mins = Math.floor(secs / 60);
-  if (mins < 60) return `${mins} phút`;
+  if (mins < 60) return `${mins} min`;
   const hours = Math.floor(mins / 60);
   const remMins = mins % 60;
-  return remMins > 0 ? `${hours} giờ ${remMins} phút` : `${hours} giờ`;
+  return remMins > 0 ? `${hours} hr ${remMins} min` : `${hours} hr`;
 }
 
 export function AdminHealthPage() {
@@ -207,49 +230,54 @@ export function AdminHealthPage() {
   const reqSeqRef = useRef(0);
   const activeControllerRef = useRef<AbortController | null>(null);
 
-  const loadHealth = useCallback(async (externalSignal?: AbortSignal, isManualRefresh = false) => {
-    activeControllerRef.current?.abort();
-    const controller = new AbortController();
-    activeControllerRef.current = controller;
+  const loadHealth = useCallback(
+    async (externalSignal?: AbortSignal, isManualRefresh = false) => {
+      activeControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeControllerRef.current = controller;
 
-    const onExternalAbort = () => controller.abort();
-    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+      const onExternalAbort = () => controller.abort();
+      externalSignal?.addEventListener("abort", onExternalAbort, {
+        once: true,
+      });
 
-    const reqId = ++reqSeqRef.current;
+      const reqId = ++reqSeqRef.current;
 
-    try {
-      await Promise.resolve();
-      if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
+      try {
+        await Promise.resolve();
+        if (controller.signal.aborted || reqId !== reqSeqRef.current) return;
 
-      if (isManualRefresh) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
-      setErrorMsg(null);
+        if (isManualRefresh) {
+          setRefreshing(true);
+        } else {
+          setLoading(true);
+        }
+        setErrorMsg(null);
 
-      const res = await getAdminOpsHealth(controller.signal);
-      if (controller.signal.aborted || reqId !== reqSeqRef.current) {
-        return;
+        const res = await getAdminOpsHealth(controller.signal);
+        if (controller.signal.aborted || reqId !== reqSeqRef.current) {
+          return;
+        }
+        setData(res);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        if (controller.signal.aborted || reqId !== reqSeqRef.current) {
+          return;
+        }
+        setErrorMsg(getFriendlyErrorMessage(err));
+      } finally {
+        externalSignal?.removeEventListener("abort", onExternalAbort);
+        if (!controller.signal.aborted && reqId === reqSeqRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+        if (activeControllerRef.current === controller) {
+          activeControllerRef.current = null;
+        }
       }
-      setData(res);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') return;
-      if (controller.signal.aborted || reqId !== reqSeqRef.current) {
-        return;
-      }
-      setErrorMsg(getFriendlyErrorMessage(err));
-    } finally {
-      externalSignal?.removeEventListener('abort', onExternalAbort);
-      if (!controller.signal.aborted && reqId === reqSeqRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-      if (activeControllerRef.current === controller) {
-        activeControllerRef.current = null;
-      }
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -264,39 +292,45 @@ export function AdminHealthPage() {
   }, [loadHealth]);
 
   if (loading && !data) {
-    return <LoadingState label="Đang kiểm tra sức khỏe hệ thống..." />;
+    return <LoadingState label="Checking system status..." />;
   }
 
   if (!data) {
     return (
-      <div className="flex flex-col gap-5">
-        <div className="page-header mb-0">
+      <div className="ui-flex-col ui-gap-6 min-w-0">
+        <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
           <div>
-            <h1 className="page-title">Sức khỏe hệ thống</h1>
-            <p className="page-subtitle">
-              Theo dõi hàng đợi, outbox email, dọn dẹp lưu trữ và toàn vẹn dữ liệu theo thời gian
-              thực.
+            <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+              System status
+            </h1>
+            <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted">
+              Monitor queues, email outbox, storage cleanup, and data integrity in
+              real time.
             </p>
           </div>
           <Button
             variant="outline"
-            size="sm"
+            size="lg"
             onClick={() => void loadHealth(undefined, true)}
           >
             <RotateCw size={14} aria-hidden="true" />
-            Làm mới
+            Refresh
           </Button>
         </div>
         <Alert
           tone="destructive"
-          title="Không tải được trạng thái sức khỏe hệ thống"
+          title="Could not load system status"
           action={
-            <Button size="sm" variant="secondary" onClick={() => void loadHealth(undefined, true)}>
-              Thử lại
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void loadHealth(undefined, true)}
+            >
+              Try again
             </Button>
           }
         >
-          {errorMsg ?? 'Không thể kết nối máy chủ.'}
+          {errorMsg ?? "Could not connect to the server."}
         </Alert>
       </div>
     );
@@ -304,100 +338,103 @@ export function AdminHealthPage() {
 
   const hardInvariants: Array<{ key: string; label: string; value: number }> = [
     {
-      key: 'registration_counter_drift',
-      label: 'Đồng bộ bộ đếm registered_count',
+      key: "registration_counter_drift",
+      label: "registered_count counter in sync",
       value: data.invariants.registration_counter_drift,
     },
     {
-      key: 'approved_speaker_count_drift',
-      label: 'Đồng bộ bộ đếm approved_speaker_count',
+      key: "approved_speaker_count_drift",
+      label: "approved_speaker_count counter in sync",
       value: data.invariants.approved_speaker_count_drift,
     },
     {
-      key: 'published_without_outbox',
-      label: 'Sự kiện công bố có outbox tương ứng',
+      key: "published_without_outbox",
+      label: "Published events have a matching outbox event",
       value: data.invariants.published_without_outbox,
     },
     {
-      key: 'attendee_without_application',
-      label: 'Tham dự viên có hồ sơ attendee_applications',
+      key: "attendee_without_application",
+      label: "Attendees have an attendee_applications record",
       value: data.invariants.attendee_without_application,
     },
     {
-      key: 'attendee_decision_mismatch',
-      label: 'Trạng thái tham dự khớp quyết định duyệt',
+      key: "attendee_decision_mismatch",
+      label: "Attendance status matches approval decision",
       value: data.invariants.attendee_decision_mismatch,
     },
     {
-      key: 'attendee_self_review',
-      label: 'Không có tự xét duyệt đơn tham dự',
+      key: "attendee_self_review",
+      label: "No self-approved attendance applications",
       value: data.invariants.attendee_self_review,
     },
     {
-      key: 'active_participation_duplicates',
-      label: 'Duy nhất tham gia hoạt động mỗi sự kiện',
+      key: "active_participation_duplicates",
+      label: "One active participation per event",
       value: data.invariants.active_participation_duplicates,
     },
     {
-      key: 'waitlisted_with_active_conflict',
-      label: 'Danh sách chờ không xung đột bản ghi hoạt động',
+      key: "waitlisted_with_active_conflict",
+      label: "Waitlist has no conflicts with active records",
       value: data.invariants.waitlisted_with_active_conflict,
     },
     {
-      key: 'waitlisted_without_application',
-      label: 'Danh sách chờ có đầy đủ hồ sơ & mốc chờ',
+      key: "waitlisted_without_application",
+      label: "Waitlist has complete records and timestamps",
       value: data.invariants.waitlisted_without_application,
     },
     {
-      key: 'orphan_requested_fallbacks',
-      label: 'Không có dự phòng requested bị treo',
+      key: "orphan_requested_fallbacks",
+      label: "No stuck requested fallbacks",
       value: data.invariants.orphan_requested_fallbacks,
     },
     {
-      key: 'activated_fallback_mismatch',
-      label: 'Liên kết dự phòng đã kích hoạt hợp lệ',
+      key: "activated_fallback_mismatch",
+      label: "Activated fallback links are valid",
       value: data.invariants.activated_fallback_mismatch,
     },
   ];
 
   return (
-    <div className="flex flex-col gap-5">
-      <div className="page-header mb-0">
+    <div className="ui-flex-col ui-gap-6 min-w-0">
+      <div className="grid min-w-0 grid-cols-1 ui-gap-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
         <div>
-          <h1 className="page-title">Sức khỏe hệ thống</h1>
-          <p className="page-subtitle tabular-nums">
-            Kiểm tra gần nhất: <strong>{formatEventDateTime(data.generated_at)}</strong>
+          <h1 className="ui-m-0 text-2xl font-semibold leading-heading tracking-heading text-text-strong sm:text-5xl">
+            System status
+          </h1>
+          <p className="ui-m-0 ui-mt-2 max-w-3xl text-base text-text-muted tabular-nums">
+            Last checked:{" "}
+            <strong>{formatEventDateTime(data.generated_at)}</strong>
           </p>
         </div>
         <Button
           variant="outline"
-          size="sm"
+          size="lg"
           loading={refreshing}
           disabled={refreshing}
           onClick={() => void loadHealth(undefined, true)}
         >
           <RotateCw size={14} aria-hidden="true" />
-          Làm mới
+          Refresh
         </Button>
       </div>
 
       {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
       <Alert
-        tone={data.healthy ? 'success' : 'destructive'}
+        tone={data.healthy ? "success" : "destructive"}
         title={
           data.healthy
-            ? 'Hệ thống hoạt động bình thường'
-            : `Hệ thống đang ở trạng thái suy giảm (${data.breaches.length} ngưỡng cảnh báo)`
+            ? "System is operating normally"
+            : `System is degraded (${data.breaches.length} alert thresholds)`
         }
       >
         {data.healthy
-          ? 'Tất cả ngưỡng hàng đợi, phân phát email, dọn dẹp lưu trữ và toàn vẹn dữ liệu đều đạt chuẩn.'
-          : 'Phát hiện các chỉ số vượt ngưỡng cần Quản trị viên kiểm tra và xử lý.'}
+          ? "All queue, email delivery, storage cleanup, and data integrity thresholds are within limits."
+          : "Some metrics exceed their thresholds and need an admin to check and resolve them."}
       </Alert>
 
       {data.breaches.length > 0 ? (
-        <div className="flex flex-col gap-3">
+        <div className="ui-flex-col ui-gap-3">
           {data.breaches.map((breachCode) => {
             const meta = describeBreach(breachCode);
             return (
@@ -406,13 +443,21 @@ export function AdminHealthPage() {
                 tone="destructive"
                 title={meta.title}
                 action={
-                  <Link to={meta.linkTo} className="btn btn-outline btn-sm">
+                  <Link
+                    to={meta.linkTo}
+                    className={buttonVariants({
+                      variant: "outline",
+                      size: "sm",
+                    })}
+                  >
                     {meta.linkLabel}
                   </Link>
                 }
               >
                 <div>{meta.description}</div>
-                <div className="text-xs font-mono mt-1">Mã cảnh báo: {breachCode}</div>
+                <div className="ui-mt-2 font-mono text-xs">
+                  Alert code: {breachCode}
+                </div>
               </Alert>
             );
           })}
@@ -422,148 +467,191 @@ export function AdminHealthPage() {
       {data.invariants.waitlist_promotion_stall > 0 ? (
         <Alert
           tone="warning"
-          title={`Cảnh báo tham khảo: ${data.invariants.waitlist_promotion_stall} sự kiện có tồn đọng chuyển danh sách chờ`}
+          title={`Advisory: ${data.invariants.waitlist_promotion_stall} ${data.invariants.waitlist_promotion_stall === 1 ? 'event has' : 'events have'} a waitlist promotion backlog`}
           action={
-            <Link to="/admin/waitlist" className="btn btn-outline btn-sm">
-              Mở danh sách chờ
+            <Link
+              to="/admin/waitlist"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+            >
+              Open waitlist
             </Link>
           }
         >
-          Chỉ số tham khảo (advisory): có sự kiện đang mở còn suất xem xét trống trong khi ứng viên
-          danh sách chờ vẫn đang đợi. Cảnh báo này không đánh dấu hệ thống lỗi.
+          Advisory metric: a published event has open review slots while
+          waitlisted applicants are still waiting. This alert does not mark the
+          system as failing.
         </Alert>
       ) : null}
 
-      <div className="grid-2">
+      <div className="grid grid-cols-1 ui-gap-6 xl:grid-cols-2">
         <Card>
-          <h2 className="section-title">Outbox sự kiện</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang chờ (Pending)</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Event outbox
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Pending</span>
               <strong>{data.outbox.pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang xử lý (Processing)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Processing</span>
               <strong>{data.outbox.processing}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Thất bại (Failed)</span>
-              <strong className={data.outbox.failed > 0 ? 'text-destructive' : undefined}>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Failed</span>
+              <strong
+                className={
+                  data.outbox.failed > 0 ? "text-status-error-text" : undefined
+                }
+              >
                 {data.outbox.failed}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Bản ghi cũ nhất chưa xong</span>
-              <strong>{formatAgeSeconds(data.outbox.oldest_unfinished_age_secs)}</strong>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Oldest unfinished record</span>
+              <strong>
+                {formatAgeSeconds(data.outbox.oldest_unfinished_age_secs)}
+              </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Hết hạn lease (5 phút)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Lease expired (5 min)</span>
               <strong>{data.outbox.expired_leases_5m}</strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">Phân phát Email</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang chờ (Pending)</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Email delivery
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Pending</span>
               <strong>{data.email_notifications.pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang gửi (Sending)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Sending</span>
               <strong>{data.email_notifications.sending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đã gửi (1 giờ qua)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Sent (past hour)</span>
               <strong>{data.email_notifications.sent_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Thất bại (1 giờ qua)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Failed (past hour)</span>
               <strong
-                className={data.email_notifications.failed_1h > 0 ? 'text-destructive' : undefined}
+                className={
+                  data.email_notifications.failed_1h > 0
+                    ? "text-status-error-text"
+                    : undefined
+                }
               >
                 {data.email_notifications.failed_1h}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Chờ gửi quá 1 giờ</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Pending over 1 hour</span>
               <strong>{data.email_notifications.pending_stale_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Hết hạn lease (5 phút)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Lease expired (5 min)</span>
               <strong>{data.email_notifications.expired_leases_5m}</strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">Hàng đợi nền (Queue)</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đang xếp hàng (Queued)</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Background queue
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Queued</span>
               <strong>{data.queue.queued}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Tồn đọng quá 5 phút</span>
-              <strong className={data.queue.backlog_5m > 0 ? 'text-destructive' : undefined}>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Backlog over 5 minutes</span>
+              <strong
+                className={
+                  data.queue.backlog_5m > 0
+                    ? "text-status-error-text"
+                    : undefined
+                }
+              >
                 {data.queue.backlog_5m}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Thất bại (1 giờ qua)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Failed (past hour)</span>
               <strong>{data.queue.failed_1h}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Tổng thất bại</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Total failed</span>
               <strong>{data.queue.failed_total}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Trạng thái bảng hàng đợi</span>
-              <strong>{data.queue.table_missing ? 'Thiếu bảng' : 'Sẵn sàng'}</strong>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Queue table status</span>
+              <strong>
+                {data.queue.table_missing ? "Table missing" : "Ready"}
+              </strong>
             </div>
           </div>
         </Card>
 
         <Card>
-          <h2 className="section-title">Hồ sơ chờ duyệt &amp; Lưu trữ S3</h2>
-          <div className="capacity-ledger-box tabular-nums">
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đơn tham dự đang chờ duyệt</span>
+          <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+            Pending review &amp; S3 storage
+          </h2>
+          <div className="ui-flex-col ui-gap-3 tabular-nums">
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">
+                Attendee applications pending review
+              </span>
               <strong>{data.invariants.pending_application_count}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Đơn chờ lâu nhất</span>
-              <strong>{formatAgeSeconds(data.invariants.pending_oldest_age_secs)}</strong>
-            </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Slide pending quá hạn</span>
-              <strong>{data.storage_cleanup.submission_files_stale_pending}</strong>
-            </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Slide chưa xóa S3 (1h / 24h)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Longest-waiting application</span>
               <strong>
-                {data.storage_cleanup.submission_files_unpurged_1h} /{' '}
+                {formatAgeSeconds(data.invariants.pending_oldest_age_secs)}
+              </strong>
+            </div>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Overdue pending slides</span>
+              <strong>
+                {data.storage_cleanup.submission_files_stale_pending}
+              </strong>
+            </div>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">
+                Slides not removed from S3 (1h / 24h)
+              </span>
+              <strong>
+                {data.storage_cleanup.submission_files_unpurged_1h} /{" "}
                 {data.storage_cleanup.submission_files_unpurged_24h}
               </strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Avatar pending quá hạn</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">Overdue pending profile photos</span>
               <strong>{data.storage_cleanup.avatars_stale_pending}</strong>
             </div>
-            <div className="capacity-metric-row">
-              <span className="text-muted">Avatar cũ chưa xóa S3 (1h / 24h)</span>
+            <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+              <span className="text-text-muted">
+                Old profile photos not removed from S3 (1h / 24h)
+              </span>
               <strong>
-                {data.storage_cleanup.avatars_retired_unpurged_1h} /{' '}
+                {data.storage_cleanup.avatars_retired_unpurged_1h} /{" "}
                 {data.storage_cleanup.avatars_retired_unpurged_24h}
               </strong>
             </div>
             {data.storage_cleanup.event_banners_stale_pending !== undefined ||
-            data.storage_cleanup.event_banners_retired_unpurged_24h !== undefined ? (
-              <div className="capacity-metric-row">
-                <span className="text-muted">Banner pending / chưa xóa 24h</span>
+            data.storage_cleanup.event_banners_retired_unpurged_24h !==
+              undefined ? (
+              <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 border-b border-solid border-border-hairline pb-3 last:border-b-0 last:pb-0">
+                <span className="text-text-muted">
+                  Banners pending / not removed (24h)
+                </span>
                 <strong>
-                  {data.storage_cleanup.event_banners_stale_pending ?? 0} /{' '}
+                  {data.storage_cleanup.event_banners_stale_pending ?? 0} /{" "}
                   {data.storage_cleanup.event_banners_retired_unpurged_24h ?? 0}
                 </strong>
               </div>
@@ -573,37 +661,44 @@ export function AdminHealthPage() {
       </div>
 
       <Card>
-        <h2 className="section-title">Kiểm tra toàn vẹn dữ liệu (Invariants)</h2>
-        <div className="invariant-grid tabular-nums">
+        <h2 className="ui-m-0 ui-mb-4 text-lg font-semibold leading-heading text-text-strong">
+          Data integrity checks (invariants)
+        </h2>
+        <div className="ui-flex-col ui-gap-3 tabular-nums">
           {hardInvariants.map((item) => (
-            <div key={item.key} className="invariant-row">
-              <span className="text-sm font-medium">{item.label}</span>
+            <div
+              key={item.key}
+              className="ui-flex ui-items-center ui-justify-between ui-gap-4 rounded-md bg-surface-muted px-4 py-3"
+            >
+              <span className="text-sm font-medium text-text-default">
+                {item.label}
+              </span>
               {item.value === 0 ? (
-                <Badge tone="ink">
+                <Badge tone="outline">
                   <CheckCircle2 size={12} aria-hidden="true" />
-                  Đạt
+                  OK
                 </Badge>
               ) : (
                 <Badge tone="destructive">
                   <AlertTriangle size={12} aria-hidden="true" />
-                  Lệch: {item.value}
+                  Mismatch: {item.value}
                 </Badge>
               )}
             </div>
           ))}
-          <div className="invariant-row">
-            <span className="text-sm font-medium">
-              Tồn đọng tự động chuyển danh sách chờ (tham khảo)
+          <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 rounded-md bg-surface-muted px-4 py-3">
+            <span className="text-sm font-medium text-text-default">
+              Waitlist auto-promotion backlog (advisory)
             </span>
             {data.invariants.waitlist_promotion_stall === 0 ? (
-              <Badge tone="ink">
+              <Badge tone="outline">
                 <CheckCircle2 size={12} aria-hidden="true" />
-                Đạt
+                OK
               </Badge>
             ) : (
               <Badge tone="outline" className="badge-warning">
                 <AlertTriangle size={12} aria-hidden="true" />
-                Cảnh báo: {data.invariants.waitlist_promotion_stall}
+                Alert: {data.invariants.waitlist_promotion_stall}
               </Badge>
             )}
           </div>

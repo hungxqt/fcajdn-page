@@ -1,6 +1,9 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
 import { countChars } from '../../lib/validation';
 import { SafeMarkdown } from './SafeMarkdown';
+import { Toggle } from './Toggle';
+import { Label } from './Label';
+import { Textarea } from './Textarea';
 
 type EditorTabMode = 'write' | 'preview';
 
@@ -18,7 +21,7 @@ export interface MarkdownEditorFieldProps {
 }
 
 const DEFAULT_MARKDOWN_HINT =
-  'Hỗ trợ Markdown cơ bản (**in đậm**, *in nghiêng*, danh sách, liên kết https://) — không hỗ trợ HTML hoặc chèn ảnh trực tiếp.';
+  'Basic Markdown is supported (**bold**, *italic*, lists, https:// links). HTML and inline images are not supported.';
 
 export function MarkdownEditorField({
   id,
@@ -69,45 +72,47 @@ export function MarkdownEditorField({
       .join(' ') || undefined;
 
   return (
-    <div className="field">
+    <div className="flex flex-col gap-1">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <label className="field-label" htmlFor={id}>
+        <Label htmlFor={id}>
           {label}
           {required ? <span aria-hidden="true"> *</span> : null}
-        </label>
+        </Label>
 
-        <div className="tabs" role="tablist" aria-label={`Chế độ soạn thảo ${label}`}>
-          <button
+        <div className="tabs" role="tablist" aria-label={`Editor mode for ${label}`}>
+          <Toggle
+            variant="tab"
+            selected={mode === 'write'}
             ref={writeTabRef}
             id={writeTabId}
             type="button"
             role="tab"
             aria-selected={mode === 'write'}
             tabIndex={mode === 'write' ? 0 : -1}
-            className={`tab-btn ${mode === 'write' ? 'active' : ''}`}
             onClick={() => selectMode('write')}
             onKeyDown={handleTabKeyDown}
           >
-            Soạn thảo
-          </button>
-          <button
+            Write
+          </Toggle>
+          <Toggle
+            variant="tab"
+            selected={mode === 'preview'}
             ref={previewTabRef}
             id={previewTabId}
             type="button"
             role="tab"
             aria-selected={mode === 'preview'}
             tabIndex={mode === 'preview' ? 0 : -1}
-            className={`tab-btn ${mode === 'preview' ? 'active' : ''}`}
             onClick={() => selectMode('preview')}
             onKeyDown={handleTabKeyDown}
           >
-            Xem trước
-          </button>
+            Preview
+          </Toggle>
         </div>
       </div>
 
       <div role="tabpanel" aria-labelledby={writeTabId} hidden={mode !== 'write'}>
-        <textarea
+        <Textarea
           id={id}
           rows={rows}
           required={required}
@@ -115,7 +120,6 @@ export function MarkdownEditorField({
           placeholder={placeholder}
           aria-invalid={Boolean(error) || undefined}
           aria-describedby={describedBy}
-          className={`textarea ${error ? 'input-error' : ''}`.trim()}
           value={value}
           onChange={(e) => onChange(e.target.value)}
         />
@@ -131,7 +135,7 @@ export function MarkdownEditorField({
           {value.trim().length > 0 ? (
             <SafeMarkdown content={value} />
           ) : (
-            <p className="text-sm text-subtle m-0">Chưa có nội dung để xem trước.</p>
+            <p className="text-sm text-subtle m-0">Nothing to preview yet.</p>
           )}
         </div>
       </div>
@@ -150,7 +154,7 @@ export function MarkdownEditorField({
         )}
         {typeof maxLength === 'number' ? (
           <span className="text-xs text-subtle tabular-nums">
-            {charCount.toLocaleString('vi-VN')}/{maxLength.toLocaleString('vi-VN')} ký tự
+            {charCount.toLocaleString('en-US')}/{maxLength.toLocaleString('en-US')} characters
           </span>
         ) : null}
       </div>

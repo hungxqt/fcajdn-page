@@ -40,21 +40,21 @@ export function ForgotPasswordPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Quên mật khẩu
+        <h1 className="page-title text-2xl!">
+          Forgot password
         </h1>
         <p className="page-subtitle">
-          Nhập email của bạn để nhận hướng dẫn đặt lại mật khẩu.
+          Enter your email to receive password reset instructions.
         </p>
 
         {submitted ? (
           <>
             <Alert tone="success" className="mt-4">
-              Nếu địa chỉ email hợp lệ và tồn tại trong hệ thống, liên kết đặt lại mật khẩu đã được gửi đến hộp thư của bạn.
+              If the email address is valid and exists in our system, a password reset link has been sent to your inbox.
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                Quay lại Đăng nhập
+                Back to sign in
               </Link>
             </div>
           </>
@@ -71,10 +71,10 @@ export function ForgotPasswordPage() {
               error={emailErr ?? undefined}
             />
             <Button type="submit" loading={submitting}>
-              Gửi yêu cầu đặt lại mật khẩu
+              Send password reset request
             </Button>
-            <Link to="/login" className="text-xs text-subtle" style={{ textDecoration: 'underline' }}>
-              Quay lại Đăng nhập
+            <Link to="/login" className="ui-flex min-h-control-lg ui-items-center text-xs text-subtle underline md:min-h-7">
+              Back to sign in
             </Link>
           </form>
         )}

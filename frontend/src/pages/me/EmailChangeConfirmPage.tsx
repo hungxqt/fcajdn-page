@@ -47,17 +47,17 @@ export function EmailChangeConfirmPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title" style={{ fontSize: 24 }}>
-            Đổi email thành công
+          <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
+            Email changed
           </h1>
-          <Alert tone="success" className="mt-4">
-            Địa chỉ email tài khoản đã được cập nhật thành <strong>{confirmedEmail}</strong>. Phiên
-            đăng nhập mới đã được kích hoạt và các phiên cũ đã bị thu hồi.
+          <Alert tone="success" className="ui-mt-4">
+            Your account email has been updated to <strong>{confirmedEmail}</strong>. Your new
+            session is active, and your previous sessions have been revoked.
           </Alert>
-          <div className="mt-5 flex gap-3 flex-wrap">
-            <Link to="/me" className="btn btn-primary">
-              Quay lại trang tài khoản
-            </Link>
+          <div className="[margin-top:var(--spacing-5)] ui-flex ui-gap-3 ui-flex-wrap">
+            <Button asChild>
+              <Link to="/me">Back to account</Link>
+            </Button>
           </div>
         </Card>
       </div>
@@ -67,36 +67,36 @@ export function EmailChangeConfirmPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Xác nhận đổi địa chỉ email
+        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong">
+          Confirm email change
         </h1>
 
         {!token ? (
           <>
-            <Alert tone="destructive" className="mt-4">
-              Liên kết xác nhận không hợp lệ hoặc thiếu mã xác thực. Vui lòng tạo lại yêu cầu trong
-              trang tài khoản.
+            <Alert tone="destructive" className="ui-mt-4">
+              This confirmation link is invalid or is missing its verification token. Create a new
+              request from your account page.
             </Alert>
-            <div className="mt-5">
-              <Link to="/me" className="btn btn-secondary">
-                Quay lại trang tài khoản
-              </Link>
+            <div className="[margin-top:var(--spacing-5)]">
+              <Button asChild variant="secondary">
+                <Link to="/me">Back to account</Link>
+              </Button>
             </div>
           </>
         ) : (
-          <div className="flex flex-col gap-4 mt-4">
+          <div className="ui-flex-col ui-gap-4 ui-mt-4">
             {user ? (
               <div className="text-sm text-muted">
                 <div>
-                  Tài khoản: <strong className="text-primary">{user.name}</strong> ({user.email})
+                  Account: <strong className="text-primary">{user.name}</strong> ({user.email})
                 </div>
                 {user.pending_email_change ? (
-                  <div className="mt-1">
-                    Email mới dự kiến:{' '}
+                  <div className="[margin-top:var(--spacing-1)]">
+                    New email:{' '}
                     <strong className="text-primary">
                       {user.pending_email_change.pending_email}
                     </strong>{' '}
-                    • Hết hạn:{' '}
+                    • Expires:{' '}
                     <span className="tabular-nums">
                       {formatEventDateTime(user.pending_email_change.expires_at)}
                     </span>
@@ -106,19 +106,19 @@ export function EmailChangeConfirmPage() {
             ) : null}
 
             <p className="text-sm text-secondary m-0">
-              Nhấn nút bên dưới để hoàn tất việc chuyển sang địa chỉ email mới. Sau khi xác nhận,
-              bạn sẽ dùng địa chỉ email mới để đăng nhập và các phiên đăng nhập cũ sẽ được làm mới.
+              Confirm below to finish changing your email address. After confirmation, use the new
+              email address to sign in. Your previous sessions will be refreshed.
             </p>
 
             {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
-            <div className="flex items-center gap-3 flex-wrap">
+            <div className="ui-flex ui-items-center ui-gap-3 ui-flex-wrap">
               <Button type="button" loading={confirming} onClick={() => void handleConfirm()}>
-                Xác nhận đổi email
+                Confirm email change
               </Button>
-              <Link to="/me" className="btn btn-secondary">
-                Quay lại trang tài khoản
-              </Link>
+              <Button asChild variant="secondary">
+                <Link to="/me">Back to account</Link>
+              </Button>
             </div>
           </div>
         )}

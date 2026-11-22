@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { AccountFrame } from '../../components/me/AccountFrame';
+import { StatusPill } from '../../components/ui/StatusPill';
+import { MeOverview } from '../../components/me/MeOverview';
 import { AvatarEditor } from '../../components/account/AvatarEditor';
 import { DeactivateAccountSection } from '../../components/account/DeactivateAccountSection';
 import { EmailChangeSection } from '../../components/account/EmailChangeSection';
 import { EmailOwnershipSection } from '../../components/account/EmailOwnershipSection';
-import { Badge, Card } from '../../components/ui/Card';
+import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
 import { Button } from '../../components/ui/Button';
 import { Alert } from '../../components/ui/Alert';
@@ -25,7 +28,7 @@ import type {
   UserView,
 } from '../../types/api';
 
-export function AccountPage() {
+function AccountSettingsPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
   const navigate = useNavigate();
 
@@ -133,7 +136,7 @@ export function AccountPage() {
         body: { name: name.trim() },
       });
       setUserDirectly(updated);
-      setNameMsg('Đã cập nhật tên hiển thị.');
+      setNameMsg('Display name updated.');
     } catch (apiErr) {
       setNameError(getFriendlyErrorMessage(apiErr));
     } finally {
@@ -146,7 +149,7 @@ export function AccountPage() {
     setPwMsg(null);
     setPwError(null);
     const errs: Record<string, string> = {};
-    if (!currentPassword) errs.current_password = 'Vui lòng nhập mật khẩu hiện tại.';
+    if (!currentPassword) errs.current_password = 'Enter your current password.';
     const newPwErr = validatePassword(newPassword);
     if (newPwErr) errs.new_password = newPwErr;
     setPwFieldErrors(errs);
@@ -162,7 +165,7 @@ export function AccountPage() {
       setUserDirectly(res.user);
       setCurrentPassword('');
       setNewPassword('');
-      setPwMsg('Đổi mật khẩu thành công. Các phiên đăng nhập cũ đã bị thu hồi.');
+      setPwMsg('Password changed. Your previous sessions have been revoked.');
     } catch (apiErr) {
       setPwFieldErrors(extractFieldErrors(apiErr));
       setPwError(getFriendlyErrorMessage(apiErr));
@@ -184,7 +187,7 @@ export function AccountPage() {
         },
       );
       setPrefs(res.data);
-      setPrefsMsg('Đã lưu tùy chọn thông báo email.');
+      setPrefsMsg('Email notification preferences saved.');
     } catch (err) {
       setPrefsError(getFriendlyErrorMessage(err));
     } finally {
@@ -202,78 +205,67 @@ export function AccountPage() {
 
   const isAccountVerified =
     user.verification?.status === 'verified' || user.email_verified;
-  const verificationMethodLabel =
-    user.verification?.method === 'admin_manual'
-      ? 'Admin xác minh'
-      : user.verification?.method === 'email_link'
-        ? 'Liên kết email'
-        : null;
   const isOwnershipProven = user.email_ownership?.status === 'proven';
 
   return (
-    <div className="flex flex-col gap-6" style={{ maxWidth: 820 }}>
-      <div className="page-header" style={{ marginBottom: 0 }}>
-        <div>
-          <h1 className="page-title">Tài khoản &amp; Cài đặt</h1>
-          <p className="page-subtitle">Quản lý hồ sơ cá nhân, bảo mật và thông báo qua email.</p>
-        </div>
-      </div>
+    <AccountFrame showNavigation={false}>
+      <div className="ui-flex ui-flex-col ui-gap-6">
+      <header>
+        <h1 className="ui-m-0 text-2xl font-semibold tracking-heading text-text-strong sm:text-5xl">Profile</h1>
+      </header>
 
-      <Card>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div className="flex items-center gap-3">
-            <UserAvatar
-              avatar={user.avatar ?? null}
-              name={user.name}
-              userId={user.id}
-              size={40}
-              decorative
-            />
-            <div>
-              <div className="font-semibold" style={{ fontSize: 16 }}>
-                {user.name}
-              </div>
-              <div className="text-sm text-muted mt-1">{user.email}</div>
+      <div className="grid grid-cols-1 ui-gap-6 lg:grid-cols-12">
+      <aside className="account-summary lg:col-span-4" aria-label="Account summary">
+        <Card>
+          <div className="ui-flex ui-flex-col ui-items-center ui-gap-3 text-center">
+            <UserAvatar avatar={user.avatar ?? null} name={user.name} userId={user.id} size={96} decorative />
+            <div className="min-w-0">
+              <div className="text-xl font-semibold leading-heading tracking-heading text-text-strong break-words">{user.name}</div>
+              <div className="text-sm text-text-muted break-words">{user.email}</div>
             </div>
-          </div>
-          <div className="flex items-center gap-2 flex-wrap">
-            <Badge tone={user.role === 'admin' ? 'ink' : 'neutral'}>
-              {user.role === 'admin' ? 'Quản trị viên' : 'Thành viên'}
-            </Badge>
-            <Badge tone={isAccountVerified ? 'outline' : 'neutral'}>
-              {isAccountVerified
-                ? verificationMethodLabel
-                  ? `Tài khoản đã xác minh (${verificationMethodLabel})`
-                  : 'Tài khoản đã xác minh'
-                : 'Chưa xác minh tài khoản'}
-            </Badge>
-            <Badge tone={isOwnershipProven ? 'ink' : 'neutral'}>
-              {isOwnershipProven ? 'Đã chứng minh hộp thư' : 'Chưa chứng minh hộp thư'}
-            </Badge>
-          </div>
-        </div>
-        <div className="text-xs text-subtle mt-3">
-          Ngày tham gia: {formatEventDateTime(user.created_at)}
-        </div>
-      </Card>
-
-      <Card>
-        <div className="flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <div className="font-semibold">Hồ sơ đăng ký</div>
-            <div className="text-sm text-muted mt-1">
-              {user.profile?.complete
-                ? 'Hồ sơ đã đầy đủ.'
-                : 'Cần hoàn thiện hồ sơ trước khi đăng ký tham dự hoặc gửi đề xuất diễn giả.'}
+            <div className="ui-flex ui-flex-wrap ui-justify-center ui-gap-2">
+              <StatusPill tone={user.role === 'admin' ? 'info' : 'done'}>{user.role === 'admin' ? 'Admin' : 'Member'}</StatusPill>
+              <StatusPill tone={isAccountVerified ? 'success' : 'warning'}>{isAccountVerified ? 'Verified' : 'Not verified'}</StatusPill>
+              <StatusPill tone={isOwnershipProven ? 'success' : 'warning'}>{isOwnershipProven ? 'Email confirmed' : 'Email not confirmed'}</StatusPill>
             </div>
+            <div className="text-xs text-text-muted tabular-nums">Joined {formatEventDateTime(user.created_at)}</div>
           </div>
-          <Link to="/me/profile" className="btn btn-secondary">
-            {user.profile?.complete ? 'Xem và sửa hồ sơ' : 'Hoàn thiện hồ sơ'}
-          </Link>
-        </div>
-      </Card>
+        </Card>
+        <nav aria-label="Profile sections" className="account-summary-links">
+          <a href="#profile-details">Profile details</a>
+          <a href="#email-settings">Email</a>
+          <a href="#notifications">Notifications</a>
+          <a href="#security">Security</a>
+        </nav>
+      </aside>
 
+      <div className="ui-flex ui-flex-col ui-gap-6 min-w-0 lg:col-span-8">
+      <section id="profile-details" aria-labelledby="profile-details-title" className="account-group">
+        <h2 id="profile-details-title" className="account-group-title">Profile details</h2>
+      <Card>
+        <h3 className="section-title">Display name</h3>
+        <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleSaveName} noValidate>
+          {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
+          <TextInput
+            id="profile-name"
+            label="Full name"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            error={nameError ?? undefined}
+          />
+          <div className="ui-flex ui-justify-end">
+            <Button type="submit" loading={nameSaving}>
+              Save changes
+            </Button>
+          </div>
+        </form>
+      </Card>
       <AvatarEditor />
+      </section>
+
+      <section id="email-settings" aria-labelledby="email-settings-title" className="account-group">
+        <h2 id="email-settings-title" className="account-group-title">Email</h2>
 
       <EmailOwnershipSection
         policy={policy}
@@ -283,94 +275,76 @@ export function AccountPage() {
       />
 
       <EmailChangeSection />
+      </section>
 
+
+      <section id="notifications" aria-labelledby="notifications-title" className="account-group">
+        <h2 id="notifications-title" className="account-group-title">Notifications</h2>
       <Card>
-        <h2 className="section-title">Cập nhật tên hiển thị</h2>
-        <form className="form-stack" onSubmit={handleSaveName} noValidate>
-          {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
-          <TextInput
-            id="profile-name"
-            label="Họ và tên"
-            required
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            error={nameError ?? undefined}
-          />
-          <div className="flex justify-end">
-            <Button type="submit" loading={nameSaving}>
-              Lưu thay đổi
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      <Card id="notifications">
-        <h2 className="section-title">Tùy chọn thông báo email</h2>
         {!isOwnershipProven ? (
           policyError && !policy ? (
             <Alert
               tone="warning"
-              className="mb-4"
+              className="ui-mb-4"
               action={
                 <Button size="sm" variant="secondary" onClick={() => void loadPolicy()}>
-                  Thử lại
+                  Try again
                 </Button>
               }
             >
-              Không tải được trạng thái chính sách sở hữu hộp thư ({policyError}). Nếu hệ thống đang
-              bật yêu cầu chứng minh hộp thư cho email sự kiện, email thông báo sự kiện sẽ chưa được
-              gửi cho đến khi bạn xác minh hộp thư.
+              Could not load the email ownership policy ({policyError}). If email ownership is
+              required for event email, event notifications will not be sent until you verify your
+              email ownership.
             </Alert>
           ) : policy ? (
             policy.require_email_ownership_for_event_emails ? (
-              <Alert tone="info" className="mb-4">
-                Hộp thư của bạn chưa được chứng minh quyền sở hữu. Do chính sách hiện tại đang yêu
-                cầu chứng minh sở hữu hộp thư cho email thông báo sự kiện, hệ thống sẽ lưu lựa chọn
-                của bạn nhưng sẽ bỏ qua gửi email sự kiện cho đến khi bạn xác minh hộp thư (tài
-                khoản vẫn phải đang hoạt động và đã xác minh tài khoản).
+              <Alert tone="info" className="ui-mb-4">
+                Your email ownership is not verified. The current policy requires verified email
+                ownership for event notifications. Your preference will be saved, but event email
+                will not be sent until you verify email ownership. Your account must also be active
+                and verified.
               </Alert>
             ) : (
-              <Alert tone="info" className="mb-4">
-                Quản trị viên hiện cho phép gửi email thông báo sự kiện ngay cả khi chưa chứng minh
-                quyền sở hữu hộp thư, miễn là tài khoản của bạn đang hoạt động, đã xác minh tài
-                khoản và đang bật nhận thông báo bên dưới.
+              <Alert tone="info" className="ui-mb-4">
+                Admins currently allow event notification email without verified email ownership.
+                Your account must be active and verified, and event notifications must be enabled
+                below.
               </Alert>
             )
           ) : null
         ) : null}
         {prefsError ? (
-          <Alert tone="destructive" className="mb-4">
+          <Alert tone="destructive" className="ui-mb-4">
             {prefsError}
           </Alert>
         ) : null}
         {prefsMsg ? (
-          <Alert tone="success" className="mb-4">
+          <Alert tone="success" className="ui-mb-4">
             {prefsMsg}
           </Alert>
         ) : null}
         {prefsLoading ? (
-          <LoadingState label="Đang tải cài đặt thông báo..." />
+          <LoadingState label="Loading notification settings..." />
         ) : prefs.length === 0 ? (
-          <p className="text-sm text-subtle" style={{ margin: 0 }}>
-            Không có tùy chọn thông báo khả dụng.
+          <p className="text-sm text-subtle ui-m-0">
+            No notification preferences are available.
           </p>
         ) : (
-          <div className="flex flex-col gap-3">
+          <div className="ui-flex-col ui-gap-3">
             {prefs.map((pref) => (
-              <div
+              <Card
+                compact
                 key={pref.type}
-                className="card card-compact flex items-center justify-between gap-3 flex-wrap"
+                className="ui-flex ui-items-center ui-justify-between ui-gap-3 ui-flex-wrap"
               >
                 <div>
                   <div className="font-medium">
                     {pref.type === 'event_published'
-                      ? 'Thông báo sự kiện mới được công bố'
+                      ? 'New event notifications'
                       : pref.type}
                   </div>
                   <div className="text-xs text-subtle mt-1">
-                    {pref.email_enabled
-                      ? 'Đang bật — nhận email khi có sự kiện mới.'
-                      : 'Đang tắt — không gửi email quảng bá sự kiện mới.'}
+                    {pref.email_enabled ? 'On: email me when a new event is published' : 'Off'}
                   </div>
                 </div>
                 <Button
@@ -379,17 +353,21 @@ export function AccountPage() {
                   disabled={prefsSaving}
                   onClick={() => handleTogglePreference(pref.type, !pref.email_enabled)}
                 >
-                  {pref.email_enabled ? 'Tắt thông báo' : 'Bật thông báo'}
+                  {pref.email_enabled ? 'Turn off' : 'Turn on'}
                 </Button>
-              </div>
+              </Card>
             ))}
           </div>
         )}
       </Card>
 
+      </section>
+
+      <section id="security" aria-labelledby="security-title" className="account-group">
+        <h2 id="security-title" className="account-group-title">Security</h2>
       <Card>
-        <h2 className="section-title">Đổi mật khẩu</h2>
-        <form className="form-stack" onSubmit={handleChangePassword} noValidate>
+        <h3 className="section-title">Change password</h3>
+        <form className="ui-flex ui-flex-col ui-gap-4" onSubmit={handleChangePassword} noValidate>
           {pwMsg ? <Alert tone="success">{pwMsg}</Alert> : null}
           {pwError ? <Alert tone="destructive">{pwError}</Alert> : null}
 
@@ -397,7 +375,7 @@ export function AccountPage() {
             id="current-password"
             type="password"
             autoComplete="current-password"
-            label="Mật khẩu hiện tại"
+            label="Current password"
             required
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
@@ -408,43 +386,46 @@ export function AccountPage() {
             id="new-password"
             type="password"
             autoComplete="new-password"
-            label="Mật khẩu mới"
+            label="New password"
             required
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             error={pwFieldErrors.new_password}
-            hint="Tối thiểu 12 ký tự."
+            hint="At least 12 characters."
           />
 
-          <div className="flex justify-end">
+          <div className="ui-flex ui-justify-end">
             <Button type="submit" loading={pwSaving}>
-              Cập nhật mật khẩu
+              Update password
             </Button>
           </div>
         </form>
       </Card>
 
       <Card>
-        <div className="flex items-center justify-between gap-4 flex-wrap">
+        <div className="ui-flex ui-items-center ui-justify-between ui-gap-4 ui-flex-wrap">
           <div>
-            <h2 className="section-title" style={{ marginBottom: 4 }}>
-              Phiên đăng nhập &amp; Bảo mật
-            </h2>
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
-              Thu hồi toàn bộ mã truy cập đang hoạt động trên tất cả thiết bị khác.
+            <h3 className="section-title [margin-bottom:var(--spacing-0-5)]">
+              Signed-in devices
+            </h3>
+            <p className="text-sm text-muted ui-m-0">
+              Revoke every active access token on all other devices.
             </p>
           </div>
           <Button variant="destructive-outline" onClick={() => setLogoutAllOpen(true)}>
-            Đăng xuất tất cả thiết bị
+            Sign out all devices
           </Button>
         </div>
       </Card>
 
       <DeactivateAccountSection />
+      </section>
+      </div>
+      </div>
 
       <Modal
         open={logoutAllOpen}
-        title="Đăng xuất khỏi mọi thiết bị"
+        title="Sign out of all devices"
         onClose={() => !loggingOutAll && setLogoutAllOpen(false)}
         footer={
           <>
@@ -453,18 +434,24 @@ export function AccountPage() {
               onClick={() => setLogoutAllOpen(false)}
               disabled={loggingOutAll}
             >
-              Hủy
+              Cancel
             </Button>
             <Button variant="destructive" loading={loggingOutAll} onClick={handleLogoutAll}>
-              Xác nhận đăng xuất
+              Confirm sign out
             </Button>
           </>
         }
       >
-        <p className="text-muted" style={{ margin: 0 }}>
-          Tất cả token đăng nhập hiện tại sẽ bị vô hiệu hóa ngay lập tức và bạn cần đăng nhập lại.
+        <p className="text-muted ui-m-0">
+          All current sign-in tokens will be invalidated immediately, and you will need to sign in again.
         </p>
       </Modal>
-    </div>
+      </div>
+    </AccountFrame>
   );
+}
+
+export function AccountPage() {
+  const { pathname } = useLocation();
+  return pathname === '/me' ? <MeOverview /> : <AccountSettingsPage />;
 }
