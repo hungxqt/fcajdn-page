@@ -899,7 +899,7 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[1].id, &[]),
         w.admin.id,
         users[1].id,
@@ -939,7 +939,7 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[3].id, &[]),
         w.admin.id,
         users[3].id,
@@ -1003,7 +1003,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
     let (_, id) = w.event(10, &holders[1..2], &[]).await;
     let reg = w.registration_pid(id, holders[1].id).await;
     let closed = format!(
-        "UPDATE events SET cancellation_deadline = now() - interval '1 hour' WHERE id = {id}"
+        "UPDATE events SET registration_closes_at = now() - interval '1 hour' WHERE id = {id}"
     );
     let out = blocked_then(
         &w.ctx,
@@ -1013,7 +1013,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
         w.cancel_registration(&holders[1], &reg),
     )
     .await;
-    // The cancellation deadline is gone: a past `cancellation_deadline` no longer blocks a cancel.
+    // Closed registration never blocks a cancellation.
     assert_eq!(code(&out), "ok", "{out:?}");
     w.assert_invariant().await;
 
@@ -1039,9 +1039,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
     assert_eq!(w.counts(id).await, (1, 0, 1));
     exec(
         &w.ctx,
-        &format!(
-            "UPDATE events SET registered_count = 0, general_registered_count = 0 WHERE id = {id}"
-        ),
+        &format!("UPDATE events SET registered_count = 0 WHERE id = {id}"),
     )
     .await;
     w.assert_invariant().await;

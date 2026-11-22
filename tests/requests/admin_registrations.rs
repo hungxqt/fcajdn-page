@@ -364,7 +364,7 @@ async fn tc_app_06_reject_transitions_pending_without_changing_capacity() {
             execute(&ctx, &registration_insert_sql(ev.id, seeded_u, &[]), vec![]).await;
             execute(
                 &ctx,
-                "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+                "UPDATE events SET registered_count = 1 WHERE id = $1",
                 vec![ev.id.into()],
             )
             .await;
@@ -797,7 +797,7 @@ async fn tc_app_26_admin_queue_and_detail_filters_block_reasons_and_404() {
         .await;
         execute(
             &ctx,
-            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+            "UPDATE events SET registered_count = 1 WHERE id = $1",
             vec![ev_open.id.into()],
         )
         .await;

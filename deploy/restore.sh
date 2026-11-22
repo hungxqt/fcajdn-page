@@ -207,7 +207,7 @@ SELECT
   (SELECT COUNT(*) FROM (
      SELECT event_id, user_id, participation_type
        FROM event_participations
-      WHERE status IN ('registered', 'pending', 'waitlisted', 'approved')
+      WHERE status IN ('registered', 'pending', 'approved')
       GROUP BY event_id, user_id, participation_type
      HAVING count(*) > 1
    ) AS dupes),

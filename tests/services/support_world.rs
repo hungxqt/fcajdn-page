@@ -243,14 +243,6 @@ impl World {
             .await
             .unwrap();
         assert!(report.is_clean(), "19.3.6 reconciliation dirty: {report:?}");
-        assert_eq!(
-            scalar(
-                &self.ctx,
-                "SELECT count(*) AS n FROM events e WHERE e.general_registered_count > e.capacity"
-            )
-            .await,
-            0
-        );
         let v110 = EventModel::reconcile_ticket_gating(&self.ctx.db)
             .await
             .unwrap();

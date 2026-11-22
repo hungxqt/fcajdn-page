@@ -469,8 +469,8 @@ async fn detail_counts_speaker_submissions_and_registrations_in_every_status() {
             &ctx,
             &format!(
                 "INSERT INTO event_participations \
-                 (pid, event_id, user_id, participation_type, status, capacity_source) \
-                 VALUES (gen_random_uuid(), {att_event_1_id}, {}, 'attendee', 'registered', 'general')",
+                 (pid, event_id, user_id, participation_type, status) \
+                 VALUES (gen_random_uuid(), {att_event_1_id}, {}, 'attendee', 'registered')",
                 lan.id
             ),
             vec![],

@@ -83,7 +83,7 @@ async fn seed_participation(
         execute(
             ctx,
             &format!(
-                "UPDATE event_participations SET status = $1, capacity_source = NULL, cancelled_at = {cancelled} WHERE id = $2"
+                "UPDATE event_participations SET status = $1, cancelled_at = {cancelled} WHERE id = $2"
             ),
             vec![status.into(), part.id.into()],
         )
@@ -276,7 +276,7 @@ async fn batch_summaries_and_history_respect_cutover_and_unscanned_event_rules()
         .await;
 
         // 4. Ongoing `published` event where User A already checked in and User B has not arrived yet,
-        //    plus User D waitlisted: User B still has only 1 no_show (from ev_tracked), NOT 2!
+        //    plus User D still pending: User B still has only 1 no_show (from ev_tracked), NOT 2!
         let ev_live_pid = insert_event(
             ctx,
             admin.id,
@@ -293,8 +293,7 @@ async fn batch_summaries_and_history_respect_cutover_and_unscanned_event_rules()
             seed_participation(ctx, ev_live.id, user_a.id, "attendee", "registered", true).await;
         let _ =
             seed_participation(ctx, ev_live.id, user_b.id, "attendee", "registered", true).await;
-        let _ =
-            seed_participation(ctx, ev_live.id, user_d.id, "attendee", "waitlisted", false).await;
+        let _ = seed_participation(ctx, ev_live.id, user_d.id, "attendee", "pending", false).await;
         insert_raw_check_in(
             ctx,
             ev_live.id,

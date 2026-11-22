@@ -811,7 +811,6 @@ async fn cr_a8_cancel_registered_frees_a_seat_and_promotes_nobody() {
         assert_eq!(part.cancel_reason.as_deref(), Some("Bận việc đột xuất"));
         assert!(part.cancelled_at.is_some());
         assert_eq!(registered_count(&ctx, &event).await, 0);
-        assert_eq!(row(&ctx, &event).await.general_registered_count, 0);
         // Nobody was promoted; the other applications are untouched.
         assert_eq!(participation(&ctx, &regs[1]).await.status, "pending");
         assert_eq!(participation(&ctx, &regs[2]).await.status, "pending");
@@ -1179,20 +1178,19 @@ async fn cr_a14_account_status_changes_promote_nobody() {
         let event = published(&ctx, &[("capacity", "1")]).await;
         let event_id = row(&ctx, &event).await.id;
 
-        // `a` holds a pending application; a legacy `waitlisted` row of `w` exists (inserted by
-        // SQL: the API can no longer create one).
+        // `a` and `w` both hold a pending application (`w`'s row is inserted by SQL).
         let reg_a = apply(&request, &a_token, &event).await.body["id"]
             .as_str()
             .unwrap()
             .to_string();
         execute(
             &ctx,
-            &registration_insert_sql(event_id, w.id, &[("status", "'waitlisted'")]),
+            &registration_insert_sql(event_id, w.id, &[("status", "'pending'")]),
             vec![],
         )
         .await;
 
-        let waitlisted_status = |ctx: AppContext| async move {
+        let other_status = |ctx: AppContext| async move {
             event_participations::Entity::find()
                 .filter(event_participations::Column::EventId.eq(event_id))
                 .filter(event_participations::Column::UserId.eq(w.id))
@@ -1204,7 +1202,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
         };
         let promoted_before = outbox_count(&ctx, "waitlist.promoted").await;
 
-        // Suspend then reactivate the pending applicant, and the waitlisted one.
+        // Suspend then reactivate both pending applicants.
         for target in [&a, &w] {
             let s = reply(
                 request
@@ -1225,9 +1223,9 @@ async fn cr_a14_account_status_changes_promote_nobody() {
             .await;
             assert_eq!(r.status, 200, "{}", r.raw);
         }
-        assert_eq!(waitlisted_status(ctx.clone()).await, "waitlisted");
+        assert_eq!(other_status(ctx.clone()).await, "pending");
 
-        // Self-deactivation of the applicant cancels the row and promotes nobody.
+        // Self-deactivation of one applicant cancels its row and promotes nobody.
         // Suspending bumped the token version: log in again.
         let a_token = login(&request, &a.email, TEST_PASSWORD).await;
         let d = reply(
@@ -1242,7 +1240,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
         let part = participation(&ctx, &reg_a).await;
         assert_eq!(part.status, "cancelled");
         assert_eq!(part.cancelled_by.as_deref(), Some("system"));
-        assert_eq!(waitlisted_status(ctx.clone()).await, "waitlisted");
+        assert_eq!(other_status(ctx.clone()).await, "pending");
         assert_eq!(
             outbox_count(&ctx, "waitlist.promoted").await,
             promoted_before
@@ -1341,7 +1339,6 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
         assert_eq!(revoke.status, 200, "{}", revoke.raw);
         let part = participation(&ctx, registration_id).await;
         assert_eq!(part.status, "rejected");
-        assert_eq!(part.capacity_source, None);
         assert_eq!(part.cancelled_by.as_deref(), Some("admin"));
         assert_eq!(registered_count(&ctx, &event).await, 2);
         let revoke_again = reply(request.post(&format!("/api/v1/admin/registrations/{registration_id}/revoke"))

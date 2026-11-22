@@ -80,7 +80,7 @@ impl FromStr for CancelledBy {
 /// `attendee_applications` (`participation_id, participation_type`).
 #[must_use]
 pub fn attendee_application_relation() -> sea_orm::RelationDef {
-    super::_entities::attendee_applications::Relation::EventParticipations1
+    super::_entities::attendee_applications::Relation::EventParticipations
         .def()
         .rev()
 }

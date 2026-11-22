@@ -138,7 +138,7 @@ async fn f6_vietnamese_search_nfc_nfd_unaccented_and_speaker_discovery_across_su
             .await;
         assert_eq!(sub_pend.status_code(), 201, "{}", sub_pend.text());
 
-        // Seat Mai as approved attendee (fills capacity=1), put Bao as pending application, Hung waitlisted.
+        // Seat Mai as approved attendee (fills capacity=1) and put Bao as pending application.
         let reg_mai = request
             .post(&format!("/api/v1/events/{ev_a_pid}/registrations"))
             .authorization_bearer(&attendee_confirmed_tok)

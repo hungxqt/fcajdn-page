@@ -127,14 +127,14 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
                 .status_code(),
             200
         );
-        // The waiting list is gone from the API; a legacy `waitlisted` row is seeded by SQL so the
-        // roster still proves it is excluded by default and included with include=all.
+        // A second pending attendee is seeded by SQL so the roster proves unconfirmed rows are
+        // excluded by default and included with include=all.
         execute(
             &ctx,
             &crate::support::registration_insert_sql(
                 row(&ctx, &ev_pid).await.id,
                 att_wait.id,
-                &[("status", "'waitlisted'")],
+                &[("status", "'pending'")],
             ),
             vec![],
         )
@@ -175,7 +175,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
             400
         );
 
-        // Default confirmed export: BOM, headers, speakers first, formula-hardened cells, excludes pending/waitlisted.
+        // Default confirmed export: BOM, headers, speakers first, formula-hardened cells, excludes pending rows.
         let confirmed = request
             .get(&format!("/api/v1/admin/events/{ev_pid}/roster.csv"))
             .authorization_bearer(&admin_tok)
@@ -223,7 +223,7 @@ async fn api92_roster_csv_enforces_admin_filters_bom_crlf_and_formula_escaping()
         assert!(lines[1].contains("\"'+1+2, Track A\""), "{}", lines[1]);
         assert!(lines[2].contains("att.ok@example.test"), "{}", lines[2]);
 
-        // include=all includes pending speaker and waitlisted attendee.
+        // include=all includes pending speaker and pending attendee.
         let all = request
             .get(&format!(
                 "/api/v1/admin/events/{ev_pid}/roster.csv?include=all"

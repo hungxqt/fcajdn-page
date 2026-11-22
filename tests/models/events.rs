@@ -72,7 +72,7 @@ async fn check_constraints_reject_bad_rows() {
     expect_constraint(
         db,
         &c(&[("registered_count", "-1")]),
-        "ck_events_general_registered_nonneg",
+        "ck_events_registered_count_nonneg",
     )
     .await;
     // Curated registration: capacity is advisory, registrations above it are not a database error.
@@ -132,7 +132,7 @@ async fn check_constraints_reject_bad_rows() {
     .await;
     expect_constraint(
         db,
-        &c(&[("cancellation_deadline", "now() + interval '2 days'")]),
+        &c(&[("speaker_materials_closes_at", "now() + interval '2 days'")]),
         "ck_events_deadlines",
     )
     .await;
@@ -226,7 +226,6 @@ async fn valid_rows_of_every_status_insert() {
                 ("status", "'published'"),
                 ("published_at", "now()"),
                 ("registration_closes_at", "now() + interval '1 day'"),
-                ("cancellation_deadline", "now() + interval '12 hours'"),
             ],
         ),
         event_insert_sql(

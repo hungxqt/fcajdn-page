@@ -828,12 +828,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             "The selection criteria note must not exceed 2,000 characters.",
         )
     }),
-    ("23514", "ck_events_general_registered_nonneg", || {
-        AppError::Internal("events.general_registered_count became negative".into())
-    }),
-    ("23514", "ck_events_registered_count_total", || {
-        AppError::Internal("events.registered_count ledger total mismatch".into())
-    }),
     ("23514", "ck_events_registered_count_nonneg", || {
         AppError::Internal("events.registered_count became negative".into())
     }),
@@ -1531,8 +1525,6 @@ mod tests {
                 "uq_attendee_applications_participation"
                 | "fk_attendee_applications_participation"
                 | "ck_events_approved_speaker_count_nonneg"
-                | "ck_events_general_registered_nonneg"
-                | "ck_events_registered_count_total"
                 | "ck_events_registered_count_nonneg"
                 | "ck_events_finalized_pair"
                 | "ck_event_participations_cancelled_from_status"
@@ -1606,6 +1598,8 @@ mod tests {
             ("23514", "ck_events_extra_registered_nonneg"),
             ("23514", "ck_events_allocated_extra_nonneg"),
             ("23514", "ck_event_participations_capacity_source"),
+            ("23514", "ck_events_general_registered_nonneg"),
+            ("23514", "ck_events_registered_count_total"),
             ("23514", "ck_extra_slot_status"),
             ("23514", "ck_extra_slot_lifecycle_timestamps"),
             ("23514", "ck_extra_slot_self_grant_forbidden"),
@@ -1647,8 +1641,6 @@ mod tests {
         }
         for name in [
             "ck_events_approved_speaker_count_nonneg",
-            "ck_events_general_registered_nonneg",
-            "ck_events_registered_count_total",
             "ck_events_registered_count_nonneg",
             "ck_events_finalized_pair",
             "ck_event_participations_cancelled_from_status",

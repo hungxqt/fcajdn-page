@@ -16,13 +16,11 @@ use std::{path::Path, time::Duration};
 use crate::{
     controllers,
     models::_entities::{
-        account_verification_audits, admin_audit_logs, attendee_applications,
-        attendee_approval_priority_audits, email_notifications, email_ownership_policies,
-        email_ownership_policy_audits, event_banners, event_capacity_audits, event_check_ins,
-        event_extra_slot_allocations, event_feedbacks, event_participations, event_tickets, events,
-        notification_preferences, outbox_events, speaker_applications, speaker_profiles,
-        speaker_session_feedbacks, speaker_submission_fallbacks, speaker_submission_files,
-        speaker_submissions, user_avatars, users,
+        account_verification_audits, admin_audit_logs, attendee_applications, email_notifications,
+        email_ownership_policies, email_ownership_policy_audits, event_banners, event_check_ins,
+        event_feedbacks, event_participations, event_tickets, events, notification_preferences,
+        outbox_events, speaker_applications, speaker_profiles, speaker_session_feedbacks,
+        speaker_submission_files, speaker_submissions, user_avatars, users,
     },
     services::{ops::QueueMonitorPool, rate_limiter::RateLimiter},
     settings::AppSettings,
@@ -166,9 +164,8 @@ impl Hooks for App {
     }
     async fn truncate(ctx: &AppContext) -> Result<()> {
         // FK order (child before parent, design 6.13, 15.5):
-        // 0. speaker_submission_fallbacks references speaker_submissions and event_participations
         // 1. speaker_submission_files references speaker_submissions and users
-        // 2. attendee_applications references event_participations, speaker_submissions, and users
+        // 2. attendee_applications references event_participations and users
         // 3. speaker_submissions references event_participations and users
         // 4. email_notifications references events, users, outbox_events
         // 5. outbox_events referenced by email_notifications
@@ -184,10 +181,6 @@ impl Hooks for App {
         truncate_table(&ctx.db, event_feedbacks::Entity).await?;
         truncate_table(&ctx.db, event_check_ins::Entity).await?;
         truncate_table(&ctx.db, event_tickets::Entity).await?;
-        truncate_table(&ctx.db, attendee_approval_priority_audits::Entity).await?;
-        truncate_table(&ctx.db, event_extra_slot_allocations::Entity).await?;
-        truncate_table(&ctx.db, event_capacity_audits::Entity).await?;
-        truncate_table(&ctx.db, speaker_submission_fallbacks::Entity).await?;
         truncate_table(&ctx.db, speaker_submission_files::Entity).await?;
         truncate_table(&ctx.db, attendee_applications::Entity).await?;
         truncate_table(&ctx.db, speaker_submissions::Entity).await?;

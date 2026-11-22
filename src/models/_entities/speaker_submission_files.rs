@@ -19,7 +19,6 @@ pub struct Model {
     pub content_type: String,
     pub declared_size_bytes: i64,
     pub size_bytes: Option<i64>,
-    pub etag: Option<String>,
     pub status: String,
     pub upload_expires_at: DateTimeWithTimeZone,
     pub completed_at: Option<DateTimeWithTimeZone>,
@@ -28,6 +27,7 @@ pub struct Model {
     pub object_deleted_at: Option<DateTimeWithTimeZone>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
+    pub etag: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

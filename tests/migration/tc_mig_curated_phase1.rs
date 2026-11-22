@@ -16,8 +16,8 @@ use sea_orm::{ConnectionTrait, DatabaseConnection};
 use serial_test::serial;
 
 use super::harness::{
-    migrate_to_pre_curated, query_all, query_scalar_bool, query_scalar_i64, query_scalar_string,
-    with_isolated_migration_db,
+    migrate_to_pre_curated, migrate_to_pre_phase2, query_all, query_scalar_bool, query_scalar_i64,
+    query_scalar_string, with_isolated_migration_db,
 };
 
 const CONFIRM_ENV: &str = "EVENT_DATA_WIPE_CONFIRM";
@@ -270,7 +270,7 @@ async fn tc_curated_wipe_on_an_empty_database_needs_no_confirmation() {
         Migrator::up(&db, None)
             .await
             .expect("fresh databases migrate without EVENT_DATA_WIPE_CONFIRM");
-        assert_eq!(count(&db, "seaql_migrations").await, 37);
+        assert_eq!(count(&db, "seaql_migrations").await, 38);
         // Accounts alone (a kept table) never trigger the guard.
         db.execute_unprepared(
             "INSERT INTO users (pid, email, password, name, api_key) \
@@ -330,7 +330,7 @@ async fn insert_participation(
 async fn tc_curated_event_constraints_are_advisory_for_capacity_and_strict_for_relations() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
         let _env = WipeEnv::unset();
-        Migrator::up(&db, None).await.expect("full migration");
+        migrate_to_pre_phase2(&db).await.expect("full migration up to Phase 2");
         insert_user(&db, 100, "admin").await;
         insert_event(&db, 200, "", "").await;
 
@@ -491,7 +491,7 @@ fn quoted_values(def: &str) -> BTreeSet<String> {
 async fn tc_curated_active_index_predicates_equal_the_state_machine_active_sets() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
         let _env = WipeEnv::unset();
-        Migrator::up(&db, None).await.expect("full migration");
+        migrate_to_pre_phase2(&db).await.expect("full migration up to Phase 2");
         assert!(
             !query_scalar_bool(
                 &db,
@@ -552,7 +552,7 @@ async fn tc_curated_active_index_predicates_equal_the_state_machine_active_sets(
 async fn tc_curated_one_active_row_per_type_and_capacity_source_rules() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
         let _env = WipeEnv::unset();
-        Migrator::up(&db, None).await.expect("full migration");
+        migrate_to_pre_phase2(&db).await.expect("full migration up to Phase 2");
         insert_user(&db, 100, "admin").await;
         insert_user(&db, 101, "user").await;
         insert_event(&db, 200, "", "").await;
@@ -658,7 +658,7 @@ async fn tc_curated_one_active_row_per_type_and_capacity_source_rules() {
 async fn tc_curated_allowlists_columns_and_profile_constraints() {
     with_isolated_migration_db(|db, _db_url, _admin_url| async move {
         let _env = WipeEnv::unset();
-        Migrator::up(&db, None).await.expect("full migration");
+        migrate_to_pre_phase2(&db).await.expect("full migration up to Phase 2");
         insert_user(&db, 100, "admin").await;
         insert_user(&db, 101, "user").await;
         insert_event(&db, 200, "", "").await;

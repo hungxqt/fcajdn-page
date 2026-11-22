@@ -1072,9 +1072,6 @@ impl Model {
 
     /// Increment `registered_count` for one newly registered attendee.
     ///
-    /// TRANSITIONAL (removed by Task 10.D): until the Phase 2 migration drops
-    /// `ck_events_registered_count_total`, `general_registered_count` must move in lockstep.
-    ///
     /// # Errors
     /// A database error.
     pub async fn bump_registered_count<C: ConnectionTrait>(
@@ -1086,10 +1083,6 @@ impl Model {
                 Column::RegisteredCount,
                 sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
             )
-            .col_expr(
-                Column::GeneralRegisteredCount,
-                sea_orm::ExprTrait::add(Expr::col(Column::GeneralRegisteredCount), 1),
-            )
             .col_expr(Column::UpdatedAt, Expr::cust("now()"))
             .filter(Column::Id.eq(event_id))
             .exec(db)
@@ -1098,9 +1091,6 @@ impl Model {
     }
 
     /// Decrement `registered_count`, guarded `> 0`.
-    ///
-    /// TRANSITIONAL (removed by Task 10.D): also decrements `general_registered_count`, see
-    /// [`Self::bump_registered_count`].
     ///
     /// # Errors
     /// Returns `AppError::Internal` on counter underflow or a DB error.
@@ -1113,14 +1103,9 @@ impl Model {
                 Column::RegisteredCount,
                 sea_orm::ExprTrait::sub(Expr::col(Column::RegisteredCount), 1),
             )
-            .col_expr(
-                Column::GeneralRegisteredCount,
-                sea_orm::ExprTrait::sub(Expr::col(Column::GeneralRegisteredCount), 1),
-            )
             .col_expr(Column::UpdatedAt, Expr::cust("now()"))
             .filter(Column::Id.eq(event_id))
             .filter(Column::RegisteredCount.gt(0))
-            .filter(Column::GeneralRegisteredCount.gt(0))
             .exec(db)
             .await?;
         if result.rows_affected == 0 {

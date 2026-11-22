@@ -1095,7 +1095,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         let ev1 = row(&ctx, &e1).await;
         execute(
             &ctx,
-            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+            "UPDATE events SET registered_count = 1 WHERE id = $1",
             vec![ev1.id.into()],
         )
         .await;

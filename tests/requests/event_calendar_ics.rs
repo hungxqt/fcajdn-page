@@ -42,8 +42,8 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
         let spk_pend_token = login(&request, &u_spk_pend.email, TEST_PASSWORD).await;
         let u_pend = create_user(&ctx, "ics-pend@example.test", TEST_PASSWORD, true).await;
         let pend_token = login(&request, &u_pend.email, TEST_PASSWORD).await;
-        let u_wait = create_user(&ctx, "ics-wait@example.test", TEST_PASSWORD, true).await;
-        let wait_token = login(&request, &u_wait.email, TEST_PASSWORD).await;
+        let u_rej = create_user(&ctx, "ics-rej@example.test", TEST_PASSWORD, true).await;
+        let rej_token = login(&request, &u_rej.email, TEST_PASSWORD).await;
         let u_canc = create_user(&ctx, "ics-canc@example.test", TEST_PASSWORD, true).await;
         let canc_token = login(&request, &u_canc.email, TEST_PASSWORD).await;
         let u_other_ev = create_user(&ctx, "ics-other@example.test", TEST_PASSWORD, true).await;
@@ -97,7 +97,7 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
             (u_spk_app.id, "'speaker'", "'approved'"),
             (u_spk_pend.id, "'speaker'", "'pending'"),
             (u_pend.id, "'attendee'", "'pending'"),
-            (u_wait.id, "'attendee'", "'waitlisted'"),
+            (u_rej.id, "'attendee'", "'rejected'"),
             (u_canc.id, "'attendee'", "'cancelled'"),
         ] {
             let cancelled_at = if st == "'cancelled'" { "now()" } else { "NULL" };
@@ -134,7 +134,7 @@ async fn api76_calendar_ics_online_url_privacy_headers_sequence_and_cancelled_st
         for (label, maybe_tok) in [
             ("guest", None),
             ("attendee/pending", Some(pend_token.as_str())),
-            ("attendee/waitlisted", Some(wait_token.as_str())),
+            ("attendee/rejected", Some(rej_token.as_str())),
             ("attendee/cancelled", Some(canc_token.as_str())),
             ("speaker/pending", Some(spk_pend_token.as_str())),
             ("registered-on-other-event", Some(other_ev_token.as_str())),
