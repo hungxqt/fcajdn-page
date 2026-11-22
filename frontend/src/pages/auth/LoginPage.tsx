@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { Alert } from '../../components/ui/Alert';
+import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
-import { Button } from '../../components/ui/Button';
-import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
@@ -17,7 +18,8 @@ function sanitizeRedirectTarget(raw: unknown): string {
 }
 
 export function LoginPage() {
-  useDocumentTitle('Đăng nhập');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.login'));
   const { login, completeMfaLogin, deactivatedReason, clearDeactivatedFlag } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -55,7 +57,7 @@ export function LoginPage() {
     const localErrs: Record<string, string> = {};
     const emailErr = validateEmail(email);
     if (emailErr) localErrs.email = emailErr;
-    if (!password) localErrs.password = 'Vui lòng nhập mật khẩu.';
+    if (!password) localErrs.password = t('auth.login.passwordRequiredError');
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
 
@@ -79,7 +81,7 @@ export function LoginPage() {
       }
       if (err instanceof ApiError && err.code === 'account_deactivated') {
         setFieldErrors({});
-        setErrorMsg('Tài khoản đã được đóng và không thể đăng nhập lại.');
+        setErrorMsg(t('auth.login.accountDeactivatedLoginError'));
         return;
       }
       if (err instanceof ApiError && err.code === 'email_not_verified') {
@@ -101,10 +103,10 @@ export function LoginPage() {
     const localErrs: Record<string, string> = {};
     if (factorMode === 'totp') {
       if (!/^\d{6}$/.test(trimmed)) {
-        localErrs.code = 'Mã xác thực phải gồm đúng 6 chữ số.';
+        localErrs.code = t('auth.login.totpInvalidError');
       }
     } else if (!trimmed) {
-      localErrs.recovery_code = 'Vui lòng nhập mã khôi phục.';
+      localErrs.recovery_code = t('auth.login.recoveryRequiredError');
     }
     setFieldErrors(localErrs);
     if (Object.keys(localErrs).length > 0) return;
@@ -126,7 +128,7 @@ export function LoginPage() {
         setMfaChallenge(null);
         setMfaCode('');
         setFieldErrors({});
-        setErrorMsg('Tài khoản đã được đóng và không thể đăng nhập lại.');
+        setErrorMsg(t('auth.login.accountDeactivatedLoginError'));
         return;
       }
       if (err instanceof ApiError && err.code === 'invalid_mfa_code') {
@@ -173,10 +175,10 @@ export function LoginPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Đăng nhập
+        <h1 className="page-title page-title-md">
+          {t('auth.login.title')}
         </h1>
-        <p className="page-subtitle">Truy cập tài khoản EventHub của bạn.</p>
+        <p className="page-subtitle">{t('auth.login.subtitle')}</p>
 
         {mfaChallenge ? (
           <form className="form-stack mt-6" onSubmit={handleMfaSubmit} noValidate>
@@ -185,21 +187,21 @@ export function LoginPage() {
               tabIndex={-1}
               className="section-title m-0 mfa-focus-heading"
             >
-              Xác thực hai yếu tố (2FA)
+              {t('auth.login.mfaHeading')}
             </h2>
             <p className="text-sm text-muted m-0">
-              Tài khoản <strong>{email.trim()}</strong> yêu cầu yếu tố xác thực thứ hai để hoàn tất
-              đăng nhập.
+              {t('auth.login.mfaSubtitlePrefix')} <strong>{email.trim()}</strong>{' '}
+              {t('auth.login.mfaSubtitleSuffix')}
             </p>
             {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
             {factorMode === 'totp' ? (
               <div className="field">
                 <label className="field-label" htmlFor="login-mfa-code">
-                  Mã xác thực 6 chữ số <span aria-hidden="true">*</span>
+                  {t('auth.login.totpLabel')} <span aria-hidden="true">*</span>
                 </label>
                 <p id="login-mfa-code-hint" className="field-hint mt-0 mb-1">
-                  Nhập mã 6 chữ số từ ứng dụng xác thực của bạn.
+                  {t('auth.login.totpHint')}
                 </p>
                 <input
                   id="login-mfa-code"
@@ -209,7 +211,7 @@ export function LoginPage() {
                   pattern="[0-9]{6}"
                   maxLength={6}
                   required
-                  placeholder="123456"
+                  placeholder={t('auth.login.totpPlaceholder')}
                   value={mfaCode}
                   onChange={(e) => {
                     setMfaCode(e.target.value);
@@ -237,9 +239,9 @@ export function LoginPage() {
                 type="text"
                 autoComplete="off"
                 spellCheck={false}
-                label="Mã khôi phục một lần"
+                label={t('auth.login.recoveryLabel')}
                 required
-                placeholder="XXXXX-XXXXX"
+                placeholder={t('auth.login.recoveryPlaceholder')}
                 value={mfaCode}
                 onChange={(e) => {
                   setMfaCode(e.target.value);
@@ -252,7 +254,7 @@ export function LoginPage() {
             )}
 
             <Button type="submit" size="lg" loading={submitting} className="mt-2">
-              Xác minh và đăng nhập
+              {t('auth.login.mfaSubmitButton')}
             </Button>
 
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -268,7 +270,9 @@ export function LoginPage() {
                   setErrorMsg(null);
                 }}
               >
-                {factorMode === 'totp' ? 'Dùng mã khôi phục thay thế' : 'Dùng mã 6 chữ số'}
+                {factorMode === 'totp'
+                  ? t('auth.login.switchToRecovery')
+                  : t('auth.login.switchToTotp')}
               </Button>
               <Button
                 type="button"
@@ -282,82 +286,81 @@ export function LoginPage() {
                   setErrorMsg(null);
                 }}
               >
-                Quay lại đăng nhập
+                {t('auth.login.backToLogin')}
               </Button>
             </div>
           </form>
         ) : (
-        <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
-          {showDeactivatedBanner && !errorMsg ? (
-            <Alert tone="info">
-              {deactivatedReason ||
-                'Tài khoản của bạn đã được đóng. Các phiên đăng nhập đã bị thu hồi.'}
-            </Alert>
-          ) : null}
+          <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
+            {showDeactivatedBanner && !errorMsg ? (
+              <Alert tone="info">
+                {deactivatedReason || t('auth.login.deactivatedBannerFallback')}
+              </Alert>
+            ) : null}
 
-          {errorMsg ? (
-            <Alert
-              tone="destructive"
-              action={
-                needsVerification ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    loading={resending}
-                    onClick={handleResendVerification}
-                  >
-                    Gửi lại email
-                  </Button>
-                ) : undefined
-              }
-            >
-              {errorMsg}
-            </Alert>
-          ) : null}
+            {errorMsg ? (
+              <Alert
+                tone="destructive"
+                action={
+                  needsVerification ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      loading={resending}
+                      onClick={handleResendVerification}
+                    >
+                      {t('auth.login.resendButton')}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {errorMsg}
+              </Alert>
+            ) : null}
 
-          {resendDone ? (
-            <Alert tone="success">
-              Nếu email tồn tại và chưa được xác nhận, liên kết xác nhận mới đã được gửi vào hộp thư của bạn.
-            </Alert>
-          ) : null}
+            {resendDone ? (
+              <Alert tone="success">
+                {t('auth.login.resendSuccessBanner')}
+              </Alert>
+            ) : null}
 
-          <TextInput
-            id="login-email"
-            type="email"
-            autoComplete="email"
-            spellCheck={false}
-            label="Email"
-            required
-            placeholder="ban@example.com"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            error={fieldErrors.email}
-          />
+            <TextInput
+              id="login-email"
+              type="email"
+              autoComplete="email"
+              spellCheck={false}
+              label={t('auth.login.emailLabel')}
+              required
+              placeholder={t('auth.login.emailPlaceholder')}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              error={fieldErrors.email}
+            />
 
-          <TextInput
-            id="login-password"
-            type="password"
-            autoComplete="current-password"
-            label="Mật khẩu"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            error={fieldErrors.password}
-          />
+            <TextInput
+              id="login-password"
+              type="password"
+              autoComplete="current-password"
+              label={t('auth.login.passwordLabel')}
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              error={fieldErrors.password}
+            />
 
-          <div className="flex items-center justify-between text-xs">
-            <Link to="/forgot-password" className="text-muted" style={{ textDecoration: 'underline' }}>
-              Quên mật khẩu?
-            </Link>
-            <Link to="/register" className="text-muted" style={{ textDecoration: 'underline' }}>
-              Chưa có tài khoản? Đăng ký
-            </Link>
-          </div>
+            <div className="flex items-center justify-between text-xs flex-wrap gap-2">
+              <Link to="/forgot-password" className="text-muted link-underline">
+                {t('auth.login.forgotPasswordLink')}
+              </Link>
+              <Link to="/register" className="text-muted link-underline">
+                {t('auth.login.registerLink')}
+              </Link>
+            </div>
 
-          <Button type="submit" size="lg" loading={submitting} className="mt-2">
-            Đăng nhập
-          </Button>
-        </form>
+            <Button type="submit" size="lg" loading={submitting} className="mt-2">
+              {t('auth.login.submitButton')}
+            </Button>
+          </form>
         )}
       </Card>
     </div>

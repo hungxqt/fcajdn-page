@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { getMyEmailOwnershipPolicy } from '../../lib/api';
 import { LoadingState } from '../ui/Feedback';
 import { Card } from '../ui/Card';
@@ -8,10 +9,11 @@ import { Alert } from '../ui/Alert';
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const { user, loading, suspendedReason } = useAuth();
+  const { t } = useI18n();
   const location = useLocation();
 
   if (loading) {
-    return <LoadingState label="Đang kiểm tra phiên đăng nhập..." />;
+    return <LoadingState label={t('guards.loadingSession')} />;
   }
 
   if (suspendedReason) {
@@ -28,6 +30,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const { user, loading, isAdmin, suspendedReason, adminMfaEnrollmentRequired } = useAuth();
+  const { t } = useI18n();
   const location = useLocation();
   const [mfaPolicyUserId, setMfaPolicyUserId] = useState<string | null>(null);
 
@@ -54,7 +57,7 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   }, [needsEnrollmentCheck, user]);
 
   if (loading) {
-    return <LoadingState label="Đang kiểm tra quyền truy cập..." />;
+    return <LoadingState label={t('guards.checkingAccess')} />;
   }
 
   if (suspendedReason) {
@@ -69,12 +72,12 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   if (!isAdmin) {
     return (
       <Card>
-        <Alert tone="destructive" title="Không có quyền truy cập">
-          Trang quản trị chỉ dành cho tài khoản Quản trị viên (Admin).
+        <Alert tone="destructive" title={t('guards.adminOnlyTitle')}>
+          {t('guards.adminOnlyDesc')}
         </Alert>
         <div className="mt-4">
           <Link to="/events" className="btn btn-primary">
-            Quay lại trang Sự kiện
+            {t('guards.adminOnlyAction')}
           </Link>
         </div>
       </Card>
@@ -84,14 +87,12 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   if (!user.mfa_enabled && (adminMfaEnrollmentRequired || policyRequiresAdminMfa)) {
     return (
       <Card>
-        <Alert tone="warning" title="Bắt buộc bật xác thực hai yếu tố (2FA)">
-          Hệ thống đang áp dụng chính sách bắt buộc Quản trị viên kích hoạt xác thực hai yếu tố
-          (2FA) trước khi truy cập các trang quản trị. Vui lòng thiết lập ứng dụng xác thực trong
-          phần cài đặt tài khoản cá nhân.
+        <Alert tone="warning" title={t('guards.adminMfaRequiredTitle')}>
+          {t('guards.adminMfaRequiredDesc')}
         </Alert>
         <div className="mt-4">
           <Link to="/me#mfa-security" className="btn btn-primary">
-            Thiết lập 2FA ngay
+            {t('guards.adminMfaSetupAction')}
           </Link>
         </div>
       </Card>
@@ -103,9 +104,10 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
 
 export function GuestOnly({ children }: { children: ReactNode }) {
   const { user, loading } = useAuth();
+  const { t } = useI18n();
 
   if (loading) {
-    return <LoadingState label="Đang tải..." />;
+    return <LoadingState label={t('guards.loadingGuest')} />;
   }
 
   if (user) {

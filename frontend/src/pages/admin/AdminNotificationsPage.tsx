@@ -16,10 +16,12 @@ import {
   formatEventDateTime,
 } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type { AdminEmailView, ListResponse } from '../../types/api';
 
 export function AdminNotificationsPage() {
-  useDocumentTitle('Thông báo email');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.adminNotifications'));
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get('status') || 'all';
   const notificationType = searchParams.get('notification_type') || '';
@@ -75,7 +77,7 @@ export function AdminNotificationsPage() {
     setActionMsg(null);
     try {
       await resendAdminEmailNotification(id);
-      setActionMsg('Đã đưa email vào hàng đợi gửi lại.');
+      setActionMsg(t('admin.notifications.page.requeuedMsg'));
       await loadEmails();
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
@@ -100,41 +102,38 @@ export function AdminNotificationsPage() {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="page-title">Giám sát gửi email</h1>
-          <p className="page-subtitle">
-            Theo dõi trạng thái gửi email thông báo sự kiện, gửi email thủ công và gửi lại các email
-            đã kết thúc.
-          </p>
+          <h1 className="page-title">{t('admin.notifications.page.pageTitle')}</h1>
+          <p className="page-subtitle">{t('admin.notifications.page.pageSubtitle')}</p>
         </div>
         <Button size="sm" onClick={() => setManualModalOpen(true)}>
           <MailPlus size={14} aria-hidden="true" />
-          Gửi email thủ công
+          {t('admin.notifications.page.manualBtn')}
         </Button>
       </div>
 
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
           <select
-            aria-label="Lọc trạng thái gửi email"
+            aria-label={t('admin.notifications.page.statusAria')}
             className="select select-inline"
             value={status}
             onChange={(e) => updateParam('status', e.target.value)}
           >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="failed">Thất bại (failed)</option>
-            <option value="pending">Đang chờ (pending)</option>
-            <option value="sending">Đang gửi (sending)</option>
-            <option value="sent">Đã gửi (sent)</option>
-            <option value="skipped">Bỏ qua (skipped)</option>
+            <option value="all">{t('admin.notifications.page.statusAll')}</option>
+            <option value="failed">{t('admin.notifications.page.statusFailed')}</option>
+            <option value="pending">{t('admin.notifications.page.statusPending')}</option>
+            <option value="sending">{t('admin.notifications.page.statusSending')}</option>
+            <option value="sent">{t('admin.notifications.page.statusSent')}</option>
+            <option value="skipped">{t('admin.notifications.page.statusSkipped')}</option>
           </select>
 
           <select
-            aria-label="Lọc loại thông báo"
+            aria-label={t('admin.notifications.page.typeAria')}
             className="select select-inline"
             value={notificationType}
             onChange={(e) => updateParam('notification_type', e.target.value)}
           >
-            <option value="">Tất cả loại email</option>
+            <option value="">{t('admin.notifications.page.typeAll')}</option>
             {EMAIL_NOTIFICATION_TYPES.map((type) => (
               <option key={type} value={type}>
                 {emailNotificationTypeLabel(type)}
@@ -144,7 +143,9 @@ export function AdminNotificationsPage() {
 
           {eventIdFilter ? (
             <Button variant="secondary" size="sm" onClick={() => updateParam('event_id', '')}>
-              Xóa bộ lọc sự kiện ({eventIdFilter.slice(0, 8)}...)
+              {t('admin.notifications.page.clearEventFilterBtn', {
+                prefix: eventIdFilter.slice(0, 8),
+              })}
             </Button>
           ) : null}
         </div>
@@ -154,35 +155,35 @@ export function AdminNotificationsPage() {
       {actionMsg ? <Alert tone="success">{actionMsg}</Alert> : null}
 
       {loading && !result ? (
-        <LoadingState label="Đang tải nhật ký gửi email..." />
+        <LoadingState label={t('admin.notifications.page.loading')} />
       ) : !result || result.data.length === 0 ? (
-        <EmptyState title="Không có bản ghi email nào" />
+        <EmptyState title={t('admin.notifications.page.emptyTitle')} />
       ) : (
         <>
-          <div className="table-wrap" tabIndex={0}>
-            <table className="table">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.adminNotifications')}>
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
-                  <th scope="col">Người nhận</th>
-                  <th scope="col">Loại</th>
-                  <th scope="col">Sự kiện</th>
-                  <th scope="col">Trạng thái</th>
-                  <th scope="col">Số lần thử</th>
-                  <th scope="col">Lỗi / Lý do bỏ qua</th>
-                  <th scope="col">Thời gian</th>
-                  <th scope="col">Thao tác</th>
+                  <th scope="col">{t('tables.cols.recipient')}</th>
+                  <th scope="col">{t('tables.cols.type')}</th>
+                  <th scope="col">{t('tables.cols.event')}</th>
+                  <th scope="col">{t('tables.cols.status')}</th>
+                  <th scope="col">{t('tables.cols.attempts')}</th>
+                  <th scope="col">{t('tables.cols.errorOrSkip')}</th>
+                  <th scope="col">{t('tables.cols.time')}</th>
+                  <th scope="col">{t('tables.cols.actions')}</th>
                 </tr>
               </thead>
               <tbody>
                 {result.data.map((row) => (
                   <tr key={row.id}>
-                    <td className="font-medium">{row.recipient_email}</td>
-                    <td>
+                    <td data-label={t('tables.cols.recipient')} className="font-medium">{row.recipient_email}</td>
+                    <td data-label={t('tables.cols.type')}>
                       <span className="font-medium" title={row.notification_type}>
                         {emailNotificationTypeLabel(row.notification_type)}
                       </span>
                     </td>
-                    <td className="text-xs cell-max-260">
+                    <td data-label={t('tables.cols.event')} className="text-xs cell-max-260">
                       {row.event ? (
                         <Link
                           to={`/admin/events/${encodeURIComponent(row.event.id)}`}
@@ -194,7 +195,7 @@ export function AdminNotificationsPage() {
                         <span className="text-subtle">—</span>
                       )}
                     </td>
-                    <td>
+                    <td data-label={t('tables.cols.status')}>
                       <Badge
                         tone={
                           row.status === 'sent'
@@ -207,8 +208,8 @@ export function AdminNotificationsPage() {
                         {row.status}
                       </Badge>
                     </td>
-                    <td className="tabular-nums">{row.attempts}</td>
-                    <td className="text-xs cell-max-260">
+                    <td data-label={t('tables.cols.attempts')} className="tabular-nums">{row.attempts}</td>
+                    <td data-label={t('tables.cols.errorOrSkip')} className="text-xs cell-max-260">
                       {row.skipped_reason || row.last_error_code || row.last_error ? (
                         <div className="flex flex-col gap-1">
                           {row.skipped_reason ? (
@@ -229,10 +230,10 @@ export function AdminNotificationsPage() {
                         '—'
                       )}
                     </td>
-                    <td className="tabular-nums text-xs text-muted">
+                    <td data-label={t('tables.cols.time')} className="tabular-nums text-xs text-muted">
                       {formatEventDateTime(row.sent_at ?? row.failed_at ?? row.created_at)}
                     </td>
-                    <td>
+                    <td data-label={t('tables.cols.actions')}>
                       {row.status === 'failed' ||
                       row.status === 'sent' ||
                       row.status === 'skipped' ? (
@@ -243,10 +244,10 @@ export function AdminNotificationsPage() {
                           onClick={() => void handleRetry(row.id)}
                         >
                           <RotateCw size={13} aria-hidden="true" />
-                          Gửi lại
+                          {t('admin.notifications.page.resendBtn')}
                         </Button>
                       ) : (
-                        '—'
+                        t('common.emptyDash')
                       )}
                     </td>
                   </tr>

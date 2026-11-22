@@ -3,6 +3,7 @@ import { Calendar, MapPin } from 'lucide-react';
 import { Badge } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
+import { useI18n } from '../../i18n/I18nContext';
 import {
   computeEffectiveSubmissionStatus,
   fallbackStatusLabel,
@@ -28,23 +29,24 @@ export function AdminEventSubmissionsTab({
   subsLoading: boolean;
   onPageChange: (page: number) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="flex flex-col gap-4">
       {subsLoading && !submissions ? (
-        <LoadingState label="Đang tải đề xuất diễn giả..." />
+        <LoadingState label={t('admin.events.submissionsTab.loading')} />
       ) : !submissions || submissions.data.length === 0 ? (
-        <EmptyState title="Chưa có đề xuất diễn giả nào cho sự kiện này" />
+        <EmptyState title={t('admin.events.submissionsTab.emptyTitle')} />
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="table">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.eventSubmissions')}>
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
-                  <th scope="col">Chủ đề</th>
-                  <th scope="col">Ứng viên</th>
-                  <th scope="col">Trạng thái</th>
-                  <th scope="col">Slide</th>
-                  <th scope="col">Thao tác</th>
+                  <th scope="col">{t('tables.cols.topic')}</th>
+                  <th scope="col">{t('tables.cols.applicant')}</th>
+                  <th scope="col">{t('tables.cols.status')}</th>
+                  <th scope="col">{t('tables.cols.slides')}</th>
+                  <th scope="col">{t('tables.cols.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -62,7 +64,7 @@ export function AdminEventSubmissionsTab({
 
                   return (
                     <tr key={sub.id}>
-                      <td>
+                      <td data-label={t('tables.cols.topic')}>
                         <div className="font-medium">{sub.topic_title}</div>
                         {sub.status === 'approved' ? (
                           <div className="flex items-center gap-1 flex-wrap mt-1">
@@ -74,7 +76,9 @@ export function AdminEventSubmissionsTab({
                                   : formatEventDateTime(sub.session_starts_at)}
                               </Badge>
                             ) : (
-                              <Badge tone="outline">Chưa xếp khung giờ</Badge>
+                              <Badge tone="outline">
+                                {t('admin.events.submissionsTab.unscheduled')}
+                              </Badge>
                             )}
                             {sub.session_room ? (
                               <Badge tone="outline">
@@ -85,11 +89,11 @@ export function AdminEventSubmissionsTab({
                           </div>
                         ) : null}
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.applicant')}>
                         <div>{sub.applicant.name}</div>
                         <div className="text-xs text-subtle">{sub.applicant.email}</div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.status')}>
                         <div className="flex items-center gap-1 flex-wrap">
                           <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
                             {submissionStatusLabel(effectiveStatus)}
@@ -106,22 +110,28 @@ export function AdminEventSubmissionsTab({
                           ) : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.slides')}>
                         <div className="flex items-center gap-1 flex-wrap">
-                          <span>{sub.has_file ? 'Có tệp' : 'Chưa có'}</span>
+                          <span>
+                            {sub.has_file
+                              ? t('admin.events.submissionsTab.hasSlides')
+                              : t('admin.events.submissionsTab.noSlides')}
+                          </span>
                           {sub.slides_shared_publicly ? (
-                            <Badge tone="ink">Đã chia sẻ</Badge>
+                            <Badge tone="ink">
+                              {t('admin.events.submissionsTab.sharedPublicly')}
+                            </Badge>
                           ) : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.actions')}>
                         <div className="flex items-center gap-2 flex-wrap">
                           {canScheduleSub ? (
                             <Link
                               to={`/admin/submissions/${sub.id}#schedule`}
                               className="btn btn-outline btn-sm"
                             >
-                              Xếp lịch
+                              {t('admin.events.submissionsTab.scheduleBtn')}
                             </Link>
                           ) : null}
                           <Link
@@ -132,7 +142,9 @@ export function AdminEventSubmissionsTab({
                                 : 'btn btn-secondary btn-sm'
                             }
                           >
-                            {canReviewSub ? 'Xem & Duyệt' : 'Xem chi tiết'}
+                            {canReviewSub
+                              ? t('admin.events.submissionsTab.viewDetail')
+                              : t('admin.events.submissionsTab.detailBtn')}
                           </Link>
                         </div>
                       </td>

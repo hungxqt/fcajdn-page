@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'outline' | 'destructive' | 'destructive-outline';
 export type ButtonSize = 'sm' | 'md' | 'lg';
@@ -20,6 +21,7 @@ export function Button({
   children,
   ...rest
 }: ButtonProps) {
+  const { t } = useI18n();
   const sizeClass = size === 'sm' ? 'btn-sm' : size === 'lg' ? 'btn-lg' : '';
   const variantClass = `btn-${variant}`;
   return (
@@ -30,7 +32,7 @@ export function Button({
       aria-busy={loading || undefined}
       {...rest}
     >
-      {loading ? 'Đang xử lý...' : children}
+      {loading ? t('common.processing') : children}
     </button>
   );
 }

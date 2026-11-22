@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Copy, Download, Printer, ShieldCheck, ShieldOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, disableTotpMfa, enableTotpMfa, setupTotpMfa } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -15,6 +16,7 @@ import { Modal } from '../ui/Modal';
 
 export function TotpMfaSection() {
   const { user, setUserDirectly } = useAuth();
+  const { t } = useI18n();
 
   const [setupPassword, setSetupPassword] = useState('');
   const [setupBusy, setSetupBusy] = useState(false);
@@ -72,7 +74,7 @@ export function TotpMfaSection() {
     setErrorMsg(null);
     setSuccessMsg(null);
     if (!setupPassword) {
-      setFieldErrors({ current_password: 'Vui lòng nhập mật khẩu hiện tại để tạo khóa 2FA.' });
+      setFieldErrors({ current_password: t('me.mfa.setupPasswordRequired') });
       return;
     }
     setFieldErrors({});
@@ -101,7 +103,7 @@ export function TotpMfaSection() {
     setSuccessMsg(null);
     const cleaned = verifyCode.trim();
     if (!/^\d{6}$/.test(cleaned)) {
-      setFieldErrors({ code: 'Mã xác thực phải gồm đúng 6 chữ số.' });
+      setFieldErrors({ code: t('me.mfa.totpInvalidError') });
       return;
     }
     setFieldErrors({});
@@ -153,9 +155,9 @@ export function TotpMfaSection() {
   const handleDownloadRecoveryCodes = () => {
     if (!recoveryCodes) return;
     const content = [
-      'EventHub — Mã khôi phục xác thực hai yếu tố (2FA)',
-      `Tài khoản: ${user.email}`,
-      'Mỗi mã chỉ sử dụng được một lần. Hãy lưu giữ ở nơi an toàn:',
+      t('me.mfa.recoveryFileHeader'),
+      t('me.mfa.recoveryFileAccount', { email: user.email }),
+      t('me.mfa.recoveryFileWarning'),
       '',
       ...recoveryCodes,
       '',
@@ -174,7 +176,7 @@ export function TotpMfaSection() {
   const closeRecoveryModal = () => {
     if (!recoveryAck) return;
     setRecoveryCodes(null);
-    setSuccessMsg('Đã bật xác thực hai yếu tố (2FA) cho tài khoản của bạn.');
+    setSuccessMsg(t('me.mfa.enableSuccessMsg'));
   };
 
   const openDisableModal = () => {
@@ -196,15 +198,15 @@ export function TotpMfaSection() {
     setDisableError(null);
     const errs: Record<string, string> = {};
     if (!disablePassword) {
-      errs.current_password = 'Vui lòng nhập mật khẩu hiện tại.';
+      errs.current_password = t('me.mfa.disablePasswordRequired');
     }
     const trimmedFactor = disableFactor.trim();
     if (disableMode === 'totp') {
       if (!/^\d{6}$/.test(trimmedFactor)) {
-        errs.code = 'Mã xác thực phải gồm đúng 6 chữ số.';
+        errs.code = t('me.mfa.totpInvalidError');
       }
     } else if (!trimmedFactor) {
-      errs.recovery_code = 'Vui lòng nhập một mã khôi phục.';
+      errs.recovery_code = t('me.mfa.disableRecoveryRequired');
     }
     setDisableFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -221,7 +223,7 @@ export function TotpMfaSection() {
       setDisableOpen(false);
       setDisablePassword('');
       setDisableFactor('');
-      setSuccessMsg('Đã tắt xác thực hai yếu tố (2FA). Các phiên đăng nhập cũ đã bị thu hồi.');
+      setSuccessMsg(t('me.mfa.disableSuccessMsg'));
     } catch (err) {
       const mapped = extractFieldErrors(err);
       if (err instanceof ApiError && err.code === 'invalid_mfa_code') {
@@ -239,29 +241,28 @@ export function TotpMfaSection() {
       <Card id="mfa-security">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="section-title m-0">Xác thực hai yếu tố (2FA / TOTP)</h2>
+            <h2 className="section-title m-0">{t('me.mfa.title')}</h2>
             <Badge tone={isMfaEnabled ? 'ink' : 'neutral'}>
               {isMfaEnabled ? (
                 <>
-                  <ShieldCheck size={13} aria-hidden="true" /> Đã bật 2FA
+                  <ShieldCheck size={13} aria-hidden="true" /> {t('me.mfa.enabledBadge')}
                 </>
               ) : (
                 <>
-                  <ShieldOff size={13} aria-hidden="true" /> Chưa bật 2FA
+                  <ShieldOff size={13} aria-hidden="true" /> {t('me.mfa.disabledBadge')}
                 </>
               )}
             </Badge>
           </div>
           {isMfaEnabled ? (
             <Button type="button" variant="destructive-outline" onClick={openDisableModal}>
-              Tắt xác thực 2 yếu tố
+              {t('me.mfa.disableBtn')}
             </Button>
           ) : null}
         </div>
 
         <p className="text-sm text-muted mt-2 mb-4">
-          Bảo vệ tài khoản bằng mã xác thực 6 chữ số (TOTP) từ ứng dụng như Google Authenticator,
-          1Password hoặc Bitwarden khi đăng nhập.
+          {t('me.mfa.description')}
         </p>
 
         {errorMsg ? (
@@ -279,26 +280,27 @@ export function TotpMfaSection() {
           <div className="flex flex-col gap-3">
             <dl className="kv-list">
               <div className="kv-row">
-                <dt>Trạng thái</dt>
-                <dd>Đang kích hoạt (TOTP SHA-1, 6 chữ số)</dd>
+                <dt>{t('me.mfa.statusTerm')}</dt>
+                <dd>{t('me.mfa.statusValue')}</dd>
               </div>
               {user.mfa_enabled_at ? (
                 <div className="kv-row">
-                  <dt>Kích hoạt lúc</dt>
+                  <dt>{t('me.mfa.enabledAtTerm')}</dt>
                   <dd className="tabular-nums">{formatEventDateTime(user.mfa_enabled_at)}</dd>
                 </div>
               ) : null}
               {typeof remainingCodes === 'number' ? (
                 <div className="kv-row">
-                  <dt>Mã khôi phục còn lại</dt>
-                  <dd className="tabular-nums">{remainingCodes} / 8 mã chưa sử dụng</dd>
+                  <dt>{t('me.mfa.remainingCodesTerm')}</dt>
+                  <dd className="tabular-nums">
+                    {t('me.mfa.remainingCodesValue', { count: remainingCodes })}
+                  </dd>
                 </div>
               ) : null}
             </dl>
             {typeof remainingCodes === 'number' && remainingCodes <= 2 ? (
-              <Alert tone="warning" title="Sắp hết mã khôi phục">
-                Bạn chỉ còn {remainingCodes} mã khôi phục. Nếu cần bộ mã mới, bạn có thể tắt 2FA và
-                thiết lập lại ứng dụng xác thực.
+              <Alert tone="warning" title={t('me.mfa.lowCodesTitle')}>
+                {t('me.mfa.lowCodesBody', { count: remainingCodes })}
               </Alert>
             ) : null}
           </div>
@@ -308,9 +310,9 @@ export function TotpMfaSection() {
               id="mfa-setup-password"
               type="password"
               autoComplete="current-password"
-              label="Mật khẩu hiện tại để bắt đầu thiết lập"
+              label={t('me.mfa.setupPasswordLabel')}
               required
-              placeholder="Nhập mật khẩu hiện tại"
+              placeholder={t('me.mfa.setupPasswordPlaceholder')}
               value={setupPassword}
               onChange={(e) => {
                 setSetupPassword(e.target.value);
@@ -322,7 +324,7 @@ export function TotpMfaSection() {
             />
             <div>
               <Button type="submit" loading={setupBusy}>
-                Tạo mã thiết lập 2FA
+                {t('me.mfa.startSetupBtn')}
               </Button>
             </div>
           </form>
@@ -333,7 +335,7 @@ export function TotpMfaSection() {
               tabIndex={-1}
               className="section-title m-0 mfa-focus-heading"
             >
-              Quét mã QR và nhập mã xác nhận 6 chữ số
+              {t('me.mfa.scanQrHeading')}
             </h3>
             <div className="mfa-setup-grid">
               <div className="mfa-qr-frame">
@@ -344,30 +346,32 @@ export function TotpMfaSection() {
                   marginSize={4}
                   bgColor="#FFFFFF"
                   fgColor="#000000"
-                  title="Mã QR thiết lập ứng dụng xác thực"
+                  title={t('me.mfa.qrTitle')}
                   className="mfa-qr-svg"
                 />
               </div>
               <div className="flex flex-col gap-3">
                 <p className="text-sm text-muted m-0">
-                  Mở ứng dụng xác thực và quét mã QR, hoặc nhập thủ công khóa bí mật bên dưới (
-                  {setupData.issuer} / {setupData.account_name}):
+                  {t('me.mfa.scanInstructions', {
+                    issuer: setupData.issuer,
+                    account: setupData.account_name,
+                  })}
                 </p>
                 <div className="mfa-secret-box">
                   <code className="mfa-secret-code">{setupData.manual_entry_key}</code>
                   <Button type="button" variant="secondary" size="sm" onClick={() => void handleCopySecret()}>
                     <Copy size={14} aria-hidden="true" />
-                    {secretCopied ? 'Đã sao chép' : 'Sao chép khóa'}
+                    {secretCopied ? t('common.copied') : t('me.mfa.copySecretBtn')}
                   </Button>
                 </div>
 
                 <form className="form-stack" onSubmit={handleConfirmEnable} noValidate>
                   <div className="field">
                     <label className="field-label" htmlFor="enable-totp-code">
-                      Mã xác thực 6 chữ số <span aria-hidden="true">*</span>
+                      {t('me.mfa.totpLabel')} <span aria-hidden="true">*</span>
                     </label>
                     <p id="enable-totp-code-hint" className="field-hint mt-0 mb-1">
-                      Nhập mã 6 chữ số đang hiển thị trên ứng dụng xác thực (hiệu lực 30 giây).
+                      {t('me.mfa.totpHint')}
                     </p>
                     <input
                       id="enable-totp-code"
@@ -401,7 +405,7 @@ export function TotpMfaSection() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button type="submit" loading={enableBusy}>
-                      Xác nhận &amp; Bật 2FA
+                      {t('me.mfa.enableSubmitBtn')}
                     </Button>
                     <Button
                       type="button"
@@ -413,7 +417,7 @@ export function TotpMfaSection() {
                         setFieldErrors({});
                       }}
                     >
-                      Hủy thiết lập
+                      {t('me.mfa.cancelSetupBtn')}
                     </Button>
                   </div>
                 </form>
@@ -425,12 +429,12 @@ export function TotpMfaSection() {
 
       <Modal
         open={Boolean(recoveryCodes)}
-        title="Lưu mã khôi phục một lần"
+        title={t('me.mfa.recoveryModalTitle')}
         onClose={closeRecoveryModal}
         size="lg"
         footer={
           <Button type="button" disabled={!recoveryAck} onClick={closeRecoveryModal}>
-            Hoàn tất
+            {t('me.mfa.recoveryFinishBtn')}
           </Button>
         }
       >
@@ -440,11 +444,10 @@ export function TotpMfaSection() {
             tabIndex={-1}
             className="section-title m-0 mfa-focus-heading"
           >
-            8 mã khôi phục dự phòng (chỉ hiển thị một lần)
+            {t('me.mfa.recoveryHeading')}
           </h3>
           <Alert tone="warning">
-            Mỗi mã chỉ sử dụng được một lần khi bạn mất thiết bị xác thực. Hệ thống không thể hiển
-            thị lại các mã này sau khi đóng hộp thoại.
+            {t('me.mfa.recoveryWarning')}
           </Alert>
           <ul className="mfa-recovery-grid">
             {(recoveryCodes ?? []).map((code) => (
@@ -456,15 +459,15 @@ export function TotpMfaSection() {
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="secondary" onClick={() => void handleCopyRecoveryCodes()}>
               <Copy size={14} aria-hidden="true" />
-              {codesCopied ? 'Đã sao chép tất cả' : 'Sao chép tất cả'}
+              {codesCopied ? t('me.mfa.copiedAllBtn') : t('me.mfa.copyAllBtn')}
             </Button>
             <Button type="button" variant="secondary" onClick={handleDownloadRecoveryCodes}>
               <Download size={14} aria-hidden="true" />
-              Tải tệp .txt
+              {t('me.mfa.downloadTxtBtn')}
             </Button>
             <Button type="button" variant="secondary" onClick={() => window.print()}>
               <Printer size={14} aria-hidden="true" />
-              In mã
+              {t('me.mfa.printCodesBtn')}
             </Button>
           </div>
           <label className="mfa-ack-label">
@@ -473,26 +476,26 @@ export function TotpMfaSection() {
               checked={recoveryAck}
               onChange={(e) => setRecoveryAck(e.target.checked)}
             />
-            <span>Tôi đã lưu 8 mã khôi phục này ở nơi an toàn</span>
+            <span>{t('me.mfa.recoveryAckLabel')}</span>
           </label>
         </div>
       </Modal>
 
-      <Modal open={disableOpen} title="Tắt xác thực hai yếu tố (2FA)" onClose={closeDisableModal}>
+      <Modal open={disableOpen} title={t('me.mfa.disableModalTitle')} onClose={closeDisableModal}>
         <form className="form-stack" onSubmit={handleConfirmDisable} noValidate>
           <h3
             ref={disableHeadingRef}
             tabIndex={-1}
             className="text-sm font-medium m-0 mfa-focus-heading"
           >
-            Xác minh mật khẩu và yếu tố thứ hai để tắt 2FA
+            {t('me.mfa.disableHeading')}
           </h3>
           {disableError ? <Alert tone="destructive">{disableError}</Alert> : null}
           <TextInput
             id="disable-totp-password"
             type="password"
             autoComplete="current-password"
-            label="Mật khẩu hiện tại"
+            label={t('me.mfa.disablePasswordLabel')}
             required
             value={disablePassword}
             onChange={(e) => {
@@ -507,10 +510,10 @@ export function TotpMfaSection() {
           {disableMode === 'totp' ? (
             <div className="field">
               <label className="field-label" htmlFor="disable-totp-code">
-                Mã xác thực 6 chữ số <span aria-hidden="true">*</span>
+                {t('me.mfa.totpLabel')} <span aria-hidden="true">*</span>
               </label>
               <p id="disable-totp-code-hint" className="field-hint mt-0 mb-1">
-                Nhập mã 6 chữ số từ ứng dụng xác thực.
+                {t('me.mfa.disableTotpHint')}
               </p>
               <input
                 id="disable-totp-code"
@@ -548,7 +551,7 @@ export function TotpMfaSection() {
               type="text"
               autoComplete="off"
               spellCheck={false}
-              label="Mã khôi phục một lần"
+              label={t('me.mfa.disableRecoveryLabel')}
               required
               placeholder="XXXXX-XXXXX"
               value={disableFactor}
@@ -575,14 +578,16 @@ export function TotpMfaSection() {
                 setDisableError(null);
               }}
             >
-              {disableMode === 'totp' ? 'Dùng mã khôi phục thay thế' : 'Dùng mã 6 chữ số'}
+              {disableMode === 'totp'
+                ? t('me.mfa.useRecoveryInstead')
+                : t('me.mfa.useTotpInstead')}
             </Button>
             <div className="flex gap-2">
               <Button type="button" variant="secondary" disabled={disableBusy} onClick={closeDisableModal}>
-                Hủy
+                {t('common.cancel')}
               </Button>
               <Button type="submit" variant="destructive" loading={disableBusy}>
-                Xác nhận tắt 2FA
+                {t('me.mfa.confirmDisableBtn')}
               </Button>
             </div>
           </div>

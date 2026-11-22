@@ -38,7 +38,7 @@
   --fc-monarch-popover-foreground: var(--text-primary);
 
   --fc-monarch-background: var(--bg-surface);
-  --fc-monarch-faint: rgba(10, 10, 10, 0.03);
+  --fc-monarch-faint: var(--fc-faint-bg);
   --fc-monarch-muted: var(--bg-subtle);
   --fc-monarch-strong: var(--bg-hover);
   --fc-monarch-stronger: var(--border-hairline);
@@ -224,8 +224,8 @@
 
 /* Phase propagation into FullCalendar event wrappers */
 .fc-monarch-JiE:has(.events-cal-event--upcoming) {
-  --fc-event-color: #262626;
-  --fc-event-contrast-color: #ffffff;
+  --fc-event-color: var(--text-secondary);
+  --fc-event-contrast-color: var(--text-inverse);
 }
 
 .fc-monarch-JiE:has(.events-cal-event--ongoing) {
@@ -239,8 +239,8 @@
 }
 
 .fc-monarch-JiE:has(.events-cal-event--cancelled) {
-  --fc-event-color: var(--destructive-hover);
-  --fc-event-contrast-color: var(--text-inverse);
+  --fc-event-color: var(--destructive-emphasis);
+  --fc-event-contrast-color: var(--btn-destructive-text);
 }
 
 /* List-item style events inside day cells, popover, & agenda */
@@ -294,7 +294,7 @@
 }
 
 .fc-monarch-JiE:not(.fc-monarch-YjJ):has(.events-cal-event--ongoing) .events-cal-location {
-  color: rgba(255, 255, 255, 0.88);
+  color: var(--btn-primary-subtext);
 }
 
 .fc-monarch-JiE:not(.fc-monarch-YjJ):has(.events-cal-event--past) {
@@ -315,24 +315,24 @@
 }
 
 .fc-monarch-JiE:not(.fc-monarch-YjJ):has(.events-cal-event--cancelled) {
-  --fc-monarch-foreground: var(--destructive-hover);
-  border: 1px solid var(--destructive-hover);
+  --fc-monarch-foreground: var(--destructive-emphasis);
+  border: 1px solid var(--destructive-emphasis);
   background: var(--destructive-bg);
-  color: var(--destructive-hover);
+  color: var(--destructive-emphasis);
 }
 
 @media (hover: hover) {
   .fc-monarch-JiE:not(.fc-monarch-YjJ):has(.events-cal-event--cancelled):hover {
-    background: #ffe4e6;
+    background: var(--destructive-bg-hover);
   }
 }
 
 .fc-monarch-JiE:not(.fc-monarch-YjJ):has(.events-cal-event--cancelled):focus-visible {
-  background: #ffe4e6;
+  background: var(--destructive-bg-hover);
 }
 
 .fc-monarch-JiE:not(.fc-monarch-YjJ):has(.events-cal-event--cancelled) .events-cal-location {
-  color: var(--destructive-hover);
+  color: var(--destructive-emphasis);
 }
 
 .events-cal-event--cancelled .events-cal-title {

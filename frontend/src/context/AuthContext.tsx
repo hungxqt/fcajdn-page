@@ -21,6 +21,7 @@ import {
   setAvatarUnauthorizedHandler,
 } from '../lib/avatarCache';
 import { clearSession, loadSession, saveSession } from '../lib/storage';
+import { getCurrentLocale, translate } from '../i18n/localeStore';
 import type {
   LoginFlowOutcome,
   LoginOutcomeResponse,
@@ -138,7 +139,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPendingAvatarAttempt();
         applyUserState(null);
         setDeactivatedReason(null);
-        setSuspendedReason('Tài khoản của bạn đã bị tạm khóa.');
+        setSuspendedReason(translate(getCurrentLocale(), 'auth.context.suspendedDefault'));
         return null;
       }
       if (me.status === 'deactivated') {
@@ -147,7 +148,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPendingAvatarAttempt();
         applyUserState(null);
         setSuspendedReason(null);
-        setDeactivatedReason('Tài khoản của bạn đã được đóng.');
+        setDeactivatedReason(translate(getCurrentLocale(), 'auth.context.deactivatedDefault'));
         return null;
       }
       applyUserState(me);
@@ -177,7 +178,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearPendingAvatarAttempt();
         applyUserState(null);
         setSuspendedReason(null);
-        setDeactivatedReason(err.description || 'Tài khoản này đã được đóng.');
+        setDeactivatedReason(
+          err.description || translate(getCurrentLocale(), 'auth.context.deactivatedFallback'),
+        );
         return null;
       }
       if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {

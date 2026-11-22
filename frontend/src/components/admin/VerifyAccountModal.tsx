@@ -2,7 +2,8 @@ import { useEffect, useRef } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { TextareaField } from '../ui/FormFields';
-import { VERIFY_ACCOUNT_NOTICE, VERIFY_REASON_MAX } from '../../lib/accountVerification';
+import { useI18n } from '../../i18n/I18nContext';
+import { getVerifyAccountNotice, VERIFY_REASON_MAX } from '../../lib/accountVerification';
 import { countChars } from '../../lib/validation';
 import type { AdminUserView } from '../../types/api';
 
@@ -35,6 +36,7 @@ export function VerifyAccountModal({
   onClose: () => void;
   onConfirm: () => void;
 }) {
+  const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -100,16 +102,16 @@ export function VerifyAccountModal({
       <div ref={panelRef} className="modal-panel">
         <div className="flex items-center justify-between gap-3">
           <h2 id="verify-account-modal-title" className="section-title m-0">
-            Xác minh tài khoản thủ công
+            {t('admin.users.verifyModal.title')}
           </h2>
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            aria-label="Đóng hộp thoại xác minh tài khoản"
+            aria-label={t('admin.users.verifyModal.closeAria')}
             disabled={submitting}
             onClick={onClose}
           >
-            Đóng
+            {t('common.close')}
           </button>
         </div>
 
@@ -119,18 +121,20 @@ export function VerifyAccountModal({
             <div className="text-xs text-muted">{target.email}</div>
           </div>
 
-          <Alert tone="warning" title="Lưu ý phạm vi xác minh">
-            {VERIFY_ACCOUNT_NOTICE}
+          <Alert tone="warning" title={t('admin.users.verifyModal.scopeTitle')}>
+            {getVerifyAccountNotice()}
           </Alert>
 
           {target.status === 'deactivated' ? (
-            <Alert tone="info" title="Tài khoản đã tự đóng vĩnh viễn">
-              Tài khoản này đã bị chủ sở hữu tự đóng vĩnh viễn và không thể xác minh hoặc kích hoạt lại.
+            <Alert tone="info" title={t('admin.users.verifyModal.deactivatedTitle')}>
+              {t('admin.users.verifyModal.deactivatedBody')}
             </Alert>
           ) : target.status === 'suspended' ? (
-            <Alert tone="destructive" title="Tài khoản đang bị tạm khóa">
-              Tài khoản này vẫn bị khóa và không thể đăng nhập sau khi xác minh.
-              {target.status_reason ? ` Lý do khóa hiện tại: ${target.status_reason}` : ''}
+            <Alert tone="destructive" title={t('admin.users.verifyModal.suspendedTitle')}>
+              {t('admin.users.verifyModal.suspendedBody')}
+              {target.status_reason
+                ? `${t('admin.users.verifyModal.suspendedReasonPrefix')}${target.status_reason}`
+                : ''}
             </Alert>
           ) : null}
 
@@ -138,23 +142,26 @@ export function VerifyAccountModal({
 
           <TextareaField
             id="verify-account-reason"
-            label="Lý do xác minh (tùy chọn)"
+            label={t('admin.users.verifyModal.reasonLabelOpt')}
             rows={3}
-            placeholder="VD: Đã đối chiếu thông tin người dùng qua kênh hỗ trợ nội bộ..."
+            placeholder={t('admin.users.verifyModal.reasonPlaceholderOpt')}
             value={reason}
             disabled={submitting}
             error={reasonError ?? undefined}
-            hint={`Không bắt buộc · tối đa ${VERIFY_REASON_MAX} ký tự (${trimmedLength}/${VERIFY_REASON_MAX}).`}
+            hint={t('admin.users.verifyModal.reasonHintOpt', {
+              count: trimmedLength,
+              max: VERIFY_REASON_MAX,
+            })}
             onChange={(e) => onReasonChange(e.target.value)}
           />
         </div>
 
         <div className="mt-6 flex items-center justify-end gap-2 flex-wrap">
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
-            Hủy
+            {t('common.cancel')}
           </Button>
           <Button variant="primary" loading={submitting} disabled={submitting} onClick={onConfirm}>
-            Xác nhận xác minh
+            {t('admin.users.verifyModal.submitBtn')}
           </Button>
         </div>
       </div>

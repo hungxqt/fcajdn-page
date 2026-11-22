@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Star } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
+import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -34,6 +36,7 @@ interface SessionDraftState {
 }
 
 function formatUnavailableNotice(
+  locale: 'vi' | 'en',
   reason: string | null,
   closesAt: string | null,
 ): string {
@@ -41,20 +44,24 @@ function formatUnavailableNotice(
     case 'window_closed':
     case 'feedback_window_closed':
       return closesAt
-        ? `Thời hạn gửi và chỉnh sửa đánh giá đã đóng lúc ${formatEventDateTime(closesAt)}. Bạn vẫn có thể xem lại các đánh giá đã gửi.`
-        : 'Thời hạn gửi và chỉnh sửa đánh giá đã kết thúc. Bạn vẫn có thể xem lại các đánh giá đã gửi.';
+        ? translate(locale, 'me.feedbackUi.unavailWindowClosedAt', {
+            time: formatEventDateTime(closesAt),
+          })
+        : translate(locale, 'me.feedbackUi.unavailWindowClosed');
     case 'attendance_required_for_feedback':
-      return 'Sự kiện này yêu cầu xác nhận check-in tham dự để gửi đánh giá.';
+      return translate(locale, 'me.feedbackUi.unavailAttendanceRequired');
     case 'event_not_ended':
-      return 'Cổng đánh giá sẽ mở ngay khi sự kiện kết thúc.';
+      return translate(locale, 'me.feedbackUi.unavailEventNotEnded');
     case 'event_cancelled':
-      return 'Sự kiện đã bị hủy nên không nhận đánh giá.';
+      return translate(locale, 'me.feedbackUi.unavailEventCancelled');
     case 'feedback_ineligible':
-      return 'Chỉ người tham dự đã được xác nhận chỗ mới có thể gửi đánh giá cho sự kiện này.';
+      return translate(locale, 'me.feedbackUi.unavailIneligible');
     default:
       return closesAt
-        ? `Cổng gửi và chỉnh sửa đánh giá hiện đã đóng (hạn cuối: ${formatEventDateTime(closesAt)}).`
-        : 'Hiện không thể gửi hoặc chỉnh sửa đánh giá cho sự kiện này.';
+        ? translate(locale, 'me.feedbackUi.unavailDefaultAt', {
+            time: formatEventDateTime(closesAt),
+          })
+        : translate(locale, 'me.feedbackUi.unavailDefault');
   }
 }
 
@@ -69,6 +76,7 @@ export function EventFeedbackPanel({
   programItems,
   currentUserId,
 }: EventFeedbackPanelProps) {
+  const { locale, t } = useI18n();
   const [state, setState] = useState<MyEventFeedbackStateView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -207,16 +215,20 @@ export function EventFeedbackPanel({
     setOverallSuccess(null);
 
     if (overallRating === null || overallRating < 1 || overallRating > 5) {
-      setOverallRatingError('Vui lòng chọn mức đánh giá từ 1 đến 5 sao.');
+      setOverallRatingError(translate(getCurrentLocale(), 'me.feedbackUi.ratingRequired'));
       return;
     }
     if (overallComment.includes('\0')) {
-      setOverallCommentError('Nhận xét chứa ký tự không hợp lệ.');
+      setOverallCommentError(translate(getCurrentLocale(), 'me.feedbackUi.commentInvalidChars'));
       return;
     }
     const trimmed = overallComment.trim();
     if (countChars(trimmed) > EVENT_FEEDBACK_COMMENT_MAX) {
-      setOverallCommentError(`Nhận xét sự kiện tối đa ${EVENT_FEEDBACK_COMMENT_MAX} ký tự.`);
+      setOverallCommentError(
+        translate(getCurrentLocale(), 'me.feedbackUi.eventCommentMaxError', {
+          max: EVENT_FEEDBACK_COMMENT_MAX,
+        }),
+      );
       return;
     }
 
@@ -238,7 +250,9 @@ export function EventFeedbackPanel({
       setOverallRating(saved.overall_rating);
       setOverallComment(saved.comment ?? '');
       setOverallSuccess(
-        wasUpdate ? 'Đã cập nhật đánh giá sự kiện của bạn.' : 'Cảm ơn bạn đã gửi đánh giá sự kiện!',
+        wasUpdate
+          ? translate(getCurrentLocale(), 'me.feedbackUi.eventFeedbackUpdated')
+          : translate(getCurrentLocale(), 'me.feedbackUi.eventFeedbackSubmitted'),
       );
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -271,17 +285,23 @@ export function EventFeedbackPanel({
     });
 
     if (draft.rating === null || draft.rating < 1 || draft.rating > 5) {
-      patchSessionDraft(subId, { ratingError: 'Vui lòng chọn mức đánh giá từ 1 đến 5 sao.' });
+      patchSessionDraft(subId, {
+        ratingError: translate(getCurrentLocale(), 'me.feedbackUi.ratingRequired'),
+      });
       return;
     }
     if (draft.comment.includes('\0')) {
-      patchSessionDraft(subId, { commentError: 'Nhận xét chứa ký tự không hợp lệ.' });
+      patchSessionDraft(subId, {
+        commentError: translate(getCurrentLocale(), 'me.feedbackUi.commentInvalidChars'),
+      });
       return;
     }
     const trimmed = draft.comment.trim();
     if (countChars(trimmed) > SESSION_FEEDBACK_COMMENT_MAX) {
       patchSessionDraft(subId, {
-        commentError: `Nhận xét phiên trình bày tối đa ${SESSION_FEEDBACK_COMMENT_MAX} ký tự.`,
+        commentError: translate(getCurrentLocale(), 'me.feedbackUi.sessionCommentMaxError', {
+          max: SESSION_FEEDBACK_COMMENT_MAX,
+        }),
       });
       return;
     }
@@ -323,8 +343,8 @@ export function EventFeedbackPanel({
         commentError: null,
         submitError: null,
         submitSuccess: wasUpdate
-          ? 'Đã cập nhật đánh giá phiên trình bày.'
-          : 'Đã gửi đánh giá cho phiên trình bày.',
+          ? translate(getCurrentLocale(), 'me.feedbackUi.sessionFeedbackUpdated')
+          : translate(getCurrentLocale(), 'me.feedbackUi.sessionFeedbackSubmitted'),
       });
     } catch (err) {
       const fields = extractFieldErrors(err);
@@ -352,7 +372,7 @@ export function EventFeedbackPanel({
   if (loading && !state) {
     return (
       <Card id="feedback">
-        <LoadingState label="Đang tải biểu mẫu đánh giá sự kiện..." />
+        <LoadingState label={t('me.feedbackUi.loadingForm')} />
       </Card>
     );
   }
@@ -362,14 +382,14 @@ export function EventFeedbackPanel({
       <Card id="feedback">
         <Alert
           tone="destructive"
-          title="Không tải được thông tin đánh giá"
+          title={t('me.feedbackUi.loadErrorTitle')}
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadMyFeedback()}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           }
         >
-          {loadError || 'Không thể tải trạng thái đánh giá sự kiện.'}
+          {loadError || t('me.feedbackUi.loadErrorFallback')}
         </Alert>
       </Card>
     );
@@ -381,29 +401,28 @@ export function EventFeedbackPanel({
     <Card id="feedback">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="section-title mb-1">Đánh giá sự kiện &amp; Phiên trình bày</h2>
+          <h2 className="section-title mb-1">{t('me.feedbackUi.panelTitle')}</h2>
           <p className="text-sm text-subtle m-0">
-            Chia sẻ phản hồi để Ban tổ chức và các diễn giả cải thiện chất lượng những buổi chia sẻ
-            tiếp theo.
+            {t('me.feedbackUi.panelSubtitle')}
           </p>
         </div>
         {state.can_submit ? (
           <Badge tone="outline" className="tabular-nums">
-            Hạn đánh giá: {formatEventDateTime(state.closes_at)}
+            {t('me.feedbackUi.deadlineBadge', { time: formatEventDateTime(state.closes_at) })}
           </Badge>
         ) : (
-          <Badge tone="neutral">Chế độ chỉ xem</Badge>
+          <Badge tone="neutral">{t('me.feedbackUi.viewOnlyBadge')}</Badge>
         )}
       </div>
 
       {!state.can_submit ? (
         <Alert tone="info" className="mt-4">
-          {formatUnavailableNotice(state.unavailable_reason, state.closes_at)}
+          {formatUnavailableNotice(locale, state.unavailable_reason, state.closes_at)}
         </Alert>
       ) : null}
 
       <div className="mt-5">
-        <h3 className="card-subtitle">Đánh giá chung về sự kiện</h3>
+        <h3 className="card-subtitle">{t('me.feedbackUi.overallSectionTitle')}</h3>
 
         {overallSuccess ? (
           <Alert tone="success" className="mb-3">
@@ -419,7 +438,7 @@ export function EventFeedbackPanel({
         {state.can_submit ? (
           <form className="form-stack" onSubmit={handleSubmitOverall} noValidate>
             <StarRatingInput
-              legend="Mức độ hài lòng chung về sự kiện"
+              legend={t('me.feedbackUi.overallLegend')}
               name={`overall-rating-${eventId}`}
               value={overallRating}
               disabled={submittingEvent}
@@ -432,14 +451,17 @@ export function EventFeedbackPanel({
 
             <TextareaField
               id={`event-feedback-comment-${eventId}`}
-              label="Nhận xét về sự kiện (tùy chọn)"
+              label={t('me.feedbackUi.overallCommentLabel')}
               rows={3}
               maxLength={EVENT_FEEDBACK_COMMENT_MAX}
-              placeholder="Tổ chức, nội dung chương trình, không gian trao đổi..."
+              placeholder={t('me.feedbackUi.overallCommentPlaceholder')}
               value={overallComment}
               disabled={submittingEvent}
               error={overallCommentError ?? undefined}
-              hint={`Không bắt buộc · tối đa ${EVENT_FEEDBACK_COMMENT_MAX} ký tự (${trimmedOverallCount}/${EVENT_FEEDBACK_COMMENT_MAX}).`}
+              hint={t('me.feedbackUi.commentHint', {
+                max: EVENT_FEEDBACK_COMMENT_MAX,
+                count: trimmedOverallCount,
+              })}
               onChange={(e) => {
                 setOverallComment(e.target.value);
                 if (overallCommentError) setOverallCommentError(null);
@@ -453,7 +475,9 @@ export function EventFeedbackPanel({
                 loading={submittingEvent}
                 disabled={submittingEvent}
               >
-                {state.event_feedback ? 'Cập nhật đánh giá' : 'Gửi đánh giá'}
+                {state.event_feedback
+                  ? t('me.feedbackUi.updateFeedbackBtn')
+                  : t('me.feedbackUi.submitFeedbackBtn')}
               </Button>
             </div>
           </form>
@@ -462,29 +486,33 @@ export function EventFeedbackPanel({
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <Badge tone="ink" className="tabular-nums">
                 <Star size={12} aria-hidden="true" />
-                <span>Đã đánh giá: {state.event_feedback.overall_rating}/5 sao</span>
+                <span>
+                  {t('me.feedbackUi.ratedBadge', { rating: state.event_feedback.overall_rating })}
+                </span>
               </Badge>
               <span className="text-xs text-subtle tabular-nums">
-                Cập nhật lúc {formatEventDateTime(state.event_feedback.updated_at)}
+                {t('me.feedbackUi.updatedAt', {
+                  time: formatEventDateTime(state.event_feedback.updated_at),
+                })}
               </span>
             </div>
             {state.event_feedback.comment ? (
               <p className="feedback-comment-text">{state.event_feedback.comment}</p>
             ) : (
-              <p className="text-xs text-subtle m-0">Không kèm nhận xét văn bản.</p>
+              <p className="text-xs text-subtle m-0">{t('me.feedbackUi.noTextComment')}</p>
             )}
           </div>
         ) : (
           <p className="text-sm text-subtle m-0">
-            Bạn chưa gửi đánh giá chung cho sự kiện này.
+            {t('me.feedbackUi.noOverallSubmitted')}
           </p>
         )}
       </div>
 
       {sessions.length > 0 ? (
         <div className="mt-6 pt-2 border-top-hairline">
-          <h3 className="card-subtitle mb-1">Đánh giá từng phiên trình bày</h3>
-          <p className="text-xs text-subtle m-0 mb-3">{SESSION_FEEDBACK_PRIVACY_NOTICE}</p>
+          <h3 className="card-subtitle mb-1">{t('me.feedbackUi.sessionsSectionTitle')}</h3>
+          <p className="text-xs text-subtle m-0 mb-3">{t('me.feedbackUi.privacyNotice')}</p>
 
           <div className="flex flex-col gap-3">
             {sessions.map((item) => {
@@ -500,20 +528,22 @@ export function EventFeedbackPanel({
                     <div>
                       <div className="font-semibold">{item.topic_title}</div>
                       <div className="text-xs text-muted mt-1">
-                        Diễn giả: {item.speaker.name}
+                        {t('me.feedbackUi.speakerPrefix', { name: item.speaker.name })}
                       </div>
                     </div>
                     {saved ? (
                       <Badge tone="ink" className="tabular-nums">
                         <Star size={12} aria-hidden="true" />
-                        <span>Đã chấm {saved.rating}/5 sao</span>
+                        <span>
+                          {t('me.feedbackUi.sessionRatedBadge', { rating: saved.rating })}
+                        </span>
                       </Badge>
                     ) : null}
                   </div>
 
                   {isOwnSession ? (
                     <p className="text-xs text-subtle m-0">
-                      Bạn là diễn giả của phiên trình bày này nên không thể tự đánh giá.
+                      {t('me.feedbackUi.ownSessionNote')}
                     </p>
                   ) : state.can_submit ? (
                     <form
@@ -529,7 +559,7 @@ export function EventFeedbackPanel({
                       ) : null}
 
                       <StarRatingInput
-                        legend={`Đánh giá phiên: ${item.topic_title}`}
+                        legend={t('me.feedbackUi.sessionLegend', { title: item.topic_title })}
                         name={`session-rating-${item.submission_id}`}
                         value={draft.rating}
                         disabled={isSubmittingSession}
@@ -544,14 +574,17 @@ export function EventFeedbackPanel({
 
                       <TextareaField
                         id={`session-feedback-comment-${item.submission_id}`}
-                        label={`Nhận xét cho phiên "${item.topic_title}" (tùy chọn)`}
+                        label={t('me.feedbackUi.sessionCommentLabel', { title: item.topic_title })}
                         rows={2}
                         maxLength={SESSION_FEEDBACK_COMMENT_MAX}
-                        placeholder="Điểm hữu ích hoặc góp ý xây dựng cho diễn giả..."
+                        placeholder={t('me.feedbackUi.sessionCommentPlaceholder')}
                         value={draft.comment}
                         disabled={isSubmittingSession}
                         error={draft.commentError ?? undefined}
-                        hint={`Không bắt buộc · tối đa ${SESSION_FEEDBACK_COMMENT_MAX} ký tự (${trimmedSessionChars}/${SESSION_FEEDBACK_COMMENT_MAX}).`}
+                        hint={t('me.feedbackUi.commentHint', {
+                          max: SESSION_FEEDBACK_COMMENT_MAX,
+                          count: trimmedSessionChars,
+                        })}
                         onChange={(e) =>
                           patchSessionDraft(item.submission_id, {
                             comment: e.target.value,
@@ -568,7 +601,9 @@ export function EventFeedbackPanel({
                           loading={isSubmittingSession}
                           disabled={isSubmittingSession}
                         >
-                          {saved ? 'Cập nhật đánh giá phiên' : 'Gửi đánh giá phiên'}
+                          {saved
+                            ? t('me.feedbackUi.updateSessionBtn')
+                            : t('me.feedbackUi.submitSessionBtn')}
                         </Button>
                       </div>
                     </form>
@@ -577,12 +612,12 @@ export function EventFeedbackPanel({
                       {saved.comment ? (
                         <p className="feedback-comment-text">{saved.comment}</p>
                       ) : (
-                        <p className="text-xs text-subtle m-0">Không kèm nhận xét văn bản.</p>
+                        <p className="text-xs text-subtle m-0">{t('me.feedbackUi.noTextComment')}</p>
                       )}
                     </div>
                   ) : (
                     <p className="text-xs text-subtle m-0">
-                      Chưa gửi đánh giá cho phiên trình bày này.
+                      {t('me.feedbackUi.noSessionSubmitted')}
                     </p>
                   )}
                 </div>

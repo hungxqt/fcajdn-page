@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, cancelEmailChange, requestEmailChange } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -11,6 +12,7 @@ import { TextInput } from '../ui/FormFields';
 
 export function EmailChangeSection() {
   const { user, setUserDirectly } = useAuth();
+  const { t } = useI18n();
 
   const [newEmail, setNewEmail] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -35,10 +37,10 @@ export function EmailChangeSection() {
     if (emailErr) {
       errs.new_email = emailErr;
     } else if (trimmedEmail.toLowerCase() === user.email.toLowerCase()) {
-      errs.new_email = 'Email mới phải khác địa chỉ email hiện tại của bạn.';
+      errs.new_email = t('me.account.emailChange.sameEmailError');
     }
     if (!currentPassword) {
-      errs.current_password = 'Vui lòng nhập mật khẩu hiện tại.';
+      errs.current_password = t('me.account.currentPasswordRequired');
     }
 
     setFieldErrors(errs);
@@ -53,7 +55,9 @@ export function EmailChangeSection() {
       setFieldErrors({});
       setSuccessMsg(
         res.message ||
-          `Đã gửi liên kết xác nhận đến ${res.user.pending_email_change?.pending_email ?? trimmedEmail}. Vui lòng mở liên kết trong email để hoàn tất đổi địa chỉ email.`,
+          t('me.account.emailChange.sentFallback', {
+            email: res.user.pending_email_change?.pending_email ?? trimmedEmail,
+          }),
       );
     } catch (err) {
       const mappedFields = extractFieldErrors(err);
@@ -82,7 +86,7 @@ export function EmailChangeSection() {
     try {
       const updatedUser = await cancelEmailChange();
       setUserDirectly(updatedUser);
-      setSuccessMsg('Đã hủy yêu cầu đổi địa chỉ email đang chờ xác nhận.');
+      setSuccessMsg(t('me.account.emailChange.cancelledMsg'));
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -94,9 +98,10 @@ export function EmailChangeSection() {
     <Card id="email-change">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h2 className="section-title mb-0">Đổi địa chỉ email</h2>
+          <h2 className="section-title mb-0">{t('me.account.emailChange.title')}</h2>
           <p className="text-sm text-muted mt-1 mb-0">
-            Email đăng nhập hiện tại: <strong className="text-primary">{user.email}</strong>
+            {t('me.account.emailChange.currentEmailLabel')}{' '}
+            <strong className="text-primary">{user.email}</strong>
           </p>
         </div>
       </div>
@@ -114,13 +119,14 @@ export function EmailChangeSection() {
               disabled={submitting}
               onClick={() => void handleCancelPending()}
             >
-              Hủy yêu cầu
+              {t('me.account.emailChange.cancelRequestBtn')}
             </Button>
           }
         >
-          Đang chờ xác nhận đổi sang email <strong>{pending.pending_email}</strong> (hết hạn lúc{' '}
-          <span className="tabular-nums">{formatEventDateTime(pending.expires_at)}</span>). Hãy mở
-          liên kết trong hộp thư mới và xác nhận khi đang đăng nhập tài khoản này.
+          {t('me.account.emailChange.pendingAlertPrefix')}{' '}
+          <strong>{pending.pending_email}</strong> {t('me.account.emailChange.pendingExpiresAt')}{' '}
+          <span className="tabular-nums">{formatEventDateTime(pending.expires_at)}</span>
+          {t('me.account.emailChange.pendingAlertSuffix')}
         </Alert>
       ) : null}
 
@@ -135,13 +141,13 @@ export function EmailChangeSection() {
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          label="Địa chỉ email mới"
+          label={t('me.account.emailChange.newEmailLabel')}
           required
-          placeholder="email.moi@example.com"
+          placeholder={t('me.account.emailChange.newEmailPlaceholder')}
           hint={
             pending
-              ? 'Gửi yêu cầu mới sẽ thay thế yêu cầu đang chờ xác nhận hiện tại.'
-              : 'Chúng tôi sẽ gửi liên kết xác nhận đến hộp thư mới trước khi thay đổi có hiệu lực.'
+              ? t('me.account.emailChange.newEmailHintPending')
+              : t('me.account.emailChange.newEmailHintDefault')
           }
           value={newEmail}
           onChange={(e) => setNewEmail(e.target.value)}
@@ -152,7 +158,7 @@ export function EmailChangeSection() {
           id="email-change-current-password"
           type="password"
           autoComplete="current-password"
-          label="Mật khẩu hiện tại"
+          label={t('me.account.emailChange.currentPasswordLabel')}
           required
           value={currentPassword}
           onChange={(e) => setCurrentPassword(e.target.value)}
@@ -161,7 +167,7 @@ export function EmailChangeSection() {
 
         <div className="flex justify-end">
           <Button type="submit" loading={submitting} disabled={cancelling}>
-            Gửi liên kết xác nhận
+            {t('me.account.emailChange.submitBtn')}
           </Button>
         </div>
       </form>

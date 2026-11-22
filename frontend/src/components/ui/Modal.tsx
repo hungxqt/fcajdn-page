@@ -1,5 +1,6 @@
 import { useEffect, useId, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 
 export function Modal({
   open,
@@ -17,6 +18,7 @@ export function Modal({
   size?: 'md' | 'lg';
 }) {
   const titleId = useId();
+  const { t } = useI18n();
 
   useEffect(() => {
     if (!open) return;
@@ -50,11 +52,11 @@ export function Modal({
           </h2>
           <button
             type="button"
-            className="btn btn-secondary btn-sm"
-            aria-label="Đóng hộp thoại"
+            className="btn btn-secondary btn-sm modal-close-btn"
+            aria-label={t('feedback.modalCloseAria')}
             onClick={onClose}
           >
-            <X size={16} />
+            <X size={16} aria-hidden="true" />
           </button>
         </div>
         <div className="mt-4">{children}</div>

@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type KeyboardEvent } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { countChars } from '../../lib/validation';
 import { SafeMarkdown } from './SafeMarkdown';
 
@@ -17,26 +18,26 @@ export interface MarkdownEditorFieldProps {
   rows?: number;
 }
 
-const DEFAULT_MARKDOWN_HINT =
-  'Hỗ trợ Markdown cơ bản (**in đậm**, *in nghiêng*, danh sách, liên kết https://) — không hỗ trợ HTML hoặc chèn ảnh trực tiếp.';
-
 export function MarkdownEditorField({
   id,
   label,
   value,
   onChange,
   error,
-  hint = DEFAULT_MARKDOWN_HINT,
+  hint,
   placeholder,
   required,
   maxLength,
   rows = 6,
 }: MarkdownEditorFieldProps) {
+  const { locale, t } = useI18n();
   const [mode, setMode] = useState<EditorTabMode>('write');
   const writeTabId = useId();
   const previewTabId = useId();
   const writeTabRef = useRef<HTMLButtonElement | null>(null);
   const previewTabRef = useRef<HTMLButtonElement | null>(null);
+
+  const resolvedHint = hint ?? t('markdownEditor.defaultHint');
 
   const selectMode = (next: EditorTabMode, moveFocus = false) => {
     setMode(next);
@@ -63,8 +64,9 @@ export function MarkdownEditorField({
   };
 
   const charCount = countChars(value);
+  const numberLocale = locale === 'en' ? 'en-GB' : 'vi-VN';
   const describedBy =
-    [error ? `${id}-error` : hint ? `${id}-hint` : undefined]
+    [error ? `${id}-error` : resolvedHint ? `${id}-hint` : undefined]
       .filter(Boolean)
       .join(' ') || undefined;
 
@@ -76,7 +78,7 @@ export function MarkdownEditorField({
           {required ? <span aria-hidden="true"> *</span> : null}
         </label>
 
-        <div className="tabs" role="tablist" aria-label={`Chế độ soạn thảo ${label}`}>
+        <div className="tabs" role="tablist" aria-label={t('markdownEditor.tablistAria', { label })}>
           <button
             ref={writeTabRef}
             id={writeTabId}
@@ -88,7 +90,7 @@ export function MarkdownEditorField({
             onClick={() => selectMode('write')}
             onKeyDown={handleTabKeyDown}
           >
-            Soạn thảo
+            {t('markdownEditor.writeTab')}
           </button>
           <button
             ref={previewTabRef}
@@ -101,7 +103,7 @@ export function MarkdownEditorField({
             onClick={() => selectMode('preview')}
             onKeyDown={handleTabKeyDown}
           >
-            Xem trước
+            {t('markdownEditor.previewTab')}
           </button>
         </div>
       </div>
@@ -131,7 +133,7 @@ export function MarkdownEditorField({
           {value.trim().length > 0 ? (
             <SafeMarkdown content={value} />
           ) : (
-            <p className="text-sm text-subtle m-0">Chưa có nội dung để xem trước.</p>
+            <p className="text-sm text-subtle m-0">{t('markdownEditor.emptyPreview')}</p>
           )}
         </div>
       </div>
@@ -141,16 +143,19 @@ export function MarkdownEditorField({
           <span id={`${id}-error`} className="field-error" role="alert">
             {error}
           </span>
-        ) : hint ? (
+        ) : resolvedHint ? (
           <span id={`${id}-hint`} className="field-hint">
-            {hint}
+            {resolvedHint}
           </span>
         ) : (
           <span />
         )}
         {typeof maxLength === 'number' ? (
           <span className="text-xs text-subtle tabular-nums">
-            {charCount.toLocaleString('vi-VN')}/{maxLength.toLocaleString('vi-VN')} ký tự
+            {t('markdownEditor.charCount', {
+              count: charCount.toLocaleString(numberLocale),
+              max: maxLength.toLocaleString(numberLocale),
+            })}
           </span>
         ) : null}
       </div>

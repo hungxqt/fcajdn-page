@@ -3,9 +3,16 @@ import type QrScannerType from 'qr-scanner';
 import { AlertCircle, Camera, CameraOff, Keyboard, ScanLine } from 'lucide-react';
 import { Button } from '../ui/Button';
 import { useOptionalAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { isValidTicketQrPayload } from '../../lib/tickets';
 
 type ScannerPhase = 'idle' | 'requesting' | 'scanning' | 'accepted';
+type CameraErrorKey =
+  | 'checkIn.scanner.errHttpsRequired'
+  | 'checkIn.scanner.errDeviceUnsupported'
+  | 'checkIn.scanner.errCameraDenied'
+  | 'checkIn.scanner.errCameraNotFound'
+  | 'checkIn.scanner.errInitFailed';
 
 const destroyedInstances = new WeakSet<object>();
 
@@ -40,7 +47,7 @@ function safeDestroyScanner(scanner: QrScannerType | null | undefined): void {
   }
 }
 
-function classifyCameraError(err: unknown): string {
+function classifyCameraError(err: unknown): CameraErrorKey {
   const errObj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
   const name = typeof errObj?.name === 'string' ? errObj.name : '';
   const msg =
@@ -59,7 +66,7 @@ function classifyCameraError(err: unknown): string {
     combined.includes('denied') ||
     combined.includes('not allowed')
   ) {
-    return 'Quyền truy cập camera đã bị từ chối. Bạn có thể cấp lại quyền trong cài đặt trình duyệt hoặc nhập mã vé thủ công bên dưới.';
+    return 'checkIn.scanner.errCameraDenied';
   }
 
   if (
@@ -70,10 +77,10 @@ function classifyCameraError(err: unknown): string {
     combined.includes('device not found') ||
     combined.includes('no camera')
   ) {
-    return 'Không tìm thấy camera khả dụng trên thiết bị này. Vui lòng sử dụng mục nhập mã vé thủ công bên dưới.';
+    return 'checkIn.scanner.errCameraNotFound';
   }
 
-  return 'Không thể khởi tạo camera hoặc bộ giải mã QR. Vui lòng thử lại hoặc nhập mã vé thủ công bên dưới.';
+  return 'checkIn.scanner.errInitFailed';
 }
 
 export function QrScannerPanel({
@@ -83,13 +90,14 @@ export function QrScannerPanel({
   enabled: boolean;
   onDecoded: (payload: string) => void;
 }) {
+  const { t } = useI18n();
   const optionalAuth = useOptionalAuth();
   const hasAuthContext = optionalAuth !== null;
   const authUserId = optionalAuth?.user?.id ?? null;
 
   const [phase, setPhase] = useState<ScannerPhase>('idle');
-  const [cameraError, setCameraError] = useState<string | null>(null);
-  const [scanFeedbackError, setScanFeedbackError] = useState<string | null>(null);
+  const [cameraError, setCameraError] = useState<CameraErrorKey | null>(null);
+  const [scanFeedbackError, setScanFeedbackError] = useState<'checkIn.scanner.errInvalidQr' | null>(null);
   const [pausedByBackground, setPausedByBackground] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -139,17 +147,13 @@ export function QrScannerPanel({
 
     if (window.isSecureContext === false) {
       setPhase('idle');
-      setCameraError(
-        'Trình duyệt yêu cầu kết nối bảo mật HTTPS để sử dụng camera. Vui lòng nhập mã vé thủ công bên dưới.',
-      );
+      setCameraError('checkIn.scanner.errHttpsRequired');
       return;
     }
 
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       setPhase('idle');
-      setCameraError(
-        'Thiết bị hoặc trình duyệt này không hỗ trợ camera. Vui lòng nhập mã vé thủ công bên dưới.',
-      );
+      setCameraError('checkIn.scanner.errDeviceUnsupported');
       return;
     }
 
@@ -186,7 +190,7 @@ export function QrScannerPanel({
           }
           const rawPayload = typeof result?.data === 'string' ? result.data : '';
           if (!isValidTicketQrPayload(rawPayload)) {
-            setScanFeedbackError('Mã QR không hợp lệ');
+            setScanFeedbackError('checkIn.scanner.errInvalidQr');
             return;
           }
 
@@ -301,10 +305,7 @@ export function QrScannerPanel({
 
   return (
     <div className="scanner-panel">
-      <p className="scanner-privacy-note">
-        Hình ảnh camera chỉ được giải mã mã QR ngay trên thiết bị của bạn, không tải lên máy chủ và
-        không thu âm.
-      </p>
+      <p className="scanner-privacy-note">{t('checkIn.scanner.privacyNote')}</p>
 
       <div className="scanner-controls">
         {effectivePhase === 'idle' ? (
@@ -315,7 +316,7 @@ export function QrScannerPanel({
             onClick={() => void startCamera()}
           >
             <Camera size={18} aria-hidden="true" />
-            <span>Bật camera</span>
+            <span>{t('checkIn.scanner.turnOnBtn')}</span>
           </Button>
         ) : null}
 
@@ -327,11 +328,11 @@ export function QrScannerPanel({
               onClick={() => stopAndResetToIdle(false)}
             >
               <CameraOff size={18} aria-hidden="true" />
-              <span>Dừng camera</span>
+              <span>{t('checkIn.scanner.stopCameraBtn')}</span>
             </Button>
             <Button variant="outline" className="checkin-btn" onClick={handleSwitchToManual}>
               <Keyboard size={18} aria-hidden="true" />
-              <span>Chuyển sang nhập mã thủ công</span>
+              <span>{t('checkIn.scanner.switchToManualBtn')}</span>
             </Button>
           </>
         ) : null}
@@ -345,26 +346,26 @@ export function QrScannerPanel({
               onClick={() => void startCamera()}
             >
               <ScanLine size={18} aria-hidden="true" />
-              <span>Quét vé tiếp theo</span>
+              <span>{t('checkIn.scanner.nextTicketBtn')}</span>
             </Button>
             <Button variant="outline" className="checkin-btn" onClick={handleSwitchToManual}>
               <Keyboard size={18} aria-hidden="true" />
-              <span>Chuyển sang nhập mã thủ công</span>
+              <span>{t('checkIn.scanner.switchToManualBtn')}</span>
             </Button>
           </>
         ) : null}
 
         {effectivePhase === 'requesting' ? (
           <span className="scanner-status-pill" role="status">
-            Đang khởi động camera...
+            {t('checkIn.scanner.statusRequesting')}
           </span>
         ) : effectivePhase === 'scanning' ? (
           <span className="scanner-status-pill" role="status">
-            Đang quét mã QR...
+            {t('checkIn.scanner.statusScanning')}
           </span>
         ) : effectivePhase === 'accepted' ? (
           <span className="scanner-status-pill" role="status">
-            Đã đọc mã QR — tạm dừng camera để đối chiếu kết quả.
+            {t('checkIn.scanner.statusAccepted')}
           </span>
         ) : null}
       </div>
@@ -372,7 +373,9 @@ export function QrScannerPanel({
       {pausedByBackground && effectivePhase === 'idle' ? (
         <div className="checkin-notice" role="status">
           <div className="checkin-notice-body">
-            Camera đã tạm dừng khi rời màn hình. Nhấn <strong>Bật camera</strong> để tiếp tục quét.
+            {t('checkIn.scanner.pausedPrefix')}
+            <strong>{t('checkIn.scanner.turnOnBtn')}</strong>
+            {t('checkIn.scanner.pausedSuffix')}
           </div>
         </div>
       ) : null}
@@ -380,14 +383,14 @@ export function QrScannerPanel({
       {cameraError ? (
         <div className="checkin-notice checkin-notice-error" role="alert">
           <AlertCircle size={18} className="checkin-notice-icon" aria-hidden="true" />
-          <div className="checkin-notice-body">{cameraError}</div>
+          <div className="checkin-notice-body">{t(cameraError)}</div>
         </div>
       ) : null}
 
       {scanFeedbackError ? (
         <div className="checkin-notice checkin-notice-error" role="status">
           <AlertCircle size={18} className="checkin-notice-icon" aria-hidden="true" />
-          <div className="checkin-notice-body">{scanFeedbackError}</div>
+          <div className="checkin-notice-body">{t(scanFeedbackError)}</div>
         </div>
       ) : null}
 
@@ -397,7 +400,7 @@ export function QrScannerPanel({
           className="scanner-video"
           playsInline
           muted
-          aria-label="Khung hình camera quét mã QR"
+          aria-label={t('checkIn.scanner.videoAriaLabel')}
         />
         {effectivePhase === 'scanning' ? <div className="scanner-guide-frame" aria-hidden="true" /> : null}
       </div>

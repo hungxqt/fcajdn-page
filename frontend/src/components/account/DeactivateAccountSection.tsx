@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, deactivateMyAccount } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { Alert } from '../ui/Alert';
@@ -11,6 +12,7 @@ import { Modal } from '../ui/Modal';
 
 export function DeactivateAccountSection() {
   const { user, logout } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -41,10 +43,10 @@ export function DeactivateAccountSection() {
 
     const errs: Record<string, string> = {};
     if (!currentPassword) {
-      errs.current_password = 'Vui lòng nhập mật khẩu hiện tại để xác nhận đóng tài khoản.';
+      errs.current_password = t('me.account.deactivate.currentPasswordRequired');
     }
     if (reason.trim().length > 500) {
-      errs.reason = 'Lý do đóng tài khoản tối đa 500 ký tự.';
+      errs.reason = t('me.account.deactivate.reasonMaxError');
     }
     setFieldErrors(errs);
     if (Object.keys(errs).length > 0) return;
@@ -77,28 +79,28 @@ export function DeactivateAccountSection() {
     <>
       <Card id="deactivate-account" className="danger-zone-card">
         <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div style={{ maxWidth: 560 }}>
-            <h2 className="section-title mb-0">Đóng tài khoản vĩnh viễn</h2>
+          <div className="summary-copy-block">
+            <h2 className="section-title mb-0">{t('me.account.deactivate.title')}</h2>
             <p className="text-sm text-muted mt-2 mb-0">
-              Thao tác này không thể hoàn tác. Khi đóng tài khoản:
+              {t('me.account.deactivate.intro')}
             </p>
-            <ul className="text-sm text-muted mt-2 mb-0" style={{ paddingInlineStart: 18 }}>
-              <li>Toàn bộ phiên đăng nhập hiện tại bị thu hồi và bạn không thể đăng nhập lại.</li>
-              <li>Các đơn tham dự, danh sách chờ hoặc đề xuất cho sự kiện sắp tới sẽ bị hủy.</li>
-              <li>Tài khoản Quản trị viên hoạt động cuối cùng không thể tự đóng.</li>
+            <ul className="text-sm text-muted mt-2 mb-0 bullet-list">
+              <li>{t('me.account.deactivate.bulletSessions')}</li>
+              <li>{t('me.account.deactivate.bulletParticipations')}</li>
+              <li>{t('me.account.deactivate.bulletLastAdmin')}</li>
             </ul>
           </div>
           <Button type="button" variant="destructive-outline" onClick={openModal}>
-            Đóng tài khoản
+            {t('me.account.deactivate.openModalBtn')}
           </Button>
         </div>
       </Card>
 
-      <Modal open={modalOpen} title="Xác nhận đóng tài khoản vĩnh viễn" onClose={closeModal}>
+      <Modal open={modalOpen} title={t('me.account.deactivate.modalTitle')} onClose={closeModal}>
         <form className="form-stack" onSubmit={handleSubmit} noValidate>
           <Alert tone="destructive">
-            Sau khi xác nhận, tài khoản <strong>{user.email}</strong> sẽ bị đóng vĩnh viễn và phiên
-            làm việc sẽ kết thúc ngay lập tức.
+            {t('me.account.deactivate.modalWarningPrefix')}{' '}
+            <strong>{user.email}</strong> {t('me.account.deactivate.modalWarningSuffix')}
           </Alert>
 
           {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
@@ -107,7 +109,7 @@ export function DeactivateAccountSection() {
             id="deactivate-current-password"
             type="password"
             autoComplete="current-password"
-            label="Mật khẩu hiện tại"
+            label={t('me.account.deactivate.currentPasswordLabel')}
             required
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
@@ -116,10 +118,10 @@ export function DeactivateAccountSection() {
 
           <TextareaField
             id="deactivate-reason"
-            label="Lý do đóng tài khoản (tùy chọn)"
+            label={t('me.account.deactivate.reasonLabel')}
             maxLength={500}
             rows={3}
-            placeholder="Ví dụ: Không còn sử dụng địa chỉ email này..."
+            placeholder={t('me.account.deactivate.reasonPlaceholder')}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             error={fieldErrors.reason}
@@ -133,10 +135,10 @@ export function DeactivateAccountSection() {
               disabled={submitting}
               onClick={closeModal}
             >
-              Giữ lại tài khoản
+              {t('me.account.deactivate.keepBtn')}
             </Button>
             <Button type="submit" variant="destructive" loading={submitting}>
-              Xác nhận đóng tài khoản
+              {t('me.account.deactivate.confirmBtn')}
             </Button>
           </div>
         </form>

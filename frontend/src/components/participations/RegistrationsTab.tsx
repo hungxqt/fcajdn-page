@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import { Calendar, MessageSquare, Ticket } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -7,13 +8,10 @@ import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
 import {
   computeEffectiveRegistrationStatus,
-  EXTRA_SLOT_PENDING_NOTICE,
   formatDateRange,
   formatEventDateTime,
-  PROMOTION_NOTICE,
   registrationStatusBadgeTone,
   registrationStatusLabel,
-  WAITLIST_NOTICE,
 } from '../../lib/format';
 import type {
   ListResponse,
@@ -74,45 +72,47 @@ export function RegistrationsTab({
   onRequestCancel: (reg: RegistrationView) => void;
   onDownloadRowIcs: (rowId: string, eventId: string) => void;
 }) {
+  const { t } = useI18n();
+
   return (
     <div className="flex flex-col gap-4">
       <Card compact>
         <div className="flex flex-wrap items-center gap-3">
           <select
-            aria-label="Lọc trạng thái đăng ký"
+            aria-label={t('me.participations.filterRegStatusAria')}
             className="select select-inline"
             value={regStatus}
             onChange={(e) => onStatusChange(e.target.value as RegistrationFilterStatus)}
           >
-            <option value="all">Tất cả trạng thái</option>
-            <option value="waitlisted">Danh sách chờ</option>
-            <option value="pending">Chờ duyệt</option>
-            <option value="registered">Đã được duyệt</option>
-            <option value="rejected">Bị từ chối</option>
-            <option value="cancelled">Đã hủy</option>
+            <option value="all">{t('me.participations.statusAll')}</option>
+            <option value="waitlisted">{t('me.participations.statusWaitlisted')}</option>
+            <option value="pending">{t('me.participations.statusPending')}</option>
+            <option value="registered">{t('me.participations.statusApproved')}</option>
+            <option value="rejected">{t('me.participations.statusRejected')}</option>
+            <option value="cancelled">{t('me.participations.statusCancelled')}</option>
           </select>
 
           <select
-            aria-label="Lọc thời gian sự kiện"
+            aria-label={t('me.participations.filterTimeAria')}
             className="select select-inline"
             value={regTime}
             onChange={(e) => onTimeChange(e.target.value as RegistrationTimeFilter)}
           >
-            <option value="all">Tất cả thời gian</option>
-            <option value="upcoming">Sắp diễn ra</option>
-            <option value="past">Đã qua</option>
+            <option value="all">{t('me.participations.timeAll')}</option>
+            <option value="upcoming">{t('me.participations.timeUpcoming')}</option>
+            <option value="past">{t('me.participations.timePast')}</option>
           </select>
 
           <select
-            aria-label="Sắp xếp đăng ký"
+            aria-label={t('me.participations.sortRegAria')}
             className="select select-inline"
             value={regSort}
             onChange={(e) => onSortChange(e.target.value as RegistrationSortOption)}
           >
-            <option value="-applied_at">Mới nộp nhất trước</option>
-            <option value="applied_at">Nộp sớm nhất trước</option>
-            <option value="event_starts_at">Sự kiện gần nhất</option>
-            <option value="-event_starts_at">Sự kiện xa nhất</option>
+            <option value="-applied_at">{t('me.participations.sortNewestApplied')}</option>
+            <option value="applied_at">{t('me.participations.sortOldestApplied')}</option>
+            <option value="event_starts_at">{t('me.participations.sortEventSoonest')}</option>
+            <option value="-event_starts_at">{t('me.participations.sortEventFarthest')}</option>
           </select>
         </div>
       </Card>
@@ -121,25 +121,25 @@ export function RegistrationsTab({
       {regSuccess ? <Alert tone="success">{regSuccess}</Alert> : null}
 
       {regsLoading && !regs ? (
-        <LoadingState label="Đang tải danh sách đăng ký..." />
+        <LoadingState label={t('me.participations.loadingRegs')} />
       ) : !regs || regs.data.length === 0 ? (
         hasRegFilter ? (
           <EmptyState
-            title="Không có đơn đăng ký phù hợp bộ lọc"
-            description="Thử thay đổi bộ lọc trạng thái hoặc khoảng thời gian sự kiện."
+            title={t('me.participations.emptyFilteredRegsTitle')}
+            description={t('me.participations.emptyFilteredRegsDesc')}
             action={
               <Button variant="outline" onClick={onResetFilters}>
-                Xóa bộ lọc
+                {t('common.resetFilters')}
               </Button>
             }
           />
         ) : (
           <EmptyState
-            title="Bạn chưa có đơn đăng ký tham dự nào"
-            description="Tìm sự kiện bạn quan tâm và nộp đơn tham dự ngay."
+            title={t('me.participations.emptyRegsTitle')}
+            description={t('me.participations.emptyRegsDesc')}
             action={
               <Link to="/events" className="btn btn-primary">
-                Xem danh sách sự kiện
+                {t('me.participations.browseEventsBtn')}
               </Link>
             }
           />
@@ -214,26 +214,32 @@ export function RegistrationsTab({
                         <Badge tone={registrationStatusBadgeTone(effective)}>
                           {registrationStatusLabel(effective, reg.status)}
                           {effective === 'waitlisted' && reg.waitlist_position
-                            ? ` · vị trí #${reg.waitlist_position}`
+                            ? t('me.participations.waitlistPositionSuffix', {
+                                pos: reg.waitlist_position,
+                              })
                             : ''}
                         </Badge>
                         {reg.status === 'registered' && effective !== 'registered' ? (
-                          <Badge tone="ink">Đã xác nhận tham dự</Badge>
+                          <Badge tone="ink">{t('me.participations.confirmedBadge')}</Badge>
                         ) : null}
                         {effective === 'pending' && hasTargetedExtraPending ? (
-                          <Badge tone="outline">Chờ duyệt suất bổ sung</Badge>
+                          <Badge tone="outline">{t('me.participations.extraSlotPendingBadge')}</Badge>
                         ) : null}
                         {fromFallback ? (
-                          <Badge tone="outline">Dự phòng từ đơn trình bày</Badge>
+                          <Badge tone="outline">{t('me.participations.fromFallbackBadge')}</Badge>
                         ) : null}
                         {appliedAt ? (
                           <span className="text-xs text-subtle tabular-nums">
-                            Nộp đơn lúc {formatEventDateTime(appliedAt)}
+                            {t('me.participations.appliedAtText', {
+                              time: formatEventDateTime(appliedAt),
+                            })}
                           </span>
                         ) : null}
                         {reg.registered_at && reg.application ? (
                           <span className="text-xs text-subtle tabular-nums">
-                            · Xác nhận lúc {formatEventDateTime(reg.registered_at)}
+                            {t('me.participations.confirmedAtText', {
+                              time: formatEventDateTime(reg.registered_at),
+                            })}
                           </span>
                         ) : null}
                       </div>
@@ -249,51 +255,49 @@ export function RegistrationsTab({
 
                       {effective === 'waitlisted' ? (
                         <div className="mt-2 text-xs text-subtle" role="note">
-                          {WAITLIST_NOTICE}
+                          {t('notices.waitlist')}
                         </div>
                       ) : effective === 'waitlist_expired' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bắt đầu khi bạn vẫn đang trong danh sách chờ.
+                          {t('me.participations.noteWaitlistExpired')}
                         </div>
                       ) : reg.status === 'waitlisted' && effective === 'event_completed' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã kết thúc khi bạn vẫn đang trong danh sách chờ.
+                          {t('me.participations.noteWaitlistCompleted')}
                         </div>
                       ) : reg.status === 'waitlisted' && effective === 'event_cancelled' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bị hủy — danh sách chờ không còn hiệu lực.
+                          {t('me.participations.noteWaitlistCancelled')}
                         </div>
                       ) : effective === 'pending' && hasTargetedExtraPending ? (
                         <div className="mt-2 text-xs text-subtle" role="note">
-                          {EXTRA_SLOT_PENDING_NOTICE}
+                          {t('notices.extraSlotPending')}
                         </div>
                       ) : effective === 'pending' && promoted ? (
                         <div className="mt-2 text-xs text-subtle" role="note">
-                          Bạn đã được chuyển từ danh sách chờ sang chờ duyệt. {PROMOTION_NOTICE}
+                          {t('me.participations.notePromotedPrefix')} {t('notices.promotion')}
                         </div>
                       ) : effective === 'pending' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Đơn đã nộp và đang chờ Ban tổ chức xét duyệt — suất tham dự chưa được giữ
-                          và chưa phải vé tham dự chính thức.
+                          {t('me.participations.notePendingDefault')}
                         </div>
                       ) : effective === 'application_expired' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bắt đầu khi đơn vẫn đang chờ duyệt — không thể phê duyệt hoặc
-                          rút đơn.
+                          {t('me.participations.noteAppExpired')}
                         </div>
                       ) : reg.status === 'pending' && effective === 'event_completed' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã kết thúc khi đơn vẫn đang chờ duyệt.
+                          {t('me.participations.noteAppCompleted')}
                         </div>
                       ) : reg.status === 'pending' && effective === 'event_cancelled' ? (
                         <div className="mt-2 text-xs text-subtle">
-                          Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.
+                          {t('me.participations.noteAppCancelled')}
                         </div>
                       ) : null}
 
                       {reg.application?.reason ? (
                         <div className="mt-2 text-xs note-box">
-                          <strong>Lý do tham gia:</strong> {reg.application.reason}
+                          <strong>{t('me.participations.reasonPrefix')}</strong> {reg.application.reason}
                         </div>
                       ) : null}
 
@@ -303,7 +307,7 @@ export function RegistrationsTab({
                             reg.status === 'rejected' ? 'note-box-destructive' : 'note-box'
                           }`}
                         >
-                          <strong>Phản hồi xét duyệt:</strong> {reg.application.review_note}
+                          <strong>{t('me.participations.reviewNotePrefix')}</strong> {reg.application.review_note}
                         </div>
                       ) : null}
                     </div>
@@ -319,7 +323,7 @@ export function RegistrationsTab({
                           }
                         >
                           <Ticket size={14} aria-hidden="true" />
-                          Xem vé
+                          {t('me.participations.viewTicketBtn')}
                         </Link>
                       ) : null}
                       {canExportRowIcs ? (
@@ -330,7 +334,7 @@ export function RegistrationsTab({
                           onClick={() => onDownloadRowIcs(reg.id, reg.event.id)}
                         >
                           <Calendar size={14} aria-hidden="true" />
-                          Tải lịch (.ics)
+                          {t('me.participations.downloadIcsBtn')}
                         </Button>
                       ) : null}
                       {canGiveFeedback ? (
@@ -339,11 +343,11 @@ export function RegistrationsTab({
                           className="btn btn-outline btn-sm"
                         >
                           <MessageSquare size={14} aria-hidden="true" />
-                          Đánh giá sự kiện
+                          {t('me.participations.giveFeedbackBtn')}
                         </Link>
                       ) : null}
                       <Link to={`/events/${reg.event.id}`} className="btn btn-secondary btn-sm">
-                        Xem sự kiện
+                        {t('me.participations.viewEventBtn')}
                       </Link>
                       {canWithdrawPending ? (
                         <Button
@@ -351,7 +355,7 @@ export function RegistrationsTab({
                           size="sm"
                           onClick={() => onRequestCancel(reg)}
                         >
-                          Rút đơn
+                          {t('me.participations.withdrawBtn')}
                         </Button>
                       ) : null}
                       {canLeaveWaitlist ? (
@@ -360,7 +364,7 @@ export function RegistrationsTab({
                           size="sm"
                           onClick={() => onRequestCancel(reg)}
                         >
-                          Rời danh sách chờ
+                          {t('me.participations.leaveWaitlistBtn')}
                         </Button>
                       ) : null}
                       {canCancelConfirmed ? (
@@ -369,12 +373,12 @@ export function RegistrationsTab({
                           size="sm"
                           onClick={() => onRequestCancel(reg)}
                         >
-                          Hủy đăng ký
+                          {t('me.participations.cancelRegBtn')}
                         </Button>
                       ) : null}
                       {canReapply ? (
                         <Link to={`/events/${reg.event.id}`} className="btn btn-outline btn-sm">
-                          Nộp đơn lại
+                          {t('me.participations.reapplyBtn')}
                         </Link>
                       ) : null}
                     </div>

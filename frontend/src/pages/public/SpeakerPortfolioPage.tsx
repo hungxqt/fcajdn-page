@@ -7,6 +7,7 @@ import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { EmptyState, LoadingState } from '../../components/ui/Feedback';
 import { SafeMarkdown } from '../../components/ui/SafeMarkdown';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, getSpeakerPortfolio } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -22,6 +23,7 @@ import type { SpeakerPortfolioView } from '../../types/api';
 
 export function SpeakerPortfolioPage() {
   const { speakerId } = useParams<{ speakerId: string }>();
+  const { t } = useI18n();
 
   const [portfolio, setPortfolio] = useState<SpeakerPortfolioView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -31,13 +33,13 @@ export function SpeakerPortfolioPage() {
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
   const pageTitle = portfolio
-    ? `Diễn giả: ${portfolio.speaker.name}`
+    ? t('routes.speakerProfilePrefix', { name: portfolio.speaker.name })
     : notFound
-      ? 'Không tìm thấy diễn giả'
+      ? t('routes.speakerNotFound')
       : loadError
-        ? 'Hồ sơ diễn giả'
+        ? t('routes.speakerProfileFallback')
         : null;
-  useDocumentTitle(pageTitle, { fallbackTitle: 'Hồ sơ diễn giả' });
+  useDocumentTitle(pageTitle, { fallbackTitle: t('routes.speakerProfileFallback') });
 
   useEffect(() => {
     if (!speakerId) return;
@@ -85,7 +87,7 @@ export function SpeakerPortfolioPage() {
   if (loading) {
     return (
       <div className="page-narrow-860">
-        <LoadingState label="Đang tải hồ sơ diễn giả..." />
+        <LoadingState label={t('pub.speakerPortfolio.loading')} />
       </div>
     );
   }
@@ -94,11 +96,11 @@ export function SpeakerPortfolioPage() {
     return (
       <div className="page-narrow-860 flex flex-col gap-4">
         <EmptyState
-          title="Không tìm thấy hồ sơ diễn giả"
-          description="Diễn giả không tồn tại, tài khoản hiện không hoạt động hoặc chưa có bài trình bày công khai."
+          title={t('pub.speakerPortfolio.notFoundTitle')}
+          description={t('pub.speakerPortfolio.notFoundDesc')}
           action={
             <Link to="/events" className="btn btn-primary">
-              Xem danh sách sự kiện
+              {t('pub.speakerPortfolio.viewEventsBtn')}
             </Link>
           }
         />
@@ -109,10 +111,10 @@ export function SpeakerPortfolioPage() {
   if (loadError || !portfolio) {
     return (
       <div className="page-narrow-860 flex flex-col gap-4">
-        <Alert tone="destructive">{loadError ?? 'Không thể tải hồ sơ diễn giả.'}</Alert>
+        <Alert tone="destructive">{loadError ?? t('pub.speakerPortfolio.loadErrorFallback')}</Alert>
         <div>
           <Link to="/events" className="btn btn-secondary btn-sm">
-            ← Quay lại danh sách sự kiện
+            {t('pub.speakerPortfolio.backToEventsBtn')}
           </Link>
         </div>
       </div>
@@ -130,7 +132,7 @@ export function SpeakerPortfolioPage() {
     <div className="page-narrow-860 flex flex-col gap-6">
       <div>
         <Link to="/events" className="text-sm text-subtle link-underline">
-          ← Danh sách sự kiện
+          {t('pub.speakerPortfolio.backToEventsLink')}
         </Link>
       </div>
 
@@ -141,7 +143,7 @@ export function SpeakerPortfolioPage() {
             <div className="flex items-center gap-2 flex-wrap">
               <Badge tone="neutral">
                 <Mic size={12} aria-hidden="true" />
-                Diễn giả · {total_talks} bài trình bày
+                {t('pub.speakerPortfolio.speakerBadgeCount', { count: total_talks })}
               </Badge>
             </div>
             <h1 className="page-title mt-2">{speaker.name}</h1>
@@ -170,7 +172,7 @@ export function SpeakerPortfolioPage() {
 
         {speaker.bio ? (
           <div className="mt-5">
-            <h2 className="section-title">Giới thiệu</h2>
+            <h2 className="section-title">{t('pub.speakerPortfolio.bioHeading')}</h2>
             <p className="pre-line m-0 text-sm text-secondary">{speaker.bio}</p>
           </div>
         ) : null}
@@ -180,7 +182,7 @@ export function SpeakerPortfolioPage() {
 
       <section aria-labelledby="speaker-talks-heading" className="flex flex-col gap-4">
         <h2 id="speaker-talks-heading" className="section-title m-0">
-          Các bài trình bày công khai ({total_talks})
+          {t('pub.speakerPortfolio.talksHeading', { count: total_talks })}
         </h2>
 
         {talks.map((talk) => {
@@ -196,19 +198,23 @@ export function SpeakerPortfolioPage() {
                 <div>
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={talk.event.status === 'completed' ? 'neutral' : 'ink'}>
-                      {talk.event.status === 'completed' ? 'Đã diễn ra' : 'Đang công bố'}
+                      {talk.event.status === 'completed'
+                        ? t('pub.speakerPortfolio.statusCompleted')
+                        : t('pub.speakerPortfolio.statusPublished')}
                     </Badge>
                     <Badge tone="outline">{locationTypeLabel(talk.event.location_type)}</Badge>
                     {talk.estimated_duration_minutes ? (
                       <Badge tone="outline" className="tabular-nums">
                         <Clock size={12} aria-hidden="true" />
-                        {talk.estimated_duration_minutes} phút
+                        {t('pub.speakerPortfolio.durationMinutes', {
+                          minutes: talk.estimated_duration_minutes,
+                        })}
                       </Badge>
                     ) : null}
                   </div>
                   <h3 className="program-item-title mt-2">{talk.topic_title}</h3>
                   <div className="text-sm text-subtle mt-1">
-                    Sự kiện:{' '}
+                    {t('pub.speakerPortfolio.eventLabel')}{' '}
                     <Link
                       to={`/events/${encodeURIComponent(talk.event.id)}`}
                       className="link-underline font-medium"
@@ -275,14 +281,14 @@ export function SpeakerPortfolioPage() {
                       onClick={() => handleDownloadSlide(talk.event.id, talk.submission_id)}
                     >
                       <Download size={14} aria-hidden="true" />
-                      Tải slide
+                      {t('pub.speakerPortfolio.downloadSlideBtn')}
                     </Button>
                   ) : (
                     <Link
                       to={`/events/${encodeURIComponent(talk.event.id)}`}
                       className="text-xs text-subtle link-underline"
                     >
-                      Xem chi tiết sự kiện để tải slide
+                      {t('pub.speakerPortfolio.viewEventForSlide')}
                     </Link>
                   )}
                 </div>

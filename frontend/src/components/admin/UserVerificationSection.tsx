@@ -4,6 +4,7 @@ import { MailCheck, MailQuestion, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
+import { useI18n } from '../../i18n/I18nContext';
 import {
   formatAuditSourceLabel,
   formatVerificationMethodLabel,
@@ -23,6 +24,7 @@ function AuditDetails({
   audit: VerificationAuditView | null | undefined;
   emptyFallback: ReactNode;
 }) {
+  const { t } = useI18n();
   if (!audit) {
     return <div className="text-sm text-muted">{emptyFallback}</div>;
   }
@@ -30,33 +32,33 @@ function AuditDetails({
   return (
     <dl className="flex flex-col gap-2 text-sm m-0">
       <div className="flex flex-wrap justify-between gap-2">
-        <dt className="text-muted">Phương thức:</dt>
+        <dt className="text-muted">{t('admin.users.verification.auditMethodLabel')}</dt>
         <dd className="font-medium m-0">
           {formatVerificationMethodLabel(audit.method, true)}
         </dd>
       </div>
       <div className="flex flex-wrap justify-between gap-2">
-        <dt className="text-muted">Nguồn ghi nhận:</dt>
+        <dt className="text-muted">{t('admin.users.verification.auditSourceLabel')}</dt>
         <dd className="font-medium m-0">
           {formatAuditSourceLabel(audit.source)}
         </dd>
       </div>
       <div className="flex flex-wrap justify-between gap-2">
-        <dt className="text-muted">Thời điểm:</dt>
+        <dt className="text-muted">{t('admin.users.verification.auditTimeLabel')}</dt>
         <dd className="tabular-nums font-medium m-0">
           {formatEventDateTime(audit.verified_at)}
         </dd>
       </div>
       <div className="flex flex-wrap justify-between gap-2">
-        <dt className="text-muted">Mã người thực hiện (actor):</dt>
+        <dt className="text-muted">{t('admin.users.verification.auditActorLabel')}</dt>
         <dd className="tabular-nums text-xs m-0 font-mono">
-          {audit.actor_user_id ?? 'Hệ thống (liên kết email công khai)'}
+          {audit.actor_user_id ?? t('admin.users.verification.auditActorSystem')}
         </dd>
       </div>
       <div className="flex flex-col gap-1">
-        <dt className="text-muted">Lý do:</dt>
+        <dt className="text-muted">{t('admin.users.verification.auditReasonLabel')}</dt>
         <dd className="m-0 pre-wrap-break">
-          {audit.reason ?? 'Không có'}
+          {audit.reason ?? t('admin.users.verification.auditNoReason')}
         </dd>
       </div>
     </dl>
@@ -84,45 +86,50 @@ export function UserVerificationSection({
   policyError: string | null;
   onOpenVerifyModal: (trigger: HTMLButtonElement | null) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="grid-2">
       <Card>
-        <h2 className="section-title">Trạng thái xác minh tài khoản</h2>
+        <h2 className="section-title">{t('admin.users.verification.sectionStatusTitle')}</h2>
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="text-muted">Trạng thái:</span>
+            <span className="text-muted">{t('admin.users.verification.rowStatusLabel')}</span>
             <Badge tone={verified ? 'ink' : 'neutral'}>
               {verified ? (
                 <ShieldCheck size={13} aria-hidden="true" />
               ) : (
                 <ShieldAlert size={13} aria-hidden="true" />
               )}
-              <span>{verified ? 'Đã xác minh' : 'Chưa xác minh'}</span>
+              <span>
+                {verified
+                  ? t('admin.users.verification.badgeVerified')
+                  : t('admin.users.verification.badgeUnverified')}
+              </span>
             </Badge>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="text-muted">Phương thức:</span>
+            <span className="text-muted">{t('admin.users.verification.rowMethodLabel')}</span>
             <span className="font-medium">
               {formatVerificationMethodLabel(verificationMethod, verified)}
             </span>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="text-muted">Thời điểm xác minh:</span>
+            <span className="text-muted">{t('admin.users.verification.rowTimeLabel')}</span>
             <span className="tabular-nums font-medium">
-              {verifiedAt ? formatEventDateTime(verifiedAt) : '—'}
+              {verifiedAt ? formatEventDateTime(verifiedAt) : t('common.emptyDash')}
             </span>
           </div>
 
           <hr className="divider divider-compact" />
           <div className="text-xs font-semibold text-subtle uppercase">
-            Nhật ký xác minh tài khoản
+            {t('admin.users.verification.auditHeading')}
           </div>
           <AuditDetails
             audit={detail.verification_audit}
             emptyFallback={
               verified
-                ? 'Không rõ (dữ liệu trước revision)'
-                : 'Tài khoản chưa được xác minh.'
+                ? t('admin.users.verification.emptyAuditVerified')
+                : t('admin.users.verification.emptyAuditUnverified')
             }
           />
 
@@ -134,7 +141,7 @@ export function UserVerificationSection({
                 onClick={(e) => onOpenVerifyModal(e.currentTarget)}
               >
                 <ShieldCheck size={15} aria-hidden="true" />
-                <span>Xác minh tài khoản</span>
+                <span>{t('admin.users.verification.verifyAccountBtn')}</span>
               </Button>
             </div>
           ) : null}
@@ -142,72 +149,73 @@ export function UserVerificationSection({
       </Card>
 
       <Card>
-        <h2 className="section-title">Chứng nhận sở hữu hộp thư (Email Ownership)</h2>
+        <h2 className="section-title">{t('admin.users.verification.ownershipHeading')}</h2>
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="text-muted">Trạng thái:</span>
+            <span className="text-muted">{t('admin.users.verification.rowStatusLabel')}</span>
             <Badge tone={ownershipProven ? 'ink' : 'outline'}>
               {ownershipProven ? (
                 <MailCheck size={13} aria-hidden="true" />
               ) : (
                 <MailQuestion size={13} aria-hidden="true" />
               )}
-              <span>{ownershipProven ? 'Đã chứng minh' : 'Chưa chứng minh'}</span>
+              <span>
+                {ownershipProven
+                  ? t('admin.users.verification.ownershipProvenBadge')
+                  : t('admin.users.verification.ownershipUnprovenBadge')}
+              </span>
             </Badge>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <span className="text-muted">Thời điểm chứng minh:</span>
+            <span className="text-muted">{t('admin.users.verification.ownershipTimeLabel')}</span>
             <span className="tabular-nums font-medium">
               {detail.email_ownership?.verified_at
                 ? formatEventDateTime(detail.email_ownership.verified_at)
-                : '—'}
+                : t('common.emptyDash')}
             </span>
           </div>
 
           <Alert tone="info">
             <div>
-              Xác minh tài khoản thủ công chỉ cho phép đăng nhập và{' '}
-              <strong>không chứng minh quyền sở hữu hộp thư</strong>.{' '}
+              {t('admin.users.verification.ownershipPolicyPrefix')}
+              <strong>{t('admin.users.verification.ownershipPolicyStrong')}</strong>.{' '}
               {policySettings ? (
                 <>
-                  Theo cấu hình hiện tại:{' '}
+                  {t('admin.users.verification.ownershipPolicyCurrent')}{' '}
                   {policySettings.require_email_ownership_for_password_reset
-                    ? 'đặt lại mật khẩu qua email đang yêu cầu chứng minh hộp thư nên xác minh thủ công không mở khóa tính năng này; '
-                    : 'đặt lại mật khẩu qua email đang tắt yêu cầu chứng minh hộp thư nên tài khoản đã xác minh thủ công vẫn có thể đặt lại mật khẩu qua email; '}
+                    ? t('admin.users.verification.pwdReqOn')
+                    : t('admin.users.verification.pwdReqOff')}
                   {policySettings.require_email_ownership_for_event_emails
-                    ? 'email thông báo sự kiện đang yêu cầu chứng minh hộp thư.'
-                    : 'email thông báo sự kiện đang tắt yêu cầu chứng minh hộp thư.'}{' '}
-                  Điều chỉnh tại{' '}
+                    ? t('admin.users.verification.evtReqOn')
+                    : t('admin.users.verification.evtReqOff')}{' '}
+                  {t('admin.users.verification.adjustAt')}{' '}
                   <Link
                     to="/admin/settings"
                     className="link-underline font-medium"
                   >
-                    Cài đặt hệ thống
+                    {t('admin.users.verification.settingsLinkText')}
                   </Link>
                   .
                 </>
               ) : policyError ? (
                 <>
-                  Không tải được chính sách toàn cục hiện tại ({policyError}); việc mở khóa đặt
-                  lại mật khẩu qua email và nhận email thông báo sự kiện phụ thuộc vào cấu hình
-                  tại{' '}
+                  {t('admin.users.verification.policyLoadErrPrefix', { error: policyError })}{' '}
                   <Link
                     to="/admin/settings"
                     className="link-underline font-medium"
                   >
-                    Cài đặt hệ thống
+                    {t('admin.users.verification.settingsLinkText')}
                   </Link>
                   .
                 </>
               ) : (
                 <>
-                  Việc mở khóa đặt lại mật khẩu qua email và nhận email thông báo sự kiện phụ
-                  thuộc vào cấu hình toàn cục tại{' '}
+                  {t('admin.users.verification.policyUnknownFallback')}{' '}
                   <Link
                     to="/admin/settings"
                     className="link-underline font-medium"
                   >
-                    Cài đặt hệ thống
+                    {t('admin.users.verification.settingsLinkText')}
                   </Link>
                   .
                 </>
@@ -217,11 +225,11 @@ export function UserVerificationSection({
 
           <hr className="divider divider-compact" />
           <div className="text-xs font-semibold text-subtle uppercase">
-            Nhật ký sở hữu hộp thư
+            {t('admin.users.verification.ownershipAuditHeading')}
           </div>
           <AuditDetails
             audit={detail.ownership_audit}
-            emptyFallback="Chưa có bằng chứng sở hữu hộp thư được ghi nhận."
+            emptyFallback={t('admin.users.verification.ownershipAuditEmpty')}
           />
         </div>
       </Card>

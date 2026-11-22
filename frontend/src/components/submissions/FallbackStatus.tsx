@@ -1,12 +1,11 @@
 import { Link } from 'react-router-dom';
+import { useI18n } from '../../i18n/I18nContext';
 import { Alert } from '../ui/Alert';
 import type { AttendeeFallbackView } from '../../types/api';
 import {
   fallbackOutcomeLabel,
   fallbackStatusLabel,
   formatEventDateTime,
-  PROMOTION_NOTICE,
-  WAITLIST_NOTICE,
 } from '../../lib/format';
 
 /**
@@ -20,6 +19,8 @@ export function FallbackStatus({
   fallback: AttendeeFallbackView | undefined;
   audience: 'owner' | 'admin';
 }) {
+  const { t } = useI18n();
+
   if (!fallback || (!fallback.requested && fallback.intent_status === null)) {
     return null;
   }
@@ -40,36 +41,40 @@ export function FallbackStatus({
 
   return (
     <section aria-labelledby="fallback-status-title" className="mt-4">
-      <Alert tone={tone} title="Dự phòng tham dự">
+      <Alert tone={tone} title={t('me.submissions.fallback.title')}>
         <span id="fallback-status-title">
           <strong>{label}</strong>
         </span>
         {outcome ? <div className="mt-1">{outcome}</div> : null}
         {effective === 'requested' ? (
           <div className="text-xs mt-1">
-            Đây chỉ là nguyện vọng dự phòng, chưa phải đơn tham dự và không giữ chỗ.
+            {t('me.submissions.fallback.requestedNote')}
           </div>
         ) : null}
         {fallback.activated_participation_status === 'waitlisted' ? (
-          <div className="text-xs mt-1">{WAITLIST_NOTICE}</div>
+          <div className="text-xs mt-1">{t('notices.waitlist')}</div>
         ) : null}
         {fallback.activated_participation_status === 'pending' ? (
-          <div className="text-xs mt-1">{PROMOTION_NOTICE}</div>
+          <div className="text-xs mt-1">{t('notices.promotion')}</div>
         ) : null}
         {fallback.reason ? (
           <div className="text-xs mt-2 pre-line">
-            Lý do tham dự: {fallback.reason}
+            {t('me.submissions.fallback.reasonPrefix', { reason: fallback.reason })}
           </div>
         ) : null}
         {fallback.resolved_at ? (
           <div className="text-xs text-subtle mt-1">
-            Cập nhật lúc {formatEventDateTime(fallback.resolved_at)}
+            {t('me.submissions.fallback.updatedAt', {
+              time: formatEventDateTime(fallback.resolved_at),
+            })}
           </div>
         ) : null}
         {registrationLink ? (
           <div className="mt-2">
             <Link to={registrationLink} className="btn btn-secondary btn-sm">
-              {audience === 'owner' ? 'Xem đơn tham dự' : 'Mở đơn tham dự'}
+              {audience === 'owner'
+                ? t('me.submissions.fallback.ownerLinkBtn')
+                : t('me.submissions.fallback.adminLinkBtn')}
             </Link>
           </div>
         ) : null}

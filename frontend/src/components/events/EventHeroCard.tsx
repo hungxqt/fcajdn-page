@@ -1,5 +1,5 @@
 import { Calendar, ExternalLink, MapPin } from 'lucide-react';
-import { Badge, Card } from '../ui/Card';
+import { useI18n } from '../../i18n/I18nContext';
 import {
   eventStatusBadgeTone,
   eventStatusLabel,
@@ -7,6 +7,7 @@ import {
   formatLocationLabel,
 } from '../../lib/format';
 import type { EventView, ViewerParticipationView } from '../../types/api';
+import { Badge, Card } from '../ui/Card';
 import { EventBannerImage } from './EventBannerImage';
 
 interface EventHeroCardProps {
@@ -21,6 +22,7 @@ export function EventHeroCard({
   hasConfirmedAttendee,
   participation,
 }: EventHeroCardProps) {
+  const { t } = useI18n();
   const canSeeOnlineUrl =
     Boolean(event.location.online_url) &&
     (Boolean(event.viewer?.can_manage) ||
@@ -43,7 +45,7 @@ export function EventHeroCard({
             {eventStatusLabel(event.status)}
           </Badge>
           {event.speaker_application_window.is_open ? (
-            <Badge tone="outline">Đang nhận đề xuất diễn giả</Badge>
+            <Badge tone="outline">{t('pub.detail.speakerOpenBadge')}</Badge>
           ) : null}
         </div>
 
@@ -69,7 +71,7 @@ export function EventHeroCard({
                 rel="noopener noreferrer"
                 className="link-underline font-medium"
               >
-                Liên kết tham dự trực tuyến
+                {t('pub.detail.onlineUrlLabel')}
               </a>
             </div>
           ) : null}

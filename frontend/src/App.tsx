@@ -1,6 +1,8 @@
 import { Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
+import { I18nProvider, useI18n } from './i18n/I18nContext';
 import { AppShell } from './components/layout/AppShell';
 import { ChunkErrorBoundary } from './components/layout/ChunkErrorBoundary';
 import { GuestOnly, RequireAdmin, RequireAuth } from './components/layout/Guards';
@@ -133,9 +135,10 @@ function ClearChunkReloadOnMount({ pathname }: { pathname: string }) {
 
 function RouteSuspense({ children }: { children: ReactNode }) {
   const location = useLocation();
+  const { t } = useI18n();
   return (
     <ChunkErrorBoundary resetKey={location.pathname}>
-      <Suspense fallback={<LoadingState label="Đang tải trang..." />}>
+      <Suspense fallback={<LoadingState label={t('meta.routeSuspenseLoading')} />}>
         <ClearChunkReloadOnMount pathname={location.pathname} />
         {children}
       </Suspense>
@@ -476,8 +479,12 @@ export function AppRoutes() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <AppRoutes />
-    </AuthProvider>
+    <I18nProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>
+      </ThemeProvider>
+    </I18nProvider>
   );
 }

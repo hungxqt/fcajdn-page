@@ -14,6 +14,7 @@ import { RegistrationApplicationModal } from '../../components/events/Registrati
 import { EventFeedbackPanel } from '../../components/feedback/EventFeedbackPanel';
 import { EventAnnouncementsTab } from '../../components/announcements/EventAnnouncementsTab';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, apiFetch, listEventAnnouncements } from '../../lib/api';
 import { downloadEventIcs } from '../../lib/calendarIcs';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -21,7 +22,7 @@ import {
   announcementAudienceLabel,
   computeEffectiveRegistrationStatus,
   formatEventDateTime,
-  WAITLIST_NOTICE,
+  getWaitlistNotice,
 } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type {
@@ -45,6 +46,7 @@ function parseRequestedEventTab(search: string): EventDetailTab {
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const { user } = useAuth();
+  const { locale, t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -99,15 +101,15 @@ export function EventDetailPage() {
     event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
   const pageTitle = matchedEvent
     ? matchedEvent.status === 'cancelled'
-      ? `[Đã hủy] ${matchedEvent.title}`
+      ? t('routes.eventCancelledPrefix', { title: matchedEvent.title })
       : matchedEvent.title
     : loadError || (!loading && !matchedEvent)
-      ? 'Không tìm thấy sự kiện'
+      ? t('routes.eventNotFound')
       : null;
 
   useDocumentTitle(pageTitle, {
     preserveInitialServerTitleWhileLoading: true,
-    fallbackTitle: 'Chi tiết sự kiện',
+    fallbackTitle: t('routes.eventDetail'),
   });
 
   useEffect(() => {
@@ -299,7 +301,12 @@ export function EventDetailPage() {
         );
         setApplyModalOpen(false);
         setActionSuccess(
-          `Bạn đã vào danh sách chờ${joined.waitlist_position ? ` ở vị trí #${joined.waitlist_position}` : ''}. ${WAITLIST_NOTICE}`,
+          t('pub.detail.joinedWaitlistSuccess', {
+            pos: joined.waitlist_position
+              ? t('pub.detail.waitlistPositionSuffix', { pos: joined.waitlist_position })
+              : '',
+            notice: getWaitlistNotice(locale),
+          }),
         );
       } else {
         await apiFetch<RegistrationView>(
@@ -310,9 +317,7 @@ export function EventDetailPage() {
           },
         );
         setApplyModalOpen(false);
-        setActionSuccess(
-          'Đơn của bạn đã được gửi và đang chờ duyệt. Suất tham dự chưa được giữ.',
-        );
+        setActionSuccess(t('pub.detail.submittedApplicationSuccess'));
       }
       await loadEvent();
     } catch (err) {
@@ -323,12 +328,10 @@ export function EventDetailPage() {
         applyMode === 'apply'
       ) {
         setApplyMode('waitlist');
-        setApplyNotice(
-          'Sự kiện vừa hết chỗ hoặc đang có người chờ. Bạn có thể vào danh sách chờ với cùng lý do đã nhập.',
-        );
+        setApplyNotice(t('pub.detail.switchedToWaitlistNotice'));
       } else if (err instanceof ApiError && err.code === 'event_not_full' && applyMode === 'waitlist') {
         setApplyMode('apply');
-        setApplyNotice('Sự kiện vẫn còn chỗ — bạn có thể nộp đơn đăng ký tham dự trực tiếp.');
+        setApplyNotice(t('pub.detail.switchedToApplyNotice'));
       } else if (err instanceof ApiError && err.code === 'validation_failed') {
         setApplyFieldErrors(extractFieldErrors(err));
         setApplyFormError(getFriendlyErrorMessage(err));
@@ -369,8 +372,8 @@ export function EventDetailPage() {
       setCancelConfirmOpen(false);
       setActionSuccess(
         res.registered_at
-          ? 'Đã hủy đăng ký tham dự sự kiện.'
-          : 'Đã rút đơn đăng ký tham dự sự kiện.',
+          ? t('pub.detail.cancelledRegSuccess')
+          : t('pub.detail.withdrewRegSuccess'),
       );
       await loadEvent();
     } catch (err) {
@@ -391,16 +394,16 @@ export function EventDetailPage() {
   };
 
   if (loading && !event) {
-    return <LoadingState label="Đang tải thông tin sự kiện..." />;
+    return <LoadingState label={t('pub.detail.loading')} />;
   }
 
   if (loadError || !event) {
     return (
       <Card>
-        <Alert tone="destructive">{loadError || 'Không tìm thấy sự kiện.'}</Alert>
+        <Alert tone="destructive">{loadError || t('pub.detail.notFoundFallback')}</Alert>
         <div className="mt-4">
           <Link to="/events" className="btn btn-primary">
-            Quay lại danh sách sự kiện
+            {t('pub.detail.backToListBtn')}
           </Link>
         </div>
       </Card>
@@ -495,22 +498,22 @@ export function EventDetailPage() {
     <div className="flex flex-col gap-6">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Link to="/events" className="text-sm text-subtle link-underline">
-          ← Quay lại danh sách sự kiện
+          {t('pub.detail.backToList')}
         </Link>
 
         {event.viewer?.can_manage ? (
           <Link to={`/admin/events/${event.id}`} className="btn btn-outline btn-sm">
-            <Shield size={14} />
-            Quản lý sự kiện (Admin)
+            <Shield size={14} aria-hidden="true" />
+            {t('pub.detail.manageAdminBtn')}
           </Link>
         ) : null}
       </div>
 
       {event.status === 'cancelled' ? (
-        <Alert tone="destructive" title="Sự kiện đã bị hủy">
+        <Alert tone="destructive" title={t('pub.detail.cancelledTitle')}>
           {event.cancellation_reason
-            ? `Lý do: ${event.cancellation_reason}`
-            : 'Ban tổ chức đã hủy sự kiện này.'}
+            ? t('pub.detail.cancelledReasonPrefix', { reason: event.cancellation_reason })
+            : t('pub.detail.cancelledDefault')}
           {event.cancelled_at
             ? ` (${formatEventDateTime(event.cancelled_at)})`
             : ''}
@@ -518,12 +521,12 @@ export function EventDetailPage() {
       ) : null}
 
       {event.status === 'completed' ? (
-        <Alert tone="info">Sự kiện này đã kết thúc.</Alert>
+        <Alert tone="info">{t('pub.detail.completedAlert')}</Alert>
       ) : null}
 
       {event.status === 'draft' ? (
         <Alert tone="warning">
-          Sự kiện đang ở trạng thái Bản nháp (chỉ Admin có thể xem trước).
+          {t('pub.detail.draftAlert')}
         </Alert>
       ) : null}
 
@@ -538,7 +541,7 @@ export function EventDetailPage() {
             participation={participation}
           />
 
-          <div className="tabs" role="tablist" aria-label="Thông tin sự kiện">
+          <div className="tabs" role="tablist" aria-label={t('pub.detail.tabsAria')}>
             <button
               type="button"
               role="tab"
@@ -546,7 +549,7 @@ export function EventDetailPage() {
               className={`tab-btn ${resolvedTab === 'overview' ? 'active' : ''}`}
               onClick={() => selectTab('overview')}
             >
-              Tổng quan sự kiện
+              {t('pub.detail.tabOverview')}
             </button>
             <button
               type="button"
@@ -555,7 +558,7 @@ export function EventDetailPage() {
               className={`tab-btn ${resolvedTab === 'program' ? 'active' : ''}`}
               onClick={() => selectTab('program')}
             >
-              Chương trình &amp; Diễn giả ({programCount})
+              {t('pub.detail.tabProgram', { count: programCount })}
             </button>
             {canAccessAnnouncements ? (
               <button
@@ -565,7 +568,9 @@ export function EventDetailPage() {
                 className={`tab-btn ${resolvedTab === 'announcements' ? 'active' : ''}`}
                 onClick={() => selectTab('announcements')}
               >
-                Thông báo{announcementCount > 0 ? ` (${announcementCount})` : ''}
+                {announcementCount > 0
+                  ? t('pub.detail.tabAnnouncementsCount', { count: announcementCount })
+                  : t('pub.detail.tabAnnouncements')}
               </button>
             ) : null}
             {canAccessFeedback ? (
@@ -576,7 +581,7 @@ export function EventDetailPage() {
                 className={`tab-btn ${resolvedTab === 'feedback' ? 'active' : ''}`}
                 onClick={() => selectTab('feedback')}
               >
-                Đánh giá sự kiện
+                {t('pub.detail.tabFeedback')}
               </button>
             ) : null}
           </div>
@@ -584,14 +589,14 @@ export function EventDetailPage() {
           {resolvedTab === 'overview' ? (
             <>
               <Card>
-                <h2 className="section-title">Giới thiệu sự kiện</h2>
+                <h2 className="section-title">{t('pub.detail.overviewHeading')}</h2>
                 <SafeMarkdown content={event.description} />
               </Card>
               {canAccessAnnouncements && latestAnnouncement ? (
                 <Card>
                   <div className="announcement-card-header">
                     <div>
-                      <h2 className="section-title m-0">Thông báo mới nhất từ ban tổ chức</h2>
+                      <h2 className="section-title m-0">{t('pub.detail.latestAnnouncementHeading')}</h2>
                       <p className="text-sm font-semibold mt-2 mb-0">
                         {latestAnnouncement.subject}
                       </p>
@@ -608,7 +613,7 @@ export function EventDetailPage() {
                       className="btn btn-outline btn-sm"
                       onClick={() => selectTab('announcements')}
                     >
-                      Xem tất cả thông báo ({announcementCount})
+                      {t('pub.detail.viewAllAnnouncements', { count: announcementCount })}
                     </button>
                   </div>
                   <div className="mt-3">

@@ -1,14 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
+import { Card } from '../../components/ui/Card';
+import { useI18n } from '../../i18n/I18nContext';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import type { UnsubscribeResponse } from '../../types/api';
 
 export function UnsubscribePage() {
-  useDocumentTitle('Hủy nhận email thông báo');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.unsubscribe'));
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token')?.trim() ?? '';
 
@@ -17,7 +19,7 @@ export function UnsubscribePage() {
   );
   const [result, setResult] = useState<UnsubscribeResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(
-    token ? null : 'Liên kết hủy đăng ký nhận email thiếu mã xác thực.',
+    token ? null : t('pub.unsubscribe.missingToken'),
   );
 
   useEffect(() => {
@@ -47,19 +49,20 @@ export function UnsubscribePage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Hủy nhận email thông báo
+        <h1 className="page-title page-title-md">
+          {t('pub.unsubscribe.title')}
         </h1>
 
         {status === 'loading' ? (
           <Alert tone="info" className="mt-4">
-            Đang xử lý yêu cầu hủy nhận thông báo...
+            {t('pub.unsubscribe.processing')}
           </Alert>
         ) : null}
 
         {status === 'success' ? (
           <Alert tone="success" className="mt-4">
-            Bạn đã hủy nhận email cho loại thông báo <strong>{result?.type ?? 'event_published'}</strong>. Bạn vẫn có thể bật lại bất cứ lúc nào trong phần Cài đặt tài khoản.
+            {t('pub.unsubscribe.successPrefix')} <strong>{result?.type ?? 'event_published'}</strong>
+            {t('pub.unsubscribe.successSuffix')}
           </Alert>
         ) : null}
 
@@ -69,12 +72,12 @@ export function UnsubscribePage() {
           </Alert>
         ) : null}
 
-        <div className="flex items-center gap-2 mt-6">
+        <div className="flex items-center gap-2 mt-6 flex-wrap">
           <Link to="/events" className="btn btn-primary">
-            Xem sự kiện
+            {t('pub.unsubscribe.viewEventsBtn')}
           </Link>
           <Link to="/settings/notifications" className="btn btn-secondary">
-            Quản lý cài đặt thông báo
+            {t('pub.unsubscribe.managePrefsBtn')}
           </Link>
         </div>
       </Card>

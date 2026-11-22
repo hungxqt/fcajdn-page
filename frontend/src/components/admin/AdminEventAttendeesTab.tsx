@@ -7,6 +7,7 @@ import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
 import { BatchReviewModal } from './BatchReviewModal';
+import { useI18n } from '../../i18n/I18nContext';
 import {
   capacitySourceLabel,
   computeEffectiveRegistrationStatus,
@@ -67,6 +68,7 @@ export function AdminEventAttendeesTab({
   onPageChange: (page: number) => void;
   onBatchRefresh?: () => Promise<void> | void;
 }) {
+  const { t } = useI18n();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchDecision, setBatchDecision] = useState<BatchReviewDecision | null>(null);
   const [batchFeedback, setBatchFeedback] = useState<string | null>(null);
@@ -127,7 +129,7 @@ export function AdminEventAttendeesTab({
       return;
     }
     if (effectiveSelectedIds.length >= MAX_BATCH_REVIEW) {
-      setSelectionNotice(`Mỗi lượt xử lý hàng loạt hỗ trợ tối đa ${MAX_BATCH_REVIEW} đơn.`);
+      setSelectionNotice(t('admin.events.attendeesTab.maxBatchNotice', { max: MAX_BATCH_REVIEW }));
       return;
     }
     setSelectedIds([...effectiveSelectedIds, id]);
@@ -143,7 +145,9 @@ export function AdminEventAttendeesTab({
     const nextIds = selectableRows.slice(0, MAX_BATCH_REVIEW).map((row) => row.id);
     setSelectedIds(nextIds);
     if (selectableRows.length > MAX_BATCH_REVIEW) {
-      setSelectionNotice(`Đã chọn tối đa ${MAX_BATCH_REVIEW} đơn trong một lượt xử lý.`);
+      setSelectionNotice(
+        t('admin.events.attendeesTab.selectMaxNotice', { max: MAX_BATCH_REVIEW }),
+      );
     } else {
       setSelectionNotice(null);
     }
@@ -155,22 +159,37 @@ export function AdminEventAttendeesTab({
     if (res.decision === 'approve') {
       const alreadyNote =
         res.already_target_count > 0
-          ? ` (${res.already_target_count} đơn đã ở trạng thái đã duyệt)`
+          ? t('admin.events.attendeesTab.alreadyApprovedNote', {
+              count: res.already_target_count,
+            })
           : '';
       setBatchFeedback(
-        `Đã duyệt hàng loạt ${res.approved_count}/${res.processed_count} đơn${alreadyNote}.`,
+        t('admin.events.attendeesTab.batchApprovedMsg', {
+          count: res.approved_count,
+          total: res.processed_count,
+          alreadyNote,
+        }),
       );
     } else {
       const alreadyNote =
         res.already_target_count > 0
-          ? ` (${res.already_target_count} đơn đã ở trạng thái từ chối)`
+          ? t('admin.events.attendeesTab.alreadyRejectedNote', {
+              count: res.already_target_count,
+            })
           : '';
       const promotedNote =
         res.waitlist_promoted_count > 0
-          ? `; đã tự động đôn ${res.waitlist_promoted_count} người từ danh sách chờ`
+          ? t('admin.events.attendeesTab.waitlistPromotedNote', {
+              count: res.waitlist_promoted_count,
+            })
           : '';
       setBatchFeedback(
-        `Đã từ chối hàng loạt ${res.rejected_count}/${res.processed_count} đơn${alreadyNote}${promotedNote}.`,
+        t('admin.events.attendeesTab.batchRejectedMsg', {
+          count: res.rejected_count,
+          total: res.processed_count,
+          alreadyNote,
+          promotedNote,
+        }),
       );
     }
     await onBatchRefresh?.();
@@ -181,7 +200,7 @@ export function AdminEventAttendeesTab({
       {stalePendingCount > 0 ? (
         <Alert
           tone="warning"
-          title="Cảnh báo tồn đọng phê duyệt"
+          title={t('admin.events.attendeesTab.staleAlertTitle')}
           action={
             !staleFilterActive ? (
               <Button
@@ -196,13 +215,14 @@ export function AdminEventAttendeesTab({
                   }
                 }}
               >
-                Lọc đơn &gt; 48h
+                {t('admin.events.attendeesTab.filterOver48hBtn')}
               </Button>
             ) : undefined
           }
         >
-          Có <strong className="tabular-nums">{stalePendingCount}</strong> đơn chờ duyệt quá 48 giờ
-          — nên ưu tiên rà soát hoặc xử lý hàng loạt để tránh nghẽn danh sách chờ.
+          {t('admin.events.attendeesTab.staleBodyBefore')}
+          <strong className="tabular-nums">{stalePendingCount}</strong>
+          {t('admin.events.attendeesTab.staleBodyAfter')}
         </Alert>
       ) : null}
 
@@ -216,9 +236,9 @@ export function AdminEventAttendeesTab({
               <Search size={15} className="search-field-icon" aria-hidden="true" />
               <input
                 type="search"
-                aria-label="Tìm người tham dự theo tên hoặc email"
+                aria-label={t('admin.events.attendeesTab.searchAria')}
                 className="input input-with-search-icon"
-                placeholder="Tìm người tham dự theo tên hoặc email..."
+                placeholder={t('admin.events.attendeesTab.searchPlaceholder')}
                 value={attendeeSearchInput}
                 onChange={(e) => {
                   clearSelection();
@@ -228,7 +248,7 @@ export function AdminEventAttendeesTab({
             </div>
 
             <select
-              aria-label="Lọc trạng thái người tham dự"
+              aria-label={t('admin.events.attendeesTab.filterStatusAria')}
               className="select select-inline"
               value={attendeeStatus}
               onChange={(e) => {
@@ -238,29 +258,31 @@ export function AdminEventAttendeesTab({
             >
               {attendees?.summary?.waitlisted !== undefined ? (
                 <option value="waitlisted">
-                  Danh sách chờ ({attendees.summary.waitlisted})
+                  {t('admin.events.attendeesTab.optWaitlistedCount', {
+                    count: attendees.summary.waitlisted,
+                  })}
                 </option>
               ) : null}
               <option value="pending">
-                Chờ duyệt
+                {t('admin.events.attendeesTab.optPending')}
                 {attendees?.summary ? ` (${attendees.summary.pending})` : ''}
               </option>
               <option value="registered">
-                Đã được duyệt
+                {t('admin.events.attendeesTab.optRegistered')}
                 {attendees?.summary ? ` (${attendees.summary.registered})` : ''}
               </option>
               <option value="rejected">
-                Bị từ chối
+                {t('admin.events.attendeesTab.optRejected')}
                 {attendees?.summary ? ` (${attendees.summary.rejected})` : ''}
               </option>
               <option value="cancelled">
-                Đã hủy
+                {t('admin.events.attendeesTab.optCancelled')}
                 {attendees?.summary ? ` (${attendees.summary.cancelled})` : ''}
               </option>
             </select>
 
             <select
-              aria-label="Sắp xếp người tham dự"
+              aria-label={t('admin.events.attendeesTab.sortAria')}
               className="select select-inline"
               value={attendeeSort}
               onChange={(e) => {
@@ -268,8 +290,8 @@ export function AdminEventAttendeesTab({
                 onSortChange(e.target.value as '-applied_at' | 'applied_at');
               }}
             >
-              <option value="-applied_at">Mới nhất trước</option>
-              <option value="applied_at">Cũ nhất trước</option>
+              <option value="-applied_at">{t('admin.events.attendeesTab.sortNewest')}</option>
+              <option value="applied_at">{t('admin.events.attendeesTab.sortOldest')}</option>
             </select>
 
             {onToggleStaleOnly ? (
@@ -284,28 +306,31 @@ export function AdminEventAttendeesTab({
               >
                 <Clock size={14} aria-hidden="true" />
                 <span>
-                  Chờ duyệt &gt; 48h{stalePendingCount > 0 ? ` (${stalePendingCount})` : ''}
+                  {t('admin.events.attendeesTab.staleChipLabel')}
+                  {stalePendingCount > 0 ? ` (${stalePendingCount})` : ''}
                 </span>
               </button>
             ) : null}
 
             {attendees?.summary ? (
               <Badge tone="neutral" className="tabular-nums">
-                Đã check-in: {attendees.summary.checked_in ?? 0} /{' '}
-                {attendees.summary.registered} người đã duyệt
+                {t('admin.events.attendeesTab.checkedInSummary', {
+                  checked: attendees.summary.checked_in ?? 0,
+                  registered: attendees.summary.registered,
+                })}
               </Badge>
             ) : null}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <select
-              aria-label="Phạm vi xuất danh sách CSV"
+              aria-label={t('admin.events.attendeesTab.csvScopeAria')}
               className="select select-inline"
               value={csvInclude}
               onChange={(e) => onCsvIncludeChange(e.target.value as 'confirmed' | 'all')}
             >
-              <option value="confirmed">Đã xác nhận</option>
-              <option value="all">Tất cả trạng thái</option>
+              <option value="confirmed">{t('admin.events.attendeesTab.csvConfirmed')}</option>
+              <option value="all">{t('admin.events.attendeesTab.csvAll')}</option>
             </select>
             <Button
               variant="outline"
@@ -314,26 +339,26 @@ export function AdminEventAttendeesTab({
               onClick={onExportRosterCsv}
             >
               <Download size={14} aria-hidden="true" />
-              Xuất CSV khách mời
+              {t('admin.events.attendeesTab.exportCsvBtn')}
             </Button>
             <Link
               to={`/admin/registrations?event_id=${encodeURIComponent(event.id)}`}
               className="btn btn-outline btn-sm"
             >
-              Mở hàng chờ duyệt
+              {t('admin.events.attendeesTab.openQueueLink')}
             </Link>
           </div>
         </div>
       </Card>
 
       {attendeesLoading && !attendees ? (
-        <LoadingState label="Đang tải danh sách người tham dự..." />
+        <LoadingState label={t('admin.events.attendeesTab.loading')} />
       ) : !attendees || attendees.data.length === 0 ? (
-        <EmptyState title="Chưa có người tham dự trong mục này" />
+        <EmptyState title={t('admin.events.attendeesTab.emptyTitle')} />
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="table">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.eventAttendees')}>
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
                   {showSelection ? (
@@ -341,20 +366,20 @@ export function AdminEventAttendeesTab({
                       <input
                         type="checkbox"
                         className="table-checkbox"
-                        aria-label="Chọn tất cả đơn đang hiển thị"
+                        aria-label={t('admin.events.attendeesTab.selectAllAria')}
                         checked={allVisibleSelected}
                         disabled={selectableRows.length === 0}
                         onChange={toggleSelectAllVisible}
                       />
                     </th>
                   ) : null}
-                  <th scope="col">Họ tên</th>
-                  <th scope="col">Email</th>
-                  <th scope="col">Trạng thái</th>
-                  <th scope="col">Điểm danh</th>
-                  <th scope="col">Lý do tham gia</th>
-                  <th scope="col">Thời gian</th>
-                  <th scope="col">Thao tác</th>
+                  <th scope="col">{t('tables.cols.fullName')}</th>
+                  <th scope="col">{t('tables.cols.email')}</th>
+                  <th scope="col">{t('tables.cols.status')}</th>
+                  <th scope="col">{t('tables.cols.checkIn')}</th>
+                  <th scope="col">{t('tables.cols.reason')}</th>
+                  <th scope="col">{t('tables.cols.time')}</th>
+                  <th scope="col">{t('tables.cols.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -382,25 +407,27 @@ export function AdminEventAttendeesTab({
                   return (
                     <tr key={row.id}>
                       {showSelection ? (
-                        <td className="table-checkbox-col">
+                        <td data-label={t('tables.cols.select')} className="table-checkbox-col">
                           <input
                             type="checkbox"
                             className="table-checkbox"
-                            aria-label={`Chọn đơn của ${row.attendee.name}`}
+                            aria-label={t('admin.events.attendeesTab.selectRowAria', {
+                              name: row.attendee.name,
+                            })}
                             checked={isSelected}
                             disabled={row.status !== 'pending' || isOwnApplication}
                             title={
                               isOwnApplication
-                                ? 'Không thể tự duyệt hoặc tự từ chối đơn của chính mình'
+                                ? t('admin.events.attendeesTab.ownAppTitle')
                                 : undefined
                             }
                             onChange={() => toggleRow(row.id)}
                           />
                         </td>
                       ) : null}
-                      <td className="font-medium">{row.attendee.name}</td>
-                      <td>{row.attendee.email ?? '—'}</td>
-                      <td>
+                      <td data-label={t('tables.cols.fullName')} className="font-medium">{row.attendee.name}</td>
+                      <td data-label={t('tables.cols.email')}>{row.attendee.email ?? t('common.emptyDash')}</td>
+                      <td data-label={t('tables.cols.status')}>
                         <div className="flex items-center gap-1 flex-wrap">
                           <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
                             {registrationStatusLabel(effectiveStatus, row.status)}
@@ -408,34 +435,45 @@ export function AdminEventAttendeesTab({
                           {sourceBadge ? <Badge tone="outline">{sourceBadge}</Badge> : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.checkIn')}>
                         {row.checked_in_at ? (
                           <Badge tone="ink" className="tabular-nums">
                             {formatCheckInRosterStatus(row.checked_in_at, row.check_in_method)}
                           </Badge>
                         ) : (
-                          <span className="text-xs text-muted">Chưa check-in</span>
+                          <span className="text-xs text-muted">
+                            {t('admin.events.attendeesTab.checkInPending')}
+                          </span>
                         )}
                       </td>
-                      <td className="text-xs text-muted cell-max-260">
-                        {previewReason || 'Đăng ký trực tiếp (phiên bản trước)'}
+                      <td data-label={t('tables.cols.reason')} className="text-xs text-muted cell-max-260">
+                        {previewReason || t('admin.events.attendeesTab.legacyDirectReg')}
                       </td>
-                      <td className="tabular-nums text-xs text-muted">
+                      <td data-label={t('tables.cols.time')} className="tabular-nums text-xs text-muted">
                         {row.applied_at ? (
-                          <div>Nộp: {formatEventDateTime(row.applied_at)}</div>
+                          <div>
+                            {t('admin.events.attendeesTab.appliedAtPrefix')}
+                            {formatEventDateTime(row.applied_at)}
+                          </div>
                         ) : null}
                         {row.registered_at ? (
-                          <div>Duyệt: {formatEventDateTime(row.registered_at)}</div>
+                          <div>
+                            {t('admin.events.attendeesTab.approvedAtPrefix')}
+                            {formatEventDateTime(row.registered_at)}
+                          </div>
                         ) : (
-                          <div>Duyệt: —</div>
+                          <div>
+                            {t('admin.events.attendeesTab.approvedAtPrefix')}
+                            {t('common.emptyDash')}
+                          </div>
                         )}
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.actions')}>
                         <Link
                           to={`/admin/registrations/${row.id}`}
                           className="btn btn-outline btn-sm"
                         >
-                          Chi tiết
+                          {t('admin.events.attendeesTab.detailBtn')}
                         </Link>
                       </td>
                     </tr>
@@ -446,14 +484,23 @@ export function AdminEventAttendeesTab({
           </div>
 
           {showSelection && effectiveSelectedIds.length > 0 ? (
-            <div className="batch-selection-bar" role="region" aria-label="Thanh tác vụ xử lý hàng loạt">
+            <div
+              className="batch-selection-bar"
+              role="region"
+              aria-label={t('admin.events.attendeesTab.batchBarAria')}
+            >
               <div className="batch-selection-summary">
                 <strong>
-                  Đã chọn <span className="tabular-nums">{effectiveSelectedIds.length}</span> đơn
+                  {t('admin.events.attendeesTab.batchSelectedBefore')}
+                  <span className="tabular-nums">{effectiveSelectedIds.length}</span>
+                  {t('admin.events.attendeesTab.batchSelectedAfter')}
                 </strong>
                 {extraSlotSelectedCount > 0 ? (
                   <span className="text-muted">
-                    ({generalSelectedCount} suất chung · {extraSlotSelectedCount} suất bổ sung)
+                    {t('admin.events.attendeesTab.batchSplitSummary', {
+                      general: generalSelectedCount,
+                      extra: extraSlotSelectedCount,
+                    })}
                   </span>
                 ) : null}
               </div>
@@ -464,7 +511,9 @@ export function AdminEventAttendeesTab({
                   onClick={() => setBatchDecision('approve')}
                 >
                   <Check size={14} aria-hidden="true" />
-                  Duyệt đã chọn ({effectiveSelectedIds.length})
+                  {t('admin.events.attendeesTab.approveSelectedBtn', {
+                    count: effectiveSelectedIds.length,
+                  })}
                 </Button>
                 <Button
                   size="sm"
@@ -472,10 +521,12 @@ export function AdminEventAttendeesTab({
                   onClick={() => setBatchDecision('reject')}
                 >
                   <X size={14} aria-hidden="true" />
-                  Từ chối đã chọn ({effectiveSelectedIds.length})
+                  {t('admin.events.attendeesTab.rejectSelectedBtn', {
+                    count: effectiveSelectedIds.length,
+                  })}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={clearSelection}>
-                  Bỏ chọn
+                  {t('admin.events.attendeesTab.clearSelectionBtn')}
                 </Button>
               </div>
             </div>

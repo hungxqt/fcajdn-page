@@ -1,11 +1,12 @@
 import { Megaphone } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
+import { announcementAudienceLabel, formatEventDateTime } from '../../lib/format';
+import type { PageMeta, ParticipantAnnouncementView } from '../../types/api';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { Pagination } from '../ui/Pagination';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
-import { announcementAudienceLabel, formatEventDateTime } from '../../lib/format';
-import type { PageMeta, ParticipantAnnouncementView } from '../../types/api';
 
 export interface EventAnnouncementsTabProps {
   items: ParticipantAnnouncementView[];
@@ -24,10 +25,12 @@ export function EventAnnouncementsTab({
   onPageChange,
   onRetry,
 }: EventAnnouncementsTabProps) {
+  const { t } = useI18n();
+
   if (loading && items.length === 0) {
     return (
       <Card>
-        <p className="text-sm text-muted m-0">Đang tải thông báo từ ban tổ chức...</p>
+        <p className="text-sm text-muted m-0">{t('pub.announcements.loading')}</p>
       </Card>
     );
   }
@@ -36,11 +39,11 @@ export function EventAnnouncementsTab({
     return (
       <Alert
         tone="destructive"
-        title="Không thể tải thông báo"
+        title={t('pub.announcements.loadErrorTitle')}
         action={
           onRetry ? (
             <Button variant="outline" size="sm" onClick={onRetry}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           ) : undefined
         }
@@ -56,10 +59,9 @@ export function EventAnnouncementsTab({
         <div className="flex items-start gap-3">
           <Megaphone size={18} aria-hidden="true" className="text-subtle mt-1" />
           <div>
-            <h3 className="empty-state-title m-0">Chưa có thông báo nào</h3>
+            <h3 className="empty-state-title m-0">{t('pub.announcements.emptyTitle')}</h3>
             <p className="text-sm text-muted mt-1 mb-0">
-              Khi ban tổ chức gửi cập nhật dành cho nhóm tham gia của bạn, nội dung sẽ hiển thị tại
-              đây.
+              {t('pub.announcements.emptyDesc')}
             </p>
           </div>
         </div>
@@ -77,7 +79,7 @@ export function EventAnnouncementsTab({
                 <div className="flex flex-col gap-1">
                   <h3 className="m-0 text-base font-semibold">{item.subject}</h3>
                   <div className="announcement-meta-row">
-                    <span>Ban tổ chức: {item.author_name}</span>
+                    <span>{t('pub.announcements.authorPrefix', { name: item.author_name })}</span>
                     <span aria-hidden="true">·</span>
                     <span>{formatEventDateTime(item.created_at)}</span>
                   </div>

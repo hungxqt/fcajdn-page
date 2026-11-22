@@ -1,3 +1,5 @@
+import { getCurrentLocale, translate } from '../i18n/localeStore';
+import type { Locale } from '../i18n/types';
 import { replaceControlCharsWithSpace } from './search';
 import type {
   ApproveBlockedReason,
@@ -21,15 +23,30 @@ import type {
  */
 export const DEFAULT_DISPLAY_TIME_ZONE = 'Asia/Ho_Chi_Minh';
 
-const displayParts = new Intl.DateTimeFormat('vi-VN', {
+const displayPartsVi = new Intl.DateTimeFormat('vi-VN', {
   timeZone: DEFAULT_DISPLAY_TIME_ZONE,
-  year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+const displayPartsEn = new Intl.DateTimeFormat('en-GB', {
+  timeZone: DEFAULT_DISPLAY_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
 });
 
 // Composed from parts so the order and separators do not depend on the runtime's ICU data.
-function displayDayAndTime(date: Date): { day: string; time: string } {
-  const p = Object.fromEntries(displayParts.formatToParts(date).map(({ type, value }) => [type, value]));
+function displayDayAndTime(date: Date, locale: Locale = getCurrentLocale()): { day: string; time: string } {
+  const formatter = locale === 'en' ? displayPartsEn : displayPartsVi;
+  const p = Object.fromEntries(formatter.formatToParts(date).map(({ type, value }) => [type, value]));
   return { day: `${p.day}/${p.month}/${p.year}`, time: `${p.hour}:${p.minute}` };
 }
 
@@ -40,35 +57,38 @@ function parseInstant(iso: string | null | undefined): Date | null {
 }
 
 /** `20/12/2026, 09:00` in Vietnam time; `—` when missing or unparseable. */
-export function formatEventDateTime(iso: string | null | undefined): string {
+export function formatEventDateTime(iso: string | null | undefined, locale: Locale = getCurrentLocale()): string {
   const date = parseInstant(iso);
-  if (!date) return '—';
-  const { day, time } = displayDayAndTime(date);
+  if (!date) return translate(locale, 'common.emptyDash');
+  const { day, time } = displayDayAndTime(date, locale);
   return `${day}, ${time}`;
 }
 
 /** Same day: `20/12/2026, 09:00 – 11:00`; otherwise both ends in full. Days compare after conversion. */
-export function formatDateRange(startsAt: string, endsAt: string): string {
+export function formatDateRange(startsAt: string, endsAt: string, locale: Locale = getCurrentLocale()): string {
   const start = parseInstant(startsAt);
   const end = parseInstant(endsAt);
-  if (!start || !end) return '—';
-  const s = displayDayAndTime(start);
-  const e = displayDayAndTime(end);
+  if (!start || !end) return translate(locale, 'common.emptyDash');
+  const s = displayDayAndTime(start, locale);
+  const e = displayDayAndTime(end, locale);
   return s.day === e.day
     ? `${s.day}, ${s.time} – ${e.time}`
     : `${s.day}, ${s.time} – ${e.day}, ${e.time}`;
 }
 
 /** Returns `DD/MM/YYYY` in `Asia/Ho_Chi_Minh`, or `null` when missing/invalid. */
-export function displayDayInVietnamTime(iso: string | null | undefined): string | null {
+export function displayDayInVietnamTime(iso: string | null | undefined, locale: Locale = getCurrentLocale()): string | null {
   const date = parseInstant(iso);
-  return date ? displayDayAndTime(date).day : null;
+  return date ? displayDayAndTime(date, locale).day : null;
 }
 
-export function formatCheckInMethodLabel(method: string | null | undefined): string | null {
+export function formatCheckInMethodLabel(
+  method: string | null | undefined,
+  locale: Locale = getCurrentLocale(),
+): string | null {
   if (!method) return null;
-  if (method === 'qr') return 'QR';
-  if (method === 'manual') return 'Thủ công';
+  if (method === 'qr') return translate(locale, 'format.methodQr');
+  if (method === 'manual') return translate(locale, 'format.methodManual');
   return method;
 }
 
@@ -79,15 +99,23 @@ export function formatCheckInMethodLabel(method: string | null | undefined): str
 export function formatCheckInRosterStatus(
   checkedInAt: string | null | undefined,
   method?: string | null,
+  locale: Locale = getCurrentLocale(),
 ): string {
   const date = parseInstant(checkedInAt);
-  if (!date) return 'Chưa check-in';
-  const { day, time } = displayDayAndTime(date);
+  if (!date) return translate(locale, 'format.notCheckedIn');
+  const { day, time } = displayDayAndTime(date, locale);
   const shortDayMonth = day.slice(0, 5);
-  const methodLabel = formatCheckInMethodLabel(method);
+  const methodLabel = formatCheckInMethodLabel(method, locale);
   return methodLabel
-    ? `Đã check-in (${time} ${shortDayMonth} · ${methodLabel})`
-    : `Đã check-in (${time} ${shortDayMonth})`;
+    ? translate(locale, 'format.checkedInWithMethod', {
+        time,
+        date: shortDayMonth,
+        method: methodLabel,
+      })
+    : translate(locale, 'format.checkedInSimple', {
+        time,
+        date: shortDayMonth,
+      });
 }
 
 /**
@@ -100,12 +128,13 @@ export function formatSessionTimeSlot(
   startsAt: string | null | undefined,
   endsAt: string | null | undefined,
   showDate = false,
+  locale: Locale = getCurrentLocale(),
 ): string | null {
   const start = parseInstant(startsAt);
   const end = parseInstant(endsAt);
   if (!start || !end) return null;
-  const s = displayDayAndTime(start);
-  const e = displayDayAndTime(end);
+  const s = displayDayAndTime(start, locale);
+  const e = displayDayAndTime(end, locale);
   if (s.day !== e.day) {
     return `${s.day}, ${s.time} – ${e.day}, ${e.time}`;
   }
@@ -121,14 +150,25 @@ export function formatFileSize(bytes: number): string {
 
 // Editor conversion is strict: invalid zones must never silently shift submitted instants.
 function zonedParts(date: Date, timeZone: string): Record<string, string> {
-  return Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
-    timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-    hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-  }).formatToParts(date).map(({ type, value }) => [type, value]));
+  return Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+      .formatToParts(date)
+      .map(({ type, value }) => [type, value]),
+  );
 }
 
 export function toDatetimeLocalValue(
-  iso: string | null | undefined, timeZone = DEFAULT_DISPLAY_TIME_ZONE,
+  iso: string | null | undefined,
+  timeZone = DEFAULT_DISPLAY_TIME_ZONE,
 ): string {
   if (!iso) return '';
   const date = new Date(iso);
@@ -145,7 +185,9 @@ export function toDatetimeLocalValue(
 }
 
 export function toIsoUtcOrNull(
-  localValue: string, timeZone = DEFAULT_DISPLAY_TIME_ZONE, originalIso?: string | null,
+  localValue: string,
+  timeZone = DEFAULT_DISPLAY_TIME_ZONE,
+  originalIso?: string | null,
 ): string | null {
   const value = localValue.trim();
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(value);
@@ -153,8 +195,16 @@ export function toIsoUtcOrNull(
   const [, y, mo, d, h, mi, sec = '0', ms = '0'] = match;
   const wall = Date.UTC(+y, +mo - 1, +d, +h, +mi, +sec, +ms.padEnd(3, '0'));
   const date = new Date(wall);
-  if (date.getUTCFullYear() !== +y || date.getUTCMonth() !== +mo - 1 ||
-      date.getUTCDate() !== +d || +h > 23 || +mi > 59 || +sec > 59) return null;
+  if (
+    date.getUTCFullYear() !== +y ||
+    date.getUTCMonth() !== +mo - 1 ||
+    date.getUTCDate() !== +d ||
+    +h > 23 ||
+    +mi > 59 ||
+    +sec > 59
+  ) {
+    return null;
+  }
   const sameWallTime = (iso: string) => {
     const rendered = toDatetimeLocalValue(iso, timeZone);
     // Compare wall values including optional seconds, never parse them in the host timezone.
@@ -168,10 +218,13 @@ export function toIsoUtcOrNull(
     for (let hours = -36; hours <= 36; hours += 6) {
       const probe = new Date(wall + hours * 3_600_000);
       const p = zonedParts(probe, timeZone);
-      offsets.add(Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) -
-        (probe.getTime() - probe.getUTCMilliseconds()));
+      offsets.add(
+        Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute, +p.second) -
+          (probe.getTime() - probe.getUTCMilliseconds()),
+      );
     }
-    const candidates = [...offsets].map((offset) => new Date(wall - offset).toISOString())
+    const candidates = [...offsets]
+      .map((offset) => new Date(wall - offset).toISOString())
       .filter(sameWallTime);
     // A gap has no candidate; an overlap needs an explicit offset (not offered by this editor).
     return candidates.length === 1 ? candidates[0] : null;
@@ -180,40 +233,42 @@ export function toIsoUtcOrNull(
   }
 }
 
-export function formatLocationLabel(loc: LocationView): string {
+export function formatLocationLabel(loc: LocationView, locale: Locale = getCurrentLocale()): string {
   if (loc.type === 'online') {
-    return 'Trực tuyến';
+    return translate(locale, 'format.online');
   }
   if (loc.type === 'hybrid') {
-    return loc.venue_name ? `Kết hợp · ${loc.venue_name}` : 'Kết hợp (Trực tiếp & Trực tuyến)';
+    return loc.venue_name
+      ? translate(locale, 'format.hybridWithVenue', { venue: loc.venue_name })
+      : translate(locale, 'format.hybridDefault');
   }
   if (loc.venue_name && loc.venue_address) {
     return `${loc.venue_name} — ${loc.venue_address}`;
   }
-  return loc.venue_name || loc.venue_address || 'Trực tiếp';
+  return loc.venue_name || loc.venue_address || translate(locale, 'format.inPerson');
 }
 
-export function locationTypeLabel(type: LocationType): string {
+export function locationTypeLabel(type: LocationType, locale: Locale = getCurrentLocale()): string {
   switch (type) {
     case 'in_person':
-      return 'Trực tiếp';
+      return translate(locale, 'format.locationType.in_person');
     case 'online':
-      return 'Trực tuyến';
+      return translate(locale, 'format.locationType.online');
     case 'hybrid':
-      return 'Kết hợp';
+      return translate(locale, 'format.locationType.hybrid');
   }
 }
 
-export function eventStatusLabel(status: EventStatus | string): string {
+export function eventStatusLabel(status: EventStatus | string, locale: Locale = getCurrentLocale()): string {
   switch (status) {
     case 'draft':
-      return 'Bản nháp';
+      return translate(locale, 'format.eventStatus.draft');
     case 'published':
-      return 'Đang mở';
+      return translate(locale, 'format.eventStatus.published');
     case 'cancelled':
-      return 'Đã hủy';
+      return translate(locale, 'format.eventStatus.cancelled');
     case 'completed':
-      return 'Đã kết thúc';
+      return translate(locale, 'format.eventStatus.completed');
     default:
       return status;
   }
@@ -234,24 +289,27 @@ export function computeEffectiveSubmissionStatus(
   return status;
 }
 
-export function submissionStatusLabel(effectiveStatus: string): string {
+export function submissionStatusLabel(
+  effectiveStatus: string,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (effectiveStatus) {
     case 'pending':
-      return 'Chờ duyệt';
+      return translate(locale, 'format.submissionStatus.pending');
     case 'revision_requested':
-      return 'Cần chỉnh sửa';
+      return translate(locale, 'format.submissionStatus.revision_requested');
     case 'approved':
-      return 'Đã duyệt';
+      return translate(locale, 'format.submissionStatus.approved');
     case 'rejected':
-      return 'Bị từ chối';
+      return translate(locale, 'format.submissionStatus.rejected');
     case 'withdrawn':
-      return 'Đã rút';
+      return translate(locale, 'format.submissionStatus.withdrawn');
     case 'revoked':
-      return 'Đã thu hồi';
+      return translate(locale, 'format.submissionStatus.revoked');
     case 'event_cancelled':
-      return 'Sự kiện đã hủy';
+      return translate(locale, 'format.submissionStatus.event_cancelled');
     case 'event_completed':
-      return 'Sự kiện đã kết thúc';
+      return translate(locale, 'format.submissionStatus.event_completed');
     default:
       return effectiveStatus;
   }
@@ -283,28 +341,31 @@ export function computeEffectiveRegistrationStatus(
 export function registrationStatusLabel(
   effectiveStatus: string,
   rawStatus?: RegistrationStatus,
+  locale: Locale = getCurrentLocale(),
 ): string {
   switch (effectiveStatus) {
     case 'waitlisted':
-      return 'Danh sách chờ';
+      return translate(locale, 'format.registrationStatus.waitlisted');
     case 'waitlist_expired':
-      return 'Danh sách chờ đã hết hạn';
+      return translate(locale, 'format.registrationStatus.waitlist_expired');
     case 'pending':
-      return 'Đang chờ duyệt';
+      return translate(locale, 'format.registrationStatus.pending');
     case 'registered':
-      return 'Đã được duyệt tham dự';
+      return translate(locale, 'format.registrationStatus.registered');
     case 'rejected':
-      return 'Đơn tham dự bị từ chối';
+      return translate(locale, 'format.registrationStatus.rejected');
     case 'cancelled':
-      return 'Đã hủy';
+      return translate(locale, 'format.registrationStatus.cancelled');
     case 'application_expired':
-      return 'Đơn hết hạn xử lý';
+      return translate(locale, 'format.registrationStatus.application_expired');
     case 'event_cancelled':
-      return 'Sự kiện đã hủy';
+      return translate(locale, 'format.registrationStatus.event_cancelled');
     case 'event_completed':
-      return 'Sự kiện đã kết thúc';
+      return translate(locale, 'format.registrationStatus.event_completed');
     default:
-      return rawStatus === 'cancelled' ? 'Đã hủy' : effectiveStatus;
+      return rawStatus === 'cancelled'
+        ? translate(locale, 'format.registrationStatus.cancelled')
+        : effectiveStatus;
   }
 }
 
@@ -328,20 +389,23 @@ export function registrationStatusBadgeTone(effectiveStatus: string): StatusBadg
 }
 
 /** Label of the speaker submission status as shown next to a fallback (D16). */
-export function speakerApplicationStatusLabel(status: string): string {
+export function speakerApplicationStatusLabel(
+  status: string,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (status) {
     case 'pending':
-      return 'Đơn trình bày đang chờ duyệt';
+      return translate(locale, 'format.speakerAppStatus.pending');
     case 'revision_requested':
-      return 'Đơn trình bày cần chỉnh sửa';
+      return translate(locale, 'format.speakerAppStatus.revision_requested');
     case 'approved':
-      return 'Đã được duyệt trình bày';
+      return translate(locale, 'format.speakerAppStatus.approved');
     case 'rejected':
-      return 'Đơn trình bày bị từ chối';
+      return translate(locale, 'format.speakerAppStatus.rejected');
     case 'revoked':
-      return 'Bài trình bày đã bị thu hồi';
+      return translate(locale, 'format.speakerAppStatus.revoked');
     default:
-      return submissionStatusLabel(status);
+      return submissionStatusLabel(status, locale);
   }
 }
 
@@ -352,112 +416,131 @@ export function speakerApplicationStatusLabel(status: string): string {
 export function fallbackStatusLabel(
   effectiveStatus: string | null,
   participationStatus?: string | null,
+  locale: Locale = getCurrentLocale(),
 ): string {
   switch (effectiveStatus) {
     case 'requested':
-      return 'Đã đăng ký dự phòng tham dự';
+      return translate(locale, 'format.fallbackStatus.requested');
     case 'activated':
       switch (participationStatus) {
         case 'waitlisted':
-          return 'Đang trong danh sách chờ';
+          return translate(locale, 'format.fallbackStatus.activatedWaitlisted');
         case 'pending':
-          return 'Đơn tham dự dự phòng đang chờ duyệt';
+          return translate(locale, 'format.fallbackStatus.activatedPending');
         case 'registered':
-          return 'Đã được duyệt tham dự';
+          return translate(locale, 'format.fallbackStatus.activatedRegistered');
         case 'rejected':
-          return 'Đơn tham dự bị từ chối';
+          return translate(locale, 'format.fallbackStatus.activatedRejected');
         case 'cancelled':
-          return 'Đã hủy';
+          return translate(locale, 'format.fallbackStatus.activatedCancelled');
         default:
-          return 'Đã tạo đơn tham dự dự phòng';
+          return translate(locale, 'format.fallbackStatus.activatedDefault');
       }
     case 'unavailable':
-      return 'Không thể đăng ký tham dự';
+      return translate(locale, 'format.fallbackStatus.unavailable');
     case 'cancelled':
-      return 'Đã hủy dự phòng';
+      return translate(locale, 'format.fallbackStatus.cancelled');
     case 'superseded_approved':
-      return 'Không cần dự phòng (đã được duyệt trình bày)';
+      return translate(locale, 'format.fallbackStatus.supersededApproved');
     default:
-      return 'Chưa đăng ký dự phòng';
+      return translate(locale, 'format.fallbackStatus.defaultNone');
   }
 }
 
 /** Human reason of an unavailable / cancelled fallback outcome. */
-export function fallbackOutcomeLabel(outcome: string | null): string | null {
+export function fallbackOutcomeLabel(
+  outcome: string | null,
+  locale: Locale = getCurrentLocale(),
+): string | null {
   switch (outcome) {
     case 'event_started':
-      return 'Sự kiện đã bắt đầu trước khi đơn trình bày được xử lý.';
+      return translate(locale, 'format.fallbackOutcome.event_started');
     case 'event_cancelled':
-      return 'Sự kiện đã bị hủy.';
+      return translate(locale, 'format.fallbackOutcome.event_cancelled');
     case 'event_completed':
-      return 'Sự kiện đã kết thúc.';
+      return translate(locale, 'format.fallbackOutcome.event_completed');
     case 'applicant_not_active':
-      return 'Tài khoản của bạn đang bị tạm khóa tại thời điểm xử lý.';
+      return translate(locale, 'format.fallbackOutcome.applicant_not_active');
     case 'application_limit_reached':
-      return 'Bạn đã đạt giới hạn số lần nộp đơn tham dự cho sự kiện này.';
+      return translate(locale, 'format.fallbackOutcome.application_limit_reached');
     case 'active_conflict':
-      return 'Bạn đang có một hình thức tham gia khác cho sự kiện này.';
+      return translate(locale, 'format.fallbackOutcome.active_conflict');
     case 'user_unchecked':
-      return 'Bạn đã bỏ chọn đăng ký dự phòng.';
+      return translate(locale, 'format.fallbackOutcome.user_unchecked');
     case 'speaker_withdrawn':
-      return 'Bạn đã rút đơn trình bày nên dự phòng không được kích hoạt.';
+      return translate(locale, 'format.fallbackOutcome.speaker_withdrawn');
     case 'created_waitlisted':
-      return 'Sự kiện đã đủ chỗ nên bạn được đưa vào danh sách chờ.';
+      return translate(locale, 'format.fallbackOutcome.created_waitlisted');
     case 'created_pending':
-      return 'Đơn tham dự dự phòng đã được tạo và đang chờ Admin xét duyệt.';
+      return translate(locale, 'format.fallbackOutcome.created_pending');
     default:
       return null;
   }
 }
 
-/** Shared notices (D16, D17, v1.10). */
-export const WAITLIST_NOTICE =
-  'Danh sách chờ không đảm bảo bạn được tham dự. Khi có chỗ trống, đơn của bạn được chuyển sang chờ Admin xét duyệt — đó chưa phải là phê duyệt. Chỉ khi Admin duyệt, suất tham dự mới được xác nhận.';
-export const PROMOTION_NOTICE =
-  'Đơn được chuyển từ danh sách chờ sang chờ duyệt không có nghĩa là đã được duyệt và không giữ chỗ. Suất tham dự chỉ được xác nhận khi Admin phê duyệt.';
-export const EXTRA_SLOT_PENDING_NOTICE =
-  'Đơn được cấp suất bổ sung để Ban tổ chức xét duyệt — chưa phải xác nhận tham dự và chưa cấp vé. Suất tham dự chỉ được xác nhận sau khi Admin phê duyệt.';
+/** Shared notices (D16, D17, v1.10). Preserve default `'vi'` string constants while exposing locale-aware getters. */
+export const WAITLIST_NOTICE = translate('vi', 'notices.waitlist');
+export const PROMOTION_NOTICE = translate('vi', 'notices.promotion');
+export const EXTRA_SLOT_PENDING_NOTICE = translate('vi', 'notices.extraSlotPending');
 
-export function approveBlockedReasonLabel(reason: ApproveBlockedReason): string | null {
+export function getWaitlistNotice(locale: Locale = getCurrentLocale()): string {
+  return translate(locale, 'notices.waitlist');
+}
+
+export function getPromotionNotice(locale: Locale = getCurrentLocale()): string {
+  return translate(locale, 'notices.promotion');
+}
+
+export function getExtraSlotPendingNotice(locale: Locale = getCurrentLocale()): string {
+  return translate(locale, 'notices.extraSlotPending');
+}
+
+export function approveBlockedReasonLabel(
+  reason: ApproveBlockedReason,
+  locale: Locale = getCurrentLocale(),
+): string | null {
   switch (reason) {
     case 'own_application':
-      return 'Bạn không thể tự duyệt đơn của chính mình.';
+      return translate(locale, 'format.approveBlocked.own_application');
     case 'event_full':
-      return 'Sự kiện đã đủ sức chứa tối đa.';
+      return translate(locale, 'format.approveBlocked.event_full');
     case 'event_not_open':
-      return 'Sự kiện không còn ở trạng thái đang mở.';
+      return translate(locale, 'format.approveBlocked.event_not_open');
     case 'started':
     case 'event_started':
-      return 'Sự kiện đã bắt đầu nên không thể phê duyệt.';
+      return translate(locale, 'format.approveBlocked.started');
     case 'applicant_not_active':
-      return 'Tài khoản người nộp đang bị tạm khóa.';
+      return translate(locale, 'format.approveBlocked.applicant_not_active');
     case 'not_pending':
-      return 'Đơn không còn ở trạng thái chờ duyệt.';
+      return translate(locale, 'format.approveBlocked.not_pending');
     case 'priority_ahead':
-      return 'Còn ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt trên sức chứa chung.';
+      return translate(locale, 'format.approveBlocked.priority_ahead');
     default:
       return null;
   }
 }
 
-export function extraSlotStatusLabel(status: ExtraSlotStatus | string): string {
+export function extraSlotStatusLabel(
+  status: ExtraSlotStatus | string,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (status) {
     case 'allocated':
-      return 'Đang mở chờ duyệt';
+      return translate(locale, 'format.extraSlotStatus.allocated');
     case 'consumed':
-      return 'Đã xác nhận (đã tiêu thụ)';
+      return translate(locale, 'format.extraSlotStatus.consumed');
     case 'revoked':
-      return 'Đã thu hồi';
+      return translate(locale, 'format.extraSlotStatus.revoked');
     case 'released_withdrawn':
-      return 'Đã giải phóng (ứng viên rút đơn)';
+      return translate(locale, 'format.extraSlotStatus.released_withdrawn');
     case 'released_rejected':
-      return 'Đã giải phóng (đơn bị từ chối)';
+      return translate(locale, 'format.extraSlotStatus.released_rejected');
     case 'released_cancelled':
-      return 'Đã giải phóng (hủy đăng ký)';
+      return translate(locale, 'format.extraSlotStatus.released_cancelled');
     case 'voided_event_cancelled':
-      return 'Vô hiệu (sự kiện đã hủy)';
+      return translate(locale, 'format.extraSlotStatus.voided_event_cancelled');
     case 'expired':
-      return 'Hết hạn chưa sử dụng';
+      return translate(locale, 'format.extraSlotStatus.expired');
     default:
       return status;
   }
@@ -482,88 +565,109 @@ export function extraSlotStatusBadgeTone(status: ExtraSlotStatus | string): Stat
   }
 }
 
-export function queueCategoryLabel(category: QueueCategory | string | undefined): string {
+export function queueCategoryLabel(
+  category: QueueCategory | string | undefined,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (category) {
     case 'targeted_extra':
-      return 'Suất bổ sung riêng';
+      return translate(locale, 'format.queueCategory.targeted_extra');
     case 'promoted_waitlist':
-      return 'Chuyển từ danh sách chờ';
+      return translate(locale, 'format.queueCategory.promoted_waitlist');
     case 'direct_pending':
-      return 'Đăng ký trực tiếp';
     default:
-      return 'Đăng ký trực tiếp';
+      return translate(locale, 'format.queueCategory.direct_pending');
   }
 }
 
-export function promotionModeLabel(mode: PromotionMode | string | null | undefined): string | null {
+export function promotionModeLabel(
+  mode: PromotionMode | string | null | undefined,
+  locale: Locale = getCurrentLocale(),
+): string | null {
   switch (mode) {
     case 'auto_fifo':
-      return 'Tự động theo FIFO';
+      return translate(locale, 'format.promotionMode.auto_fifo');
     case 'admin_fifo':
-      return 'Admin chuyển theo FIFO';
+      return translate(locale, 'format.promotionMode.admin_fifo');
     case 'admin_override':
-      return 'Admin ưu tiên ngoại lệ';
+      return translate(locale, 'format.promotionMode.admin_override');
     case 'admin_batch':
-      return 'Admin chuyển theo lô FIFO';
+      return translate(locale, 'format.promotionMode.admin_batch');
     case 'targeted_extra':
-      return 'Cấp suất bổ sung riêng';
+      return translate(locale, 'format.promotionMode.targeted_extra');
     default:
       return null;
   }
 }
 
-export function capacitySourceLabel(source: CapacitySource | string | null | undefined): string | null {
+export function capacitySourceLabel(
+  source: CapacitySource | string | null | undefined,
+  locale: Locale = getCurrentLocale(),
+): string | null {
   switch (source) {
     case 'targeted_extra':
-      return 'Suất bổ sung riêng';
+      return translate(locale, 'format.capacitySource.targeted_extra');
     case 'general':
-      return 'Sức chứa thường';
+      return translate(locale, 'format.capacitySource.general');
     default:
       return null;
   }
 }
 
-export function lifecycleFilterLabel(filter: LifecycleFilter): string {
+export function lifecycleFilterLabel(
+  filter: LifecycleFilter,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (filter) {
     case 'active':
-      return 'Đang mở xử lý';
+      return translate(locale, 'format.lifecycleFilter.active');
     case 'expired':
-      return 'Đã qua giờ / Đã đóng';
+      return translate(locale, 'format.lifecycleFilter.expired');
     case 'all':
     default:
-      return 'Tất cả thời điểm';
+      return translate(locale, 'format.lifecycleFilter.all');
   }
 }
 
-export function capacityAuditSourceLabel(source: string): string {
+export function capacityAuditSourceLabel(
+  source: string,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (source) {
     case 'capacity_patch':
-      return 'Điều chỉnh sức chứa';
+      return translate(locale, 'format.capacityAuditSource.capacity_patch');
     case 'event_update':
-      return 'Chỉnh sửa sự kiện';
+      return translate(locale, 'format.capacityAuditSource.event_update');
     default:
       return source;
   }
 }
 
 /**
- * Formats pending/wait duration in Vietnamese (e.g. `52 giờ`, `2 ngày 4 giờ`, `35 phút`),
+ * Formats pending/wait duration (e.g. `52 giờ` / `52 hr`, `2 ngày 4 giờ` / `2 d 4 hr`),
  * returning `null` when null/negative/non-finite (such as on started or past events).
  */
-export function formatPendingAge(seconds: number | null | undefined): string | null {
+export function formatPendingAge(
+  seconds: number | null | undefined,
+  locale: Locale = getCurrentLocale(),
+): string | null {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
     return null;
   }
   const totalMinutes = Math.floor(seconds / 60);
-  if (totalMinutes < 1) return 'Vừa mới';
-  if (totalMinutes < 60) return `${totalMinutes} phút`;
+  if (totalMinutes < 1) return translate(locale, 'format.nowJust');
+  if (totalMinutes < 60) {
+    return translate(locale, 'format.minutesDuration', { minutes: totalMinutes });
+  }
   const totalHours = Math.floor(totalMinutes / 60);
   if (totalHours < 48) {
-    return `${totalHours} giờ`;
+    return translate(locale, 'format.hoursDuration', { hours: totalHours });
   }
   const days = Math.floor(totalHours / 24);
   const remHours = totalHours % 24;
-  return remHours > 0 ? `${days} ngày ${remHours} giờ` : `${days} ngày`;
+  return remHours > 0
+    ? translate(locale, 'format.daysHoursDuration', { days, hours: remHours })
+    : translate(locale, 'format.daysDuration', { days });
 }
 
 export function eventStatusBadgeTone(status: string): StatusBadgeTone {
@@ -614,75 +718,85 @@ export const EMAIL_NOTIFICATION_TYPES: readonly EmailNotificationType[] = [
   'event_announcement',
 ];
 
-export function emailNotificationTypeLabel(type: EmailNotificationType | string): string {
+export function emailNotificationTypeLabel(
+  type: EmailNotificationType | string,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (type) {
     case 'event_published':
-      return 'Công bố sự kiện mới';
+      return translate(locale, 'format.notificationType.event_published');
     case 'attendee_application_received':
-      return 'Đã nhận đơn tham dự';
+      return translate(locale, 'format.notificationType.attendee_application_received');
     case 'attendee_application_reviewed':
-      return 'Kết quả duyệt đơn tham dự';
+      return translate(locale, 'format.notificationType.attendee_application_reviewed');
     case 'waitlist_joined':
-      return 'Vào danh sách chờ';
+      return translate(locale, 'format.notificationType.waitlist_joined');
     case 'waitlist_promoted':
-      return 'Chuyển từ danh sách chờ sang chờ duyệt';
+      return translate(locale, 'format.notificationType.waitlist_promoted');
     case 'extra_slot_allocated':
-      return 'Cấp suất xét duyệt bổ sung';
+      return translate(locale, 'format.notificationType.extra_slot_allocated');
     case 'speaker_fallback_unavailable':
-      return 'Dự phòng tham dự không khả dụng';
+      return translate(locale, 'format.notificationType.speaker_fallback_unavailable');
     case 'speaker_submission_received':
-      return 'Đã nhận đề xuất trình bày';
+      return translate(locale, 'format.notificationType.speaker_submission_received');
     case 'speaker_submission_reviewed':
-      return 'Kết quả đề xuất trình bày';
+      return translate(locale, 'format.notificationType.speaker_submission_reviewed');
     case 'speaker_submission_revoked':
-      return 'Thu hồi bài trình bày';
+      return translate(locale, 'format.notificationType.speaker_submission_revoked');
     case 'speaker_submission_revision_requested':
-      return 'Yêu cầu chỉnh sửa đề xuất trình bày';
+      return translate(locale, 'format.notificationType.speaker_submission_revision_requested');
     case 'event_cancelled':
-      return 'Sự kiện đã hủy';
+      return translate(locale, 'format.notificationType.event_cancelled');
     case 'event_schedule_changed':
-      return 'Cập nhật lịch/địa điểm sự kiện';
+      return translate(locale, 'format.notificationType.event_schedule_changed');
     case 'event_reminder_24h':
-      return 'Nhắc lịch sự kiện (24h)';
+      return translate(locale, 'format.notificationType.event_reminder_24h');
     case 'admin_stalled_pending_alert':
-      return 'Cảnh báo đơn chờ duyệt quá hạn (Admin)';
+      return translate(locale, 'format.notificationType.admin_stalled_pending_alert');
     case 'event_announcement':
-      return 'Thông báo ban tổ chức';
+      return translate(locale, 'format.notificationType.event_announcement');
     default:
       return type;
   }
 }
 
-export function announcementAudienceLabel(audience: 'all_confirmed' | 'confirmed_attendees' | 'approved_speakers' | string): string {
+export function announcementAudienceLabel(
+  audience: 'all_confirmed' | 'confirmed_attendees' | 'approved_speakers' | string,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (audience) {
     case 'all_confirmed':
-      return 'Tất cả người tham dự & diễn giả đã duyệt';
+      return translate(locale, 'format.announcementAudience.all_confirmed');
     case 'confirmed_attendees':
-      return 'Chỉ người tham dự đã xác nhận';
+      return translate(locale, 'format.announcementAudience.confirmed_attendees');
     case 'approved_speakers':
-      return 'Chỉ diễn giả đã duyệt';
+      return translate(locale, 'format.announcementAudience.approved_speakers');
     default:
       return audience;
   }
 }
 
-const CLONE_TITLE_SUFFIX = ' (Bản sao)';
 const CLONE_TITLE_MAX_CHARS = 200;
 
 /**
  * Builds the default cloned event title (`<= 200` Unicode scalar values and UTF-16 code units),
  * matching `events::Model::default_clone_title_from` on the backend.
  */
-export function buildDefaultCloneTitle(sourceTitle: string): string {
+export function buildDefaultCloneTitle(
+  sourceTitle: string,
+  locale: Locale = getCurrentLocale(),
+): string {
+  const suffix = translate(locale, 'format.cloneSuffix');
+  const fallbackTitle = translate(locale, 'format.cloneFallbackTitle');
   const cleaned = replaceControlCharsWithSpace(sourceTitle).replace(/\s+/g, ' ').trim();
-  const suffixChars = Array.from(CLONE_TITLE_SUFFIX).length; // 10
-  const maxBaseChars = CLONE_TITLE_MAX_CHARS - suffixChars; // 190
+  const suffixChars = Array.from(suffix).length;
+  const maxBaseChars = CLONE_TITLE_MAX_CHARS - suffixChars;
   let codePoints = Array.from(cleaned).slice(0, maxBaseChars);
-  while (codePoints.length > 0 && codePoints.join('').length + CLONE_TITLE_SUFFIX.length > CLONE_TITLE_MAX_CHARS) {
+  while (codePoints.length > 0 && codePoints.join('').length + suffix.length > CLONE_TITLE_MAX_CHARS) {
     codePoints = codePoints.slice(0, -1);
   }
   const base = codePoints.join('').trimEnd();
-  return base.length === 0 ? 'Bản sao sự kiện' : `${base}${CLONE_TITLE_SUFFIX}`;
+  return base.length === 0 ? fallbackTitle : `${base}${suffix}`;
 }
 
 /**
@@ -717,71 +831,82 @@ export function suggestClonedStartsAt(
 }
 
 /**
- * Formats event duration in Vietnamese (e.g. `2 giờ`, `2 giờ 30 phút`, `45 phút`).
+ * Formats event duration (e.g. `2 giờ` / `2 hr`, `2 giờ 30 phút` / `2 hr 30 min`, `45 phút` / `45 min`).
  */
-export function formatDurationLabel(startsAt: string, endsAt: string): string {
+export function formatDurationLabel(
+  startsAt: string,
+  endsAt: string,
+  locale: Locale = getCurrentLocale(),
+): string {
   const start = parseInstant(startsAt);
   const end = parseInstant(endsAt);
-  if (!start || !end || end.getTime() <= start.getTime()) return '—';
+  if (!start || !end || end.getTime() <= start.getTime()) {
+    return translate(locale, 'common.emptyDash');
+  }
   const totalMinutes = Math.round((end.getTime() - start.getTime()) / 60_000);
   if (totalMinutes < 60) {
-    return `${Math.max(1, totalMinutes)} phút`;
+    return translate(locale, 'format.minutesDuration', {
+      minutes: Math.max(1, totalMinutes),
+    });
   }
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
   if (minutes === 0) {
-    return `${hours} giờ`;
+    return translate(locale, 'format.hoursDuration', { hours });
   }
-  return `${hours} giờ ${minutes} phút`;
+  return translate(locale, 'format.hoursMinutesDuration', { hours, minutes });
 }
 
-export function emailSkippedReasonLabel(reason: string | null | undefined): string | null {
+export function emailSkippedReasonLabel(
+  reason: string | null | undefined,
+  locale: Locale = getCurrentLocale(),
+): string | null {
   if (!reason) return null;
   switch (reason) {
     case 'email_ownership_unproven':
-      return 'Chưa xác minh quyền sở hữu hộp thư';
+      return translate(locale, 'format.emailSkippedReason.email_ownership_unproven');
     case 'recipient_opted_out':
     case 'opted_out':
     case 'unsubscribed':
-      return 'Người nhận đã tắt thông báo';
+      return translate(locale, 'format.emailSkippedReason.recipient_opted_out');
     case 'user_not_active':
     case 'user_inactive':
     case 'user_suspended':
     case 'user_deactivated':
-      return 'Tài khoản người nhận không hoạt động';
+      return translate(locale, 'format.emailSkippedReason.user_not_active');
     case 'email_not_verified':
-      return 'Email chưa xác nhận';
+      return translate(locale, 'format.emailSkippedReason.email_not_verified');
     case 'event_not_published':
     case 'event_status_changed':
-      return 'Trạng thái sự kiện đã thay đổi';
+      return translate(locale, 'format.emailSkippedReason.event_not_published');
     case 'event_already_started':
-      return 'Sự kiện đã bắt đầu';
+      return translate(locale, 'format.emailSkippedReason.event_already_started');
     case 'superseded_schedule_revision':
-      return 'Lịch sự kiện đã có bản cập nhật mới hơn';
+      return translate(locale, 'format.emailSkippedReason.superseded_schedule_revision');
     case 'participation_status_changed':
     case 'submission_status_changed':
-      return 'Trạng thái đăng ký/đề xuất đã thay đổi';
+      return translate(locale, 'format.emailSkippedReason.participation_status_changed');
     case 'application_status_changed':
-      return 'Trạng thái đơn đăng ký đã thay đổi';
+      return translate(locale, 'format.emailSkippedReason.application_status_changed');
     case 'fallback_status_changed':
-      return 'Trạng thái dự phòng đã thay đổi';
+      return translate(locale, 'format.emailSkippedReason.fallback_status_changed');
     case 'allocation_status_changed':
-      return 'Trạng thái suất bổ sung đã thay đổi';
+      return translate(locale, 'format.emailSkippedReason.allocation_status_changed');
     case 'stalled_backlog_cleared':
-      return 'Không còn đơn chờ quá hạn';
+      return translate(locale, 'format.emailSkippedReason.stalled_backlog_cleared');
     default:
       return reason;
   }
 }
 
-export function userStatusLabel(status: string): string {
+export function userStatusLabel(status: string, locale: Locale = getCurrentLocale()): string {
   switch (status) {
     case 'active':
-      return 'Hoạt động';
+      return translate(locale, 'format.userStatus.active');
     case 'suspended':
-      return 'Tạm khóa';
+      return translate(locale, 'format.userStatus.suspended');
     case 'deactivated':
-      return 'Đã đóng';
+      return translate(locale, 'format.userStatus.deactivated');
     default:
       return status;
   }

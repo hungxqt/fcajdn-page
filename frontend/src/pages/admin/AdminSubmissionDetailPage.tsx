@@ -41,10 +41,12 @@ import {
 } from '../../lib/format';
 import { extractPresignedDownloadUrl, getAdminSubmissionFileDownloadUrl, updateAdminSubmissionSchedule } from '../../lib/submissionFilesApi';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type { AdminSpeakerSubmissionView, EventView } from '../../types/api';
 
 export function AdminSubmissionDetailPage() {
   const { submissionId } = useParams<{ submissionId: string }>();
+  const { locale, t } = useI18n();
   const { user } = useAuth();
 
   const [submission, setSubmission] = useState<AdminSpeakerSubmissionView | null>(null);
@@ -54,7 +56,9 @@ export function AdminSubmissionDetailPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useDocumentTitle(
-    submission ? `Duyệt diễn giả: ${submission.topic_title}` : 'Chi tiết đề xuất diễn giả',
+    submission
+      ? t('routes.adminSubmissionDetailPrefix', { topic: submission.topic_title })
+      : t('admin.submissions.detail.titleFallbackExact'),
   );
 
   const [approveNote, setApproveNote] = useState('');
@@ -151,11 +155,11 @@ export function AdminSubmissionDetailPage() {
     try {
       const res = await getAdminSubmissionFileDownloadUrl(submission.id, submission.file.id);
       const url = extractPresignedDownloadUrl(res);
-      if (!url) throw new Error('Không nhận được liên kết tải xuống.');
+      if (!url) throw new Error(t('admin.submissions.detail.noDownloadUrlErr'));
       setDownloadUrl(url);
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setDownloadingSlide(false);
     }
@@ -179,9 +183,9 @@ export function AdminSubmissionDetailPage() {
       setSubmission(updated);
       setNowMs(Date.now());
       syncScheduleFields(updated, eventTimezone);
-      setActionSuccess('Đã phê duyệt đề xuất diễn giả. Bài nói đã được đưa lên chương trình công khai.');
+      setActionSuccess(t('admin.submissions.detail.approveSuccessExact'));
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setReviewing(null);
     }
@@ -190,13 +194,13 @@ export function AdminSubmissionDetailPage() {
   const handleRequestChanges = async () => {
     if (!submission) return;
     if (changesNote.includes('\0')) {
-      setChangesNoteError('Nội dung yêu cầu chỉnh sửa chứa ký tự không hợp lệ.');
+      setChangesNoteError(t('admin.submissions.detail.changesNoteInvalidChars'));
       return;
     }
     const note = changesNote.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
-      setChangesNoteError('Vui lòng nhập nội dung yêu cầu chỉnh sửa (từ 1 đến 1000 ký tự).');
+      setChangesNoteError(t('admin.submissions.detail.changesNoteRequired'));
       return;
     }
     setChangesNoteError(null);
@@ -208,13 +212,13 @@ export function AdminSubmissionDetailPage() {
       setSubmission(updated);
       setNowMs(Date.now());
       setChangesNote('');
-      setActionSuccess('Đã gửi yêu cầu chỉnh sửa tới ứng viên diễn giả.');
+      setActionSuccess(t('admin.submissions.detail.changesSuccessExact'));
     } catch (err) {
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       if (fields.review_note) {
         setChangesNoteError(fields.review_note);
       }
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setReviewing(null);
     }
@@ -223,13 +227,13 @@ export function AdminSubmissionDetailPage() {
   const handleReject = async () => {
     if (!submission) return;
     if (rejectNote.includes('\0')) {
-      setRejectNoteError('Lý do từ chối chứa ký tự không hợp lệ.');
+      setRejectNoteError(t('admin.submissions.detail.rejectNoteInvalidChars'));
       return;
     }
     const note = rejectNote.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
-      setRejectNoteError('Vui lòng nhập lý do từ chối (từ 1 đến 1000 ký tự).');
+      setRejectNoteError(t('admin.submissions.detail.rejectNoteRequired'));
       return;
     }
     setRejectNoteError(null);
@@ -246,9 +250,9 @@ export function AdminSubmissionDetailPage() {
       );
       setSubmission(updated);
       setNowMs(Date.now());
-      setActionSuccess('Đã từ chối đề xuất diễn giả và lưu phản hồi cho ứng viên.');
+      setActionSuccess(t('admin.submissions.detail.rejectSuccessExact'));
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setReviewing(null);
     }
@@ -258,13 +262,13 @@ export function AdminSubmissionDetailPage() {
     e.preventDefault();
     if (!submission) return;
     if (revokeNote.includes('\0')) {
-      setRevokeNoteError('Lý do thu hồi chứa ký tự không hợp lệ.');
+      setRevokeNoteError(t('admin.submissions.detail.revokeNoteInvalidChars'));
       return;
     }
     const note = revokeNote.trim();
     const len = countChars(note);
     if (len < 1 || len > 1000) {
-      setRevokeNoteError('Vui lòng nhập lý do thu hồi bài trình bày (từ 1 đến 1000 ký tự).');
+      setRevokeNoteError(t('admin.submissions.detail.revokeNoteRequired'));
       return;
     }
     setRevokeNoteError(null);
@@ -277,15 +281,13 @@ export function AdminSubmissionDetailPage() {
       setNowMs(Date.now());
       setRevokeOpen(false);
       setRevokeNote('');
-      setActionSuccess(
-        'Đã thu hồi bài trình bày. Chủ đề đã được gỡ khỏi chương trình sự kiện và vé diễn giả không còn hiệu lực.',
-      );
+      setActionSuccess(t('admin.submissions.detail.revokeSuccessExact'));
     } catch (err) {
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       if (fields.review_note) {
         setRevokeNoteError(fields.review_note);
       }
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setRevoking(false);
     }
@@ -305,27 +307,27 @@ export function AdminSubmissionDetailPage() {
     let endIso: string | null = null;
 
     if (hasStart !== hasEnd) {
-      const msg = 'Cần nhập đầy đủ cả giờ bắt đầu và giờ kết thúc phiên (hoặc để trống cả hai).';
+      const msg = t('admin.submissions.detail.scheduleBothRequired');
       if (!hasStart) errs.session_starts_at = msg;
       if (!hasEnd) errs.session_ends_at = msg;
     } else if (hasStart && hasEnd) {
       startIso = toIsoUtcOrNull(sessionStartsAt, eventTimezone, submission.session_starts_at);
       endIso = toIsoUtcOrNull(sessionEndsAt, eventTimezone, submission.session_ends_at);
       if (!startIso) {
-        errs.session_starts_at = 'Giờ bắt đầu phiên không hợp lệ trong múi giờ sự kiện.';
+        errs.session_starts_at = t('admin.submissions.detail.scheduleInvalidStart');
       }
       if (!endIso) {
-        errs.session_ends_at = 'Giờ kết thúc phiên không hợp lệ trong múi giờ sự kiện.';
+        errs.session_ends_at = t('admin.submissions.detail.scheduleInvalidEnd');
       }
       if (startIso && endIso) {
         if (new Date(endIso) <= new Date(startIso)) {
-          errs.session_ends_at = 'Giờ kết thúc phiên phải sau giờ bắt đầu phiên.';
+          errs.session_ends_at = t('admin.submissions.detail.scheduleEndBeforeStart');
         } else {
           if (eventStartsAt && new Date(startIso) < new Date(eventStartsAt)) {
-            errs.session_starts_at = 'Giờ bắt đầu phiên không được trước lúc sự kiện bắt đầu.';
+            errs.session_starts_at = t('admin.submissions.detail.scheduleBeforeEventStart');
           }
           if (eventEndsAt && new Date(endIso) > new Date(eventEndsAt)) {
-            errs.session_ends_at = 'Giờ kết thúc phiên không được sau lúc sự kiện kết thúc.';
+            errs.session_ends_at = t('admin.submissions.detail.scheduleAfterEventEnd');
           }
         }
       }
@@ -333,12 +335,12 @@ export function AdminSubmissionDetailPage() {
 
     const cleanRoom = sessionRoom.trim();
     if (cleanRoom.length > 120) {
-      errs.session_room = 'Tên phòng/sân khấu tối đa 120 ký tự.';
+      errs.session_room = t('admin.submissions.detail.scheduleRoomMax');
     }
 
     const parsedOrder = Number(displayOrderStr.trim() === '' ? '0' : displayOrderStr.trim());
     if (!Number.isInteger(parsedOrder) || parsedOrder < 0 || parsedOrder > 10000) {
-      errs.display_order = 'Thứ tự hiển thị phải là số nguyên từ 0 đến 10000.';
+      errs.display_order = t('admin.submissions.detail.scheduleOrderRange');
     }
 
     setScheduleFieldErrors(errs);
@@ -354,10 +356,10 @@ export function AdminSubmissionDetailPage() {
       });
       setSubmission(updated);
       syncScheduleFields(updated, eventTimezone);
-      setActionSuccess('Đã lưu lịch trình phiên trình bày.');
+      setActionSuccess(t('admin.submissions.detail.scheduleSaved'));
     } catch (err) {
-      setScheduleFieldErrors(extractFieldErrors(err));
-      setActionError(getFriendlyErrorMessage(err));
+      setScheduleFieldErrors(extractFieldErrors(err, locale));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setSavingSchedule(false);
     }
@@ -376,9 +378,9 @@ export function AdminSubmissionDetailPage() {
       });
       setSubmission(updated);
       syncScheduleFields(updated, eventTimezone);
-      setActionSuccess('Đã xóa khung giờ phiên trình bày.');
+      setActionSuccess(t('admin.submissions.detail.scheduleCleared'));
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setSavingSchedule(false);
     }
@@ -396,22 +398,24 @@ export function AdminSubmissionDetailPage() {
       setSubmission(updated);
       setActionSuccess(
         approve
-          ? 'Đã phê duyệt chia sẻ tệp slide cho người tham dự đã xác nhận.'
-          : 'Đã thu hồi phê duyệt chia sẻ tệp slide.',
+          ? t('admin.submissions.detail.slidesApprovedSuccess')
+          : t('admin.submissions.detail.slidesRevokedSuccess'),
       );
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setSavingSlideApproval(false);
     }
   };
 
   if (loading && !submission) {
-    return <LoadingState label="Đang tải hồ sơ đề xuất diễn giả..." />;
+    return <LoadingState label={t('admin.submissions.detail.loadingExact')} />;
   }
 
   if (loadError || !submission) {
-    return <Alert tone="destructive">{loadError || 'Không tìm thấy đề xuất.'}</Alert>;
+    return (
+      <Alert tone="destructive">{loadError || t('admin.submissions.detail.notFound')}</Alert>
+    );
   }
 
   const effective = computeEffectiveSubmissionStatus(
@@ -450,13 +454,13 @@ export function AdminSubmissionDetailPage() {
     <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Link to="/admin/review" className="text-sm text-subtle link-underline">
-          ← Hàng chờ duyệt diễn giả
+          {t('admin.submissions.detail.backLink')}
         </Link>
         <Link
           to={`/admin/events/${submission.event.id}`}
           className="text-sm text-subtle link-underline"
         >
-          Xem sự kiện: {submission.event.title}
+          {t('admin.submissions.detail.viewEventPrefix', { title: submission.event.title })}
         </Link>
       </div>
 
@@ -464,24 +468,22 @@ export function AdminSubmissionDetailPage() {
       {actionSuccess ? <Alert tone="success">{actionSuccess}</Alert> : null}
 
       {isPendingOrRevision && submission.event.status === 'completed' ? (
-        <Alert tone="info" title="Sự kiện đã kết thúc — Không thể xét duyệt">
-          Đề xuất này đang ở trạng thái chờ xử lý nhưng sự kiện đã kết thúc (trạng thái hiệu lực:{' '}
-          <strong>{submissionStatusLabel(effective)}</strong>), nên không thể phê duyệt, yêu cầu
-          chỉnh sửa hoặc từ chối. Tệp slide đính kèm (nếu còn trong thời hạn lưu trữ) vẫn có thể tải
-          xuống.
+        <Alert tone="info" title={t('admin.submissions.detail.completedAlertTitle')}>
+          {t('admin.submissions.detail.completedAlertBefore')}{' '}
+          <strong>{submissionStatusLabel(effective, locale)}</strong>
+          {t('admin.submissions.detail.completedAlertAfter')}
         </Alert>
       ) : isPendingOrRevision && submission.event.status === 'cancelled' ? (
-        <Alert tone="warning" title="Sự kiện đã bị hủy — Không thể xét duyệt">
-          Sự kiện đã bị hủy (trạng thái hiệu lực:{' '}
-          <strong>{submissionStatusLabel(effective)}</strong>), nên đề xuất này không còn hiệu lực
-          xét duyệt. Tệp slide đính kèm (nếu còn trong thời hạn lưu trữ) vẫn có thể tải xuống.
+        <Alert tone="warning" title={t('admin.submissions.detail.cancelledAlertTitle')}>
+          {t('admin.submissions.detail.cancelledAlertBefore')}{' '}
+          <strong>{submissionStatusLabel(effective, locale)}</strong>
+          {t('admin.submissions.detail.cancelledAlertAfter')}
         </Alert>
       ) : null}
 
       {isSelfSubmission && isEventPublished && isPendingOrRevision ? (
-        <Alert tone="warning" title="Chính sách không tự xét duyệt">
-          Bạn là tác giả của đề xuất này nên không thể tự phê duyệt, yêu cầu chỉnh sửa hoặc từ chối.
-          Vui lòng nhờ một Quản trị viên khác xét duyệt.
+        <Alert tone="warning" title={t('admin.submissions.detail.selfPolicyTitle')}>
+          {t('admin.submissions.detail.selfPolicyBody')}
         </Alert>
       ) : null}
 
@@ -490,19 +492,23 @@ export function AdminSubmissionDetailPage() {
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <Badge tone={submissionStatusBadgeTone(effective)}>
-                {submissionStatusLabel(effective)}
+                {submissionStatusLabel(effective, locale)}
               </Badge>
               {submission.estimated_duration_minutes ? (
                 <Badge tone="outline" className="tabular-nums">
                   <Clock size={12} aria-hidden="true" />
-                  {submission.estimated_duration_minutes} phút
+                  {t('admin.submissions.detail.durationMinutes', {
+                    minutes: submission.estimated_duration_minutes,
+                  })}
                 </Badge>
               ) : null}
             </div>
             <h1 className="page-title mt-3">{submission.topic_title}</h1>
             <p className="page-subtitle">
-              Sự kiện: <strong>{submission.event.title}</strong> · Bắt đầu{' '}
-              {formatEventDateTime(submission.event.starts_at)}
+              {t('admin.submissions.detail.eventWord')}{' '}
+              <strong>{submission.event.title}</strong> ·{' '}
+              {t('admin.submissions.detail.startsWord')}{' '}
+              {formatEventDateTime(submission.event.starts_at, locale)}
             </p>
           </div>
         </div>
@@ -511,7 +517,9 @@ export function AdminSubmissionDetailPage() {
 
         <div className="grid-2">
           <div>
-            <div className="text-xs font-semibold text-subtle uppercase">Ứng viên diễn giả</div>
+            <div className="text-xs font-semibold text-subtle uppercase">
+              {t('admin.submissions.detail.speakerApplicantUpper')}
+            </div>
             <div className="font-semibold mt-1">{submission.applicant.name}</div>
             <div className="text-sm text-muted">{submission.applicant.email}</div>
             {submission.applicant.headline ? (
@@ -549,25 +557,35 @@ export function AdminSubmissionDetailPage() {
             })()}
           </div>
           <div className="text-xs text-subtle tabular-nums">
-            <div>Nộp lúc: {formatEventDateTime(submission.submitted_at)}</div>
-            <div className="mt-1">Cập nhật: {formatEventDateTime(submission.updated_at)}</div>
+            <div>
+              {t('admin.submissions.detail.submittedAtLabel')}{' '}
+              {formatEventDateTime(submission.submitted_at, locale)}
+            </div>
+            <div className="mt-1">
+              {t('admin.submissions.detail.updatedAtLabel')}{' '}
+              {formatEventDateTime(submission.updated_at, locale)}
+            </div>
           </div>
         </div>
 
         <div className="flex flex-col gap-4 mt-5">
           <div>
-            <div className="text-xs font-semibold text-subtle uppercase">Mô tả chủ đề</div>
+            <div className="text-xs font-semibold text-subtle uppercase">
+              {t('admin.submissions.detail.topicDescUpper')}
+            </div>
             {submission.topic_description ? (
               <SafeMarkdown content={submission.topic_description} className="mt-1" />
             ) : (
-              <p className="mt-1 text-muted m-0">Không có mô tả.</p>
+              <p className="mt-1 text-muted m-0">{t('admin.submissions.detail.noTopicDesc')}</p>
             )}
           </div>
 
           <div>
-            <div className="text-xs font-semibold text-subtle uppercase">Giới thiệu diễn giả (Bio)</div>
+            <div className="text-xs font-semibold text-subtle uppercase">
+              {t('admin.submissions.detail.bioUpper')}
+            </div>
             <p className="mt-1 pre-line m-0">
-              {submission.speaker_bio || 'Chưa cung cấp.'}
+              {submission.speaker_bio || t('admin.submissions.detail.noBioProvided')}
             </p>
           </div>
 
@@ -584,7 +602,7 @@ export function AdminSubmissionDetailPage() {
           {submission.notes_to_admin ? (
             <div className="card card-compact bg-sidebar">
               <div className="text-xs font-semibold text-subtle uppercase">
-                Ghi chú nội bộ từ ứng viên
+                {t('admin.submissions.detail.internalNotesUpper')}
               </div>
               <p className="mt-1 pre-line m-0">{submission.notes_to_admin}</p>
             </div>
@@ -594,7 +612,7 @@ export function AdminSubmissionDetailPage() {
       </Card>
 
       <Card>
-        <h2 className="section-title">Slide thuyết trình đính kèm</h2>
+        <h2 className="section-title">{t('admin.submissions.detail.slideSectionTitle')}</h2>
         {submission.file ? (
           <div className="flex items-center justify-between gap-4 flex-wrap">
             <div className="flex items-start gap-3">
@@ -607,9 +625,13 @@ export function AdminSubmissionDetailPage() {
                     ? ` · ${formatFileSize(submission.file.size_bytes)}`
                     : ''}
                   {submission.file.completed_at
-                    ? ` · Hoàn tất ${formatEventDateTime(submission.file.completed_at)}`
+                    ? t('admin.submissions.detail.fileCompletedAt', {
+                        time: formatEventDateTime(submission.file.completed_at, locale),
+                      })
                     : ''}
-                  {` · Trạng thái: ${submission.file.status}`}
+                  {t('admin.submissions.detail.fileStatusLabel', {
+                    status: submission.file.status,
+                  })}
                 </div>
                 {downloadUrl ? (
                   <div className="mt-2 text-xs">
@@ -619,7 +641,7 @@ export function AdminSubmissionDetailPage() {
                       rel="noopener noreferrer"
                       className="link-underline font-medium"
                     >
-                      Mở liên kết tải xuống trực tiếp
+                      {t('admin.submissions.detail.openDirectDownload')}
                     </a>
                   </div>
                 ) : null}
@@ -628,29 +650,33 @@ export function AdminSubmissionDetailPage() {
 
             <Button variant="outline" loading={downloadingSlide} onClick={handleDownloadSlide}>
               <Download size={15} />
-              Tải slide xuống
+              {t('admin.submissions.detail.downloadSlideBtn')}
             </Button>
           </div>
         ) : (
-          <p className="text-muted m-0">Ứng viên chưa tải lên slide cho đề xuất này.</p>
+          <p className="text-muted m-0">{t('admin.submissions.detail.noSlidesUploaded')}</p>
         )}
       </Card>
 
       {submission.status === 'approved' ? (
         <Card id="schedule">
-          <h2 className="section-title">Lịch trình phiên &amp; Chia sẻ tài liệu</h2>
+          <h2 className="section-title">{t('admin.submissions.detail.scheduleTitle')}</h2>
           <p className="text-sm text-subtle m-0">
-            Xếp khung giờ và phòng trình bày trên chương trình sự kiện công khai.
+            {t('admin.submissions.detail.scheduleDesc')}
             {eventStartsAt && eventEndsAt ? (
               <>
                 {' '}
-                Khung thời gian sự kiện: <strong>{formatDateRange(eventStartsAt, eventEndsAt)}</strong>{' '}
-                (múi giờ nhập liệu: <strong>{eventTimezone}</strong>).
+                {t('admin.submissions.detail.eventWindowPrefix')}{' '}
+                <strong>{formatDateRange(eventStartsAt, eventEndsAt, locale)}</strong>{' '}
+                {t('admin.submissions.detail.tzInputParensBefore')}{' '}
+                <strong>{eventTimezone}</strong>
+                {t('admin.submissions.detail.tzInputParensAfter')}
               </>
             ) : (
               <>
                 {' '}
-                Múi giờ nhập liệu: <strong>{eventTimezone}</strong>.
+                {t('admin.submissions.detail.tzInputStandalone')}{' '}
+                <strong>{eventTimezone}</strong>.
               </>
             )}
           </p>
@@ -661,7 +687,7 @@ export function AdminSubmissionDetailPage() {
                 id="session-starts-at"
                 type="datetime-local"
                 step="any"
-                label="Giờ bắt đầu phiên"
+                label={t('admin.submissions.detail.sessionStartLabel')}
                 disabled={!isEventPublished || savingSchedule}
                 value={sessionStartsAt}
                 onChange={(e) => {
@@ -675,7 +701,7 @@ export function AdminSubmissionDetailPage() {
                 id="session-ends-at"
                 type="datetime-local"
                 step="any"
-                label="Giờ kết thúc phiên"
+                label={t('admin.submissions.detail.sessionEndLabel')}
                 disabled={!isEventPublished || savingSchedule}
                 value={sessionEndsAt}
                 onChange={(e) => {
@@ -689,9 +715,9 @@ export function AdminSubmissionDetailPage() {
             <div className="grid-2">
               <TextInput
                 id="session-room"
-                label="Phòng / Sân khấu (tùy chọn)"
+                label={t('admin.submissions.detail.sessionRoomLabel')}
                 maxLength={120}
-                placeholder="VD: Hội trường A"
+                placeholder={t('admin.submissions.detail.sessionRoomPlaceholder')}
                 disabled={!isEventPublished || savingSchedule}
                 value={sessionRoom}
                 onChange={(e) => {
@@ -706,7 +732,7 @@ export function AdminSubmissionDetailPage() {
                 type="number"
                 min={0}
                 max={10000}
-                label="Thứ tự hiển thị"
+                label={t('admin.submissions.detail.displayOrderLabel')}
                 disabled={!isEventPublished || savingSchedule}
                 value={displayOrderStr}
                 onChange={(e) => {
@@ -714,7 +740,7 @@ export function AdminSubmissionDetailPage() {
                   scheduleEditedRef.current = true;
                 }}
                 error={scheduleFieldErrors.display_order}
-                hint="Từ 0 đến 10000 (sắp xếp các phiên trùng giờ hoặc chưa xếp giờ)."
+                hint={t('admin.submissions.detail.displayOrderHint')}
               />
             </div>
 
@@ -724,7 +750,7 @@ export function AdminSubmissionDetailPage() {
                 disabled={!isEventPublished || savingSchedule}
                 loading={savingSchedule}
               >
-                Lưu lịch phiên
+                {t('admin.submissions.detail.saveScheduleBtn')}
               </Button>
               <Button
                 type="button"
@@ -733,7 +759,7 @@ export function AdminSubmissionDetailPage() {
                 onClick={handleClearScheduleSlot}
               >
                 <Trash2 size={14} aria-hidden="true" />
-                Xóa khung giờ
+                {t('admin.submissions.detail.clearSlotBtn')}
               </Button>
             </div>
           </form>
@@ -741,35 +767,36 @@ export function AdminSubmissionDetailPage() {
           <hr className="divider" />
 
           <div>
-            <h3 className="section-title mb-1">Phê duyệt chia sẻ slide cho người tham dự</h3>
+            <h3 className="section-title mb-1">
+              {t('admin.submissions.detail.slideShareHeading')}
+            </h3>
             <p className="text-sm text-subtle m-0">
-              Cần cả diễn giả đồng ý và một Quản trị viên khác tác giả kiểm tra, phê duyệt tệp đang
-              hoạt động trước khi người tham dự đã xác nhận có thể tải xuống.
+              {t('admin.submissions.detail.slideShareDesc')}
             </p>
 
             <div className="slide-gates-grid mt-3">
               <div className="slide-gate-box">
                 <span className="text-xs font-semibold text-subtle uppercase">
-                  Tùy chọn của diễn giả
+                  {t('admin.submissions.detail.speakerGateLabel')}
                 </span>
                 <div>
                   <Badge tone={speakerOptIn ? 'ink' : 'neutral'}>
                     {speakerOptIn
-                      ? 'Diễn giả đã đồng ý chia sẻ slide'
-                      : 'Diễn giả chưa bật chia sẻ slide'}
+                      ? t('admin.submissions.detail.speakerOptedIn')
+                      : t('admin.submissions.detail.speakerOptedOut')}
                   </Badge>
                 </div>
               </div>
 
               <div className="slide-gate-box">
                 <span className="text-xs font-semibold text-subtle uppercase">
-                  Phê duyệt của Quản trị viên
+                  {t('admin.submissions.detail.adminGateLabel')}
                 </span>
                 <div>
                   <Badge tone={adminSlideApproved ? 'ink' : 'outline'}>
                     {adminSlideApproved
-                      ? 'Đã phê duyệt chia sẻ tệp'
-                      : 'Chưa phê duyệt chia sẻ tệp'}
+                      ? t('admin.submissions.detail.adminSlideApproved')
+                      : t('admin.submissions.detail.adminSlidePending')}
                   </Badge>
                 </div>
               </div>
@@ -777,12 +804,11 @@ export function AdminSubmissionDetailPage() {
 
             {isSelfSubmission && !adminSlideApproved ? (
               <Alert tone="warning" className="mt-3">
-                Bạn là tác giả của đề xuất này nên không thể tự phê duyệt chia sẻ slide. Vui lòng
-                nhờ một Quản trị viên khác kiểm tra tệp và phê duyệt.
+                {t('admin.submissions.detail.selfSlideWarning')}
               </Alert>
             ) : !hasActiveFile && !adminSlideApproved ? (
               <p className="text-xs text-subtle mt-3 m-0">
-                Cần có tệp slide đang hoạt động trên đề xuất này trước khi phê duyệt chia sẻ.
+                {t('admin.submissions.detail.needActiveFileNote')}
               </p>
             ) : null}
 
@@ -795,7 +821,7 @@ export function AdminSubmissionDetailPage() {
                   loading={savingSlideApproval}
                   onClick={() => handleToggleAdminSlideApproval(false)}
                 >
-                  Thu hồi phê duyệt chia sẻ
+                  {t('admin.submissions.detail.revokeSlideShareBtn')}
                 </Button>
               ) : (
                 <Button
@@ -806,7 +832,7 @@ export function AdminSubmissionDetailPage() {
                   onClick={() => handleToggleAdminSlideApproval(true)}
                 >
                   <Share2 size={14} aria-hidden="true" />
-                  Phê duyệt chia sẻ slide
+                  {t('admin.submissions.detail.approveSlideShareBtn')}
                 </Button>
               )}
             </div>
@@ -816,12 +842,17 @@ export function AdminSubmissionDetailPage() {
 
       {submission.status !== 'pending' ? (
         <Card>
-          <h2 className="section-title">Kết quả xét duyệt</h2>
+          <h2 className="section-title">{t('admin.submissions.detail.outcomeTitle')}</h2>
           <div className="text-sm text-muted">
-            Trạng thái: <strong>{submissionStatusLabel(effective)}</strong>
-            {submission.reviewed_by ? ` · Xử lý bởi ${submission.reviewed_by.name}` : ''}
+            {t('admin.submissions.detail.outcomeStatusLabel')}{' '}
+            <strong>{submissionStatusLabel(effective, locale)}</strong>
+            {submission.reviewed_by
+              ? t('admin.submissions.detail.outcomeBy', { name: submission.reviewed_by.name })
+              : ''}
             {submission.reviewed_at
-              ? ` lúc ${formatEventDateTime(submission.reviewed_at)}`
+              ? t('admin.submissions.detail.outcomeAt', {
+                  time: formatEventDateTime(submission.reviewed_at, locale),
+                })
               : ''}
           </div>
           {submission.review_note ? (
@@ -843,19 +874,15 @@ export function AdminSubmissionDetailPage() {
 
       {canShowRevoke ? (
         <Card className="danger-zone-card">
-          <h2 className="section-title">Thu hồi bài trình bày</h2>
-          <p className="text-sm text-muted">
-            Thao tác khẩn cấp trước khi sự kiện bắt đầu: gỡ bài trình bày khỏi chương trình sự kiện
-            công khai, giảm bộ đếm diễn giả đã duyệt và vô hiệu hóa vé check-in của phiên này.
-          </p>
+          <h2 className="section-title">{t('admin.submissions.detail.revokeZoneTitle')}</h2>
+          <p className="text-sm text-muted">{t('admin.submissions.detail.revokeZoneDesc')}</p>
           {isSelfSubmission ? (
             <Alert tone="info">
-              Bạn là tác giả của đề xuất này nên không thể tự thu hồi với tư cách Quản trị viên. Hãy
-              mở{' '}
+              {t('admin.submissions.detail.revokeSelfBefore')}{' '}
               <Link to={`/me/submissions/${submission.id}`} className="link-underline font-medium">
-                hồ sơ diễn giả của bạn
+                {t('admin.submissions.detail.revokeSelfLink')}
               </Link>{' '}
-              để tự rút đề xuất hoặc nhờ một Quản trị viên khác xử lý.
+              {t('admin.submissions.detail.revokeSelfAfter')}
             </Alert>
           ) : (
             <Button
@@ -867,7 +894,7 @@ export function AdminSubmissionDetailPage() {
               }}
             >
               <AlertTriangle size={14} aria-hidden="true" />
-              Thu hồi bài trình bày
+              {t('admin.submissions.detail.revokeZoneTitle')}
             </Button>
           )}
         </Card>
@@ -875,29 +902,28 @@ export function AdminSubmissionDetailPage() {
 
       {isPendingOrRevision && !isEventPublished ? (
         <Card>
-          <h2 className="section-title">Trạng thái xét duyệt</h2>
+          <h2 className="section-title">{t('admin.submissions.detail.reviewStatusCardTitle')}</h2>
           <div className="text-sm text-muted">
-            Trạng thái hiệu lực: <strong>{submissionStatusLabel(effective)}</strong>
+            {t('admin.submissions.detail.effectiveStatusLabel')}{' '}
+            <strong>{submissionStatusLabel(effective, locale)}</strong>
           </div>
           <p className="text-sm text-subtle mt-2 m-0">
             {submission.event.status === 'completed'
-              ? 'Sự kiện đã kết thúc nên các thao tác phê duyệt và từ chối đề xuất đã bị vô hiệu hóa.'
+              ? t('admin.submissions.detail.lockedCompleted')
               : submission.event.status === 'cancelled'
-                ? 'Sự kiện đã bị hủy nên các thao tác phê duyệt và từ chối đề xuất đã bị vô hiệu hóa.'
-                : 'Sự kiện hiện chưa ở trạng thái đang mở để xét duyệt đề xuất.'}
+                ? t('admin.submissions.detail.lockedCancelled')
+                : t('admin.submissions.detail.lockedDraft')}
           </p>
         </Card>
       ) : isPendingOrRevision && isEventPublished ? (
         <div className={submission.status === 'pending' ? 'grid-3' : 'grid-2'}>
           <Card>
-            <h2 className="section-title">Phê duyệt đề xuất</h2>
-            <p className="text-sm text-muted">
-              Khi phê duyệt, chủ đề và diễn giả sẽ xuất hiện trong Chương trình sự kiện công khai.
-            </p>
+            <h2 className="section-title">{t('admin.submissions.detail.approveCardTitle')}</h2>
+            <p className="text-sm text-muted">{t('admin.submissions.detail.approveCardDesc')}</p>
             <TextareaField
               id="approve-note"
-              label="Ghi chú duyệt (tùy chọn)"
-              placeholder="Lời nhắn hoặc hướng dẫn chuẩn bị cho diễn giả..."
+              label={t('admin.submissions.detail.approveNoteLabel')}
+              placeholder={t('admin.submissions.detail.approveNotePlaceholder')}
               value={approveNote}
               onChange={(e) => setApproveNote(e.target.value)}
             />
@@ -908,29 +934,29 @@ export function AdminSubmissionDetailPage() {
                 onClick={handleApprove}
               >
                 <Check size={15} />
-                Phê duyệt diễn giả
+                {t('admin.submissions.detail.approveBtn')}
               </Button>
             </div>
           </Card>
 
           {submission.status === 'pending' ? (
             <Card>
-              <h2 className="section-title">Yêu cầu chỉnh sửa</h2>
+              <h2 className="section-title">{t('admin.submissions.detail.revisionCardTitle')}</h2>
               <p className="text-sm text-muted">
-                Chuyển đề xuất sang trạng thái <strong>Cần chỉnh sửa</strong> để ứng viên cập nhật nội
-                dung hoặc slide và gửi duyệt lại trước khi sự kiện bắt đầu.
+                {t('admin.submissions.detail.revisionBefore')}{' '}
+                <strong>{t('admin.submissions.detail.revisionStrong')}</strong>{' '}
+                {t('admin.submissions.detail.revisionAfter')}
               </p>
               {submission.attendee_fallback?.intent_status === 'requested' ? (
                 <Alert tone="info" className="mb-3">
-                  Nguyện vọng dự phòng tham dự của ứng viên vẫn được giữ nguyên trong thời gian chỉnh
-                  sửa.
+                  {t('admin.submissions.detail.revisionFallbackNote')}
                 </Alert>
               ) : null}
               <TextareaField
                 id="request-changes-note"
-                label="Nội dung yêu cầu chỉnh sửa"
+                label={t('admin.submissions.detail.revisionInputLabel')}
                 required
-                placeholder="VD: Vui lòng bổ sung mục tiêu học tập và cập nhật slide minh họa kiến trúc..."
+                placeholder={t('admin.submissions.detail.revisionInputPlaceholder')}
                 value={changesNote}
                 onChange={(e) => {
                   setChangesNote(e.target.value);
@@ -946,29 +972,25 @@ export function AdminSubmissionDetailPage() {
                   onClick={handleRequestChanges}
                 >
                   <Edit3 size={15} aria-hidden="true" />
-                  Yêu cầu chỉnh sửa
+                  {t('admin.submissions.detail.requestRevisionBtn')}
                 </Button>
               </div>
             </Card>
           ) : null}
 
           <Card>
-            <h2 className="section-title">Từ chối đề xuất</h2>
-            <p className="text-sm text-muted">
-              Cần nhập lý do rõ ràng để ứng viên nắm được phản hồi xét duyệt.
-            </p>
+            <h2 className="section-title">{t('admin.submissions.detail.rejectCardTitle')}</h2>
+            <p className="text-sm text-muted">{t('admin.submissions.detail.rejectCardDesc')}</p>
             {submission.attendee_fallback?.intent_status === 'requested' ? (
               <Alert tone="info" className="mb-3">
-                Ứng viên đã đăng ký dự phòng tham dự. Khi từ chối, hệ thống tự tạo đơn tham dự chờ
-                xét duyệt (hoặc đưa vào danh sách chờ nếu sự kiện đã đủ chỗ). Đơn đó vẫn cần được
-                phê duyệt riêng.
+                {t('admin.submissions.detail.rejectFallbackNote')}
               </Alert>
             ) : null}
             <TextareaField
               id="reject-note"
-              label="Lý do từ chối"
+              label={t('admin.submissions.detail.rejectInputLabel')}
               required
-              placeholder="VD: Chủ đề chưa phù hợp với trọng tâm kỹ thuật của sự kiện lần này..."
+              placeholder={t('admin.submissions.detail.rejectInputPlaceholder')}
               value={rejectNote}
               onChange={(e) => {
                 setRejectNote(e.target.value);
@@ -984,7 +1006,7 @@ export function AdminSubmissionDetailPage() {
                 onClick={handleReject}
               >
                 <X size={15} />
-                Từ chối đề xuất
+                {t('admin.submissions.detail.rejectBtn')}
               </Button>
             </div>
           </Card>
@@ -993,7 +1015,7 @@ export function AdminSubmissionDetailPage() {
 
       <Modal
         open={revokeOpen}
-        title="Thu hồi bài trình bày"
+        title={t('admin.submissions.detail.revokeZoneTitle')}
         onClose={() => !revoking && setRevokeOpen(false)}
         footer={
           <>
@@ -1002,7 +1024,7 @@ export function AdminSubmissionDetailPage() {
               disabled={revoking}
               onClick={() => setRevokeOpen(false)}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
@@ -1010,7 +1032,7 @@ export function AdminSubmissionDetailPage() {
               variant="destructive"
               loading={revoking}
             >
-              Xác nhận thu hồi bài trình bày
+              {t('admin.submissions.detail.revokeConfirmBtnExact')}
             </Button>
           </>
         }
@@ -1021,17 +1043,14 @@ export function AdminSubmissionDetailPage() {
           onSubmit={handleRevokeSubmission}
           noValidate
         >
-          <Alert tone="warning">
-            Sau khi thu hồi: bài trình bày sẽ rời khỏi chương trình công khai, số diễn giả đã duyệt
-            của sự kiện giảm đi 1, và vé check-in của diễn giả cho bài nói này sẽ không còn hợp lệ.
-          </Alert>
+          <Alert tone="warning">{t('admin.submissions.detail.revokeModalWarning')}</Alert>
           <TextareaField
             id="revoke-submission-note"
-            label="Lý do thu hồi bài trình bày"
+            label={t('admin.submissions.detail.revokeInputLabel')}
             required
             autoFocus
             rows={4}
-            placeholder="Nhập lý do thu hồi (từ 1 đến 1000 ký tự)..."
+            placeholder={t('admin.submissions.detail.revokeInputPlaceholder')}
             disabled={revoking}
             value={revokeNote}
             onChange={(e) => {
@@ -1039,7 +1058,7 @@ export function AdminSubmissionDetailPage() {
               if (revokeNoteError) setRevokeNoteError(null);
             }}
             error={revokeNoteError ?? undefined}
-            hint="Bắt buộc từ 1 đến 1000 ký tự. Diễn giả sẽ thấy lý do này trong chi tiết đề xuất của họ."
+            hint={t('admin.submissions.detail.revokeInputHint')}
           />
         </form>
       </Modal>

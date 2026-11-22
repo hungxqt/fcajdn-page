@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Alert } from '../../components/ui/Alert';
+import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
-import { Button } from '../../components/ui/Button';
-import { Alert } from '../../components/ui/Alert';
+import { useI18n } from '../../i18n/I18nContext';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 export function ForgotPasswordPage() {
-  useDocumentTitle('Quên mật khẩu');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.forgotPassword'));
   const [email, setEmail] = useState('');
   const [emailErr, setEmailErr] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -42,21 +44,21 @@ export function ForgotPasswordPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Quên mật khẩu
+        <h1 className="page-title page-title-md">
+          {t('auth.forgotPassword.title')}
         </h1>
         <p className="page-subtitle">
-          Nhập email của bạn để nhận hướng dẫn đặt lại mật khẩu.
+          {t('auth.forgotPassword.subtitle')}
         </p>
 
         {submitted ? (
           <>
             <Alert tone="success" className="mt-4">
-              Nếu địa chỉ email hợp lệ và tồn tại trong hệ thống, liên kết đặt lại mật khẩu đã được gửi đến hộp thư của bạn.
+              {t('auth.forgotPassword.submittedAlert')}
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                Quay lại Đăng nhập
+                {t('auth.forgotPassword.backToLoginBtn')}
               </Link>
             </div>
           </>
@@ -66,17 +68,17 @@ export function ForgotPasswordPage() {
             <TextInput
               id="forgot-email"
               type="email"
-              label="Email"
+              label={t('auth.forgotPassword.emailLabel')}
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               error={emailErr ?? undefined}
             />
             <Button type="submit" loading={submitting}>
-              Gửi yêu cầu đặt lại mật khẩu
+              {t('auth.forgotPassword.submitButton')}
             </Button>
-            <Link to="/login" className="text-xs text-subtle" style={{ textDecoration: 'underline' }}>
-              Quay lại Đăng nhập
+            <Link to="/login" className="text-xs text-subtle link-underline">
+              {t('auth.forgotPassword.backToLoginBtn')}
             </Link>
           </form>
         )}

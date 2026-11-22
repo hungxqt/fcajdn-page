@@ -14,6 +14,7 @@ import { Modal } from '../../components/ui/Modal';
 import { LoadingState } from '../../components/ui/Feedback';
 import { UserAvatar } from '../../components/ui/UserAvatar';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { apiFetch, getMyEmailOwnershipPolicy } from '../../lib/api';
 import { saveSession } from '../../lib/storage';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
@@ -30,11 +31,14 @@ import type {
 
 export function AccountPage() {
   const { user, setUserDirectly, logoutAll } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
 
   useDocumentTitle(
-    location.pathname === '/settings/notifications' ? 'Cài đặt thông báo' : 'Tài khoản của tôi',
+    location.pathname === '/settings/notifications'
+      ? t('routes.notificationSettings')
+      : t('routes.account'),
   );
 
   useEffect(() => {
@@ -147,7 +151,7 @@ export function AccountPage() {
         body: { name: name.trim() },
       });
       setUserDirectly(updated);
-      setNameMsg('Đã cập nhật tên hiển thị.');
+      setNameMsg(t('me.account.displayNameSaved'));
     } catch (apiErr) {
       setNameError(getFriendlyErrorMessage(apiErr));
     } finally {
@@ -160,7 +164,7 @@ export function AccountPage() {
     setPwMsg(null);
     setPwError(null);
     const errs: Record<string, string> = {};
-    if (!currentPassword) errs.current_password = 'Vui lòng nhập mật khẩu hiện tại.';
+    if (!currentPassword) errs.current_password = t('me.account.currentPasswordRequired');
     const newPwErr = validatePassword(newPassword);
     if (newPwErr) errs.new_password = newPwErr;
     setPwFieldErrors(errs);
@@ -176,7 +180,7 @@ export function AccountPage() {
       setUserDirectly(res.user);
       setCurrentPassword('');
       setNewPassword('');
-      setPwMsg('Đổi mật khẩu thành công. Các phiên đăng nhập cũ đã bị thu hồi.');
+      setPwMsg(t('me.account.passwordChangedSuccess'));
     } catch (apiErr) {
       setPwFieldErrors(extractFieldErrors(apiErr));
       setPwError(getFriendlyErrorMessage(apiErr));
@@ -198,7 +202,7 @@ export function AccountPage() {
         },
       );
       setPrefs(res.data);
-      setPrefsMsg('Đã lưu tùy chọn thông báo email.');
+      setPrefsMsg(t('me.account.notificationsSaved'));
     } catch (err) {
       setPrefsError(getFriendlyErrorMessage(err));
     } finally {
@@ -218,18 +222,18 @@ export function AccountPage() {
     user.verification?.status === 'verified' || user.email_verified;
   const verificationMethodLabel =
     user.verification?.method === 'admin_manual'
-      ? 'Admin xác minh'
+      ? t('me.account.verifyAdminManual')
       : user.verification?.method === 'email_link'
-        ? 'Liên kết email'
+        ? t('me.account.verifyEmailLink')
         : null;
   const isOwnershipProven = user.email_ownership?.status === 'proven';
 
   return (
-    <div className="flex flex-col gap-6" style={{ maxWidth: 820 }}>
-      <div className="page-header" style={{ marginBottom: 0 }}>
+    <div className="flex flex-col gap-6 page-container-820">
+      <div className="page-header mb-0">
         <div>
-          <h1 className="page-title">Tài khoản &amp; Cài đặt</h1>
-          <p className="page-subtitle">Quản lý hồ sơ cá nhân, bảo mật và thông báo qua email.</p>
+          <h1 className="page-title">{t('me.account.pageTitle')}</h1>
+          <p className="page-subtitle">{t('me.account.pageSubtitle')}</p>
         </div>
       </div>
 
@@ -244,7 +248,7 @@ export function AccountPage() {
               decorative
             />
             <div>
-              <div className="font-semibold" style={{ fontSize: 16 }}>
+              <div className="font-semibold text-base-strong">
                 {user.name}
               </div>
               <div className="text-sm text-muted mt-1">{user.email}</div>
@@ -252,22 +256,24 @@ export function AccountPage() {
           </div>
           <div className="flex items-center gap-2 flex-wrap">
             <Badge tone={user.role === 'admin' ? 'ink' : 'neutral'}>
-              {user.role === 'admin' ? 'Quản trị viên' : 'Thành viên'}
+              {user.role === 'admin' ? t('me.account.roleAdmin') : t('me.account.roleMember')}
             </Badge>
             <Badge tone={isAccountVerified ? 'outline' : 'neutral'}>
               {isAccountVerified
                 ? verificationMethodLabel
-                  ? `Tài khoản đã xác minh (${verificationMethodLabel})`
-                  : 'Tài khoản đã xác minh'
-                : 'Chưa xác minh tài khoản'}
+                  ? t('me.account.verifiedWithMethod', { method: verificationMethodLabel })
+                  : t('me.account.verified')
+                : t('me.account.unverified')}
             </Badge>
             <Badge tone={isOwnershipProven ? 'ink' : 'neutral'}>
-              {isOwnershipProven ? 'Đã chứng minh hộp thư' : 'Chưa chứng minh hộp thư'}
+              {isOwnershipProven
+                ? t('me.account.ownershipProvenBadge')
+                : t('me.account.ownershipUnprovenBadge')}
             </Badge>
           </div>
         </div>
         <div className="text-xs text-subtle mt-3">
-          Ngày tham gia: {formatEventDateTime(user.created_at)}
+          {t('me.account.joinedAt', { time: formatEventDateTime(user.created_at) })}
         </div>
       </Card>
 
@@ -285,12 +291,12 @@ export function AccountPage() {
       <EmailChangeSection />
 
       <Card>
-        <h2 className="section-title">Cập nhật tên hiển thị</h2>
+        <h2 className="section-title">{t('me.account.displayNameTitle')}</h2>
         <form className="form-stack" onSubmit={handleSaveName} noValidate>
           {nameMsg ? <Alert tone="success">{nameMsg}</Alert> : null}
           <TextInput
             id="profile-name"
-            label="Họ và tên"
+            label={t('me.account.displayNameLabel')}
             required
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -298,7 +304,7 @@ export function AccountPage() {
           />
           <div className="flex justify-end">
             <Button type="submit" loading={nameSaving}>
-              Lưu thay đổi
+              {t('me.account.saveChanges')}
             </Button>
           </div>
         </form>
@@ -311,7 +317,7 @@ export function AccountPage() {
       />
 
       <Card id="notifications">
-        <h2 className="section-title">Tùy chọn thông báo email</h2>
+        <h2 className="section-title">{t('me.account.notificationsTitle')}</h2>
         {!isOwnershipProven ? (
           policyError && !policy ? (
             <Alert
@@ -319,27 +325,20 @@ export function AccountPage() {
               className="mb-4"
               action={
                 <Button size="sm" variant="secondary" onClick={() => void loadPolicy()}>
-                  Thử lại
+                  {t('common.retry')}
                 </Button>
               }
             >
-              Không tải được trạng thái chính sách sở hữu hộp thư ({policyError}). Nếu hệ thống đang
-              bật yêu cầu chứng minh hộp thư cho email sự kiện, email thông báo sự kiện sẽ chưa được
-              gửi cho đến khi bạn xác minh hộp thư.
+              {t('me.account.notificationsPolicyLoadWarning', { error: policyError })}
             </Alert>
           ) : policy ? (
             policy.require_email_ownership_for_event_emails ? (
               <Alert tone="info" className="mb-4">
-                Hộp thư của bạn chưa được chứng minh quyền sở hữu. Do chính sách hiện tại đang yêu
-                cầu chứng minh sở hữu hộp thư cho email thông báo sự kiện, hệ thống sẽ lưu lựa chọn
-                của bạn nhưng sẽ bỏ qua gửi email sự kiện cho đến khi bạn xác minh hộp thư (tài
-                khoản vẫn phải đang hoạt động và đã xác minh tài khoản).
+                {t('me.account.notificationsPolicyRequired')}
               </Alert>
             ) : (
               <Alert tone="info" className="mb-4">
-                Quản trị viên hiện cho phép gửi email thông báo sự kiện ngay cả khi chưa chứng minh
-                quyền sở hữu hộp thư, miễn là tài khoản của bạn đang hoạt động, đã xác minh tài
-                khoản và đang bật nhận thông báo bên dưới.
+                {t('me.account.notificationsPolicyOptional')}
               </Alert>
             )
           ) : null
@@ -355,10 +354,10 @@ export function AccountPage() {
           </Alert>
         ) : null}
         {prefsLoading ? (
-          <LoadingState label="Đang tải cài đặt thông báo..." />
+          <LoadingState label={t('me.account.notificationsLoading')} />
         ) : prefs.length === 0 ? (
-          <p className="text-sm text-subtle" style={{ margin: 0 }}>
-            Không có tùy chọn thông báo khả dụng.
+          <p className="text-sm text-subtle m-0">
+            {t('me.account.notificationsEmpty')}
           </p>
         ) : (
           <div className="flex flex-col gap-3">
@@ -370,13 +369,13 @@ export function AccountPage() {
                 <div>
                   <div className="font-medium">
                     {pref.type === 'event_published'
-                      ? 'Thông báo sự kiện mới được công bố'
+                      ? t('me.account.prefEventPublishedLabel')
                       : pref.type}
                   </div>
                   <div className="text-xs text-subtle mt-1">
                     {pref.email_enabled
-                      ? 'Đang bật — nhận email khi có sự kiện mới.'
-                      : 'Đang tắt — không gửi email quảng bá sự kiện mới.'}
+                      ? t('me.account.prefEnabledDesc')
+                      : t('me.account.prefDisabledDesc')}
                   </div>
                 </div>
                 <Button
@@ -385,7 +384,9 @@ export function AccountPage() {
                   disabled={prefsSaving}
                   onClick={() => handleTogglePreference(pref.type, !pref.email_enabled)}
                 >
-                  {pref.email_enabled ? 'Tắt thông báo' : 'Bật thông báo'}
+                  {pref.email_enabled
+                    ? t('me.account.prefTurnOff')
+                    : t('me.account.prefTurnOn')}
                 </Button>
               </div>
             ))}
@@ -394,7 +395,7 @@ export function AccountPage() {
       </Card>
 
       <Card>
-        <h2 className="section-title">Đổi mật khẩu</h2>
+        <h2 className="section-title">{t('me.account.passwordTitle')}</h2>
         <form className="form-stack" onSubmit={handleChangePassword} noValidate>
           {pwMsg ? <Alert tone="success">{pwMsg}</Alert> : null}
           {pwError ? <Alert tone="destructive">{pwError}</Alert> : null}
@@ -403,7 +404,7 @@ export function AccountPage() {
             id="current-password"
             type="password"
             autoComplete="current-password"
-            label="Mật khẩu hiện tại"
+            label={t('me.account.currentPasswordLabel')}
             required
             value={currentPassword}
             onChange={(e) => setCurrentPassword(e.target.value)}
@@ -414,17 +415,17 @@ export function AccountPage() {
             id="new-password"
             type="password"
             autoComplete="new-password"
-            label="Mật khẩu mới"
+            label={t('me.account.newPasswordLabel')}
             required
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             error={pwFieldErrors.new_password}
-            hint="Tối thiểu 12 ký tự."
+            hint={t('me.account.newPasswordHint')}
           />
 
           <div className="flex justify-end">
             <Button type="submit" loading={pwSaving}>
-              Cập nhật mật khẩu
+              {t('me.account.updatePasswordBtn')}
             </Button>
           </div>
         </form>
@@ -433,15 +434,15 @@ export function AccountPage() {
       <Card>
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div>
-            <h2 className="section-title" style={{ marginBottom: 4 }}>
-              Phiên đăng nhập &amp; Bảo mật
+            <h2 className="section-title heading-compact">
+              {t('me.account.sessionsTitle')}
             </h2>
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
-              Thu hồi toàn bộ mã truy cập đang hoạt động trên tất cả thiết bị khác.
+            <p className="text-sm text-muted m-0">
+              {t('me.account.sessionsDesc')}
             </p>
           </div>
           <Button variant="destructive-outline" onClick={() => setLogoutAllOpen(true)}>
-            Đăng xuất tất cả thiết bị
+            {t('me.account.logoutAllBtn')}
           </Button>
         </div>
       </Card>
@@ -450,7 +451,7 @@ export function AccountPage() {
 
       <Modal
         open={logoutAllOpen}
-        title="Đăng xuất khỏi mọi thiết bị"
+        title={t('me.account.logoutAllModalTitle')}
         onClose={() => !loggingOutAll && setLogoutAllOpen(false)}
         footer={
           <>
@@ -459,16 +460,16 @@ export function AccountPage() {
               onClick={() => setLogoutAllOpen(false)}
               disabled={loggingOutAll}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button variant="destructive" loading={loggingOutAll} onClick={handleLogoutAll}>
-              Xác nhận đăng xuất
+              {t('me.account.logoutAllConfirmBtn')}
             </Button>
           </>
         }
       >
-        <p className="text-muted" style={{ margin: 0 }}>
-          Tất cả token đăng nhập hiện tại sẽ bị vô hiệu hóa ngay lập tức và bạn cần đăng nhập lại.
+        <p className="text-muted m-0">
+          {t('me.account.logoutAllBody')}
         </p>
       </Modal>
     </div>

@@ -1,16 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Card } from '../../components/ui/Card';
 import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
+import { useI18n } from '../../i18n/I18nContext';
 import { apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail } from '../../lib/validation';
 
 export function VerifyEmailPage() {
-  useDocumentTitle('Xác nhận email');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.verifyEmail'));
   const [searchParams] = useSearchParams();
   const token = searchParams.get('token')?.trim() ?? '';
 
@@ -72,24 +74,24 @@ export function VerifyEmailPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Xác nhận email
+        <h1 className="page-title page-title-md">
+          {t('auth.verifyEmail.title')}
         </h1>
 
         {status === 'verifying' ? (
           <Alert tone="info" className="mt-4">
-            Đang xác nhận liên kết kích hoạt tài khoản...
+            {t('auth.verifyEmail.verifying')}
           </Alert>
         ) : null}
 
         {status === 'verified' ? (
           <>
             <Alert tone="success" className="mt-4">
-              Email của bạn đã được xác nhận thành công. Bây giờ bạn có thể đăng nhập.
+              {t('auth.verifyEmail.verifiedSuccess')}
             </Alert>
             <div className="mt-6">
               <Link to="/login" className="btn btn-primary">
-                Đăng nhập ngay
+                {t('auth.verifyEmail.loginNow')}
               </Link>
             </div>
           </>
@@ -103,25 +105,25 @@ export function VerifyEmailPage() {
 
         {status !== 'verified' && status !== 'verifying' ? (
           <form className="form-stack mt-6" onSubmit={handleResend} noValidate>
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
-              Chưa nhận được email hoặc liên kết đã hết hạn? Nhập email đăng ký để nhận liên kết mới.
+            <p className="text-sm text-muted m-0">
+              {t('auth.verifyEmail.resendPrompt')}
             </p>
             {resendSent ? (
               <Alert tone="success">
-                Nếu email tồn tại và chưa xác nhận, một liên kết mới vừa được gửi đi.
+                {t('auth.verifyEmail.resendSuccess')}
               </Alert>
             ) : null}
             <TextInput
               id="resend-email"
               type="email"
-              label="Email"
+              label={t('auth.verifyEmail.emailLabel')}
               required
               value={resendEmail}
               onChange={(e) => setResendEmail(e.target.value)}
               error={resendError ?? undefined}
             />
             <Button type="submit" loading={resending}>
-              Gửi lại email xác nhận
+              {t('auth.verifyEmail.resendSubmit')}
             </Button>
           </form>
         ) : null}

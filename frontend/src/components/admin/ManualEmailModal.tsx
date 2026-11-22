@@ -6,6 +6,7 @@ import { Badge, Card } from '../ui/Card';
 import { Field, SelectField, TextInput } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
 import { useSafeAuthUser } from './useSafeAuthUser';
+import { useI18n } from '../../i18n/I18nContext';
 import {
   ApiError,
   apiFetch,
@@ -307,34 +308,45 @@ export interface ManualEmailModalProps {
 }
 
 function EmailTypeOptgroups({ includePreviewOnly = false }: { includePreviewOnly?: boolean }) {
+  const { t } = useI18n();
   return (
     <>
-      <optgroup label={`Tài khoản & Xác thực (${AUTH_SPECS.length})`}>
+      <optgroup
+        label={t('admin.notifications.manual.groupAuthLabel', { count: AUTH_SPECS.length })}
+      >
         {AUTH_SPECS.map((item) => (
           <option key={item.value} value={item.value}>
-            {item.label}
+            {t(`admin.notifications.manual.catalog.${item.value}.label`)}
           </option>
         ))}
       </optgroup>
-      <optgroup label={`Sự kiện chung (${EVENT_SPECS.length})`}>
+      <optgroup
+        label={t('admin.notifications.manual.groupEventLabel', { count: EVENT_SPECS.length })}
+      >
         {EVENT_SPECS.map((item) => (
           <option key={item.value} value={item.value}>
-            {item.label}
+            {t(`admin.notifications.manual.catalog.${item.value}.label`)}
           </option>
         ))}
       </optgroup>
-      <optgroup label={`Đăng ký / Waitlist / Diễn giả (${PARTICIPATION_SPECS.length})`}>
+      <optgroup
+        label={t('admin.notifications.manual.groupParticipationLabel', {
+          count: PARTICIPATION_SPECS.length,
+        })}
+      >
         {PARTICIPATION_SPECS.map((item) => (
           <option key={item.value} value={item.value}>
-            {item.label}
+            {t(`admin.notifications.manual.catalog.${item.value}.label`)}
           </option>
         ))}
       </optgroup>
       {includePreviewOnly ? (
-        <optgroup label={`Thông báo hệ thống tự động (${SYSTEM_SPECS.length})`}>
+        <optgroup
+          label={t('admin.notifications.manual.groupSystemLabel', { count: SYSTEM_SPECS.length })}
+        >
           {SYSTEM_SPECS.map((item) => (
             <option key={item.value} value={item.value}>
-              {item.label}
+              {t(`admin.notifications.manual.catalog.${item.value}.label`)}
             </option>
           ))}
         </optgroup>
@@ -372,6 +384,7 @@ function SearchableEntityPicker<T extends { id: string }>({
   error,
   inputRef,
 }: SearchableEntityPickerProps<T>) {
+  const { t } = useI18n();
   const [queryText, setQueryText] = useState('');
   const [results, setResults] = useState<T[]>([]);
   const [searching, setSearching] = useState(false);
@@ -440,7 +453,7 @@ function SearchableEntityPicker<T extends { id: string }>({
             }}
           >
             <X size={13} aria-hidden="true" />
-            Đổi lựa chọn
+            {t('admin.notifications.manual.changeSelectionBtn')}
           </Button>
         </div>
       ) : (
@@ -469,14 +482,18 @@ function SearchableEntityPicker<T extends { id: string }>({
               id={listboxId}
               className="picker-dropdown"
               role="listbox"
-              aria-label={`Kết quả ${label.toLowerCase()}`}
+              aria-label={t('admin.notifications.manual.pickerResultsAria', {
+                label: label.toLowerCase(),
+              })}
             >
               {trimmedLen > 0 && trimmedLen < 2 ? (
                 <div className="p-3 text-xs text-subtle">
-                  Nhập ít nhất 2 ký tự để lọc chính xác hơn.
+                  {t('admin.notifications.manual.pickerMinCharsHint')}
                 </div>
               ) : searching ? (
-                <div className="p-3 text-xs text-subtle">Đang tìm kiếm...</div>
+                <div className="p-3 text-xs text-subtle">
+                  {t('admin.notifications.manual.searchingText')}
+                </div>
               ) : searchError ? (
                 <div className="p-3 text-xs text-destructive">{searchError}</div>
               ) : results.length === 0 ? (
@@ -514,15 +531,26 @@ function SearchableEntityPicker<T extends { id: string }>({
   );
 }
 
-function formatDispatchSuccessMessage(res: ManualDispatchResponse): string {
+function formatDispatchSuccessMessage(
+  res: ManualDispatchResponse,
+  t: ReturnType<typeof useI18n>['t'],
+): string {
   if (res.kind === 'auth_queued') {
-    const spec = getSpec(res.email_type as ManualEmailType);
-    return `Đã xếp hàng gửi email ${spec.label} tới ${res.recipient_email_masked}.`;
+    const label = t(`admin.notifications.manual.catalog.${res.email_type as ManualEmailType}.label`);
+    return t('admin.notifications.manual.dispatchQueuedAuth', {
+      label,
+      email: res.recipient_email_masked,
+    });
   }
   if (res.kind === 'notification_queued') {
-    return `Đã đưa email thông báo tới ${res.email.recipient_email} vào hàng đợi gửi (trạng thái: ${res.email.status}).`;
+    return t('admin.notifications.manual.dispatchQueuedNotif', {
+      email: res.email.recipient_email,
+      status: res.email.status,
+    });
   }
-  return `Đã kích hoạt hàng đợi gửi cho toàn bộ đối tượng sự kiện (Outbox: ${res.outbox_status}).`;
+  return t('admin.notifications.manual.dispatchQueuedOutbox', {
+    status: res.outbox_status,
+  });
 }
 
 function ManualEmailModalInner({
@@ -532,6 +560,7 @@ function ManualEmailModalInner({
   initialEvent = null,
   initialEmailType,
 }: Omit<ManualEmailModalProps, 'open'>) {
+  const { t } = useI18n();
   const currentUser = useSafeAuthUser();
   const baseId = useId();
 
@@ -563,14 +592,14 @@ function ManualEmailModalInner({
   // --- Tab 2: Preview & Test-send state ---
   const [previewEmailType, setPreviewEmailType] = useState<ManualEmailType>(defaultEmailType);
   const [previewRecipientName, setPreviewRecipientName] = useState(
-    () => initialUser?.name ?? 'Nguyễn Văn An',
+    () => initialUser?.name ?? t('admin.notifications.manual.previewRecipientPlaceholder'),
   );
   const [previewEvent, setPreviewEvent] = useState<ManualEmailEventSeed | null>(initialEvent);
   const [variantDecision, setVariantDecision] = useState<'approved' | 'rejected'>('approved');
   const [variantFallbackSource, setVariantFallbackSource] = useState(false);
   const [variantLocationType, setVariantLocationType] = useState<LocationType>('hybrid');
   const [variantTopicTitle, setVariantTopicTitle] = useState(
-    'Kiến trúc Rust bất đồng bộ với Tokio',
+    () => t('admin.notifications.manual.defaultSampleTopic'),
   );
   const [variantOutcomeReason, setVariantOutcomeReason] = useState('event_started');
 
@@ -629,11 +658,11 @@ function ManualEmailModalInner({
     let firstInvalid: 'event' | 'user' | null = null;
 
     if (opSpec.requiresEvent && !selectedEvent) {
-      setOpEventError('Vui lòng chọn sự kiện cho loại email này.');
+      setOpEventError(t('admin.notifications.manual.errNeedEvent'));
       firstInvalid = 'event';
     }
     if (needsUserForOp && !selectedUser) {
-      setOpUserError('Vui lòng chọn người dùng nhận email.');
+      setOpUserError(t('admin.notifications.manual.errNeedUser'));
       if (!firstInvalid) firstInvalid = 'user';
     }
 
@@ -658,7 +687,7 @@ function ManualEmailModalInner({
     setDispatching(true);
     try {
       const res = await dispatchAdminManualEmail(payload);
-      setDispatchSuccess(formatDispatchSuccessMessage(res));
+      setDispatchSuccess(formatDispatchSuccessMessage(res, t));
       onDispatched?.(res);
     } catch (err) {
       setDispatchError(getFriendlyErrorMessage(err));
@@ -727,7 +756,10 @@ function ManualEmailModalInner({
         to_email: trimmedEmail || null,
       });
       setTestSendSuccess(
-        `Đã gửi email thử nghiệm [THỬ NGHIỆM] tới ${res.to_email_masked}. Tiêu đề: ${res.subject}`,
+        t('admin.notifications.manual.testSentMsg', {
+          email: res.to_email_masked,
+          subject: res.subject,
+        }),
       );
     } catch (err) {
       setTestSendError(getFriendlyErrorMessage(err));
@@ -740,12 +772,12 @@ function ManualEmailModalInner({
     <Modal
       open
       size="lg"
-      title="Gửi & Kiểm thử email thủ công"
+      title={t('admin.notifications.manual.modalTitle')}
       onClose={onClose}
       footer={
         <>
           <Button type="button" variant="outline" onClick={onClose}>
-            Đóng
+            {t('common.close')}
           </Button>
           {activeMode === 'operational' ? (
             <Button
@@ -754,14 +786,18 @@ function ManualEmailModalInner({
               loading={dispatching}
             >
               <Send size={14} aria-hidden="true" />
-              Gửi email thực tế
+              {t('admin.notifications.manual.sendOperationalBtn')}
             </Button>
           ) : null}
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <div className="tabs" role="tablist" aria-label="Chế độ gửi email thủ công">
+        <div
+          className="tabs"
+          role="tablist"
+          aria-label={t('admin.notifications.manual.tabsAria')}
+        >
           <button
             type="button"
             role="tab"
@@ -769,7 +805,7 @@ function ManualEmailModalInner({
             className={`tab-btn ${activeMode === 'operational' ? 'active' : ''}`}
             onClick={() => setActiveMode('operational')}
           >
-            Gửi thực tế (Operational)
+            {t('admin.notifications.manual.tabOperational')}
           </button>
           <button
             type="button"
@@ -778,7 +814,7 @@ function ManualEmailModalInner({
             className={`tab-btn ${activeMode === 'preview' ? 'active' : ''}`}
             onClick={() => setActiveMode('preview')}
           >
-            Xem trước &amp; Gửi thử ([THỬ NGHIỆM])
+            {t('admin.notifications.manual.tabPreview')}
           </button>
         </div>
 
@@ -791,19 +827,19 @@ function ManualEmailModalInner({
               noValidate
             >
               {dispatchSuccess ? (
-                <Alert tone="success" title="Đã xếp hàng gửi email">
+                <Alert tone="success" title={t('admin.notifications.manual.queuedSuccessBannerTitle')}>
                   {dispatchSuccess}
                 </Alert>
               ) : null}
               {dispatchError ? (
-                <Alert tone="destructive" title="Không thể xếp hàng gửi email">
+                <Alert tone="destructive" title={t('admin.notifications.manual.queuedErrBannerTitle')}>
                   {dispatchError}
                 </Alert>
               ) : null}
 
               <SelectField
                 id={`${baseId}-op-type`}
-                label="Loại email nghiệp vụ"
+                label={t('admin.notifications.manual.opTypeFieldLabel')}
                 required
                 value={opEmailType}
                 onChange={(e) => handleOpTypeChange(e.target.value as ManualEmailType)}
@@ -811,13 +847,13 @@ function ManualEmailModalInner({
                 <EmailTypeOptgroups />
               </SelectField>
 
-              <Alert tone="info" title="Điều kiện trạng thái dữ liệu">
-                {opSpec.precondition}
+              <Alert tone="info" title={t('admin.notifications.manual.preconditionBannerTitle')}>
+                {t(`admin.notifications.manual.catalog.${opSpec.value}.precondition`)}
               </Alert>
 
               {opSpec.supportsAudience ? (
                 <div className="field">
-                  <span className="field-label">Phạm vi gửi</span>
+                  <span className="field-label">{t('admin.notifications.manual.scopeFieldLabel')}</span>
                   <div className="flex flex-wrap gap-4 mt-1">
                     <label className="flex items-center gap-2 text-sm cursor-pointer">
                       <input
@@ -830,7 +866,7 @@ function ManualEmailModalInner({
                           setDispatchError(null);
                         }}
                       />
-                      <span>Một người nhận</span>
+                      <span>{t('admin.notifications.manual.scopeSingle')}</span>
                     </label>
                     <label className="flex items-center gap-2 text-sm cursor-pointer">
                       <input
@@ -844,7 +880,7 @@ function ManualEmailModalInner({
                           setDispatchError(null);
                         }}
                       />
-                      <span>Toàn bộ người đủ điều kiện của sự kiện</span>
+                      <span>{t('admin.notifications.manual.scopeEventAll')}</span>
                     </label>
                   </div>
                 </div>
@@ -853,9 +889,9 @@ function ManualEmailModalInner({
               {opSpec.requiresEvent ? (
                 <SearchableEntityPicker
                   id={`${baseId}-op-event`}
-                  label="Sự kiện mục tiêu"
-                  searchPlaceholder="Tìm sự kiện theo tên..."
-                  emptyHint="Không tìm thấy sự kiện phù hợp."
+                  label={t('admin.notifications.manual.targetEventLabel')}
+                  searchPlaceholder={t('admin.notifications.manual.searchEventPlaceholder')}
+                  emptyHint={t('admin.notifications.manual.noEventMatch')}
                   required
                   selected={selectedEvent}
                   error={opEventError ?? undefined}
@@ -868,7 +904,12 @@ function ManualEmailModalInner({
                   fetchItems={fetchEvents}
                   renderTitle={(ev) => ev.title}
                   renderSubtitle={(ev) =>
-                    ev.status ? `ID: ${ev.id} • Trạng thái: ${ev.status}` : `ID: ${ev.id}`
+                    ev.status
+                      ? t('admin.notifications.manual.eventIdStatus', {
+                          id: ev.id,
+                          status: ev.status,
+                        })
+                      : t('admin.notifications.manual.eventIdOnly', { id: ev.id })
                   }
                 />
               ) : null}
@@ -876,9 +917,9 @@ function ManualEmailModalInner({
               {needsUserForOp ? (
                 <SearchableEntityPicker
                   id={`${baseId}-op-user`}
-                  label="Người nhận"
-                  searchPlaceholder="Tìm người dùng theo tên hoặc email..."
-                  emptyHint="Không tìm thấy người dùng phù hợp."
+                  label={t('admin.notifications.manual.targetUserLabel')}
+                  searchPlaceholder={t('admin.notifications.manual.searchUserPlaceholder')}
+                  emptyHint={t('admin.notifications.manual.noUserMatch')}
                   required
                   selected={selectedUser}
                   error={opUserError ?? undefined}
@@ -897,9 +938,9 @@ function ManualEmailModalInner({
               {opSpec.optionalSubmission ? (
                 <TextInput
                   id={`${baseId}-op-submission-id`}
-                  label="Mã đề xuất diễn giả (tùy chọn)"
-                  placeholder="UUID đề xuất diễn giả nếu cần chỉ định rõ..."
-                  hint="Để trống nếu người dùng chỉ có một đề xuất trong sự kiện này."
+                  label={t('admin.notifications.manual.submissionIdLabel')}
+                  placeholder={t('admin.notifications.manual.submissionIdPlaceholder')}
+                  hint={t('admin.notifications.manual.submissionIdHint')}
                   value={submissionId}
                   onChange={(e) => setSubmissionId(e.target.value)}
                 />
@@ -908,15 +949,16 @@ function ManualEmailModalInner({
           </div>
         ) : (
           <div role="tabpanel" className="flex flex-col gap-4">
-            <Alert tone="info" title="Chế độ xem trước &amp; gửi thử an toàn">
-              Không tạo bản ghi thật vào hàng đợi hay làm lộ liên kết nội bộ/mã xác thực thật. Email gửi
-              thử luôn gắn tiền tố <strong>[THỬ NGHIỆM]</strong>.
+            <Alert tone="info" title={t('admin.notifications.manual.previewSafeTitle')}>
+              {t('admin.notifications.manual.previewSafeBefore')}
+              <strong>{t('admin.notifications.manual.previewSafeTag')}</strong>
+              {t('admin.notifications.manual.previewSafeAfter')}
             </Alert>
 
             <div className="filter-grid-compact">
               <SelectField
                 id={`${baseId}-preview-type`}
-                label="Mẫu email cần kiểm thử"
+                label={t('admin.notifications.manual.previewTypeLabel')}
                 value={previewEmailType}
                 onChange={(e) => {
                   setPreviewEmailType(e.target.value as ManualEmailType);
@@ -929,8 +971,8 @@ function ManualEmailModalInner({
 
               <TextInput
                 id={`${baseId}-preview-recipient-name`}
-                label="Tên người nhận giả lập"
-                placeholder="Nguyễn Văn An"
+                label={t('admin.notifications.manual.previewRecipientNameLabel')}
+                placeholder={t('admin.notifications.manual.previewRecipientPlaceholder')}
                 value={previewRecipientName}
                 onChange={(e) => setPreviewRecipientName(e.target.value)}
               />
@@ -939,15 +981,20 @@ function ManualEmailModalInner({
             {previewSpec.requiresEvent ? (
               <SearchableEntityPicker
                 id={`${baseId}-preview-event`}
-                label="Ngữ cảnh sự kiện (tùy chọn)"
-                searchPlaceholder="Chọn sự kiện thật để dựng dữ liệu mẫu..."
-                emptyHint="Không tìm thấy sự kiện phù hợp."
+                label={t('admin.notifications.manual.previewEventContextLabel')}
+                searchPlaceholder={t('admin.notifications.manual.previewEventSearchPlaceholder')}
+                emptyHint={t('admin.notifications.manual.noEventMatch')}
                 selected={previewEvent}
                 onSelect={setPreviewEvent}
                 fetchItems={fetchEvents}
                 renderTitle={(ev) => ev.title}
                 renderSubtitle={(ev) =>
-                  ev.status ? `ID: ${ev.id} • Trạng thái: ${ev.status}` : `ID: ${ev.id}`
+                  ev.status
+                    ? t('admin.notifications.manual.eventIdStatus', {
+                        id: ev.id,
+                        status: ev.status,
+                      })
+                    : t('admin.notifications.manual.eventIdOnly', { id: ev.id })
                 }
               />
             ) : null}
@@ -959,41 +1006,43 @@ function ManualEmailModalInner({
             previewSpec.hasOutcomeVariant ? (
               <Card compact>
                 <div className="flex flex-col gap-3">
-                  <span className="field-label m-0">Biến thể hiển thị mẫu</span>
+                  <span className="field-label m-0">
+                    {t('admin.notifications.manual.variantSectionTitle')}
+                  </span>
                   <div className="filter-grid-compact">
                     {previewSpec.hasDecisionVariant ? (
                       <SelectField
                         id={`${baseId}-var-decision`}
-                        label="Quyết định xét duyệt"
+                        label={t('admin.notifications.manual.variantDecisionLabel')}
                         value={variantDecision}
                         onChange={(e) =>
                           setVariantDecision(e.target.value as 'approved' | 'rejected')
                         }
                       >
-                        <option value="approved">Chấp nhận (approved)</option>
-                        <option value="rejected">Từ chối (rejected)</option>
+                        <option value="approved">{t('admin.notifications.manual.optApproved')}</option>
+                        <option value="rejected">{t('admin.notifications.manual.optRejected')}</option>
                       </SelectField>
                     ) : null}
 
                     {previewSpec.hasLocationVariant ? (
                       <SelectField
                         id={`${baseId}-var-location`}
-                        label="Hình thức tổ chức"
+                        label={t('admin.notifications.manual.variantLocationLabel')}
                         value={variantLocationType}
                         onChange={(e) =>
                           setVariantLocationType(e.target.value as LocationType)
                         }
                       >
-                        <option value="in_person">Trực tiếp (in_person)</option>
-                        <option value="online">Trực tuyến (online)</option>
-                        <option value="hybrid">Kết hợp (hybrid)</option>
+                        <option value="in_person">{t('admin.notifications.manual.optInPerson')}</option>
+                        <option value="online">{t('admin.notifications.manual.optOnline')}</option>
+                        <option value="hybrid">{t('admin.notifications.manual.optHybrid')}</option>
                       </SelectField>
                     ) : null}
 
                     {previewSpec.hasTopicVariant ? (
                       <TextInput
                         id={`${baseId}-var-topic`}
-                        label="Tiêu đề chủ đề mẫu"
+                        label={t('admin.notifications.manual.variantTopicLabel')}
                         value={variantTopicTitle}
                         onChange={(e) => setVariantTopicTitle(e.target.value)}
                       />
@@ -1002,7 +1051,7 @@ function ManualEmailModalInner({
                     {previewSpec.hasOutcomeVariant ? (
                       <TextInput
                         id={`${baseId}-var-outcome`}
-                        label="Mã lý do dự phòng (outcome_reason)"
+                        label={t('admin.notifications.manual.variantOutcomeLabel')}
                         value={variantOutcomeReason}
                         onChange={(e) => setVariantOutcomeReason(e.target.value)}
                       />
@@ -1016,7 +1065,7 @@ function ManualEmailModalInner({
                         checked={variantFallbackSource}
                         onChange={(e) => setVariantFallbackSource(e.target.checked)}
                       />
-                      <span>Đơn phát sinh từ suất tham dự dự phòng của diễn giả (fallback_source)</span>
+                      <span>{t('admin.notifications.manual.variantFallbackCheckbox')}</span>
                     </label>
                   ) : null}
                 </div>
@@ -1031,7 +1080,7 @@ function ManualEmailModalInner({
                 onClick={() => void handlePreview()}
               >
                 <Eye size={14} aria-hidden="true" />
-                Xem trước mẫu
+                {t('admin.notifications.manual.previewBtnExact')}
               </Button>
               {previewResult ? (
                 <Badge tone="neutral">{previewResult.family}</Badge>
@@ -1039,7 +1088,7 @@ function ManualEmailModalInner({
             </div>
 
             {previewError ? (
-              <Alert tone="destructive" title="Không thể dựng bản xem trước">
+              <Alert tone="destructive" title={t('admin.notifications.manual.previewErrTitle')}>
                 {previewError}
               </Alert>
             ) : null}
@@ -1047,13 +1096,19 @@ function ManualEmailModalInner({
             {previewResult ? (
               <div className="flex flex-col gap-3">
                 <div>
-                  <div className="field-label mb-1">Tiêu đề email (Subject)</div>
+                  <div className="field-label mb-1">
+                    {t('admin.notifications.manual.subjectHeading')}
+                  </div>
                   <pre className="code-preview-block">
                     <code>{previewResult.subject}</code>
                   </pre>
                 </div>
 
-                <div className="tabs" role="tablist" aria-label="Định dạng nội dung xem trước">
+                <div
+                  className="tabs"
+                  role="tablist"
+                  aria-label={t('admin.notifications.manual.previewTabsAria')}
+                >
                   <button
                     type="button"
                     role="tab"
@@ -1061,7 +1116,7 @@ function ManualEmailModalInner({
                     className={`tab-btn ${previewTab === 'text' ? 'active' : ''}`}
                     onClick={() => setPreviewTab('text')}
                   >
-                    Nội dung văn bản (text.t)
+                    {t('admin.notifications.manual.tabTextLabel')}
                   </button>
                   <button
                     type="button"
@@ -1070,7 +1125,7 @@ function ManualEmailModalInner({
                     className={`tab-btn ${previewTab === 'html' ? 'active' : ''}`}
                     onClick={() => setPreviewTab('html')}
                   >
-                    Mã nguồn HTML (html.t)
+                    {t('admin.notifications.manual.tabHtmlLabel')}
                   </button>
                 </div>
 
@@ -1085,12 +1140,12 @@ function ManualEmailModalInner({
             <Card compact>
               <div className="flex flex-col gap-3">
                 {testSendSuccess ? (
-                  <Alert tone="success" title="Đã gửi email thử nghiệm">
+                  <Alert tone="success" title={t('admin.notifications.manual.testSentTitle')}>
                     {testSendSuccess}
                   </Alert>
                 ) : null}
                 {testSendError ? (
-                  <Alert tone="destructive" title="Không thể gửi email thử nghiệm">
+                  <Alert tone="destructive" title={t('admin.notifications.manual.testSentErrTitle')}>
                     {testSendError}
                   </Alert>
                 ) : null}
@@ -1099,8 +1154,8 @@ function ManualEmailModalInner({
                   <div className="flex-1">
                     <Field
                       id={`${baseId}-test-to-email`}
-                      label="Email nhận bản thử nghiệm [THỬ NGHIỆM]"
-                      hint="Để trống sẽ gửi về email quản trị viên hiện tại. Trong production chỉ cho phép địa chỉ Admin đang hoạt động."
+                      label={t('admin.notifications.manual.testEmailFieldLabel')}
+                      hint={t('admin.notifications.manual.testEmailHint')}
                       error={testEmailError ?? undefined}
                     >
                       <input
@@ -1108,7 +1163,7 @@ function ManualEmailModalInner({
                         id={`${baseId}-test-to-email`}
                         type="email"
                         className={`input ${testEmailError ? 'input-error' : ''}`.trim()}
-                        placeholder="admin@example.com"
+                        placeholder={t('admin.notifications.manual.testEmailPlaceholder')}
                         aria-invalid={Boolean(testEmailError) || undefined}
                         aria-describedby={
                           testEmailError
@@ -1137,7 +1192,7 @@ function ManualEmailModalInner({
                     onClick={() => void handleSendTest()}
                   >
                     <MailCheck size={14} aria-hidden="true" />
-                    Gửi email thử nghiệm
+                    {t('admin.notifications.manual.sendTestBtnExact')}
                   </Button>
                 </div>
               </div>

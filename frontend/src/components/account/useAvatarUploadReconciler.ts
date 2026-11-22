@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
+import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import {
   abandonAvatarUpload,
   ApiError,
@@ -61,6 +63,7 @@ export interface UseAvatarUploadReconcilerResult {
 /** Manages avatar file selection, chunked upload state, 412 conflict recovery, and attempt reconciliation. */
 export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
   const { user, refreshUser, setUserDirectly } = useAuth();
+  const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
   const inFlightAttemptRef = useRef<{ attemptId: string; baseVersion: string } | null>(null);
@@ -155,7 +158,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
             if (!mountedRef.current) return 'pending_reconcile';
             setUnresolvedAttemptId(attemptId);
             setPhase('needs_reconciliation');
-            setErrorMsg('Không thể đồng bộ trạng thái tài khoản. Vui lòng bấm Kiểm tra lại.');
+            setErrorMsg(translate(getCurrentLocale(), 'me.avatar.reconcileSyncError'));
             return 'pending_reconcile';
           }
           try {
@@ -188,8 +191,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(false);
           setSuccessMsg(
             options?.fromCancel
-              ? 'Ảnh đại diện đã kịp hoàn tất lưu trước khi hủy.'
-              : 'Ảnh đại diện từ lần tải trước đã hoàn tất lưu thành công.',
+              ? translate(getCurrentLocale(), 'me.avatar.reconcileCommittedCancel')
+              : translate(getCurrentLocale(), 'me.avatar.reconcileCommittedPrev'),
           );
           return 'committed';
         }
@@ -202,8 +205,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(Boolean(selectedFile));
           setInfoMsg(
             options?.fromCancel
-              ? 'Đã hủy lần tải ảnh.'
-              : 'Lần tải ảnh trước đã kết thúc. Bạn có thể chọn hoặc lưu ảnh mới.',
+              ? translate(getCurrentLocale(), 'me.avatar.reconcileRetiredCancel')
+              : translate(getCurrentLocale(), 'me.avatar.reconcileRetiredPrev'),
           );
           return 'resolved';
         }
@@ -224,8 +227,8 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setCanImmediateRetry(Boolean(selectedFile));
           setInfoMsg(
             options?.fromCancel
-              ? 'Đã hủy lần tải ảnh.'
-              : 'Đã dọn lần tải ảnh dở dang trước đó. Bạn có thể tải ảnh mới.',
+              ? translate(getCurrentLocale(), 'me.avatar.reconcileRetiredCancel')
+              : translate(getCurrentLocale(), 'me.avatar.reconcileCleanedPrev'),
           );
           return 'resolved';
         } catch (abandonErr) {
@@ -239,7 +242,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               resetLocalSelection();
               setPhase('idle');
               setCanImmediateRetry(false);
-              setSuccessMsg('Ảnh đại diện đã hoàn tất lưu thành công.');
+              setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.reconcileAlreadyCommitted'));
               return 'committed';
             }
             if (abandonErr.status === 412 || abandonErr.code === 'avatar_version_conflict') {
@@ -248,9 +251,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               }
               setUnresolvedAttemptId(attemptId);
               setPhase('needs_reconciliation');
-              setErrorMsg(
-                'Không thể đồng bộ phiên bản ảnh đại diện sau 2 lần kiểm tra. Vui lòng bấm Kiểm tra lại.',
-              );
+              setErrorMsg(translate(getCurrentLocale(), 'me.avatar.reconcileVersionConflict'));
               return 'pending_reconcile';
             }
           }
@@ -385,7 +386,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           setUnresolvedAttemptId(null);
           applyStatusSnapshot(abandonRes);
           setPhase('idle');
-          setInfoMsg('Đã hủy tải ảnh lên.');
+          setInfoMsg(translate(getCurrentLocale(), 'me.avatar.abortCancelled'));
         } catch (abandonErr) {
           if (!mountedRef.current) return;
           if (abandonErr instanceof ApiError) {
@@ -396,7 +397,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
               if (!mountedRef.current) return;
               resetLocalSelection();
               setPhase('idle');
-              setSuccessMsg('Ảnh đã kịp lưu hoàn tất trước khi hủy.');
+              setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.abortCommitted'));
               return;
             }
             if (abandonErr.status === 412 || abandonErr.code === 'avatar_version_conflict') {
@@ -421,7 +422,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       resetLocalSelection();
       setPhase('idle');
       setProgress(0);
-      setSuccessMsg('Cập nhật ảnh đại diện thành công.');
+      setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.uploadSuccess'));
       return;
     }
 
@@ -462,9 +463,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       if (!mountedRef.current) return;
       setPhase('conflict_412');
       setProgress(0);
-      setErrorMsg(
-        'Ảnh đại diện vừa thay đổi ở nơi khác. Hệ thống đã tải trạng thái mới nhất — vui lòng kiểm tra và bấm Lưu ảnh lại nếu bạn vẫn muốn thay thế.',
-      );
+      setErrorMsg(translate(getCurrentLocale(), 'me.avatar.conflict412Save'));
       return;
     }
 
@@ -478,7 +477,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       setPhase('idle');
       setProgress(0);
       setOtherPendingAttempt(outcome.pendingUpload);
-      setErrorMsg('Đang có một lần tải ảnh chưa hoàn tất từ phiên hoặc tab khác.');
+      setErrorMsg(translate(getCurrentLocale(), 'me.avatar.inProgressOther'));
       return;
     }
 
@@ -534,7 +533,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       if (!mountedRef.current) return;
       applyStatusSnapshot(res);
       setOtherPendingAttempt(null);
-      setInfoMsg('Đã hủy lần tải ảnh đang chờ. Bạn có thể thử lưu ảnh lại ngay.');
+      setInfoMsg(translate(getCurrentLocale(), 'me.avatar.abandonOtherDone'));
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ApiError) {
@@ -542,16 +541,14 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
           await refreshUser();
           if (!mountedRef.current) return;
           setOtherPendingAttempt(null);
-          setInfoMsg('Lần tải ảnh đang chờ đã hoàn tất lưu trước đó.');
+          setInfoMsg(translate(getCurrentLocale(), 'me.avatar.abandonOtherCommitted'));
           return;
         }
         if (err.status === 412 || err.code === 'avatar_version_conflict') {
           await refreshUser();
           if (!mountedRef.current) return;
           setOtherPendingAttempt(null);
-          setErrorMsg(
-            'Trạng thái ảnh đại diện vừa thay đổi. Hệ thống đã đồng bộ lại — vui lòng thử lại.',
-          );
+          setErrorMsg(translate(getCurrentLocale(), 'me.avatar.abandonOtherVersionConflict'));
           return;
         }
       }
@@ -577,7 +574,7 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
       setUserDirectly(updated);
       resetLocalSelection();
       setPhase('idle');
-      setSuccessMsg('Đã xóa ảnh đại diện.');
+      setSuccessMsg(translate(getCurrentLocale(), 'me.avatar.removedSuccess'));
     } catch (err) {
       if (!mountedRef.current) return;
       if (err instanceof ApiError && (err.status === 412 || err.code === 'avatar_version_conflict')) {
@@ -585,13 +582,11 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
         if (!mountedRef.current) return;
         if (latest && !latest.avatar) {
           setPhase('idle');
-          setInfoMsg('Ảnh đại diện đã được gỡ trước đó.');
+          setInfoMsg(translate(getCurrentLocale(), 'me.avatar.alreadyRemovedInfo'));
           return;
         }
         setPhase('conflict_412');
-        setErrorMsg(
-          'Ảnh đại diện vừa thay đổi ở phiên khác. Vui lòng kiểm tra ảnh hiện tại và xác nhận lại nếu bạn vẫn muốn xóa.',
-        );
+        setErrorMsg(translate(getCurrentLocale(), 'me.avatar.conflict412Remove'));
         return;
       }
       setPhase('idle');
@@ -601,15 +596,15 @@ export function useAvatarUploadReconciler(): UseAvatarUploadReconcilerResult {
 
   const statusText =
     phase === 'uploading'
-      ? `Đang tải ảnh lên (${progress}%)...`
+      ? t('me.avatar.statusUploading', { progress })
       : phase === 'processing'
-        ? 'Đang xử lý ảnh...'
+        ? t('me.avatar.statusProcessing')
         : phase === 'reconciling'
-          ? 'Đang kiểm tra trạng thái lần tải ảnh...'
+          ? t('me.avatar.statusReconciling')
           : phase === 'cancelling'
-            ? 'Đang hủy lần tải ảnh...'
+            ? t('me.avatar.statusCancelling')
             : phase === 'removing'
-              ? 'Đang xóa ảnh đại diện...'
+              ? t('me.avatar.statusRemoving')
               : null;
 
   const describedByIds = ['avatar-file-hint'];

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Star } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
@@ -16,6 +17,7 @@ export interface SpeakerFeedbackSummaryCardProps {
 }
 
 export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSummaryCardProps) {
+  const { t } = useI18n();
   const [summary, setSummary] = useState<SpeakerOwnFeedbackSummaryView | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -60,23 +62,23 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="section-title mb-1">Phản hồi ẩn danh từ người tham dự</h2>
+          <h2 className="section-title mb-1">{t('me.feedbackUi.speakerSummaryTitle')}</h2>
           <p className="text-sm text-subtle m-0">
-            Mọi điểm số và nhận xét dưới đây được ẩn danh hoàn toàn để đảm bảo góp ý khách quan.
+            {t('me.feedbackUi.speakerSummaryDesc')}
           </p>
         </div>
-        <Badge tone="outline">Ẩn danh</Badge>
+        <Badge tone="outline">{t('me.feedbackUi.anonymousBadge')}</Badge>
       </div>
 
       <div className="mt-4">
         {loading && !summary ? (
-          <LoadingState label="Đang tải phản hồi từ người tham dự..." />
+          <LoadingState label={t('me.feedbackUi.speakerSummaryLoading')} />
         ) : error ? (
           <Alert
             tone="destructive"
             action={
               <Button size="sm" variant="secondary" onClick={() => void loadSummary()}>
-                Thử lại
+                {t('common.retry')}
               </Button>
             }
           >
@@ -84,43 +86,49 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
           </Alert>
         ) : !summary || !summary.available ? (
           <p className="text-sm text-subtle m-0">
-            Phản hồi từ người tham dự sẽ hiển thị sau khi sự kiện kết thúc.
+            {t('me.feedbackUi.speakerSummaryUnavailable')}
           </p>
         ) : summary.rating_count === 0 ? (
           <EmptyState
-            title="Chưa có đánh giá nào cho bài trình bày này"
-            description="Khi người tham dự gửi đánh giá sau sự kiện, thống kê và nhận xét ẩn danh sẽ xuất hiện tại đây."
+            title={t('me.feedbackUi.speakerSummaryEmptyTitle')}
+            description={t('me.feedbackUi.speakerSummaryEmptyDesc')}
           />
         ) : (
           <div className="flex flex-col gap-5">
             <div className="grid-2">
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">Điểm trung bình</div>
+                <div className="stat-label">{t('me.feedbackUi.avgRatingStatLabel')}</div>
                 <div className="stat-value">
                   {summary.average_rating !== null ? `${summary.average_rating.toFixed(2)} / 5` : '—'}
                 </div>
               </div>
               <div className="stat-card stat-card-compact">
-                <div className="stat-label">Tổng lượt đánh giá</div>
+                <div className="stat-label">{t('me.feedbackUi.totalRatingsStatLabel')}</div>
                 <div className="stat-value">{summary.rating_count}</div>
               </div>
             </div>
 
             <div>
               <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                Phân bố mức sao
+                {t('me.feedbackUi.starDistHeading')}
               </div>
               <div className="feedback-dist-list">
                 {STAR_ROWS.map((starKey) => {
                   const count = summary.distribution?.[starKey] ?? 0;
                   return (
                     <div key={starKey} className="feedback-dist-row">
-                      <span className="feedback-dist-label tabular-nums">{starKey} sao</span>
+                      <span className="feedback-dist-label tabular-nums">
+                        {t('me.feedbackUi.starOptionLabel', { star: starKey })}
+                      </span>
                       <progress
                         className="feedback-progress"
                         value={count}
                         max={Math.max(summary.rating_count, 1)}
-                        aria-label={`Phân bố ${starKey} sao: ${count} trên ${summary.rating_count}`}
+                        aria-label={t('me.feedbackUi.distProgressAria', {
+                          star: starKey,
+                          count,
+                          total: summary.rating_count,
+                        })}
                       />
                       <span className="feedback-dist-count tabular-nums">{count}</span>
                     </div>
@@ -131,16 +139,15 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
 
             <div>
               <div className="text-xs font-semibold text-subtle uppercase mb-3">
-                Nhận xét ẩn danh
+                {t('me.feedbackUi.commentsHeading')}
               </div>
               {!summary.comments_visible ? (
                 <p className="text-sm text-subtle m-0">
-                  Nhận xét văn bản tạm ẩn cho đến khi đạt ngưỡng số lượng phản hồi tối thiểu nhằm bảo
-                  vệ tính ẩn danh của người tham dự.
+                  {t('me.feedbackUi.commentsHiddenThreshold')}
                 </p>
               ) : summary.comments.length === 0 ? (
                 <p className="text-sm text-subtle m-0">
-                  Chưa có nhận xét văn bản nào từ người tham dự.
+                  {t('me.feedbackUi.noCommentsYet')}
                 </p>
               ) : (
                 <div className="feedback-comment-list">
@@ -149,7 +156,9 @@ export function SpeakerFeedbackSummaryCard({ submissionId }: SpeakerFeedbackSumm
                       <div>
                         <Badge tone="neutral" className="tabular-nums">
                           <Star size={12} aria-hidden="true" />
-                          <span>{item.rating}/5 sao</span>
+                          <span>
+                            {t('me.feedbackUi.ratingBadgeSimple', { rating: item.rating })}
+                          </span>
                         </Badge>
                       </div>
                       <p className="feedback-comment-text">{item.comment}</p>

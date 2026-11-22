@@ -8,6 +8,8 @@ import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { Modal } from '../ui/Modal';
 import { Pagination } from '../ui/Pagination';
 import { SafeMarkdown } from '../ui/SafeMarkdown';
+import { useI18n } from '../../i18n/I18nContext';
+import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import {
   ApiError,
   createAdminEventAnnouncement,
@@ -22,26 +24,10 @@ import type {
   PageMeta,
 } from '../../types/api';
 
-const AUDIENCE_OPTIONS: readonly {
-  value: AnnouncementAudience;
-  label: string;
-  hint: string;
-}[] = [
-  {
-    value: 'all_confirmed',
-    label: 'Tất cả người tham dự & diễn giả đã duyệt',
-    hint: 'Gửi tới toàn bộ người tham dự đã xác nhận và diễn giả đã được duyệt.',
-  },
-  {
-    value: 'confirmed_attendees',
-    label: 'Chỉ người tham dự đã xác nhận',
-    hint: 'Phù hợp cho thông tin check-in, vé tham dự và hướng dẫn vào cửa.',
-  },
-  {
-    value: 'approved_speakers',
-    label: 'Chỉ diễn giả đã duyệt',
-    hint: 'Phù hợp cho lịch tổng duyệt, kỹ thuật âm thanh/màn hình và tài liệu trình bày.',
-  },
+const AUDIENCE_OPTION_VALUES: readonly AnnouncementAudience[] = [
+  'all_confirmed',
+  'confirmed_attendees',
+  'approved_speakers',
 ];
 
 const SUBJECT_MIN = 3;
@@ -75,7 +61,10 @@ function validateSubjectText(raw: string): string | undefined {
   const trimmed = raw.trim();
   const len = Array.from(trimmed).length;
   if (len < SUBJECT_MIN || len > SUBJECT_MAX) {
-    return `Tiêu đề phải có từ ${SUBJECT_MIN} đến ${SUBJECT_MAX} ký tự.`;
+    return translate(getCurrentLocale(), 'admin.announcements.errSubjectRange', {
+      min: SUBJECT_MIN,
+      max: SUBJECT_MAX,
+    });
   }
   return undefined;
 }
@@ -84,12 +73,17 @@ function validateBodyText(raw: string): string | undefined {
   const trimmed = raw.trim();
   const len = Array.from(trimmed).length;
   if (len < BODY_MIN || len > BODY_MAX) {
-    return `Nội dung thông báo phải có từ ${BODY_MIN} đến ${BODY_MAX.toLocaleString('vi-VN')} ký tự.`;
+    const loc = getCurrentLocale();
+    return translate(loc, 'admin.announcements.errBodyMarkdownRange', {
+      min: BODY_MIN,
+      max: BODY_MAX.toLocaleString(loc === 'en' ? 'en-US' : 'vi-VN'),
+    });
   }
   return undefined;
 }
 
 export function AdminEventAnnouncementsSection({ event }: { event: EventView }) {
+  const { t } = useI18n();
   const subjectInputId = useId();
   const bodyInputId = useId();
   const subjectRef = useRef<HTMLInputElement | null>(null);
@@ -203,8 +197,8 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
       setSubmitAttempted(false);
       setSubmitSuccess(
         created.email_dispatched
-          ? 'Đã phát hành thông báo sự kiện và đưa email vào hàng đợi gửi.'
-          : 'Đã đăng thông báo sự kiện trong ứng dụng (không gửi email).',
+          ? t('admin.announcements.sentEmailSuccess')
+          : t('admin.announcements.sentInAppSuccess'),
       );
       if (page !== 1) {
         setPage(1);
@@ -234,76 +228,78 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
       <Card>
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
-            <h2 className="section-title m-0">Thông báo tới người tham gia sự kiện</h2>
-            <p className="text-sm text-muted mt-1">
-              Gửi thông báo chính thức đến đúng nhóm người tham dự đã xác nhận hoặc diễn giả đã
-              duyệt, đồng thời lưu lịch sử minh bạch trong trang sự kiện.
-            </p>
+            <h2 className="section-title m-0">{t('admin.announcements.sectionTitle')}</h2>
+            <p className="text-sm text-muted mt-1">{t('admin.announcements.sectionSubtitle')}</p>
           </div>
           <Badge tone="neutral">
             <Bell size={13} aria-hidden="true" />
-            {meta.total_items} đã gửi
+            {t('admin.announcements.sentBadge', { count: meta.total_items })}
           </Badge>
         </div>
 
         {!canPublish ? (
           <div className="mt-4">
-            <Alert tone="info" title="Chưa thể phát hành thông báo mới">
+            <Alert tone="info" title={t('admin.announcements.cannotPublishTitle')}>
               {event.status === 'cancelled'
-                ? 'Sự kiện đã bị hủy nên không thể phát hành thông báo mới. Lịch sử thông báo trước đó vẫn được lưu bên dưới.'
-                : 'Chỉ có thể gửi thông báo sau khi sự kiện được công bố hoặc đã hoàn thành.'}
+                ? t('admin.announcements.cannotPublishCancelled')
+                : t('admin.announcements.cannotPublishDraft')}
             </Alert>
           </div>
         ) : (
           <form className="form-stack mt-5" onSubmit={handleOpenConfirm} noValidate>
             {submitSuccess ? (
-              <Alert tone="success" title="Phát hành thành công">
+              <Alert tone="success" title={t('admin.announcements.publishSuccessTitle')}>
                 {submitSuccess}
               </Alert>
             ) : null}
 
             {cooldownSeconds > 0 ? (
-              <Alert tone="warning" title="Đang trong thời gian chờ giữa các lần gửi">
-                Vui lòng chờ <strong className="tabular-nums">{cooldownSeconds}</strong> giây trước
-                khi gửi thông báo tiếp theo cho sự kiện này.
+              <Alert tone="warning" title={t('admin.announcements.cooldownTitle')}>
+                {t('admin.announcements.cooldownBefore')}
+                <strong className="tabular-nums">{cooldownSeconds}</strong>
+                {t('admin.announcements.cooldownAfter')}
               </Alert>
             ) : null}
 
             {submitError ? (
-              <Alert tone="destructive" title="Không thể phát hành thông báo">
+              <Alert tone="destructive" title={t('admin.announcements.submitErrorTitle')}>
                 {submitError}
               </Alert>
             ) : null}
 
-            <Alert tone="warning" title="Lưu ý bảo mật liên kết trực tuyến">
-              Không dán đường dẫn phòng họp bí mật (<code>online_url</code>) hoặc mật khẩu truy
-              cập vào nội dung thông báo hay email vì email có thể bị chuyển tiếp. Người tham dự
-              hợp lệ luôn xem được liên kết phòng họp trực tiếp trên trang sự kiện.
+            <Alert tone="warning" title={t('admin.announcements.securityTitle')}>
+              {t('admin.announcements.securityBefore')}
+              <code>online_url</code>
+              {t('admin.announcements.securityAfter')}
             </Alert>
 
             <fieldset className="announcement-fieldset">
               <legend className="field-label">
-                Đối tượng nhận thông báo <span aria-hidden="true">*</span>
+                {t('admin.announcements.audienceLegend')} <span aria-hidden="true">*</span>
               </legend>
               <div className="announcement-radio-grid">
-                {AUDIENCE_OPTIONS.map((opt) => {
-                  const count = audienceRecipientCount(event, opt.value);
+                {AUDIENCE_OPTION_VALUES.map((optValue) => {
+                  const count = audienceRecipientCount(event, optValue);
                   return (
-                    <label key={opt.value} className="announcement-radio-option">
+                    <label key={optValue} className="announcement-radio-option">
                       <input
                         type="radio"
                         name="announcement-audience"
-                        value={opt.value}
-                        checked={audience === opt.value}
-                        onChange={() => setAudience(opt.value)}
+                        value={optValue}
+                        checked={audience === optValue}
+                        onChange={() => setAudience(optValue)}
                         disabled={submitting}
                       />
                       <div className="flex flex-col gap-1">
                         <span className="text-sm font-medium">
-                          {opt.label}{' '}
-                          <span className="text-xs text-subtle tabular-nums">({count} người)</span>
+                          {t(`admin.announcements.audiencesFull.${optValue}.label`)}{' '}
+                          <span className="text-xs text-subtle tabular-nums">
+                            {t('admin.announcements.audienceCountSuffix', { count })}
+                          </span>
                         </span>
-                        <span className="text-xs text-muted">{opt.hint}</span>
+                        <span className="text-xs text-muted">
+                          {t(`admin.announcements.audiencesFull.${optValue}.hint`)}
+                        </span>
                       </div>
                     </label>
                   );
@@ -313,7 +309,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
 
             <div className="field">
               <label className="field-label" htmlFor={subjectInputId}>
-                Tiêu đề thông báo <span aria-hidden="true">*</span>
+                {t('admin.announcements.subjectLabel')} <span aria-hidden="true">*</span>
               </label>
               <input
                 ref={subjectRef}
@@ -326,7 +322,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
                 onBlur={() => setSubjectTouched(true)}
-                placeholder="Ví dụ: Cập nhật cổng check-in và lịch tổng duyệt"
+                placeholder={t('admin.announcements.subjectPlaceholder')}
                 aria-invalid={Boolean(subjectError)}
                 aria-describedby={
                   subjectError ? `${subjectInputId}-error` : `${subjectInputId}-hint`
@@ -340,22 +336,26 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
                 </span>
               ) : (
                 <span id={`${subjectInputId}-hint`} className="field-hint tabular-nums">
-                  {subjectCharCount}/{SUBJECT_MAX} ký tự (tối thiểu {SUBJECT_MIN} ký tự)
+                  {t('admin.announcements.subjectHintFull', {
+                    count: subjectCharCount,
+                    max: SUBJECT_MAX,
+                    min: SUBJECT_MIN,
+                  })}
                 </span>
               )}
             </div>
 
             <MarkdownEditorField
               id={bodyInputId}
-              label="Nội dung thông báo"
+              label={t('admin.announcements.bodyMarkdownLabel')}
               value={bodyMarkdown}
               onChange={setBodyMarkdown}
               error={bodyError}
               required
               maxLength={BODY_MAX}
               rows={6}
-              placeholder="Nhập nội dung thông báo bằng Markdown (ví dụ: lịch trình, hướng dẫn, lưu ý quan trọng)..."
-              hint="Hỗ trợ Markdown an toàn (tiêu đề, danh sách, in đậm, liên kết HTTPS). Tối thiểu 10 ký tự."
+              placeholder={t('admin.announcements.bodyMarkdownPlaceholder')}
+              hint={t('admin.announcements.bodyMarkdownHintFull')}
             />
 
             <label className="checkbox-row">
@@ -365,10 +365,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
                 onChange={(e) => setSendEmail(e.target.checked)}
                 disabled={submitting}
               />
-              <span>
-                Đồng thời gửi email qua hàng đợi tới các tài khoản hợp lệ thuộc nhóm người nhận đã
-                chọn
-              </span>
+              <span>{t('admin.announcements.sendEmailCheckbox')}</span>
             </label>
 
             <div className="flex items-center justify-end gap-2">
@@ -379,8 +376,8 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               >
                 <Send size={15} aria-hidden="true" />
                 {cooldownSeconds > 0
-                  ? `Chờ ${cooldownSeconds}s...`
-                  : 'Gửi thông báo'}
+                  ? t('admin.announcements.cooldownBtn', { seconds: cooldownSeconds })
+                  : t('admin.announcements.sendBtn')}
               </Button>
             </div>
           </form>
@@ -389,14 +386,14 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
 
       <Card>
         <div className="flex items-center justify-between gap-3 flex-wrap">
-          <h3 className="section-title m-0">Lịch sử thông báo sự kiện</h3>
+          <h3 className="section-title m-0">{t('admin.announcements.historyTitle')}</h3>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs text-subtle tabular-nums">
-              Tổng {meta.total_items} thông báo
+              {t('admin.announcements.historyTotal', { count: meta.total_items })}
             </span>
             <Link to={announcementEmailLogsHref} className="btn btn-outline btn-sm">
               <ExternalLink size={13} aria-hidden="true" />
-              Nhật ký gửi email
+              {t('admin.announcements.emailLogsLink')}
             </Link>
           </div>
         </div>
@@ -408,11 +405,9 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
         ) : null}
 
         {loading ? (
-          <p className="text-sm text-muted mt-4">Đang tải lịch sử thông báo...</p>
+          <p className="text-sm text-muted mt-4">{t('admin.announcements.historyLoading')}</p>
         ) : items.length === 0 ? (
-          <p className="text-sm text-muted mt-4">
-            Chưa có thông báo nào được gửi cho sự kiện này.
-          </p>
+          <p className="text-sm text-muted mt-4">{t('admin.announcements.emptyHistoryText')}</p>
         ) : (
           <div className="announcement-card-list mt-4">
             {items.map((item) => (
@@ -421,7 +416,9 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
                   <div className="flex flex-col gap-1">
                     <h4 className="m-0 text-base font-semibold">{item.subject}</h4>
                     <div className="announcement-meta-row">
-                      <span>Người gửi: {item.author.name}</span>
+                      <span>
+                        {t('admin.announcements.senderPrefix', { name: item.author.name })}
+                      </span>
                       <span aria-hidden="true">·</span>
                       <span>{formatEventDateTime(item.created_at)}</span>
                     </div>
@@ -435,21 +432,35 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
                   <Mail size={14} aria-hidden="true" className="text-subtle" />
                   {item.email_dispatched && item.delivery ? (
                     <>
-                      <Badge tone="neutral">Tổng: {item.delivery.total}</Badge>
-                      <Badge tone="ink">Đã gửi: {item.delivery.sent}</Badge>
                       <Badge tone="neutral">
-                        Đang xử lý: {item.delivery.pending + item.delivery.sending}
+                        {t('admin.announcements.deliveryTotal', { count: item.delivery.total })}
+                      </Badge>
+                      <Badge tone="ink">
+                        {t('admin.announcements.deliverySent', { count: item.delivery.sent })}
+                      </Badge>
+                      <Badge tone="neutral">
+                        {t('admin.announcements.deliveryProcessing', {
+                          count: item.delivery.pending + item.delivery.sending,
+                        })}
                       </Badge>
                       {item.delivery.failed > 0 ? (
-                        <Badge tone="destructive">Thất bại: {item.delivery.failed}</Badge>
+                        <Badge tone="destructive">
+                          {t('admin.announcements.deliveryFailed', {
+                            count: item.delivery.failed,
+                          })}
+                        </Badge>
                       ) : null}
                       {item.delivery.skipped > 0 ? (
-                        <Badge tone="outline">Bỏ qua: {item.delivery.skipped}</Badge>
+                        <Badge tone="outline">
+                          {t('admin.announcements.deliverySkipped', {
+                            count: item.delivery.skipped,
+                          })}
+                        </Badge>
                       ) : null}
                     </>
                   ) : (
                     <span className="text-xs text-subtle">
-                      Chỉ hiển thị trong ứng dụng (không phát email)
+                      {t('admin.announcements.inAppOnlyBadge')}
                     </span>
                   )}
                 </div>
@@ -463,7 +474,7 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
 
       <Modal
         open={confirmOpen}
-        title="Xác nhận phát hành thông báo"
+        title={t('admin.announcements.confirmModalTitle')}
         onClose={() => {
           if (!submitting) setConfirmOpen(false);
         }}
@@ -475,42 +486,41 @@ export function AdminEventAnnouncementsSection({ event }: { event: EventView }) 
               disabled={submitting}
               onClick={() => setConfirmOpen(false)}
             >
-              Quay lại
+              {t('common.back')}
             </Button>
             <Button
               variant="primary"
               loading={submitting}
               onClick={() => void handleConfirmSend()}
             >
-              Xác nhận gửi thông báo
+              {t('admin.announcements.confirmModalSubmit')}
             </Button>
           </>
         }
       >
         <div className="flex flex-col gap-3 text-sm">
-          <p className="m-0">
-            Thông báo sau khi phát hành sẽ hiển thị vĩnh viễn cho nhóm người nhận đã chọn và không
-            thể chỉnh sửa hoặc thu hồi.
-          </p>
+          <p className="m-0">{t('admin.announcements.confirmModalWarning')}</p>
           {selectedRecipientCount === 0 ? (
-            <Alert tone="warning" title="Nhóm nhận hiện có 0 người">
-              Chưa có người tham gia nào thuộc nhóm đã chọn vào lúc này. Thông báo vẫn được lưu
-              lịch sử (không xếp hàng email ngay) để người được xác nhận sau này có thể xem trên
-              trang sự kiện.
+            <Alert tone="warning" title={t('admin.announcements.confirmZeroTitle')}>
+              {t('admin.announcements.confirmZeroBody')}
             </Alert>
           ) : null}
           <div className="audit-meta-box">
             <ul className="audit-meta-list">
               <li>
-                <strong>Nhóm nhận:</strong> {announcementAudienceLabel(audience)} (
-                <span className="tabular-nums">{selectedRecipientCount}</span> người đã xác nhận)
+                <strong>{t('admin.announcements.confirmSummaryAudience')}</strong>{' '}
+                {announcementAudienceLabel(audience)} (
+                <span className="tabular-nums">{selectedRecipientCount}</span>{' '}
+                {t('admin.announcements.confirmSummaryCountSuffix')})
               </li>
               <li>
-                <strong>Tiêu đề:</strong> {subject.trim()}
+                <strong>{t('admin.announcements.confirmSummarySubject')}</strong> {subject.trim()}
               </li>
               <li>
-                <strong>Kênh phát hành:</strong>{' '}
-                {sendEmail ? 'Hiển thị trong ứng dụng + Gửi email' : 'Chỉ hiển thị trong ứng dụng'}
+                <strong>{t('admin.announcements.confirmSummaryChannel')}</strong>{' '}
+                {sendEmail
+                  ? t('admin.announcements.channelBoth')
+                  : t('admin.announcements.channelInApp')}
               </li>
             </ul>
           </div>

@@ -21,6 +21,7 @@ import {
 } from '../../lib/eventCalendar';
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type { EventSummaryView, ListResponse, LocationType } from '../../types/api';
 
 const EventsCalendar = lazy(() =>
@@ -36,6 +37,7 @@ function capSearchInput(raw: string): string {
 }
 
 export function EventsDiscoveryPage() {
+  const { t } = useI18n();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -267,19 +269,19 @@ export function EventsDiscoveryPage() {
   const isCalendarMode = urlState.view === 'calendar';
   const isCancelledFilter = urlState.status === 'cancelled';
 
-  useDocumentTitle(isCalendarMode ? 'Lịch sự kiện' : 'Khám phá sự kiện');
+  useDocumentTitle(isCalendarMode ? t('routes.eventsCalendar') : t('routes.eventsDiscovery'));
 
   return (
     <div>
       <div className="page-header">
         <div>
-          <h1 className="page-title">Khám phá sự kiện</h1>
+          <h1 className="page-title">{t('pub.discovery.title')}</h1>
           <p className="page-subtitle">
-            Tham dự hoặc gửi đề xuất diễn giả cho các sự kiện công nghệ sắp diễn ra.
+            {t('pub.discovery.subtitle')}
           </p>
         </div>
 
-        <div className="tabs" role="group" aria-label="Chế độ xem sự kiện">
+        <div className="tabs" role="group" aria-label={t('pub.discovery.viewModeAria')}>
           <button
             type="button"
             className={`tab-btn flex items-center gap-2 ${!isCalendarMode ? 'active' : ''}`}
@@ -287,7 +289,7 @@ export function EventsDiscoveryPage() {
             onClick={() => handleViewSwitch('cards')}
           >
             <LayoutGrid size={14} aria-hidden="true" />
-            <span>Thẻ</span>
+            <span>{t('pub.discovery.viewCards')}</span>
           </button>
           <button
             type="button"
@@ -296,7 +298,7 @@ export function EventsDiscoveryPage() {
             onClick={() => handleViewSwitch('calendar')}
           >
             <CalendarIcon size={14} aria-hidden="true" />
-            <span>Lịch</span>
+            <span>{t('pub.discovery.viewCalendar')}</span>
           </button>
         </div>
       </div>
@@ -307,66 +309,66 @@ export function EventsDiscoveryPage() {
             <Search size={15} className="search-field-icon" aria-hidden="true" />
             <input
               type="search"
-              aria-label="Tìm kiếm sự kiện"
+              aria-label={t('pub.discovery.searchAria')}
               className="input input-with-search-icon"
               maxLength={MAX_CALENDAR_SEARCH_LENGTH}
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="Tìm theo tiêu đề, địa điểm, diễn giả hoặc chủ đề..."
+              placeholder={t('pub.discovery.searchPlaceholder')}
               value={searchInput}
               onChange={(e) => handleSearchChange(e.target.value)}
             />
           </div>
 
           <select
-            aria-label="Lọc trạng thái sự kiện"
+            aria-label={t('pub.discovery.statusAria')}
             className="select select-min-160"
             value={urlState.status}
             onChange={(e) => handleStatusChange(e.target.value as PublicEventStatus)}
           >
-            <option value="all">Tất cả công khai</option>
-            <option value="published">Đã công bố</option>
-            <option value="completed">Đã hoàn thành</option>
-            <option value="cancelled">Đã hủy</option>
+            <option value="all">{t('pub.discovery.statusAll')}</option>
+            <option value="published">{t('pub.discovery.statusPublished')}</option>
+            <option value="completed">{t('pub.discovery.statusCompleted')}</option>
+            <option value="cancelled">{t('pub.discovery.statusCancelled')}</option>
           </select>
 
           <select
-            aria-label="Lọc hình thức tổ chức"
+            aria-label={t('pub.discovery.locationAria')}
             className="select select-min-160"
             value={urlState.locationType}
             onChange={(e) => handleLocationChange(e.target.value as '' | LocationType)}
           >
-            <option value="">Mọi hình thức</option>
-            <option value="in_person">Trực tiếp</option>
-            <option value="online">Trực tuyến</option>
-            <option value="hybrid">Kết hợp</option>
+            <option value="">{t('pub.discovery.locationAll')}</option>
+            <option value="in_person">{t('format.locationType.in_person')}</option>
+            <option value="online">{t('format.locationType.online')}</option>
+            <option value="hybrid">{t('format.locationType.hybrid')}</option>
           </select>
 
           {isCalendarMode ? (
             <select
-              aria-label="Lọc thời điểm"
+              aria-label={t('pub.discovery.periodAria')}
               aria-describedby="calendar-period-hint"
               className="select select-min-170"
               value={urlState.period}
               disabled={isCancelledFilter}
               onChange={(e) => handlePeriodChange(e.target.value as CalendarPeriod)}
             >
-              <option value="all">Tất cả thời điểm</option>
-              <option value="upcoming">Sắp diễn ra</option>
-              <option value="ongoing">Đang diễn ra</option>
-              <option value="past">Đã diễn ra</option>
+              <option value="all">{t('pub.discovery.periodAll')}</option>
+              <option value="upcoming">{t('pub.discovery.periodUpcoming')}</option>
+              <option value="ongoing">{t('pub.discovery.periodOngoing')}</option>
+              <option value="past">{t('pub.discovery.periodPast')}</option>
             </select>
           ) : (
             <select
-              aria-label="Sắp xếp sự kiện"
+              aria-label={t('pub.discovery.sortAria')}
               className="select select-min-170"
               value={sort}
               onChange={(e) => handleSortChange(e.target.value)}
             >
-              <option value="starts_at">Sắp diễn ra gần nhất</option>
-              <option value="-starts_at">Diễn ra muộn nhất</option>
-              <option value="-published_at">Mới công bố</option>
+              <option value="starts_at">{t('pub.discovery.sortNearest')}</option>
+              <option value="-starts_at">{t('pub.discovery.sortLatest')}</option>
+              <option value="-published_at">{t('pub.discovery.sortNewestPublished')}</option>
             </select>
           )}
         </div>
@@ -374,15 +376,15 @@ export function EventsDiscoveryPage() {
         {isCalendarMode ? (
           <p id="calendar-period-hint" className="field-hint mt-2 mb-0">
             {isCancelledFilter
-              ? 'Trong khoảng ngày đang xem · Sự kiện đã hủy luôn hiển thị theo tất cả thời điểm.'
-              : 'Trong khoảng ngày đang xem'}
+              ? t('pub.discovery.calendarHintCancelled')
+              : t('pub.discovery.calendarHintNormal')}
           </p>
         ) : null}
       </Card>
 
       {isCalendarMode ? (
         <ChunkErrorBoundary resetKey={`${location.pathname}${location.search}`}>
-          <Suspense fallback={<LoadingState label="Đang tải chế độ xem lịch..." />}>
+          <Suspense fallback={<LoadingState label={t('pub.discovery.loadingCalendar')} />}>
             <EventsCalendar
               month={urlState.month}
               period={urlState.period}
@@ -401,11 +403,11 @@ export function EventsDiscoveryPage() {
           ) : null}
 
           {loading && !result ? (
-            <LoadingState label="Đang tải danh sách sự kiện..." />
+            <LoadingState label={t('pub.discovery.loadingEvents')} />
           ) : !result || result.data.length === 0 ? (
             <EmptyState
-              title="Không tìm thấy sự kiện phù hợp"
-              description="Hãy thử thay đổi từ khóa tìm kiếm hoặc bộ lọc trạng thái."
+              title={t('pub.discovery.emptyTitle')}
+              description={t('pub.discovery.emptyDesc')}
             />
           ) : (
             <>

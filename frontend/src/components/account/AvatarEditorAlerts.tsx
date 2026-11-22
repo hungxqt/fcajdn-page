@@ -1,4 +1,5 @@
 import { RefreshCw } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import { formatEventDateTime } from '../../lib/format';
 import type { AvatarUploadErrorPayload } from '../../types/api';
 import { Alert } from '../ui/Alert';
@@ -41,6 +42,8 @@ export function AvatarEditorAlerts({
   onAbandonOtherPending,
   onRetryUpload,
 }: AvatarEditorAlertsProps) {
+  const { t } = useI18n();
+
   return (
     <>
       {errorMsg ? (
@@ -51,7 +54,7 @@ export function AvatarEditorAlerts({
             phase === 'needs_reconciliation' && unresolvedAttemptId ? (
               <Button size="sm" variant="outline" onClick={() => onReconcile(unresolvedAttemptId)}>
                 <RefreshCw size={14} aria-hidden="true" />
-                Kiểm tra lại
+                {t('me.avatar.reconcileBtn')}
               </Button>
             ) : otherPendingAttempt ? (
               <Button
@@ -60,7 +63,7 @@ export function AvatarEditorAlerts({
                 loading={cancellingOther}
                 onClick={onAbandonOtherPending}
               >
-                Hủy lần tải đang chờ
+                {t('me.avatar.abandonOtherBtn')}
               </Button>
             ) : canImmediateRetry && selectedFile ? (
               <Button
@@ -69,7 +72,7 @@ export function AvatarEditorAlerts({
                 disabled={isBusy || blockedByReconciliation || retryCountdown > 0}
                 onClick={onRetryUpload}
               >
-                Thử lại ngay
+                {t('me.avatar.retryNowBtn')}
               </Button>
             ) : undefined
           }
@@ -77,12 +80,14 @@ export function AvatarEditorAlerts({
           <div id="avatar-editor-error">{errorMsg}</div>
           {otherPendingAttempt?.upload_expires_at ? (
             <div className="text-xs mt-1">
-              Hết hạn chờ lúc: {formatEventDateTime(otherPendingAttempt.upload_expires_at)}
+              {t('me.avatar.expiresAt', {
+                time: formatEventDateTime(otherPendingAttempt.upload_expires_at),
+              })}
             </div>
           ) : null}
           {retryCountdown > 0 ? (
             <div className="text-xs mt-1 tabular-nums">
-              Vui lòng chờ {retryCountdown} giây trước khi thử lại.
+              {t('me.avatar.waitSeconds', { seconds: retryCountdown })}
             </div>
           ) : null}
         </Alert>

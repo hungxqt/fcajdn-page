@@ -22,6 +22,7 @@ import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type {
   AdminUserDetailView,
   AdminUserView,
@@ -43,7 +44,8 @@ import {
 type UserSortValue = '-created_at' | 'created_at' | 'email';
 
 export function AdminUsersPage() {
-  useDocumentTitle('Quản lý người dùng');
+  const { locale, t } = useI18n();
+  useDocumentTitle(t('routes.adminUsers'));
   const { user: currentUser, refreshUser } = useAuth();
   const [qInput, setQInput] = useState('');
   const [qParam, setQParam] = useState('');
@@ -169,7 +171,7 @@ export function AdminUsersPage() {
       );
       setSelectedUser(detail);
     } catch (err) {
-      setActionErrorMsg(getFriendlyErrorMessage(err));
+      setActionErrorMsg(getFriendlyErrorMessage(err, locale));
     } finally {
       setDetailLoadingId(null);
     }
@@ -178,7 +180,7 @@ export function AdminUsersPage() {
   const handleSuspend = async () => {
     if (!selectedUser) return;
     if (!suspendReason.trim()) {
-      setSuspendErr('Vui lòng nhập lý do khóa tài khoản.');
+      setSuspendErr(t('admin.users.list.suspendReasonRequired'));
       return;
     }
     setSuspendErr(null);
@@ -203,7 +205,7 @@ export function AdminUsersPage() {
       setSelectedUser(null);
       await loadUsers();
     } catch (err) {
-      setSuspendErr(getFriendlyErrorMessage(err));
+      setSuspendErr(getFriendlyErrorMessage(err, locale));
     } finally {
       setActionBusy(false);
     }
@@ -231,7 +233,7 @@ export function AdminUsersPage() {
       setSelectedUser(null);
       await loadUsers();
     } catch (err) {
-      setSuspendErr(getFriendlyErrorMessage(err));
+      setSuspendErr(getFriendlyErrorMessage(err, locale));
     } finally {
       setActionBusy(false);
     }
@@ -252,7 +254,13 @@ export function AdminUsersPage() {
       );
       mutationSeqRef.current += 1;
       setActionSuccessMsg(
-        `Đã đổi vai trò của ${updated.name} thành ${updated.role === 'admin' ? 'Admin' : 'User'}.`,
+        t('admin.users.list.roleChangedMsg', {
+          name: updated.name,
+          role:
+            updated.role === 'admin'
+              ? t('admin.users.list.compactRoleAdmin')
+              : t('admin.users.list.compactRoleUser'),
+        }),
       );
       setResult((prev) =>
         prev
@@ -267,7 +275,7 @@ export function AdminUsersPage() {
       }
       await loadUsers();
     } catch (err) {
-      setActionErrorMsg(getFriendlyErrorMessage(err));
+      setActionErrorMsg(getFriendlyErrorMessage(err, locale));
     } finally {
       setRoleBusyUserId(null);
     }
@@ -351,7 +359,9 @@ export function AdminUsersPage() {
       }
 
       setVerifyTarget(null);
-      setActionSuccessMsg(`Đã xác minh tài khoản cho ${updated.name} (${updated.email}).`);
+      setActionSuccessMsg(
+        t('admin.users.list.verifiedSuccessMsg', { name: updated.name, email: updated.email }),
+      );
 
       window.setTimeout(() => {
         if (verifyTriggerRef.current?.isConnected) {
@@ -365,7 +375,7 @@ export function AdminUsersPage() {
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setVerifyTarget(null);
-        setActionErrorMsg(getFriendlyErrorMessage(err));
+        setActionErrorMsg(getFriendlyErrorMessage(err, locale));
         await refreshUser?.().catch(() => {});
         void loadUsers();
         window.setTimeout(() => {
@@ -373,11 +383,11 @@ export function AdminUsersPage() {
         }, 0);
         return;
       }
-      const fieldErrors = extractFieldErrors(err);
+      const fieldErrors = extractFieldErrors(err, locale);
       if (fieldErrors.reason) {
         setVerifyReasonErr(fieldErrors.reason);
       }
-      setVerifySubmitErr(getFriendlyErrorMessage(err));
+      setVerifySubmitErr(getFriendlyErrorMessage(err, locale));
     } finally {
       setVerifyBusy(false);
     }
@@ -394,16 +404,15 @@ export function AdminUsersPage() {
             tabIndex={-1}
             className="page-title outline-none"
           >
-            Quản lý người dùng
+            {t('admin.users.list.pageTitle')}
           </h1>
-          <p className="page-subtitle">
-            Vai trò toàn cục gồm Thành viên (user) và Quản trị viên (admin). Theo dõi trạng thái xác
-            minh tài khoản, đổi vai trò hoặc xem hồ sơ chi tiết.
-          </p>
+          <p className="page-subtitle">{t('admin.users.list.subtitleExact')}</p>
         </div>
         {result ? (
           <div className="text-sm text-muted tabular-nums" aria-live="polite">
-            Tổng cộng: <strong className="text-primary">{result.meta.total_items}</strong> tài khoản
+            {t('admin.users.list.totalPrefix')}{' '}
+            <strong className="text-primary">{result.meta.total_items}</strong>{' '}
+            {t('admin.users.list.totalSuffix')}
           </div>
         ) : null}
       </div>
@@ -414,20 +423,20 @@ export function AdminUsersPage() {
             <Search size={15} className="search-field-icon" aria-hidden="true" />
             <input
               type="search"
-              aria-label="Tìm theo tên hoặc email"
+              aria-label={t('admin.users.list.searchLabel')}
               className="input input-with-search-icon"
               maxLength={100}
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="Tìm tên hoặc email..."
+              placeholder={t('admin.users.list.searchPlaceholderExact')}
               value={qInput}
               onChange={(e) => setQInput(e.target.value)}
             />
           </div>
 
           <select
-            aria-label="Lọc vai trò"
+            aria-label={t('admin.users.list.roleAria')}
             className="select select-min-150"
             value={role}
             onChange={(e) => {
@@ -435,13 +444,13 @@ export function AdminUsersPage() {
               setPage(1);
             }}
           >
-            <option value="all">Mọi vai trò</option>
-            <option value="user">Thành viên (user)</option>
-            <option value="admin">Quản trị viên (admin)</option>
+            <option value="all">{t('admin.users.list.roleAllExact')}</option>
+            <option value="user">{t('admin.users.list.roleOptUserExact')}</option>
+            <option value="admin">{t('admin.users.list.roleOptAdminExact')}</option>
           </select>
 
           <select
-            aria-label="Lọc trạng thái"
+            aria-label={t('admin.users.list.statusAria')}
             className="select select-min-150"
             value={status}
             onChange={(e) => {
@@ -449,14 +458,14 @@ export function AdminUsersPage() {
               setPage(1);
             }}
           >
-            <option value="all">Mọi trạng thái</option>
-            <option value="active">Đang hoạt động</option>
-            <option value="suspended">Bị khóa</option>
-            <option value="deactivated">Đã đóng</option>
+            <option value="all">{t('admin.users.list.statusAllExact')}</option>
+            <option value="active">{t('admin.users.list.statusActive')}</option>
+            <option value="suspended">{t('admin.users.list.statusSuspended')}</option>
+            <option value="deactivated">{t('admin.users.list.statusDeactivated')}</option>
           </select>
 
           <select
-            aria-label="Lọc xác minh"
+            aria-label={t('admin.users.list.verifiedAria')}
             className="select select-min-170"
             value={verification}
             onChange={(e) => {
@@ -464,13 +473,13 @@ export function AdminUsersPage() {
               setPage(1);
             }}
           >
-            <option value="all">Tất cả xác minh</option>
-            <option value="verified">Đã xác minh</option>
-            <option value="unverified">Chưa xác minh</option>
+            <option value="all">{t('admin.users.list.verifiedAllExact')}</option>
+            <option value="verified">{t('admin.users.list.verifiedOnly')}</option>
+            <option value="unverified">{t('admin.users.list.unverifiedOnly')}</option>
           </select>
 
           <select
-            aria-label="Sắp xếp người dùng"
+            aria-label={t('admin.users.list.sortAria')}
             className="select select-min-150"
             value={sort}
             onChange={(e) => {
@@ -478,9 +487,9 @@ export function AdminUsersPage() {
               setPage(1);
             }}
           >
-            <option value="-created_at">Mới tạo nhất</option>
-            <option value="created_at">Cũ nhất</option>
-            <option value="email">Email (A–Z)</option>
+            <option value="-created_at">{t('admin.users.list.sortNewest')}</option>
+            <option value="created_at">{t('admin.users.list.sortOldest')}</option>
+            <option value="email">{t('admin.users.list.sortEmail')}</option>
           </select>
         </div>
       </Card>
@@ -490,24 +499,24 @@ export function AdminUsersPage() {
       {actionSuccessMsg ? <Alert tone="success">{actionSuccessMsg}</Alert> : null}
 
       {loading && !result ? (
-        <LoadingState label="Đang tải danh sách người dùng..." />
+        <LoadingState label={t('admin.users.list.loading')} />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
-          title="Không tìm thấy người dùng phù hợp"
-          description="Thử thay đổi từ khóa tìm kiếm hoặc bộ lọc xác minh, vai trò, trạng thái."
+          title={t('admin.users.list.emptyTitleExact')}
+          description={t('admin.users.list.emptyDescExact')}
         />
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="table admin-users-table">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.adminUsers')}>
+            <table className="table table-responsive-cards admin-users-table">
               <thead>
                 <tr>
-                  <th>Thành viên</th>
-                  <th>Vai trò</th>
-                  <th>Trạng thái</th>
-                  <th>Xác minh tài khoản</th>
-                  <th>Ngày tạo</th>
-                  <th>Thao tác</th>
+                  <th scope="col">{t('tables.cols.member')}</th>
+                  <th scope="col">{t('tables.cols.role')}</th>
+                  <th scope="col">{t('tables.cols.status')}</th>
+                  <th scope="col">{t('tables.cols.verification')}</th>
+                  <th scope="col">{t('tables.cols.createdAt')}</th>
+                  <th scope="col">{t('tables.cols.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -521,7 +530,7 @@ export function AdminUsersPage() {
 
                   return (
                     <tr key={u.id}>
-                      <td data-label="Thành viên">
+                      <td data-label={t('tables.cols.member')}>
                         <div className="flex items-center gap-3">
                           <UserAvatar
                             avatar={u.avatar ?? null}
@@ -538,34 +547,39 @@ export function AdminUsersPage() {
                               >
                                 {u.name}
                               </Link>
-                              {isSelf ? <span className="text-xs text-subtle"> (Bạn)</span> : null}
+                              {isSelf ? (
+                                <span className="text-xs text-subtle">
+                                  {' '}
+                                  {t('admin.users.list.selfParens')}
+                                </span>
+                              ) : null}
                             </div>
                             <div className="text-xs text-subtle">{u.email}</div>
                           </div>
                         </div>
                       </td>
-                      <td data-label="Vai trò">
+                      <td data-label={t('tables.cols.role')}>
                         <select
-                          aria-label={`Vai trò của ${u.name}`}
+                          aria-label={t('admin.users.roleStatusCard.roleSelectAria', { name: u.name })}
                           className="select select-compact-role"
                           value={u.role}
                           disabled={isSelf || isDeactivated || roleBusyUserId === u.id}
                           title={
                             isSelf
-                              ? 'Không thể tự đổi vai trò của chính mình'
+                              ? t('admin.users.roleStatusCard.titleSelf')
                               : isDeactivated
-                                ? 'Không thể đổi vai trò của tài khoản đã đóng'
-                                : 'Đổi vai trò người dùng'
+                                ? t('admin.users.roleStatusCard.titleDeactivated')
+                                : t('admin.users.roleStatusCard.titleDefault')
                           }
                           onChange={(e) => {
                             void handleRoleChange(u, e.target.value as UserRole);
                           }}
                         >
-                          <option value="user">User</option>
-                          <option value="admin">Admin</option>
+                          <option value="user">{t('admin.users.list.compactRoleUser')}</option>
+                          <option value="admin">{t('admin.users.list.compactRoleAdmin')}</option>
                         </select>
                       </td>
-                      <td data-label="Trạng thái">
+                      <td data-label={t('tables.cols.status')}>
                         <Badge
                           tone={
                             u.status === 'active'
@@ -584,14 +598,14 @@ export function AdminUsersPage() {
                           )}
                           <span>
                             {u.status === 'active'
-                              ? 'Hoạt động'
+                              ? t('admin.users.list.statusBadgeActive')
                               : u.status === 'deactivated'
-                                ? 'Đã đóng'
-                                : 'Tạm khóa'}
+                                ? t('admin.users.list.statusBadgeDeactivated')
+                                : t('admin.users.list.statusBadgeSuspended')}
                           </span>
                         </Badge>
                       </td>
-                      <td data-label="Xác minh tài khoản">
+                      <td data-label={t('tables.cols.verification')}>
                         <div className="flex flex-col items-start gap-1">
                           <Badge tone={verified ? 'ink' : 'neutral'}>
                             {verified ? (
@@ -599,20 +613,24 @@ export function AdminUsersPage() {
                             ) : (
                               <ShieldAlert size={13} aria-hidden="true" />
                             )}
-                            <span>{verified ? 'Đã xác minh' : 'Chưa xác minh'}</span>
+                            <span>
+                              {verified
+                                ? t('admin.users.list.verifiedOnly')
+                                : t('admin.users.list.unverifiedOnly')}
+                            </span>
                           </Badge>
                           {verified ? (
                             <span className="text-xs text-subtle tabular-nums">
                               {formatVerificationMethodLabel(method, true)}
-                              {verifiedAt ? ` · ${formatEventDateTime(verifiedAt)}` : ''}
+                              {verifiedAt ? ` · ${formatEventDateTime(verifiedAt, locale)}` : ''}
                             </span>
                           ) : null}
                         </div>
                       </td>
-                      <td data-label="Ngày tạo" className="tabular-nums text-xs text-muted">
-                        {formatEventDateTime(u.created_at)}
+                      <td data-label={t('tables.cols.createdAt')} className="tabular-nums text-xs text-muted">
+                        {formatEventDateTime(u.created_at, locale)}
                       </td>
-                      <td data-label="Thao tác">
+                      <td data-label={t('tables.cols.actions')}>
                         <div className="flex flex-wrap items-center gap-2">
                           <Button
                             variant="secondary"
@@ -621,13 +639,13 @@ export function AdminUsersPage() {
                             disabled={detailLoadingId !== null && detailLoadingId !== u.id}
                             onClick={() => openUserDetail(u.id)}
                           >
-                            Chi tiết
+                            {t('admin.users.list.viewBtn')}
                           </Button>
                           <Link
                             to={`/admin/users/${encodeURIComponent(u.id)}`}
                             className="btn btn-outline btn-sm"
                           >
-                            Hồ sơ
+                            {t('admin.users.list.profileLinkBtn')}
                           </Link>
                           {showVerifyAction ? (
                             <Button
@@ -635,7 +653,7 @@ export function AdminUsersPage() {
                               size="sm"
                               onClick={(e) => openVerifyModal(u, e.currentTarget)}
                             >
-                              Xác minh tài khoản
+                              {t('admin.users.list.verifyActionBtn')}
                             </Button>
                           ) : null}
                         </div>
@@ -652,7 +670,11 @@ export function AdminUsersPage() {
 
       <Modal
         open={Boolean(selectedUser)}
-        title={selectedUser ? `Tài khoản: ${selectedUser.name}` : 'Chi tiết tài khoản'}
+        title={
+          selectedUser
+            ? t('admin.users.list.modalTitleWithName', { name: selectedUser.name })
+            : t('admin.users.list.modalTitleFallback')
+        }
         onClose={() => !actionBusy && setSelectedUser(null)}
         footer={
           selectedUser ? (
@@ -661,22 +683,22 @@ export function AdminUsersPage() {
                 to={`/admin/users/${encodeURIComponent(selectedUser.id)}`}
                 className="btn btn-outline btn-sm"
               >
-                Trang hồ sơ đầy đủ
+                {t('admin.users.list.fullProfileBtn')}
               </Link>
               <Button
                 variant="secondary"
                 onClick={() => setSelectedUser(null)}
                 disabled={actionBusy}
               >
-                Đóng
+                {t('common.close')}
               </Button>
               {selectedUser.status === 'active' ? (
                 <Button variant="destructive" loading={actionBusy} onClick={handleSuspend}>
-                  Khóa tài khoản
+                  {t('admin.users.list.lockBtn')}
                 </Button>
               ) : selectedUser.status === 'suspended' ? (
                 <Button loading={actionBusy} onClick={handleReactivate}>
-                  Mở khóa tài khoản
+                  {t('admin.users.list.unlockBtn')}
                 </Button>
               ) : null}
             </>
@@ -699,41 +721,57 @@ export function AdminUsersPage() {
               </div>
             </div>
             <div className="text-sm flex flex-wrap items-center gap-2">
-              <strong>Vai trò:</strong>
+              <strong>{t('admin.users.list.modalRoleLabel')}</strong>
               <Badge tone={selectedUser.role === 'admin' ? 'ink' : 'neutral'}>
-                {selectedUser.role === 'admin' ? 'Admin' : 'User'}
+                {selectedUser.role === 'admin'
+                  ? t('admin.users.list.compactRoleAdmin')
+                  : t('admin.users.list.compactRoleUser')}
               </Badge>
               <Badge tone={isAccountVerified(selectedUser) ? 'ink' : 'neutral'}>
-                {isAccountVerified(selectedUser) ? 'Đã xác minh' : 'Chưa xác minh'}
+                {isAccountVerified(selectedUser)
+                  ? t('admin.users.list.verifiedOnly')
+                  : t('admin.users.list.unverifiedOnly')}
               </Badge>
             </div>
             <div className="text-sm tabular-nums">
-              <strong>Lượt đăng ký tham dự:</strong> {selectedUser.registration_count}
+              <strong>{t('admin.users.list.modalRegsLabel')}</strong> {selectedUser.registration_count}
               {selectedUser.pending_application_count !== undefined
-                ? ` · Đơn chờ duyệt: ${selectedUser.pending_application_count}`
+                ? t('admin.users.list.modalPendingSuffix', {
+                    count: selectedUser.pending_application_count,
+                  })
                 : ''}
               {selectedUser.speaker_submission_count !== undefined
-                ? ` · Đề xuất diễn giả: ${selectedUser.speaker_submission_count}`
+                ? t('admin.users.list.modalSpeakerSuffix', {
+                    count: selectedUser.speaker_submission_count,
+                  })
                 : ''}
             </div>
             {selectedUser.status === 'deactivated' ? (
               <Alert tone="info">
-                Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn
+                {t('admin.users.list.modalDeactivatedBefore')}
                 {selectedUser.deactivated_at
-                  ? ` lúc ${formatEventDateTime(selectedUser.deactivated_at)}`
+                  ? t('admin.users.list.modalDeactivatedAt', {
+                      time: formatEventDateTime(selectedUser.deactivated_at, locale),
+                    })
                   : ''}
-                {selectedUser.status_reason ? ` (lý do: ${selectedUser.status_reason})` : ''}.
+                {selectedUser.status_reason
+                  ? t('admin.users.list.modalDeactivatedReason', {
+                      reason: selectedUser.status_reason,
+                    })
+                  : ''}
+                .
               </Alert>
             ) : selectedUser.status === 'suspended' ? (
               <Alert tone="destructive">
-                Đã bị khóa{selectedUser.status_reason ? `: ${selectedUser.status_reason}` : '.'}
+                {t('admin.users.list.modalSuspendedPrefix')}
+                {selectedUser.status_reason ? `: ${selectedUser.status_reason}` : '.'}
               </Alert>
             ) : (
               <TextareaField
                 id="suspend-reason"
-                label="Lý do tạm khóa tài khoản"
+                label={t('admin.users.list.suspendReasonLabel')}
                 required
-                placeholder="Nhập lý do khóa tài khoản..."
+                placeholder={t('admin.users.list.suspendReasonPlaceholder')}
                 value={suspendReason}
                 onChange={(e) => setSuspendReason(e.target.value)}
                 error={suspendErr ?? undefined}

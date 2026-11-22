@@ -29,6 +29,9 @@ import {
   participationRoleLabel,
 } from '../../lib/tickets';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
+import { translate } from '../../i18n/localeStore';
+import type { Locale } from '../../i18n/types';
 import type {
   AdminEventSummaryView,
   CheckInCredential,
@@ -42,26 +45,29 @@ import type {
 } from '../../types/api';
 import '../../components/check-in/check-in.css';
 
-function describeEventAdmissionAvailability(event: EventSummaryView): {
+function describeEventAdmissionAvailability(
+  event: EventSummaryView,
+  locale: Locale,
+): {
   hardBlocked: boolean;
   notice: string | null;
 } {
   if (event.status === 'draft') {
     return {
       hardBlocked: true,
-      notice: 'Sự kiện đang ở trạng thái bản nháp — chưa mở cổng check-in.',
+      notice: translate(locale, 'checkIn.page.availability.draft'),
     };
   }
   if (event.status === 'cancelled') {
     return {
       hardBlocked: true,
-      notice: 'Sự kiện đã bị hủy — không thể thực hiện check-in mới. Lịch sử điểm danh vẫn được lưu giữ bên dưới.',
+      notice: translate(locale, 'checkIn.page.availability.cancelled'),
     };
   }
   if (event.status === 'completed') {
     return {
       hardBlocked: true,
-      notice: 'Sự kiện đã kết thúc — cổng check-in đã đóng. Bạn vẫn có thể xem lại lịch sử điểm danh.',
+      notice: translate(locale, 'checkIn.page.availability.completed'),
     };
   }
 
@@ -70,20 +76,25 @@ function describeEventAdmissionAvailability(event: EventSummaryView): {
   if (opensAtIso && nowMs < new Date(opensAtIso).getTime()) {
     return {
       hardBlocked: false,
-      notice: `Cổng check-in dự kiến mở lúc ${formatEventDateTime(opensAtIso)} (2 giờ trước khi bắt đầu). Máy chủ đối chiếu theo giờ chuẩn UTC.`,
+      notice: translate(locale, 'checkIn.page.availability.beforeWindow', {
+        time: formatEventDateTime(opensAtIso, locale),
+      }),
     };
   }
   if (closesAtIso && nowMs >= new Date(closesAtIso).getTime()) {
     return {
       hardBlocked: false,
-      notice: `Khung giờ check-in đã qua mốc kết thúc (${formatEventDateTime(closesAtIso)}). Máy chủ sẽ từ chối lượt check-in mới.`,
+      notice: translate(locale, 'checkIn.page.availability.afterWindow', {
+        time: formatEventDateTime(closesAtIso, locale),
+      }),
     };
   }
   return { hardBlocked: false, notice: null };
 }
 
 export function AdminCheckInPage() {
-  useDocumentTitle('Điểm danh sự kiện (Check-in)');
+  const { locale, t } = useI18n();
+  useDocumentTitle(t('routes.adminCheckIn'));
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedEventId = searchParams.get('event_id')?.trim() || '';
 
@@ -389,9 +400,7 @@ export function AdminCheckInPage() {
 
     const normalized = normalizeTicketIdInput(manualInput);
     if (!normalized) {
-      setManualFieldError(
-        'Mã vé không hợp lệ. Vui lòng nhập đúng 20 ký tự hệ thập lục phân (ví dụ: 7A2F-9C10-BD63-E084-52AC).',
-      );
+      setManualFieldError(t('checkIn.page.invalidTicketFormat'));
       manualInputRef.current?.focus();
       return;
     }
@@ -404,7 +413,7 @@ export function AdminCheckInPage() {
   };
 
   const availability = selectedEvent
-    ? describeEventAdmissionAvailability(selectedEvent)
+    ? describeEventAdmissionAvailability(selectedEvent, locale)
     : { hardBlocked: true, notice: null };
   const windowBounds = selectedEvent
     ? computeCheckInWindowBounds(selectedEvent.starts_at, selectedEvent.ends_at)
@@ -421,17 +430,15 @@ export function AdminCheckInPage() {
   return (
     <div className="checkin-page">
       <div className="checkin-header">
-        <h1 className="page-title">Check-in sự kiện</h1>
-        <p className="page-subtitle">
-          Chọn sự kiện, quét mã QR hoặc nhập mã vé để ghi nhận điểm danh cho người tham dự và diễn giả.
-        </p>
+        <h1 className="page-title">{t('checkIn.page.heading')}</h1>
+        <p className="page-subtitle">{t('checkIn.page.subtitleExact')}</p>
       </div>
 
       {/* 1. Event Chooser */}
       <section className="checkin-card" aria-labelledby="checkin-event-chooser-heading">
         <div className="checkin-section-header">
           <h2 id="checkin-event-chooser-heading" className="checkin-section-title">
-            1. Sự kiện
+            {t('checkIn.page.step1Title')}
           </h2>
           {selectedEvent ? (
             <Button
@@ -439,7 +446,7 @@ export function AdminCheckInPage() {
               className="checkin-btn-compact"
               onClick={() => setChooserOpen((prev) => !prev)}
             >
-              {chooserOpen ? 'Thu gọn danh sách' : 'Đổi sự kiện'}
+              {chooserOpen ? t('checkIn.page.collapseListBtn') : t('checkIn.page.changeEventBtn')}
             </Button>
           ) : null}
         </div>
@@ -451,16 +458,16 @@ export function AdminCheckInPage() {
                 <Search size={16} className="checkin-search-icon" aria-hidden="true" />
                 <input
                   type="search"
-                  aria-label="Tìm kiếm sự kiện check-in"
+                  aria-label={t('checkIn.page.eventSearchAria')}
                   className="input checkin-control checkin-search-input"
-                  placeholder="Tìm theo tên sự kiện..."
+                  placeholder={t('checkIn.page.eventSearchPlaceholder')}
                   value={searchInput}
                   onChange={(e) => setSearchInput(e.target.value)}
                 />
               </div>
 
               <select
-                aria-label="Lọc trạng thái sự kiện"
+                aria-label={t('checkIn.page.eventStatusAria')}
                 className="select checkin-control"
                 value={statusFilter}
                 onChange={(e) => {
@@ -468,11 +475,11 @@ export function AdminCheckInPage() {
                   setEventsPage(1);
                 }}
               >
-                <option value="all">Tất cả trạng thái</option>
-                <option value="published">Đang mở</option>
-                <option value="completed">Đã kết thúc</option>
-                <option value="cancelled">Đã hủy</option>
-                <option value="draft">Bản nháp</option>
+                <option value="all">{t('checkIn.page.statusAll')}</option>
+                <option value="published">{t('checkIn.page.statusPublished')}</option>
+                <option value="completed">{t('checkIn.page.statusCompleted')}</option>
+                <option value="cancelled">{t('checkIn.page.statusCancelled')}</option>
+                <option value="draft">{t('checkIn.page.statusDraft')}</option>
               </select>
             </div>
 
@@ -484,11 +491,11 @@ export function AdminCheckInPage() {
             ) : null}
 
             {eventsLoading && !eventsResult ? (
-              <LoadingState label="Đang tải danh sách sự kiện..." />
+              <LoadingState label={t('checkIn.page.loadingEvents')} />
             ) : !eventsResult || eventsResult.data.length === 0 ? (
               <EmptyState
-                title="Không tìm thấy sự kiện phù hợp"
-                description="Thử từ khóa khác hoặc điều chỉnh bộ lọc trạng thái sự kiện."
+                title={t('checkIn.page.emptyFilteredEventsTitle')}
+                description={t('checkIn.page.emptyFilteredEventsDesc')}
               />
             ) : (
               <>
@@ -499,7 +506,7 @@ export function AdminCheckInPage() {
                       <button
                         key={ev.id}
                         type="button"
-                        aria-label={`Chọn ${ev.title}`}
+                        aria-label={t('checkIn.page.selectEventAria', { title: ev.title })}
                         aria-pressed={isSelected}
                         className={`checkin-event-option ${isSelected ? 'selected' : ''}`}
                         onClick={() => handleSelectEvent(ev.id)}
@@ -507,11 +514,11 @@ export function AdminCheckInPage() {
                         <div className="checkin-event-option-info">
                           <span className="checkin-event-option-title">{ev.title}</span>
                           <span className="checkin-event-option-meta tabular-nums">
-                            {formatDateRange(ev.starts_at, ev.ends_at)}
+                            {formatDateRange(ev.starts_at, ev.ends_at, locale)}
                           </span>
                         </div>
                         <Badge tone={eventStatusBadgeTone(ev.status)}>
-                          {eventStatusLabel(ev.status)}
+                          {eventStatusLabel(ev.status, locale)}
                         </Badge>
                       </button>
                     );
@@ -526,7 +533,7 @@ export function AdminCheckInPage() {
 
       {/* Selected Event Banner + Controls + Result + History */}
       {selectedEventLoading && !selectedEvent ? (
-        <LoadingState label="Đang tải thông tin sự kiện đã chọn..." />
+        <LoadingState label={t('checkIn.page.loadingSelectedEvent')} />
       ) : selectedEventError && !selectedEvent ? (
         <div className="checkin-notice checkin-notice-error" role="alert">
           <AlertCircle size={18} className="checkin-notice-icon" aria-hidden="true" />
@@ -538,14 +545,14 @@ export function AdminCheckInPage() {
             <div className="checkin-selected-top">
               <div className="checkin-selected-badges">
                 <Badge tone={eventStatusBadgeTone(selectedEvent.status)}>
-                  {eventStatusLabel(selectedEvent.status)}
+                  {eventStatusLabel(selectedEvent.status, locale)}
                 </Badge>
               </div>
               <Link
                 to={`/admin/events/${encodeURIComponent(selectedEvent.id)}`}
                 className="ticket-back-link"
               >
-                Chi tiết sự kiện →
+                {t('checkIn.page.eventDetailLink')}
               </Link>
             </div>
 
@@ -555,16 +562,16 @@ export function AdminCheckInPage() {
 
             <div className="checkin-window-grid">
               <div className="checkin-window-item">
-                <span className="checkin-window-label">Thời gian diễn ra</span>
+                <span className="checkin-window-label">{t('checkIn.page.eventTimeLabel')}</span>
                 <span className="checkin-window-value tabular-nums">
-                  {formatDateRange(selectedEvent.starts_at, selectedEvent.ends_at)}
+                  {formatDateRange(selectedEvent.starts_at, selectedEvent.ends_at, locale)}
                 </span>
               </div>
               <div className="checkin-window-item">
-                <span className="checkin-window-label">Khung giờ mở check-in</span>
+                <span className="checkin-window-label">{t('checkIn.page.checkInWindowLabel')}</span>
                 <span className="checkin-window-value tabular-nums">
                   {windowBounds.opensAtIso && windowBounds.closesAtIso
-                    ? `${formatEventDateTime(windowBounds.opensAtIso)} – ${formatEventDateTime(windowBounds.closesAtIso)}`
+                    ? `${formatEventDateTime(windowBounds.opensAtIso, locale)} – ${formatEventDateTime(windowBounds.closesAtIso, locale)}`
                     : '—'}
                 </span>
               </div>
@@ -584,7 +591,7 @@ export function AdminCheckInPage() {
           {/* Camera QR Scanner */}
           <section className="checkin-card" aria-labelledby="checkin-scanner-heading">
             <h2 id="checkin-scanner-heading" className="checkin-section-title">
-              2. Quét mã QR bằng camera
+              {t('checkIn.page.step2Title')}
             </h2>
             <QrScannerPanel
               key={selectedEvent.id}
@@ -601,13 +608,13 @@ export function AdminCheckInPage() {
           {/* Manual ID Check-in Form */}
           <section className="checkin-card" aria-labelledby="checkin-manual-heading">
             <h2 id="checkin-manual-heading" className="checkin-section-title">
-              3. Nhập thủ công
+              {t('checkIn.page.step3Title')}
             </h2>
 
             <form className="checkin-manual-form" onSubmit={handleManualSubmit} noValidate>
               <div className="field">
                 <label className="field-label" htmlFor="manual-ticket-id">
-                  Mã vé (Ticket ID)
+                  {t('checkIn.page.ticketIdLabel')}
                 </label>
                 <div className="checkin-manual-row">
                   <input
@@ -637,11 +644,11 @@ export function AdminCheckInPage() {
                     loading={submitting}
                     disabled={availability.hardBlocked}
                   >
-                    Check-in
+                    {t('checkIn.page.checkInBtn')}
                   </Button>
                 </div>
                 <span id="manual-ticket-id-hint" className="field-hint">
-                  Chấp nhận mã có hoặc không có dấu gạch ngang (20 ký tự 0-9, A-F). Nhấn Enter để gửi.
+                  {t('checkIn.page.ticketHint')}
                 </span>
                 {manualFieldError ? (
                   <span id="manual-ticket-id-error" className="field-error" role="alert">
@@ -665,7 +672,7 @@ export function AdminCheckInPage() {
           <section className="checkin-card" aria-labelledby="checkin-history-heading">
             <div className="checkin-section-header">
               <h2 id="checkin-history-heading" className="checkin-section-title">
-                Lịch sử điểm danh
+                {t('checkIn.page.historyHeading')}
               </h2>
               <Button
                 variant="outline"
@@ -674,25 +681,25 @@ export function AdminCheckInPage() {
                 onClick={() => void fetchHistory(selectedEvent.id, historyPage, historyRoleFilter)}
               >
                 <RefreshCw size={15} aria-hidden="true" />
-                <span>Làm mới danh sách</span>
+                <span>{t('checkIn.page.refreshBtn')}</span>
               </Button>
             </div>
 
             <div className="checkin-summary-grid">
               <div className="checkin-stat-box">
-                <span className="checkin-stat-label">Tổng đã check-in</span>
+                <span className="checkin-stat-label">{t('checkIn.page.statsTotal')}</span>
                 <span className="checkin-stat-value tabular-nums">
                   {history?.summary.checked_in_total ?? 0}
                 </span>
               </div>
               <div className="checkin-stat-box">
-                <span className="checkin-stat-label">Người tham dự</span>
+                <span className="checkin-stat-label">{t('checkIn.page.statsAttendees')}</span>
                 <span className="checkin-stat-value tabular-nums">
                   {history?.summary.checked_in_attendees ?? 0}
                 </span>
               </div>
               <div className="checkin-stat-box">
-                <span className="checkin-stat-label">Diễn giả</span>
+                <span className="checkin-stat-label">{t('checkIn.page.statsSpeakers')}</span>
                 <span className="checkin-stat-value tabular-nums">
                   {history?.summary.checked_in_speakers ?? 0}
                 </span>
@@ -701,7 +708,7 @@ export function AdminCheckInPage() {
 
             <div className="checkin-history-toolbar">
               <select
-                aria-label="Lọc vai trò check-in"
+                aria-label={t('checkIn.page.roleFilterAria')}
                 className="select checkin-control checkin-role-select"
                 value={historyRoleFilter}
                 onChange={(e) => {
@@ -709,9 +716,9 @@ export function AdminCheckInPage() {
                   setHistoryPage(1);
                 }}
               >
-                <option value="all">Tất cả vai trò</option>
-                <option value="attendee">Người tham dự</option>
-                <option value="speaker">Diễn giả</option>
+                <option value="all">{t('checkIn.page.roleAll')}</option>
+                <option value="attendee">{t('checkIn.page.roleAttendee')}</option>
+                <option value="speaker">{t('checkIn.page.roleSpeaker')}</option>
               </select>
             </div>
 
@@ -723,11 +730,11 @@ export function AdminCheckInPage() {
             ) : null}
 
             {historyLoading && !history ? (
-              <LoadingState label="Đang tải lịch sử điểm danh..." />
+              <LoadingState label={t('checkIn.page.loadingHistory')} />
             ) : !history || history.data.length === 0 ? (
               <EmptyState
-                title="Chưa có lượt check-in nào"
-                description="Các lượt điểm danh thành công sẽ xuất hiện tại đây theo thời gian mới nhất."
+                title={t('checkIn.page.historyEmptyTitle')}
+                description={t('checkIn.page.historyEmptyDesc')}
               />
             ) : (
               <>
@@ -738,20 +745,23 @@ export function AdminCheckInPage() {
                         <div className="checkin-history-person">
                           <span className="checkin-history-name">{item.participant.name}</span>
                           <Badge tone="neutral">
-                            {participationRoleLabel(item.participant.type)}
+                            {participationRoleLabel(item.participant.type, locale)}
                           </Badge>
                         </div>
                         <div className="checkin-history-sub">
-                          Mã vé:{' '}
+                          {t('checkIn.page.ticketCodePrefix')}{' '}
                           <code className="checkin-result-code">
                             {formatTicketId(item.ticket_id)}
                           </code>
                         </div>
                       </div>
                       <div className="checkin-history-right tabular-nums">
-                        <span>{formatEventDateTime(item.checked_in_at)}</span>
+                        <span>{formatEventDateTime(item.checked_in_at, locale)}</span>
                         <span>
-                          {item.method === 'qr' ? 'Mã QR' : 'Mã vé'} · {item.checked_in_by.name}
+                          {item.method === 'qr'
+                            ? t('checkIn.page.methodQr')
+                            : t('checkIn.page.methodCode')}{' '}
+                          · {item.checked_in_by.name}
                         </span>
                       </div>
                     </div>

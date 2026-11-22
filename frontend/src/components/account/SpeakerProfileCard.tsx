@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -28,6 +29,7 @@ export interface SpeakerProfileCardProps {
 }
 
 export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardProps) {
+  const { t } = useI18n();
   const [headline, setHeadline] = useState(() => user?.headline ?? '');
   const [defaultBio, setDefaultBio] = useState(() => user?.default_speaker_bio ?? '');
   const [githubUrl, setGithubUrl] = useState(() => user?.github_url ?? '');
@@ -47,11 +49,11 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
       case 'default_speaker_bio':
         return validateSpeakerBio(value);
       case 'github_url':
-        return validateHttpsProfileUrl(value, 'Liên kết GitHub');
+        return validateHttpsProfileUrl(value, t('me.speakerProfile.githubLabel'));
       case 'linkedin_url':
-        return validateHttpsProfileUrl(value, 'Liên kết LinkedIn');
+        return validateHttpsProfileUrl(value, t('me.speakerProfile.linkedinLabel'));
       case 'website_url':
-        return validateHttpsProfileUrl(value, 'Liên kết trang web');
+        return validateHttpsProfileUrl(value, t('me.speakerProfile.websiteValidationLabel'));
     }
   };
 
@@ -133,14 +135,14 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
       setLinkedinUrl(updated.linkedin_url ?? '');
       setWebsiteUrl(updated.website_url ?? '');
       onUserUpdated(updated);
-      setSuccessMsg('Đã lưu hồ sơ diễn giả mặc định.');
+      setSuccessMsg(t('me.speakerProfile.savedSuccess'));
     } catch (apiErr) {
       const extracted = extractFieldErrors(apiErr);
       setServerErrors(extracted);
       if (Object.keys(extracted).length === 0) {
         setFormError(getFriendlyErrorMessage(apiErr));
       } else {
-        setFormError('Vui lòng kiểm tra lại các trường thông tin bên dưới.');
+        setFormError(t('me.speakerProfile.checkFieldsError'));
       }
     } finally {
       setSaving(false);
@@ -158,11 +160,10 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
   return (
     <Card id="speaker-profile">
       <h2 id="speaker-profile-heading" className="section-title">
-        Hồ sơ diễn giả mặc định
+        {t('me.speakerProfile.title')}
       </h2>
       <p className="text-sm text-subtle mt-1 mb-4">
-        Thông tin này được tự động điền sẵn khi bạn nộp đề xuất diễn giả mới và hiển thị công khai
-        cạnh các bài trình bày đã duyệt của bạn. Để trống một trường nếu muốn xóa thông tin đó.
+        {t('me.speakerProfile.description')}
       </p>
 
       <form
@@ -176,21 +177,21 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
 
         <TextInput
           id="speaker-headline"
-          label="Chức danh / Tiêu đề giới thiệu"
-          placeholder="Ví dụ: Principal Systems Engineer"
+          label={t('me.speakerProfile.headlineLabel')}
+          placeholder={t('me.speakerProfile.headlinePlaceholder')}
           value={headline}
           maxLength={HEADLINE_MAX_LENGTH}
           onChange={(e) => handleFieldChange('headline', e.target.value, setHeadline)}
           onBlur={() => handleFieldBlur('headline', headline)}
           error={mergedErrors.headline}
-          hint={`Tối đa ${HEADLINE_MAX_LENGTH} ký tự.`}
+          hint={t('me.speakerProfile.maxCharsHint', { max: HEADLINE_MAX_LENGTH })}
         />
 
         <div>
           <TextareaField
             id="speaker-default-bio"
-            label="Tiểu sử diễn giả mặc định (Bio)"
-            placeholder="Kinh nghiệm chuyên môn, cộng đồng hoặc chủ đề bạn thường chia sẻ..."
+            label={t('me.speakerProfile.bioLabel')}
+            placeholder={t('me.speakerProfile.bioPlaceholder')}
             value={defaultBio}
             rows={4}
             onChange={(e) =>
@@ -198,7 +199,7 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
             }
             onBlur={() => handleFieldBlur('default_speaker_bio', defaultBio)}
             error={mergedErrors.default_speaker_bio}
-            hint={`Tối đa ${SPEAKER_BIO_MAX_LENGTH} ký tự.`}
+            hint={t('me.speakerProfile.maxCharsHint', { max: SPEAKER_BIO_MAX_LENGTH })}
           />
           <div className="speaker-char-counter tabular-nums">
             {countChars(defaultBio)} / {SPEAKER_BIO_MAX_LENGTH}
@@ -207,52 +208,52 @@ export function SpeakerProfileCard({ user, onUserUpdated }: SpeakerProfileCardPr
 
         <TextInput
           id="speaker-github-url"
-          label="Liên kết GitHub"
+          label={t('me.speakerProfile.githubLabel')}
           type="url"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder="https://github.com/username"
+          placeholder={t('me.speakerProfile.githubPlaceholder')}
           value={githubUrl}
           onChange={(e) => handleFieldChange('github_url', e.target.value, setGithubUrl)}
           onBlur={() => handleFieldBlur('github_url', githubUrl)}
           error={mergedErrors.github_url}
-          hint="Chỉ chấp nhận URL bắt đầu bằng https://"
+          hint={t('me.speakerProfile.httpsHint')}
         />
 
         <TextInput
           id="speaker-linkedin-url"
-          label="Liên kết LinkedIn"
+          label={t('me.speakerProfile.linkedinLabel')}
           type="url"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder="https://www.linkedin.com/in/username"
+          placeholder={t('me.speakerProfile.linkedinPlaceholder')}
           value={linkedinUrl}
           onChange={(e) => handleFieldChange('linkedin_url', e.target.value, setLinkedinUrl)}
           onBlur={() => handleFieldBlur('linkedin_url', linkedinUrl)}
           error={mergedErrors.linkedin_url}
-          hint="Chỉ chấp nhận URL bắt đầu bằng https://"
+          hint={t('me.speakerProfile.httpsHint')}
         />
 
         <TextInput
           id="speaker-website-url"
-          label="Trang web cá nhân"
+          label={t('me.speakerProfile.websiteLabel')}
           type="url"
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-          placeholder="https://example.com"
+          placeholder={t('me.speakerProfile.websitePlaceholder')}
           value={websiteUrl}
           onChange={(e) => handleFieldChange('website_url', e.target.value, setWebsiteUrl)}
           onBlur={() => handleFieldBlur('website_url', websiteUrl)}
           error={mergedErrors.website_url}
-          hint="Chỉ chấp nhận URL bắt đầu bằng https://"
+          hint={t('me.speakerProfile.httpsHint')}
         />
 
         <div className="flex justify-end">
           <Button type="submit" loading={saving}>
-            Lưu hồ sơ diễn giả
+            {t('me.speakerProfile.saveBtn')}
           </Button>
         </div>
       </form>

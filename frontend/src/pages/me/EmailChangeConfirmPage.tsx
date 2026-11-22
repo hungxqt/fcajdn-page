@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { confirmEmailChange } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
@@ -12,6 +13,7 @@ import { Card } from '../../components/ui/Card';
 
 export function EmailChangeConfirmPage() {
   const { user, setUserDirectly } = useAuth();
+  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Capture query token once on mount, then strip it from URL so it does not leak via Referer/history.
@@ -20,7 +22,9 @@ export function EmailChangeConfirmPage() {
   const [confirmedEmail, setConfirmedEmail] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useDocumentTitle(confirmedEmail ? 'Đổi email thành công' : 'Xác nhận đổi địa chỉ email');
+  useDocumentTitle(
+    confirmedEmail ? t('routes.emailChangeSuccess') : t('routes.emailChange'),
+  );
 
   useEffect(() => {
     if (searchParams.has('token')) {
@@ -50,16 +54,17 @@ export function EmailChangeConfirmPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title" style={{ fontSize: 24 }}>
-            Đổi email thành công
+          <h1 className="page-title page-title-md">
+            {t('me.account.emailChange.confirmSuccessTitle')}
           </h1>
           <Alert tone="success" className="mt-4">
-            Địa chỉ email tài khoản đã được cập nhật thành <strong>{confirmedEmail}</strong>. Phiên
-            đăng nhập mới đã được kích hoạt và các phiên cũ đã bị thu hồi.
+            {t('me.account.emailChange.confirmSuccessPrefix')}{' '}
+            <strong>{confirmedEmail}</strong>
+            {t('me.account.emailChange.confirmSuccessSuffix')}
           </Alert>
           <div className="mt-5 flex gap-3 flex-wrap">
             <Link to="/me" className="btn btn-primary">
-              Quay lại trang tài khoản
+              {t('me.account.emailChange.backToAccountBtn')}
             </Link>
           </div>
         </Card>
@@ -70,19 +75,18 @@ export function EmailChangeConfirmPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Xác nhận đổi địa chỉ email
+        <h1 className="page-title page-title-md">
+          {t('me.account.emailChange.confirmPageTitle')}
         </h1>
 
         {!token ? (
           <>
             <Alert tone="destructive" className="mt-4">
-              Liên kết xác nhận không hợp lệ hoặc thiếu mã xác thực. Vui lòng tạo lại yêu cầu trong
-              trang tài khoản.
+              {t('me.account.emailChange.invalidOrMissingToken')}
             </Alert>
             <div className="mt-5">
               <Link to="/me" className="btn btn-secondary">
-                Quay lại trang tài khoản
+                {t('me.account.emailChange.backToAccountBtn')}
               </Link>
             </div>
           </>
@@ -91,15 +95,16 @@ export function EmailChangeConfirmPage() {
             {user ? (
               <div className="text-sm text-muted">
                 <div>
-                  Tài khoản: <strong className="text-primary">{user.name}</strong> ({user.email})
+                  {t('me.account.emailChange.accountRowPrefix')}{' '}
+                  <strong className="text-primary">{user.name}</strong> ({user.email})
                 </div>
                 {user.pending_email_change ? (
                   <div className="mt-1">
-                    Email mới dự kiến:{' '}
+                    {t('me.account.emailChange.pendingEmailPrefix')}{' '}
                     <strong className="text-primary">
                       {user.pending_email_change.pending_email}
                     </strong>{' '}
-                    • Hết hạn:{' '}
+                    • {t('me.account.emailChange.expiresAtPrefix')}{' '}
                     <span className="tabular-nums">
                       {formatEventDateTime(user.pending_email_change.expires_at)}
                     </span>
@@ -109,18 +114,17 @@ export function EmailChangeConfirmPage() {
             ) : null}
 
             <p className="text-sm text-secondary m-0">
-              Nhấn nút bên dưới để hoàn tất việc chuyển sang địa chỉ email mới. Sau khi xác nhận,
-              bạn sẽ dùng địa chỉ email mới để đăng nhập và các phiên đăng nhập cũ sẽ được làm mới.
+              {t('me.account.emailChange.confirmPrompt')}
             </p>
 
             {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
             <div className="flex items-center gap-3 flex-wrap">
               <Button type="button" loading={confirming} onClick={() => void handleConfirm()}>
-                Xác nhận đổi email
+                {t('me.account.emailChange.confirmActionBtn')}
               </Button>
               <Link to="/me" className="btn btn-secondary">
-                Quay lại trang tài khoản
+                {t('me.account.emailChange.backToAccountBtn')}
               </Link>
             </div>
           </div>

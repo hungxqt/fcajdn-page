@@ -1,16 +1,18 @@
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Alert } from '../../components/ui/Alert';
+import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 import { TextInput } from '../../components/ui/FormFields';
-import { Button } from '../../components/ui/Button';
-import { Alert } from '../../components/ui/Alert';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { validateEmail, validateName, validatePassword } from '../../lib/validation';
 
 export function RegisterPage() {
-  useDocumentTitle('Đăng ký tài khoản');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.register'));
   const { register } = useAuth();
 
   const [name, setName] = useState('');
@@ -58,18 +60,19 @@ export function RegisterPage() {
     return (
       <div className="auth-container">
         <Card>
-          <h1 className="page-title" style={{ fontSize: 24 }}>
-            Kiểm tra hộp thư của bạn
+          <h1 className="page-title page-title-md">
+            {t('auth.register.successTitle')}
           </h1>
           <Alert tone="success" className="mt-4">
-            Yêu cầu đăng ký cho <strong>{registeredEmail}</strong> đã được tiếp nhận. Vui lòng mở liên kết trong email xác nhận để kích hoạt tài khoản trước khi đăng nhập.
+            {t('auth.register.successBodyPrefix')} <strong>{registeredEmail}</strong>{' '}
+            {t('auth.register.successBodySuffix')}
           </Alert>
-          <div className="flex items-center gap-2 mt-6">
+          <div className="flex items-center gap-2 mt-6 flex-wrap">
             <Link to="/login" className="btn btn-primary">
-              Đi đến trang Đăng nhập
+              {t('auth.register.goToLogin')}
             </Link>
             <Link to="/verify-email" className="btn btn-secondary">
-              Gửi lại email xác nhận
+              {t('auth.register.resendVerification')}
             </Link>
           </div>
         </Card>
@@ -80,11 +83,11 @@ export function RegisterPage() {
   return (
     <div className="auth-container">
       <Card>
-        <h1 className="page-title" style={{ fontSize: 24 }}>
-          Tạo tài khoản
+        <h1 className="page-title page-title-md">
+          {t('auth.register.title')}
         </h1>
         <p className="page-subtitle">
-          Một tài khoản dùng để đăng ký tham dự hoặc gửi đề xuất diễn giả theo từng sự kiện.
+          {t('auth.register.subtitle')}
         </p>
 
         <form className="form-stack mt-6" onSubmit={handleSubmit} noValidate>
@@ -93,9 +96,9 @@ export function RegisterPage() {
           <TextInput
             id="reg-name"
             autoComplete="name"
-            label="Họ và tên"
+            label={t('auth.register.nameLabel')}
             required
-            placeholder="Nguyễn Văn A"
+            placeholder={t('auth.register.namePlaceholder')}
             value={name}
             onChange={(e) => setName(e.target.value)}
             error={fieldErrors.name}
@@ -105,9 +108,9 @@ export function RegisterPage() {
             id="reg-email"
             type="email"
             autoComplete="email"
-            label="Email"
+            label={t('auth.register.emailLabel')}
             required
-            placeholder="ban@example.com"
+            placeholder={t('auth.register.emailPlaceholder')}
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             error={fieldErrors.email}
@@ -117,12 +120,12 @@ export function RegisterPage() {
             id="reg-password"
             type="password"
             autoComplete="new-password"
-            label="Mật khẩu"
+            label={t('auth.register.passwordLabel')}
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             error={fieldErrors.password}
-            hint="Tối thiểu 12 ký tự, tối đa 128 ký tự."
+            hint={t('auth.register.passwordHint')}
           />
 
           <label className="checkbox-row">
@@ -131,17 +134,17 @@ export function RegisterPage() {
               checked={subscribe}
               onChange={(e) => setSubscribe(e.target.checked)}
             />
-            <span>Nhận email thông báo khi có sự kiện mới được công bố</span>
+            <span>{t('auth.register.subscribeLabel')}</span>
           </label>
 
           <Button type="submit" size="lg" loading={submitting} className="mt-2">
-            Đăng ký tài khoản
+            {t('auth.register.submitButton')}
           </Button>
 
           <div className="text-xs text-subtle">
-            Đã có tài khoản?{' '}
-            <Link to="/login" className="text-primary font-medium" style={{ textDecoration: 'underline' }}>
-              Đăng nhập ngay
+            {t('auth.register.haveAccountPrefix')}{' '}
+            <Link to="/login" className="text-primary font-medium link-underline">
+              {t('auth.register.loginNowLink')}
             </Link>
           </div>
         </form>

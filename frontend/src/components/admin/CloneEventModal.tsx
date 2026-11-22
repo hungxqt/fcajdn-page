@@ -5,6 +5,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { TextInput } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
+import { useI18n } from '../../i18n/I18nContext';
 import { cloneAdminEvent } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -43,6 +44,7 @@ function CloneEventModalInner({
   source: CloneSourceEvent;
   onClose: () => void;
 }) {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const tz = source.timezone || DEFAULT_DISPLAY_TIME_ZONE;
 
@@ -62,30 +64,30 @@ function CloneEventModalInner({
     const errs: Record<string, string> = {};
     const trimmedTitle = title.trim();
     if (title.includes('\0')) {
-      errs.title = 'Tiêu đề chứa ký tự không hợp lệ.';
+      errs.title = t('admin.events.clone.errTitleInvalidChars');
     } else if (trimmedTitle.length > 0) {
       const charCount = countChars(trimmedTitle);
       if (charCount < 3 || charCount > 200) {
-        errs.title = 'Tiêu đề phải từ 3 đến 200 ký tự.';
+        errs.title = t('admin.events.clone.errTitleRange');
       }
     }
 
     const startsAtIso = toIsoUtcOrNull(startsAt, tz);
     if (!startsAt.trim()) {
-      errs.starts_at = 'Vui lòng chọn thời gian bắt đầu mới.';
+      errs.starts_at = t('admin.events.clone.errStartsRequired');
     } else if (!startsAtIso) {
-      errs.starts_at = 'Thời gian bắt đầu không hợp lệ trong múi giờ sự kiện.';
+      errs.starts_at = t('admin.events.clone.errStartsTzInvalid');
     } else if (new Date(startsAtIso).getTime() <= Date.now()) {
-      errs.starts_at = 'Thời gian bắt đầu phải ở tương lai.';
+      errs.starts_at = t('admin.events.clone.errStartsPast');
     }
 
     let endsAtIso: string | null = null;
     if (endsAt.trim() !== '') {
       endsAtIso = toIsoUtcOrNull(endsAt, tz);
       if (!endsAtIso) {
-        errs.ends_at = 'Thời gian kết thúc không hợp lệ trong múi giờ sự kiện.';
+        errs.ends_at = t('admin.events.clone.errEndsTzInvalid');
       } else if (startsAtIso && new Date(endsAtIso).getTime() <= new Date(startsAtIso).getTime()) {
-        errs.ends_at = 'Thời gian kết thúc phải sau thời gian bắt đầu.';
+        errs.ends_at = t('admin.events.clone.errEndsBeforeStarts');
       }
     }
 
@@ -119,16 +121,16 @@ function CloneEventModalInner({
   return (
     <Modal
       open
-      title="Nhân bản sự kiện"
+      title={t('admin.events.clone.modalTitle')}
       onClose={() => !submitting && onClose()}
       footer={
         <>
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
-            Hủy
+            {t('common.cancel')}
           </Button>
           <Button type="submit" form="clone-event-form" loading={submitting}>
             <Copy size={14} aria-hidden="true" />
-            Tạo bản sao
+            {t('admin.events.clone.submitBtn')}
           </Button>
         </>
       }
@@ -137,14 +139,15 @@ function CloneEventModalInner({
         {formError ? <Alert tone="destructive">{formError}</Alert> : null}
 
         <Alert tone="info">
-          Bản sao mới sẽ được tạo ở trạng thái <strong>Bản nháp</strong> với bộ đếm đăng ký đặt lại
-          về 0 và không sao chép danh sách người tham dự hay diễn giả cũ.
+          {t('admin.events.clone.draftAlertBefore')}
+          <strong>{t('admin.events.clone.draftWord')}</strong>
+          {t('admin.events.clone.draftAlertAfter')}
         </Alert>
 
         <TextInput
           id="clone-ev-title"
           name="title"
-          label="Tên sự kiện bản sao"
+          label={t('admin.events.clone.titleLabel')}
           maxLength={200}
           autoFocus
           disabled={submitting}
@@ -156,7 +159,7 @@ function CloneEventModalInner({
             }
           }}
           error={fieldErrors.title || undefined}
-          hint="Để trống sẽ tự đặt tên kèm (Bản sao)."
+          hint={t('admin.events.clone.titleHint')}
         />
 
         <TextInput
@@ -165,7 +168,7 @@ function CloneEventModalInner({
           type="datetime-local"
           step="any"
           required
-          label="Thời gian bắt đầu mới"
+          label={t('admin.events.clone.startsAtLabel')}
           disabled={submitting}
           value={startsAt}
           onChange={(e) => {
@@ -175,7 +178,7 @@ function CloneEventModalInner({
             }
           }}
           error={fieldErrors.starts_at || undefined}
-          hint={`Theo múi giờ sự kiện gốc (${tz}).`}
+          hint={t('admin.events.clone.startsAtHint', { tz })}
         />
 
         <TextInput
@@ -183,7 +186,7 @@ function CloneEventModalInner({
           name="ends_at"
           type="datetime-local"
           step="any"
-          label="Thời gian kết thúc mới (tùy chọn)"
+          label={t('admin.events.clone.endsAtLabel')}
           disabled={submitting}
           value={endsAt}
           onChange={(e) => {
@@ -193,7 +196,7 @@ function CloneEventModalInner({
             }
           }}
           error={fieldErrors.ends_at || undefined}
-          hint={`Để trống để giữ nguyên thời lượng gốc (${durationLabel}). Các mốc hạn đăng ký và diễn giả sẽ tự dịch chuyển tương ứng.`}
+          hint={t('admin.events.clone.endsAtHint', { duration: durationLabel })}
         />
       </form>
     </Modal>

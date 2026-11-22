@@ -5,13 +5,15 @@ import { Alert } from '../../components/ui/Alert';
 import { Button } from '../../components/ui/Button';
 import { Badge, Card } from '../../components/ui/Card';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, confirmEmailOwnership } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 
 export function EmailOwnershipConfirmPage() {
-  useDocumentTitle('Xác minh quyền sở hữu hộp thư');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.emailOwnership'));
   const { user, refreshUser } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
@@ -76,24 +78,25 @@ export function EmailOwnershipConfirmPage() {
       <Card>
         <div className="flex items-center gap-2">
           <ShieldCheck size={20} aria-hidden="true" />
-          <h1 className="page-title" style={{ fontSize: 22 }}>
-            Xác minh quyền sở hữu hộp thư
+          <h1 className="page-title page-title-sm">
+            {t('me.account.emailOwnership.confirmHeading')}
           </h1>
         </div>
 
         <div className="mt-4 flex flex-col gap-3">
           <div className="text-sm text-muted">
-            Tài khoản đang đăng nhập: <strong>{user.name}</strong> ({user.email})
+            {t('me.account.emailOwnership.confirmAccountPrefix')}{' '}
+            <strong>{user.name}</strong> ({user.email})
           </div>
           <div>
             <Badge tone={alreadyProven || status === 'confirmed' ? 'ink' : 'neutral'}>
               {alreadyProven || status === 'confirmed' ? (
                 <>
                   <CheckCircle2 size={13} aria-hidden="true" />
-                  <span>Đã chứng minh sở hữu hộp thư</span>
+                  <span>{t('me.account.emailOwnership.badgeProven')}</span>
                 </>
               ) : (
-                <span>Chưa chứng minh sở hữu hộp thư</span>
+                <span>{t('me.account.emailOwnership.badgeUnproven')}</span>
               )}
             </Badge>
           </div>
@@ -102,19 +105,23 @@ export function EmailOwnershipConfirmPage() {
         {status === 'confirmed' ? (
           <div className="mt-4 flex flex-col gap-4">
             <Alert tone="success">
-              Đã chứng minh quyền sở hữu hộp thư thành công
-              {confirmedAt ? ` vào ${formatEventDateTime(confirmedAt)}` : ''}.
+              {t('me.account.emailOwnership.confirmSuccessPrefix')}
+              {confirmedAt
+                ? t('me.account.emailOwnership.confirmSuccessAt', {
+                    time: formatEventDateTime(confirmedAt),
+                  })
+                : ''}.
             </Alert>
             <div>
               <Link to="/me" className="btn btn-primary">
-                Quay lại Tài khoản
+                {t('me.account.emailOwnership.backToAccountBtn')}
               </Link>
             </div>
           </div>
         ) : alreadyProven ? (
           <div className="mt-4 flex flex-col gap-4">
             <Alert tone="info">
-              Tài khoản này đã chứng minh quyền sở hữu hộp thư trước đó
+              {t('me.account.emailOwnership.alreadyProvenPrefix')}
               {user.email_ownership?.verified_at
                 ? ` (${formatEventDateTime(user.email_ownership.verified_at)})`
                 : ''}
@@ -122,19 +129,18 @@ export function EmailOwnershipConfirmPage() {
             </Alert>
             <div>
               <Link to="/me" className="btn btn-primary">
-                Quay lại Tài khoản
+                {t('me.account.emailOwnership.backToAccountBtn')}
               </Link>
             </div>
           </div>
         ) : !token ? (
           <div className="mt-4 flex flex-col gap-4">
             <Alert tone="warning">
-              Liên kết không chứa mã xác nhận hoặc mã đã được xử lý. Vui lòng mở lại liên kết từ
-              email hoặc yêu cầu liên kết mới trong phần Cài đặt tài khoản.
+              {t('me.account.emailOwnership.missingTokenWarning')}
             </Alert>
             <div>
               <Link to="/me#email-ownership" className="btn btn-outline">
-                Quay lại Tài khoản
+                {t('me.account.emailOwnership.backToAccountBtn')}
               </Link>
             </div>
           </div>
@@ -144,9 +150,10 @@ export function EmailOwnershipConfirmPage() {
               <Alert tone="destructive">{errorMsg}</Alert>
             ) : null}
 
-            <p className="text-sm text-muted" style={{ margin: 0 }}>
-              Nhấn nút bên dưới để xác nhận hộp thư <strong>{user.email}</strong> thuộc quyền kiểm
-              soát của phiên đăng nhập hiện tại.
+            <p className="text-sm text-muted m-0">
+              {t('me.account.emailOwnership.confirmInstructionPrefix')}{' '}
+              <strong>{user.email}</strong>{' '}
+              {t('me.account.emailOwnership.confirmInstructionSuffix')}
             </p>
 
             <div className="flex items-center gap-3 flex-wrap">
@@ -155,10 +162,10 @@ export function EmailOwnershipConfirmPage() {
                 loading={status === 'submitting'}
                 onClick={() => void handleConfirm()}
               >
-                Xác nhận sở hữu hộp thư
+                {t('me.account.emailOwnership.confirmBtn')}
               </Button>
               <Link to="/me" className="btn btn-secondary">
-                Hủy
+                {t('common.cancel')}
               </Link>
             </div>
           </div>

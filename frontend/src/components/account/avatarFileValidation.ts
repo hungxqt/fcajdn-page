@@ -1,3 +1,5 @@
+import { getCurrentLocale, translate } from '../../i18n/localeStore';
+
 export const MAX_AVATAR_SIZE_BYTES = 2 * 1024 * 1024; // 2 MiB
 export const ALLOWED_AVATAR_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 export const ALLOWED_AVATAR_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp'];
@@ -15,21 +17,22 @@ export type EditorPhase =
 
 /** Validates avatar candidate file size, MIME type, and fallback filename extension. */
 export function validateAvatarFile(file: File): string | null {
+  const locale = getCurrentLocale();
   if (file.size <= 0) {
-    return 'Tệp ảnh không hợp lệ (dung lượng 0 byte).';
+    return translate(locale, 'me.avatar.validationEmpty');
   }
   if (file.size > MAX_AVATAR_SIZE_BYTES) {
-    return 'Ảnh vượt quá dung lượng tối đa 2 MiB.';
+    return translate(locale, 'me.avatar.validationTooLarge');
   }
   if (file.type) {
     if (!ALLOWED_AVATAR_MIME_TYPES.has(file.type.toLowerCase())) {
-      return 'Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.';
+      return translate(locale, 'me.avatar.validationFormat');
     }
     return null;
   }
   const lower = file.name.toLowerCase();
   if (!ALLOWED_AVATAR_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return 'Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.';
+    return translate(locale, 'me.avatar.validationFormat');
   }
   return null;
 }

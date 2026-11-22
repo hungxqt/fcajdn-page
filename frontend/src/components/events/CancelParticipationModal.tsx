@@ -1,3 +1,4 @@
+import { useI18n } from '../../i18n/I18nContext';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
 
@@ -19,6 +20,7 @@ export function CancelParticipationModal({
   onClose,
   onConfirm,
 }: CancelParticipationModalProps) {
+  const { t } = useI18n();
   const isWaitlisted = mode === 'waitlisted';
   const isPending = mode === 'pending';
 
@@ -27,10 +29,10 @@ export function CancelParticipationModal({
       open={open}
       title={
         isWaitlisted
-          ? 'Rời danh sách chờ'
+          ? t('pub.modals.cancelWaitlistTitle')
           : isPending
-            ? 'Rút đơn đăng ký tham dự'
-            : 'Hủy đăng ký tham dự'
+            ? t('pub.modals.cancelPendingTitle')
+            : t('pub.modals.cancelRegTitle')
       }
       onClose={() => {
         if (!busy) onClose();
@@ -38,14 +40,18 @@ export function CancelParticipationModal({
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>
-            {isWaitlisted ? 'Ở lại danh sách chờ' : isPending ? 'Giữ đơn' : 'Giữ vé'}
+            {isWaitlisted
+              ? t('pub.modals.stayWaitlistBtn')
+              : isPending
+                ? t('pub.modals.keepPendingBtn')
+                : t('pub.modals.keepTicketBtn')}
           </Button>
           <Button variant="destructive" loading={busy} onClick={onConfirm}>
             {isWaitlisted
-              ? 'Xác nhận rời danh sách chờ'
+              ? t('pub.modals.confirmLeaveWaitlistBtn')
               : isPending
-                ? 'Xác nhận rút đơn'
-                : 'Xác nhận hủy đăng ký'}
+                ? t('pub.modals.confirmWithdrawBtn')
+                : t('pub.modals.confirmCancelRegBtn')}
           </Button>
         </>
       }
@@ -53,19 +59,18 @@ export function CancelParticipationModal({
       <p className="text-muted m-0">
         {isWaitlisted ? (
           <>
-            Bạn sẽ rời danh sách chờ của <strong>{eventTitle}</strong>. Nếu tham gia lại, bạn sẽ đứng
-            cuối danh sách.
+            {t('pub.modals.leaveWaitlistBodyPrefix')} <strong>{eventTitle}</strong>
+            {t('pub.modals.leaveWaitlistBodySuffix')}
           </>
         ) : isPending ? (
           <>
-            Sau khi rút đơn đăng ký tham dự <strong>{eventTitle}</strong>, bạn có thể nộp đơn lại
-            hoặc gửi đề xuất làm diễn giả nếu cổng vẫn đang mở.
+            {t('pub.modals.withdrawBodyPrefix')} <strong>{eventTitle}</strong>
+            {t('pub.modals.withdrawBodySuffix')}
           </>
         ) : (
           <>
-            Sau khi hủy đăng ký tham dự <strong>{eventTitle}</strong>, chỗ ngồi của bạn sẽ được giải
-            phóng và bạn có thể nộp đơn đăng ký lại (cần duyệt lại) hoặc gửi đề xuất làm diễn giả
-            nếu cổng còn mở.
+            {t('pub.modals.cancelRegBodyPrefix')} <strong>{eventTitle}</strong>
+            {t('pub.modals.cancelRegBodySuffix')}
           </>
         )}
       </p>

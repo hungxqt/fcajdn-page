@@ -1,3 +1,5 @@
+import { getCurrentLocale, translate } from '../i18n/localeStore';
+import type { Locale } from '../i18n/types';
 import type { TicketBlockedReason, ViewerParticipationType } from '../types/api';
 
 const ASCII_WHITESPACE_EDGE = /^[ \t\r\n]+|[ \t\r\n]+$/g;
@@ -47,26 +49,34 @@ export function isValidTicketQrPayload(raw: string): boolean {
   return QR_PAYLOAD_RE.test(raw);
 }
 
-export function participationRoleLabel(role: ViewerParticipationType): string {
-  return role === 'speaker' ? 'Diễn giả' : 'Người tham dự';
+export function participationRoleLabel(
+  role: ViewerParticipationType,
+  locale: Locale = getCurrentLocale(),
+): string {
+  return role === 'speaker'
+    ? translate(locale, 'tickets.speakerRole')
+    : translate(locale, 'tickets.attendeeRole');
 }
 
-export function ticketBlockedReasonLabel(reason: TicketBlockedReason | string | null): string {
+export function ticketBlockedReasonLabel(
+  reason: TicketBlockedReason | string | null,
+  locale: Locale = getCurrentLocale(),
+): string {
   switch (reason) {
     case 'participation_ineligible':
-      return 'Đơn tham gia đã hủy, rút hoặc không còn ở trạng thái được duyệt.';
+      return translate(locale, 'tickets.blocked.participation_ineligible');
     case 'participant_suspended':
-      return 'Tài khoản người tham gia đang bị tạm khóa.';
+      return translate(locale, 'tickets.blocked.participant_suspended');
     case 'event_cancelled':
-      return 'Sự kiện đã bị hủy nên vé không còn hiệu lực check-in.';
+      return translate(locale, 'tickets.blocked.event_cancelled');
     case 'event_completed':
-      return 'Sự kiện đã kết thúc.';
+      return translate(locale, 'tickets.blocked.event_completed');
     case 'event_not_published':
-      return 'Sự kiện chưa được công bố.';
+      return translate(locale, 'tickets.blocked.event_not_published');
     case 'event_ended':
-      return 'Sự kiện đã qua thời gian kết thúc.';
+      return translate(locale, 'tickets.blocked.event_ended');
     default:
-      return 'Vé này hiện không còn đủ điều kiện check-in.';
+      return translate(locale, 'tickets.blocked.default');
   }
 }
 

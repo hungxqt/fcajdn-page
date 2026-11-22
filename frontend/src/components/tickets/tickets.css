@@ -108,7 +108,9 @@
 }
 
 .ticket-qr-frame {
+  color-scheme: only light;
   background: #ffffff;
+  color: #000000;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-interactive);
   padding: var(--space-4);
@@ -123,6 +125,15 @@
   height: 240px;
   min-width: 240px;
   min-height: 240px;
+}
+
+@media (max-width: 374px) {
+  .ticket-qr-svg {
+    width: 200px;
+    height: 200px;
+    min-width: 200px;
+    min-height: 200px;
+  }
 }
 
 .ticket-qr-caption {

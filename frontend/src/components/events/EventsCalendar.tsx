@@ -12,9 +12,12 @@ import monarchThemePlugin from '@fullcalendar/react/themes/monarch';
 import dayGridPlugin from '@fullcalendar/react/daygrid';
 import listPlugin from '@fullcalendar/react/list';
 import viLocale from '@fullcalendar/react/locales/vi';
+import enGbLocale from '@fullcalendar/react/locales/en-gb';
 import '@fullcalendar/react/skeleton.css';
 import '@fullcalendar/react/themes/monarch/theme.css';
 import './events-calendar.css';
+import { useI18n } from '../../i18n/I18nContext';
+import type { Locale } from '../../i18n/types';
 import {
   DEFAULT_DISPLAY_TIME_ZONE,
   formatDateRange,
@@ -54,23 +57,26 @@ interface CalendarLoadState {
   errorMessage: string | null;
 }
 
-const PHASE_LABELS: Record<EventPhase, string> = {
-  upcoming: 'Sắp diễn ra',
-  ongoing: 'Đang diễn ra',
-  past: 'Đã diễn ra',
-  cancelled: 'Đã hủy',
-};
-
 const NARROW_MEDIA_QUERY = '(max-width: 767px)';
 
 function isAbortError(err: unknown): boolean {
   return err instanceof DOMException && err.name === 'AbortError';
 }
 
-function formatMonthHeading(month: string): string {
+function formatMonthHeading(month: string, locale: Locale, viFormatter: (m: number, y: number) => string): string {
   const match = /^(\d{4})-(\d{2})$/.exec(month);
   if (!match) return month;
-  return `Tháng ${Number(match[2])}, ${Number(match[1])}`;
+  const year = Number(match[1]);
+  const monthNum = Number(match[2]);
+  if (locale === 'en') {
+    const dt = new Date(Date.UTC(year, monthNum - 1, 1));
+    return new Intl.DateTimeFormat('en-GB', {
+      month: 'long',
+      year: 'numeric',
+      timeZone: 'UTC',
+    }).format(dt);
+  }
+  return viFormatter(monthNum, year);
 }
 
 function computeNextMonth(month: string): string {
@@ -101,6 +107,7 @@ export function EventsCalendar({
   onMonthChange,
   onResetFilters,
 }: EventsCalendarProps) {
+  const { locale, t } = useI18n();
   const navigate = useNavigate();
   const calendarRef = useRef<CalendarRef>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -379,6 +386,16 @@ export function EventsCalendar({
     setRetryCounter((count) => count + 1);
   };
 
+  const phaseLabels = useMemo<Record<EventPhase, string>>(
+    () => ({
+      upcoming: t('pub.calendar.phaseUpcoming'),
+      ongoing: t('pub.calendar.phaseOngoing'),
+      past: t('pub.calendar.phasePast'),
+      cancelled: t('pub.calendar.phaseCancelled'),
+    }),
+    [t],
+  );
+
   const renderEventContent = useCallback(
     (info: EventDisplayInfo) => {
       const meta = eventMetaById.get(info.event.id);
@@ -392,7 +409,7 @@ export function EventsCalendar({
               <span className="events-cal-time tabular-nums">
                 {formatDateRange(meta.event.starts_at, meta.event.ends_at)}
               </span>
-              <span className="events-cal-phase-pill">{PHASE_LABELS[phase]}</span>
+              <span className="events-cal-phase-pill">{phaseLabels[phase]}</span>
             </div>
             <div className="events-cal-title">{info.event.title}</div>
             <div className="events-cal-location">{formatLocationLabel(meta.event.location)}</div>
@@ -406,18 +423,18 @@ export function EventsCalendar({
             {info.timeText ? (
               <span className="events-cal-time tabular-nums">{info.timeText}</span>
             ) : null}
-            <span className="events-cal-phase-pill">{PHASE_LABELS[phase]}</span>
+            <span className="events-cal-phase-pill">{phaseLabels[phase]}</span>
           </div>
           <div className="events-cal-title">{info.event.title}</div>
         </div>
       );
     },
-    [eventMetaById],
+    [eventMetaById, phaseLabels],
   );
 
   const renderMoreLinkContent = useCallback(
-    (info: MoreLinkRenderInfo) => `+${info.num} sự kiện`,
-    [],
+    (info: MoreLinkRenderInfo) => t('pub.calendar.moreEvents', { count: info.num }),
+    [t],
   );
 
   const renderNoEventsContent = useCallback(() => null, []);
@@ -426,27 +443,27 @@ export function EventsCalendar({
   const hideSurfaceBody = effectiveStatus === 'error' || (isEmptyLoaded && activeView === 'listMonth');
 
   return (
-    <section className="events-calendar-shell" aria-label="Lịch sự kiện">
-      <div className="events-cal-toolbar" role="toolbar" aria-label="Điều hướng lịch sự kiện">
+    <section className="events-calendar-shell" aria-label={t('pub.calendar.sectionAria')}>
+      <div className="events-cal-toolbar" role="toolbar" aria-label={t('pub.calendar.toolbarAria')}>
         <div className="events-cal-toolbar-group">
           <Button
             variant="outline"
             size="sm"
             className="events-cal-toolbar-btn"
-            aria-label="Tháng trước"
+            aria-label={t('pub.calendar.prevAria')}
             onClick={handlePrev}
           >
             <ChevronLeft size={16} aria-hidden="true" />
-            <span className="hide-mobile">Trước</span>
+            <span className="hide-mobile">{t('pub.calendar.prevShort')}</span>
           </Button>
           <Button
             variant="outline"
             size="sm"
             className="events-cal-toolbar-btn"
-            aria-label="Tháng sau"
+            aria-label={t('pub.calendar.nextAria')}
             onClick={handleNext}
           >
-            <span className="hide-mobile">Sau</span>
+            <span className="hide-mobile">{t('pub.calendar.nextShort')}</span>
             <ChevronRight size={16} aria-hidden="true" />
           </Button>
           <Button
@@ -455,14 +472,18 @@ export function EventsCalendar({
             className="events-cal-toolbar-btn"
             onClick={handleToday}
           >
-            Hôm nay
+            {t('pub.calendar.today')}
           </Button>
         </div>
 
-        <h2 className="events-cal-heading">{formatMonthHeading(month)}</h2>
+        <h2 className="events-cal-heading">
+          {formatMonthHeading(month, locale, (m, y) =>
+            t('pub.calendar.monthHeading', { month: m, year: y }),
+          )}
+        </h2>
 
         {!isNarrow ? (
-          <div className="events-cal-subview-switch" role="group" aria-label="Kiểu hiển thị lịch">
+          <div className="events-cal-subview-switch" role="group" aria-label={t('pub.calendar.viewSwitchAria')}>
             <button
               type="button"
               className="events-cal-subview-btn"
@@ -470,7 +491,7 @@ export function EventsCalendar({
               onClick={() => setDesktopView('dayGridMonth')}
             >
               <CalendarIcon size={14} aria-hidden="true" />
-              <span>Tháng</span>
+              <span>{t('pub.calendar.monthView')}</span>
             </button>
             <button
               type="button"
@@ -479,21 +500,21 @@ export function EventsCalendar({
               onClick={() => setDesktopView('listMonth')}
             >
               <List size={14} aria-hidden="true" />
-              <span>Danh sách</span>
+              <span>{t('pub.calendar.listView')}</span>
             </button>
           </div>
         ) : null}
       </div>
 
-      {effectiveStatus === 'loading' ? <LoadingState label="Đang tải lịch sự kiện..." /> : null}
+      {effectiveStatus === 'loading' ? <LoadingState label={t('pub.calendar.loading')} /> : null}
 
       {effectiveStatus === 'error' && errorMessage ? (
         <Alert
           tone="destructive"
-          title="Không thể tải đầy đủ lịch sự kiện"
+          title={t('pub.calendar.loadErrorTitle')}
           action={
             <Button variant="outline" size="sm" onClick={handleRetry}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           }
         >
@@ -503,17 +524,17 @@ export function EventsCalendar({
 
       {isEmptyLoaded ? (
         <EmptyState
-          title="Không có sự kiện trong khoảng ngày này"
-          description="Thử đặt lại bộ lọc hiện tại hoặc chuyển sang tháng tiếp theo để xem thêm sự kiện."
+          title={t('pub.calendar.emptyTitle')}
+          description={t('pub.calendar.emptyDesc')}
           action={
             <div className="flex flex-wrap items-center gap-2">
               {onResetFilters ? (
                 <Button variant="secondary" size="sm" onClick={onResetFilters}>
-                  Đặt lại bộ lọc
+                  {t('pub.calendar.resetFilters')}
                 </Button>
               ) : null}
               <Button variant="outline" size="sm" onClick={handleNext}>
-                Xem tháng sau
+                {t('pub.calendar.nextMonthBtn')}
               </Button>
             </div>
           }
@@ -532,7 +553,7 @@ export function EventsCalendar({
           initialView={activeView}
           initialDate={`${month}-01`}
           timeZone={DEFAULT_DISPLAY_TIME_ZONE}
-          locale={viLocale}
+          locale={locale === 'en' ? enGbLocale : viLocale}
           firstDay={1}
           editable={false}
           selectable={false}
@@ -542,11 +563,11 @@ export function EventsCalendar({
           eventTimeFormat={{ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }}
           displayEventTime
           displayEventEnd={false}
-          moreLinkText={(num) => `+${num} sự kiện`}
-          moreLinkHint={(num) => `Xem thêm ${num} sự kiện trong ngày`}
+          moreLinkText={(num) => t('pub.calendar.moreEvents', { count: num })}
+          moreLinkHint={(num) => t('pub.calendar.moreHint', { count: num })}
           moreLinkContent={renderMoreLinkContent}
-          closeHint="Đóng danh sách sự kiện"
-          eventsHint="Danh sách sự kiện trong ngày"
+          closeHint={t('pub.calendar.closeHint')}
+          eventsHint={t('pub.calendar.eventsHint')}
           noEventsContent={renderNoEventsContent}
           events={calendarEvents}
           eventContent={renderEventContent}

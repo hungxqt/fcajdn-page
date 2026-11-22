@@ -15,6 +15,10 @@ import {
   toIsoUtcOrNull,
 } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
+import { translate } from '../../i18n/localeStore';
+import type { Locale } from '../../i18n/types';
+import { vi } from '../../i18n/vi';
 import type {
   AdminAuditAction,
   AdminAuditLogView,
@@ -22,33 +26,25 @@ import type {
   ListResponse,
 } from '../../types/api';
 
-const ADMIN_AUDIT_ACTIONS: ReadonlyArray<{ value: AdminAuditAction; label: string }> = [
-  { value: 'user.role_changed', label: 'Đổi vai trò người dùng' },
-  { value: 'user.suspended', label: 'Tạm khóa tài khoản' },
-  { value: 'user.reactivated', label: 'Mở khóa tài khoản' },
-  { value: 'user.verified_by_admin', label: 'Xác minh tài khoản thủ công' },
-  { value: 'event.published', label: 'Công bố sự kiện' },
-  { value: 'event.cancelled', label: 'Hủy sự kiện' },
-  { value: 'event.draft_deleted', label: 'Xóa bản nháp sự kiện' },
-  { value: 'waitlist.promoted', label: 'Chuyển từ danh sách chờ' },
-  { value: 'policy.email_ownership_updated', label: 'Cập nhật chính sách sở hữu email' },
+const ADMIN_AUDIT_ACTION_VALUES: ReadonlyArray<AdminAuditAction> = [
+  'user.role_changed',
+  'user.suspended',
+  'user.reactivated',
+  'user.verified_by_admin',
+  'event.published',
+  'event.cancelled',
+  'event.draft_deleted',
+  'waitlist.promoted',
+  'policy.email_ownership_updated',
 ];
-
-const AUDIT_ACTION_LABELS: Record<string, string> = Object.fromEntries(
-  ADMIN_AUDIT_ACTIONS.map((item) => [item.value, item.label]),
-);
-
-const AUDIT_TARGET_TYPE_LABELS: Record<string, string> = {
-  user: 'Người dùng',
-  event: 'Sự kiện',
-  registration: 'Đăng ký / Waitlist',
-  policy: 'Chính sách hệ thống',
-};
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-function actionLabel(action: string): string {
-  return AUDIT_ACTION_LABELS[action] ?? action;
+function actionLabel(action: string, locale: Locale): string {
+  if (Object.prototype.hasOwnProperty.call(vi.admin.auditLogs.actions, action)) {
+    return translate(locale, `admin.auditLogs.actions.${action}`);
+  }
+  return action;
 }
 
 function actionBadgeTone(action: string): 'ink' | 'neutral' | 'outline' | 'destructive' {
@@ -66,8 +62,11 @@ function actionBadgeTone(action: string): 'ink' | 'neutral' | 'outline' | 'destr
   }
 }
 
-function targetTypeLabel(targetType: string): string {
-  return AUDIT_TARGET_TYPE_LABELS[targetType] ?? targetType;
+function targetTypeLabel(targetType: string, locale: Locale): string {
+  if (Object.prototype.hasOwnProperty.call(vi.admin.auditLogs.targetTypes, targetType)) {
+    return translate(locale, `admin.auditLogs.targetTypes.${targetType}`);
+  }
+  return targetType;
 }
 
 function targetHref(type: AdminAuditTargetType, id: string): string | null {
@@ -85,40 +84,59 @@ function targetHref(type: AdminAuditTargetType, id: string): string | null {
   }
 }
 
-function formatMetadataEntries(metadata: Record<string, unknown>): Array<{ label: string; value: string }> {
+function formatMetadataEntries(
+  metadata: Record<string, unknown>,
+  locale: Locale,
+): Array<{ label: string; value: string }> {
   const entries: Array<{ label: string; value: string }> = [];
   for (const [key, val] of Object.entries(metadata)) {
     if (val === undefined || val === null) continue;
     if (key === 'from_role') {
-      entries.push({ label: 'Vai trò cũ', value: String(val) });
+      entries.push({ label: translate(locale, 'admin.auditLogs.metadataLabels.from_role'), value: String(val) });
     } else if (key === 'to_role') {
-      entries.push({ label: 'Vai trò mới', value: String(val) });
+      entries.push({ label: translate(locale, 'admin.auditLogs.metadataLabels.to_role'), value: String(val) });
     } else if (key === 'reason') {
-      entries.push({ label: 'Lý do', value: String(val) });
+      entries.push({ label: translate(locale, 'admin.auditLogs.metadataLabels.reason'), value: String(val) });
     } else if (key === 'title') {
-      entries.push({ label: 'Tiêu đề', value: String(val) });
+      entries.push({ label: translate(locale, 'admin.auditLogs.metadataLabels.title'), value: String(val) });
     } else if (key === 'verification_audit_id') {
-      entries.push({ label: 'Mã audit xác minh', value: String(val) });
+      entries.push({
+        label: translate(locale, 'admin.auditLogs.metadataLabels.verification_audit_id'),
+        value: String(val),
+      });
     } else if (key === 'event_pid') {
-      entries.push({ label: 'Mã sự kiện', value: String(val) });
+      entries.push({ label: translate(locale, 'admin.auditLogs.metadataLabels.event_pid'), value: String(val) });
     } else if (key === 'applicant_user_id') {
-      entries.push({ label: 'Mã ứng viên', value: String(val) });
+      entries.push({
+        label: translate(locale, 'admin.auditLogs.metadataLabels.applicant_user_id'),
+        value: String(val),
+      });
     } else if (key === 'override_fifo') {
-      entries.push({ label: 'Bỏ qua FIFO', value: val === true ? 'Có' : 'Không' });
+      entries.push({
+        label: translate(locale, 'admin.auditLogs.metadataLabels.override_fifo'),
+        value: val === true ? translate(locale, 'common.yes') : translate(locale, 'common.no'),
+      });
     } else if (key === 'promoted_mode') {
-      entries.push({ label: 'Chế độ chuyển', value: String(val) });
+      entries.push({
+        label: translate(locale, 'admin.auditLogs.metadataLabels.promoted_mode'),
+        value: String(val),
+      });
     } else if (key === 'changes' && typeof val === 'object') {
       const changeMap = val as Record<string, { from?: boolean; to?: boolean }>;
+      const onLabel = translate(locale, 'admin.auditLogs.metadataLabels.settingOn');
+      const offLabel = translate(locale, 'admin.auditLogs.metadataLabels.settingOff');
       for (const [settingKey, diff] of Object.entries(changeMap)) {
         const settingName =
           settingKey === 'require_email_ownership_for_password_reset'
-            ? 'Sở hữu email cho đặt lại mật khẩu'
+            ? translate(locale, 'admin.auditLogs.metadataLabels.settingPasswordReset')
             : settingKey === 'require_email_ownership_for_event_emails'
-              ? 'Sở hữu email cho thông báo sự kiện'
-              : settingKey;
+              ? translate(locale, 'admin.auditLogs.metadataLabels.settingEventEmails')
+              : settingKey === 'require_mfa_for_admins'
+                ? translate(locale, 'admin.auditLogs.metadataLabels.settingRequireMfaForAdmins')
+                : settingKey;
         entries.push({
           label: settingName,
-          value: `${diff?.from ? 'Bật' : 'Tắt'} → ${diff?.to ? 'Bật' : 'Tắt'}`,
+          value: `${diff?.from ? onLabel : offLabel} → ${diff?.to ? onLabel : offLabel}`,
         });
       }
     } else {
@@ -132,7 +150,8 @@ function formatMetadataEntries(metadata: Record<string, unknown>): Array<{ label
 }
 
 export function AdminAuditLogsPage() {
-  useDocumentTitle('Nhật ký quản trị');
+  const { locale, t } = useI18n();
+  useDocumentTitle(t('routes.adminAuditLogs'));
   const [searchParams, setSearchParams] = useSearchParams();
   const actionParam = searchParams.get('action') || '';
   const targetTypeParam = searchParams.get('target_type') || '';
@@ -290,15 +309,14 @@ export function AdminAuditLogsPage() {
     <div className="flex flex-col gap-5">
       <div className="page-header mb-0">
         <div>
-          <h1 className="page-title">Nhật ký quản trị</h1>
-          <p className="page-subtitle">
-            Lịch sử bất biến các thao tác quản trị quan trọng về người dùng, sự kiện, danh sách chờ
-            và chính sách hệ thống.
-          </p>
+          <h1 className="page-title">{t('admin.auditLogs.pageTitle')}</h1>
+          <p className="page-subtitle">{t('admin.auditLogs.subtitleExact')}</p>
         </div>
         {result ? (
           <div className="text-sm text-muted tabular-nums" aria-live="polite">
-            Tổng cộng: <strong className="text-primary">{result.meta.total_items}</strong> bản ghi
+            {t('admin.auditLogs.totalPrefix')}{' '}
+            <strong className="text-primary">{result.meta.total_items}</strong>{' '}
+            {t('admin.auditLogs.totalSuffix')}
           </div>
         ) : null}
       </div>
@@ -309,19 +327,19 @@ export function AdminAuditLogsPage() {
             <div className="filter-grid-compact">
               <div className="field">
                 <label className="field-label" htmlFor="audit-filter-action">
-                  Hành động
+                  {t('admin.auditLogs.filters.actionLabel')}
                 </label>
                 <select
                   id="audit-filter-action"
-                  aria-label="Lọc hành động"
+                  aria-label={t('admin.auditLogs.filters.actionAria')}
                   className="select"
                   value={actionParam}
                   onChange={(e) => updateParam('action', e.target.value)}
                 >
-                  <option value="">Tất cả hành động</option>
-                  {ADMIN_AUDIT_ACTIONS.map((item) => (
-                    <option key={item.value} value={item.value}>
-                      {item.label}
+                  <option value="">{t('admin.auditLogs.filters.actionAll')}</option>
+                  {ADMIN_AUDIT_ACTION_VALUES.map((val) => (
+                    <option key={val} value={val}>
+                      {actionLabel(val, locale)}
                     </option>
                   ))}
                 </select>
@@ -329,36 +347,36 @@ export function AdminAuditLogsPage() {
 
               <div className="field">
                 <label className="field-label" htmlFor="audit-filter-target-type">
-                  Loại đối tượng
+                  {t('admin.auditLogs.filters.targetTypeLabel')}
                 </label>
                 <select
                   id="audit-filter-target-type"
-                  aria-label="Lọc loại đối tượng"
+                  aria-label={t('admin.auditLogs.filters.targetTypeAria')}
                   className="select"
                   value={targetTypeParam}
                   onChange={(e) => updateParam('target_type', e.target.value)}
                 >
-                  <option value="">Tất cả đối tượng</option>
-                  <option value="user">Người dùng</option>
-                  <option value="event">Sự kiện</option>
-                  <option value="registration">Đăng ký / Waitlist</option>
-                  <option value="policy">Chính sách hệ thống</option>
+                  <option value="">{t('admin.auditLogs.filters.targetAll')}</option>
+                  <option value="user">{t('admin.auditLogs.targetTypes.user')}</option>
+                  <option value="event">{t('admin.auditLogs.targetTypes.event')}</option>
+                  <option value="registration">{t('admin.auditLogs.targetTypes.registration')}</option>
+                  <option value="policy">{t('admin.auditLogs.targetTypes.policy')}</option>
                 </select>
               </div>
 
               <div className="field">
                 <label className="field-label" htmlFor="audit-filter-actor-id">
-                  Mã quản trị viên (Actor UUID)
+                  {t('admin.auditLogs.filters.actorIdLabel')}
                 </label>
                 <input
                   id="audit-filter-actor-id"
                   type="text"
-                  aria-label="Lọc mã quản trị viên"
+                  aria-label={t('admin.auditLogs.filters.actorIdAria')}
                   className="input font-mono"
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  placeholder="UUID quản trị viên..."
+                  placeholder={t('admin.auditLogs.filters.actorIdPlaceholder')}
                   value={actorInput}
                   onChange={(e) => setActorInput(e.target.value)}
                 />
@@ -366,17 +384,17 @@ export function AdminAuditLogsPage() {
 
               <div className="field">
                 <label className="field-label" htmlFor="audit-filter-target-id">
-                  Mã đối tượng (Target UUID)
+                  {t('admin.auditLogs.filters.targetIdLabel')}
                 </label>
                 <input
                   id="audit-filter-target-id"
                   type="text"
-                  aria-label="Lọc mã đối tượng"
+                  aria-label={t('admin.auditLogs.filters.targetIdAria')}
                   className="input font-mono"
                   autoCorrect="off"
                   autoCapitalize="none"
                   spellCheck={false}
-                  placeholder="UUID đối tượng..."
+                  placeholder={t('admin.auditLogs.filters.targetIdPlaceholder')}
                   value={targetInput}
                   onChange={(e) => setTargetInput(e.target.value)}
                 />
@@ -384,13 +402,13 @@ export function AdminAuditLogsPage() {
 
               <div className="field">
                 <label className="field-label" htmlFor="audit-filter-from">
-                  Từ thời điểm
+                  {t('admin.auditLogs.filters.fromLabel')}
                 </label>
                 <input
                   id="audit-filter-from"
                   type="datetime-local"
                   step="any"
-                  aria-label="Từ thời điểm"
+                  aria-label={t('admin.auditLogs.filters.fromLabel')}
                   className="input"
                   value={fromInput}
                   onChange={(e) => handleDateChange('from', e.target.value)}
@@ -399,13 +417,13 @@ export function AdminAuditLogsPage() {
 
               <div className="field">
                 <label className="field-label" htmlFor="audit-filter-to">
-                  Đến thời điểm
+                  {t('admin.auditLogs.filters.toLabel')}
                 </label>
                 <input
                   id="audit-filter-to"
                   type="datetime-local"
                   step="any"
-                  aria-label="Đến thời điểm"
+                  aria-label={t('admin.auditLogs.filters.toLabel')}
                   className="input"
                   value={toInput}
                   onChange={(e) => handleDateChange('to', e.target.value)}
@@ -417,11 +435,11 @@ export function AdminAuditLogsPage() {
               {hasFilters || actorInput || targetInput || fromInput || toInput ? (
                 <Button type="button" variant="secondary" size="sm" onClick={handleClearFilters}>
                   <FilterX size={14} aria-hidden="true" />
-                  Xóa bộ lọc
+                  {t('admin.auditLogs.filters.resetBtn')}
                 </Button>
               ) : null}
               <Button type="submit" variant="outline" size="sm">
-                Áp dụng bộ lọc
+                {t('admin.auditLogs.filters.applyBtn')}
               </Button>
             </div>
           </form>
@@ -431,19 +449,19 @@ export function AdminAuditLogsPage() {
       {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
       {loading && !result ? (
-        <LoadingState label="Đang tải nhật ký quản trị..." />
+        <LoadingState label={t('admin.auditLogs.loading')} />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
-          title="Chưa có bản ghi nhật ký phù hợp"
+          title={t('admin.auditLogs.emptyTitleExact')}
           description={
             hasFilters
-              ? 'Thử điều chỉnh bộ lọc hành động, đối tượng hoặc khoảng thời gian.'
-              : 'Các thay đổi quản trị quan trọng sẽ được ghi nhận tự động tại đây.'
+              ? t('admin.auditLogs.emptyDescFiltered')
+              : t('admin.auditLogs.emptyDescInitial')
           }
           action={
             hasFilters ? (
               <Button variant="outline" onClick={handleClearFilters}>
-                Xóa bộ lọc
+                {t('admin.auditLogs.filters.resetBtn')}
               </Button>
             ) : undefined
           }
@@ -454,16 +472,16 @@ export function AdminAuditLogsPage() {
             className="table-wrap"
             tabIndex={0}
             role="region"
-            aria-label="Bảng nhật ký quản trị"
+            aria-label={t('tables.regions.adminAuditLogs')}
           >
-            <table className="table">
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
-                  <th scope="col">Thời gian</th>
-                  <th scope="col">Quản trị viên</th>
-                  <th scope="col">Hành động</th>
-                  <th scope="col">Đối tượng</th>
-                  <th scope="col">Chi tiết</th>
+                  <th scope="col">{t('tables.cols.time')}</th>
+                  <th scope="col">{t('tables.cols.admin')}</th>
+                  <th scope="col">{t('tables.cols.action')}</th>
+                  <th scope="col">{t('tables.cols.target')}</th>
+                  <th scope="col">{t('tables.cols.details')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -471,15 +489,15 @@ export function AdminAuditLogsPage() {
                   const linkTo = row.target.exists
                     ? targetHref(row.target.type, row.target.id)
                     : null;
-                  const metaEntries = formatMetadataEntries(row.metadata);
+                  const metaEntries = formatMetadataEntries(row.metadata, locale);
                   const isOverrideFifo = row.metadata?.override_fifo === true;
 
                   return (
                     <tr key={row.id}>
-                      <td className="tabular-nums text-xs text-muted">
-                        {formatEventDateTime(row.created_at)}
+                      <td data-label={t('tables.cols.time')} className="tabular-nums text-xs text-muted">
+                        {formatEventDateTime(row.created_at, locale)}
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.admin')}>
                         <Link
                           to={`/admin/users/${encodeURIComponent(row.actor.id)}`}
                           className="font-medium link-underline"
@@ -490,21 +508,21 @@ export function AdminAuditLogsPage() {
                           {row.actor.id.slice(0, 8)}
                         </div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.action')}>
                         <div className="flex items-center gap-1 flex-wrap">
                           <Badge tone={actionBadgeTone(row.action)}>
-                            {actionLabel(row.action)}
+                            {actionLabel(row.action, locale)}
                           </Badge>
                           {isOverrideFifo ? (
                             <Badge tone="outline" className="badge-warning">
-                              Bỏ qua FIFO
+                              {t('admin.auditLogs.overrideFifoBadge')}
                             </Badge>
                           ) : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.target')}>
                         <div className="text-xs text-subtle">
-                          {targetTypeLabel(row.target.type)}
+                          {targetTypeLabel(row.target.type, locale)}
                         </div>
                         {linkTo ? (
                           <Link to={linkTo} className="font-medium link-underline">
@@ -514,12 +532,12 @@ export function AdminAuditLogsPage() {
                           <div className="flex items-center gap-2 flex-wrap">
                             <span className="font-medium">{row.target.display_name}</span>
                             {!row.target.exists ? (
-                              <Badge tone="outline">Bản nháp đã xóa</Badge>
+                              <Badge tone="outline">{t('admin.auditLogs.deletedDraftBadge')}</Badge>
                             ) : null}
                           </div>
                         )}
                       </td>
-                      <td className="cell-max-280">
+                      <td data-label={t('tables.cols.details')} className="cell-max-280">
                         {metaEntries.length > 0 ? (
                           <ul className="audit-meta-list">
                             {metaEntries.map((entry, idx) => (

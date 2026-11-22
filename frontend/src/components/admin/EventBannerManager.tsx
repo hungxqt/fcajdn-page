@@ -9,6 +9,8 @@ import {
 import { generateUploadAttemptId } from '../../lib/avatarCache';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatFileSize } from '../../lib/format';
+import { useI18n } from '../../i18n/I18nContext';
+import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import type { AdminEventView, EventView } from '../../types/api';
 import { EventBannerImage } from '../events/EventBannerImage';
 import { Alert } from '../ui/Alert';
@@ -49,21 +51,22 @@ function safeRevokePreviewUrl(url: string | null): void {
 }
 
 function validateBasicBannerFile(file: File): string | null {
+  const loc = getCurrentLocale();
   if (file.size <= 0) {
-    return 'Tệp ảnh bìa không hợp lệ (dung lượng 0 byte).';
+    return translate(loc, 'admin.events.banner.errEmptyFile');
   }
   if (file.size > MAX_BANNER_SIZE_BYTES) {
-    return 'Ảnh bìa vượt quá dung lượng tối đa 5 MiB.';
+    return translate(loc, 'admin.events.banner.errMaxSize');
   }
   if (file.type) {
     if (!ALLOWED_BANNER_MIME_TYPES.has(file.type.toLowerCase())) {
-      return 'Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.';
+      return translate(loc, 'admin.events.banner.errBadType');
     }
     return null;
   }
   const lower = file.name.toLowerCase();
   if (!ALLOWED_BANNER_EXTENSIONS.some((ext) => lower.endsWith(ext))) {
-    return 'Chỉ chấp nhận tệp ảnh JPEG, PNG hoặc WebP.';
+    return translate(loc, 'admin.events.banner.errBadType');
   }
   return null;
 }
@@ -75,12 +78,18 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
   if (typeof createImageBitmap !== 'function') {
     return { error: null, dimensions: null };
   }
+  const loc = getCurrentLocale();
   let bitmap: ImageBitmap | null = null;
   try {
     bitmap = await createImageBitmap(file);
     if (bitmap.width < MIN_BANNER_WIDTH || bitmap.height < MIN_BANNER_HEIGHT) {
       return {
-        error: `Kích thước ảnh bìa tối thiểu là ${MIN_BANNER_WIDTH}×${MIN_BANNER_HEIGHT} pixel (ảnh hiện tại: ${bitmap.width}×${bitmap.height}).`,
+        error: translate(loc, 'admin.events.banner.errMinDimensions', {
+          minW: MIN_BANNER_WIDTH,
+          minH: MIN_BANNER_HEIGHT,
+          w: bitmap.width,
+          h: bitmap.height,
+        }),
         dimensions: null,
       };
     }
@@ -90,7 +99,7 @@ async function readBannerDimensionsIfSupported(file: File): Promise<{
     };
   } catch {
     return {
-      error: 'Không thể đọc tệp ảnh bìa. Vui lòng chọn tệp JPEG, PNG hoặc WebP hợp lệ.',
+      error: translate(loc, 'admin.events.banner.errUnreadable'),
       dimensions: null,
     };
   } finally {
@@ -105,6 +114,7 @@ export function EventBannerManager({
   event: EventView;
   onEventUpdated: (updated: AdminEventView) => void;
 }) {
+  const { t } = useI18n();
   const headingId = useId();
   const fileInputId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -212,7 +222,7 @@ export function EventBannerManager({
         inputRef.current.value = '';
       }
       onEventUpdated(updated);
-      setSuccessMsg('Đã cập nhật ảnh bìa sự kiện thành công.');
+      setSuccessMsg(t('admin.events.banner.uploadSuccess'));
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       if (
@@ -245,7 +255,7 @@ export function EventBannerManager({
       const updated = await deleteEventBanner(event.id, event.banner_version ?? '0');
       clearSelection();
       onEventUpdated(updated);
-      setSuccessMsg('Đã xóa ảnh bìa sự kiện.');
+      setSuccessMsg(t('admin.events.banner.removeSuccess'));
     } catch (err) {
       if (
         err instanceof ApiError &&
@@ -271,7 +281,7 @@ export function EventBannerManager({
       );
       setConflictStale(false);
       onEventUpdated(fresh);
-      setSuccessMsg('Đã đồng bộ phiên bản ảnh bìa mới nhất. Bạn có thể tiếp tục thao tác.');
+      setSuccessMsg(t('admin.events.banner.refreshSuccess'));
     } catch (err) {
       setErrorMsg(getFriendlyErrorMessage(err));
     } finally {
@@ -287,12 +297,9 @@ export function EventBannerManager({
         <div className="flex items-start justify-between gap-3 flex-wrap">
           <div>
             <h2 id={headingId} className="section-title mb-0">
-              Ảnh bìa sự kiện (16:9)
+              {t('admin.events.banner.heading')}
             </h2>
-            <p className="text-xs text-subtle mt-1 mb-0">
-              Định dạng JPEG, PNG hoặc WebP • Tối đa 5 MiB • Tối thiểu 320×180 pixel. Ảnh bìa lưu
-              ngay khi tải lên hoặc xóa.
-            </p>
+            <p className="text-xs text-subtle mt-1 mb-0">{t('admin.events.banner.subtitle')}</p>
           </div>
           {event.banner ? (
             <span className="text-xs text-muted tabular-nums">
@@ -315,7 +322,7 @@ export function EventBannerManager({
                   onClick={() => void handleRefreshEvent()}
                 >
                   <RefreshCw size={14} aria-hidden="true" />
-                  Làm mới phiên bản
+                  {t('admin.events.banner.refreshVersionBtn')}
                 </Button>
               ) : undefined
             }
@@ -331,7 +338,7 @@ export function EventBannerManager({
             <img
               className="event-banner-img"
               src={localPreviewUrl}
-              alt={`Xem trước ảnh bìa mới cho ${event.title}`}
+              alt={t('admin.events.banner.previewAlt', { title: event.title })}
               width={previewDims?.width ?? 1600}
               height={previewDims?.height ?? 900}
             />
@@ -343,13 +350,13 @@ export function EventBannerManager({
             eventStatus={event.status}
             rounded
             showPlaceholder
-            placeholderLabel="Chưa có ảnh bìa sự kiện — chọn ảnh 16:9 để hiển thị nổi bật trên danh sách và trang chi tiết."
+            placeholderLabel={t('admin.events.banner.placeholderLabel')}
           />
         )}
 
         <div className="field">
           <label className="field-label" htmlFor={fileInputId}>
-            Chọn tệp ảnh bìa
+            {t('admin.events.banner.selectLabel')}
           </label>
           <input
             ref={inputRef}
@@ -374,7 +381,7 @@ export function EventBannerManager({
                   onClick={() => void handleUpload()}
                 >
                   <UploadCloud size={15} aria-hidden="true" />
-                  Tải ảnh bìa lên
+                  {t('admin.events.banner.uploadBtn')}
                 </Button>
                 <Button
                   type="button"
@@ -382,7 +389,7 @@ export function EventBannerManager({
                   disabled={busy}
                   onClick={clearSelection}
                 >
-                  Hủy chọn
+                  {t('admin.events.banner.cancelSelectBtn')}
                 </Button>
               </>
             ) : null}
@@ -397,7 +404,7 @@ export function EventBannerManager({
               onClick={() => void handleDelete()}
             >
               <Trash2 size={15} aria-hidden="true" />
-              Xóa ảnh bìa
+              {t('admin.events.banner.removeBtn')}
             </Button>
           ) : null}
         </div>

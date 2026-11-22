@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 
 export function Card({
   id,
@@ -6,19 +6,16 @@ export function Card({
   className = '',
   compact = false,
   interactive = false,
-  style,
 }: {
   id?: string;
   children: ReactNode;
   className?: string;
   compact?: boolean;
   interactive?: boolean;
-  style?: CSSProperties;
 }) {
   return (
     <div
       id={id}
-      style={style}
       className={`card ${compact ? 'card-compact' : ''} ${interactive ? 'card-interactive' : ''} ${className}`.trim()}
     >
       {children}

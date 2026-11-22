@@ -25,11 +25,11 @@ import {
   capacitySourceLabel,
   computeEffectiveRegistrationStatus,
   eventStatusLabel,
-  EXTRA_SLOT_PENDING_NOTICE,
   extraSlotStatusBadgeTone,
   extraSlotStatusLabel,
   formatEventDateTime,
   formatPendingAge,
+  getExtraSlotPendingNotice,
   promotionModeLabel,
   queueCategoryLabel,
   registrationStatusBadgeTone,
@@ -37,6 +37,7 @@ import {
 } from '../../lib/format';
 import { countChars, REVIEW_NOTE_MAX, validateReviewNote } from '../../lib/validation';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type {
   AdminRegistrationView,
   ExtraSlotAllocationView,
@@ -45,6 +46,7 @@ import type {
 
 export function AdminRegistrationDetailPage() {
   const { registrationId } = useParams<{ registrationId: string }>();
+  const { locale, t } = useI18n();
   const user = useSafeAuthUser();
 
   const [registration, setRegistration] = useState<AdminRegistrationView | null>(null);
@@ -52,7 +54,9 @@ export function AdminRegistrationDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
 
   useDocumentTitle(
-    registration ? `Đơn tham dự: ${registration.applicant.name}` : 'Chi tiết đơn đăng ký',
+    registration
+      ? t('routes.adminRegistrationDetailPrefix', { name: registration.applicant.name })
+      : t('admin.registrations.detail.titleFallbackExact'),
   );
 
   const [approveNote, setApproveNote] = useState('');
@@ -133,7 +137,7 @@ export function AdminRegistrationDetailPage() {
     setActionSuccess(null);
     setApproveNoteError(null);
 
-    const errMsg = validateReviewNote(approveNote, false);
+    const errMsg = validateReviewNote(approveNote, false, locale);
     if (errMsg) {
       setApproveNoteError(errMsg);
       return;
@@ -151,9 +155,7 @@ export function AdminRegistrationDetailPage() {
       );
       setRegistration(updated);
       setApproveNote('');
-      setActionSuccess(
-        'Đã phê duyệt đơn đăng ký tham dự. Người nộp đã được ghi nhận giữ chỗ và thông báo email đã được gửi.',
-      );
+      setActionSuccess(t('admin.registrations.detail.approveSuccessExact'));
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && err.code === 'approval_priority_violation') {
         const rank = readErrorNumber(err.errors, 'priority_rank') ?? registration.priority_rank ?? null;
@@ -162,11 +164,11 @@ export function AdminRegistrationDetailPage() {
         void load();
         return;
       }
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       if (fields.review_note) {
         setApproveNoteError(fields.review_note);
       }
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         await load();
       }
@@ -184,11 +186,11 @@ export function AdminRegistrationDetailPage() {
     const cleanOverride = overrideReason.trim();
     const overrideLen = countChars(cleanOverride);
     if (overrideLen < 1 || overrideLen > 500) {
-      setOverrideReasonError('Vui lòng nhập lý do duyệt vượt thứ tự ưu tiên (1 đến 500 ký tự).');
+      setOverrideReasonError(t('admin.registrations.detail.overrideReasonErr'));
       return;
     }
 
-    const noteErr = validateReviewNote(approveNote, false);
+    const noteErr = validateReviewNote(approveNote, false, locale);
     if (noteErr) {
       setApproveNoteError(noteErr);
       setOverrideModalError(noteErr);
@@ -212,18 +214,16 @@ export function AdminRegistrationDetailPage() {
       setRegistration(updated);
       setApproveNote('');
       setPriorityModalOpen(false);
-      setActionSuccess(
-        'Đã phê duyệt vượt thứ tự ưu tiên và lưu vào nhật ký kiểm toán. Vé tham dự đã được phát hành.',
-      );
+      setActionSuccess(t('admin.registrations.detail.overrideSuccess'));
     } catch (err) {
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       if (fields.override_reason) {
         setOverrideReasonError(fields.override_reason);
       }
       if (fields.review_note) {
         setApproveNoteError(fields.review_note);
       }
-      setOverrideModalError(getFriendlyErrorMessage(err));
+      setOverrideModalError(getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void load();
       }
@@ -238,7 +238,7 @@ export function AdminRegistrationDetailPage() {
     setActionSuccess(null);
     setRejectNoteError(null);
 
-    const errMsg = validateReviewNote(rejectNote, true);
+    const errMsg = validateReviewNote(rejectNote, true, locale);
     if (errMsg) {
       setRejectNoteError(errMsg);
       return;
@@ -255,13 +255,13 @@ export function AdminRegistrationDetailPage() {
       );
       setRegistration(updated);
       setRejectNote('');
-      setActionSuccess('Đã từ chối đơn đăng ký tham dự.');
+      setActionSuccess(t('admin.registrations.detail.rejectSuccess'));
     } catch (err) {
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       if (fields.review_note) {
         setRejectNoteError(fields.review_note);
       }
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         await load();
       }
@@ -276,7 +276,7 @@ export function AdminRegistrationDetailPage() {
     const cleanReason = grantReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setGrantError('Vui lòng nhập lý do cấp suất bổ sung (1 đến 500 ký tự).');
+      setGrantError(t('admin.registrations.detail.grantReasonErr'));
       return;
     }
 
@@ -295,13 +295,11 @@ export function AdminRegistrationDetailPage() {
       );
       setGrantModalOpen(false);
       setGrantReason('');
-      setActionSuccess(
-        'Đã cấp suất bổ sung đích danh cho đơn đang chờ duyệt. Hãy nhấn Phê duyệt đơn bên dưới để xác nhận chỗ và cấp vé.',
-      );
+      setActionSuccess(t('admin.registrations.detail.grantSuccessExact'));
       await load();
     } catch (err) {
-      const fields = extractFieldErrors(err);
-      setGrantError(fields.grant_reason ?? getFriendlyErrorMessage(err));
+      const fields = extractFieldErrors(err, locale);
+      setGrantError(fields.grant_reason ?? getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void load();
       }
@@ -317,7 +315,7 @@ export function AdminRegistrationDetailPage() {
     const cleanReason = revokeReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setRevokeError('Vui lòng nhập lý do thu hồi suất bổ sung (1 đến 500 ký tự).');
+      setRevokeError(t('admin.registrations.detail.revokeReasonErr'));
       return;
     }
 
@@ -333,13 +331,11 @@ export function AdminRegistrationDetailPage() {
       );
       setRevokeModalOpen(false);
       setRevokeReason('');
-      setActionSuccess(
-        'Đã thu hồi suất bổ sung đích danh. Đơn vẫn giữ trạng thái chờ duyệt và quay lại thứ tự ưu tiên trên sức chứa chung.',
-      );
+      setActionSuccess(t('admin.registrations.detail.revokeSuccessExact'));
       await load();
     } catch (err) {
-      const fields = extractFieldErrors(err);
-      setRevokeError(fields.reason ?? getFriendlyErrorMessage(err));
+      const fields = extractFieldErrors(err, locale);
+      setRevokeError(fields.reason ?? getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void load();
       }
@@ -349,7 +345,7 @@ export function AdminRegistrationDetailPage() {
   };
 
   if (loading && !registration) {
-    return <LoadingState label="Đang tải chi tiết đơn đăng ký..." />;
+    return <LoadingState label={t('admin.registrations.detail.loading')} />;
   }
 
   if (loadError) {
@@ -357,14 +353,14 @@ export function AdminRegistrationDetailPage() {
       <div className="flex flex-col gap-4">
         <Link to="/admin/registrations" className="btn btn-outline btn-sm w-fit">
           <ArrowLeft size={14} />
-          <span>Quay lại hàng chờ duyệt</span>
+          <span>{t('admin.registrations.detail.backShort')}</span>
         </Link>
         <Alert
           tone="destructive"
-          title="Không tải được chi tiết đơn đăng ký"
+          title={t('admin.registrations.detail.loadErrorTitle')}
           action={
             <Button size="sm" variant="secondary" onClick={load}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           }
         >
@@ -375,7 +371,7 @@ export function AdminRegistrationDetailPage() {
   }
 
   if (!registration) {
-    return <EmptyState title="Không tìm thấy đơn đăng ký" />;
+    return <EmptyState title={t('admin.registrations.detail.notFoundTitle')} />;
   }
 
   const effectiveStatus = computeEffectiveRegistrationStatus(
@@ -400,7 +396,7 @@ export function AdminRegistrationDetailPage() {
   );
   const livePendingAge =
     !isPastOrInactiveEvent && registration.status === 'pending'
-      ? formatPendingAge(registration.pending_age_seconds)
+      ? formatPendingAge(registration.pending_age_seconds, locale)
       : null;
 
   const resolvedCategory =
@@ -410,10 +406,13 @@ export function AdminRegistrationDetailPage() {
       : registration.application?.waitlisted_at
         ? 'promoted_waitlist'
         : 'direct_pending');
-  const promoModeText = promotionModeLabel(registration.application?.promotion_mode);
-  const confirmedSourceText = capacitySourceLabel(registration.capacity_source);
+  const promoModeText = promotionModeLabel(registration.application?.promotion_mode, locale);
+  const confirmedSourceText = capacitySourceLabel(registration.capacity_source, locale);
 
-  const blockedLabel = approveBlockedReasonLabel(registration.review.approve_blocked_reason);
+  const blockedLabel = approveBlockedReasonLabel(
+    registration.review.approve_blocked_reason,
+    locale,
+  );
   const approveCharCount = countChars(approveNote.trim());
   const rejectCharCount = countChars(rejectNote.trim());
   const canReviewPendingPublished =
@@ -454,10 +453,10 @@ export function AdminRegistrationDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link to="/admin/registrations" className="btn btn-outline btn-sm">
           <ArrowLeft size={14} />
-          <span>Quay lại hàng chờ duyệt</span>
+          <span>{t('admin.registrations.detail.backShort')}</span>
         </Link>
         <Link to={`/admin/events/${registration.event.id}`} className="btn btn-outline btn-sm">
-          Xem chi tiết sự kiện
+          {t('admin.registrations.detail.viewEventBtn')}
         </Link>
       </div>
 
@@ -469,42 +468,68 @@ export function AdminRegistrationDetailPage() {
           <div className="flex flex-col gap-2">
             <div className="pill-balance-row">
               <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
-                {registrationStatusLabel(effectiveStatus, registration.status)}
+                {registrationStatusLabel(effectiveStatus, registration.status, locale)}
               </Badge>
-              <Badge tone="outline">Sự kiện: {eventStatusLabel(registration.event.status)}</Badge>
+              <Badge tone="outline">
+                {t('admin.registrations.detail.eventBadgePrefix', {
+                  status: eventStatusLabel(registration.event.status, locale),
+                })}
+              </Badge>
               <Badge tone={resolvedCategory === 'targeted_extra' ? 'ink' : 'neutral'}>
-                {queueCategoryLabel(resolvedCategory)}
+                {queueCategoryLabel(resolvedCategory, locale)}
                 {resolvedCategory === 'promoted_waitlist' &&
                 registration.application?.original_waitlist_position
                   ? ` (#${registration.application.original_waitlist_position})`
                   : ''}
               </Badge>
               {confirmedSourceText && registration.status === 'registered' ? (
-                <Badge tone="outline">Nguồn chỗ: {confirmedSourceText}</Badge>
+                <Badge tone="outline">
+                  {t('admin.registrations.detail.capacitySourceBadgePrefix', {
+                    source: confirmedSourceText,
+                  })}
+                </Badge>
               ) : null}
               {!isPastOrInactiveEvent &&
               registration.status === 'pending' &&
               typeof registration.priority_rank === 'number' ? (
                 <Badge tone="ink" className="tabular-nums">
-                  Ưu tiên #{registration.priority_rank}
+                  {t('admin.registrations.detail.priorityBadge', {
+                    rank: registration.priority_rank,
+                  })}
                 </Badge>
               ) : null}
-              {isStalledLive ? <Badge tone="destructive">Quá hạn xét duyệt</Badge> : null}
+              {isStalledLive ? (
+                <Badge tone="destructive">{t('admin.registrations.detail.stalledBadge')}</Badge>
+              ) : null}
             </div>
             <h1 className="page-title page-title-sm">
-              Đơn tham dự sự kiện: {registration.event.title}
+              {t('admin.registrations.detail.headingEventPrefix', {
+                title: registration.event.title,
+              })}
             </h1>
             <div className="flex flex-wrap gap-4 text-xs text-muted tabular-nums">
-              <span>Nộp đơn: {formatEventDateTime(registration.applied_at)}</span>
-              {livePendingAge ? <span>Thời gian chờ duyệt: {livePendingAge}</span> : null}
               <span>
-                Xác nhận chỗ:{' '}
+                {t('admin.registrations.detail.metaSubmitted', {
+                  time: formatEventDateTime(registration.applied_at, locale),
+                })}
+              </span>
+              {livePendingAge ? (
+                <span>
+                  {t('admin.registrations.detail.metaPendingAge', { age: livePendingAge })}
+                </span>
+              ) : null}
+              <span>
+                {t('admin.registrations.detail.metaConfirmedAt')}{' '}
                 {registration.registered_at
-                  ? formatEventDateTime(registration.registered_at)
+                  ? formatEventDateTime(registration.registered_at, locale)
                   : '—'}
               </span>
               {registration.cancelled_at ? (
-                <span>Hủy/rút đơn: {formatEventDateTime(registration.cancelled_at)}</span>
+                <span>
+                  {t('admin.registrations.detail.metaCancelledAt', {
+                    time: formatEventDateTime(registration.cancelled_at, locale),
+                  })}
+                </span>
               ) : null}
             </div>
           </div>
@@ -512,46 +537,45 @@ export function AdminRegistrationDetailPage() {
       </Card>
 
       {effectiveStatus === 'application_expired' ? (
-        <Alert tone="warning" title="Sự kiện đã bắt đầu — đơn đã hết hạn xử lý">
-          Sự kiện đã qua thời gian bắt đầu nên không thể phê duyệt hoặc cấp suất bổ sung thêm người
-          tham dự. Bạn vẫn có thể từ chối đơn này kèm ghi chú nếu muốn đóng hồ sơ.
+        <Alert tone="warning" title={t('admin.registrations.detail.expiredTitle')}>
+          {t('admin.registrations.detail.expiredBody')}
         </Alert>
       ) : null}
 
       {registration.status === 'pending' && registration.event.status !== 'published' ? (
-        <Alert tone="info" title="Sự kiện không còn ở trạng thái đang mở">
-          Sự kiện hiện đang ở trạng thái {eventStatusLabel(registration.event.status).toLowerCase()}
-          , các thao tác phê duyệt, cấp suất bổ sung và từ chối hiện không khả dụng.
+        <Alert tone="info" title={t('admin.registrations.detail.notOpenTitle')}>
+          {t('admin.registrations.detail.notOpenBody', {
+            status: eventStatusLabel(registration.event.status, locale).toLowerCase(),
+          })}
         </Alert>
       ) : null}
 
       {canReviewPendingPublished && registration.review.approve_blocked_reason === 'own_application' ? (
-        <Alert tone="warning" title="Không thể tự duyệt đơn của chính mình">
-          Bạn là người nộp đơn này. Vui lòng nhờ quản trị viên khác xem xét phê duyệt hoặc từ chối.
+        <Alert tone="warning" title={t('admin.registrations.detail.ownTitle')}>
+          {t('admin.registrations.detail.ownBody')}
         </Alert>
       ) : null}
 
       {canReviewPendingPublished &&
       registration.review.approve_blocked_reason === 'applicant_not_active' ? (
-        <Alert tone="warning" title="Tài khoản người nộp đang bị tạm khóa">
-          Không thể phê duyệt đơn cho tài khoản không hoạt động, nhưng bạn vẫn có thể từ chối đơn
-          kèm ghi chú.
+        <Alert tone="warning" title={t('admin.registrations.detail.inactiveApplicantTitle')}>
+          {t('admin.registrations.detail.inactiveApplicantBody')}
         </Alert>
       ) : null}
 
       {canReviewPendingPublished && registration.review.approve_blocked_reason === 'event_full' ? (
-        <Alert tone="warning" title="Sự kiện đã hết chỗ">
-          Sự kiện đã đạt sức chứa tối đa ({registration.event.registered_count}/
-          {registration.event.capacity}). Bạn không thể phê duyệt trên sức chứa thường trừ khi có chỗ
-          trống hoặc cấp suất bổ sung riêng cho ứng viên này, nhưng vẫn có thể từ chối đơn kèm ghi
-          chú.
+        <Alert tone="warning" title={t('admin.registrations.detail.fullTitle')}>
+          {t('admin.registrations.detail.fullBody', {
+            registered: registration.event.registered_count,
+            capacity: registration.event.capacity,
+          })}
         </Alert>
       ) : null}
 
       {canApproveWithPriorityOverride ? (
         <Alert
           tone="warning"
-          title="Đang có ứng viên hợp lệ nộp sớm hơn phía trước"
+          title={t('admin.registrations.detail.aheadAlertTitle')}
           action={
             <Button
               size="sm"
@@ -559,28 +583,32 @@ export function AdminRegistrationDetailPage() {
               disabled={submitting !== null}
               onClick={() => openPriorityModal()}
             >
-              Duyệt vượt thứ tự ưu tiên
+              {t('admin.registrations.detail.overridePriorityBtn')}
             </Button>
           }
         >
-          Ứng viên này đang xếp hạng{' '}
+          {t('admin.registrations.detail.aheadAlertRank')}{' '}
           <strong>#{registration.priority_rank ?? '—'}</strong>
           {(registration.ahead_count ?? 0) > 0
-            ? ` (còn ${registration.ahead_count} ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt trên sức chứa chung)`
+            ? t('admin.registrations.detail.aheadAlertCount', {
+                ahead: registration.ahead_count ?? 0,
+              })
             : ''}
-          . Hãy xét duyệt đơn đầu hàng trước, hoặc xác nhận duyệt vượt thứ tự kèm lý do kiểm toán.
+          {t('admin.registrations.detail.aheadAlertTail')}
         </Alert>
       ) : null}
 
       <div className="grid-2">
         <Card>
-          <h2 className="card-subtitle">Thông tin người nộp</h2>
+          <h2 className="card-subtitle">{t('admin.registrations.detail.applicantBoxTitle')}</h2>
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex items-center gap-2 flex-wrap">
               <UserIcon size={15} />
               <span className="font-medium">{registration.applicant.name}</span>
               <Badge tone={registration.applicant.status === 'active' ? 'ink' : 'destructive'}>
-                {registration.applicant.status === 'active' ? 'Hoạt động' : 'Tạm khóa'}
+                {registration.applicant.status === 'active'
+                  ? t('admin.registrations.detail.applicantActive')
+                  : t('admin.registrations.detail.applicantSuspended')}
               </Badge>
             </div>
             <div className="flex items-center gap-2 text-muted">
@@ -597,28 +625,37 @@ export function AdminRegistrationDetailPage() {
         </Card>
 
         <Card>
-          <h2 className="card-subtitle">Tình trạng sức chứa sự kiện</h2>
+          <h2 className="card-subtitle">{t('admin.registrations.detail.capacityBoxTitle')}</h2>
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex items-center gap-2 text-muted">
               <Calendar size={15} />
-              <span>Bắt đầu: {formatEventDateTime(registration.event.starts_at)}</span>
+              <span>
+                {t('admin.registrations.detail.startsAtLine', {
+                  time: formatEventDateTime(registration.event.starts_at, locale),
+                })}
+              </span>
             </div>
             <div className="tabular-nums">
-              <strong>Đã xác nhận:</strong> {registration.event.registered_count} /{' '}
-              {registration.event.capacity} · <strong>Chỗ còn lại:</strong>{' '}
+              <strong>{t('admin.registrations.detail.confirmedLabel')}</strong>{' '}
+              {registration.event.registered_count} / {registration.event.capacity} ·{' '}
+              <strong>{t('admin.registrations.detail.remainingLabel')}</strong>{' '}
               {registration.event.seats_remaining}
             </div>
             {(registration.event.extra_registered_count ?? 0) > 0 ||
             (registration.event.active_allocated_extra_count ?? 0) > 0 ? (
               <div className="text-xs text-muted tabular-nums">
-                Suất bổ sung đã xác nhận: {registration.event.extra_registered_count ?? 0} · Suất bổ
-                sung đang mở chờ duyệt: {registration.event.active_allocated_extra_count ?? 0}
+                {t('admin.registrations.detail.extraCountsLine', {
+                  extraReg: registration.event.extra_registered_count ?? 0,
+                  extraAlloc: registration.event.active_allocated_extra_count ?? 0,
+                })}
               </div>
             ) : null}
             {registration.event.open_general_review_slots !== undefined ? (
               <div className="text-xs text-muted tabular-nums">
-                Đơn chờ duyệt chung hợp lệ: {registration.event.eligible_general_pending_count ?? 0}{' '}
-                · Slot xem xét trống: {registration.event.open_general_review_slots}
+                {t('admin.registrations.detail.openReviewSlotsLine', {
+                  pending: registration.event.eligible_general_pending_count ?? 0,
+                  open: registration.event.open_general_review_slots,
+                })}
               </div>
             ) : null}
           </div>
@@ -629,35 +666,38 @@ export function AdminRegistrationDetailPage() {
         <Card>
           <div className="flex items-start justify-between gap-4 flex-wrap">
             <div className="flex flex-col gap-2">
-              <h2 className="card-subtitle mb-0">Suất bổ sung đích danh</h2>
+              <h2 className="card-subtitle mb-0">
+                {t('admin.registrations.detail.extraSlotBoxTitle')}
+              </h2>
               {registration.extra_slot ? (
                 <div className="flex flex-col gap-1 text-sm">
                   <div className="flex items-center gap-2 flex-wrap">
                     <Badge tone={extraSlotStatusBadgeTone(extraSlotEffectiveStatus ?? '')}>
-                      {extraSlotStatusLabel(extraSlotEffectiveStatus ?? '')}
+                      {extraSlotStatusLabel(extraSlotEffectiveStatus ?? '', locale)}
                     </Badge>
                     <span className="text-xs text-muted tabular-nums">
-                      Cấp lúc {formatEventDateTime(registration.extra_slot.granted_at)}
+                      {t('admin.registrations.detail.extraGrantedAt', {
+                        time: formatEventDateTime(registration.extra_slot.granted_at, locale),
+                      })}
                     </span>
                   </div>
                   <div className="text-xs text-secondary pre-wrap-break mt-1">
-                    <strong>Lý do cấp:</strong> {registration.extra_slot.grant_reason}
+                    <strong>{t('admin.registrations.detail.extraGrantReason')}</strong>{' '}
+                    {registration.extra_slot.grant_reason}
                   </div>
                   {hasActiveAllocatedExtraSlot && registration.status === 'pending' ? (
                     <div className="text-xs text-subtle mt-1">
-                      {EXTRA_SLOT_PENDING_NOTICE}
+                      {getExtraSlotPendingNotice(locale)}
                     </div>
                   ) : registration.extra_slot.status === 'allocated' && isPastOrInactiveEvent ? (
                     <div className="text-xs text-subtle mt-1">
-                      Suất bổ sung chưa sử dụng đã hết hạn khi sự kiện bắt đầu/đóng và không thể
-                      tiêu thụ hoặc thu hồi.
+                      {t('admin.registrations.detail.extraExpiredNote')}
                     </div>
                   ) : null}
                 </div>
               ) : (
                 <p className="text-xs text-muted m-0">
-                  Đơn này hiện đang xét trên sức chứa thường. Nếu sự kiện đã đầy nhưng cần bổ sung
-                  suất đích danh cho ứng viên, bạn có thể cấp suất bổ sung riêng trước khi phê duyệt.
+                  {t('admin.registrations.detail.extraGeneralHint')}
                 </p>
               )}
             </div>
@@ -678,15 +718,15 @@ export function AdminRegistrationDetailPage() {
                     }}
                   >
                     <RotateCcw size={14} aria-hidden="true" />
-                    Thu hồi suất bổ sung
+                    {t('admin.registrations.detail.revokeExtraBtn')}
                   </Button>
                   {isOwnApplication ? (
                     <span className="text-xs text-subtle">
-                      Không thể tự thu hồi suất của chính mình.
+                      {t('admin.registrations.detail.revokeOwnNote')}
                     </span>
                   ) : isPastOrInactiveEvent ? (
                     <span className="text-xs text-subtle">
-                      Suất bổ sung đã hết hạn khi sự kiện bắt đầu/đóng.
+                      {t('admin.registrations.detail.revokeExpiredNote')}
                     </span>
                   ) : null}
                 </>
@@ -703,15 +743,15 @@ export function AdminRegistrationDetailPage() {
                     }}
                   >
                     <PlusCircle size={14} aria-hidden="true" />
-                    Cấp suất bổ sung
+                    {t('admin.registrations.detail.grantExtraBtn')}
                   </Button>
                   {isPastOrInactiveEvent ? (
                     <span className="text-xs text-subtle">
-                      Sự kiện đã bắt đầu hoặc đã đóng nên không thể cấp suất bổ sung.
+                      {t('admin.registrations.detail.grantExpiredNote')}
                     </span>
                   ) : isOwnApplication ? (
                     <span className="text-xs text-subtle">
-                      Không thể tự cấp suất bổ sung cho chính mình.
+                      {t('admin.registrations.detail.grantOwnNote')}
                     </span>
                   ) : null}
                 </>
@@ -722,19 +762,20 @@ export function AdminRegistrationDetailPage() {
       ) : null}
 
       <Card>
-        <h2 className="card-subtitle">Lý do tham gia sự kiện &amp; Nguồn gốc hồ sơ</h2>
+        <h2 className="card-subtitle">
+          {t('admin.registrations.detail.reasonAndProvenanceTitle')}
+        </h2>
         {registration.application ? (
           <p className="m-0 pre-wrap-break leading-relaxed">
             {registration.application.reason}
           </p>
         ) : (
-          <p className="text-muted m-0">
-            Đăng ký trực tiếp (phiên bản trước) — không có hồ sơ lý do tham gia.
-          </p>
+          <p className="text-muted m-0">{t('admin.registrations.detail.legacyDirectNote')}</p>
         )}
         {registration.application?.source_type === 'speaker_fallback' ? (
           <p className="text-sm mt-3 mb-0">
-            <strong>Nguồn:</strong> dự phòng từ đơn trình bày bị từ chối
+            <strong>{t('admin.registrations.detail.sourceFallbackPrefix')}</strong>{' '}
+            {t('admin.registrations.detail.sourceFallbackText')}
             {registration.application.source_speaker_submission_id ? (
               <>
                 {' '}
@@ -743,7 +784,7 @@ export function AdminRegistrationDetailPage() {
                   to={`/admin/submissions/${registration.application.source_speaker_submission_id}`}
                   className="link-underline"
                 >
-                  xem đơn trình bày
+                  {t('admin.registrations.detail.viewSubmissionLink')}
                 </Link>
                 )
               </>
@@ -754,45 +795,48 @@ export function AdminRegistrationDetailPage() {
         {registration.application?.waitlisted_at ? (
           <div className="text-sm mt-3 flex flex-col gap-1">
             <div>
-              <strong>Vào danh sách chờ:</strong>{' '}
-              {formatEventDateTime(registration.application.waitlisted_at)}
+              <strong>{t('admin.registrations.detail.waitlistedLabel')}</strong>{' '}
+              {formatEventDateTime(registration.application.waitlisted_at, locale)}
               {registration.application.original_waitlist_position
-                ? ` (vị trí FIFO gốc #${registration.application.original_waitlist_position})`
+                ? t('admin.registrations.detail.waitlistPosSuffix', {
+                    pos: registration.application.original_waitlist_position,
+                  })
                 : ''}
             </div>
             {registration.application.promoted_at ? (
               <div>
-                <strong>Chuyển sang chờ duyệt:</strong>{' '}
-                {formatEventDateTime(registration.application.promoted_at)} ·{' '}
+                <strong>{t('admin.registrations.detail.promotedLabel')}</strong>{' '}
+                {formatEventDateTime(registration.application.promoted_at, locale)} ·{' '}
                 {promoModeText ? `${promoModeText} · ` : ''}
                 {registration.application.promoted_by
-                  ? `bởi ${registration.application.promoted_by.name}`
-                  : 'tự động theo thứ tự FIFO'}
+                  ? t('admin.registrations.detail.promotedBy', {
+                      name: registration.application.promoted_by.name,
+                    })
+                  : t('admin.registrations.detail.promotedAutoFifo')}
               </div>
             ) : null}
             {registration.application.promotion_override_reason ? (
               <div>
-                <strong>Lý do ưu tiên ngoại lệ danh sách chờ:</strong>{' '}
+                <strong>{t('admin.registrations.detail.overrideReasonField')}</strong>{' '}
                 {registration.application.promotion_override_reason}
               </div>
             ) : null}
             {registration.status === 'pending' ? (
-              <Alert tone="info">
-                Đơn được chuyển từ danh sách chờ không tự động giữ chỗ. Suất tham dự chỉ được xác
-                nhận khi Admin phê duyệt.
-              </Alert>
+              <Alert tone="info">{t('admin.registrations.detail.pendingWaitlistAlert')}</Alert>
             ) : null}
           </div>
         ) : null}
         {registration.application?.approval_priority_overridden ? (
           <div className="text-sm mt-3 note-box">
             <div>
-              <strong>Kiểm toán duyệt vượt thứ tự ưu tiên:</strong> Đã duyệt tại hạng ưu tiên #
-              {registration.application.approval_priority_rank_at_decision ?? '—'}
+              <strong>{t('admin.registrations.detail.priorityAuditTitle')}</strong>{' '}
+              {t('admin.registrations.detail.priorityAuditRank', {
+                rank: registration.application.approval_priority_rank_at_decision ?? '—',
+              })}
             </div>
             {registration.application.approval_override_reason ? (
               <div className="mt-1">
-                <strong>Lý do override ưu tiên duyệt:</strong>{' '}
+                <strong>{t('admin.registrations.detail.priorityAuditReason')}</strong>{' '}
                 {registration.application.approval_override_reason}
               </div>
             ) : null}
@@ -802,37 +846,39 @@ export function AdminRegistrationDetailPage() {
 
       {registration.status !== 'pending' ? (
         <Card>
-          <h2 className="card-subtitle">Kết quả xử lý</h2>
+          <h2 className="card-subtitle">{t('admin.registrations.detail.resultCardTitle')}</h2>
           <div className="flex flex-col gap-2 text-sm">
             <div>
-              <strong>Trạng thái hiện tại:</strong>{' '}
-              {registrationStatusLabel(effectiveStatus, registration.status)}
+              <strong>{t('admin.registrations.detail.currentStatusLabel')}</strong>{' '}
+              {registrationStatusLabel(effectiveStatus, registration.status, locale)}
             </div>
             {confirmedSourceText ? (
               <div>
-                <strong>Sổ cái ghi nhận:</strong> {confirmedSourceText}
+                <strong>{t('admin.registrations.detail.ledgerLabel')}</strong>{' '}
+                {confirmedSourceText}
               </div>
             ) : null}
             {registration.application?.reviewed_by ? (
               <div>
-                <strong>Người duyệt:</strong> {registration.application.reviewed_by.name}
+                <strong>{t('admin.registrations.detail.reviewerLabel')}</strong>{' '}
+                {registration.application.reviewed_by.name}
               </div>
             ) : null}
             {registration.application?.reviewed_at ? (
               <div>
-                <strong>Thời gian xử lý:</strong>{' '}
-                {formatEventDateTime(registration.application.reviewed_at)}
+                <strong>{t('admin.registrations.detail.reviewTimeLabel')}</strong>{' '}
+                {formatEventDateTime(registration.application.reviewed_at, locale)}
               </div>
             ) : null}
             {registration.application?.review_note ? (
               <div className="mt-2">
-                <strong>Ghi chú xét duyệt:</strong>
+                <strong>{t('admin.registrations.detail.reviewNoteLabel')}</strong>
                 <p className="text-muted mt-1 m-0 pre-wrap-break">
                   {registration.application.review_note}
                 </p>
               </div>
             ) : (
-              <div className="text-muted">Không có ghi chú xét duyệt.</div>
+              <div className="text-muted">{t('admin.registrations.detail.noReviewNote')}</div>
             )}
           </div>
         </Card>
@@ -841,19 +887,23 @@ export function AdminRegistrationDetailPage() {
           <Card>
             <div className="flex items-center gap-2 mb-3">
               <CheckCircle2 size={18} />
-              <h2 className="card-subtitle-inline">Phê duyệt đơn tham dự</h2>
+              <h2 className="card-subtitle-inline">
+                {t('admin.registrations.detail.approveCardTitle')}
+              </h2>
             </div>
             <p className="text-xs text-muted mb-3">
               {hasActiveAllocatedExtraSlot
-                ? 'Phê duyệt sẽ tiêu thụ suất bổ sung riêng đã cấp cho ứng viên này, xác nhận chỗ tham dự và cấp vé QR.'
-                : `Phê duyệt sẽ giữ 1 chỗ tham dự thường cho người nộp (${registration.event.seats_remaining} chỗ còn lại) và gửi email xác nhận.`}
+                ? t('admin.registrations.detail.approveExtraHint')
+                : t('admin.registrations.detail.approveGeneralHint', {
+                    remaining: registration.event.seats_remaining,
+                  })}
             </p>
             <div className="flex flex-col gap-3">
               <TextareaField
                 id="approve-review-note"
-                label="Ghi chú phê duyệt (tùy chọn)"
+                label={t('admin.registrations.detail.approveNoteLabel')}
                 rows={4}
-                placeholder="VD: Rất vui được chào đón bạn tham gia sự kiện..."
+                placeholder={t('admin.registrations.detail.approveNotePlaceholder')}
                 value={approveNote}
                 disabled={
                   (!registration.review.can_approve && !canApproveWithPriorityOverride) ||
@@ -861,7 +911,10 @@ export function AdminRegistrationDetailPage() {
                   submitting !== null
                 }
                 error={approveNoteError ?? undefined}
-                hint={`Tối đa ${REVIEW_NOTE_MAX} ký tự (${approveCharCount}/${REVIEW_NOTE_MAX}).`}
+                hint={t('admin.registrations.detail.charsLimitHint', {
+                  max: REVIEW_NOTE_MAX,
+                  count: approveCharCount,
+                })}
                 onChange={(e) => {
                   setApproveNote(e.target.value);
                   if (approveNoteError) setApproveNoteError(null);
@@ -881,7 +934,7 @@ export function AdminRegistrationDetailPage() {
                   loading={submitting === 'approve' && !priorityModalOpen}
                   onClick={handleApprove}
                 >
-                  Phê duyệt đơn
+                  {t('admin.registrations.detail.approveSubmitBtn')}
                 </Button>
                 {canApproveWithPriorityOverride ? (
                   <Button
@@ -889,7 +942,7 @@ export function AdminRegistrationDetailPage() {
                     disabled={submitting !== null}
                     onClick={() => openPriorityModal()}
                   >
-                    Duyệt vượt thứ tự ưu tiên
+                    {t('admin.registrations.detail.overridePriorityBtn')}
                   </Button>
                 ) : null}
               </div>
@@ -899,22 +952,27 @@ export function AdminRegistrationDetailPage() {
           <Card>
             <div className="flex items-center gap-2 mb-3">
               <XCircle size={18} />
-              <h2 className="card-subtitle-inline">Từ chối đơn tham dự</h2>
+              <h2 className="card-subtitle-inline">
+                {t('admin.registrations.detail.rejectCardTitle')}
+              </h2>
             </div>
             <p className="text-xs text-muted mb-3">
-              Vui lòng nêu rõ lý do từ chối để người nộp có thể điều chỉnh nếu muốn nộp lại sau.
+              {t('admin.registrations.detail.rejectCardDesc')}
             </p>
             <div className="flex flex-col gap-3">
               <TextareaField
                 id="reject-review-note"
-                label="Lý do từ chối"
+                label={t('admin.registrations.detail.rejectNoteLabel')}
                 required
                 rows={4}
-                placeholder="VD: Số lượng chỗ cho nhóm chủ đề này đã đủ..."
+                placeholder={t('admin.registrations.detail.rejectNotePlaceholder')}
                 value={rejectNote}
                 disabled={!registration.review.can_reject || submitting !== null}
                 error={rejectNoteError ?? undefined}
-                hint={`Bắt buộc 1-${REVIEW_NOTE_MAX} ký tự (${rejectCharCount}/${REVIEW_NOTE_MAX}).`}
+                hint={t('admin.registrations.detail.charsRequiredHint', {
+                  max: REVIEW_NOTE_MAX,
+                  count: rejectCharCount,
+                })}
                 onChange={(e) => {
                   setRejectNote(e.target.value);
                   if (rejectNoteError) setRejectNoteError(null);
@@ -926,7 +984,7 @@ export function AdminRegistrationDetailPage() {
                 loading={submitting === 'reject'}
                 onClick={handleReject}
               >
-                Từ chối đơn
+                {t('admin.registrations.detail.rejectSubmitBtn')}
               </Button>
             </div>
           </Card>
@@ -935,7 +993,7 @@ export function AdminRegistrationDetailPage() {
 
       <Modal
         open={priorityModalOpen}
-        title="Xác nhận duyệt vượt thứ tự ưu tiên"
+        title={t('admin.registrations.detail.overrideModalTitle')}
         onClose={() => submitting === null && setPriorityModalOpen(false)}
         footer={
           <>
@@ -944,14 +1002,14 @@ export function AdminRegistrationDetailPage() {
               onClick={() => setPriorityModalOpen(false)}
               disabled={submitting !== null}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
               form="detail-priority-override-form"
               loading={submitting === 'approve'}
             >
-              Xác nhận phê duyệt vượt thứ tự
+              {t('admin.registrations.detail.overrideConfirmBtn')}
             </Button>
           </>
         }
@@ -964,33 +1022,38 @@ export function AdminRegistrationDetailPage() {
         >
           {overrideModalError ? <Alert tone="destructive">{overrideModalError}</Alert> : null}
           <Alert tone="warning">
-            Ứng viên <strong>{registration.applicant.name}</strong>
-            {overrideRankHint.rank ? ` đang xếp hạng #${overrideRankHint.rank}` : ''}
-            {overrideRankHint.ahead
-              ? ` (còn ${overrideRankHint.ahead} ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt)`
+            {t('admin.registrations.detail.overrideModalBefore')}{' '}
+            <strong>{registration.applicant.name}</strong>
+            {overrideRankHint.rank
+              ? t('admin.registrations.detail.overrideModalRank', { rank: overrideRankHint.rank })
               : ''}
-            . Lý do duyệt vượt thứ tự sẽ được lưu bất biến vào nhật ký kiểm toán.
+            {overrideRankHint.ahead
+              ? t('admin.registrations.detail.overrideModalAhead', {
+                  ahead: overrideRankHint.ahead,
+                })
+              : ''}
+            {t('admin.registrations.detail.overrideModalAfter')}
           </Alert>
           <TextareaField
             id="detail-priority-override-reason"
-            label="Lý do duyệt vượt thứ tự ưu tiên"
+            label={t('admin.registrations.detail.fifoOverrideLabel')}
             required
             rows={3}
-            placeholder="Nhập lý do duyệt vượt thứ tự ưu tiên (1 đến 500 ký tự)..."
+            placeholder={t('admin.registrations.detail.overridePlaceholder')}
             value={overrideReason}
             onChange={(e) => {
               setOverrideReason(e.target.value);
               if (overrideReasonError) setOverrideReasonError(null);
             }}
             error={overrideReasonError ?? undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự."
+            hint={t('admin.registrations.detail.hint500')}
           />
         </form>
       </Modal>
 
       <Modal
         open={grantModalOpen}
-        title="Cấp suất bổ sung đích danh"
+        title={t('admin.registrations.detail.extraSlotBoxTitle')}
         onClose={() => !grantSubmitting && setGrantModalOpen(false)}
         footer={
           <>
@@ -999,14 +1062,14 @@ export function AdminRegistrationDetailPage() {
               onClick={() => setGrantModalOpen(false)}
               disabled={grantSubmitting}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
               form="detail-grant-extra-form"
               loading={grantSubmitting}
             >
-              Xác nhận cấp suất bổ sung
+              {t('admin.registrations.queue.grantConfirmBtn')}
             </Button>
           </>
         }
@@ -1017,27 +1080,27 @@ export function AdminRegistrationDetailPage() {
           onSubmit={handleGrantExtraSubmit}
           noValidate
         >
-          <Alert tone="info">{EXTRA_SLOT_PENDING_NOTICE}</Alert>
+          <Alert tone="info">{getExtraSlotPendingNotice(locale)}</Alert>
           <TextareaField
             id="detail-grant-extra-reason"
-            label="Lý do cấp suất bổ sung"
+            label={t('admin.registrations.queue.grantReasonLabel')}
             required
             rows={3}
-            placeholder="Nhập lý do cấp suất bổ sung riêng cho ứng viên (1 đến 500 ký tự)..."
+            placeholder={t('admin.registrations.detail.grantPlaceholder')}
             value={grantReason}
             onChange={(e) => {
               setGrantReason(e.target.value);
               if (grantError) setGrantError(null);
             }}
             error={grantError ?? undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự (lưu kiểm toán nội bộ)."
+            hint={t('admin.registrations.detail.grantHintInternal')}
           />
         </form>
       </Modal>
 
       <Modal
         open={revokeModalOpen}
-        title="Thu hồi suất bổ sung đích danh"
+        title={t('admin.registrations.detail.revokeModalTitle')}
         onClose={() => !revokeSubmitting && setRevokeModalOpen(false)}
         footer={
           <>
@@ -1046,7 +1109,7 @@ export function AdminRegistrationDetailPage() {
               onClick={() => setRevokeModalOpen(false)}
               disabled={revokeSubmitting}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
@@ -1054,7 +1117,7 @@ export function AdminRegistrationDetailPage() {
               variant="destructive"
               loading={revokeSubmitting}
             >
-              Xác nhận thu hồi suất
+              {t('admin.registrations.detail.revokeConfirmBtn')}
             </Button>
           </>
         }
@@ -1066,22 +1129,23 @@ export function AdminRegistrationDetailPage() {
           noValidate
         >
           <Alert tone="warning">
-            Thu hồi suất bổ sung sẽ giữ đơn của <strong>{registration.applicant.name}</strong> ở
-            trạng thái chờ duyệt và đưa đơn về tranh sức chứa thường theo mốc nộp gốc.
+            {t('admin.registrations.detail.revokeModalBefore')}{' '}
+            <strong>{registration.applicant.name}</strong>{' '}
+            {t('admin.registrations.detail.revokeModalAfter')}
           </Alert>
           <TextareaField
             id="detail-revoke-extra-reason"
-            label="Lý do thu hồi suất bổ sung"
+            label={t('admin.registrations.detail.revokeReasonLabel')}
             required
             rows={3}
-            placeholder="Nhập lý do thu hồi suất bổ sung (1 đến 500 ký tự)..."
+            placeholder={t('admin.registrations.detail.revokePlaceholder')}
             value={revokeReason}
             onChange={(e) => {
               setRevokeReason(e.target.value);
               if (revokeError) setRevokeError(null);
             }}
             error={revokeError ?? undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự."
+            hint={t('admin.registrations.detail.hint500')}
           />
         </form>
       </Modal>

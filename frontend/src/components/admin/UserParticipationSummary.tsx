@@ -6,6 +6,7 @@ import { Button } from '../ui/Button';
 import { Badge, Card } from '../ui/Card';
 import { EmptyState, LoadingState } from '../ui/Feedback';
 import { Pagination } from '../ui/Pagination';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, apiFetch } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
@@ -25,20 +26,21 @@ export function UserParticipationSummary({
 }: {
   detail: AdminUserDetailView;
 }) {
+  const { t } = useI18n();
   return (
     <Card>
-      <h2 className="section-title">Hoạt động tham gia sự kiện</h2>
+      <h2 className="section-title">{t('admin.users.participationSummary.summaryTitle')}</h2>
       <div className="grid-3">
         <div className="stat-card stat-card-compact">
-          <div className="stat-label">Đăng ký tham dự</div>
+          <div className="stat-label">{t('admin.users.participationSummary.regLabel')}</div>
           <div className="stat-value">{detail.registration_count}</div>
         </div>
         <div className="stat-card stat-card-compact">
-          <div className="stat-label">Đơn chờ duyệt</div>
+          <div className="stat-label">{t('admin.users.participationSummary.pendingLabel')}</div>
           <div className="stat-value">{detail.pending_application_count ?? 0}</div>
         </div>
         <div className="stat-card stat-card-compact">
-          <div className="stat-label">Đề xuất diễn giả</div>
+          <div className="stat-label">{t('admin.users.participationSummary.speakerLabel')}</div>
           <div className="stat-value">{detail.speaker_submission_count ?? 0}</div>
         </div>
       </div>
@@ -53,6 +55,7 @@ export function UserAttendanceHistoryCard({
   userId: string;
   detail: AdminUserDetailView;
 }) {
+  const { t } = useI18n();
   const [attendanceOutcome, setAttendanceOutcome] =
     useState<UserAttendanceOutcomeFilter>('all');
   const [attendancePage, setAttendancePage] = useState(1);
@@ -115,15 +118,16 @@ export function UserAttendanceHistoryCard({
     <Card>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="section-title mb-1">Lịch sử điểm danh &amp; Mức độ tham dự</h2>
+          <h2 className="section-title mb-1">
+            {t('admin.users.participationSummary.attendanceTitle')}
+          </h2>
           <p className="text-xs text-subtle m-0">
-            Chỉ tính các sự kiện đã hoàn tất có tổ chức quét vé check-in và người dùng giữ suất đã
-            duyệt mà không hủy trước hạn.
+            {t('admin.users.participationSummary.attendanceHint')}
           </p>
         </div>
         {detail.attendance_summary?.last_checked_in_at ? (
           <span className="text-xs text-muted tabular-nums">
-            Check-in gần nhất:{' '}
+            {t('admin.users.participationSummary.lastCheckIn')}{' '}
             {formatEventDateTime(detail.attendance_summary.last_checked_in_at)}
           </span>
         ) : null}
@@ -131,19 +135,23 @@ export function UserAttendanceHistoryCard({
 
       <div className="grid-3 mt-4">
         <div className="stat-card stat-card-compact">
-          <div className="stat-label">Đã check-in (Người tham dự)</div>
+          <div className="stat-label">
+            {t('admin.users.participationSummary.checkedInAttendee')}
+          </div>
           <div className="stat-value">
             {detail.attendance_summary?.checked_in_attendee_count ?? 0}
           </div>
         </div>
         <div className="stat-card stat-card-compact">
-          <div className="stat-label">Đã check-in (Diễn giả)</div>
+          <div className="stat-label">
+            {t('admin.users.participationSummary.checkedInSpeaker')}
+          </div>
           <div className="stat-value">
             {detail.attendance_summary?.checked_in_speaker_count ?? 0}
           </div>
         </div>
         <div className="stat-card stat-card-compact">
-          <div className="stat-label">Vắng mặt không hủy (No-show)</div>
+          <div className="stat-label">{t('admin.users.participationSummary.noShowLabel')}</div>
           <div className="stat-value">
             {detail.attendance_summary?.no_show_count ?? 0} /{' '}
             {detail.attendance_summary?.tracked_completed_registered_count ?? 0}
@@ -153,7 +161,7 @@ export function UserAttendanceHistoryCard({
 
       <div className="flex flex-wrap items-center justify-between gap-3 mt-5 mb-3">
         <select
-          aria-label="Lọc kết quả điểm danh"
+          aria-label={t('admin.users.participationSummary.filterOutcomeAria')}
           className="select select-inline"
           value={attendanceOutcome}
           onChange={(e) => {
@@ -161,14 +169,16 @@ export function UserAttendanceHistoryCard({
             setAttendancePage(1);
           }}
         >
-          <option value="all">Tất cả</option>
-          <option value="checked_in">Đã check-in</option>
-          <option value="no_show">Vắng mặt (No-show)</option>
+          <option value="all">{t('common.all')}</option>
+          <option value="checked_in">{t('admin.users.participationSummary.outcomeCheckedIn')}</option>
+          <option value="no_show">{t('admin.users.participationSummary.outcomeNoShow')}</option>
         </select>
 
         {attendanceList ? (
           <span className="text-xs text-muted tabular-nums">
-            {attendanceList.meta.total_items} bản ghi
+            {t('admin.users.participationSummary.recordCount', {
+              count: attendanceList.meta.total_items,
+            })}
           </span>
         ) : null}
       </div>
@@ -178,29 +188,29 @@ export function UserAttendanceHistoryCard({
           tone="destructive"
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadAttendance()}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           }
         >
           {attendanceError}
         </Alert>
       ) : attendanceLoading && !attendanceList ? (
-        <LoadingState label="Đang tải lịch sử điểm danh..." />
+        <LoadingState label={t('admin.users.participationSummary.loadingAttendance')} />
       ) : !attendanceList || attendanceList.data.length === 0 ? (
         <EmptyState
-          title="Chưa có lịch sử điểm danh trong mục này"
-          description="Các lượt check-in hoặc vắng mặt thuộc sự kiện đã vận hành quét vé sẽ hiển thị tại đây."
+          title={t('admin.users.participationSummary.emptyTitleAttendance')}
+          description={t('admin.users.participationSummary.emptyDescAttendance')}
         />
       ) : (
         <div className="flex flex-col gap-4">
-          <div className="table-wrap">
-            <table className="table">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.userAttendance')}>
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
-                  <th>Sự kiện</th>
-                  <th>Vai trò</th>
-                  <th>Kết quả</th>
-                  <th>Thời gian check-in</th>
+                  <th scope="col">{t('tables.cols.event')}</th>
+                  <th scope="col">{t('tables.cols.role')}</th>
+                  <th scope="col">{t('tables.cols.outcome')}</th>
+                  <th scope="col">{t('tables.cols.checkInTime')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -208,7 +218,7 @@ export function UserAttendanceHistoryCard({
                   const methodLabel = formatCheckInMethodLabel(row.check_in_method);
                   return (
                     <tr key={row.participation_id}>
-                      <td>
+                      <td data-label={t('tables.cols.event')}>
                         <Link
                           to={`/admin/events/${row.event.id}`}
                           className="font-medium link-underline"
@@ -220,28 +230,30 @@ export function UserAttendanceHistoryCard({
                           {eventStatusLabel(row.event.status)}
                         </div>
                       </td>
-                      <td>
-                        {row.participation_type === 'speaker' ? 'Diễn giả' : 'Người tham dự'}
+                      <td data-label={t('tables.cols.role')}>
+                        {row.participation_type === 'speaker'
+                          ? t('admin.users.participationSummary.roleSpeaker')
+                          : t('admin.users.participationSummary.roleAttendee')}
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.outcome')}>
                         {row.outcome === 'checked_in' ? (
                           <Badge tone="ink">
                             <CheckCircle2 size={12} aria-hidden="true" />
-                            <span>Đã check-in</span>
+                            <span>{t('admin.users.participationSummary.outcomeCheckedIn')}</span>
                           </Badge>
                         ) : (
                           <Badge tone="outline" className="badge-warning">
                             <AlertTriangle size={12} aria-hidden="true" />
-                            <span>Vắng mặt (No-show)</span>
+                            <span>{t('admin.users.participationSummary.outcomeNoShow')}</span>
                           </Badge>
                         )}
                       </td>
-                      <td className="text-xs text-muted tabular-nums">
+                      <td data-label={t('tables.cols.checkInTime')} className="text-xs text-muted tabular-nums">
                         {row.checked_in_at
                           ? `${formatEventDateTime(row.checked_in_at)}${
                               methodLabel ? ` · ${methodLabel}` : ''
                             }`
-                          : '—'}
+                          : t('common.emptyDash')}
                       </td>
                     </tr>
                   );

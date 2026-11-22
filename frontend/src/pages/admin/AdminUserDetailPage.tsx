@@ -37,6 +37,7 @@ import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { countChars } from '../../lib/validation';
+import { useI18n } from '../../i18n/I18nContext';
 import type {
   AdminEmailOwnershipSettingsView,
   AdminUserDetailView,
@@ -47,13 +48,18 @@ import type {
 
 export function AdminUserDetailPage() {
   const { userId } = useParams<{ userId: string }>();
+  const { locale, t } = useI18n();
   const { user: currentUser, refreshUser } = useAuth();
 
   const [detail, setDetail] = useState<AdminUserDetailView | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  useDocumentTitle(detail ? `Người dùng: ${detail.name}` : 'Chi tiết người dùng');
+  useDocumentTitle(
+    detail
+      ? t('routes.adminUserDetailPrefix', { name: detail.name })
+      : t('admin.users.detail.titleFallback'),
+  );
 
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -166,10 +172,16 @@ export function AdminUserDetailPage() {
       mutationSeqRef.current += 1;
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
       setActionSuccess(
-        `Đã đổi vai trò của ${updated.name} thành ${updated.role === 'admin' ? 'Admin' : 'User'}.`,
+        t('admin.users.detail.roleChangedMsg', {
+          name: updated.name,
+          role:
+            updated.role === 'admin'
+              ? t('admin.users.list.compactRoleAdmin')
+              : t('admin.users.list.compactRoleUser'),
+        }),
       );
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setRoleBusy(false);
     }
@@ -233,14 +245,16 @@ export function AdminUserDetailPage() {
           : null,
       );
       setVerifyOpen(false);
-      setActionSuccess(`Đã xác minh tài khoản cho ${result.name} (${result.email}).`);
+      setActionSuccess(
+        t('admin.users.detail.verifiedSuccessMsg', { name: result.name, email: result.email }),
+      );
       window.setTimeout(() => {
         headingRef.current?.focus();
       }, 0);
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setVerifyOpen(false);
-        setActionError(getFriendlyErrorMessage(err));
+        setActionError(getFriendlyErrorMessage(err, locale));
         await refreshUser?.().catch(() => {});
         void loadDetail();
         window.setTimeout(() => {
@@ -248,11 +262,11 @@ export function AdminUserDetailPage() {
         }, 0);
         return;
       }
-      const fieldErrors = extractFieldErrors(err);
+      const fieldErrors = extractFieldErrors(err, locale);
       if (fieldErrors.reason) {
         setVerifyReasonError(fieldErrors.reason);
       }
-      setVerifySubmitError(getFriendlyErrorMessage(err));
+      setVerifySubmitError(getFriendlyErrorMessage(err, locale));
     } finally {
       setVerifyBusy(false);
     }
@@ -262,15 +276,15 @@ export function AdminUserDetailPage() {
     if (!detail) return;
     const trimmed = suspendReason.trim();
     if (!trimmed) {
-      setSuspendReasonError('Vui lòng nhập lý do khóa tài khoản.');
+      setSuspendReasonError(t('admin.users.detail.suspendReasonRequired'));
       return;
     }
     if (suspendReason.includes('\0')) {
-      setSuspendReasonError('Lý do chứa ký tự không hợp lệ.');
+      setSuspendReasonError(t('admin.users.detail.suspendReasonNullChar'));
       return;
     }
     if (countChars(trimmed) > 1000) {
-      setSuspendReasonError('Lý do khóa tài khoản tối đa 1000 ký tự.');
+      setSuspendReasonError(t('admin.users.detail.suspendReasonMax'));
       return;
     }
 
@@ -290,9 +304,9 @@ export function AdminUserDetailPage() {
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
       setSuspendOpen(false);
       setSuspendReason('');
-      setActionSuccess(`Đã tạm khóa tài khoản ${updated.name}.`);
+      setActionSuccess(t('admin.users.detail.suspendSuccess', { name: updated.name }));
     } catch (err) {
-      setSuspendReasonError(getFriendlyErrorMessage(err));
+      setSuspendReasonError(getFriendlyErrorMessage(err, locale));
     } finally {
       setStatusBusy(false);
     }
@@ -312,16 +326,16 @@ export function AdminUserDetailPage() {
       );
       mutationSeqRef.current += 1;
       setDetail((prev) => (prev ? { ...prev, ...updated } : null));
-      setActionSuccess(`Đã mở khóa tài khoản ${updated.name}.`);
+      setActionSuccess(t('admin.users.detail.reactivateSuccess', { name: updated.name }));
     } catch (err) {
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setStatusBusy(false);
     }
   };
 
   if (loading && !detail) {
-    return <LoadingState label="Đang tải chi tiết tài khoản..." />;
+    return <LoadingState label={t('admin.users.detail.loadingExact')} />;
   }
 
   if (loadError) {
@@ -329,14 +343,14 @@ export function AdminUserDetailPage() {
       <div className="flex flex-col gap-4">
         <Link to="/admin/users" className="btn btn-outline btn-sm w-fit">
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Quay lại danh sách người dùng</span>
+          <span>{t('admin.users.detail.backLongLink')}</span>
         </Link>
         <Alert
           tone="destructive"
-          title="Không tải được chi tiết tài khoản"
+          title={t('admin.users.detail.loadErrorTitle')}
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadDetail()}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           }
         >
@@ -347,7 +361,7 @@ export function AdminUserDetailPage() {
   }
 
   if (!detail) {
-    return <EmptyState title="Không tìm thấy người dùng" />;
+    return <EmptyState title={t('admin.users.detail.notFoundTitle')} />;
   }
 
   const isSelf = currentUser?.id === detail.id;
@@ -368,7 +382,7 @@ export function AdminUserDetailPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Link to="/admin/users" className="btn btn-outline btn-sm">
           <ArrowLeft size={14} aria-hidden="true" />
-          <span>Quay lại danh sách người dùng</span>
+          <span>{t('admin.users.detail.backLongLink')}</span>
         </Link>
         <div className="flex flex-wrap items-center gap-2">
           <Link
@@ -376,7 +390,7 @@ export function AdminUserDetailPage() {
             className="btn btn-outline btn-sm"
           >
             <ScrollText size={14} aria-hidden="true" />
-            <span>Xem nhật ký quản trị</span>
+            <span>{t('admin.users.detail.auditLogsBtn')}</span>
           </Link>
           <Button
             variant="outline"
@@ -384,7 +398,7 @@ export function AdminUserDetailPage() {
             onClick={() => setManualEmailOpen(true)}
           >
             <MailPlus size={14} aria-hidden="true" />
-            <span>Gửi email thủ công</span>
+            <span>{t('admin.users.detail.manualEmailBtn')}</span>
           </Button>
           {canVerifyManually ? (
             <Button
@@ -393,7 +407,7 @@ export function AdminUserDetailPage() {
               onClick={(e) => openVerifyModal(e.currentTarget)}
             >
               <ShieldCheck size={15} aria-hidden="true" />
-              <span>Xác minh tài khoản</span>
+              <span>{t('admin.users.detail.verifyBtn')}</span>
             </Button>
           ) : null}
         </div>
@@ -421,12 +435,17 @@ export function AdminUserDetailPage() {
                 >
                   {detail.name}
                 </h1>
-                {isSelf ? <Badge tone="neutral">Bạn</Badge> : null}
+                {isSelf ? <Badge tone="neutral">{t('admin.users.detail.selfBadgeShort')}</Badge> : null}
               </div>
               <div className="text-sm text-muted">{detail.email}</div>
               <div className="flex flex-wrap items-center gap-2">
                 <Badge tone={detail.role === 'admin' ? 'ink' : 'neutral'}>
-                  Vai trò: {detail.role === 'admin' ? 'Admin' : 'User'}
+                  {t('admin.users.detail.roleBadgePrefix', {
+                    role:
+                      detail.role === 'admin'
+                        ? t('admin.users.list.compactRoleAdmin')
+                        : t('admin.users.list.compactRoleUser'),
+                  })}
                 </Badge>
                 <Badge
                   tone={
@@ -446,10 +465,10 @@ export function AdminUserDetailPage() {
                   )}
                   <span>
                     {detail.status === 'active'
-                      ? 'Đang hoạt động'
+                      ? t('admin.users.detail.statusActiveFull')
                       : detail.status === 'deactivated'
-                        ? 'Đã đóng'
-                        : 'Tạm khóa'}
+                        ? t('admin.users.detail.statusDeactivated')
+                        : t('admin.users.detail.statusSuspended')}
                   </span>
                 </Badge>
                 <Badge tone={verified ? 'ink' : 'neutral'}>
@@ -458,7 +477,11 @@ export function AdminUserDetailPage() {
                   ) : (
                     <ShieldAlert size={13} aria-hidden="true" />
                   )}
-                  <span>{verified ? 'Đã xác minh tài khoản' : 'Chưa xác minh tài khoản'}</span>
+                  <span>
+                    {verified
+                      ? t('admin.users.detail.verifiedBadgeFull')
+                      : t('admin.users.detail.unverifiedBadgeFull')}
+                  </span>
                 </Badge>
                 <Badge tone={ownershipProven ? 'ink' : 'outline'}>
                   {ownershipProven ? (
@@ -468,47 +491,55 @@ export function AdminUserDetailPage() {
                   )}
                   <span>
                     {ownershipProven
-                      ? 'Đã chứng minh sở hữu hộp thư'
-                      : 'Chưa chứng minh sở hữu hộp thư'}
+                      ? t('admin.users.detail.ownershipProvenFull')
+                      : t('admin.users.detail.ownershipUnprovenFull')}
                   </span>
                 </Badge>
               </div>
               <div className="flex flex-wrap gap-4 text-xs text-muted tabular-nums mt-1">
-                <span>Ngày tạo: {formatEventDateTime(detail.created_at)}</span>
                 <span>
-                  Đăng nhập gần nhất:{' '}
-                  {detail.last_login_at ? formatEventDateTime(detail.last_login_at) : 'Chưa từng đăng nhập'}
+                  {t('admin.users.detail.createdAtLine', {
+                    time: formatEventDateTime(detail.created_at, locale),
+                  })}
+                </span>
+                <span>
+                  {t('admin.users.detail.lastLoginLabel')}{' '}
+                  {detail.last_login_at
+                    ? formatEventDateTime(detail.last_login_at, locale)
+                    : t('admin.users.detail.neverLoggedIn')}
                 </span>
               </div>
-              <div className="text-xs text-subtle">
-                Ảnh đại diện chỉ hiển thị để đối chiếu; quản trị viên không thể chỉnh sửa hoặc xóa ảnh
-                đại diện của người khác.
-              </div>
+              <div className="text-xs text-subtle">{t('admin.users.detail.avatarAdminNotice')}</div>
             </div>
           </div>
         </div>
       </Card>
 
       {detail.status === 'deactivated' ? (
-        <Alert tone="info" title="Tài khoản đã được chủ sở hữu tự đóng vĩnh viễn">
+        <Alert tone="info" title={t('admin.users.detail.deactivatedBannerTitle')}>
           <div>
-            {detail.status_reason ? `Lý do: ${detail.status_reason}` : 'Không có ghi chú lý do.'}
+            {detail.status_reason
+              ? t('admin.users.detail.reasonPrefix', { reason: detail.status_reason })
+              : t('admin.users.detail.noReasonNote')}
           </div>
           {detail.deactivated_at || detail.status_changed_at ? (
             <div className="text-xs mt-1 tabular-nums">
-              Thời điểm đóng:{' '}
-              {formatEventDateTime(detail.deactivated_at || detail.status_changed_at)}
+              {t('admin.users.detail.closedAtLabel')}{' '}
+              {formatEventDateTime(detail.deactivated_at || detail.status_changed_at, locale)}
             </div>
           ) : null}
         </Alert>
       ) : detail.status === 'suspended' ? (
-        <Alert tone="destructive" title="Tài khoản đang bị tạm khóa">
+        <Alert tone="destructive" title={t('admin.users.detail.suspendedBannerTitle')}>
           <div>
-            {detail.status_reason ? `Lý do: ${detail.status_reason}` : 'Không có ghi chú lý do.'}
+            {detail.status_reason
+              ? t('admin.users.detail.reasonPrefix', { reason: detail.status_reason })
+              : t('admin.users.detail.noReasonNote')}
           </div>
           {detail.status_changed_at ? (
             <div className="text-xs mt-1 tabular-nums">
-              Cập nhật lúc: {formatEventDateTime(detail.status_changed_at)}
+              {t('admin.users.detail.updatedAtLabel')}{' '}
+              {formatEventDateTime(detail.status_changed_at, locale)}
             </div>
           ) : null}
         </Alert>

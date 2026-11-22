@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Mic, Ticket } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import { CancelRegistrationModal } from '../../components/participations/CancelRegistrationModal';
 import {
   RegistrationsTab,
@@ -24,12 +25,13 @@ export function MyParticipationsPage({
 }: {
   defaultTab?: 'registrations' | 'submissions';
 }) {
+  const { t } = useI18n();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab =
     (searchParams.get('tab') as 'registrations' | 'submissions' | null) || defaultTab;
 
   useDocumentTitle(
-    activeTab === 'submissions' ? 'Đề xuất diễn giả của tôi' : 'Tham gia của tôi',
+    activeTab === 'submissions' ? t('routes.mySubmissionsTab') : t('routes.myParticipations'),
   );
 
   // Attendee registrations filters & state
@@ -208,10 +210,10 @@ export function MyParticipationsPage({
       setCancelTarget(null);
       setRegSuccess(
         wasWaitlisted
-          ? 'Đã rời danh sách chờ.'
+          ? t('me.participations.leftWaitlistMsg')
           : res.registered_at
-            ? 'Đã hủy đăng ký tham dự sự kiện.'
-            : 'Đã rút đơn đăng ký tham dự.',
+            ? t('me.participations.cancelledRegMsg')
+            : t('me.participations.withdrawnRegMsg'),
       );
       await loadRegistrations();
     } catch (err) {
@@ -233,17 +235,17 @@ export function MyParticipationsPage({
     <div className="flex flex-col gap-6">
       <div className="page-header mb-0">
         <div>
-          <h1 className="page-title">Tham gia của tôi</h1>
+          <h1 className="page-title">{t('me.participations.pageTitle')}</h1>
           <p className="page-subtitle">
-            Theo dõi lịch sử đơn đăng ký tham dự, kết quả xét duyệt và đề xuất diễn giả bạn đã gửi.
+            {t('me.participations.pageSubtitle')}
           </p>
         </div>
         <Link to="/events" className="btn btn-primary">
-          Khám phá sự kiện mới
+          {t('me.participations.exploreBtn')}
         </Link>
       </div>
 
-      <div className="tabs" role="tablist" aria-label="Loại hình tham gia">
+      <div className="tabs" role="tablist" aria-label={t('me.participations.tablistAria')}>
         <button
           type="button"
           role="tab"
@@ -253,7 +255,7 @@ export function MyParticipationsPage({
         >
           <span className="flex items-center gap-2">
             <Ticket size={14} />
-            Đăng ký tham dự ({regs?.meta.total_items ?? 0})
+            {t('me.participations.tabRegistrations', { count: regs?.meta.total_items ?? 0 })}
           </span>
         </button>
         <button
@@ -265,7 +267,7 @@ export function MyParticipationsPage({
         >
           <span className="flex items-center gap-2">
             <Mic size={14} />
-            Đề xuất diễn giả ({subs?.meta.total_items ?? 0})
+            {t('me.participations.tabSubmissions', { count: subs?.meta.total_items ?? 0 })}
           </span>
         </button>
       </div>

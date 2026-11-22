@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { fetchDraftBannerBlobUrl } from '../../lib/api';
 import type { EventBannerView, EventStatus } from '../../types/api';
 
@@ -31,9 +32,11 @@ export function EventBannerImage({
   rounded = false,
   priority = 'default',
   showPlaceholder = false,
-  placeholderLabel = 'Chưa có ảnh bìa sự kiện',
+  placeholderLabel,
   className = '',
 }: EventBannerImageProps) {
+  const { t } = useI18n();
+  const resolvedPlaceholder = placeholderLabel ?? t('pub.banner.noBanner');
   const bannerUrl = banner?.url ?? null;
   const requiresAuthFetch = Boolean(bannerUrl && eventStatus === 'draft');
 
@@ -94,7 +97,7 @@ export function EventBannerImage({
     if (!showPlaceholder) return null;
     return (
       <div className={frameClass}>
-        <div className="event-banner-placeholder">{placeholderLabel}</div>
+        <div className="event-banner-placeholder">{resolvedPlaceholder}</div>
       </div>
     );
   }
@@ -108,8 +111,8 @@ export function EventBannerImage({
   if (!resolvedSrc) {
     const label =
       requiresAuthFetch && failedDraftUrl === bannerUrl
-        ? 'Không thể tải ảnh bìa bản nháp'
-        : 'Đang tải ảnh bìa sự kiện...';
+        ? t('pub.banner.draftFailed')
+        : t('pub.banner.draftLoading');
     return (
       <div className={frameClass}>
         <div className="event-banner-placeholder">{label}</div>
@@ -120,7 +123,7 @@ export function EventBannerImage({
   if (failedImgSrc === resolvedSrc) {
     return (
       <div className={frameClass}>
-        <div className="event-banner-placeholder">Ảnh bìa sự kiện hiện không khả dụng</div>
+        <div className="event-banner-placeholder">{t('pub.banner.unavailable')}</div>
       </div>
     );
   }
@@ -133,7 +136,7 @@ export function EventBannerImage({
       <img
         className="event-banner-img"
         src={resolvedSrc}
-        alt={`Ảnh bìa sự kiện ${eventTitle}`}
+        alt={t('pub.banner.alt', { title: eventTitle })}
         width={width}
         height={height}
         {...(priority === 'high'

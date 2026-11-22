@@ -1,4 +1,5 @@
 import { Loader2, Trash2, UploadCloud, XCircle } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import { formatEventDateTime, formatFileSize } from '../../lib/format';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -8,6 +9,7 @@ import { useAvatarUploadReconciler } from './useAvatarUploadReconciler';
 
 /** Renders the profile avatar preview, validation, upload progress, and recovery controls. */
 export function AvatarEditor() {
+  const { t } = useI18n();
   const {
     user,
     inputRef,
@@ -41,11 +43,11 @@ export function AvatarEditor() {
     <Card>
       <div className="flex items-start justify-between gap-4 flex-wrap">
         <div>
-          <h2 className="section-title" style={{ marginBottom: 4 }}>
-            Ảnh đại diện
+          <h2 className="section-title heading-compact">
+            {t('me.avatar.title')}
           </h2>
-          <p id="avatar-file-hint" className="text-sm text-subtle" style={{ margin: 0 }}>
-            JPEG, PNG hoặc WebP · tối đa 2 MiB · 32–4096 px · ảnh tĩnh
+          <p id="avatar-file-hint" className="text-sm text-subtle m-0">
+            {t('me.avatar.hint')}
           </p>
         </div>
       </div>
@@ -77,18 +79,21 @@ export function AvatarEditor() {
           previewUrl={localPreviewUrl}
         />
 
-        <div className="flex-col gap-3" style={{ flex: '1 1 260px', minWidth: 0 }}>
+        <div className="flex-col gap-3 flex-1-min-260">
           {user.avatar && !selectedFile ? (
             <div className="text-xs text-subtle tabular-nums">
-              Ảnh hiện tại: WebP · {user.avatar.width}×{user.avatar.height} px ·{' '}
-              {formatFileSize(user.avatar.size_bytes)} · Cập nhật{' '}
-              {formatEventDateTime(user.avatar.updated_at)}
+              {t('me.avatar.currentMeta', {
+                width: user.avatar.width,
+                height: user.avatar.height,
+                size: formatFileSize(user.avatar.size_bytes),
+                time: formatEventDateTime(user.avatar.updated_at),
+              })}
             </div>
           ) : null}
 
           <div className="field">
             <label htmlFor="avatar-file-input" className="field-label">
-              {user.avatar ? 'Thay ảnh' : 'Chọn ảnh'}
+              {user.avatar ? t('me.avatar.changeLabel') : t('me.avatar.chooseLabel')}
             </label>
             <input
               ref={inputRef}
@@ -98,15 +103,14 @@ export function AvatarEditor() {
               disabled={isBusy || blockedByReconciliation}
               aria-describedby={describedByIds.join(' ')}
               aria-invalid={Boolean(errorMsg) || undefined}
-              className="input"
-              style={{ maxWidth: 420, padding: '8px 12px' }}
+              className="input file-input-compact"
               onChange={(e) => handleFileSelect(e.target.files)}
             />
           </div>
 
           {selectedFile ? (
             <div className="text-xs text-muted tabular-nums">
-              Đã chọn: <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
+              {t('me.avatar.selectedPrefix')} <strong>{selectedFile.name}</strong> ({formatFileSize(selectedFile.size)})
             </div>
           ) : null}
 
@@ -121,7 +125,7 @@ export function AvatarEditor() {
                   onClick={() => void handleSaveUpload()}
                 >
                   <UploadCloud size={15} aria-hidden="true" />
-                  {phase === 'conflict_412' ? 'Xác nhận lưu ảnh' : 'Lưu ảnh'}
+                  {phase === 'conflict_412' ? t('me.avatar.confirmSaveBtn') : t('me.avatar.saveBtn')}
                 </Button>
                 <Button
                   variant="secondary"
@@ -132,7 +136,7 @@ export function AvatarEditor() {
                   onClick={handleCancelClick}
                 >
                   <XCircle size={15} aria-hidden="true" />
-                  Hủy
+                  {t('common.cancel')}
                 </Button>
               </>
             ) : null}
@@ -146,7 +150,7 @@ export function AvatarEditor() {
                 onClick={() => void handleRemoveAvatar()}
               >
                 <Trash2 size={14} aria-hidden="true" />
-                {phase === 'conflict_412' ? 'Xác nhận xóa ảnh' : 'Xóa ảnh'}
+                {phase === 'conflict_412' ? t('me.avatar.confirmRemoveBtn') : t('me.avatar.removeBtn')}
               </Button>
             ) : null}
           </div>
@@ -159,9 +163,7 @@ export function AvatarEditor() {
                   <span>{statusText}</span>
                 </div>
                 {phase === 'uploading' || phase === 'processing' ? (
-                  <div className="progress-track" aria-hidden="true">
-                    <div className="progress-fill" style={{ width: `${progress}%` }} />
-                  </div>
+                  <progress className="progress-native" value={progress} max={100} aria-hidden="true" />
                 ) : null}
               </div>
             ) : null}

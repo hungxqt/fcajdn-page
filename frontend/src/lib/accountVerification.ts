@@ -1,9 +1,14 @@
 import { countChars } from './validation';
+import { getCurrentLocale, translate } from '../i18n/localeStore';
 import type { AccountVerificationMethod, AdminUserView } from '../types/api';
 
 export const VERIFY_REASON_MAX = 1000;
 export const VERIFY_ACCOUNT_NOTICE =
   'Admin xác minh tài khoản; không chứng minh sở hữu hộp thư; không duyệt đăng ký sự kiện.';
+
+export function getVerifyAccountNotice(): string {
+  return translate(getCurrentLocale(), 'accountVerification.shortNotice');
+}
 
 export function isAccountVerified(
   user: Pick<AdminUserView, 'email_verified'> & Partial<Pick<AdminUserView, 'verification'>>,
@@ -27,35 +32,38 @@ export function formatVerificationMethodLabel(
   method: AccountVerificationMethod | string | null | undefined,
   verified: boolean,
 ): string {
-  if (!verified) return 'Chưa xác minh';
-  if (method === 'email_link') return 'Qua liên kết email';
-  if (method === 'admin_manual') return 'Thủ công bởi Admin';
-  if (method == null) return 'Không rõ (dữ liệu trước revision)';
+  const loc = getCurrentLocale();
+  if (!verified) return translate(loc, 'accountVerification.methodUnverified');
+  if (method === 'email_link') return translate(loc, 'accountVerification.methodEmailLink');
+  if (method === 'admin_manual') return translate(loc, 'accountVerification.methodAdminManual');
+  if (method == null) return translate(loc, 'accountVerification.methodUnknown');
   return method;
 }
 
 export function formatAuditSourceLabel(source: string): string {
+  const loc = getCurrentLocale();
   switch (source) {
     case 'verify_email':
-      return 'Xác minh email ban đầu (verify_email)';
+      return translate(loc, 'accountVerification.auditSources.verify_email');
     case 'establish_email_ownership':
-      return 'Chứng minh sở hữu hộp thư (establish_email_ownership)';
+      return translate(loc, 'accountVerification.auditSources.establish_email_ownership');
     case 'email_change':
-      return 'Đổi email đã xác minh (email_change)';
+      return translate(loc, 'accountVerification.auditSources.email_change');
     case 'admin_manual':
-      return 'Admin xác minh thủ công (admin_manual)';
+      return translate(loc, 'accountVerification.auditSources.admin_manual');
     default:
       return source;
   }
 }
 
 export function validateVerifyReason(reason: string): string | null {
+  const loc = getCurrentLocale();
   if (reason.includes('\0')) {
-    return 'Lý do chứa ký tự không hợp lệ.';
+    return translate(loc, 'accountVerification.invalidChars');
   }
   const len = countChars(reason.trim());
   if (len > VERIFY_REASON_MAX) {
-    return `Lý do xác minh tối đa ${VERIFY_REASON_MAX} ký tự.`;
+    return translate(loc, 'accountVerification.reasonMaxError', { max: VERIFY_REASON_MAX });
   }
   return null;
 }

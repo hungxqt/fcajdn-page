@@ -1,6 +1,7 @@
 import { Button } from '../ui/Button';
 import { TextareaField } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
+import { useI18n } from '../../i18n/I18nContext';
 import type { EventView } from '../../types/api';
 
 export function AdminEventLifecycleModals({
@@ -32,49 +33,51 @@ export function AdminEventLifecycleModals({
   onCloseDelete: () => void;
   onConfirmDelete: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <>
       <Modal
         open={publishOpen}
-        title="Công bố sự kiện"
+        title={t('admin.events.lifecycle.publishTitle')}
         onClose={() => !busyAction && onClosePublish()}
         footer={
           <>
             <Button variant="secondary" onClick={onClosePublish} disabled={busyAction}>
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button loading={busyAction} onClick={onConfirmPublish}>
-              Xác nhận công bố
+              {t('admin.events.lifecycle.publishConfirm')}
             </Button>
           </>
         }
       >
         <p className="text-muted m-0">
-          Sau khi công bố <strong>{event.title}</strong>, sự kiện sẽ hiển thị công khai và hệ thống
-          sẽ gửi email thông báo tới người dùng đã đăng ký nhận tin.
+          {t('admin.events.lifecycle.publishBodyBefore')}
+          <strong>{event.title}</strong>
+          {t('admin.events.lifecycle.publishBodyAfter')}
         </p>
       </Modal>
 
       <Modal
         open={cancelOpen}
-        title="Hủy sự kiện"
+        title={t('admin.events.lifecycle.cancelTitle')}
         onClose={() => !busyAction && onCloseCancel()}
         footer={
           <>
             <Button variant="secondary" onClick={onCloseCancel} disabled={busyAction}>
-              Quay lại
+              {t('admin.events.lifecycle.cancelBack')}
             </Button>
             <Button variant="destructive" loading={busyAction} onClick={onConfirmCancel}>
-              Xác nhận hủy sự kiện
+              {t('admin.events.lifecycle.cancelConfirm')}
             </Button>
           </>
         }
       >
         <TextareaField
           id="cancel-event-reason"
-          label="Lý do hủy sự kiện"
+          label={t('admin.events.lifecycle.cancelReasonLabel')}
           required
-          placeholder="Nhập lý do hiển thị cho người tham dự và diễn giả..."
+          placeholder={t('admin.events.lifecycle.cancelReasonPlaceholder')}
           value={cancelReason}
           onChange={(e) => onCancelReasonChange(e.target.value)}
         />
@@ -82,22 +85,23 @@ export function AdminEventLifecycleModals({
 
       <Modal
         open={deleteOpen}
-        title="Xóa bản nháp sự kiện"
+        title={t('admin.events.lifecycle.deleteTitle')}
         onClose={() => !busyAction && onCloseDelete()}
         footer={
           <>
             <Button variant="secondary" onClick={onCloseDelete} disabled={busyAction}>
-              Giữ lại
+              {t('admin.events.lifecycle.deleteKeep')}
             </Button>
             <Button variant="destructive" loading={busyAction} onClick={onConfirmDelete}>
-              Xóa vĩnh viễn
+              {t('admin.events.lifecycle.deleteConfirm')}
             </Button>
           </>
         }
       >
         <p className="text-muted m-0">
-          Bạn có chắc chắn muốn xóa bản nháp <strong>{event.title}</strong>? Thao tác này không thể
-          hoàn tác.
+          {t('admin.events.lifecycle.deleteBodyBefore')}
+          <strong>{event.title}</strong>
+          {t('admin.events.lifecycle.deleteBodyAfter')}
         </p>
       </Modal>
     </>

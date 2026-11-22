@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { Button } from './Button';
+import { useI18n } from '../../i18n/I18nContext';
 import type { PageMeta } from '../../types/api';
+import { Button } from './Button';
 
 export function Pagination({
   meta,
@@ -9,14 +10,19 @@ export function Pagination({
   meta: PageMeta;
   onPageChange: (nextPage: number) => void;
 }) {
+  const { t } = useI18n();
   if (meta.total_pages <= 1) return null;
   return (
     <nav
       className="flex items-center justify-between gap-3 mt-6 flex-wrap"
-      aria-label="Phân trang"
+      aria-label={t('pagination.ariaLabel')}
     >
       <span className="text-sm text-subtle tabular-nums">
-        Trang {meta.page} / {meta.total_pages} · Tổng {meta.total_items} mục
+        {t('pagination.summary', {
+          page: meta.page,
+          totalPages: meta.total_pages,
+          total: meta.total_items,
+        })}
       </span>
       <div className="flex items-center gap-2">
         <Button
@@ -25,8 +31,8 @@ export function Pagination({
           disabled={meta.page <= 1}
           onClick={() => onPageChange(meta.page - 1)}
         >
-          <ChevronLeft size={15} />
-          Trước
+          <ChevronLeft size={15} aria-hidden="true" />
+          {t('pagination.prev')}
         </Button>
         <Button
           variant="outline"
@@ -34,8 +40,8 @@ export function Pagination({
           disabled={meta.page >= meta.total_pages}
           onClick={() => onPageChange(meta.page + 1)}
         >
-          Sau
-          <ChevronRight size={15} />
+          {t('pagination.next')}
+          <ChevronRight size={15} aria-hidden="true" />
         </Button>
       </div>
     </nav>

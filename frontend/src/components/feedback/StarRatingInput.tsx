@@ -1,5 +1,6 @@
 import { useId, useRef, type KeyboardEvent } from 'react';
 import { Star } from 'lucide-react';
+import { useI18n } from '../../i18n/I18nContext';
 import '../../styles/feedback.css';
 
 const STAR_VALUES = [1, 2, 3, 4, 5] as const;
@@ -21,6 +22,7 @@ export function StarRatingInput({
   disabled = false,
   error,
 }: StarRatingInputProps) {
+  const { t } = useI18n();
   const autoId = useId();
   const groupName = name ?? `star-rating-${autoId}`;
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
@@ -76,13 +78,17 @@ export function StarRatingInput({
                   }`}
                   aria-hidden="true"
                 />
-                <span className="tabular-nums">{star} sao</span>
+                <span className="tabular-nums">
+                  {t('me.feedbackUi.starOptionLabel', { star })}
+                </span>
               </label>
             );
           })}
         </div>
         <span className="star-rating-status tabular-nums" aria-live="polite">
-          {value !== null ? `Đã chọn: ${value}/5 sao` : 'Chưa chọn mức sao'}
+          {value !== null
+            ? t('me.feedbackUi.starSelectedStatus', { value })
+            : t('me.feedbackUi.starUnselectedStatus')}
         </span>
       </div>
       {error ? (

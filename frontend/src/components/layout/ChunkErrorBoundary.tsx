@@ -1,9 +1,10 @@
 import { Component, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { useI18n } from '../../i18n/I18nContext';
+import { attemptSingleChunkReload, isChunkLoadError } from '../../lib/lazyRoute';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
-import { attemptSingleChunkReload, isChunkLoadError } from '../../lib/lazyRoute';
 
 export interface ChunkErrorBoundaryProps {
   resetKey: string;
@@ -13,6 +14,36 @@ export interface ChunkErrorBoundaryProps {
 interface ChunkErrorBoundaryState {
   hasError: boolean;
   isChunkError: boolean;
+}
+
+function ChunkErrorFallback({ isChunkError }: { isChunkError: boolean }) {
+  const { t } = useI18n();
+  const title = isChunkError ? t('chunkError.chunkTitle') : t('chunkError.errorTitle');
+  const message = isChunkError ? t('chunkError.chunkDesc') : t('chunkError.errorDesc');
+
+  return (
+    <Card>
+      <Alert tone="destructive" title={title}>
+        <p className="m-0">{message}</p>
+      </Alert>
+      <div className="flex flex-wrap items-center gap-2 mt-4">
+        <Button
+          type="button"
+          variant="primary"
+          onClick={() => {
+            if (typeof window !== 'undefined') {
+              window.location.reload();
+            }
+          }}
+        >
+          {t('chunkError.reloadPage')}
+        </Button>
+        <Link to="/events" className="btn btn-secondary">
+          {t('chunkError.backToEvents')}
+        </Link>
+      </div>
+    </Card>
+  );
 }
 
 export class ChunkErrorBoundary extends Component<
@@ -48,35 +79,6 @@ export class ChunkErrorBoundary extends Component<
       return this.props.children;
     }
 
-    const title = this.state.isChunkError
-      ? 'Không thể tải trang'
-      : 'Đã xảy ra lỗi hiển thị';
-    const message = this.state.isChunkError
-      ? 'Phiên bản ứng dụng vừa được cập nhật hoặc kết nối mạng bị gián đoạn. Vui lòng tải lại trang để tiếp tục.'
-      : 'Không thể hiển thị nội dung này lúc này. Vui lòng tải lại trang hoặc quay lại danh sách sự kiện.';
-
-    return (
-      <Card>
-        <Alert tone="destructive" title={title}>
-          <p className="m-0">{message}</p>
-        </Alert>
-        <div className="flex flex-wrap items-center gap-2 mt-4">
-          <Button
-            type="button"
-            variant="primary"
-            onClick={() => {
-              if (typeof window !== 'undefined') {
-                window.location.reload();
-              }
-            }}
-          >
-            Tải lại trang
-          </Button>
-          <Link to="/events" className="btn btn-secondary">
-            Quay lại Sự kiện
-          </Link>
-        </div>
-      </Card>
-    );
+    return <ChunkErrorFallback isChunkError={this.state.isChunkError} />;
   }
 }

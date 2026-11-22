@@ -1,6 +1,7 @@
 import { AlertCircle, AlertTriangle, CheckCircle2, Clock, RotateCcw } from 'lucide-react';
 import { Badge } from '../ui/Card';
 import { Button } from '../ui/Button';
+import { useI18n } from '../../i18n/I18nContext';
 import { formatEventDateTime } from '../../lib/format';
 import { formatTicketId, participationRoleLabel } from '../../lib/tickets';
 import type { CheckInCredential, CheckInResponse } from '../../types/api';
@@ -33,6 +34,7 @@ export function CheckInResult({
   onRetry: (credential: CheckInCredential) => void;
   nextScanAction?: React.ReactNode;
 }) {
+  const { t } = useI18n();
   if (!outcome) {
     return null;
   }
@@ -40,7 +42,8 @@ export function CheckInResult({
   if (outcome.kind === 'response') {
     const { response } = outcome;
     const isNew = response.result === 'checked_in';
-    const methodLabel = response.check_in.method === 'qr' ? 'Quét mã QR' : 'Nhập mã vé';
+    const methodLabel =
+      response.check_in.method === 'qr' ? t('checkIn.methods.qr') : t('checkIn.methods.manual');
 
     return (
       <section
@@ -56,7 +59,7 @@ export function CheckInResult({
           )}
           <div className="checkin-notice-body">
             <h3 className="checkin-result-heading">
-              {isNew ? 'Check-in thành công' : 'Đã check-in'}
+              {isNew ? t('checkIn.outcomes.checked_in') : t('checkIn.outcomes.already_checked_in')}
             </h3>
             <div className="checkin-result-person">
               <span className="checkin-result-name">{response.participant.name}</span>
@@ -67,14 +70,18 @@ export function CheckInResult({
 
         <div className="checkin-result-meta">
           <div>
-            Mã vé: <code className="checkin-result-code">{formatTicketId(response.ticket_id)}</code>
+            {t('checkIn.labels.ticketCode')}{' '}
+            <code className="checkin-result-code">{formatTicketId(response.ticket_id)}</code>
           </div>
           <div className="tabular-nums">
-            {isNew ? 'Thời điểm ghi nhận: ' : 'Đã ghi nhận trước đó lúc: '}
-            <strong>{formatEventDateTime(response.check_in.checked_in_at)}</strong> · Phương thức:{' '}
-            {methodLabel} · Bởi: {response.check_in.checked_in_by.name}
+            {isNew ? t('checkIn.labels.checkedInAt') : t('checkIn.labels.alreadyCheckedInAt')}
+            <strong>{formatEventDateTime(response.check_in.checked_in_at)}</strong>
+            {t('checkIn.labels.methodPrefix')}
+            {methodLabel}
+            {t('checkIn.labels.byPrefix')}
+            {response.check_in.checked_in_by.name}
           </div>
-          <div>Vui lòng đối chiếu họ tên và vai trò với người đang có mặt tại cổng.</div>
+          <div>{t('checkIn.labels.verifyPerson')}</div>
         </div>
 
         {nextScanAction ? <div className="checkin-result-actions">{nextScanAction}</div> : null}
@@ -93,10 +100,7 @@ export function CheckInResult({
           <AlertTriangle size={22} className="checkin-notice-icon" aria-hidden="true" />
           <div className="checkin-notice-body">
             <h3 className="checkin-result-heading">{outcome.message}</h3>
-            <div className="checkin-result-meta">
-              Kết nối bị gián đoạn trước khi nhận phản hồi. Gửi lại cùng mã vé sẽ tự động đối chiếu
-              an toàn mà không tạo bản ghi trùng.
-            </div>
+            <div className="checkin-result-meta">{t('checkIn.labels.uncertainHelp')}</div>
           </div>
         </div>
         <div className="checkin-result-actions">
@@ -107,7 +111,7 @@ export function CheckInResult({
             onClick={() => onRetry(outcome.credential)}
           >
             <RotateCcw size={16} aria-hidden="true" />
-            <span>Thử lại cùng mã vé</span>
+            <span>{t('checkIn.labels.retrySameTicket')}</span>
           </Button>
           {nextScanAction}
         </div>
@@ -120,7 +124,7 @@ export function CheckInResult({
       <div className="checkin-result-header">
         <AlertCircle size={22} className="checkin-notice-icon" aria-hidden="true" />
         <div className="checkin-notice-body">
-          <h3 className="checkin-result-heading">Không thể check-in</h3>
+          <h3 className="checkin-result-heading">{t('checkIn.outcomes.rejected')}</h3>
           <div>{outcome.message}</div>
         </div>
       </div>

@@ -1,15 +1,14 @@
 import { Link } from 'react-router-dom';
 import { Calendar, Mic, Ticket, Users } from 'lucide-react';
-import { Badge, Card } from '../ui/Card';
-import { Button } from '../ui/Button';
+import { useI18n } from '../../i18n/I18nContext';
 import {
-  EXTRA_SLOT_PENDING_NOTICE,
   formatEventDateTime,
+  getExtraSlotPendingNotice,
+  getWaitlistNotice,
   registrationStatusBadgeTone,
   registrationStatusLabel,
   submissionStatusBadgeTone,
   submissionStatusLabel,
-  WAITLIST_NOTICE,
 } from '../../lib/format';
 import type {
   EventView,
@@ -17,6 +16,8 @@ import type {
   UserView,
   ViewerParticipationView,
 } from '../../types/api';
+import { Button } from '../ui/Button';
+import { Badge, Card } from '../ui/Card';
 
 interface EventParticipationSidebarProps {
   event: EventView;
@@ -76,16 +77,20 @@ export function EventParticipationSidebar({
   onOpenCancelConfirm,
   onOpenParticipationCompare,
 }: EventParticipationSidebarProps) {
+  const { locale, t } = useI18n();
+  const waitlistNotice = getWaitlistNotice(locale);
+  const extraSlotNotice = getExtraSlotPendingNotice(locale);
+
   return (
     <aside className="flex flex-col gap-4">
       <Card>
-        <h2 className="section-title">Tham gia sự kiện</h2>
+        <h2 className="section-title">{t('pub.sidebar.heading')}</h2>
 
         <div className="flex flex-col gap-2 text-sm text-muted tabular-nums">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-2">
               <Users size={15} aria-hidden="true" />
-              Số chỗ còn lại
+              {t('pub.sidebar.seatsRemaining')}
             </span>
             <strong>
               {event.seats_remaining} / {event.capacity}
@@ -93,26 +98,26 @@ export function EventParticipationSidebar({
           </div>
 
           {event.registration_closes_at ? (
-            <div className="flex items-center justify-between text-xs text-subtle">
-              <span>Hạn đăng ký</span>
+            <div className="flex items-center justify-between gap-2 text-xs text-subtle">
+              <span>{t('pub.sidebar.regDeadline')}</span>
               <span>{formatEventDateTime(event.registration_closes_at)}</span>
             </div>
           ) : null}
 
           {event.cancellation_deadline ? (
-            <div className="flex items-center justify-between text-xs text-subtle">
-              <span>Hạn hủy đăng ký</span>
+            <div className="flex items-center justify-between gap-2 text-xs text-subtle">
+              <span>{t('pub.sidebar.cancelDeadline')}</span>
               <span>{formatEventDateTime(event.cancellation_deadline)}</span>
             </div>
           ) : null}
 
           {event.speaker_application_window.enabled ? (
-            <div className="flex items-center justify-between text-xs text-subtle">
-              <span>Hạn nộp đề xuất diễn giả</span>
+            <div className="flex items-center justify-between gap-2 text-xs text-subtle">
+              <span>{t('pub.sidebar.speakerDeadline')}</span>
               <span>
                 {event.speaker_application_window.closes_at
                   ? formatEventDateTime(event.speaker_application_window.closes_at)
-                  : 'Tới khi bắt đầu'}
+                  : t('pub.sidebar.untilStart')}
               </span>
             </div>
           ) : null}
@@ -122,7 +127,7 @@ export function EventParticipationSidebar({
           <div className="mt-4">
             <Button variant="outline" loading={downloadingIcs} onClick={onDownloadIcs}>
               <Calendar size={15} aria-hidden="true" />
-              Thêm vào lịch (.ics)
+              {t('pub.sidebar.addToCalendarIcs')}
             </Button>
           </div>
         ) : null}
@@ -137,14 +142,14 @@ export function EventParticipationSidebar({
                 state={{ from: locationPathWithSearch }}
                 className="btn btn-primary"
               >
-                Đăng nhập để đăng ký
+                {t('pub.sidebar.loginToRegister')}
               </Link>
               <p className="text-xs text-subtle m-0">
-                Bạn cần đăng nhập để nộp đơn tham dự hoặc gửi đề xuất diễn giả.
+                {t('pub.sidebar.loginHint')}
               </p>
             </div>
           ) : (
-            <p className="text-sm text-subtle m-0">Sự kiện hiện không mở đăng ký.</p>
+            <p className="text-sm text-subtle m-0">{t('pub.sidebar.closedNotice')}</p>
           )
         ) : hasConfirmedAttendee ? (
           <div className="flex flex-col gap-3">
@@ -154,23 +159,23 @@ export function EventParticipationSidebar({
                 {registrationStatusLabel(confirmedEffectiveStatus, 'registered')}
               </Badge>
               {confirmedEffectiveStatus !== 'registered' ? (
-                <Badge tone="ink">Đã xác nhận tham dự</Badge>
+                <Badge tone="ink">{t('pub.sidebar.confirmedExtraBadge')}</Badge>
               ) : null}
             </div>
             <p className="text-xs text-subtle m-0">
-              Mỗi người dùng chỉ tham gia với 1 vai trò (Người tham dự hoặc Diễn giả) cho mỗi sự kiện.
+              {t('pub.sidebar.singleRoleNote')}
             </p>
             {isPublished && !cancelWindowClosed ? (
               <Button variant="destructive-outline" onClick={onOpenCancelConfirm}>
-                Hủy đăng ký tham dự
+                {t('pub.sidebar.cancelAttendeeBtn')}
               </Button>
             ) : (
               <span className="text-xs text-subtle">
-                Đã quá hạn hủy đăng ký hoặc sự kiện không còn mở.
+                {t('pub.sidebar.cancelClosedHint')}
               </span>
             )}
             <Link to="/me/participations" className="btn btn-secondary">
-              Xem vé trong Tham gia của tôi
+              {t('pub.sidebar.viewTicketInMe')}
             </Link>
           </div>
         ) : hasWaitlisted ? (
@@ -180,25 +185,25 @@ export function EventParticipationSidebar({
                 <Ticket size={13} aria-hidden="true" />
                 {registrationStatusLabel(waitlistEffectiveStatus, 'waitlisted')}
                 {waitlistEffectiveStatus === 'waitlisted' && participation?.waitlist_position
-                  ? ` · vị trí #${participation.waitlist_position}`
+                  ? t('pub.sidebar.waitlistPosSuffix', { pos: participation.waitlist_position })
                   : ''}
               </Badge>
             </span>
             <p className="text-xs text-subtle m-0">
               {waitlistEffectiveStatus === 'waitlist_expired'
-                ? 'Sự kiện đã bắt đầu khi bạn vẫn đang trong danh sách chờ.'
+                ? t('pub.sidebar.waitlistExpiredHint')
                 : waitlistEffectiveStatus === 'event_completed'
-                  ? 'Sự kiện đã kết thúc khi bạn vẫn đang trong danh sách chờ.'
+                  ? t('pub.sidebar.waitlistCompletedHint')
                   : waitlistEffectiveStatus === 'event_cancelled'
-                    ? 'Sự kiện đã bị hủy — danh sách chờ không còn hiệu lực.'
-                    : WAITLIST_NOTICE}
+                    ? t('pub.sidebar.waitlistCancelledHint')
+                    : waitlistNotice}
             </p>
             <Link to="/me/participations" className="btn btn-secondary">
-              Xem trong Tham gia của tôi
+              {t('pub.sidebar.viewInMe')}
             </Link>
             {isPublished && !withdrawWindowClosed && waitlistEffectiveStatus === 'waitlisted' ? (
               <Button variant="destructive-outline" onClick={onOpenCancelConfirm}>
-                Rời danh sách chờ
+                {t('pub.sidebar.leaveWaitlistBtn')}
               </Button>
             ) : null}
           </div>
@@ -217,40 +222,40 @@ export function EventParticipationSidebar({
                     | null
                 )?.has_targeted_extra_slot,
               ) ? (
-                <Badge tone="outline">Chờ duyệt suất bổ sung</Badge>
+                <Badge tone="outline">{t('pub.sidebar.extraSlotPendingBadge')}</Badge>
               ) : null}
             </div>
             <p className="text-xs text-subtle m-0">
               {pendingEffectiveStatus === 'application_expired'
-                ? 'Sự kiện đã bắt đầu khi đơn vẫn đang chờ duyệt nên không thể phê duyệt hoặc rút đơn.'
+                ? t('pub.sidebar.appExpiredHint')
                 : pendingEffectiveStatus === 'event_cancelled'
-                  ? 'Sự kiện đã bị hủy — đơn đang chờ duyệt không còn hiệu lực xét duyệt.'
+                  ? t('pub.sidebar.appCancelledHint')
                   : pendingEffectiveStatus === 'event_completed'
-                    ? 'Sự kiện đã kết thúc khi đơn vẫn đang chờ duyệt.'
+                    ? t('pub.sidebar.appCompletedHint')
                     : (
                           participation as
                             | (ViewerParticipationView & { has_targeted_extra_slot?: boolean })
                             | null
                         )?.has_targeted_extra_slot
-                      ? EXTRA_SLOT_PENDING_NOTICE
-                      : 'Đơn đăng ký của bạn đang chờ Admin xét duyệt. Suất tham dự chưa được giữ — chưa phải vé tham dự chính thức.'}
+                      ? extraSlotNotice
+                      : t('pub.sidebar.pendingReviewHint')}
             </p>
             <Link to="/me/participations" className="btn btn-secondary">
-              Xem đơn của tôi
+              {t('pub.sidebar.viewMyAppsBtn')}
             </Link>
             {isPublished && !withdrawWindowClosed ? (
               <Button variant="destructive-outline" onClick={onOpenCancelConfirm}>
-                Rút đơn đăng ký
+                {t('pub.sidebar.withdrawAppBtn')}
               </Button>
             ) : null}
             {event.speaker_application_window.enabled ? (
               <div className="flex flex-col gap-1 pt-2 border-top-hairline">
                 <Button variant="outline" disabled>
-                  <Mic size={15} />
-                  Đăng ký làm diễn giả
+                  <Mic size={15} aria-hidden="true" />
+                  {t('pub.sidebar.applyToSpeakBtn')}
                 </Button>
                 <span className="text-xs text-subtle">
-                  Bạn đang có đơn tham dự chờ duyệt — hãy rút đơn trước nếu muốn nộp đề xuất diễn giả.
+                  {t('pub.sidebar.pendingBlocksSpeakerHint')}
                 </span>
               </div>
             ) : null}
@@ -259,22 +264,24 @@ export function EventParticipationSidebar({
           <div className="flex flex-col gap-3">
             <Badge tone={submissionStatusBadgeTone(participation.status)}>
               <Mic size={13} aria-hidden="true" />
-              Diễn giả: {submissionStatusLabel(participation.status)}
+              {t('pub.sidebar.speakerBadgePrefix', {
+                status: submissionStatusLabel(participation.status),
+              })}
             </Badge>
             <p className="text-xs text-subtle m-0">
-              Bạn đã gửi đề xuất diễn giả cho sự kiện này nên không cần đăng ký tham dự.
+              {t('pub.sidebar.speakerSubmittedNote')}
             </p>
             {participation.submission_id ? (
               <Link
                 to={`/me/submissions/${participation.submission_id}`}
                 className="btn btn-primary"
               >
-                Xem / Quản lý đề xuất &amp; Slide
+                {t('pub.sidebar.manageSubmissionBtn')}
               </Link>
             ) : null}
           </div>
         ) : !isPublished ? (
-          <p className="text-sm text-subtle m-0">Sự kiện hiện không ở trạng thái mở đăng ký.</p>
+          <p className="text-sm text-subtle m-0">{t('pub.sidebar.notOpenNote')}</p>
         ) : (
           <div className="flex flex-col gap-3">
             {lastClosedReg ? (
@@ -286,40 +293,44 @@ export function EventParticipationSidebar({
                 </div>
                 <p className="text-xs text-subtle m-0">
                   {lastClosedReg.status === 'rejected'
-                    ? 'Đơn trước đây đã bị từ chối. Bạn có thể xem phản hồi ở Tham gia của tôi hoặc nộp đơn mới để được xét duyệt lại.'
-                    : 'Bạn đã hủy/rút đơn trước đó. Nộp đơn lại sẽ tạo đơn mới và cần Admin xét duyệt.'}
+                    ? t('pub.sidebar.prevRejectedNote')
+                    : t('pub.sidebar.prevClosedNote')}
                 </p>
               </div>
             ) : null}
 
             {canAttend ? (
               <Button loading={actionBusy} onClick={() => onOpenApplyModal('apply')}>
-                <Ticket size={15} />
-                {lastClosedReg ? 'Nộp đơn lại' : 'Đăng ký tham dự'}
+                <Ticket size={15} aria-hidden="true" />
+                {lastClosedReg ? t('pub.sidebar.reapplyBtn') : t('pub.sidebar.applyAttendeeBtn')}
               </Button>
             ) : canJoinWaitlist ? (
               <div className="flex flex-col gap-1">
                 <Button loading={actionBusy} onClick={() => onOpenApplyModal('waitlist')}>
-                  <Ticket size={15} />
-                  Tham gia danh sách chờ
+                  <Ticket size={15} aria-hidden="true" />
+                  {t('pub.sidebar.joinWaitlistBtn')}
                 </Button>
-                <span className="text-xs text-subtle">{WAITLIST_NOTICE}</span>
+                <span className="text-xs text-subtle">{waitlistNotice}</span>
               </div>
             ) : (
               <Button disabled>
-                {event.seats_remaining <= 0 ? 'Sự kiện đã hết chỗ' : 'Đã đóng đăng ký tham dự'}
+                {event.seats_remaining <= 0
+                  ? t('pub.sidebar.eventFullBtn')
+                  : t('pub.sidebar.regClosedBtn')}
               </Button>
             )}
 
             {event.speaker_application_window.enabled ? (
               canSpeak ? (
                 <Link to={`/events/${event.id}/apply`} className="btn btn-outline">
-                  <Mic size={15} />
-                  Đăng ký làm diễn giả
+                  <Mic size={15} aria-hidden="true" />
+                  {t('pub.sidebar.applyToSpeakBtn')}
                 </Link>
               ) : (
                 <Button variant="outline" disabled>
-                  {speakerQuotaFull ? 'Đã đủ diễn giả' : 'Đã đóng nhận đề xuất diễn giả'}
+                  {speakerQuotaFull
+                    ? t('pub.sidebar.speakerFullBtn')
+                    : t('pub.sidebar.speakerClosedBtn')}
                 </Button>
               )
             ) : null}
@@ -330,7 +341,7 @@ export function EventParticipationSidebar({
                 className="text-xs text-subtle btn-link-inline"
                 onClick={onOpenParticipationCompare}
               >
-                Phân vân giữa Tham dự và Diễn giả? Xem so sánh vai trò
+                {t('pub.sidebar.compareRolesBtn')}
               </button>
             ) : null}
           </div>

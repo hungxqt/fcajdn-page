@@ -5,6 +5,8 @@ import { EventTicket } from '../../components/tickets/EventTicket';
 import { Button } from '../../components/ui/Button';
 import { LoadingState } from '../../components/ui/Feedback';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
+import { getCurrentLocale, translate } from '../../i18n/localeStore';
 import { apiFetch, ApiError } from '../../lib/api';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
@@ -20,6 +22,7 @@ type TicketLoadState =
 export function MyTicketPage() {
   const { participationId } = useParams<{ participationId: string }>();
   const { user } = useAuth();
+  const { t } = useI18n();
   const userId = user?.id ?? null;
 
   const [state, setState] = useState<TicketLoadState>({ status: 'loading' });
@@ -77,7 +80,7 @@ export function MyTicketPage() {
         if (err instanceof ApiError && err.status === 404) {
           setState({
             status: 'error',
-            message: 'Không tìm thấy vé tham dự hoặc bạn không có quyền truy cập vé này.',
+            message: translate(getCurrentLocale(), 'me.ticketUi.notFoundError'),
           });
           return;
         }
@@ -150,7 +153,9 @@ export function MyTicketPage() {
     userId && state.status === 'ready' && state.ownerId === userId ? state.ticket : null;
 
   useDocumentTitle(
-    activeTicket ? `Vé tham dự: ${activeTicket.event.title}` : 'Vé tham dự của tôi',
+    activeTicket
+      ? t('routes.myTicketWithEvent', { title: activeTicket.event.title })
+      : t('routes.myTicketFallback'),
   );
 
   // Guard against rendering stale ticket across user changes before effect flushes.
@@ -162,7 +167,7 @@ export function MyTicketPage() {
     <div className="ticket-page">
       <div className="ticket-page-nav">
         <Link to="/me/participations" className="ticket-back-link">
-          ← Quay lại Tham gia của tôi
+          {t('me.ticketUi.backLink')}
         </Link>
         {activeTicket ? (
           <Button
@@ -172,28 +177,27 @@ export function MyTicketPage() {
             onClick={() => void fetchTicket(true)}
           >
             <RefreshCw size={14} aria-hidden="true" />
-            <span>Làm mới trạng thái</span>
+            <span>{t('me.ticketUi.refreshBtn')}</span>
           </Button>
         ) : null}
       </div>
 
       {state.status === 'loading' && !activeTicket ? (
-        <LoadingState label="Đang tải vé tham dự..." />
+        <LoadingState label={t('me.ticketUi.loadingTicket')} />
       ) : state.status === 'not_issued' ? (
         <div className="ticket-state-card">
           <div className="ticket-alert-info" role="status">
             <Info size={18} className="ticket-banner-icon" aria-hidden="true" />
             <div className="ticket-banner-content">
-              <div className="ticket-banner-title">Chưa cấp vé tham dự</div>
+              <div className="ticket-banner-title">{t('me.ticketUi.notIssuedTitle')}</div>
               <div className="ticket-banner-desc">
-                Vé vào cửa và mã QR chỉ được cấp sau khi đơn đăng ký tham dự hoặc đề xuất diễn giả
-                của bạn được Ban tổ chức phê duyệt.
+                {t('me.ticketUi.notIssuedDesc')}
               </div>
             </div>
           </div>
           <div>
             <Link to="/me/participations" className="btn btn-primary">
-              Xem trạng thái đơn của tôi
+              {t('me.ticketUi.viewMyAppsBtn')}
             </Link>
           </div>
         </div>
@@ -202,16 +206,16 @@ export function MyTicketPage() {
           <div className="ticket-alert-error" role="alert">
             <AlertCircle size={18} className="ticket-banner-icon" aria-hidden="true" />
             <div className="ticket-banner-content">
-              <div className="ticket-banner-title">Không thể mở vé tham dự</div>
+              <div className="ticket-banner-title">{t('me.ticketUi.errorTitle')}</div>
               <div className="ticket-banner-desc">{state.message}</div>
             </div>
           </div>
           <div className="ticket-badge-group">
             <Button variant="outline" onClick={() => void fetchTicket(false)}>
-              Thử tải lại
+              {t('me.ticketUi.retryLoadBtn')}
             </Button>
             <Link to="/me/participations" className="btn btn-primary">
-              Quay lại Tham gia của tôi
+              {t('me.ticketUi.backBtn')}
             </Link>
           </div>
         </div>

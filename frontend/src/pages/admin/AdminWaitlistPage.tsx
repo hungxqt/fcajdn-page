@@ -13,16 +13,17 @@ import { ApiError, apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage, readErrorNumber } from '../../lib/errors';
 import {
   computeEffectiveRegistrationStatus,
-  EXTRA_SLOT_PENDING_NOTICE,
   formatEventDateTime,
   formatPendingAge,
-  PROMOTION_NOTICE,
+  getExtraSlotPendingNotice,
+  getPromotionNotice,
   registrationStatusBadgeTone,
   registrationStatusLabel,
 } from '../../lib/format';
 import { countChars } from '../../lib/validation';
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type {
   AdminRegistrationView,
   GrantExtraSlotsResult,
@@ -59,7 +60,8 @@ function normalizeLifecycle(raw: string | null): LifecycleFilter {
  * attendance is NEVER confirmed until Admin approves via API-50.
  */
 export function AdminWaitlistPage() {
-  useDocumentTitle('Quản lý danh sách chờ');
+  const { locale, t } = useI18n();
+  useDocumentTitle(t('routes.adminWaitlist'));
   const user = useSafeAuthUser();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventId = searchParams.get('event_id') || '';
@@ -296,16 +298,14 @@ export function AdminWaitlistPage() {
         },
       );
       setDialog(null);
-      setSuccess(
-        `Đã chuyển ${item.user.name} sang chờ duyệt. Hãy duyệt đơn ở mục Duyệt tham dự — suất chưa được xác nhận.`,
-      );
+      setSuccess(t('admin.waitlist.messages.promotedSingle', { name: item.user.name }));
       await load();
     } catch (err) {
       if (dialog) {
-        const fields = extractFieldErrors(err);
-        setDialogError(fields.override_reason ?? getFriendlyErrorMessage(err));
+        const fields = extractFieldErrors(err, locale);
+        setDialogError(fields.override_reason ?? getFriendlyErrorMessage(err, locale));
       } else {
-        setActionError(getFriendlyErrorMessage(err));
+        setActionError(getFriendlyErrorMessage(err, locale));
         if (err instanceof ApiError && err.status === 409) await load();
       }
     } finally {
@@ -322,11 +322,11 @@ export function AdminWaitlistPage() {
         { method: 'POST', body: { review_note: note } },
       );
       setDialog(null);
-      setSuccess(`Đã từ chối mục danh sách chờ của ${item.user.name}.`);
+      setSuccess(t('admin.waitlist.messages.rejectedSingle', { name: item.user.name }));
       await load();
     } catch (err) {
-      const fields = extractFieldErrors(err);
-      setDialogError(fields.review_note ?? getFriendlyErrorMessage(err));
+      const fields = extractFieldErrors(err, locale);
+      setDialogError(fields.review_note ?? getFriendlyErrorMessage(err, locale));
     } finally {
       setBusyId(null);
     }
@@ -349,7 +349,10 @@ export function AdminWaitlistPage() {
       );
       setOverCapacityPrompt(null);
       setSuccess(
-        `Đã chuyển ${res.promoted_count} người sang chờ duyệt theo thứ tự FIFO; còn ${res.remaining_eligible_waitlist_count} người đủ điều kiện đang chờ. Suất tham dự chưa được xác nhận cho tới khi Admin phê duyệt.`,
+        t('admin.waitlist.messages.promotedBatch', {
+          promoted: res.promoted_count,
+          remaining: res.remaining_eligible_waitlist_count,
+        }),
       );
       await load();
     } catch (err) {
@@ -376,7 +379,7 @@ export function AdminWaitlistPage() {
       }
       // promote-next is not idempotent: never auto-retry, reload the queue instead.
       setOverCapacityPrompt(null);
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
       await load();
     } finally {
       setBusyId(null);
@@ -388,7 +391,7 @@ export function AdminWaitlistPage() {
     if (!eventId) return;
     const count = Number(batchCount);
     if (!Number.isInteger(count) || count < 1 || count > 50) {
-      setActionError('Số lượng cần là số nguyên từ 1 đến 50.');
+      setActionError(t('admin.waitlist.messages.batchCountError'));
       return;
     }
     await executePromoteNext(count, false);
@@ -408,11 +411,11 @@ export function AdminWaitlistPage() {
     if (!grantTargets || grantTargets.length === 0) return false;
     if (forceFifoOverride) return true;
     const positions = grantTargets
-      .map((t) => t.fifo_position)
+      .map((item) => item.fifo_position)
       .filter((p): p is number => typeof p === 'number' && p >= 1);
     if (positions.length !== grantTargets.length) {
       // Unknown FIFO position on a waitlisted row — require override if can_promote_fifo is false on single row
-      return grantTargets.some((t) => !t.can_promote_fifo);
+      return grantTargets.some((item) => !item.can_promote_fifo);
     }
     const maxPos = Math.max(...positions);
     return maxPos > positions.length;
@@ -428,15 +431,14 @@ export function AdminWaitlistPage() {
     const cleanGrantReason = grantReason.trim();
     const grantLen = countChars(cleanGrantReason);
     if (grantLen < 1 || grantLen > 500) {
-      errs.grant_reason = 'Vui lòng nhập lý do cấp suất bổ sung (1 đến 500 ký tự).';
+      errs.grant_reason = t('admin.waitlist.messages.grantReasonRequired');
     }
 
     const cleanFifoReason = grantFifoReason.trim();
     if (batchNeedsFifoOverride) {
       const fifoLen = countChars(cleanFifoReason);
       if (fifoLen < 1 || fifoLen > 500) {
-        errs.fifo_override_reason =
-          'Vui lòng nhập lý do bỏ qua thứ tự FIFO danh sách chờ (1 đến 500 ký tự).';
+        errs.fifo_override_reason = t('admin.waitlist.messages.fifoOverrideReasonRequired');
       }
     }
 
@@ -446,7 +448,7 @@ export function AdminWaitlistPage() {
     }
 
     const targetEventId = grantTargets[0].event_id;
-    const registrationIds = grantTargets.map((t) => t.id);
+    const registrationIds = grantTargets.map((item) => item.id);
 
     setGrantSubmitting(true);
     try {
@@ -474,21 +476,17 @@ export function AdminWaitlistPage() {
         }
         return next;
       });
-      setSuccess(
-        `Đã cấp ${res.granted_count} suất bổ sung đích danh và chuyển sang chờ duyệt. Hãy phê duyệt cuối cùng tại Hàng chờ duyệt tham dự — suất tham dự chưa được xác nhận.`,
-      );
+      setSuccess(t('admin.waitlist.messages.grantSuccess', { count: res.granted_count }));
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.code === 'waitlist_fifo_violation') {
         setForceFifoOverride(true);
-        setGrantFormError(
-          'Có ứng viên hợp lệ đứng trước trong danh sách chờ chưa được chọn trong lô này. Vui lòng nhập lý do bỏ qua thứ tự FIFO để xác nhận.',
-        );
+        setGrantFormError(t('admin.waitlist.messages.fifoViolationBanner'));
         return;
       }
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       setGrantFieldErrors(fields);
-      setGrantFormError(getFriendlyErrorMessage(err));
+      setGrantFormError(getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void load();
       }
@@ -509,13 +507,13 @@ export function AdminWaitlistPage() {
     const text = dialogText.trim();
     if (dialog.kind === 'override') {
       if (text.length < 1 || text.length > 500) {
-        setDialogError('Vui lòng nhập lý do ưu tiên ngoại lệ (1 đến 500 ký tự).');
+        setDialogError(t('admin.waitlist.messages.overrideReasonRequired'));
         return;
       }
       await promote(dialog.item, text);
     } else {
       if (text.length < 1 || text.length > 1000) {
-        setDialogError('Vui lòng nhập lý do từ chối (1 đến 1000 ký tự).');
+        setDialogError(t('admin.waitlist.messages.rejectReasonRequired'));
         return;
       }
       await reject(dialog.item, text);
@@ -528,20 +526,20 @@ export function AdminWaitlistPage() {
   const filteredEventExpired = filteredEventSample ? isRowExpired(filteredEventSample) : false;
   const filteredEventLockedExplain = filteredEventSample
     ? filteredEventSample.event_status === 'completed'
-      ? 'Sự kiện đã kết thúc — không thể chuyển thêm ứng viên từ danh sách chờ.'
+      ? t('admin.waitlist.eventBar.lockedCompleted')
       : filteredEventSample.event_status === 'cancelled'
-        ? 'Sự kiện đã hủy — không thể chuyển ứng viên từ danh sách chờ.'
+        ? t('admin.waitlist.eventBar.lockedCancelled')
         : filteredEventExpired
-          ? 'Sự kiện đã bắt đầu — danh sách chờ đã hết hạn chuyển duyệt.'
+          ? t('admin.waitlist.eventBar.lockedExpired')
           : null
     : null;
 
   return (
     <div className="flex flex-col gap-5">
       <div>
-        <h1 className="page-title">Danh sách chờ</h1>
+        <h1 className="page-title">{t('admin.waitlist.headingExact')}</h1>
         <p className="page-subtitle">
-          Thứ tự FIFO theo thời điểm vào danh sách chờ. {PROMOTION_NOTICE}
+          {t('admin.waitlist.subtitlePrefix')} {getPromotionNotice(locale)}
         </p>
       </div>
 
@@ -555,68 +553,68 @@ export function AdminWaitlistPage() {
         >
           <TextInput
             id="waitlist-event"
-            label="Mã sự kiện (event_id)"
+            label={t('admin.waitlist.filters.eventIdExactLabel')}
             value={eventId}
             onChange={(e) => setParam('event_id', e.target.value.trim())}
-            placeholder="UUID sự kiện"
+            placeholder={t('admin.waitlist.filters.eventIdExactPlaceholder')}
           />
           <SelectField
             id="waitlist-lifecycle"
-            label="Vòng đời sự kiện"
+            label={t('admin.waitlist.filters.lifecycleExactLabel')}
             value={lifecycle}
             onChange={(e) =>
               setParam('lifecycle', e.target.value === 'all' ? '' : e.target.value)
             }
           >
-            <option value="all">Tất cả</option>
-            <option value="active">Đang mở xử lý</option>
-            <option value="expired">Đã qua giờ / Đã đóng</option>
+            <option value="all">{t('admin.waitlist.filters.optAll')}</option>
+            <option value="active">{t('admin.waitlist.filters.optActive')}</option>
+            <option value="expired">{t('admin.waitlist.filters.optExpired')}</option>
           </SelectField>
           <SelectField
             id="waitlist-source"
-            label="Nguồn"
+            label={t('admin.waitlist.filters.sourceLabel')}
             value={sourceType}
             onChange={(e) => setParam('source_type', e.target.value)}
           >
-            <option value="">Tất cả</option>
-            <option value="direct">Đăng ký trực tiếp</option>
-            <option value="speaker_fallback">Dự phòng từ đơn trình bày</option>
+            <option value="">{t('admin.waitlist.filters.optAll')}</option>
+            <option value="direct">{t('admin.waitlist.filters.srcDirect')}</option>
+            <option value="speaker_fallback">{t('admin.waitlist.filters.srcFallback')}</option>
           </SelectField>
           <SelectField
             id="waitlist-applicant-status"
-            label="Tài khoản"
+            label={t('admin.waitlist.filters.applicantExactLabel')}
             value={applicantStatus}
             onChange={(e) => setParam('applicant_status', e.target.value)}
           >
-            <option value="">Tất cả</option>
-            <option value="active">Đang hoạt động</option>
-            <option value="suspended">Bị tạm khóa</option>
-            <option value="deactivated">Đã đóng</option>
+            <option value="">{t('admin.waitlist.filters.optAll')}</option>
+            <option value="active">{t('admin.waitlist.filters.accActive')}</option>
+            <option value="suspended">{t('admin.waitlist.filters.accSuspended')}</option>
+            <option value="deactivated">{t('admin.waitlist.filters.accDeactivated')}</option>
           </SelectField>
           <TextInput
             id="waitlist-q"
-            label="Tìm theo tên, email hoặc sự kiện"
+            label={t('admin.waitlist.filters.searchLabel')}
             type="search"
             autoCorrect="off"
             autoCapitalize="none"
             spellCheck={false}
-            placeholder="Tìm theo tên, email hoặc sự kiện..."
+            placeholder={t('admin.waitlist.filters.searchPlaceholder')}
             value={searchDraft}
             maxLength={100}
             onChange={(e) => setSearchDraft(e.target.value)}
           />
           <SelectField
             id="waitlist-sort"
-            label="Sắp xếp"
+            label={t('admin.waitlist.filters.sortLabel')}
             value={sort}
             onChange={(e) => setParam('sort', e.target.value)}
           >
-            <option value="waitlisted_at">Vào sớm nhất trước (FIFO)</option>
-            <option value="-waitlisted_at">Vào gần nhất trước</option>
+            <option value="waitlisted_at">{t('admin.waitlist.filters.sortOldest')}</option>
+            <option value="-waitlisted_at">{t('admin.waitlist.filters.sortNewest')}</option>
           </SelectField>
           <div className="flex items-end">
             <Button type="submit" variant="secondary">
-              Lọc
+              {t('admin.waitlist.filters.filterBtn')}
             </Button>
           </div>
         </form>
@@ -626,27 +624,34 @@ export function AdminWaitlistPage() {
             {filteredEventSample ? (
               <div className="text-xs text-muted pill-balance-row tabular-nums">
                 <span>
-                  Sự kiện: <strong>{filteredEventSample.event_title}</strong>
+                  {t('admin.waitlist.eventBar.eventLabel')}{' '}
+                  <strong>{filteredEventSample.event_title}</strong>
                 </span>
                 <span>
-                  · Ghế thường: {filteredEventSample.event_registered_count}/
-                  {filteredEventSample.event_capacity} (còn {filteredEventSample.seats_remaining}{' '}
-                  chỗ)
+                  {t('admin.waitlist.eventBar.seatsLine', {
+                    registered: filteredEventSample.event_registered_count,
+                    capacity: filteredEventSample.event_capacity,
+                    remaining: filteredEventSample.seats_remaining,
+                  })}
                 </span>
                 {filteredEventSample.open_general_review_slots !== undefined ? (
                   <span>
-                    · Slot xem xét chung trống:{' '}
+                    {t('admin.waitlist.eventBar.openSlotsLine')}{' '}
                     <strong>{filteredEventSample.open_general_review_slots}</strong>
                   </span>
                 ) : null}
                 {(filteredEventSample.allocated_extra_count ?? 0) > 0 ? (
                   <Badge tone="outline">
-                    {filteredEventSample.allocated_extra_count} suất bổ sung đang mở
+                    {t('admin.waitlist.eventBar.extraOpenBadge', {
+                      count: filteredEventSample.allocated_extra_count ?? 0,
+                    })}
                   </Badge>
                 ) : null}
                 {!filteredEventExpired && (filteredEventSample.stalled_pending_count ?? 0) > 0 ? (
                   <Badge tone="destructive">
-                    {filteredEventSample.stalled_pending_count} đơn chờ duyệt quá hạn
+                    {t('admin.waitlist.eventBar.stalledBadge', {
+                      count: filteredEventSample.stalled_pending_count ?? 0,
+                    })}
                   </Badge>
                 ) : null}
               </div>
@@ -654,7 +659,7 @@ export function AdminWaitlistPage() {
             <form className="flex items-end gap-2 flex-wrap" onSubmit={promoteNext}>
               <TextInput
                 id="waitlist-batch-count"
-                label="Chuyển N người đầu danh sách sang chờ duyệt"
+                label={t('admin.waitlist.eventBar.batchCountLabel')}
                 type="number"
                 min={1}
                 max={50}
@@ -667,7 +672,7 @@ export function AdminWaitlistPage() {
                 loading={busyId === 'batch'}
                 disabled={busyId !== null || filteredEventExpired}
               >
-                Chuyển theo FIFO
+                {t('admin.waitlist.eventBar.promoteNextBtn')}
               </Button>
             </form>
             {filteredEventLockedExplain ? (
@@ -676,16 +681,20 @@ export function AdminWaitlistPage() {
           </div>
         ) : (
           <p className="text-xs text-subtle mt-3 mb-0">
-            Chọn một sự kiện (event_id) để chuyển hàng loạt theo FIFO. Bạn cũng có thể tích chọn các
-            ứng viên cùng sự kiện bên dưới để cấp suất bổ sung đích danh.
+            {t('admin.waitlist.eventBar.selectEventHint')}
           </p>
         )}
       </Card>
 
       {selectedItems.length > 0 ? (
-        <div className="batch-selection-bar" role="region" aria-label="Thao tác cấp suất bổ sung hàng loạt">
+        <div
+          className="batch-selection-bar"
+          role="region"
+          aria-label={t('admin.waitlist.batchBar.ariaRegion')}
+        >
           <div className="text-sm">
-            Đã chọn <strong>{selectedItems.length}</strong> ứng viên thuộc sự kiện{' '}
+            {t('admin.waitlist.batchBar.selectedPrefix')} <strong>{selectedItems.length}</strong>{' '}
+            {t('admin.waitlist.batchBar.selectedMiddle')}{' '}
             <strong>{selectedItems[0].event_title}</strong>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
@@ -695,14 +704,14 @@ export function AdminWaitlistPage() {
               onClick={() => setSelectedMap(new Map())}
               disabled={grantSubmitting}
             >
-              Bỏ chọn
+              {t('admin.waitlist.batchBar.clearBtn')}
             </Button>
             <Button
               size="sm"
               onClick={() => openGrantModal(selectedItems)}
               disabled={busyId !== null || grantSubmitting}
             >
-              Cấp suất bổ sung ({selectedItems.length})
+              {t('admin.waitlist.batchBar.grantExtraBtn', { count: selectedItems.length })}
             </Button>
           </div>
         </div>
@@ -716,15 +725,18 @@ export function AdminWaitlistPage() {
         <Alert tone="destructive">
           {loadError}{' '}
           <Button variant="secondary" size="sm" onClick={() => void load()}>
-            Thử lại
+            {t('common.retry')}
           </Button>
         </Alert>
       ) : null}
 
       {loading && !result ? (
-        <LoadingState label="Đang tải danh sách chờ..." />
+        <LoadingState label={t('admin.waitlist.loading')} />
       ) : result && result.data.length === 0 ? (
-        <EmptyState title="Không có ai trong danh sách chờ" description="Thử thay đổi bộ lọc." />
+        <EmptyState
+          title={t('admin.waitlist.emptyTitle')}
+          description={t('admin.waitlist.emptyDesc')}
+        />
       ) : result ? (
         <div className="flex flex-col gap-3" aria-busy={loading}>
           {canSelectAllCurrentPage ? (
@@ -736,7 +748,9 @@ export function AdminWaitlistPage() {
                   onChange={toggleSelectAllOnPage}
                 />
                 <span>
-                  Chọn tất cả ứng viên hợp lệ trên trang ({selectableCurrentPageRows.length})
+                  {t('admin.waitlist.selectAllValid', {
+                    count: selectableCurrentPageRows.length,
+                  })}
                 </span>
               </label>
             </div>
@@ -761,16 +775,16 @@ export function AdminWaitlistPage() {
             const waitAgeSeconds = !expired
               ? Math.max(0, Math.floor((nowMs - new Date(item.waitlisted_at).getTime()) / 1000))
               : null;
-            const waitAgeLabel = formatPendingAge(waitAgeSeconds);
+            const waitAgeLabel = formatPendingAge(waitAgeSeconds, locale);
             const stalledCount = expired ? 0 : (item.stalled_pending_count ?? 0);
 
             const expiredRowExplanation =
               effectiveStatus === 'event_completed'
-                ? 'Sự kiện đã kết thúc — không thể chuyển duyệt hoặc cấp suất bổ sung.'
+                ? t('admin.waitlist.row.rowExpiredCompleted')
                 : effectiveStatus === 'event_cancelled'
-                  ? 'Sự kiện đã hủy — danh sách chờ không còn hiệu lực.'
+                  ? t('admin.waitlist.row.rowExpiredCancelled')
                   : expired
-                    ? 'Sự kiện đã bắt đầu — danh sách chờ đã hết hạn (vẫn có thể Từ chối để đóng hồ sơ).'
+                    ? t('admin.waitlist.row.rowExpiredStarted')
                     : null;
 
             return (
@@ -780,12 +794,12 @@ export function AdminWaitlistPage() {
                     <input
                       type="checkbox"
                       className="row-checkbox mt-1"
-                      aria-label={`Chọn cấp suất bổ sung cho ${item.user.name}`}
+                      aria-label={t('admin.waitlist.row.selectRowAria', { name: item.user.name })}
                       checked={checked}
                       disabled={!canSelectRow}
                       title={
                         differentSelectedEvent
-                          ? 'Chỉ có thể chọn nhiều ứng viên thuộc cùng một sự kiện'
+                          ? t('admin.waitlist.row.differentEventTitle')
                           : expiredRowExplanation ?? undefined
                       }
                       onChange={() => toggleSelectRow(item)}
@@ -793,28 +807,32 @@ export function AdminWaitlistPage() {
                     <div className="min-w-0 flex-1">
                       <div className="pill-balance-row">
                         <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
-                          {registrationStatusLabel(effectiveStatus, item.status)}
+                          {registrationStatusLabel(effectiveStatus, item.status, locale)}
                         </Badge>
                         {item.fifo_position && !expired ? (
-                          <Badge tone="outline">Vị trí #{item.fifo_position}</Badge>
+                          <Badge tone="outline">
+                            {t('admin.waitlist.row.fifoPosShort', { pos: item.fifo_position })}
+                          </Badge>
                         ) : null}
                         <Badge tone="outline">
                           {item.source_type === 'speaker_fallback'
-                            ? 'Dự phòng từ đơn trình bày'
-                            : 'Đăng ký trực tiếp'}
+                            ? t('admin.waitlist.filters.srcFallback')
+                            : t('admin.waitlist.filters.srcDirect')}
                         </Badge>
                         {!expired && item.is_eligible_for_auto_promote ? (
-                          <Badge tone="neutral">Đủ điều kiện tự động chuyển</Badge>
+                          <Badge tone="neutral">{t('admin.waitlist.row.eligibleAutoPromote')}</Badge>
                         ) : null}
                         {item.user.status !== 'active' ? (
                           <Badge tone="destructive">
                             {item.user.status === 'deactivated'
-                              ? 'Tài khoản đã đóng'
-                              : 'Tài khoản bị khóa'}
+                              ? t('admin.waitlist.row.accountClosedBadge')
+                              : t('admin.waitlist.row.accountSuspendedBadge')}
                           </Badge>
                         ) : null}
                         {stalledCount > 0 ? (
-                          <Badge tone="destructive">{stalledCount} đơn quá hạn</Badge>
+                          <Badge tone="destructive">
+                            {t('admin.waitlist.row.stalledRowBadge', { count: stalledCount })}
+                          </Badge>
                         ) : null}
                       </div>
                       <div className="mt-2 font-semibold">
@@ -830,22 +848,34 @@ export function AdminWaitlistPage() {
                       <div className="text-sm text-muted mt-1 tabular-nums">
                         <Link to={`/admin/events/${item.event_id}`} className="link-underline">
                           {item.event_title}
-                        </Link>{' '}
-                        · {formatEventDateTime(item.event_starts_at)} · còn {item.seats_remaining}/
-                        {item.event_capacity} chỗ · {item.active_pending_count} đơn chờ duyệt
+                        </Link>
+                        {t('admin.waitlist.row.seatsStats', {
+                          time: formatEventDateTime(item.event_starts_at, locale),
+                          remaining: item.seats_remaining,
+                          capacity: item.event_capacity,
+                          pending: item.active_pending_count,
+                        })}
                         {item.open_general_review_slots !== undefined
-                          ? ` · ${item.open_general_review_slots} slot xem xét trống`
+                          ? t('admin.waitlist.row.openSlotsSuffix', {
+                              count: item.open_general_review_slots,
+                            })
                           : ''}
                         {(item.allocated_extra_count ?? 0) > 0
-                          ? ` · ${item.allocated_extra_count} suất bổ sung đang mở`
+                          ? t('admin.waitlist.row.extraOpenSuffix', {
+                              count: item.allocated_extra_count ?? 0,
+                            })
                           : ''}
                       </div>
                       <div className="text-xs text-subtle mt-1 tabular-nums">
-                        Vào danh sách chờ lúc {formatEventDateTime(item.waitlisted_at)}
-                        {waitAgeLabel ? ` · Đã chờ ${waitAgeLabel}` : ''}
+                        {t('admin.waitlist.row.joinedAt', {
+                          time: formatEventDateTime(item.waitlisted_at, locale),
+                        })}
+                        {waitAgeLabel
+                          ? t('admin.waitlist.row.waitedAge', { age: waitAgeLabel })
+                          : ''}
                       </div>
                       <div className="mt-2 text-xs pre-line">
-                        <strong>Lý do tham gia:</strong> {item.reason}
+                        <strong>{t('admin.waitlist.row.reasonLabel')}</strong> {item.reason}
                       </div>
                       {expiredRowExplanation ? (
                         <div className="mt-2 text-xs text-subtle">{expiredRowExplanation}</div>
@@ -854,9 +884,7 @@ export function AdminWaitlistPage() {
                   </div>
                   <div className="flex flex-col items-end gap-2">
                     {own ? (
-                      <span className="text-xs text-subtle">
-                        Bạn không thể tự xử lý mục của chính mình.
-                      </span>
+                      <span className="text-xs text-subtle">{t('admin.waitlist.row.ownNote')}</span>
                     ) : null}
                     <div className="flex items-center gap-2 flex-wrap">
                       <Button
@@ -865,7 +893,7 @@ export function AdminWaitlistPage() {
                         disabled={!item.can_promote_fifo || expired || own || busyId !== null}
                         loading={busyId === item.id && !dialog}
                       >
-                        Chuyển sang chờ duyệt
+                        {t('admin.waitlist.row.promoteFifoBtn')}
                       </Button>
                       {item.can_promote_with_override &&
                       !item.can_promote_fifo &&
@@ -877,7 +905,7 @@ export function AdminWaitlistPage() {
                           disabled={busyId !== null}
                           onClick={() => openDialog({ kind: 'override', item })}
                         >
-                          Ưu tiên ngoại lệ
+                          {t('admin.waitlist.row.overrideBtn')}
                         </Button>
                       ) : null}
                       <Button
@@ -886,7 +914,7 @@ export function AdminWaitlistPage() {
                         disabled={!canGrantSingle}
                         onClick={() => openGrantModal([item])}
                       >
-                        Cấp suất bổ sung
+                        {t('admin.waitlist.row.grantExtraBtn')}
                       </Button>
                       <Button
                         size="sm"
@@ -894,7 +922,7 @@ export function AdminWaitlistPage() {
                         disabled={own || item.event_status !== 'published' || busyId !== null}
                         onClick={() => openDialog({ kind: 'reject', item })}
                       >
-                        Từ chối
+                        {t('admin.waitlist.row.rejectBtn')}
                       </Button>
                     </div>
                   </div>
@@ -910,14 +938,14 @@ export function AdminWaitlistPage() {
         open={dialog !== null}
         title={
           dialog?.kind === 'override'
-            ? 'Ưu tiên ngoại lệ (bỏ qua FIFO)'
-            : 'Từ chối mục danh sách chờ'
+            ? t('admin.waitlist.modals.overrideTitle')
+            : t('admin.waitlist.modals.rejectTitle')
         }
         onClose={() => busyId === null && setDialog(null)}
         footer={
           <>
             <Button variant="secondary" onClick={() => setDialog(null)} disabled={busyId !== null}>
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
@@ -925,7 +953,9 @@ export function AdminWaitlistPage() {
               variant={dialog?.kind === 'reject' ? 'destructive' : 'primary'}
               loading={busyId !== null}
             >
-              {dialog?.kind === 'override' ? 'Xác nhận ưu tiên' : 'Xác nhận từ chối'}
+              {dialog?.kind === 'override'
+                ? t('admin.waitlist.modals.confirmOverrideBtn')
+                : t('admin.waitlist.modals.confirmRejectBtn')}
             </Button>
           </>
         }
@@ -933,13 +963,16 @@ export function AdminWaitlistPage() {
         <form id="waitlist-dialog-form" className="form-stack" onSubmit={submitDialog} noValidate>
           {dialog?.kind === 'override' ? (
             <Alert tone="warning">
-              Người này không đứng đầu danh sách chờ. Lý do sẽ được lưu vào nhật ký kiểm toán.{' '}
-              {PROMOTION_NOTICE}
+              {t('admin.waitlist.modals.overrideAlert')} {getPromotionNotice(locale)}
             </Alert>
           ) : null}
           <TextareaField
             id="waitlist-dialog-text"
-            label={dialog?.kind === 'override' ? 'Lý do ưu tiên ngoại lệ' : 'Lý do từ chối'}
+            label={
+              dialog?.kind === 'override'
+                ? t('admin.waitlist.modals.overrideFieldLabel')
+                : t('admin.waitlist.modals.rejectFieldLabel')
+            }
             required
             rows={3}
             value={dialogText}
@@ -948,14 +981,18 @@ export function AdminWaitlistPage() {
               if (dialogError) setDialogError(null);
             }}
             error={dialogError ?? undefined}
-            hint={dialog?.kind === 'override' ? 'Từ 1 đến 500 ký tự.' : 'Từ 1 đến 1000 ký tự.'}
+            hint={
+              dialog?.kind === 'override'
+                ? t('admin.waitlist.modals.hint500')
+                : t('admin.waitlist.modals.hint1000')
+            }
           />
         </form>
       </Modal>
 
       <Modal
         open={overCapacityPrompt !== null}
-        title="Xác nhận chuyển vượt chỗ xem xét trống"
+        title={t('admin.waitlist.modals.overCapacityTitle')}
         onClose={() => busyId === null && setOverCapacityPrompt(null)}
         footer={
           <>
@@ -964,7 +1001,7 @@ export function AdminWaitlistPage() {
               onClick={() => setOverCapacityPrompt(null)}
               disabled={busyId !== null}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               loading={busyId === 'batch'}
@@ -973,7 +1010,7 @@ export function AdminWaitlistPage() {
                 void executePromoteNext(overCapacityPrompt.requestedCount, true)
               }
             >
-              Xác nhận chuyển vượt chỗ trống
+              {t('admin.waitlist.modals.overCapacityConfirmBtn')}
             </Button>
           </>
         }
@@ -981,25 +1018,31 @@ export function AdminWaitlistPage() {
         {overCapacityPrompt ? (
           <div className="form-stack">
             <Alert tone="warning">
-              Bạn đang yêu cầu chuyển <strong>{overCapacityPrompt.candidatePromoteCount}</strong>{' '}
-              ứng viên lên chờ duyệt, nhưng sự kiện hiện chỉ còn{' '}
-              <strong>{overCapacityPrompt.openGeneralReviewSlots}</strong> chỗ xem xét thường trống
-              (vượt <strong>{overCapacityPrompt.overCapacityCount}</strong> đơn so với số chỗ trống
-              hiện tại).
+              {t('admin.waitlist.modals.overCapacityBefore')}{' '}
+              <strong>{overCapacityPrompt.candidatePromoteCount}</strong>{' '}
+              {t('admin.waitlist.modals.overCapacityMid')}{' '}
+              <strong>{overCapacityPrompt.openGeneralReviewSlots}</strong>{' '}
+              {t('admin.waitlist.modals.overCapacityAfter', {
+                over: overCapacityPrompt.overCapacityCount,
+              })}
             </Alert>
             <p className="text-sm text-muted m-0">
               {overCapacityPrompt.baseCapacity !== null &&
               overCapacityPrompt.generalRegisteredCount !== null ? (
                 <>
-                  Sức chứa thường hiện tại: {overCapacityPrompt.generalRegisteredCount}/
-                  {overCapacityPrompt.baseCapacity} đã xác nhận
+                  {t('admin.waitlist.modals.overCapacityBaseLine', {
+                    registered: overCapacityPrompt.generalRegisteredCount,
+                    base: overCapacityPrompt.baseCapacity,
+                  })}
                   {overCapacityPrompt.eligibleGeneralPendingCount !== null
-                    ? ` · ${overCapacityPrompt.eligibleGeneralPendingCount} đơn đang chờ duyệt`
+                    ? t('admin.waitlist.modals.overCapacityPendingSuffix', {
+                        count: overCapacityPrompt.eligibleGeneralPendingCount,
+                      })
                     : ''}
                   .{' '}
                 </>
               ) : null}
-              {PROMOTION_NOTICE}
+              {getPromotionNotice(locale)}
             </p>
           </div>
         ) : null}
@@ -1009,8 +1052,8 @@ export function AdminWaitlistPage() {
         open={grantTargets !== null}
         title={
           grantTargets && grantTargets.length > 1
-            ? `Cấp suất bổ sung đích danh (${grantTargets.length} ứng viên)`
-            : 'Cấp suất bổ sung đích danh'
+            ? t('admin.waitlist.modals.grantTitleMany', { count: grantTargets.length })
+            : t('admin.waitlist.modals.grantTitleOne')
         }
         onClose={() => !grantSubmitting && setGrantTargets(null)}
         footer={
@@ -1020,14 +1063,14 @@ export function AdminWaitlistPage() {
               onClick={() => setGrantTargets(null)}
               disabled={grantSubmitting}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
               form="grant-extra-slots-form"
               loading={grantSubmitting}
             >
-              Xác nhận cấp suất bổ sung
+              {t('admin.waitlist.modals.grantConfirmBtn')}
             </Button>
           </>
         }
@@ -1039,14 +1082,16 @@ export function AdminWaitlistPage() {
           noValidate
         >
           {grantFormError ? <Alert tone="destructive">{grantFormError}</Alert> : null}
-          <Alert tone="info">{EXTRA_SLOT_PENDING_NOTICE}</Alert>
+          <Alert tone="info">{getExtraSlotPendingNotice(locale)}</Alert>
 
           {grantTargets ? (
             <div className="text-xs text-muted">
-              <strong>Ứng viên được chọn ({grantTargets.length}):</strong>{' '}
+              <strong>
+                {t('admin.waitlist.modals.grantSelectedLabel', { count: grantTargets.length })}
+              </strong>{' '}
               {grantTargets
-                .map((t) =>
-                  t.fifo_position ? `${t.user.name} (#${t.fifo_position})` : t.user.name,
+                .map((row) =>
+                  row.fifo_position ? `${row.user.name} (#${row.fifo_position})` : row.user.name,
                 )
                 .join(', ')}
             </div>
@@ -1054,10 +1099,10 @@ export function AdminWaitlistPage() {
 
           <TextareaField
             id="grant-extra-reason"
-            label="Lý do cấp suất bổ sung"
+            label={t('admin.waitlist.modals.grantReasonLabel')}
             required
             rows={3}
-            placeholder="VD: Bổ sung suất đại diện ban chủ nhiệm CLB đối tác..."
+            placeholder={t('admin.waitlist.modals.grantReasonPlaceholder')}
             value={grantReason}
             onChange={(e) => {
               setGrantReason(e.target.value);
@@ -1066,21 +1111,18 @@ export function AdminWaitlistPage() {
               }
             }}
             error={grantFieldErrors.grant_reason || undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự (chỉ lưu nội bộ cho Admin kiểm toán, không gửi cho ứng viên)."
+            hint={t('admin.waitlist.modals.grantReasonHint')}
           />
 
           {batchNeedsFifoOverride ? (
             <>
-              <Alert tone="warning">
-                Lựa chọn hiện tại bỏ qua ít nhất một ứng viên hợp lệ đứng trước trong danh sách chờ.
-                Vui lòng nêu rõ lý do bỏ qua thứ tự FIFO để ghi vào nhật ký kiểm toán.
-              </Alert>
+              <Alert tone="warning">{t('admin.waitlist.modals.fifoWarningAlert')}</Alert>
               <TextareaField
                 id="grant-fifo-override-reason"
-                label="Lý do bỏ qua thứ tự FIFO"
+                label={t('admin.waitlist.modals.fifoReasonLabel')}
                 required
                 rows={3}
-                placeholder="VD: Ưu tiên đại diện đối tác đồng tổ chức theo biên bản hợp tác..."
+                placeholder={t('admin.waitlist.modals.fifoReasonPlaceholder')}
                 value={grantFifoReason}
                 onChange={(e) => {
                   setGrantFifoReason(e.target.value);
@@ -1089,7 +1131,7 @@ export function AdminWaitlistPage() {
                   }
                 }}
                 error={grantFieldErrors.fifo_override_reason || undefined}
-                hint="Bắt buộc từ 1 đến 500 ký tự khi không chọn liền mạch từ đầu danh sách chờ."
+                hint={t('admin.waitlist.modals.fifoReasonHint')}
               />
             </>
           ) : null}

@@ -18,6 +18,7 @@ import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
 import { countChars } from '../../lib/validation';
+import { useI18n } from '../../i18n/I18nContext';
 import type {
   AdminEventCapacityView,
   AdminEventView,
@@ -34,6 +35,7 @@ import type {
 export function AdminEventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
+  const { locale, t } = useI18n();
   const user = useSafeAuthUser();
   const [nowMs, setNowMs] = useState(() => Date.now());
 
@@ -44,7 +46,9 @@ export function AdminEventDetailPage() {
   const matchedEvent =
     event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
   useDocumentTitle(
-    matchedEvent ? `Quản trị: ${matchedEvent.title}` : 'Chi tiết sự kiện quản trị',
+    matchedEvent
+      ? t('routes.adminEventDetailPrefix', { title: matchedEvent.title })
+      : t('admin.events.detail.titleFallback'),
   );
 
   const [activeTab, setActiveTab] = useState<
@@ -331,12 +335,12 @@ export function AdminEventDetailPage() {
       );
       setEvent(updated);
       setPublishOpen(false);
-      setActionSuccess('Đã công bố sự kiện và đưa thông báo vào hàng đợi gửi email.');
+      setActionSuccess(t('admin.events.detail.actionPublishedQueue'));
       void loadEvent();
       void loadCapacityBreakdown();
     } catch (err) {
       setPublishOpen(false);
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setBusyAction(false);
     }
@@ -345,7 +349,7 @@ export function AdminEventDetailPage() {
   const handleCancelEvent = async () => {
     if (!event) return;
     if (!cancelReason.trim()) {
-      setActionError('Vui lòng nhập lý do hủy sự kiện.');
+      setActionError(t('admin.events.detail.cancelReasonRequired'));
       return;
     }
     setBusyAction(true);
@@ -359,13 +363,13 @@ export function AdminEventDetailPage() {
       setEvent(updated);
       setCancelOpen(false);
       setCancelReason('');
-      setActionSuccess('Sự kiện đã được hủy.');
+      setActionSuccess(t('admin.events.detail.actionCancelledExact'));
       void loadEvent();
       void loadCapacityBreakdown();
       void loadExtraSlots();
     } catch (err) {
       setCancelOpen(false);
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
     } finally {
       setBusyAction(false);
     }
@@ -382,7 +386,7 @@ export function AdminEventDetailPage() {
       navigate('/admin/events', { replace: true });
     } catch (err) {
       setDeleteOpen(false);
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
       setBusyAction(false);
     }
   };
@@ -408,7 +412,7 @@ export function AdminEventDetailPage() {
     const errs: Record<string, string> = {};
     const capNum = Number(adjustCapacityInput);
     if (!Number.isInteger(capNum) || capNum < 1 || capNum > 100000) {
-      errs.capacity = 'Sức chứa thường phải là số nguyên từ 1 đến 100000.';
+      errs.capacity = t('admin.events.detail.capBaseRange');
     }
 
     let venueLimitPayload: number | null | undefined = undefined;
@@ -421,7 +425,7 @@ export function AdminEventDetailPage() {
     } else {
       const parsedLimit = Number(trimmedVenue);
       if (!Number.isInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 100000) {
-        errs.venue_capacity_limit = 'Trần sức chứa địa điểm phải là số nguyên từ 1 đến 100000.';
+        errs.venue_capacity_limit = t('admin.events.detail.capLimitRange');
       } else {
         venueLimitPayload = parsedLimit;
       }
@@ -430,7 +434,7 @@ export function AdminEventDetailPage() {
     const trimmedReason = adjustReasonInput.trim();
     const reasonLen = countChars(trimmedReason);
     if (reasonLen < 1 || reasonLen > 500) {
-      errs.reason = 'Vui lòng nhập lý do điều chỉnh sức chứa (1 đến 500 ký tự).';
+      errs.reason = t('admin.events.detail.capReasonRequired');
     }
 
     if (Object.keys(errs).length > 0) {
@@ -455,17 +459,22 @@ export function AdminEventDetailPage() {
       setAdjustOpen(false);
       const promotedNote =
         updatedBreakdown.auto_promoted_count > 0
-          ? ` Đã tự động chuyển ${updatedBreakdown.auto_promoted_count} ứng viên từ danh sách chờ sang chờ duyệt (chưa xác nhận chỗ).`
+          ? t('admin.events.detail.capPromotedSuffix', {
+              count: updatedBreakdown.auto_promoted_count,
+            })
           : '';
       setActionSuccess(
-        `Đã cập nhật sức chứa thường thành ${updatedBreakdown.base_capacity}.${promotedNote}`,
+        t('admin.events.detail.capUpdated', {
+          capacity: updatedBreakdown.base_capacity,
+          promotedNote,
+        }),
       );
       void loadEvent();
       void loadAttendees();
     } catch (err) {
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       setAdjustFieldErrors(fields);
-      setAdjustFormError(getFriendlyErrorMessage(err));
+      setAdjustFormError(getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void loadCapacityBreakdown();
       }
@@ -486,7 +495,7 @@ export function AdminEventDetailPage() {
     const cleanReason = revokeReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setRevokeError('Vui lòng nhập lý do thu hồi suất bổ sung (1 đến 500 ký tự).');
+      setRevokeError(t('admin.events.detail.revokeReasonRequired'));
       return;
     }
 
@@ -504,13 +513,11 @@ export function AdminEventDetailPage() {
       const beneficiaryName = revokeTarget.beneficiary.name;
       setRevokeTarget(null);
       setRevokeReason('');
-      setActionSuccess(
-        `Đã thu hồi suất bổ sung của ${beneficiaryName}. Đơn vẫn giữ trạng thái chờ duyệt trên sức chứa chung.`,
-      );
+      setActionSuccess(t('admin.events.detail.revokeSuccess', { name: beneficiaryName }));
       await Promise.all([loadCapacityBreakdown(), loadExtraSlots(), loadEvent(), loadAttendees()]);
     } catch (err) {
-      const fields = extractFieldErrors(err);
-      setRevokeError(fields.reason ?? getFriendlyErrorMessage(err));
+      const fields = extractFieldErrors(err, locale);
+      setRevokeError(fields.reason ?? getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void loadCapacityBreakdown();
         void loadExtraSlots();
@@ -521,18 +528,18 @@ export function AdminEventDetailPage() {
   };
 
   if (loading && !event) {
-    return <LoadingState label="Đang tải chi tiết sự kiện..." />;
+    return <LoadingState label={t('admin.events.detail.loading')} />;
   }
 
   if (loadError || !event) {
-    return <Alert tone="destructive">{loadError || 'Không tìm thấy sự kiện.'}</Alert>;
+    return <Alert tone="destructive">{loadError || t('admin.events.detail.notFound')}</Alert>;
   }
 
   return (
     <div className="flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <Link to="/admin/events" className="text-sm text-subtle link-underline">
-          ← Danh sách sự kiện Admin
+          {t('admin.events.detail.backToEventsAdmin')}
         </Link>
         <div className="flex items-center gap-3 flex-wrap">
           <Link
@@ -540,10 +547,10 @@ export function AdminEventDetailPage() {
             className="text-sm text-subtle link-underline inline-flex items-center gap-1"
           >
             <ScrollText size={14} aria-hidden="true" />
-            Xem nhật ký quản trị
+            {t('admin.events.detail.auditLogsLink')}
           </Link>
           <Link to={`/events/${event.id}`} className="text-sm text-subtle link-underline">
-            Xem trang công khai
+            {t('admin.events.detail.publicLinkView')}
           </Link>
         </div>
       </div>
@@ -620,7 +627,9 @@ export function AdminEventDetailPage() {
           className={`tab-btn ${activeTab === 'attendees' ? 'active' : ''}`}
           onClick={() => setActiveTab('attendees')}
         >
-          Người tham dự ({attendees?.meta.total_items ?? 0})
+          {t('admin.events.detail.tabAttendeesCount', {
+            count: attendees?.meta.total_items ?? 0,
+          })}
         </button>
         <button
           type="button"
@@ -629,7 +638,9 @@ export function AdminEventDetailPage() {
           className={`tab-btn ${activeTab === 'submissions' ? 'active' : ''}`}
           onClick={() => setActiveTab('submissions')}
         >
-          Đề xuất diễn giả ({submissions?.meta.total_items ?? 0})
+          {t('admin.events.detail.tabSubmissionsCount', {
+            count: submissions?.meta.total_items ?? 0,
+          })}
         </button>
         <button
           type="button"
@@ -638,7 +649,7 @@ export function AdminEventDetailPage() {
           className={`tab-btn ${activeTab === 'notifications' ? 'active' : ''}`}
           onClick={() => setActiveTab('notifications')}
         >
-          Thông báo email
+          {t('admin.events.detail.tabNotificationsShort')}
         </button>
         <button
           type="button"
@@ -647,7 +658,7 @@ export function AdminEventDetailPage() {
           className={`tab-btn ${activeTab === 'feedback' ? 'active' : ''}`}
           onClick={() => setActiveTab('feedback')}
         >
-          Đánh giá
+          {t('admin.events.detail.tabFeedbackShort')}
         </button>
       </div>
 

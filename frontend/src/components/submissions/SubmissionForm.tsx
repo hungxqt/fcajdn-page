@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { useI18n } from '../../i18n/I18nContext';
 import { MarkdownEditorField } from '../ui/MarkdownEditorField';
 import { TextInput, TextareaField } from '../ui/FormFields';
 import { Button } from '../ui/Button';
@@ -59,6 +60,7 @@ export function SubmissionForm({
   showSaveAsDefaultBio?: boolean;
   defaultBioPrefilled?: boolean;
 }) {
+  const { t } = useI18n();
   const [topicTitle, setTopicTitle] = useState(initialValues?.topic_title ?? '');
   const [topicDescription, setTopicDescription] = useState(initialValues?.topic_description ?? '');
   const [speakerBio, setSpeakerBio] = useState(initialValues?.speaker_bio ?? '');
@@ -84,16 +86,16 @@ export function SubmissionForm({
 
     const cleanTitle = topicTitle.trim();
     if (cleanTitle.length < 3 || cleanTitle.length > 200) {
-      errs.topic_title = 'Tên chủ đề cần từ 3 đến 200 ký tự.';
+      errs.topic_title = t('me.submissions.form.topicTitleError');
     }
     if (topicDescription.trim().length > 5000) {
-      errs.topic_description = 'Mô tả chủ đề tối đa 5000 ký tự.';
+      errs.topic_description = t('me.submissions.form.topicDescMaxError');
     }
     if (speakerBio.trim().length > 2000) {
-      errs.speaker_bio = 'Tiểu sử diễn giả tối đa 2000 ký tự.';
+      errs.speaker_bio = t('me.submissions.form.speakerBioMaxError');
     }
     if (notesToAdmin.trim().length > 2000) {
-      errs.notes_to_admin = 'Ghi chú cho ban tổ chức tối đa 2000 ký tự.';
+      errs.notes_to_admin = t('me.submissions.form.notesMaxError');
     }
 
     const parsedTags = parseTagsInput(tagsRaw);
@@ -105,7 +107,7 @@ export function SubmissionForm({
     if (durationStr.trim() !== '') {
       const parsed = Number(durationStr.trim());
       if (!Number.isInteger(parsed) || parsed < 5 || parsed > 480) {
-        errs.estimated_duration_minutes = 'Thời lượng dự kiến phải là số nguyên từ 5 đến 480 phút.';
+        errs.estimated_duration_minutes = t('me.submissions.form.durationRangeError');
       } else {
         durationNum = parsed;
       }
@@ -147,37 +149,37 @@ export function SubmissionForm({
 
       <TextInput
         id="topic_title"
-        label="Tiêu đề chủ đề (Topic title)"
+        label={t('me.submissions.form.topicTitleLabel')}
         required
-        placeholder="VD: Thiết kế hệ thống chịu lỗi với Rust & Loco"
+        placeholder={t('me.submissions.form.topicTitlePlaceholder')}
         value={topicTitle}
         onChange={(e) => setTopicTitle(e.target.value)}
         error={mergedErrors.topic_title}
-        hint="Tối thiểu 3 ký tự, tối đa 200 ký tự."
+        hint={t('me.submissions.form.topicTitleHint')}
       />
 
       <MarkdownEditorField
         id="topic_description"
-        label="Mô tả nội dung bài chia sẻ"
-        placeholder="Tóm tắt các ý chính, đối tượng hướng đến và giá trị người tham dự nhận được..."
+        label={t('me.submissions.form.topicDescLabel')}
+        placeholder={t('me.submissions.form.topicDescPlaceholder')}
         maxLength={5000}
         value={topicDescription}
         onChange={setTopicDescription}
         error={mergedErrors.topic_description}
-        hint="Hỗ trợ Markdown cơ bản (**in đậm**, *in nghiêng*, danh sách, liên kết https://) — không hỗ trợ HTML hoặc chèn ảnh. Hiển thị công khai trên chương trình sự kiện sau khi được duyệt."
+        hint={t('me.submissions.form.topicDescHint')}
       />
 
       <TextareaField
         id="speaker_bio"
-        label="Giới thiệu diễn giả (Bio)"
-        placeholder="Kinh nghiệm chuyên môn, vai trò hiện tại hoặc các dự án bạn từng thực hiện..."
+        label={t('me.submissions.form.speakerBioLabel')}
+        placeholder={t('me.submissions.form.speakerBioPlaceholder')}
         value={speakerBio}
         onChange={(e) => setSpeakerBio(e.target.value)}
         error={mergedErrors.speaker_bio}
         hint={
           defaultBioPrefilled
-            ? 'Đã điền sẵn từ hồ sơ diễn giả mặc định của bạn. Bạn có thể chỉnh riêng cho sự kiện này.'
-            : 'Hiển thị công khai cạnh bài nói sau khi được duyệt.'
+            ? t('me.submissions.form.speakerBioPrefilledHint')
+            : t('me.submissions.form.speakerBioDefaultHint')
         }
       />
 
@@ -190,7 +192,7 @@ export function SubmissionForm({
             onChange={(e) => setSaveAsDefaultBio(e.target.checked)}
           />
           <span className="text-sm">
-            Lưu tiểu sử này làm tiểu sử diễn giả mặc định cho các sự kiện sau
+            {t('me.submissions.form.saveDefaultBioLabel')}
           </span>
         </label>
       ) : null}
@@ -198,12 +200,12 @@ export function SubmissionForm({
       <div className="grid-2">
         <TextInput
           id="tags"
-          label="Thẻ chủ đề (Tags)"
-          placeholder="rust, architecture, cloud"
+          label={t('me.submissions.form.tagsLabel')}
+          placeholder={t('me.submissions.form.tagsPlaceholder')}
           value={tagsRaw}
           onChange={(e) => setTagsRaw(e.target.value)}
           error={mergedErrors.tags}
-          hint="Ngăn cách bởi dấu phẩy, tối đa 10 thẻ (mỗi thẻ 2–50 ký tự)."
+          hint={t('me.submissions.form.tagsHint')}
         />
 
         <TextInput
@@ -211,27 +213,27 @@ export function SubmissionForm({
           type="number"
           min={5}
           max={480}
-          label="Thời lượng dự kiến (phút)"
-          placeholder="30"
+          label={t('me.submissions.form.durationLabel')}
+          placeholder={t('me.submissions.form.durationPlaceholder')}
           value={durationStr}
           onChange={(e) => setDurationStr(e.target.value)}
           error={mergedErrors.estimated_duration_minutes}
-          hint="Từ 5 đến 480 phút."
+          hint={t('me.submissions.form.durationHint')}
         />
       </div>
 
       <TextareaField
         id="notes_to_admin"
-        label="Ghi chú riêng cho Ban tổ chức (tùy chọn)"
-        placeholder="Yêu cầu thiết bị, khung giờ phù hợp, thông tin liên hệ thêm..."
+        label={t('me.submissions.form.notesLabel')}
+        placeholder={t('me.submissions.form.notesPlaceholder')}
         value={notesToAdmin}
         onChange={(e) => setNotesToAdmin(e.target.value)}
         error={mergedErrors.notes_to_admin}
-        hint="Thông tin nội bộ, chỉ Admin xét duyệt xem được và không công khai."
+        hint={t('me.submissions.form.notesHint')}
       />
 
       <fieldset className="form-stack card card-compact" aria-describedby="share-slides-help">
-        <legend className="font-semibold">Chia sẻ tài liệu trình bày (tùy chọn)</legend>
+        <legend className="font-semibold">{t('me.submissions.form.shareSlidesLegend')}</legend>
         <label className="checkbox-row">
           <input
             type="checkbox"
@@ -241,19 +243,17 @@ export function SubmissionForm({
             onChange={(e) => setSpeakerShareSlides(e.target.checked)}
           />
           <span>
-            Cho phép chia sẻ tệp slide với người tham dự đã xác nhận sau khi sự kiện bắt đầu (cần
-            Quản trị viên duyệt tệp)
+            {t('me.submissions.form.shareSlidesCheckbox')}
           </span>
         </label>
         <p id="share-slides-help" className="text-xs text-subtle m-0">
-          Mặc định tài liệu luôn riêng tư. Slide chỉ mở tải xuống cho người tham dự đã xác nhận khi
-          cả diễn giả và Quản trị viên cùng đồng ý trên tệp đang hoạt động.
+          {t('me.submissions.form.shareSlidesHelp')}
         </p>
       </fieldset>
 
       {fallback ? (
         <fieldset className="form-stack card card-compact" aria-describedby="fallback-help">
-          <legend className="font-semibold">Dự phòng tham dự (tùy chọn)</legend>
+          <legend className="font-semibold">{t('me.submissions.form.fallbackLegend')}</legend>
           <label className="checkbox-row">
             <input
               type="checkbox"
@@ -268,19 +268,18 @@ export function SubmissionForm({
               }}
             />
             <span>
-              Nếu đơn trình bày của tôi bị từ chối, tôi muốn tham dự sự kiện này với tư cách Người
-              tham dự.
+              {t('me.submissions.form.fallbackCheckbox')}
             </span>
           </label>
           <p id="fallback-help" className="text-xs text-subtle m-0">
             {fallbackLocked
-              ? 'Đã quá hạn đăng ký tham dự nên không thể bật đăng ký dự phòng.'
-              : 'Đây chỉ là nguyện vọng dự phòng: không tạo đơn tham dự và không giữ chỗ khi đơn trình bày đang chờ duyệt. Nếu đơn trình bày bị từ chối, hệ thống tạo đơn tham dự chờ Admin xét duyệt (hoặc đưa bạn vào danh sách chờ nếu sự kiện đã đủ chỗ). Nếu đơn trình bày được duyệt, dự phòng không được dùng.'}
+              ? t('me.submissions.form.fallbackLockedHelp')
+              : t('me.submissions.form.fallbackOpenHelp')}
           </p>
           {fallbackRequested ? (
             <TextareaField
               id="attendee_fallback_reason"
-              label="Lý do tham gia sự kiện (cho đơn tham dự dự phòng)"
+              label={t('me.submissions.form.fallbackReasonLabel')}
               required
               rows={3}
               value={fallbackReason}
@@ -291,7 +290,10 @@ export function SubmissionForm({
                 }
               }}
               error={mergedErrors.attendee_fallback_reason}
-              hint={`${countChars(fallbackReason.trim())}/${REGISTRATION_REASON_MAX} ký tự (tối thiểu 10). Chỉ bạn và Quản trị viên xét duyệt xem được.`}
+              hint={t('me.submissions.form.fallbackReasonHint', {
+                count: countChars(fallbackReason.trim()),
+                max: REGISTRATION_REASON_MAX,
+              })}
             />
           ) : null}
         </fieldset>
@@ -300,7 +302,7 @@ export function SubmissionForm({
       <div className="flex items-center justify-end gap-2 mt-2">
         {onCancel ? (
           <Button variant="secondary" onClick={onCancel} disabled={submitting}>
-            Hủy
+            {t('common.cancel')}
           </Button>
         ) : null}
         <Button type="submit" loading={submitting}>

@@ -6,6 +6,7 @@ import {
   DEFAULT_DOCUMENT_TITLE,
   resetDocumentTitleTrackerForTest,
 } from './lib/useDocumentTitle';
+import { setCurrentLocale } from './i18n/localeStore';
 import { clearSession, saveSession } from './lib/storage';
 
 const PUBLIC_EVENT = {
@@ -413,6 +414,8 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
   };
 
   beforeEach(() => {
+    window.localStorage.clear();
+    setCurrentLocale('vi');
     clearSession();
     resetDocumentTitleTrackerForTest();
     document.title = DEFAULT_DOCUMENT_TITLE;
@@ -425,6 +428,8 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
     expect(cspViolations).toHaveLength(0);
     cleanup();
     clearSession();
+    window.localStorage.clear();
+    setCurrentLocale('vi');
     vi.restoreAllMocks();
   });
 
@@ -581,6 +586,37 @@ describe('App WCAG 2.4.2 dynamic document.title integration across all live rout
 
     await waitFor(() => {
       expect(document.title).toBe('Khám phá sự kiện — FCAJ Sharing');
+    });
+  });
+
+  it('sets EN document.title across public and admin routes when locale is switched to en', async () => {
+    setCurrentLocale('en');
+    installFetchMock('guest');
+
+    const guestView = render(
+      <MemoryRouter initialEntries={['/events']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toBe('Explore events — FCAJ Sharing');
+    });
+    expect(document.documentElement.getAttribute('lang')).toBe('en');
+    guestView.unmount();
+
+    saveSession('admin-jwt', 3600);
+    resetDocumentTitleTrackerForTest();
+    installFetchMock('admin');
+
+    render(
+      <MemoryRouter initialEntries={['/admin/settings']}>
+        <App />
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(document.title).toBe('System settings — FCAJ Sharing');
     });
   });
 });

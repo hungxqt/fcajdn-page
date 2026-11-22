@@ -14,25 +14,28 @@ import {
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import { formatEventDateTime } from '../../lib/format';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type {
   AdminEmailOwnershipSettingsView,
   EmailOwnershipPolicyKey,
 } from '../../types/api';
 
-const SETTING_LABELS: Record<EmailOwnershipPolicyKey, string> = {
+const SETTING_KEY_TRANSLATION_PATHS: Record<
+  EmailOwnershipPolicyKey,
+  | 'admin.settings.policies.require_email_ownership_for_password_reset.label'
+  | 'admin.settings.policies.require_email_ownership_for_event_emails.label'
+  | 'admin.settings.policies.require_mfa_for_admins.label'
+> = {
   require_email_ownership_for_password_reset:
-    'Yêu cầu xác minh email khi khôi phục mật khẩu',
+    'admin.settings.policies.require_email_ownership_for_password_reset.label',
   require_email_ownership_for_event_emails:
-    'Yêu cầu xác minh email để nhận thông báo sự kiện',
-  require_mfa_for_admins: 'Bắt buộc xác thực hai yếu tố (2FA) cho Quản trị viên',
+    'admin.settings.policies.require_email_ownership_for_event_emails.label',
+  require_mfa_for_admins: 'admin.settings.policies.require_mfa_for_admins.label',
 };
 
-function formatToggleTransition(oldValue: boolean, newValue: boolean): string {
-  return `${oldValue ? 'Đang bật' : 'Đang tắt'} → ${newValue ? 'Đang bật' : 'Đang tắt'}`;
-}
-
 export function AdminSettingsPage() {
-  useDocumentTitle('Cài đặt hệ thống');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.adminSettings'));
   const { refreshUser } = useAuth();
   const [settings, setSettings] = useState<AdminEmailOwnershipSettingsView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -40,7 +43,10 @@ export function AdminSettingsPage() {
   const [savingKey, setSavingKey] = useState<EmailOwnershipPolicyKey | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [callerMfaRequired, setCallerMfaRequired] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState<string | null>(null);
+  const [saveSuccessMsg, setSaveSuccessMsg] = useState<{
+    key: EmailOwnershipPolicyKey;
+    value: boolean;
+  } | null>(null);
 
   const reqSeqRef = useRef(0);
   const mutationSeqRef = useRef(0);
@@ -114,16 +120,14 @@ export function AdminSettingsPage() {
     setSavingKey(key);
     setSaveError(null);
     setCallerMfaRequired(false);
-    setSaveSuccess(null);
+    setSaveSuccessMsg(null);
 
     const nextValue = !settings[key];
     try {
       const updated = await updateAdminEmailOwnershipSettings({ [key]: nextValue });
       mutationSeqRef.current += 1;
       setSettings(updated);
-      setSaveSuccess(
-        `Đã cập nhật "${SETTING_LABELS[key]}" thành ${updated[key] ? 'Đang bật' : 'Đang tắt'}.`,
-      );
+      setSaveSuccessMsg({ key, value: Boolean(updated[key]) });
     } catch (err) {
       if (err instanceof ApiError && err.code === 'caller_mfa_required_first') {
         setCallerMfaRequired(true);
@@ -140,32 +144,40 @@ export function AdminSettingsPage() {
   };
 
   if (loading && !settings) {
-    return <LoadingState label="Đang tải cài đặt hệ thống..." />;
+    return <LoadingState label={t('admin.settings.loading')} />;
   }
 
   if (!settings) {
     return (
       <div className="flex flex-col gap-5">
         <div>
-          <h1 className="page-title">Cài đặt hệ thống</h1>
-          <p className="page-subtitle">
-            Cấu hình chính sách yêu cầu chứng minh quyền sở hữu hộp thư trên toàn hệ thống.
-          </p>
+          <h1 className="page-title">{t('admin.settings.pageTitle')}</h1>
+          <p className="page-subtitle">{t('admin.settings.errorSubtitle')}</p>
         </div>
         <Alert
           tone="destructive"
-          title="Không tải được cài đặt hệ thống"
+          title={t('admin.settings.loadErrorTitle')}
           action={
             <Button size="sm" variant="secondary" onClick={() => void loadSettings()}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           }
         >
-          {loadError ?? 'Không thể đọc cấu hình hiện tại từ máy chủ.'}
+          {loadError ?? t('admin.settings.loadErrorFallback')}
         </Alert>
       </div>
     );
   }
+
+  const getSettingLabel = (key: EmailOwnershipPolicyKey | string) =>
+    key in SETTING_KEY_TRANSLATION_PATHS
+      ? t(SETTING_KEY_TRANSLATION_PATHS[key as EmailOwnershipPolicyKey])
+      : key;
+
+  const formatToggleTransition = (oldValue: boolean, newValue: boolean) =>
+    `${oldValue ? t('admin.settings.statusEnabled') : t('admin.settings.statusDisabled')} → ${
+      newValue ? t('admin.settings.statusEnabled') : t('admin.settings.statusDisabled')
+    }`;
 
   const resetRequired = settings.require_email_ownership_for_password_reset;
   const eventEmailsRequired = settings.require_email_ownership_for_event_emails;
@@ -178,49 +190,52 @@ export function AdminSettingsPage() {
     <div className="flex flex-col gap-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="page-title">Cài đặt hệ thống</h1>
-          <p className="page-subtitle">
-            Quản lý hai cài đặt độc lập cho yêu cầu chứng minh quyền sở hữu hộp thư (mặc định đều
-            bật). Thay đổi được lưu tập trung và áp dụng ngay cho API cùng tiến trình gửi email.
-          </p>
+          <h1 className="page-title">{t('admin.settings.pageTitle')}</h1>
+          <p className="page-subtitle">{t('admin.settings.pageSubtitle')}</p>
         </div>
         {settings.updated_at ? (
           <div className="text-xs text-muted tabular-nums">
-            Cập nhật gần nhất: <strong>{formatEventDateTime(settings.updated_at)}</strong>
+            {t('admin.settings.lastUpdatedLabel')}{' '}
+            <strong>{formatEventDateTime(settings.updated_at)}</strong>
           </div>
         ) : null}
       </div>
 
       {callerMfaRequired ? (
-        <Alert tone="warning" title="Cần kích hoạt 2FA cho tài khoản của bạn trước">
+        <Alert tone="warning" title={t('admin.settings.callerMfaTitle')}>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>
-              Bạn cần bật xác thực hai yếu tố (2FA) cho tài khoản Quản trị viên của chính mình
-              trước khi bắt buộc chính sách này cho toàn bộ Quản trị viên.
-            </span>
+            <span>{t('admin.settings.callerMfaBody')}</span>
             <Link to="/me#mfa-security" className="btn btn-secondary btn-sm">
-              Thiết lập 2FA ngay
+              {t('admin.settings.setupMfaLink')}
             </Link>
           </div>
         </Alert>
       ) : null}
       {saveError ? (
-        <Alert tone="destructive" title="Không thể lưu cài đặt">
+        <Alert tone="destructive" title={t('admin.settings.saveErrorTitle')}>
           {saveError}
         </Alert>
       ) : null}
-      {saveSuccess ? <Alert tone="success">{saveSuccess}</Alert> : null}
+      {saveSuccessMsg ? (
+        <Alert tone="success">
+          {t('admin.settings.updatedMsg', {
+            label: getSettingLabel(saveSuccessMsg.key),
+            state: saveSuccessMsg.value
+              ? t('admin.settings.statusEnabled')
+              : t('admin.settings.statusDisabled'),
+          })}
+        </Alert>
+      ) : null}
 
       <Card>
         <div className="flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-2" style={{ flex: 1, minWidth: 0 }}>
+          <div className="flex flex-col gap-2 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2
                 id="setting-password-reset-label"
-                className="section-title"
-                style={{ margin: 0 }}
+                className="section-title m-0"
               >
-                {SETTING_LABELS.require_email_ownership_for_password_reset}
+                {t('admin.settings.policies.require_email_ownership_for_password_reset.label')}
               </h2>
               <Badge tone={resetRequired ? 'ink' : 'neutral'}>
                 {resetRequired ? (
@@ -228,23 +243,24 @@ export function AdminSettingsPage() {
                 ) : (
                   <ShieldAlert size={13} aria-hidden="true" />
                 )}
-                <span>{resetRequired ? 'Đang bật' : 'Đang tắt'}</span>
+                <span>
+                  {resetRequired
+                    ? t('admin.settings.statusEnabled')
+                    : t('admin.settings.statusDisabled')}
+                </span>
               </Badge>
               {isSavingReset ? (
                 <span className="text-xs text-muted" role="status">
-                  Đang lưu...
+                  {t('admin.settings.savingStatus')}
                 </span>
               ) : null}
             </div>
 
-            <p id="setting-password-reset-desc" className="text-sm text-muted" style={{ margin: 0 }}>
-              <strong>Khi bật (mặc định):</strong> Chỉ tài khoản đang hoạt động, đã xác minh tài
-              khoản và đã chứng minh quyền sở hữu hộp thư mới được gửi yêu cầu hoặc hoàn tất đặt lại
-              mật khẩu qua email.{' '}
-              <strong>Khi tắt:</strong> Tài khoản đang hoạt động và đã xác minh tài khoản (kể cả xác
-              minh thủ công) có thể khôi phục mật khẩu qua email đã đăng ký mà không cần chứng minh
-              quyền sở hữu hộp thư trước; thao tác đặt lại mật khẩu không tự động ghi nhận quyền sở
-              hữu hộp thư.
+            <p id="setting-password-reset-desc" className="text-sm text-muted m-0">
+              <strong>{t('admin.settings.whenOnLabel')}</strong>{' '}
+              {t('admin.settings.policies.require_email_ownership_for_password_reset.onDesc')}{' '}
+              <strong>{t('admin.settings.whenOffLabel')}</strong>{' '}
+              {t('admin.settings.policies.require_email_ownership_for_password_reset.offDesc')}
             </p>
           </div>
 
@@ -267,31 +283,25 @@ export function AdminSettingsPage() {
           tone={resetRequired ? 'info' : 'warning'}
           title={
             resetRequired
-              ? 'Hệ quả khi tắt yêu cầu này'
-              : 'Cảnh báo bảo mật: Yêu cầu sở hữu hộp thư cho khôi phục mật khẩu đang tắt'
+              ? t('admin.settings.pwdWarningOnTitle')
+              : t('admin.settings.pwdWarningOffTitle')
           }
           className="mt-4"
         >
-          Khi tắt cài đặt này, tài khoản đang hoạt động và đã xác minh tài khoản có thể khôi phục
-          mật khẩu qua email đã đăng ký mà không cần chứng minh quyền sở hữu hộp thư trước —{' '}
-          <strong>
-            bất kỳ ai kiểm soát địa chỉ email đã đăng ký đều có thể đặt lại mật khẩu tài khoản đó, kể
-            cả khi quyền sở hữu hộp thư chưa từng được xác minh
-          </strong>
-          .
+          {t('admin.settings.pwdWarningBefore')}
+          <strong>{t('admin.settings.pwdWarningStrong')}</strong>.
         </Alert>
       </Card>
 
       <Card>
         <div className="flex items-start justify-between gap-4">
-          <div className="flex flex-col gap-2" style={{ flex: 1, minWidth: 0 }}>
+          <div className="flex flex-col gap-2 flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2
                 id="setting-event-emails-label"
-                className="section-title"
-                style={{ margin: 0 }}
+                className="section-title m-0"
               >
-                {SETTING_LABELS.require_email_ownership_for_event_emails}
+                {t('admin.settings.policies.require_email_ownership_for_event_emails.label')}
               </h2>
               <Badge tone={eventEmailsRequired ? 'ink' : 'neutral'}>
                 {eventEmailsRequired ? (
@@ -299,22 +309,24 @@ export function AdminSettingsPage() {
                 ) : (
                   <ShieldAlert size={13} aria-hidden="true" />
                 )}
-                <span>{eventEmailsRequired ? 'Đang bật' : 'Đang tắt'}</span>
+                <span>
+                  {eventEmailsRequired
+                    ? t('admin.settings.statusEnabled')
+                    : t('admin.settings.statusDisabled')}
+                </span>
               </Badge>
               {isSavingEventEmails ? (
                 <span className="text-xs text-muted" role="status">
-                  Đang lưu...
+                  {t('admin.settings.savingStatus')}
                 </span>
               ) : null}
             </div>
 
-            <p id="setting-event-emails-desc" className="text-sm text-muted" style={{ margin: 0 }}>
-              <strong>Khi bật (mặc định):</strong> Email thông báo sự kiện chỉ được gửi cho tài khoản
-              đang hoạt động, đã xác minh tài khoản, đã bật nhận thông báo và đã chứng minh quyền sở
-              hữu hộp thư; người dùng chưa chứng minh hộp thư sẽ bị bỏ qua (skipped).{' '}
-              <strong>Khi tắt:</strong> Tài khoản đang hoạt động, đã xác minh tài khoản và đã bật
-              nhận thông báo vẫn nhận được email thông báo sự kiện ngay cả khi chưa chứng minh quyền
-              sở hữu hộp thư. Các email đã bị bỏ qua trước đó không tự động gửi lại khi đổi cài đặt.
+            <p id="setting-event-emails-desc" className="text-sm text-muted m-0">
+              <strong>{t('admin.settings.whenOnLabel')}</strong>{' '}
+              {t('admin.settings.policies.require_email_ownership_for_event_emails.onDesc')}{' '}
+              <strong>{t('admin.settings.whenOffLabel')}</strong>{' '}
+              {t('admin.settings.policies.require_email_ownership_for_event_emails.offDesc')}
             </p>
           </div>
 
@@ -339,7 +351,7 @@ export function AdminSettingsPage() {
           <div className="flex-1">
             <div className="flex flex-wrap items-center gap-2">
               <h2 id="setting-admin-mfa-label" className="section-title m-0">
-                {SETTING_LABELS.require_mfa_for_admins}
+                {t('admin.settings.policies.require_mfa_for_admins.label')}
               </h2>
               <Badge tone={adminMfaRequired ? 'ink' : 'neutral'}>
                 {adminMfaRequired ? (
@@ -347,13 +359,13 @@ export function AdminSettingsPage() {
                 ) : (
                   <ShieldAlert size={13} aria-hidden="true" />
                 )}
-                {adminMfaRequired ? 'Đang bật' : 'Đang tắt'}
+                {adminMfaRequired
+                  ? t('admin.settings.statusEnabled')
+                  : t('admin.settings.statusDisabled')}
               </Badge>
             </div>
             <p id="setting-admin-mfa-desc" className="text-sm text-muted mt-2 mb-0">
-              Khi bật, mọi tài khoản Quản trị viên phải kích hoạt xác thực hai yếu tố (2FA / TOTP)
-              trước khi truy cập khu vực quản trị. Quản trị viên cuối cùng đang bật 2FA không thể tự
-              tắt 2FA hoặc bị hạ quyền.
+              {t('admin.settings.policies.require_mfa_for_admins.description')}
             </p>
           </div>
 
@@ -375,25 +387,25 @@ export function AdminSettingsPage() {
 
       {settings.recent_audits.length > 0 ? (
         <Card>
-          <h2 className="section-title">Lịch sử thay đổi gần đây</h2>
-          <div className="table-wrap">
-            <table className="table">
+          <h2 className="section-title">{t('admin.settings.recentAuditsHeading')}</h2>
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.settingsAudits')}>
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
-                  <th scope="col">Cài đặt</th>
-                  <th scope="col">Thay đổi</th>
-                  <th scope="col">Người thực hiện</th>
-                  <th scope="col">Thời gian</th>
+                  <th scope="col">{t('tables.cols.setting')}</th>
+                  <th scope="col">{t('tables.cols.change')}</th>
+                  <th scope="col">{t('tables.cols.actor')}</th>
+                  <th scope="col">{t('tables.cols.time')}</th>
                 </tr>
               </thead>
               <tbody>
                 {settings.recent_audits.map((audit) => (
                   <tr key={audit.id}>
-                    <td className="font-medium">
-                      {SETTING_LABELS[audit.setting_key] ?? audit.setting_key}
+                    <td data-label={t('tables.cols.setting')} className="font-medium">
+                      {getSettingLabel(audit.setting_key)}
                     </td>
-                    <td>{formatToggleTransition(audit.old_value, audit.new_value)}</td>
-                    <td>
+                    <td data-label={t('tables.cols.change')}>{formatToggleTransition(audit.old_value, audit.new_value)}</td>
+                    <td data-label={t('tables.cols.actor')}>
                       {audit.actor_name || audit.actor_email ? (
                         <div>
                           {audit.actor_name ? (
@@ -404,15 +416,12 @@ export function AdminSettingsPage() {
                           ) : null}
                         </div>
                       ) : (
-                        <span
-                          className="text-xs text-subtle tabular-nums"
-                          style={{ fontFamily: 'var(--font-mono)' }}
-                        >
+                        <span className="text-xs text-subtle tabular-nums font-mono">
                           {audit.actor_user_id}
                         </span>
                       )}
                     </td>
-                    <td className="tabular-nums text-xs text-muted">
+                    <td data-label={t('tables.cols.time')} className="tabular-nums text-xs text-muted">
                       {formatEventDateTime(audit.created_at)}
                     </td>
                   </tr>

@@ -4,6 +4,7 @@ import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { TextareaField } from '../ui/FormFields';
 import { Modal } from '../ui/Modal';
+import { useI18n } from '../../i18n/I18nContext';
 import { ApiError, batchReviewAdminRegistrations } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { countChars } from '../../lib/validation';
@@ -39,6 +40,7 @@ function BatchReviewModalInner({
   onSuccess,
   onConflictRefresh,
 }: Omit<BatchReviewModalProps, 'open'>) {
+  const { t } = useI18n();
   const [reviewNote, setReviewNote] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -62,7 +64,7 @@ function BatchReviewModalInner({
     setNoteError(null);
 
     if (reviewNote.includes('\0')) {
-      setNoteError('Ghi chú chứa ký tự không hợp lệ.');
+      setNoteError(t('admin.batchReview.errInvalidChars'));
       document.getElementById('batch-review-note')?.focus();
       return;
     }
@@ -70,12 +72,12 @@ function BatchReviewModalInner({
     const trimmed = reviewNote.trim();
     const len = countChars(trimmed);
     if (!isApprove && len === 0) {
-      setNoteError('Vui lòng nhập lý do từ chối chung (từ 1 đến 1000 ký tự).');
+      setNoteError(t('admin.batchReview.errRejectNoteRange'));
       document.getElementById('batch-review-note')?.focus();
       return;
     }
     if (len > REVIEW_NOTE_MAX) {
-      setNoteError(`Ghi chú không được vượt quá ${REVIEW_NOTE_MAX} ký tự.`);
+      setNoteError(t('admin.batchReview.errNoteTooLong', { max: REVIEW_NOTE_MAX }));
       document.getElementById('batch-review-note')?.focus();
       return;
     }
@@ -105,12 +107,16 @@ function BatchReviewModalInner({
   return (
     <Modal
       open
-      title={isApprove ? `Duyệt hàng loạt (${totalSelected} đơn)` : `Từ chối hàng loạt (${totalSelected} đơn)`}
+      title={
+        isApprove
+          ? t('admin.batchReview.approveTitle', { count: totalSelected })
+          : t('admin.batchReview.rejectTitle', { count: totalSelected })
+      }
       onClose={() => !submitting && onClose()}
       footer={
         <>
           <Button variant="secondary" disabled={submitting} onClick={onClose}>
-            Hủy
+            {t('common.cancel')}
           </Button>
           <Button
             type="submit"
@@ -119,7 +125,9 @@ function BatchReviewModalInner({
             loading={submitting}
           >
             {isApprove ? <Check size={14} aria-hidden="true" /> : <X size={14} aria-hidden="true" />}
-            {isApprove ? `Xác nhận duyệt ${totalSelected} đơn` : `Xác nhận từ chối ${totalSelected} đơn`}
+            {isApprove
+              ? t('admin.batchReview.confirmApproveCount', { count: totalSelected })
+              : t('admin.batchReview.confirmRejectCount', { count: totalSelected })}
           </Button>
         </>
       }
@@ -129,15 +137,19 @@ function BatchReviewModalInner({
 
         <div className="batch-review-summary">
           <div className="text-sm">
-            <strong>Sự kiện:</strong> {eventTitle}
+            <strong>{t('admin.batchReview.eventLabel')}</strong> {eventTitle}
           </div>
           <div className="text-sm text-muted">
-            Số đơn đã chọn: <strong className="tabular-nums">{totalSelected}</strong>
+            {t('admin.batchReview.selectedLabel')}{' '}
+            <strong className="tabular-nums">{totalSelected}</strong>
             {extraSlotSelectedCount > 0 ? (
               <span>
                 {' '}
-                (gồm <strong className="tabular-nums">{generalNeeded}</strong> suất chung và{' '}
-                <strong className="tabular-nums">{extraSlotSelectedCount}</strong> suất bổ sung)
+                ({t('admin.batchReview.splitBefore')}{' '}
+                <strong className="tabular-nums">{generalNeeded}</strong>{' '}
+                {t('admin.batchReview.splitMiddle')}{' '}
+                <strong className="tabular-nums">{extraSlotSelectedCount}</strong>{' '}
+                {t('admin.batchReview.splitAfter')})
               </span>
             ) : null}
           </div>
@@ -145,17 +157,17 @@ function BatchReviewModalInner({
           {isApprove && hasCapacityInfo ? (
             <>
               <div className="text-xs text-muted tabular-nums">
-                Sức chứa suất chung dự kiến: {generalRegisteredCount} + {generalNeeded} ={' '}
+                {t('admin.batchReview.projectedLabel')} {generalRegisteredCount} + {generalNeeded} ={' '}
                 <strong>
                   {projectedGeneral} / {capacity}
                 </strong>{' '}
-                (còn lại {remainingAfter} chỗ)
+                {t('admin.batchReview.remainingAfter', { remaining: remainingAfter })}
               </div>
               <progress
                 className={overCapacity ? 'batch-capacity-meter is-over' : 'batch-capacity-meter'}
                 max={capacity}
                 value={Math.min(projectedGeneral, capacity)}
-                aria-label="Dự báo sức chứa sau khi duyệt hàng loạt"
+                aria-label={t('admin.batchReview.meterAria')}
               />
             </>
           ) : null}
@@ -163,20 +175,25 @@ function BatchReviewModalInner({
 
         {isApprove && overCapacity ? (
           <Alert tone="warning">
-            Nhóm đã chọn cần {generalNeeded} chỗ chung nhưng chỉ còn {Math.max(0, capacity - generalRegisteredCount)} chỗ trống. Giao dịch sẽ bị từ chối toàn phần nếu bạn tiếp tục.
+            {t('admin.batchReview.overCapAlert', {
+              needed: generalNeeded,
+              open: Math.max(0, capacity - generalRegisteredCount),
+            })}
           </Alert>
         ) : null}
 
         {!isApprove ? (
-          <Alert tone="info">
-            Các đơn dùng suất chung bị từ chối sẽ được xử lý trong một giao dịch nguyên tử; nếu sự kiện đang mở và còn chỗ trống, hệ thống sẽ tự động đôn danh sách chờ theo thứ tự FIFO trong một lượt.
-          </Alert>
+          <Alert tone="info">{t('admin.batchReview.rejectFifoInfo')}</Alert>
         ) : null}
 
         <TextareaField
           id="batch-review-note"
           name="review_note"
-          label={isApprove ? 'Ghi chú duyệt (tùy chọn)' : 'Lý do từ chối chung'}
+          label={
+            isApprove
+              ? t('admin.batchReview.approveNoteLabel')
+              : t('admin.batchReview.rejectNoteLabel')
+          }
           required={!isApprove}
           maxLength={REVIEW_NOTE_MAX}
           autoFocus={!isApprove}
@@ -191,8 +208,8 @@ function BatchReviewModalInner({
           error={noteError ?? undefined}
           hint={
             isApprove
-              ? 'Ghi chú này (nếu nhập) sẽ lưu vào tất cả đơn vừa duyệt.'
-              : 'Lý do này sẽ hiển thị cho toàn bộ ứng viên trong nhóm bị từ chối.'
+              ? t('admin.batchReview.approveNoteHint')
+              : t('admin.batchReview.rejectNoteHint')
           }
         />
       </form>

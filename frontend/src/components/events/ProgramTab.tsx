@@ -1,14 +1,7 @@
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Clock, Download, ExternalLink, FileText, MapPin } from 'lucide-react';
-import { PublicSpeakerAvatar } from '../speakers/PublicSpeakerAvatar';
-import { toSafeHttpsHref } from '../../lib/validation';
-import { Badge, Card } from '../ui/Card';
-import { Button } from '../ui/Button';
-import { EmptyState, LoadingState } from '../ui/Feedback';
-import { Alert } from '../ui/Alert';
-import { Pagination } from '../ui/Pagination';
-import { SafeMarkdown } from '../ui/SafeMarkdown';
+import { useI18n } from '../../i18n/I18nContext';
 import { getFriendlyErrorMessage } from '../../lib/errors';
 import {
   displayDayInVietnamTime,
@@ -19,7 +12,15 @@ import {
   extractPresignedDownloadUrl,
   getProgramSharedSlideDownloadUrl,
 } from '../../lib/submissionFilesApi';
+import { toSafeHttpsHref } from '../../lib/validation';
 import type { ListResponse, PublicProgramItemView } from '../../types/api';
+import { PublicSpeakerAvatar } from '../speakers/PublicSpeakerAvatar';
+import { Alert } from '../ui/Alert';
+import { Button } from '../ui/Button';
+import { Badge, Card } from '../ui/Card';
+import { EmptyState, LoadingState } from '../ui/Feedback';
+import { Pagination } from '../ui/Pagination';
+import { SafeMarkdown } from '../ui/SafeMarkdown';
 
 export function ProgramTab({
   eventId,
@@ -38,12 +39,13 @@ export function ProgramTab({
   error: string | null;
   onPageChange: (page: number) => void;
 }) {
+  const { t } = useI18n();
   const downloadingIdsRef = useRef<Set<string>>(new Set());
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
   const [slideErrors, setSlideErrors] = useState<Record<string, string>>({});
 
   if (loading && !program) {
-    return <LoadingState label="Đang tải chương trình diễn giả..." />;
+    return <LoadingState label={t('pub.program.loading')} />;
   }
 
   if (error) {
@@ -53,8 +55,8 @@ export function ProgramTab({
   if (!program || program.data.length === 0) {
     return (
       <EmptyState
-        title="Chưa có diễn giả công khai"
-        description="Các chủ đề và diễn giả được duyệt sẽ hiển thị tại đây."
+        title={t('pub.program.emptyTitle')}
+        description={t('pub.program.emptyDesc')}
       />
     );
   }
@@ -98,7 +100,7 @@ export function ProgramTab({
       const res = await getProgramSharedSlideDownloadUrl(eventId, item.submission_id);
       const url = extractPresignedDownloadUrl(res);
       if (!url) {
-        throw new Error('Không nhận được liên kết tải tài liệu từ máy chủ.');
+        throw new Error(t('pub.program.missingSlideUrl'));
       }
       window.open(url, '_blank', 'noopener,noreferrer');
     } catch (err) {
@@ -132,7 +134,7 @@ export function ProgramTab({
               {slotText}
             </span>
           ) : (
-            <Badge tone="outline">Chưa xếp khung giờ</Badge>
+            <Badge tone="outline">{t('pub.program.unscheduledBadge')}</Badge>
           )}
 
           {item.session_room ? (
@@ -145,7 +147,7 @@ export function ProgramTab({
           {item.estimated_duration_minutes ? (
             <Badge tone="outline" className="tabular-nums">
               <Clock size={12} aria-hidden="true" />
-              {item.estimated_duration_minutes} phút
+              {t('pub.program.durationMinutes', { minutes: item.estimated_duration_minutes })}
             </Badge>
           ) : null}
         </div>
@@ -207,7 +209,7 @@ export function ProgramTab({
 
         {item.speaker.bio ? (
           <div className="mt-3 text-sm text-subtle program-speaker-bio">
-            <span className="font-medium text-secondary">Giới thiệu diễn giả: </span>
+            <span className="font-medium text-secondary">{t('pub.program.speakerBioPrefix')} </span>
             {item.speaker.bio}
           </div>
         ) : null}
@@ -233,12 +235,15 @@ export function ProgramTab({
                 onClick={() => handleDownloadSlide(item)}
               >
                 <Download size={14} aria-hidden="true" />
-                {`Tải tài liệu (${sharedSlide.file_kind.toUpperCase()} · ${formatFileSize(sharedSlide.size_bytes)})`}
+                {t('pub.program.downloadSlideLabel', {
+                  kind: sharedSlide.file_kind.toUpperCase(),
+                  size: formatFileSize(sharedSlide.size_bytes),
+                })}
               </Button>
             ) : (
               <Badge tone="neutral">
                 <FileText size={12} aria-hidden="true" />
-                Tài liệu trình bày dành cho người tham dự đã xác nhận
+                {t('pub.program.slideConfirmedOnlyBadge')}
               </Badge>
             )}
           </div>
@@ -267,7 +272,7 @@ export function ProgramTab({
 
           {unscheduledItems.length > 0 ? (
             <div className="program-unscheduled-section">
-              <h3 className="program-section-label">Chưa xếp khung giờ</h3>
+              <h3 className="program-section-label">{t('pub.program.unscheduledSectionHeading')}</h3>
               {unscheduledItems.map((item) => renderProgramCard(item, false))}
             </div>
           ) : null}

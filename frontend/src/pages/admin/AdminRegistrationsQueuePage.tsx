@@ -16,9 +16,9 @@ import { extractFieldErrors, getFriendlyErrorMessage, readErrorNumber } from '..
 import {
   approveBlockedReasonLabel,
   computeEffectiveRegistrationStatus,
-  EXTRA_SLOT_PENDING_NOTICE,
   formatEventDateTime,
   formatPendingAge,
+  getExtraSlotPendingNotice,
   promotionModeLabel,
   queueCategoryLabel,
   registrationStatusBadgeTone,
@@ -27,6 +27,7 @@ import {
 import { countChars, REVIEW_NOTE_MAX, validateReviewNote } from '../../lib/validation';
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type {
   AdminRegistrationListResponse,
   AdminRegistrationSort,
@@ -93,7 +94,8 @@ interface PriorityOverrideModalState {
 }
 
 export function AdminRegistrationsQueuePage() {
-  useDocumentTitle('Duyệt đăng ký tham dự');
+  const { locale, t } = useI18n();
+  useDocumentTitle(t('routes.adminRegistrations'));
   const user = useSafeAuthUser();
   const [searchParams, setSearchParams] = useSearchParams();
   const eventIdParam = searchParams.get('event_id') || '';
@@ -275,7 +277,10 @@ export function AdminRegistrationsQueuePage() {
         },
       );
       setActionSuccess(
-        `Đã phê duyệt đơn tham dự của ${item.applicant.name} cho sự kiện "${item.event.title}".`,
+        t('admin.registrations.queue.quickApproveSuccess', {
+          name: item.applicant.name,
+          title: item.event.title,
+        }),
       );
       await load();
     } catch (err) {
@@ -286,7 +291,7 @@ export function AdminRegistrationsQueuePage() {
         void load();
         return;
       }
-      setActionError(getFriendlyErrorMessage(err));
+      setActionError(getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && (err.status === 409 || err.status === 404)) {
         await load();
       }
@@ -305,9 +310,9 @@ export function AdminRegistrationsQueuePage() {
     const cleanReason = overrideReason.trim();
     const reasonLen = countChars(cleanReason);
     if (reasonLen < 1 || reasonLen > 500) {
-      errs.override_reason = 'Vui lòng nhập lý do duyệt vượt thứ tự ưu tiên (1 đến 500 ký tự).';
+      errs.override_reason = t('admin.registrations.queue.overrideReasonErrExact');
     }
-    const noteErr = validateReviewNote(overrideReviewNote, false);
+    const noteErr = validateReviewNote(overrideReviewNote, false, locale);
     if (noteErr) {
       errs.review_note = noteErr;
     }
@@ -335,13 +340,16 @@ export function AdminRegistrationsQueuePage() {
       const targetTitle = priorityModal.item.event.title;
       setPriorityModal(null);
       setActionSuccess(
-        `Đã phê duyệt vượt thứ tự ưu tiên cho ${targetName} tại sự kiện "${targetTitle}" (đã ghi nhật ký kiểm toán).`,
+        t('admin.registrations.queue.overrideApproveSuccess', {
+          name: targetName,
+          title: targetTitle,
+        }),
       );
       await load();
     } catch (err) {
-      const fields = extractFieldErrors(err);
+      const fields = extractFieldErrors(err, locale);
       setOverrideFieldErrors(fields);
-      setOverrideFormError(getFriendlyErrorMessage(err));
+      setOverrideFormError(getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void load();
       }
@@ -362,7 +370,7 @@ export function AdminRegistrationsQueuePage() {
     const cleanReason = grantReason.trim();
     const len = countChars(cleanReason);
     if (len < 1 || len > 500) {
-      setGrantError('Vui lòng nhập lý do cấp suất bổ sung (1 đến 500 ký tự).');
+      setGrantError(t('admin.registrations.queue.grantReasonErr'));
       return;
     }
 
@@ -382,12 +390,12 @@ export function AdminRegistrationsQueuePage() {
       const applicantName = grantTarget.applicant.name;
       setGrantTarget(null);
       setActionSuccess(
-        `Đã cấp suất bổ sung riêng cho ${applicantName}. Đơn vẫn ở trạng thái chờ duyệt — hãy nhấn Phê duyệt để xác nhận chỗ và cấp vé.`,
+        t('admin.registrations.queue.grantExtraSuccess', { name: applicantName }),
       );
       await load();
     } catch (err) {
-      const fields = extractFieldErrors(err);
-      setGrantError(fields.grant_reason ?? getFriendlyErrorMessage(err));
+      const fields = extractFieldErrors(err, locale);
+      setGrantError(fields.grant_reason ?? getFriendlyErrorMessage(err, locale));
       if (err instanceof ApiError && err.status === 409) {
         void load();
       }
@@ -467,7 +475,9 @@ export function AdminRegistrationsQueuePage() {
       return;
     }
     if (effectiveSelectedIds.length >= MAX_BATCH_REVIEW) {
-      setSelectionNotice(`Mỗi lượt xử lý hàng loạt hỗ trợ tối đa ${MAX_BATCH_REVIEW} đơn.`);
+      setSelectionNotice(
+        t('admin.registrations.queue.maxSelectionNotice', { max: MAX_BATCH_REVIEW }),
+      );
       return;
     }
     setSelectedIds([...effectiveSelectedIds, id]);
@@ -483,7 +493,9 @@ export function AdminRegistrationsQueuePage() {
     const nextIds = selectableRows.slice(0, MAX_BATCH_REVIEW).map((item) => item.id);
     setSelectedIds(nextIds);
     if (selectableRows.length > MAX_BATCH_REVIEW) {
-      setSelectionNotice(`Đã chọn tối đa ${MAX_BATCH_REVIEW} đơn trong một lượt xử lý.`);
+      setSelectionNotice(
+        t('admin.registrations.queue.cappedSelectionNotice', { max: MAX_BATCH_REVIEW }),
+      );
     } else {
       setSelectionNotice(null);
     }
@@ -495,22 +507,37 @@ export function AdminRegistrationsQueuePage() {
     if (res.decision === 'approve') {
       const alreadyNote =
         res.already_target_count > 0
-          ? ` (${res.already_target_count} đơn đã ở trạng thái đã duyệt)`
+          ? t('admin.registrations.queue.batchApprovedAlready', {
+              count: res.already_target_count,
+            })
           : '';
       setActionSuccess(
-        `Đã duyệt hàng loạt ${res.approved_count}/${res.processed_count} đơn${alreadyNote}.`,
+        t('admin.registrations.queue.batchApprovedRes', {
+          approved: res.approved_count,
+          processed: res.processed_count,
+          alreadyNote,
+        }),
       );
     } else {
       const alreadyNote =
         res.already_target_count > 0
-          ? ` (${res.already_target_count} đơn đã ở trạng thái từ chối)`
+          ? t('admin.registrations.queue.batchRejectedAlready', {
+              count: res.already_target_count,
+            })
           : '';
       const promotedNote =
         res.waitlist_promoted_count > 0
-          ? `; đã tự động đôn ${res.waitlist_promoted_count} người từ danh sách chờ`
+          ? t('admin.registrations.queue.batchRejectedPromoted', {
+              count: res.waitlist_promoted_count,
+            })
           : '';
       setActionSuccess(
-        `Đã từ chối hàng loạt ${res.rejected_count}/${res.processed_count} đơn${alreadyNote}${promotedNote}.`,
+        t('admin.registrations.queue.batchRejectedRes', {
+          rejected: res.rejected_count,
+          processed: res.processed_count,
+          alreadyNote,
+          promotedNote,
+        }),
       );
     }
     await load();
@@ -520,18 +547,15 @@ export function AdminRegistrationsQueuePage() {
     <div className="flex flex-col gap-6">
       <div className="page-header">
         <div>
-          <h1 className="page-title">Hàng chờ duyệt tham dự</h1>
-          <p className="page-subtitle">
-            Xem xét thứ tự ưu tiên FIFO, nguồn gốc hồ sơ và phê duyệt hoặc từ chối đơn đăng ký tham
-            dự sự kiện. Đơn chờ duyệt chưa giữ chỗ cho tới khi được phê duyệt.
-          </p>
+          <h1 className="page-title">{t('admin.registrations.queue.headingExact')}</h1>
+          <p className="page-subtitle">{t('admin.registrations.queue.subtitleExact')}</p>
         </div>
       </div>
 
       {stalePendingCount > 0 ? (
         <Alert
           tone="warning"
-          title="Cảnh báo tồn đọng phê duyệt"
+          title={t('admin.registrations.queue.staleAlertTitle')}
           action={
             !staleFilterActive ? (
               <Button
@@ -539,13 +563,14 @@ export function AdminRegistrationsQueuePage() {
                 variant="outline"
                 onClick={() => updateParam({ status: 'pending', stale_hours: '48' })}
               >
-                Lọc đơn &gt; 48h
+                {t('admin.registrations.queue.staleFilterBtn')}
               </Button>
             ) : undefined
           }
         >
-          Có <strong className="tabular-nums">{stalePendingCount}</strong> đơn chờ duyệt quá 48 giờ
-          — nên ưu tiên rà soát hoặc xử lý hàng loạt để tránh nghẽn danh sách chờ.
+          {t('admin.registrations.queue.staleBannerBefore')}{' '}
+          <strong className="tabular-nums">{stalePendingCount}</strong>{' '}
+          {t('admin.registrations.queue.staleBannerAfter')}
         </Alert>
       ) : null}
 
@@ -560,13 +585,13 @@ export function AdminRegistrationsQueuePage() {
               <Search size={15} className="search-field-icon" aria-hidden="true" />
               <input
                 type="search"
-                aria-label="Tìm theo tên, email ứng viên hoặc sự kiện"
+                aria-label={t('admin.registrations.queue.searchAriaExact')}
                 className="input input-with-search-icon"
                 maxLength={100}
                 autoCorrect="off"
                 autoCapitalize="none"
                 spellCheck={false}
-                placeholder="Tìm theo tên, email ứng viên hoặc sự kiện..."
+                placeholder={t('admin.registrations.queue.searchPlaceholderExact')}
                 value={searchInput}
                 onChange={(e) => {
                   clearSelection();
@@ -576,7 +601,7 @@ export function AdminRegistrationsQueuePage() {
             </div>
 
             <select
-              aria-label="Lọc trạng thái đơn đăng ký"
+              aria-label={t('admin.registrations.queue.statusFilterAria')}
               className="select select-min-170"
               value={status}
               onChange={(e) => {
@@ -588,51 +613,51 @@ export function AdminRegistrationsQueuePage() {
                 });
               }}
             >
-              <option value="waitlisted">Danh sách chờ</option>
-              <option value="pending">Chờ duyệt</option>
-              <option value="registered">Đã được duyệt</option>
-              <option value="rejected">Bị từ chối</option>
-              <option value="cancelled">Đã hủy</option>
+              <option value="waitlisted">{t('admin.registrations.queue.optWaitlisted')}</option>
+              <option value="pending">{t('admin.registrations.queue.optPending')}</option>
+              <option value="registered">{t('admin.registrations.queue.optRegistered')}</option>
+              <option value="rejected">{t('admin.registrations.queue.optRejected')}</option>
+              <option value="cancelled">{t('admin.registrations.queue.optCancelled')}</option>
             </select>
 
             <select
-              aria-label="Lọc vòng đời sự kiện"
+              aria-label={t('admin.registrations.queue.lifecycleAria')}
               className="select select-min-170"
               value={lifecycle}
               onChange={(e) =>
                 updateParam({ lifecycle: e.target.value === 'all' ? null : e.target.value })
               }
             >
-              <option value="all">Tất cả thời điểm</option>
-              <option value="active">Đang mở xử lý</option>
-              <option value="expired">Đã qua giờ / Đã đóng</option>
+              <option value="all">{t('admin.registrations.queue.lifecycleAll')}</option>
+              <option value="active">{t('admin.registrations.queue.lifecycleActive')}</option>
+              <option value="expired">{t('admin.registrations.queue.lifecycleExpired')}</option>
             </select>
 
             <select
-              aria-label="Lọc nguồn hàng đợi"
+              aria-label={t('admin.registrations.queue.queueCatAria')}
               className="select select-min-190"
               value={queueCategory}
               onChange={(e) =>
                 updateParam({ queue_category: e.target.value === 'all' ? null : e.target.value })
               }
             >
-              <option value="all">Tất cả nguồn đơn</option>
-              <option value="direct_pending">Đăng ký trực tiếp</option>
-              <option value="promoted_waitlist">Chuyển từ danh sách chờ</option>
-              <option value="targeted_extra">Suất bổ sung riêng</option>
+              <option value="all">{t('admin.registrations.queue.queueCatAll')}</option>
+              <option value="direct_pending">{t('admin.registrations.queue.queueCatDirect')}</option>
+              <option value="promoted_waitlist">{t('admin.registrations.queue.queueCatWaitlist')}</option>
+              <option value="targeted_extra">{t('admin.registrations.queue.queueCatExtra')}</option>
             </select>
 
             <select
-              aria-label="Sắp xếp đơn đăng ký"
+              aria-label={t('admin.registrations.queue.sortAria')}
               className="select select-min-200"
               value={sort}
               onChange={(e) => updateParam({ sort: e.target.value })}
             >
-              <option value="priority">Thứ tự ưu tiên FIFO</option>
-              <option value="applied_at">Nộp sớm nhất trước</option>
-              <option value="-applied_at">Nộp gần nhất trước</option>
-              <option value="pending_since">Chờ duyệt lâu nhất trước</option>
-              <option value="-pending_since">Chờ duyệt mới nhất trước</option>
+              <option value="priority">{t('admin.registrations.queue.sortPriority')}</option>
+              <option value="applied_at">{t('admin.registrations.queue.sortAppliedOld')}</option>
+              <option value="-applied_at">{t('admin.registrations.queue.sortAppliedNew')}</option>
+              <option value="pending_since">{t('admin.registrations.queue.sortPendingOld')}</option>
+              <option value="-pending_since">{t('admin.registrations.queue.sortPendingNew')}</option>
             </select>
 
             <button
@@ -642,7 +667,7 @@ export function AdminRegistrationsQueuePage() {
               onClick={() => updateParam({ stalled: stalledOnly ? null : 'true' })}
             >
               <AlertTriangle size={14} aria-hidden="true" />
-              <span>Chỉ đơn quá hạn</span>
+              <span>{t('admin.registrations.queue.stalledChip')}</span>
             </button>
 
             <button
@@ -659,40 +684,44 @@ export function AdminRegistrationsQueuePage() {
             >
               <Clock size={14} aria-hidden="true" />
               <span>
-                Chờ duyệt &gt; 48h{stalePendingCount > 0 ? ` (${stalePendingCount})` : ''}
+                {t('admin.registrations.queue.staleChipPrefix')}
+                {stalePendingCount > 0 ? ` (${stalePendingCount})` : ''}
               </span>
             </button>
 
             {eventIdParam ? (
               <div className="flex items-center gap-2">
-                <Badge tone="neutral">Sự kiện: {filteredEventTitle || eventIdParam}</Badge>
+                <Badge tone="neutral">
+                  {t('admin.registrations.queue.eventChipPrefix')}{' '}
+                  {filteredEventTitle || eventIdParam}
+                </Badge>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => updateParam({ event_id: null })}
                 >
                   <X size={13} />
-                  <span>Xóa lọc sự kiện</span>
+                  <span>{t('admin.registrations.queue.clearEventFilter')}</span>
                 </Button>
               </div>
             ) : null}
           </div>
 
           <span className="text-xs text-muted tabular-nums">
-            {result ? `${result.meta.total_items} đơn` : ''}
+            {result ? t('admin.registrations.queue.countSuffix', { count: result.meta.total_items }) : ''}
           </span>
         </div>
       </Card>
 
       {loading && !result ? (
-        <LoadingState label="Đang tải hàng chờ duyệt tham dự..." />
+        <LoadingState label={t('admin.registrations.queue.loadingExact')} />
       ) : loadError ? (
         <Alert
           tone="destructive"
-          title="Không tải được hàng chờ duyệt"
+          title={t('admin.registrations.queue.loadErrorTitle')}
           action={
             <Button size="sm" variant="secondary" onClick={load}>
-              Thử lại
+              {t('common.retry')}
             </Button>
           }
         >
@@ -702,15 +731,15 @@ export function AdminRegistrationsQueuePage() {
         <EmptyState
           title={
             status === 'pending'
-              ? 'Không có đơn đăng ký chờ duyệt'
-              : 'Không có đơn đăng ký nào trong mục này'
+              ? t('admin.registrations.queue.emptyPendingTitle')
+              : t('admin.registrations.queue.emptyOtherTitle')
           }
-          description="Khi có người dùng nộp đơn hoặc bộ lọc thay đổi, danh sách sẽ hiển thị tại đây."
+          description={t('admin.registrations.queue.emptyDescExact')}
         />
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="table">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.adminRegistrations')}>
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
                   {showSelection ? (
@@ -718,19 +747,19 @@ export function AdminRegistrationsQueuePage() {
                       <input
                         type="checkbox"
                         className="table-checkbox"
-                        aria-label="Chọn tất cả đơn đang hiển thị"
+                        aria-label={t('admin.registrations.queue.selectAllVisibleAria')}
                         checked={allVisibleSelected}
                         disabled={selectableRows.length === 0}
                         onChange={toggleSelectAllVisible}
                       />
                     </th>
                   ) : null}
-                  <th scope="col">Người nộp &amp; Ưu tiên</th>
-                  <th scope="col">Sự kiện &amp; Sức chứa</th>
-                  <th scope="col">Lý do tham gia</th>
-                  <th scope="col">Thời gian &amp; Tuổi đơn</th>
-                  <th scope="col">Trạng thái</th>
-                  <th scope="col">Thao tác</th>
+                  <th scope="col">{t('tables.cols.applicantPriority')}</th>
+                  <th scope="col">{t('tables.cols.eventCapacity')}</th>
+                  <th scope="col">{t('tables.cols.reason')}</th>
+                  <th scope="col">{t('tables.cols.timeAndAge')}</th>
+                  <th scope="col">{t('tables.cols.status')}</th>
+                  <th scope="col">{t('tables.cols.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -757,7 +786,7 @@ export function AdminRegistrationsQueuePage() {
                   );
                   const livePendingAge =
                     !isPastOrInactiveEvent && item.status === 'pending'
-                      ? formatPendingAge(item.pending_age_seconds)
+                      ? formatPendingAge(item.pending_age_seconds, locale)
                       : null;
 
                   const resolvedCategory =
@@ -767,9 +796,12 @@ export function AdminRegistrationsQueuePage() {
                       : item.application?.waitlisted_at
                         ? 'promoted_waitlist'
                         : 'direct_pending');
-                  const promoModeText = promotionModeLabel(item.application?.promotion_mode);
+                  const promoModeText = promotionModeLabel(item.application?.promotion_mode, locale);
 
-                  const blockedMsg = approveBlockedReasonLabel(item.review.approve_blocked_reason);
+                  const blockedMsg = approveBlockedReasonLabel(
+                    item.review.approve_blocked_reason,
+                    locale,
+                  );
                   const rawReason = item.application?.reason?.trim();
                   const reasonChars = rawReason ? Array.from(rawReason) : [];
                   const reasonPreview =
@@ -798,11 +830,11 @@ export function AdminRegistrationsQueuePage() {
 
                   const pastRowExplanation = isPendingRow
                     ? effectiveStatus === 'application_expired'
-                      ? 'Sự kiện đã bắt đầu — không thể duyệt hoặc cấp suất bổ sung (có thể Từ chối ở trang chi tiết).'
+                      ? t('admin.registrations.queue.pastStartedNote')
                       : effectiveStatus === 'event_completed'
-                        ? 'Sự kiện đã kết thúc — không thể duyệt hoặc từ chối.'
+                        ? t('admin.registrations.queue.pastCompletedNote')
                         : effectiveStatus === 'event_cancelled'
-                          ? 'Sự kiện đã hủy — đơn không còn hiệu lực xử lý.'
+                          ? t('admin.registrations.queue.pastCancelledNote')
                           : null
                     : null;
 
@@ -813,23 +845,25 @@ export function AdminRegistrationsQueuePage() {
                   return (
                     <tr key={item.id}>
                       {showSelection ? (
-                        <td className="table-checkbox-col">
+                        <td data-label={t('tables.cols.select')} className="table-checkbox-col">
                           <input
                             type="checkbox"
                             className="table-checkbox"
-                            aria-label={`Chọn đơn của ${item.applicant.name}`}
+                            aria-label={t('admin.registrations.queue.selectRowAria', {
+                              name: item.applicant.name,
+                            })}
                             checked={isSelected}
                             disabled={!isPendingRow || isOwnApplication}
                             title={
                               isOwnApplication
-                                ? 'Không thể tự duyệt hoặc tự từ chối đơn của chính mình'
+                                ? t('admin.registrations.queue.ownRowTitle')
                                 : undefined
                             }
                             onChange={() => toggleRow(item.id)}
                           />
                         </td>
                       ) : null}
-                      <td>
+                      <td data-label={t('tables.cols.applicantPriority')}>
                         <div className="font-medium">{item.applicant.name}</div>
                         <div className="text-xs text-muted">{item.applicant.email}</div>
                         <div className="mt-1 pill-balance-row">
@@ -837,13 +871,15 @@ export function AdminRegistrationsQueuePage() {
                           isPendingRow &&
                           typeof item.priority_rank === 'number' ? (
                             <Badge tone="ink" className="tabular-nums">
-                              Hạng #{item.priority_rank}
+                              {t('admin.registrations.queue.rankBadge', {
+                                rank: item.priority_rank,
+                              })}
                             </Badge>
                           ) : null}
                           <Badge
                             tone={resolvedCategory === 'targeted_extra' ? 'ink' : 'outline'}
                           >
-                            {queueCategoryLabel(resolvedCategory)}
+                            {queueCategoryLabel(resolvedCategory, locale)}
                             {resolvedCategory === 'promoted_waitlist' &&
                             item.application?.original_waitlist_position
                               ? ` (#${item.application.original_waitlist_position})`
@@ -853,10 +889,14 @@ export function AdminRegistrationsQueuePage() {
                             <Badge tone="neutral">{promoModeText}</Badge>
                           ) : null}
                           {item.application?.source_type === 'speaker_fallback' ? (
-                            <Badge tone="outline">Dự phòng diễn giả</Badge>
+                            <Badge tone="outline">
+                              {t('admin.registrations.queue.speakerFallbackBadge')}
+                            </Badge>
                           ) : null}
                           {item.application?.approval_priority_overridden ? (
-                            <Badge tone="outline">Đã override ưu tiên</Badge>
+                            <Badge tone="outline">
+                              {t('admin.registrations.queue.priorityOverriddenBadge')}
+                            </Badge>
                           ) : null}
                           <ApplicantAttendanceBadge
                             applicantId={item.applicant.id}
@@ -865,13 +905,13 @@ export function AdminRegistrationsQueuePage() {
                           {item.applicant.status !== 'active' ? (
                             <Badge tone="destructive">
                               {item.applicant.status === 'deactivated'
-                                ? 'Tài khoản đã đóng'
-                                : 'Tài khoản bị khóa'}
+                                ? t('admin.registrations.queue.accountClosedBadge')
+                                : t('admin.registrations.queue.accountSuspendedBadge')}
                             </Badge>
                           ) : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.eventCapacity')}>
                         <Link
                           to={`/admin/events/${item.event.id}`}
                           className="font-medium link-underline"
@@ -879,33 +919,42 @@ export function AdminRegistrationsQueuePage() {
                           {item.event.title}
                         </Link>
                         <div className="text-xs text-muted tabular-nums mt-1">
-                          Đã duyệt: {item.event.registered_count}/{item.event.capacity} · Còn{' '}
-                          {item.event.seats_remaining} chỗ
+                          {t('admin.registrations.queue.seatsDetail', {
+                            registered: item.event.registered_count,
+                            capacity: item.event.capacity,
+                            remaining: item.event.seats_remaining,
+                          })}
                           {(item.event.extra_registered_count ?? 0) > 0
-                            ? ` (+${item.event.extra_registered_count} bổ sung)`
+                            ? t('admin.registrations.queue.extraSeatsSuffix', {
+                                count: item.event.extra_registered_count ?? 0,
+                              })
                             : ''}
                         </div>
                       </td>
-                      <td className="text-xs text-muted cell-max-280">
-                        {reasonPreview || 'Đăng ký trực tiếp (phiên bản trước)'}
+                      <td data-label={t('tables.cols.reason')} className="text-xs text-muted cell-max-280">
+                        {reasonPreview || t('admin.registrations.queue.legacyReasonFallback')}
                       </td>
-                      <td className="text-xs text-muted tabular-nums">
-                        <div>{formatEventDateTime(item.applied_at)}</div>
+                      <td data-label={t('tables.cols.timeAndAge')} className="text-xs text-muted tabular-nums">
+                        <div>{formatEventDateTime(item.applied_at, locale)}</div>
                         {livePendingAge ? (
-                          <div className="mt-1">Chờ duyệt: {livePendingAge}</div>
+                          <div className="mt-1">
+                            {t('admin.registrations.queue.pendingAgeRow', { age: livePendingAge })}
+                          </div>
                         ) : null}
                         {isStalledLive ? (
                           <div className="mt-1">
-                            <Badge tone="destructive">Quá hạn xét duyệt</Badge>
+                            <Badge tone="destructive">
+                              {t('admin.registrations.queue.stalledRowBadge')}
+                            </Badge>
                           </div>
                         ) : null}
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.status')}>
                         <Badge tone={registrationStatusBadgeTone(effectiveStatus)}>
-                          {registrationStatusLabel(effectiveStatus, item.status)}
+                          {registrationStatusLabel(effectiveStatus, item.status, locale)}
                         </Badge>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.actions')}>
                         <div className="flex flex-col gap-2 cell-min-150">
                           <div className="flex flex-wrap items-center gap-2">
                             {isPendingRow && item.event.status === 'published' ? (
@@ -916,7 +965,7 @@ export function AdminRegistrationsQueuePage() {
                                   disabled={approvingId !== null}
                                   onClick={() => openPriorityOverrideModal(item)}
                                 >
-                                  Duyệt vượt thứ tự
+                                  {t('admin.registrations.queue.overrideBtn')}
                                 </Button>
                               ) : (
                                 <Button
@@ -931,7 +980,7 @@ export function AdminRegistrationsQueuePage() {
                                   title={blockedMsg ?? pastRowExplanation ?? undefined}
                                   onClick={() => handleQuickApprove(item)}
                                 >
-                                  Duyệt nhanh
+                                  {t('admin.registrations.queue.quickApproveBtn')}
                                 </Button>
                               )
                             ) : null}
@@ -943,14 +992,14 @@ export function AdminRegistrationsQueuePage() {
                                 onClick={() => openGrantExtraModal(item)}
                               >
                                 <PlusCircle size={13} aria-hidden="true" />
-                                Cấp suất bổ sung
+                                {t('admin.registrations.queue.grantExtraBtn')}
                               </Button>
                             ) : null}
                             <Link
                               to={`/admin/registrations/${item.id}`}
                               className="btn btn-outline btn-sm"
                             >
-                              Xem &amp; xử lý
+                              {t('admin.registrations.queue.viewAndProcessBtn')}
                             </Link>
                           </div>
                           {pastRowExplanation ? (
@@ -971,20 +1020,28 @@ export function AdminRegistrationsQueuePage() {
           </div>
 
           {showSelection && effectiveSelectedIds.length > 0 ? (
-            <div className="batch-selection-bar" role="region" aria-label="Thanh tác vụ xử lý hàng loạt">
+            <div
+              className="batch-selection-bar"
+              role="region"
+              aria-label={t('admin.registrations.queue.batchRegionAria')}
+            >
               <div className="batch-selection-summary">
                 <strong>
-                  Đã chọn <span className="tabular-nums">{effectiveSelectedIds.length}</span> đơn
+                  {t('admin.registrations.queue.batchSelectedBefore')}{' '}
+                  <span className="tabular-nums">{effectiveSelectedIds.length}</span>{' '}
+                  {t('admin.registrations.queue.batchSelectedAfter')}
                 </strong>
                 {singleEventSummary ? (
                   <span className="text-muted">
-                    · Sự kiện: <strong>{singleEventSummary.title}</strong>
+                    {t('admin.registrations.queue.batchEventPrefix')}{' '}
+                    <strong>{singleEventSummary.title}</strong>
                   </span>
                 ) : null}
                 {mixedEvents ? (
                   <span className="text-destructive">
-                    · Các đơn đang chọn thuộc {selectedEventIds.length} sự kiện khác nhau — vui
-                    lòng chỉ chọn đơn trong cùng một sự kiện để xử lý hàng loạt.
+                    {t('admin.registrations.queue.batchMixedError', {
+                      count: selectedEventIds.length,
+                    })}
                   </span>
                 ) : null}
               </div>
@@ -996,7 +1053,9 @@ export function AdminRegistrationsQueuePage() {
                   onClick={() => setBatchDecision('approve')}
                 >
                   <Check size={14} aria-hidden="true" />
-                  Duyệt đã chọn ({effectiveSelectedIds.length})
+                  {t('admin.registrations.queue.batchApproveCheckedBtn', {
+                    count: effectiveSelectedIds.length,
+                  })}
                 </Button>
                 <Button
                   size="sm"
@@ -1005,10 +1064,12 @@ export function AdminRegistrationsQueuePage() {
                   onClick={() => setBatchDecision('reject')}
                 >
                   <X size={14} aria-hidden="true" />
-                  Từ chối đã chọn ({effectiveSelectedIds.length})
+                  {t('admin.registrations.queue.batchRejectCheckedBtn', {
+                    count: effectiveSelectedIds.length,
+                  })}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={clearSelection}>
-                  Bỏ chọn
+                  {t('admin.registrations.queue.clearSelectionBtn')}
                 </Button>
               </div>
             </div>
@@ -1046,7 +1107,7 @@ export function AdminRegistrationsQueuePage() {
 
       <Modal
         open={priorityModal !== null}
-        title="Xác nhận duyệt vượt thứ tự ưu tiên"
+        title={t('admin.registrations.queue.overrideModalTitle')}
         onClose={() => !overrideSubmitting && setPriorityModal(null)}
         footer={
           <>
@@ -1055,14 +1116,14 @@ export function AdminRegistrationsQueuePage() {
               onClick={() => setPriorityModal(null)}
               disabled={overrideSubmitting}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
               form="priority-override-queue-form"
               loading={overrideSubmitting}
             >
-              Xác nhận phê duyệt vượt thứ tự
+              {t('admin.registrations.queue.overrideConfirmBtn')}
             </Button>
           </>
         }
@@ -1075,19 +1136,26 @@ export function AdminRegistrationsQueuePage() {
         >
           {overrideFormError ? <Alert tone="destructive">{overrideFormError}</Alert> : null}
           <Alert tone="warning">
-            Ứng viên <strong>{priorityModal?.item.applicant.name}</strong>
-            {priorityModal?.priorityRank ? ` đang ở hạng #${priorityModal.priorityRank}` : ''}
-            {priorityModal?.aheadCount
-              ? ` (còn ${priorityModal.aheadCount} ứng viên hợp lệ nộp sớm hơn đang chờ xét duyệt)`
+            {t('admin.registrations.queue.overrideAlertBefore')}{' '}
+            <strong>{priorityModal?.item.applicant.name}</strong>
+            {priorityModal?.priorityRank
+              ? t('admin.registrations.queue.overrideAlertRank', {
+                  rank: priorityModal.priorityRank,
+                })
               : ''}
-            . Quyết định này và lý do bắt buộc sẽ được lưu vĩnh viễn vào nhật ký kiểm toán ưu tiên.
+            {priorityModal?.aheadCount
+              ? t('admin.registrations.queue.overrideAlertAhead', {
+                  ahead: priorityModal.aheadCount,
+                })
+              : ''}
+            {t('admin.registrations.queue.overrideAlertAfter')}
           </Alert>
           <TextareaField
             id="queue-override-reason"
-            label="Lý do duyệt vượt thứ tự ưu tiên"
+            label={t('admin.registrations.detail.fifoOverrideLabel')}
             required
             rows={3}
-            placeholder="VD: Diễn giả khách mời từ đối tác học thuật cần xác nhận lịch bay trước..."
+            placeholder={t('admin.registrations.queue.overrideReasonPlaceholder')}
             value={overrideReason}
             onChange={(e) => {
               setOverrideReason(e.target.value);
@@ -1096,11 +1164,11 @@ export function AdminRegistrationsQueuePage() {
               }
             }}
             error={overrideFieldErrors.override_reason || undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự."
+            hint={t('admin.registrations.detail.hint500')}
           />
           <TextareaField
             id="queue-override-review-note"
-            label="Ghi chú phê duyệt gửi người nộp (tùy chọn)"
+            label={t('admin.registrations.queue.overrideNoteLabel')}
             rows={2}
             value={overrideReviewNote}
             onChange={(e) => {
@@ -1110,14 +1178,14 @@ export function AdminRegistrationsQueuePage() {
               }
             }}
             error={overrideFieldErrors.review_note || undefined}
-            hint={`Tối đa ${REVIEW_NOTE_MAX} ký tự.`}
+            hint={t('admin.registrations.queue.maxCharsHint', { max: REVIEW_NOTE_MAX })}
           />
         </form>
       </Modal>
 
       <Modal
         open={grantTarget !== null}
-        title="Cấp suất bổ sung đích danh"
+        title={t('admin.registrations.queue.grantModalTitle')}
         onClose={() => !grantSubmitting && setGrantTarget(null)}
         footer={
           <>
@@ -1126,14 +1194,14 @@ export function AdminRegistrationsQueuePage() {
               onClick={() => setGrantTarget(null)}
               disabled={grantSubmitting}
             >
-              Hủy
+              {t('common.cancel')}
             </Button>
             <Button
               type="submit"
               form="queue-grant-extra-form"
               loading={grantSubmitting}
             >
-              Xác nhận cấp suất bổ sung
+              {t('admin.registrations.queue.grantConfirmBtn')}
             </Button>
           </>
         }
@@ -1144,26 +1212,28 @@ export function AdminRegistrationsQueuePage() {
           onSubmit={handleGrantExtraSubmit}
           noValidate
         >
-          <Alert tone="info">{EXTRA_SLOT_PENDING_NOTICE}</Alert>
+          <Alert tone="info">{getExtraSlotPendingNotice(locale)}</Alert>
           {grantTarget ? (
             <p className="text-sm text-muted m-0">
-              Ứng viên: <strong>{grantTarget.applicant.name}</strong> ({grantTarget.applicant.email})
-              · Sự kiện: <strong>{grantTarget.event.title}</strong>
+              {t('admin.registrations.queue.grantTargetApplicant')}{' '}
+              <strong>{grantTarget.applicant.name}</strong> ({grantTarget.applicant.email}){' '}
+              {t('admin.registrations.queue.grantTargetEvent')}{' '}
+              <strong>{grantTarget.event.title}</strong>
             </p>
           ) : null}
           <TextareaField
             id="queue-grant-extra-reason"
-            label="Lý do cấp suất bổ sung"
+            label={t('admin.registrations.queue.grantReasonLabel')}
             required
             rows={3}
-            placeholder="Nhập lý do cấp suất bổ sung riêng (1 đến 500 ký tự)..."
+            placeholder={t('admin.registrations.queue.grantReasonPlaceholder')}
             value={grantReason}
             onChange={(e) => {
               setGrantReason(e.target.value);
               if (grantError) setGrantError(null);
             }}
             error={grantError ?? undefined}
-            hint="Bắt buộc từ 1 đến 500 ký tự (chỉ lưu nội bộ cho Admin)."
+            hint={t('admin.registrations.queue.grantReasonInternalHint')}
           />
         </form>
       </Modal>

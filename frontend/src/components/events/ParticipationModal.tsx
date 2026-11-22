@@ -1,7 +1,8 @@
 import { Mic, Ticket } from 'lucide-react';
-import { Modal } from '../ui/Modal';
-import { Button } from '../ui/Button';
+import { useI18n } from '../../i18n/I18nContext';
 import { Alert } from '../ui/Alert';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
 
 export function ParticipationModal({
   open,
@@ -22,56 +23,58 @@ export function ParticipationModal({
   onRegisterAttendee: () => void;
   onGoApplySpeaker: () => void;
 }) {
+  const { t } = useI18n();
   return (
     <Modal
       open={open}
-      title="Chọn vai trò tham gia"
+      title={t('pub.modals.roleTitle')}
       onClose={() => !registering && onClose()}
       footer={
         <Button variant="secondary" onClick={onClose} disabled={registering}>
-          Đóng
+          {t('common.close')}
         </Button>
       }
     >
       <p className="text-muted m-0 mb-3">
-        Sự kiện <strong>{eventTitle}</strong> hiện mở cả hai hình thức tham gia. Bạn chỉ có thể chọn một vai trò cho mỗi sự kiện.
+        {t('pub.modals.roleIntroPrefix')} <strong>{eventTitle}</strong>{' '}
+        {t('pub.modals.roleIntroSuffix')}
       </p>
 
       <Alert tone="info" className="mb-4">
-        Nếu bạn muốn trở thành diễn giả, hãy chọn nộp đề xuất diễn giả trước — bạn không cần đăng ký vé tham dự.
+        {t('pub.modals.roleTip')}
       </Alert>
 
       <div className="flex flex-col gap-3">
         {canAttend ? (
-          <div className="card card-compact flex items-center justify-between gap-3">
+          <div className="card card-compact flex items-center justify-between gap-3 flex-wrap">
             <div>
               <div className="font-semibold flex items-center gap-2">
                 <Ticket size={16} aria-hidden="true" />
-                Người tham dự (cần xét duyệt)
+                {t('pub.modals.attendeeTitle')}
               </div>
               <div className="text-xs text-subtle mt-1">
-                Gửi đơn kèm lý do tham gia để ban tổ chức xét duyệt. Suất chỉ được giữ sau khi được duyệt.
+                {t('pub.modals.attendeeDesc')}
               </div>
             </div>
             <Button onClick={onRegisterAttendee} loading={registering}>
-              Nộp đơn tham dự
+              {t('pub.modals.attendeeCta')}
             </Button>
           </div>
         ) : null}
 
         {canSpeak ? (
-          <div className="card card-compact flex items-center justify-between gap-3">
+          <div className="card card-compact flex items-center justify-between gap-3 flex-wrap">
             <div>
               <div className="font-semibold flex items-center gap-2">
                 <Mic size={16} aria-hidden="true" />
-                Diễn giả
+                {t('pub.modals.speakerTitle')}
               </div>
               <div className="text-xs text-subtle mt-1">
-                Gửi đề xuất chủ đề chia sẻ để ban tổ chức xét duyệt vào chương trình.
+                {t('pub.modals.speakerDesc')}
               </div>
             </div>
             <Button variant="outline" onClick={onGoApplySpeaker} disabled={registering}>
-              Gửi đề xuất
+              {t('pub.modals.speakerCta')}
             </Button>
           </div>
         ) : null}

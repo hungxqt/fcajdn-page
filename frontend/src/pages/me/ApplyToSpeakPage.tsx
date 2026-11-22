@@ -5,6 +5,7 @@ import { Alert } from '../../components/ui/Alert';
 import { LoadingState } from '../../components/ui/Feedback';
 import { SubmissionForm } from '../../components/submissions/SubmissionForm';
 import { useAuth } from '../../context/AuthContext';
+import { useI18n } from '../../i18n/I18nContext';
 import { apiFetch } from '../../lib/api';
 import { extractFieldErrors, getFriendlyErrorMessage } from '../../lib/errors';
 import { formatDateRange } from '../../lib/format';
@@ -20,6 +21,7 @@ export function ApplyToSpeakPage() {
   const { eventId } = useParams<{ eventId: string }>();
   const navigate = useNavigate();
   const { user, refreshUser } = useAuth();
+  const { t } = useI18n();
 
   const [event, setEvent] = useState<EventView | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,7 +30,9 @@ export function ApplyToSpeakPage() {
   const matchedEvent =
     event && eventId && event.id.toLowerCase() === eventId.toLowerCase() ? event : null;
   useDocumentTitle(
-    matchedEvent ? `Đăng ký diễn giả: ${matchedEvent.title}` : 'Đăng ký diễn giả',
+    matchedEvent
+      ? t('routes.applyToSpeakWithEvent', { title: matchedEvent.title })
+      : t('routes.applyToSpeakFallback'),
   );
 
   const [submitting, setSubmitting] = useState(false);
@@ -79,16 +83,16 @@ export function ApplyToSpeakPage() {
   };
 
   if (loading) {
-    return <LoadingState label="Đang kiểm tra thông tin sự kiện..." />;
+    return <LoadingState label={t('me.submissions.apply.loadingEvent')} />;
   }
 
   if (loadError || !event) {
     return (
       <Card>
-        <Alert tone="destructive">{loadError || 'Không tìm thấy sự kiện.'}</Alert>
+        <Alert tone="destructive">{loadError || t('me.submissions.apply.notFoundFallback')}</Alert>
         <div className="mt-4">
           <Link to="/events" className="btn btn-primary">
-            Quay lại Sự kiện
+            {t('me.submissions.apply.backToEventsBtn')}
           </Link>
         </div>
       </Card>
@@ -112,55 +116,54 @@ export function ApplyToSpeakPage() {
     event.max_speakers !== null && event.approved_speaker_count >= event.max_speakers;
 
   return (
-    <div style={{ maxWidth: 760, margin: '0 auto' }} className="flex flex-col gap-5">
+    <div className="flex flex-col gap-5 page-container-760">
       <div>
         <Link
           to={`/events/${event.id}`}
-          className="text-sm text-subtle"
-          style={{ textDecoration: 'underline' }}
+          className="text-sm text-subtle link-underline"
         >
-          ← Quay lại chi tiết sự kiện
+          {t('me.submissions.apply.backToEventLink')}
         </Link>
-        <h1 className="page-title mt-2">Gửi đề xuất diễn giả</h1>
+        <h1 className="page-title mt-2">{t('me.submissions.apply.pageTitle')}</h1>
         <p className="page-subtitle">
-          Sự kiện: <strong>{event.title}</strong> ·{' '}
+          {t('me.submissions.apply.eventPrefix')} <strong>{event.title}</strong> ·{' '}
           {formatDateRange(event.starts_at, event.ends_at)}
         </p>
       </div>
 
       {activeAttendee ? (
         <Card>
-          <Alert tone="warning" title="Không thể nộp đề xuất diễn giả lúc này">
+          <Alert tone="warning" title={t('me.submissions.apply.conflictTitle')}>
             {pendingAttendee
-              ? 'Bạn đang có đơn đăng ký tham dự chờ duyệt cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng rút đơn đăng ký trước.'
+              ? t('me.submissions.apply.conflictPending')
               : waitlistedAttendee
-                ? 'Bạn đang nằm trong danh sách chờ tham dự cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng rời danh sách chờ trước.'
-                : 'Bạn đang giữ vé tham dự cho sự kiện này. Mỗi người dùng chỉ tham gia với một vai trò cho mỗi sự kiện. Nếu muốn chuyển sang làm diễn giả, vui lòng hủy vé tham dự trước.'}
+                ? t('me.submissions.apply.conflictWaitlisted')
+                : t('me.submissions.apply.conflictRegistered')}
           </Alert>
           <div className="flex gap-2 mt-4">
             <Link to={`/events/${event.id}`} className="btn btn-primary">
               {pendingAttendee
-                ? 'Quay lại sự kiện để rút đơn'
+                ? t('me.submissions.apply.backPendingAction')
                 : waitlistedAttendee
-                  ? 'Quay lại sự kiện để rời danh sách chờ'
-                  : 'Quay lại sự kiện để hủy vé'}
+                  ? t('me.submissions.apply.backWaitlistAction')
+                  : t('me.submissions.apply.backCancelTicketAction')}
             </Link>
             <Link to="/me/participations" className="btn btn-secondary">
-              Tham gia của tôi
+              {t('me.submissions.apply.myParticipationsBtn')}
             </Link>
           </div>
         </Card>
       ) : activeSpeaker && participation?.submission_id ? (
         <Card>
-          <Alert tone="info" title="Bạn đã có đề xuất cho sự kiện này">
-            Bạn đã gửi đề xuất diễn giả trước đó. Bạn có thể xem chi tiết, chỉnh sửa (nếu đang chờ duyệt) hoặc tải lên slide thuyết trình tại trang đề xuất của mình.
+          <Alert tone="info" title={t('me.submissions.apply.alreadySubmittedTitle')}>
+            {t('me.submissions.apply.alreadySubmittedBody')}
           </Alert>
           <div className="mt-4">
             <Link
               to={`/me/submissions/${participation.submission_id}`}
               className="btn btn-primary"
             >
-              Xem đề xuất của tôi
+              {t('me.submissions.apply.viewMySubmissionBtn')}
             </Link>
           </div>
         </Card>
@@ -168,12 +171,12 @@ export function ApplyToSpeakPage() {
         <Card>
           <Alert tone="destructive">
             {quotaFull
-              ? 'Sự kiện đã đủ số lượng diễn giả tối đa.'
-              : 'Sự kiện hiện không mở nhận đề xuất diễn giả hoặc đã quá thời hạn nộp.'}
+              ? t('me.submissions.apply.quotaFullError')
+              : t('me.submissions.apply.windowClosedError')}
           </Alert>
           <div className="mt-4">
             <Link to={`/events/${event.id}`} className="btn btn-primary">
-              Quay lại trang sự kiện
+              {t('me.submissions.apply.backToEventPageBtn')}
             </Link>
           </div>
         </Card>
@@ -184,7 +187,7 @@ export function ApplyToSpeakPage() {
             initialValues={{ speaker_bio: user?.default_speaker_bio ?? '' }}
             showSaveAsDefaultBio
             defaultBioPrefilled={Boolean(user?.default_speaker_bio)}
-            submitLabel="Gửi đề xuất diễn giả"
+            submitLabel={t('me.submissions.apply.submitLabel')}
             fallback={{
               alreadyRequested: false,
               initialReason: '',

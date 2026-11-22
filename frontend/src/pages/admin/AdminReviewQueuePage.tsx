@@ -16,10 +16,12 @@ import {
 } from '../../lib/format';
 import { hasMinSearchTermLength } from '../../lib/search';
 import { useDocumentTitle } from '../../lib/useDocumentTitle';
+import { useI18n } from '../../i18n/I18nContext';
 import type { AdminSpeakerSubmissionSummaryView, ListResponse } from '../../types/api';
 
 export function AdminReviewQueuePage() {
-  useDocumentTitle('Hàng chờ duyệt diễn giả');
+  const { t } = useI18n();
+  useDocumentTitle(t('routes.adminReview'));
   const [searchParams, setSearchParams] = useSearchParams();
   const status = searchParams.get('status') || 'pending';
   const sort = searchParams.get('sort') || 'submitted_at';
@@ -106,10 +108,8 @@ export function AdminReviewQueuePage() {
     <div className="flex flex-col gap-5">
       <div className="page-header mb-0">
         <div>
-          <h1 className="page-title">Hàng chờ duyệt diễn giả</h1>
-          <p className="page-subtitle">
-            Xét duyệt các đề xuất diễn giả theo từng sự kiện, xem slide đính kèm và phản hồi ứng viên.
-          </p>
+          <h1 className="page-title">{t('admin.submissions.queue.pageTitle')}</h1>
+          <p className="page-subtitle">{t('admin.submissions.queue.pageSubtitle')}</p>
         </div>
       </div>
 
@@ -119,41 +119,43 @@ export function AdminReviewQueuePage() {
             <Search size={15} className="search-field-icon" aria-hidden="true" />
             <input
               type="search"
-              aria-label="Tìm theo chủ đề, thẻ, diễn giả hoặc sự kiện"
+              aria-label={t('admin.submissions.queue.searchAria')}
               className="input input-with-search-icon"
               maxLength={100}
               autoCorrect="off"
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="Tìm theo chủ đề, thẻ, diễn giả hoặc sự kiện..."
+              placeholder={t('admin.submissions.queue.searchPlaceholder')}
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
             />
           </div>
 
           <select
-            aria-label="Lọc trạng thái đề xuất"
+            aria-label={t('admin.submissions.queue.statusAria')}
             className="select select-min-190"
             value={status}
             onChange={(e) => updateParam('status', e.target.value)}
           >
-            <option value="pending">Chờ duyệt</option>
-            <option value="revision_requested">Cần chỉnh sửa</option>
-            <option value="approved">Đã duyệt</option>
-            <option value="rejected">Bị từ chối</option>
-            <option value="withdrawn">Đã rút</option>
-            <option value="revoked">Đã thu hồi</option>
-            <option value="all">Tất cả trạng thái</option>
+            <option value="pending">{t('admin.submissions.queue.statusPending')}</option>
+            <option value="revision_requested">
+              {t('admin.submissions.queue.statusRevisionRequested')}
+            </option>
+            <option value="approved">{t('admin.submissions.queue.statusApproved')}</option>
+            <option value="rejected">{t('admin.submissions.queue.statusRejected')}</option>
+            <option value="withdrawn">{t('admin.submissions.queue.statusWithdrawn')}</option>
+            <option value="revoked">{t('admin.submissions.queue.statusRevoked')}</option>
+            <option value="all">{t('admin.submissions.queue.allStatuses')}</option>
           </select>
 
           <select
-            aria-label="Sắp xếp đề xuất"
+            aria-label={t('admin.submissions.queue.sortAria')}
             className="select select-min-190"
             value={sort}
             onChange={(e) => updateParam('sort', e.target.value)}
           >
-            <option value="submitted_at">Nộp sớm nhất trước</option>
-            <option value="-submitted_at">Mới nộp nhất trước</option>
+            <option value="submitted_at">{t('admin.submissions.queue.sortOldest')}</option>
+            <option value="-submitted_at">{t('admin.submissions.queue.sortNewest')}</option>
           </select>
         </div>
       </Card>
@@ -161,24 +163,24 @@ export function AdminReviewQueuePage() {
       {errorMsg ? <Alert tone="destructive">{errorMsg}</Alert> : null}
 
       {loading && !result ? (
-        <LoadingState label="Đang tải danh sách đề xuất..." />
+        <LoadingState label={t('admin.submissions.queue.loading')} />
       ) : !result || result.data.length === 0 ? (
         <EmptyState
-          title="Không có đề xuất nào trong hàng chờ này"
-          description="Thử thay đổi từ khóa tìm kiếm hoặc chuyển bộ lọc sang Tất cả trạng thái."
+          title={t('admin.submissions.queue.emptyTitle')}
+          description={t('admin.submissions.queue.emptyDesc')}
         />
       ) : (
         <>
-          <div className="table-wrap">
-            <table className="table">
+          <div className="table-wrap" tabIndex={0} role="region" aria-label={t('tables.regions.adminReview')}>
+            <table className="table table-responsive-cards">
               <thead>
                 <tr>
-                  <th>Chủ đề &amp; Sự kiện</th>
-                  <th>Ứng viên</th>
-                  <th>Trạng thái</th>
-                  <th>Slide</th>
-                  <th>Thời gian nộp</th>
-                  <th>Thao tác</th>
+                  <th scope="col">{t('tables.cols.topicAndEvent')}</th>
+                  <th scope="col">{t('tables.cols.applicant')}</th>
+                  <th scope="col">{t('tables.cols.status')}</th>
+                  <th scope="col">{t('tables.cols.slides')}</th>
+                  <th scope="col">{t('tables.cols.submittedAt')}</th>
+                  <th scope="col">{t('tables.cols.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -194,7 +196,7 @@ export function AdminReviewQueuePage() {
 
                   return (
                     <tr key={item.id}>
-                      <td>
+                      <td data-label={t('tables.cols.topicAndEvent')}>
                         <Link
                           to={`/admin/submissions/${item.id}`}
                           className="font-semibold link-underline"
@@ -203,11 +205,11 @@ export function AdminReviewQueuePage() {
                         </Link>
                         <div className="text-xs text-subtle mt-1">{item.event.title}</div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.applicant')}>
                         <div className="font-medium">{item.applicant.name}</div>
                         <div className="text-xs text-subtle">{item.applicant.email}</div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.status')}>
                         <div className="flex items-center gap-1 flex-wrap">
                           <Badge tone={submissionStatusBadgeTone(effectiveStatus)}>
                             {submissionStatusLabel(effectiveStatus)}
@@ -224,27 +226,31 @@ export function AdminReviewQueuePage() {
                           ) : null}
                         </div>
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.slides')}>
                         {item.has_file ? (
                           <Badge tone="outline">
                             <FileText size={12} aria-hidden="true" />
-                            Có slide
+                            {t('admin.submissions.queue.hasSlides')}
                           </Badge>
                         ) : (
-                          <span className="text-xs text-subtle">Chưa có</span>
+                          <span className="text-xs text-subtle">
+                            {t('admin.submissions.queue.noSlides')}
+                          </span>
                         )}
                       </td>
-                      <td className="tabular-nums text-xs text-muted">
+                      <td data-label={t('tables.cols.submittedAt')} className="tabular-nums text-xs text-muted">
                         {formatEventDateTime(item.submitted_at)}
                       </td>
-                      <td>
+                      <td data-label={t('tables.cols.actions')}>
                         <Link
                           to={`/admin/submissions/${item.id}`}
                           className={
                             canReviewItem ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm'
                           }
                         >
-                          {canReviewItem ? 'Xem & Xét duyệt' : 'Xem chi tiết'}
+                          {canReviewItem
+                            ? t('admin.submissions.queue.reviewBtn')
+                            : t('admin.submissions.queue.detailBtn')}
                         </Link>
                       </td>
                     </tr>
