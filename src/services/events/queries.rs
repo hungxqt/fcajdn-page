@@ -15,9 +15,6 @@ use crate::{
     errors::AppError,
     extractors::listing::PageParams,
     models::{
-        attendee_applications::Model as AttendeeAppModel,
-        event_capacity_audits::{CapacityAuditWithActor, Model as CapacityAuditModel},
-        event_extra_slot_allocations::Model as ExtraSlotModel,
         event_participations::Model as ParticipationModel,
         events::{EventFilter, EventStatus, ListScope, Model},
         speaker_submission_files::Model as SubmissionFileModel,
@@ -25,138 +22,12 @@ use crate::{
     services::{
         fetch_page,
         icalendar::{build_event_ics, EventIcsInput},
-        waitlist,
     },
     settings::AppSettings,
     views::events::{ViewerParticipationView, ViewerParticipations},
 };
 
 use super::parse_pid;
-
-pub const RECENT_CAPACITY_AUDITS_LIMIT: u64 = 10;
-
-/// Full two-ledger capacity breakdown for `AdminEventCapacityView` (`API-84`, `API-85`, `API-86`).
-#[derive(Debug, Clone)]
-pub struct EventCapacityBreakdown {
-    pub event: Model,
-    pub is_expired: bool,
-    pub effective_venue_limit: i32,
-    pub eligible_general_pending_count: i64,
-    pub open_general_review_slots: i64,
-    pub over_staged_general_pending_count: i64,
-    pub targeted_pending_count: i64,
-    pub active_allocated_extra_count: i32,
-    pub consumed_extra_count: i64,
-    pub expired_extra_count: i64,
-    pub released_extra_count: i64,
-    pub active_extra_capacity: i32,
-    pub effective_capacity: i32,
-    pub eligible_waitlist_count: i64,
-    pub stalled_pending_count: i64,
-    pub oldest_pending_age_seconds: Option<i64>,
-    pub pending_review_threshold_hours: i64,
-    pub auto_promoted_count: i32,
-    pub recent_audits: Vec<CapacityAuditWithActor>,
-}
-
-/// Assemble [`EventCapacityBreakdown`] for any existing event (`draft`, `published`, `completed`,
-/// `cancelled`; design `FR-FAIR-03`, `FR-XSLOT-08`, `8.24.2`).
-///
-/// # Errors
-/// A database error.
-pub async fn build_capacity_breakdown<C: ConnectionTrait>(
-    db: &C,
-    settings: &AppSettings,
-    event: &Model,
-    auto_promoted_count: i32,
-) -> Result<EventCapacityBreakdown, AppError> {
-    let event_status = event.status_enum()?;
-    let now = Utc::now();
-    let is_expired = event.is_expired_at(now);
-    let effective_venue_limit = settings
-        .waitlist
-        .effective_venue_limit(Some(event.venue_capacity_limit));
-    let eligible_general_pending_count =
-        ParticipationModel::eligible_general_pending_count_for_event(db, event.id).await?;
-    let open_general_review_slots =
-        event.open_general_review_slots_at(now, eligible_general_pending_count);
-    let over_staged_general_pending_count =
-        event.over_staged_general_pending_count(eligible_general_pending_count);
-    let targeted_pending_count =
-        ParticipationModel::targeted_pending_count_for_event(db, event.id).await?;
-    let slot_counts = ExtraSlotModel::status_counts_for_event(db, event.id).await?;
-    let active_allocated_extra_count = event.active_allocated_extra_count_at(now);
-    let expired_extra_count = slot_counts.effective_expired_count(
-        event_status,
-        event.starts_at,
-        now,
-        event.allocated_extra_count,
-    );
-    let active_extra_capacity = event.active_extra_capacity_at(now);
-    let effective_capacity = event.effective_capacity_at(now);
-    let eligible_waitlist_count = if event.is_live_published(now) {
-        waitlist::eligible_waitlist_count(db, event.id).await?
-    } else {
-        0
-    };
-    let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
-        db,
-        &[event.id],
-        settings.waitlist.pending_review_threshold_hours,
-    )
-    .await?;
-    let stalled = stalled_map.get(&event.id).copied().unwrap_or_default();
-    let recent_audits = CapacityAuditModel::find_recent_with_actors_for_event(
-        db,
-        event.id,
-        RECENT_CAPACITY_AUDITS_LIMIT,
-    )
-    .await?;
-
-    Ok(EventCapacityBreakdown {
-        event: event.clone(),
-        is_expired,
-        effective_venue_limit,
-        eligible_general_pending_count,
-        open_general_review_slots,
-        over_staged_general_pending_count,
-        targeted_pending_count,
-        active_allocated_extra_count,
-        consumed_extra_count: slot_counts.consumed,
-        expired_extra_count,
-        released_extra_count: slot_counts.released,
-        active_extra_capacity,
-        effective_capacity,
-        eligible_waitlist_count,
-        stalled_pending_count: stalled.stalled_pending_count,
-        oldest_pending_age_seconds: stalled.oldest_pending_age_seconds,
-        pending_review_threshold_hours: settings.waitlist.pending_review_threshold_hours,
-        auto_promoted_count,
-        recent_audits,
-    })
-}
-
-/// Read full two-ledger capacity breakdown (`GET /api/v1/admin/events/{event_id}/capacity`,
-/// `API-85`, design `FR-XSLOT-08`, `8.24.2`). Returns `200 OK` on ALL existing events (`draft`,
-/// `published`, `completed`, `cancelled`; `404` only if event does not exist).
-///
-/// # Errors
-/// `forbidden`, `not_found`, database errors.
-pub async fn get_capacity_breakdown(
-    ctx: &AppContext,
-    actor: &Actor,
-    event_pid: &str,
-) -> Result<EventCapacityBreakdown, AppError> {
-    if !actor.is_admin() {
-        return Err(AppError::Forbidden);
-    }
-    let settings = AppSettings::get(ctx)?;
-    let pid = parse_pid(event_pid)?;
-    let event = Model::find_by_pid(&ctx.db, pid)
-        .await?
-        .ok_or(AppError::NotFound)?;
-    build_capacity_breakdown(&ctx.db, &settings, &event, 0).await
-}
 
 /// An event with what `EventView` needs besides the row.
 #[derive(Debug)]
@@ -166,33 +37,19 @@ pub struct EventWithContext {
     pub viewer_participations: ViewerParticipations,
     pub is_guest: bool,
     pub pending_application_count: Option<i64>,
-    /// `registration_window.waitlist_available` (v1.7, D9).
-    pub waitlist_available: bool,
-    /// `viewer.can_join_waitlist` (v1.7, D9): `waitlist_available`, no active participation and an
-    /// `active` viewer.
-    pub can_join_waitlist: bool,
 }
 
-/// Admin event list item including derived pending attendee application count (API-30, FR-EVT-11)
-/// and the v1.7 + v1.10 waiting-list & two-ledger figures.
+/// Admin event list item including the derived pending attendee application count (API-30).
 #[derive(Debug, Clone)]
 pub struct AdminEventRow {
     pub event: Model,
     pub pending_application_count: i64,
-    pub waitlisted_count: i64,
-    pub waitlist_available: bool,
-    pub eligible_general_pending_count: i64,
-    pub stalled_pending_count: i64,
 }
 
 /// Admin-only aggregate counts for a single event (`AdminEventView`, `8.24.2`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AdminEventCounts {
     pub pending_application_count: i64,
-    pub waitlisted_count: i64,
-    pub waitlist_available: bool,
-    pub eligible_general_pending_count: i64,
-    pub stalled_pending_count: i64,
 }
 
 /// Load [`AdminEventCounts`] for a single event (used by `API-31`, `API-32`, `API-34`, `API-35`).
@@ -207,28 +64,10 @@ pub async fn load_admin_event_counts(
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
-    let settings = AppSettings::get(ctx)?;
     let pending_application_count =
         ParticipationModel::pending_application_count_for_event(&ctx.db, event.id).await?;
-    let (waitlisted_count, waitlist_available) =
-        waitlist_figures_for_admin(ctx, actor, event).await?;
-    let eligible_general_pending_count =
-        ParticipationModel::eligible_general_pending_count_for_event(&ctx.db, event.id).await?;
-    let stalled_map = AttendeeAppModel::stalled_pending_stats_by_event_ids(
-        &ctx.db,
-        &[event.id],
-        settings.waitlist.pending_review_threshold_hours,
-    )
-    .await?;
-    let stalled_pending_count = stalled_map
-        .get(&event.id)
-        .map_or(0, |s| s.stalled_pending_count);
     Ok(AdminEventCounts {
         pending_application_count,
-        waitlisted_count,
-        waitlist_available,
-        eligible_general_pending_count,
-        stalled_pending_count,
     })
 }
 
@@ -261,8 +100,7 @@ pub async fn list_admin(
     Model::find_list_page(&ctx.db, ListScope::Own, filter, page).await
 }
 
-/// `GET /admin/events` (API-30 v1.4 + v1.10): every event with derived pending, waitlist, and
-/// stalled figures.
+/// `GET /admin/events` (API-30): every event with its derived pending application count.
 ///
 /// # Errors
 /// `forbidden` for a non-admin, database errors.
@@ -275,20 +113,10 @@ pub async fn list_admin_with_pending_counts(
     if !policies::can_manage_events(actor.role, actor.status) {
         return Err(AppError::Forbidden);
     }
-    let settings = AppSettings::get(ctx)?;
     let fetched = Model::find_list_page(&ctx.db, ListScope::Own, filter, page).await?;
     let event_ids: Vec<i64> = fetched.page.iter().map(|e| e.id).collect();
     let counts =
         ParticipationModel::pending_application_counts_by_event_ids(&ctx.db, &event_ids).await?;
-    let eligible_general =
-        ParticipationModel::eligible_general_pending_counts_by_event_ids(&ctx.db, &event_ids)
-            .await?;
-    let stalled = AttendeeAppModel::stalled_pending_stats_by_event_ids(
-        &ctx.db,
-        &event_ids,
-        settings.waitlist.pending_review_threshold_hours,
-    )
-    .await?;
     let rows = fetched
         .page
         .into_iter()
@@ -296,16 +124,6 @@ pub async fn list_admin_with_pending_counts(
             let pending_application_count = counts.get(&event.id).copied().unwrap_or(0);
             AdminEventRow {
                 pending_application_count,
-                // No waiting list in the curated model (legacy keys stay until Phase 2).
-                waitlisted_count: 0,
-                waitlist_available: false,
-                eligible_general_pending_count: eligible_general
-                    .get(&event.id)
-                    .copied()
-                    .unwrap_or(0),
-                stalled_pending_count: stalled
-                    .get(&event.id)
-                    .map_or(0, |s| s.stalled_pending_count),
                 event,
             }
         })
@@ -329,23 +147,6 @@ pub async fn pending_application_count_for_admin(
         return Err(AppError::Forbidden);
     }
     Ok(ParticipationModel::pending_application_count_for_event(&ctx.db, event_id).await?)
-}
-
-/// Admin-only waiting-list figures of one event for `AdminEventView`: `(waitlisted_count,
-/// waitlist_available)`.
-///
-/// # Errors
-/// `forbidden` for a non-admin, database errors.
-pub async fn waitlist_figures_for_admin(
-    _ctx: &AppContext,
-    actor: &Actor,
-    event: &Model,
-) -> Result<(i64, bool), AppError> {
-    if !policies::can_manage_events(actor.role, actor.status) {
-        return Err(AppError::Forbidden);
-    }
-    let _ = event;
-    Ok((0, false))
 }
 
 /// The viewer's attendee side (applicant-visible status, so a rejection that has not been e-mailed
@@ -374,7 +175,6 @@ async fn viewer_participations_of<C: ConnectionTrait>(
                 .to_string(),
             registration_id: Some(p.pid),
             submission_id: None,
-            waitlist_position: None,
         });
     let speaker = match ParticipationModel::find_active_speaker(db, event.id, user_id).await? {
         Some(p) => {
@@ -396,7 +196,6 @@ async fn viewer_participations_of<C: ConnectionTrait>(
                 status: p.status,
                 registration_id: None,
                 submission_id: sub.map(|s| s.pid),
-                waitlist_position: None,
             })
         }
         None => None,
@@ -437,19 +236,12 @@ pub async fn get_for_viewer(
         None
     };
 
-    // There is no waiting list in the curated model (`INV-06`); the legacy flags stay `false`
-    // until the public payload is rebuilt.
-    let waitlist_available = false;
-    let can_join_waitlist = false;
-
     Ok(EventWithContext {
         event,
         viewer_is_admin,
         viewer_participations,
         is_guest,
         pending_application_count,
-        waitlist_available,
-        can_join_waitlist,
     })
 }
 

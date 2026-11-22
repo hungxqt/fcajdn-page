@@ -137,22 +137,16 @@ async fn admin_creates_a_draft() {
         assert_eq!(
             keys,
             [
-                "active_allocated_extra_count",
-                "allocated_extra_count",
                 "approved_speaker_count",
                 "banner",
                 "banner_version",
-                "cancellation_deadline",
                 "cancellation_reason",
                 "cancelled_at",
                 "capacity",
                 "created_at",
                 "description",
-                "effective_capacity",
-                "eligible_general_pending_count",
                 "ends_at",
-                "extra_registered_count",
-                "general_registered_count",
+                "finalized_at",
                 "id",
                 "location",
                 "max_speakers",
@@ -163,18 +157,16 @@ async fn admin_creates_a_draft() {
                 "registration_opens_at",
                 "registration_window",
                 "seats_remaining",
+                "selection_criteria_note",
                 "speaker_application_window",
                 "speaker_materials_closes_at",
-                "stalled_pending_count",
                 "starts_at",
                 "status",
                 "timezone",
                 "title",
-                "total_registered_count",
                 "updated_at",
                 "venue_capacity_limit",
-                "viewer",
-                "waitlisted_count"
+                "viewer"
             ]
         );
         assert_eq!(body["pending_application_count"], 0);
@@ -189,14 +181,6 @@ async fn admin_creates_a_draft() {
         // v1.10 new fields on a fresh draft.
         // NOT NULL since the curated registration migration: no explicit limit stores the global maximum.
         assert_eq!(body["venue_capacity_limit"], 100_000);
-        assert_eq!(body["general_registered_count"], 0);
-        assert_eq!(body["extra_registered_count"], 0);
-        assert_eq!(body["total_registered_count"], 0);
-        assert_eq!(body["allocated_extra_count"], 0);
-        assert_eq!(body["active_allocated_extra_count"], 0);
-        assert_eq!(body["effective_capacity"], 50);
-        assert_eq!(body["eligible_general_pending_count"], 0);
-        assert_eq!(body["stalled_pending_count"], 0);
         assert_eq!(body["published_at"], Value::Null);
         assert_eq!(body["registration_closes_at"], Value::Null);
         assert_eq!(body["speaker_materials_closes_at"], Value::Null);
@@ -304,11 +288,6 @@ async fn create_validation_rules() {
             (
                 json!({"registration_closes_at": in_days(8)}),
                 "registration_closes_at",
-                "deadline_after_start",
-            ),
-            (
-                json!({"cancellation_deadline": in_days(8)}),
-                "cancellation_deadline",
                 "deadline_after_start",
             ),
             (json!({"capacity": 0}), "capacity", "range"),
@@ -453,7 +432,6 @@ async fn create_normalizes_location_timezone_and_offsets() {
         body["starts_at"] = json!("2099-12-20T09:00:00+07:00");
         body["ends_at"] = json!("2099-12-20T11:30:00+07:00");
         body["registration_closes_at"] = json!("2099-12-20T00:00:00+07:00");
-        body["cancellation_deadline"] = json!("2099-12-19T20:00:00-05:00");
         body.as_object_mut().unwrap().remove("timezone");
         body["location"] = json!({
             "type": "in_person",
@@ -467,7 +445,10 @@ async fn create_normalizes_location_timezone_and_offsets() {
         assert_eq!(resp["starts_at"], "2099-12-20T02:00:00Z");
         assert_eq!(resp["ends_at"], "2099-12-20T04:30:00Z");
         assert_eq!(resp["registration_closes_at"], "2099-12-19T17:00:00Z");
-        assert_eq!(resp["cancellation_deadline"], "2099-12-20T01:00:00Z");
+        assert!(
+            resp.get("cancellation_deadline").is_none(),
+            "the cancellation deadline is retired"
+        );
         assert_eq!(resp["timezone"], "UTC");
         assert_eq!(resp["location"]["venue_name"], "Room 1");
         assert_eq!(resp["location"]["venue_address"], Value::Null);
@@ -596,6 +577,74 @@ async fn demoted_admin_loses_event_management_with_existing_token() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// GET /admin/events/{id}
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+#[serial]
+async fn admin_reads_one_event_with_admin_numbers_drafts_included() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, token) = admin(&request, &ctx, "lan@example.com").await;
+        let mut create_body = valid_event_body();
+        create_body["selection_criteria_note"] = json!("Prefer hands-on cloud experience");
+        let id = create_via_api(&request, &token, &create_body).await;
+
+        let response = request
+            .get(&format!("{BASE}/{id}"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 200, "{}", response.text());
+        assert_eq!(
+            response.header("cache-control").to_str().unwrap(),
+            "no-store"
+        );
+        let body = json_body(&response.text());
+        assert_eq!(body["id"], id);
+        assert_eq!(body["status"], "draft");
+        assert_eq!(body["venue_capacity_limit"], 100_000);
+        assert_eq!(
+            body["selection_criteria_note"],
+            "Prefer hands-on cloud experience"
+        );
+        for key in [
+            "registration_opens_at",
+            "registered_count",
+            "pending_application_count",
+            "finalized_at",
+        ] {
+            assert!(body.get(key).is_some(), "missing {key}: {body}");
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn reading_one_admin_event_requires_admin_and_an_existing_id() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (boss, token) = admin(&request, &ctx, "boss@example.com").await;
+        let id = insert_event(&ctx, boss.id, "draft", &[]).await;
+        create_user(&ctx, "plain@example.com", TEST_PASSWORD, true).await;
+        let plain = login(&request, "plain@example.com", TEST_PASSWORD).await;
+
+        let response = request
+            .get(&format!("{BASE}/{id}"))
+            .authorization_bearer(&plain)
+            .await;
+        assert_eq!(response.status_code(), 403, "{}", response.text());
+        assert_eq!(json_body(&response.text())["error"], "forbidden");
+
+        let missing = "00000000-0000-4000-8000-000000000000";
+        let response = request
+            .get(&format!("{BASE}/{missing}"))
+            .authorization_bearer(&token)
+            .await;
+        assert_eq!(response.status_code(), 404, "{}", response.text());
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
 // PATCH
 // ---------------------------------------------------------------------------------------------
 
@@ -618,8 +667,7 @@ async fn patch_draft_accepts_every_field() {
                 "online_url": "https://meet.example.com/new"
             },
             "capacity": 7,
-            "registration_closes_at": "2099-01-10T00:00:00+07:00",
-            "cancellation_deadline": "2099-01-09T00:00:00+07:00"
+            "registration_closes_at": "2099-01-10T00:00:00+07:00"
         });
         let (status, resp) = patch(&request, &token, &id, &body).await;
         assert_eq!(status, 200, "{resp}");
@@ -648,7 +696,6 @@ async fn patch_draft_accepts_every_field() {
             event.registration_closes_at.unwrap().to_utc().to_rfc3339(),
             "2099-01-09T17:00:00+00:00"
         );
-        assert!(event.cancellation_deadline.is_some());
         assert_eq!(event.status, "draft");
         assert_eq!(event.published_at, None);
     })
@@ -668,8 +715,7 @@ async fn patch_published_allows_content_time_location_capacity_and_deadlines() {
             "ends_at": "2099-03-01T12:00:00Z",
             "location": {"type": "online", "online_url": "https://meet.example.com/p"},
             "capacity": 20,
-            "registration_closes_at": "2099-02-28T10:00:00Z",
-            "cancellation_deadline": "2099-02-27T10:00:00Z"
+            "registration_closes_at": "2099-02-28T10:00:00Z"
         });
         let (status, resp) = patch(&request, &token, &id, &body).await;
         assert_eq!(status, 200, "{resp}");
@@ -786,16 +832,10 @@ async fn patch_validates_the_merged_times() {
             &ctx,
             lan.id,
             "draft",
-            &[
-                (
-                    "registration_closes_at",
-                    "now() + interval '1 day' - interval '1 hour'",
-                ),
-                (
-                    "cancellation_deadline",
-                    "now() + interval '1 day' - interval '1 hour'",
-                ),
-            ],
+            &[(
+                "registration_closes_at",
+                "now() + interval '1 day' - interval '1 hour'",
+            )],
         )
         .await;
         let before = row(&ctx, &id).await;
@@ -820,11 +860,6 @@ async fn patch_validates_the_merged_times() {
             (
                 json!({"starts_at": in_hours(22), "ends_at": in_hours(23)}),
                 "registration_closes_at",
-                "deadline_after_start",
-            ),
-            (
-                json!({"starts_at": in_hours(22), "ends_at": in_hours(23)}),
-                "cancellation_deadline",
                 "deadline_after_start",
             ),
             // a new deadline after the stored start.
@@ -880,8 +915,8 @@ async fn patch_absent_versus_null() {
                     "now() + interval '1 day' - interval '1 hour'",
                 ),
                 (
-                    "cancellation_deadline",
-                    "now() + interval '1 day' - interval '2 hours'",
+                    "registration_opens_at",
+                    "now() + interval '1 day' - interval '2 days'",
                 ),
             ],
         )
@@ -893,7 +928,7 @@ async fn patch_absent_versus_null() {
         assert_eq!(status, 200, "{resp}");
         let after = row(&ctx, &id).await;
         assert_eq!(after.registration_closes_at, before.registration_closes_at);
-        assert_eq!(after.cancellation_deadline, before.cancellation_deadline);
+        assert_eq!(after.registration_opens_at, before.registration_opens_at);
         assert_eq!(after.title, before.title);
 
         // `null` clears only the named nullable field.
@@ -906,20 +941,20 @@ async fn patch_absent_versus_null() {
         .await;
         assert_eq!(status, 200, "{resp}");
         assert_eq!(resp["registration_closes_at"], Value::Null);
-        assert!(resp["cancellation_deadline"].is_string());
+        assert!(resp["registration_opens_at"].is_string());
         let after = row(&ctx, &id).await;
         assert_eq!(after.registration_closes_at, None);
-        assert_eq!(after.cancellation_deadline, before.cancellation_deadline);
+        assert_eq!(after.registration_opens_at, before.registration_opens_at);
 
         let (status, _) = patch(
             &request,
             &token,
             &id,
-            &json!({"cancellation_deadline": null}),
+            &json!({"registration_opens_at": null}),
         )
         .await;
         assert_eq!(status, 200);
-        assert_eq!(row(&ctx, &id).await.cancellation_deadline, None);
+        assert_eq!(row(&ctx, &id).await.registration_opens_at, None);
 
         // `null` on a field that cannot be cleared: invalid_request, nothing applied.
         for key in [

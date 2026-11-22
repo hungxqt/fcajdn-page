@@ -189,9 +189,6 @@ pub async fn apply_in_tx_with_outbox(
             participation_id: participation.id,
             reason: cleaned_reason,
             submitted_at: now,
-            source_type: None,
-            source_speaker_submission_id: None,
-            waitlisted_at: None,
         },
     )
     .await?;

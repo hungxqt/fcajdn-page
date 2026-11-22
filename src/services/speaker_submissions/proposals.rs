@@ -11,7 +11,6 @@ use crate::{
         attendee_applications::{Model as AttendeeAppModel, NewAttendeeApplicationRow},
         event_participations::{self, ParticipationType, ACTIVE_STATUSES},
         events::{self, EventStatus},
-        speaker_submission_fallbacks::{Model as FallbackModel, OutcomeReason},
         speaker_submissions::{self, NewSubmissionRow, ProposalContentPatch},
         users,
     },
@@ -19,13 +18,7 @@ use crate::{
     settings::AppSettings,
 };
 
-use super::{
-    fallback::{
-        apply_fallback_patch, ensure_fallback_quota, ensure_fallback_window_open,
-        parse_edit_fallback, snapshot_of, validate_submit_fallback, FallbackSnapshot,
-    },
-    parse_pid,
-};
+use super::parse_pid;
 
 /// New proposal input payload.
 #[derive(Debug)]
@@ -39,9 +32,6 @@ pub struct NewProposalInput {
     /// Also submit an independent attendee application (curated-registration Task 6).
     pub apply_as_attendee: Option<bool>,
     pub attendee_reason: Option<String>,
-    /// Opt in to an attendee fallback application if this proposal is rejected (v1.7, D5).
-    pub attendee_fallback_requested: Option<bool>,
-    pub attendee_fallback_reason: Option<String>,
     /// Wave 1 Feature 2: speaker opt-in for post-start attendee slide sharing (defaults `false`).
     pub speaker_share_slides: Option<bool>,
 }
@@ -55,16 +45,14 @@ pub struct UpdateProposalInput {
     pub tags: Option<Vec<String>>,
     pub estimated_duration_minutes: Option<Option<i32>>,
     pub notes_to_admin: Option<Option<String>>,
-    /// `None` leaves the fallback unchanged, `Some(false)` cancels it, `Some(true)` requests or
-    /// keeps it (v1.7, D5).
-    pub attendee_fallback_requested: Option<bool>,
-    pub attendee_fallback_reason: Option<String>,
     /// Wave 1 Feature 2: `None` leaves `speaker_share_slides` unchanged.
     pub speaker_share_slides: Option<bool>,
 }
 
-/// Submit a speaker proposal for a published event (API-21), optionally opting in to an attendee
-/// fallback (v1.7). Returns the submission, its participation, the event and the fallback state.
+/// Submit a speaker proposal for a published event (API-21).
+///
+/// The last tuple element is `attendee_application_result`: `created`, `already_exists` or
+/// `not_requested`.
 pub async fn submit_proposal(
     ctx: &AppContext,
     actor: &Actor,
@@ -75,7 +63,7 @@ pub async fn submit_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
-        FallbackSnapshot,
+        &'static str,
     ),
     AppError,
 > {
@@ -91,11 +79,6 @@ pub async fn submit_proposal(
     let settings = AppSettings::get(ctx)?;
     let apply_as_attendee = input.apply_as_attendee.unwrap_or(false);
     let attendee_reason = input.attendee_reason.as_deref();
-    let fallback_reason = validate_submit_fallback(
-        input.attendee_fallback_requested,
-        input.attendee_fallback_reason.as_deref(),
-        &settings.registration,
-    )?;
 
     let tx = begin_locking_tx(&ctx.db).await?;
 
@@ -187,12 +170,6 @@ pub async fn submit_proposal(
         None
     };
 
-    // 2b. Opt-in checks of the attendee fallback (no event_full check: it never holds a seat).
-    if fallback_reason.is_some() {
-        ensure_fallback_window_open(&event)?;
-        ensure_fallback_quota(&tx, event.id, actor.id, &settings.registration).await?;
-    }
-
     // 3. Atomically insert event_participations and speaker_submissions
     let now = Utc::now().fixed_offset();
     let participation =
@@ -214,14 +191,10 @@ pub async fn submit_proposal(
     )
     .await?;
 
-    let fallback = match fallback_reason {
-        Some(reason) => Some(FallbackModel::insert_requested(&tx, submission.id, reason).await?),
-        None => None,
-    };
-
     let mut attendee_outbox_id = None;
     let attendee_application_result = if apply_as_attendee {
         if attendee_existing {
+            // Keep the existing independent attendee application.
             "already_exists"
         } else {
             let attendee_part = event_participations::Model::insert_attendee(
@@ -238,9 +211,6 @@ pub async fn submit_proposal(
                     participation_id: attendee_part.id,
                     reason: attendee_reason.expect("validated when requested"),
                     submitted_at: now,
-                    source_type: None,
-                    source_speaker_submission_id: None,
-                    waitlisted_at: None,
                 },
             )
             .await?;
@@ -270,7 +240,7 @@ pub async fn submit_proposal(
         submission_pid = %submission.pid,
         event_pid = %event.pid,
         actor_pid = %actor.pid,
-        fallback_requested = fallback.is_some(),
+        apply_as_attendee,
         "speaker proposal submitted"
     );
 
@@ -278,15 +248,11 @@ pub async fn submit_proposal(
         submission,
         participation,
         event,
-        FallbackSnapshot {
-            fallback,
-            activated_participation: None,
-            attendee_application_result: Some(attendee_application_result),
-        },
+        attendee_application_result,
     ))
 }
 
-/// Edit a pending proposal by its applicant (API-24), including the attendee fallback intent.
+/// Edit a pending proposal by its applicant (API-24).
 pub async fn edit_pending_proposal(
     ctx: &AppContext,
     actor: &Actor,
@@ -297,7 +263,6 @@ pub async fn edit_pending_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
-        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -309,13 +274,6 @@ pub async fn edit_pending_proposal(
     }
 
     let pid = parse_pid(submission_pid)?;
-    let settings = AppSettings::get(ctx)?;
-    let fallback_patch = parse_edit_fallback(
-        patch.attendee_fallback_requested,
-        patch.attendee_fallback_reason.as_deref(),
-        &settings.registration,
-    )?;
-
     // 1. Initial lookup to verify existence & ownership
     let sub = speaker_submissions::Model::find_by_pid(&ctx.db, pid)
         .await?
@@ -410,37 +368,14 @@ pub async fn edit_pending_proposal(
         )
         .await?;
 
-    // speaker_submissions FOR UPDATE -> speaker_submission_fallbacks FOR UPDATE.
-    let existing = FallbackModel::find_by_submission_id_for_update(&tx, updated_sub.id).await?;
-    let fallback = apply_fallback_patch(
-        &tx,
-        &event,
-        part.user_id,
-        &settings.registration,
-        updated_sub.id,
-        existing,
-        fallback_patch,
-    )
-    .await?;
-
     tx.commit().await?;
 
     tracing::info!(submission_pid = %updated_sub.pid, "speaker proposal edited");
-    Ok((
-        updated_sub,
-        part,
-        event,
-        FallbackSnapshot {
-            fallback,
-            activated_participation: None,
-            attendee_application_result: None,
-        },
-    ))
+    Ok((updated_sub, part, event))
 }
 
 /// Withdraw a proposal by its applicant (API-25). Allowed if pending or approved before event start.
-/// Withdrawing a `pending` proposal cancels a requested fallback (`speaker_withdrawn`); it never
-/// activates it.
+/// This operation does not affect any attendee application.
 pub async fn withdraw_proposal(
     ctx: &AppContext,
     actor: &Actor,
@@ -450,7 +385,6 @@ pub async fn withdraw_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
-        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -493,9 +427,7 @@ pub async fn withdraw_proposal(
         let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
             .await?
             .ok_or(AppError::NotFound)?;
-        let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
-        let snapshot = snapshot_of(&tx, fallback).await?;
-        return Ok((sub, part, event, snapshot));
+        return Ok((sub, part, event));
     }
 
     if matches!(part.status.as_str(), "rejected" | "revoked") {
@@ -524,10 +456,6 @@ pub async fn withdraw_proposal(
         .await?
         .ok_or(AppError::NotFound)?;
 
-    // speaker_submissions FOR UPDATE -> speaker_submission_fallbacks FOR UPDATE.
-    let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
-
-    let was_pending = matches!(part.status.as_str(), "pending" | "revision_requested");
     if part.status == "approved" {
         events::Model::drop_approved_speaker_count(&tx, event.id).await?;
         event.approved_speaker_count -= 1;
@@ -539,13 +467,6 @@ pub async fn withdraw_proposal(
         .mark_speaker_withdrawn(&tx, now)
         .await?;
 
-    let fallback = if was_pending {
-        FallbackModel::resolve_if_requested(&tx, fallback, OutcomeReason::SpeakerWithdrawn).await?
-    } else {
-        fallback
-    };
-    let snapshot = snapshot_of(&tx, fallback).await?;
-
     tx.commit().await?;
 
     tracing::info!(
@@ -554,7 +475,7 @@ pub async fn withdraw_proposal(
         "speaker proposal withdrawn"
     );
 
-    Ok((sub, updated_part, event, snapshot))
+    Ok((sub, updated_part, event))
 }
 
 /// Resubmit a `revision_requested` speaker proposal (`API-100`: `revision_requested -> pending`).
@@ -569,7 +490,6 @@ pub async fn resubmit_proposal(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
-        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -593,7 +513,7 @@ pub async fn resubmit_proposal(
 
     let tx = begin_locking_tx(&ctx.db).await?;
     // Lock order: events FOR UPDATE -> event_participations FOR UPDATE -> speaker_submissions FOR UPDATE
-    // -> speaker_submission_fallbacks FOR UPDATE -> users FOR SHARE.
+    // -> users FOR SHARE.
     let event = events::Entity::find_by_id(part_pre.event_id)
         .lock_exclusive()
         .one(&tx)
@@ -612,7 +532,6 @@ pub async fn resubmit_proposal(
     let sub = speaker_submissions::Model::find_by_pid_for_update(&tx, pid)
         .await?
         .ok_or(AppError::NotFound)?;
-    let fallback = FallbackModel::find_by_submission_id_for_update(&tx, sub.id).await?;
     let user_rows = users::Model::find_by_ids_for_share(&tx, &[part.user_id]).await?;
     let owner = user_rows.into_iter().next().ok_or(AppError::NotFound)?;
     match owner.account_status()? {
@@ -640,9 +559,8 @@ pub async fn resubmit_proposal(
     }
 
     if part.status == "pending" && sub.revision_count > 0 {
-        let snapshot = snapshot_of(&tx, fallback).await?;
         tx.commit().await?;
-        return Ok((sub, part, event, snapshot));
+        return Ok((sub, part, event));
     }
     if part.status != "revision_requested" {
         return Err(AppError::InvalidStateTransition {
@@ -658,7 +576,6 @@ pub async fn resubmit_proposal(
         .await?;
     let updated_sub = sub.into_active_model().touch_updated_at(&tx, now).await?;
 
-    let snapshot = snapshot_of(&tx, fallback).await?;
     tx.commit().await?;
 
     tracing::info!(
@@ -668,7 +585,7 @@ pub async fn resubmit_proposal(
         "speaker proposal resubmitted after revision"
     );
 
-    Ok((updated_sub, updated_part, event, snapshot))
+    Ok((updated_sub, updated_part, event))
 }
 
 /// Speaker owner toggle for `speaker_share_slides` (`API-74`).
@@ -683,7 +600,6 @@ pub async fn update_owner_slide_sharing(
         speaker_submissions::Model,
         event_participations::Model,
         events::Model,
-        FallbackSnapshot,
     ),
     AppError,
 > {
@@ -748,9 +664,6 @@ pub async fn update_owner_slide_sharing(
         .set_owner_slide_sharing(&tx, speaker_share_slides, Utc::now().fixed_offset())
         .await?;
 
-    let fallback = FallbackModel::find_by_submission_id(&tx, updated_sub.id).await?;
-    let snapshot = snapshot_of(&tx, fallback).await?;
-
     tx.commit().await?;
 
     tracing::info!(
@@ -760,5 +673,5 @@ pub async fn update_owner_slide_sharing(
         "speaker slide sharing preference updated"
     );
 
-    Ok((updated_sub, part, event, snapshot))
+    Ok((updated_sub, part, event))
 }

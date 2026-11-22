@@ -61,13 +61,10 @@ pub enum AppError {
     ApplicationNotPending,
     /// 409 `applicant_not_active`.
     ApplicantNotActive,
-    /// 409 `capacity_below_registrations`.
-    CapacityBelowRegistrations,
-    /// 409 `capacity_below_registrations` with v1.10 two-ledger breakdown (`API-32`, `API-84`).
+    /// 409 `capacity_below_registrations` (`API-32`).
     CapacityBelowRegistrationsDetail {
         requested_capacity: i32,
-        general_registered_count: i32,
-        total_registered_count: i32,
+        registered_count: i32,
     },
     /// 409 `already_registered`. `registration_id` becomes `errors.registration_id` when known.
     AlreadyRegistered { registration_id: Option<Uuid> },
@@ -79,36 +76,6 @@ pub enum AppError {
     RegistrationNotActive { status: Option<String> },
     /// 409 `application_limit_reached`. `limit` becomes `errors.limit`.
     ApplicationLimitReached { limit: u64 },
-    /// 409 `event_full`. `capacity` becomes `errors.capacity` and `waitlist_available` becomes
-    /// `errors.waitlist_available` when known (v1.7).
-    EventFull {
-        capacity: Option<i32>,
-        waitlist_available: Option<bool>,
-    },
-    /// 409 `event_full` on `API-50` ordinary approval (`v1.10` `8.24.3`), carrying both legacy
-    /// `capacity` and two-ledger `base_capacity` / `general_registered_count` / `can_grant_extra_slot`.
-    GeneralCapacityFull {
-        base_capacity: i32,
-        general_registered_count: i32,
-        can_grant_extra_slot: bool,
-    },
-    /// 409 `already_waitlisted` (v1.7). `registration_id` becomes `errors.registration_id` when known.
-    AlreadyWaitlisted { registration_id: Option<Uuid> },
-    /// 409 `event_not_full` (v1.7): the event still has seats and no eligible waitlist entry.
-    EventNotFull,
-    /// 409 `registration_not_waitlisted` (v1.7). `status` becomes `errors.status` when known.
-    RegistrationNotWaitlisted { status: Option<String> },
-    /// 409 `waitlist_fifo_violation` (v1.7). `head_registration_id` becomes `errors.head_registration_id`.
-    WaitlistFifoViolation { head_registration_id: Option<Uuid> },
-    /// 409 `waitlist_fifo_violation` on `API-86` batch targeted extra-slot grant (`FR-XSLOT-03`).
-    WaitlistBatchFifoViolation {
-        registration_id: Uuid,
-        fifo_position: i64,
-        skipped_ahead_count: i64,
-        first_unselected_head_registration_id: Uuid,
-    },
-    /// 409 `registration_window_closed_for_fallback` (v1.7). `errors.reason = "registration_closed"`.
-    RegistrationWindowClosedForFallback,
     /// 409 `event_not_open_for_registration`. `reason` becomes `errors.reason`
     /// (`cancelled`, `completed`, `registration_closed`, or `started`).
     EventNotOpenForRegistration { reason: &'static str },
@@ -140,8 +107,6 @@ pub enum AppError {
         approved_speaker_count: i32,
         max_speakers: i32,
     },
-    /// 409 `speaker_limit_reached`.
-    SpeakerQuotaExceeded,
     /// 409 `attendee_already_checked_in`.
     AttendeeAlreadyCheckedIn,
     /// 409 `materials_window_closed`.
@@ -193,48 +158,12 @@ pub enum AppError {
     FeedbackUnavailable { reason: &'static str },
     /// 409 `feedback_window_closed`. Feedback window `[ends_at, ends_at + window_days)` has closed.
     FeedbackWindowClosed,
-    /// 409 `approval_priority_violation` (`API-50`, v1.10 `FR-FAIR-02`, `8.24.3`).
-    ApprovalPriorityViolation {
-        head_registration_id: Uuid,
-        priority_rank: i64,
-        ahead_count: i64,
-        general_seats_remaining: i32,
-    },
-    /// 409 `over_capacity_confirmation_required` (`API-68`, v1.10 `FR-FAIR-04`, `8.24.3`).
-    OverCapacityConfirmationRequired {
-        candidate_promote_count: i64,
-        open_general_review_slots: i64,
-        over_capacity_count: i64,
-        base_capacity: i32,
-        general_registered_count: i32,
-        eligible_general_pending_count: i64,
-    },
-    /// 409 `pending_backlog_limit_reached` (`API-67`, `API-68`, v1.10 `FR-FAIR-04`, `8.24.3`).
-    PendingBacklogLimitReached {
-        current_general_pending: i64,
-        requested_promote_count: i64,
-        max_allowed_additional: i64,
-    },
     /// 409 `capacity_exceeds_venue_limit` (`API-31`, `API-32`, `API-84`, `API-86`, v1.10 `FR-CAP-02`, `8.24.2`).
     CapacityExceedsVenueLimit {
         requested_capacity: Option<i32>,
-        active_extra_capacity: Option<i32>,
-        effective_capacity: Option<i32>,
         venue_capacity_limit: Option<i32>,
         global_max_venue_capacity: Option<i32>,
     },
-    /// 409 `extra_slot_already_allocated` (`API-86`, v1.10 `FR-XSLOT-02`, `12.2`).
-    ExtraSlotAlreadyAllocated {
-        registration_id: Option<Uuid>,
-        existing_allocation_id: Option<Uuid>,
-    },
-    /// 409 `extra_slot_ineligible_status` (`API-86`, v1.10 `FR-XSLOT-02`, `12.2`).
-    ExtraSlotIneligibleStatus {
-        registration_id: Uuid,
-        current_status: String,
-    },
-    /// 409 `extra_slot_not_revocable` (`API-88`, v1.10 `FR-XSLOT-06`, `8.24.4`, `12.2`).
-    ExtraSlotNotRevocable { current_status: String },
     /// 409 `file_integrity_mismatch` (`V26`, `API-27`, `API-29`, `API-42`, `API-75`).
     FileIntegrityMismatch,
     /// 409 `user_not_active` (`API-105`, `API-106`).
@@ -257,8 +186,6 @@ pub enum AppError {
     ParticipationNotFound,
     /// 409 `participation_status_mismatch` (`API-105`, `API-106`).
     ParticipationStatusMismatch,
-    /// 409 `fallback_not_unavailable` (`API-105`, `API-106`).
-    FallbackNotUnavailable,
     /// 409 `email_already_in_flight` (`API-105`, `API-106`).
     EmailAlreadyInFlight,
     /// 409 `outbox_already_in_flight` (`API-105`).
@@ -306,21 +233,12 @@ impl AppError {
             | Self::ApplicationAlreadyPending
             | Self::ApplicationNotPending
             | Self::ApplicantNotActive
-            | Self::CapacityBelowRegistrations
             | Self::CapacityBelowRegistrationsDetail { .. }
             | Self::AlreadyRegistered { .. }
             | Self::AlreadyApplied { .. }
             | Self::RegistrationNotPending { .. }
             | Self::RegistrationNotActive { .. }
             | Self::ApplicationLimitReached { .. }
-            | Self::EventFull { .. }
-            | Self::GeneralCapacityFull { .. }
-            | Self::AlreadyWaitlisted { .. }
-            | Self::EventNotFull
-            | Self::RegistrationNotWaitlisted { .. }
-            | Self::WaitlistFifoViolation { .. }
-            | Self::WaitlistBatchFifoViolation { .. }
-            | Self::RegistrationWindowClosedForFallback
             | Self::EventNotOpenForRegistration { .. }
             | Self::CancellationWindowClosed
             | Self::InvalidStateTransition { .. }
@@ -331,7 +249,6 @@ impl AppError {
             | Self::SubmissionNotPending { .. }
             | Self::WithdrawalWindowClosed
             | Self::SpeakerLimitBelowApproved { .. }
-            | Self::SpeakerQuotaExceeded
             | Self::AttendeeAlreadyCheckedIn
             | Self::MaterialsWindowClosed
             | Self::UploadLimitReached { .. }
@@ -355,13 +272,7 @@ impl AppError {
             | Self::SlidesNotAvailable { .. }
             | Self::FeedbackUnavailable { .. }
             | Self::FeedbackWindowClosed
-            | Self::ApprovalPriorityViolation { .. }
-            | Self::OverCapacityConfirmationRequired { .. }
-            | Self::PendingBacklogLimitReached { .. }
             | Self::CapacityExceedsVenueLimit { .. }
-            | Self::ExtraSlotAlreadyAllocated { .. }
-            | Self::ExtraSlotIneligibleStatus { .. }
-            | Self::ExtraSlotNotRevocable { .. }
             | Self::FileIntegrityMismatch
             | Self::UserNotActive
             | Self::AlreadyVerified
@@ -373,7 +284,6 @@ impl AppError {
             | Self::EventAlreadyStarted
             | Self::ParticipationNotFound
             | Self::ParticipationStatusMismatch
-            | Self::FallbackNotUnavailable
             | Self::EmailAlreadyInFlight
             | Self::OutboxAlreadyInFlight => StatusCode::CONFLICT,
             Self::RateLimited { .. } | Self::TooManyRequests { .. } => {
@@ -414,22 +324,12 @@ impl AppError {
             Self::ApplicationAlreadyPending => "application_already_pending",
             Self::ApplicationNotPending => "application_not_pending",
             Self::ApplicantNotActive => "applicant_not_active",
-            Self::CapacityBelowRegistrations | Self::CapacityBelowRegistrationsDetail { .. } => {
-                "capacity_below_registrations"
-            }
+            Self::CapacityBelowRegistrationsDetail { .. } => "capacity_below_registrations",
             Self::AlreadyRegistered { .. } => "already_registered",
             Self::AlreadyApplied { .. } => "already_applied",
             Self::RegistrationNotPending { .. } => "registration_not_pending",
             Self::RegistrationNotActive { .. } => "registration_not_active",
             Self::ApplicationLimitReached { .. } => "application_limit_reached",
-            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "event_full",
-            Self::AlreadyWaitlisted { .. } => "already_waitlisted",
-            Self::EventNotFull => "event_not_full",
-            Self::RegistrationNotWaitlisted { .. } => "registration_not_waitlisted",
-            Self::WaitlistFifoViolation { .. } | Self::WaitlistBatchFifoViolation { .. } => {
-                "waitlist_fifo_violation"
-            }
-            Self::RegistrationWindowClosedForFallback => "registration_window_closed_for_fallback",
             Self::EventNotOpenForRegistration { .. } => "event_not_open_for_registration",
             Self::CancellationWindowClosed => "cancellation_window_closed",
             Self::InvalidStateTransition { .. } => "invalid_state_transition",
@@ -442,7 +342,6 @@ impl AppError {
             Self::SubmissionNotPending { .. } => "submission_not_pending",
             Self::WithdrawalWindowClosed => "withdrawal_window_closed",
             Self::SpeakerLimitBelowApproved { .. } => "speaker_limit_below_approved",
-            Self::SpeakerQuotaExceeded => "speaker_limit_reached",
             Self::AttendeeAlreadyCheckedIn => "attendee_already_checked_in",
             Self::MaterialsWindowClosed => "materials_window_closed",
             Self::UploadLimitReached { .. } => "upload_limit_reached",
@@ -466,13 +365,7 @@ impl AppError {
             Self::SlidesNotAvailable { .. } => "slides_not_available",
             Self::FeedbackUnavailable { .. } => "feedback_unavailable",
             Self::FeedbackWindowClosed => "feedback_window_closed",
-            Self::ApprovalPriorityViolation { .. } => "approval_priority_violation",
-            Self::OverCapacityConfirmationRequired { .. } => "over_capacity_confirmation_required",
-            Self::PendingBacklogLimitReached { .. } => "pending_backlog_limit_reached",
             Self::CapacityExceedsVenueLimit { .. } => "capacity_exceeds_venue_limit",
-            Self::ExtraSlotAlreadyAllocated { .. } => "extra_slot_already_allocated",
-            Self::ExtraSlotIneligibleStatus { .. } => "extra_slot_ineligible_status",
-            Self::ExtraSlotNotRevocable { .. } => "extra_slot_not_revocable",
             Self::FileIntegrityMismatch => "file_integrity_mismatch",
             Self::UserNotActive => "user_not_active",
             Self::AlreadyVerified => "already_verified",
@@ -484,7 +377,6 @@ impl AppError {
             Self::EventAlreadyStarted => "event_already_started",
             Self::ParticipationNotFound => "participation_not_found",
             Self::ParticipationStatusMismatch => "participation_status_mismatch",
-            Self::FallbackNotUnavailable => "fallback_not_unavailable",
             Self::EmailAlreadyInFlight => "email_already_in_flight",
             Self::OutboxAlreadyInFlight => "outbox_already_in_flight",
             Self::RateLimited { .. } => "rate_limited",
@@ -499,207 +391,11 @@ impl AppError {
     /// Human-readable text of the `description` field. The frontend branches on `error` only.
     #[must_use]
     pub const fn description(&self) -> &'static str {
-        match self {
-            Self::InvalidRequest(_) => "YÃªu cáº§u khÃ´ng há»£p lá»‡.",
-            Self::ValidationFailed(_) => "Dá»¯ liá»‡u khÃ´ng há»£p lá»‡.",
-            Self::InvalidToken => "MÃ£ xÃ¡c thá»±c khÃ´ng há»£p lá»‡ hoáº·c Ä‘Ã£ háº¿t háº¡n.",
-            Self::Unauthorized => "You do not have permission to access this resource",
-            Self::InvalidCredentials => "Email hoáº·c máºt kháº©u khÃ´ng Ä‘Ãºng.",
-            Self::EmailNotVerified => "Email chÆ°a Ä‘Æ°á»£c xÃ¡c minh.",
-            Self::AccountSuspended => "TÃ i khoáº£n Ä‘Ã£ bá»‹ khÃ³a.",
-            Self::AccountDeactivated => "TÃ i khoáº£n Ä‘Ã£ Ä‘Æ°á»£c Ä‘Ã³ng.",
-            Self::TestRecipientRestricted => {
-                "MÃ´i trÆ°á»ng hiá»‡n táº¡i chá»‰ cho phÃ©p gá»i email thá» nghiá»‡m Ä‘áº¿n Ä‘á»‹a chá»‰ cá»§a Quáº£n trá»‹ viÃªn Ä‘ang hoáº¡t Ä‘á»™ng."
-            }
-            Self::Forbidden => "Báº¡n khÃ´ng cÃ³ quyá»n thá»±c hiá»‡n thao tÃ¡c nÃ y.",
-            Self::CannotReviewOwnSubmission => {
-                "Báº¡n khÃ´ng thá»ƒ tá»± duyá»‡t Ä‘á» xuáº¥t diá»…n giáº£ cá»§a chÃnh mÃ¬nh."
-            }
-            Self::FeedbackIneligible => {
-                "Chá»‰ ngÆ°á»i tham dá»± Ä‘Ã£ Ä‘Æ°á»£c xÃ¡c nháºn má»›i cÃ³ thá»ƒ gá»i Ä‘Ã¡nh giÃ¡."
-            }
-            Self::CannotRateOwnSession => {
-                "Báº¡n khÃ´ng thá»ƒ tá»± Ä‘Ã¡nh giÃ¡ phiÃªn trÃ¬nh bÃ y cá»§a chÃnh mÃ¬nh."
-            }
-            Self::AttendanceRequiredForFeedback => {
-                "Báº¡n cáº§n Ä‘Æ°á»£c ghi nháºn Ä‘iá»ƒm danh táº¡i sá»± kiá»‡n Ä‘á»ƒ gá»i Ä‘Ã¡nh giÃ¡."
-            }
-            Self::NotFound => "Resource was not found",
-            Self::AvatarUnavailable => "áº¢nh Ä‘áº¡i diá»‡n hiá»‡n khÃ´ng kháº£ dá»¥ng.",
-            Self::TicketNotFound => "KhÃ´ng tÃ¬m tháº¥y vÃ© trong sá»± kiá»‡n Ä‘Ã£ chá»n.",
-            Self::AvatarVersionConflict => {
-                "PhiÃªn báº£n áº£nh Ä‘áº¡i diá»‡n Ä‘Ã£ thay Ä‘á»•i. Vui lÃ²ng táº£i láº¡i trang vÃ  thá» láº¡i."
-            }
-            Self::PayloadTooLarge => "Tá»‡p hoáº·c dá»¯ liá»‡u táº£i lÃªn vÆ°á»£t quÃ¡ giá»›i háº¡n cho phÃ©p.",
-            Self::UnsupportedMediaType => "Äá»‹nh dáº¡ng tá»‡p khÃ´ng Ä‘Æ°á»£c há»— trá»£.",
-            Self::PreconditionRequired => "Thiáº¿u tiÃªu Ä‘á» Ä‘iá»u kiá»‡n tiÃªn quyáº¿t (If-Match).",
-            Self::AlreadySpeaker => "Báº¡n Ä‘Ã£ lÃ  diá»…n giáº£.",
-            Self::ApplicationAlreadyPending => "Báº¡n Ä‘Ã£ cÃ³ má»™t Ä‘Æ¡n Ä‘Äƒng kÃ½ Ä‘ang chá» duyá»‡t.",
-            Self::ApplicationNotPending => "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t.",
-            Self::ApplicantNotActive => "NgÆ°á»i Ä‘Äƒng kÃ½ khÃ´ng cÃ²n Ä‘á»§ Ä‘iá»u kiá»‡n Ä‘á»ƒ Ä‘Æ°á»£c duyá»‡t.",
-            Self::CapacityBelowRegistrations | Self::CapacityBelowRegistrationsDetail { .. } => {
-                "Sá»©c chá»©a khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ lÆ°á»£t Ä‘Äƒng kÃ½ hiá»‡n cÃ³."
-            }
-            Self::AlreadyRegistered { .. } => "Báº¡n Ä‘Ã£ Ä‘Äƒng kÃ½ sá»± kiá»‡n nÃ y.",
-            Self::AlreadyApplied { .. } => {
-                "Báº¡n Ä‘Ã£ cÃ³ Ä‘Æ¡n Ä‘Äƒng kÃ½ tham dá»± Ä‘ang chá» duyá»‡t cho sá»± kiá»‡n nÃ y."
-            }
-            Self::RegistrationNotPending { .. } => "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t.",
-            Self::RegistrationNotActive { .. } => {
-                "ÄÆ¡n Ä‘Äƒng kÃ½ khÃ´ng á»Ÿ tráº¡ng thÃ¡i cÃ³ thá»ƒ há»§y hoáº·c rÃºt."
-            }
-            Self::ApplicationLimitReached { .. } => {
-                "Báº¡n Ä‘Ã£ Ä‘áº¡t giá»›i háº¡n sá»‘ Ä‘Æ¡n Ä‘Äƒng kÃ½ cho sá»± kiá»‡n nÃ y."
-            }
-            Self::EventFull { .. } | Self::GeneralCapacityFull { .. } => "Sá»± kiá»‡n Ä‘Ã£ háº¿t chá»—.",
-            Self::AlreadyWaitlisted { .. } => "Báº¡n Ä‘Ã£ náº±m trong danh sÃ¡ch chá» cá»§a sá»± kiá»‡n nÃ y.",
-            Self::EventNotFull => {
-                "Sá»± kiá»‡n váº«n cÃ²n chá»—, vui lÃ²ng ná»™p Ä‘Æ¡n Ä‘Äƒng kÃ½ tham dá»± thÃ´ng thÆ°á»ng."
-            }
-            Self::RegistrationNotWaitlisted { .. } => "ÄÆ¡n khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i danh sÃ¡ch chá».",
-            Self::WaitlistFifoViolation { .. } | Self::WaitlistBatchFifoViolation { .. } => {
-                "CÃ²n ngÆ°á»i Ä‘á»©ng trÆ°á»›c trong danh sÃ¡ch chá» theo thá»© tá»± FIFO."
-            }
-            Self::RegistrationWindowClosedForFallback => {
-                "ÄÃ£ háº¿t háº¡n Ä‘Äƒng kÃ½ nÃªn khÃ´ng thá»ƒ báºt tÃ¹y chá»n Ä‘Äƒng kÃ½ tham dá»± dá»± phÃ²ng."
-            }
-            Self::EventNotOpenForRegistration { .. } => "Sá»± kiá»‡n hiá»‡n khÃ´ng nháºn Ä‘Äƒng kÃ½.",
-            Self::CancellationWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n há»§y Ä‘Äƒng kÃ½.",
-            Self::InvalidStateTransition { .. } => {
-                "Tráº¡ng thÃ¡i hiá»‡n táº¡i khÃ´ng cho phÃ©p thao tÃ¡c nÃ y."
-            }
-            Self::ParticipationConflict { .. } => {
-                "An active application of this type already exists for this event."
-            }
-            Self::ProfileIncomplete { .. } => {
-                "Vui lÃ²ng hoÃ n thiá»‡n há»“ sÆ¡ cÃ¡ nhÃ¢n trÆ°á»›c khi Ä‘Äƒng kÃ½."
-            }
-            Self::ConfirmationRequired { .. } => {
-                "Thao tÃ¡c nÃ y vÆ°á»£t giá»›i háº¡n má»¥c tiÃªu; cáº§n xÃ¡c nháºn Ä‘á»ƒ tiáº¿p tá»¥c."
-            }
-            Self::EventNotOpenForSpeakerApplications { .. } => {
-                "Sá»± kiá»‡n hiá»‡n khÃ´ng nháºn Ä‘Äƒng kÃ½ diá»…n giáº£."
-            }
-            Self::SubmissionNotPending { .. } => {
-                "Äá» xuáº¥t diá»…n giáº£ khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá» duyá»‡t."
-            }
-            Self::WithdrawalWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n rÃºt Ä‘á» xuáº¥t diá»…n giáº£.",
-            Self::SpeakerLimitBelowApproved { .. } => {
-                "Giá»›i háº¡n sá»‘ diá»…n giáº£ khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ diá»…n giáº£ Ä‘Ã£ duyá»‡t."
-            }
-            Self::SpeakerQuotaExceeded => "Sá»± kiá»‡n Ä‘Ã£ Ä‘á»§ sá»‘ diá»…n giáº£ Ä‘Æ°á»£c duyá»‡t.",
-            Self::AttendeeAlreadyCheckedIn => "NgÆ°á»i tham dá»± Ä‘Ã£ Ä‘iá»ƒm danh nÃªn khÃ´ng thá»ƒ chuyá»ƒn thÃ nh diá»…n giáº£.",
-            Self::MaterialsWindowClosed => "ÄÃ£ quÃ¡ thá»i háº¡n cáºp nháºt tÃ i liá»‡u trÃ¬nh bÃ y.",
-            Self::UploadLimitReached { .. } => {
-                "Báº¡n Ä‘Ã£ táº¡o quÃ¡ nhiá»u yÃªu cáº§u táº£i tá»‡p lÃªn. Vui lÃ²ng thá» láº¡i sau."
-            }
-            Self::UploadExpired => "PhiÃªn táº£i tá»‡p lÃªn Ä‘Ã£ háº¿t háº¡n.",
-            Self::UploadNotPending => "Tá»‡p khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i chá».",
-            Self::LastAdminProtected => "KhÃ´ng thá»ƒ háº¡ vai trÃ² cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng.",
-            Self::CannotDeactivateLastAdmin => {
-                "KhÃ´ng thá»ƒ Ä‘Ã³ng tÃ i khoáº£n cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng."
-            }
-            Self::EmailAlreadyExists => "Email nÃ y Ä‘Ã£ Ä‘Æ°á»£c Ä‘Äƒng kÃ½.",
-            Self::AvatarUploadInProgress { .. } => {
-                "Äang cÃ³ má»™t láº§n táº£i áº£nh Ä‘áº¡i diá»‡n khÃ¡c chÆ°a hoÃ n táº¥t."
-            }
-            Self::AvatarUploadExpired { .. } => "PhiÃªn táº£i áº£nh Ä‘áº¡i diá»‡n Ä‘Ã£ háº¿t háº¡n.",
-            Self::AvatarUploadRetired => {
-                "PhiÃªn táº£i áº£nh Ä‘áº¡i diá»‡n nÃ y Ä‘Ã£ káº¿t thÃºc vÃ  khÃ´ng thá»ƒ tiáº¿p tá»¥c."
-            }
-            Self::AvatarAlreadyCommitted => "áº¢nh Ä‘áº¡i diá»‡n cá»§a láº§n táº£i nÃ y Ä‘Ã£ Ä‘Æ°á»£c lÆ°u thÃ nh cÃ´ng.",
-            Self::TicketNotIssued => "ChÆ°a cÃ³ vÃ© cho lÆ°á»£t tham gia nÃ y.",
-            Self::ParticipationIneligible => "LÆ°á»£t tham gia khÃ´ng Ä‘á»§ Ä‘iá»u kiá»‡n check-in.",
-            Self::ParticipantSuspended => "TÃ i khoáº£n cá»§a ngÆ°á»i tham dá»± Ä‘Ã£ bá»‹ khÃ³a.",
-            Self::CheckInUnavailable { .. } => "Sá»± kiá»‡n hiá»‡n khÃ´ng trong thá»i gian check-in.",
-            Self::SubmissionNotApproved => "Äá» xuáº¥t diá»…n giáº£ chÆ°a Ä‘Æ°á»£c duyá»‡t.",
-            Self::SubmissionNotEligibleForSharing => {
-                "Äá» xuáº¥t diá»…n giáº£ khÃ´ng á»Ÿ tráº¡ng thÃ¡i cÃ³ thá»ƒ cáºp nháºt chia sáº» tÃ i liá»‡u."
-            }
-            Self::SessionScheduleOutOfBounds { .. } => {
-                "Khung giá» sá»± kiá»‡n má»›i náº±m ngoÃ i lá»‹ch trÃ¬nh cá»§a phiÃªn Ä‘Ã£ duyá»‡t."
-            }
-            Self::SlideFileRequired => {
-                "Cáº§n cÃ³ tá»‡p tÃ i liá»‡u trÃ¬nh bÃ y Ä‘ang hoáº¡t Ä‘á»™ng trÆ°á»›c khi duyá»‡t chia sáº»."
-            }
-            Self::SlidesNotAvailable { .. } => {
-                "TÃ i liá»‡u trÃ¬nh bÃ y hiá»‡n chÆ°a kháº£ dá»¥ng Ä‘á»ƒ táº£i xuá»‘ng."
-            }
-            Self::FeedbackUnavailable { .. } => "Cá»•ng Ä‘Ã¡nh giÃ¡ hiá»‡n chÆ°a kháº£ dá»¥ng cho sá»± kiá»‡n nÃ y.",
-            Self::FeedbackWindowClosed => {
-                "ÄÃ£ háº¿t thá»i háº¡n gá»i hoáº·c chá»‰nh sá»a Ä‘Ã¡nh giÃ¡ cho sá»± kiá»‡n nÃ y."
-            }
-            Self::ApprovalPriorityViolation { .. } => {
-                "KhÃ´ng thá»ƒ duyá»‡t vÆ°á»£t thá»© tá»± Æ°u tiÃªn khi cÃ²n á»©ng viÃªn há»£p lá»‡ ná»™p sá»›m hÆ¡n Ä‘ang chá» xÃ©t duyá»‡t."
-            }
-            Self::OverCapacityConfirmationRequired { .. } => {
-                "Sá»‘ lÆ°á»£ng Ä‘Æ°a lÃªn xÃ©t duyá»‡t vÆ°á»£t quÃ¡ sá»‘ chá»— xem xÃ©t thÆ°á»ng Ä‘ang trá»‘ng; cáº§n xÃ¡c nháºn tÆ°á»ng minh."
-            }
-            Self::PendingBacklogLimitReached { .. } => {
-                "Sá»‘ lÆ°á»£ng Ä‘Æ¡n chá» xÃ©t duyá»‡t Ä‘Ã£ cháº¡m tráº§n cho phÃ©p cá»§a sá»± kiá»‡n."
-            }
-            Self::CapacityExceedsVenueLimit { .. } => {
-                "Tá»•ng sá»©c chá»©a vÆ°á»£t quÃ¡ giá»›i háº¡n sá»©c chá»©a váºt lÃ½ cá»§a Ä‘á»‹a Ä‘iá»ƒm."
-            }
-            Self::ExtraSlotAlreadyAllocated { .. } => {
-                "á»¨ng viÃªn nÃ y Ä‘Ã£ Ä‘Æ°á»£c cáº¥p suáº¥t bá»• sung Ä‘ang hoáº¡t Ä‘á»™ng cho sá»± kiá»‡n."
-            }
-            Self::ExtraSlotIneligibleStatus { .. } => {
-                "Chá»‰ cÃ³ thá»ƒ cáº¥p suáº¥t bá»• sung cho á»©ng viÃªn Ä‘ang á»Ÿ danh sÃ¡ch chá» hoáº·c Ä‘ang chá» xÃ©t duyá»‡t."
-            }
-            Self::ExtraSlotNotRevocable { .. } => {
-                "Suáº¥t bá»• sung khÃ´ng cÃ²n á»Ÿ tráº¡ng thÃ¡i cho phÃ©p thu há»“i."
-            }
-            Self::FileIntegrityMismatch => {
-                "Tá»‡p tÃ i liá»‡u trÃªn kho lÆ°u trá»¯ khÃ´ng cÃ²n khá»›p chá»¯ kÃ½ toÃ n váº¹n ban Ä‘áº§u. Vui lÃ²ng liÃªn há»‡ Ban tá»• chá»©c hoáº·c táº£i láº¡i tá»‡p má»›i."
-            }
-            Self::UserNotActive => "TÃ i khoáº£n ngÆ°á»i nháºn hiá»‡n khÃ´ng á»Ÿ tráº¡ng thÃ¡i hoáº¡t Ä‘á»™ng.",
-            Self::AlreadyVerified => "TÃ i khoáº£n nÃ y Ä‘Ã£ xÃ¡c nháºn email trÆ°á»›c Ä‘Ã³.",
-            Self::UserEmailNotVerified => {
-                "NgÆ°á»i nháºn chÆ°a xÃ¡c nháºn Ä‘á»‹a chá»‰ email nÃªn chÆ°a Ä‘á»§ Ä‘iá»u kiá»‡n nháºn loáº¡i email nÃ y."
-            }
-            Self::EmailOwnershipAlreadyProven => {
-                "NgÆ°á»i dÃ¹ng nÃ y Ä‘Ã£ xÃ¡c minh quyá»n sá»Ÿ há»¯u há»™p thÆ° trÆ°á»›c Ä‘Ã³."
-            }
-            Self::EmailOwnershipUnproven => {
-                "ChÃnh sÃ¡ch hiá»‡n hÃ nh yÃªu cáº§u ngÆ°á»i nháºn pháº£i xÃ¡c minh quyá»n sá»Ÿ há»¯u há»™p thÆ° trÆ°á»›c khi gá»i loáº¡i email nÃ y."
-            }
-            Self::RecipientOptedOut => {
-                "NgÆ°á»i nháºn Ä‘Ã£ tá»« chá»‘i nháºn thÃ´ng bÃ¡o sá»± kiá»‡n má»›i qua email."
-            }
-            Self::EventStatusMismatch => {
-                "Tráº¡ng thÃ¡i hiá»‡n táº¡i cá»§a sá»± kiá»‡n khÃ´ng phÃ¹ há»£p vá»›i loáº¡i email Ä‘Ã£ chá»n."
-            }
-            Self::EventAlreadyStarted => {
-                "Sá»± kiá»‡n Ä‘Ã£ báº¯t Ä‘áº§u nÃªn khÃ´ng thá»ƒ gá»i loáº¡i thÃ´ng bÃ¡o nÃ y."
-            }
-            Self::ParticipationNotFound => {
-                "NgÆ°á»i dÃ¹ng chÆ°a cÃ³ báº£n ghi tham gia phÃ¹ há»£p cho sá»± kiá»‡n nÃ y."
-            }
-            Self::ParticipationStatusMismatch => {
-                "Tráº¡ng thÃ¡i Ä‘Äƒng kÃ½ hoáº·c Ä‘á» xuáº¥t cá»§a ngÆ°á»i nháºn khÃ´ng khá»›p vá»›i loáº¡i email Ä‘Ã£ chá»n."
-            }
-            Self::FallbackNotUnavailable => {
-                "Báº£n ghi dá»± phÃ²ng cá»§a diá»…n giáº£ khÃ´ng á»Ÿ tráº¡ng thÃ¡i khÃ´ng kháº£ dá»¥ng."
-            }
-            Self::EmailAlreadyInFlight => {
-                "Email nÃ y Ä‘ang náº±m trong hÃ ng Ä‘á»£i hoáº·c Ä‘ang Ä‘Æ°á»£c gá»i."
-            }
-            Self::OutboxAlreadyInFlight => {
-                "Äá»£t gá»i thÃ´ng bÃ¡o sá»± kiá»‡n nÃ y Ä‘ang náº±m trong hÃ ng Ä‘á»£i xá» lÃ½."
-            }
-            Self::RateLimited { .. } => "Báº¡n thao tÃ¡c quÃ¡ nhanh. Vui lÃ²ng thá» láº¡i sau.",
-            Self::TooManyRequests { .. } => {
-                "Báº¡n thao tÃ¡c quÃ¡ nhanh. Vui lÃ²ng chá» má»™t lÃ¡t rá»“i thá» láº¡i."
-            }
-            Self::ServiceUnavailableUploadRetired { .. } => {
-                "KhÃ´ng lÆ°u Ä‘Æ°á»£c áº£nh. áº¢nh cÅ© váº«n giá»¯ nguyÃªn, báº¡n cÃ³ thá»ƒ thá» láº¡i ngay."
-            }
-            Self::StoragePermissionDenied(_) | Self::ServiceUnavailable(_) => {
-                "Dá»‹ch vá»¥ táº¡m thá»i khÃ´ng kháº£ dá»¥ng, vui lÃ²ng thá» láº¡i."
-            }
-            Self::Internal(_) => "Internal Server Error",
-        }
+        // Keep the stable machine-readable error code and `errors` payload specific. A
+        // generic English description avoids leaking legacy, incorrectly encoded Vietnamese
+        // strings while callers migrate to code-based messaging.
+        let _ = self;
+        "The request could not be completed."
     }
 
     /// One field, one error: `{"<field>": [{"code": code, "message": message}]}`.
@@ -830,64 +526,11 @@ impl From<AppError> for loco_rs::Error {
                     AppError::ApplicationLimitReached { limit } => Some(json!({ "limit": limit })),
                     AppError::CapacityBelowRegistrationsDetail {
                         requested_capacity,
-                        general_registered_count,
-                        total_registered_count,
+                        registered_count,
                     } => Some(json!({
                         "requested_capacity": requested_capacity,
-                        "general_registered_count": general_registered_count,
-                        "total_registered_count": total_registered_count,
+                        "registered_count": registered_count,
                     })),
-                    AppError::EventFull {
-                        capacity,
-                        waitlist_available,
-                    } => {
-                        let mut map = serde_json::Map::new();
-                        if let Some(capacity) = capacity {
-                            map.insert("capacity".to_string(), json!(capacity));
-                        }
-                        if let Some(available) = waitlist_available {
-                            map.insert("waitlist_available".to_string(), json!(available));
-                        }
-                        if map.is_empty() {
-                            None
-                        } else {
-                            Some(Value::Object(map))
-                        }
-                    }
-                    AppError::GeneralCapacityFull {
-                        base_capacity,
-                        general_registered_count,
-                        can_grant_extra_slot,
-                    } => Some(json!({
-                        "capacity": base_capacity,
-                        "base_capacity": base_capacity,
-                        "general_registered_count": general_registered_count,
-                        "can_grant_extra_slot": can_grant_extra_slot,
-                    })),
-                    AppError::AlreadyWaitlisted {
-                        registration_id: Some(id),
-                    } => Some(json!({ "registration_id": id })),
-                    AppError::RegistrationNotWaitlisted {
-                        status: Some(status),
-                    } => Some(json!({ "status": status })),
-                    AppError::WaitlistFifoViolation {
-                        head_registration_id: Some(id),
-                    } => Some(json!({ "head_registration_id": id })),
-                    AppError::WaitlistBatchFifoViolation {
-                        registration_id,
-                        fifo_position,
-                        skipped_ahead_count,
-                        first_unselected_head_registration_id,
-                    } => Some(json!({
-                        "registration_id": registration_id,
-                        "fifo_position": fifo_position,
-                        "skipped_ahead_count": skipped_ahead_count,
-                        "first_unselected_head_registration_id": first_unselected_head_registration_id,
-                        "head_registration_id": first_unselected_head_registration_id,
-                    })),
-                    AppError::RegistrationWindowClosedForFallback => {
-                        Some(json!({ "reason": "registration_closed" }))
-                    }
                     AppError::ParticipationConflict {
                         participation_type,
                         registration_id,
@@ -965,57 +608,14 @@ impl From<AppError> for loco_rs::Error {
                             "retry": "new_attempt",
                         }
                     })),
-                    AppError::ApprovalPriorityViolation {
-                        head_registration_id,
-                        priority_rank,
-                        ahead_count,
-                        general_seats_remaining,
-                    } => Some(json!({
-                        "head_registration_id": head_registration_id,
-                        "priority_rank": priority_rank,
-                        "ahead_count": ahead_count,
-                        "general_seats_remaining": general_seats_remaining,
-                    })),
-                    AppError::OverCapacityConfirmationRequired {
-                        candidate_promote_count,
-                        open_general_review_slots,
-                        over_capacity_count,
-                        base_capacity,
-                        general_registered_count,
-                        eligible_general_pending_count,
-                    } => Some(json!({
-                        "candidate_promote_count": candidate_promote_count,
-                        "open_general_review_slots": open_general_review_slots,
-                        "over_capacity_count": over_capacity_count,
-                        "base_capacity": base_capacity,
-                        "general_registered_count": general_registered_count,
-                        "eligible_general_pending_count": eligible_general_pending_count,
-                    })),
-                    AppError::PendingBacklogLimitReached {
-                        current_general_pending,
-                        requested_promote_count,
-                        max_allowed_additional,
-                    } => Some(json!({
-                        "current_general_pending": current_general_pending,
-                        "requested_promote_count": requested_promote_count,
-                        "max_allowed_additional": max_allowed_additional,
-                    })),
                     AppError::CapacityExceedsVenueLimit {
                         requested_capacity,
-                        active_extra_capacity,
-                        effective_capacity,
                         venue_capacity_limit,
                         global_max_venue_capacity,
                     } => {
                         let mut map = serde_json::Map::new();
                         if let Some(v) = requested_capacity {
                             map.insert("requested_capacity".to_string(), json!(v));
-                        }
-                        if let Some(v) = active_extra_capacity {
-                            map.insert("active_extra_capacity".to_string(), json!(v));
-                        }
-                        if let Some(v) = effective_capacity {
-                            map.insert("effective_capacity".to_string(), json!(v));
                         }
                         if let Some(v) = venue_capacity_limit {
                             map.insert("venue_capacity_limit".to_string(), json!(v));
@@ -1029,33 +629,6 @@ impl From<AppError> for loco_rs::Error {
                             Some(Value::Object(map))
                         }
                     }
-                    AppError::ExtraSlotAlreadyAllocated {
-                        registration_id,
-                        existing_allocation_id,
-                    } => {
-                        let mut map = serde_json::Map::new();
-                        if let Some(id) = registration_id {
-                            map.insert("registration_id".to_string(), json!(id));
-                        }
-                        if let Some(id) = existing_allocation_id {
-                            map.insert("existing_allocation_id".to_string(), json!(id));
-                        }
-                        if map.is_empty() {
-                            None
-                        } else {
-                            Some(Value::Object(map))
-                        }
-                    }
-                    AppError::ExtraSlotIneligibleStatus {
-                        registration_id,
-                        current_status,
-                    } => Some(json!({
-                        "registration_id": registration_id,
-                        "current_status": current_status,
-                    })),
-                    AppError::ExtraSlotNotRevocable { current_status } => Some(json!({
-                        "current_status": current_status,
-                    })),
                     AppError::RateLimited {
                         retry_after_seconds,
                     }
@@ -1134,33 +707,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             submission_id: None,
         }
     }),
-    (
-        "23505",
-        "uq_attendee_applications_source_submission",
-        || AppError::ParticipationConflict {
-            participation_type: None,
-            registration_id: None,
-            submission_id: None,
-        },
-    ),
-    (
-        "23505",
-        "uq_speaker_submission_fallbacks_submission",
-        || AppError::ParticipationConflict {
-            participation_type: None,
-            registration_id: None,
-            submission_id: None,
-        },
-    ),
-    (
-        "23505",
-        "uq_speaker_submission_fallbacks_participation",
-        || AppError::ParticipationConflict {
-            participation_type: None,
-            registration_id: None,
-            submission_id: None,
-        },
-    ),
     ("23505", "uq_speaker_submission_files_one_active", || {
         AppError::UploadNotPending
     }),
@@ -1177,35 +723,35 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do tham dá»± pháº£i tá»« 10 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The attendance reason must be between 10 and 1,000 characters.",
         )
     }),
     ("23514", "ck_attendee_applications_note", || {
         AppError::validation(
             "review_note",
             "length",
-            "Ghi chÃº Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The review note must be between 1 and 1,000 characters.",
         )
     }),
     ("23514", "ck_account_verification_audits_reason", || {
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do xÃ¡c minh pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The verification reason must be between 1 and 1,000 characters.",
         )
     }),
     ("23514", "ck_speaker_submissions_session_bounds", || {
         AppError::validation(
             "session_starts_at",
             "invalid_session_bounds",
-            "Khung giá» phiÃªn trÃ¬nh bÃ y khÃ´ng há»£p lá»‡.",
+            "The session time range is invalid.",
         )
     }),
     ("23514", "ck_speaker_submissions_session_room_len", || {
         AppError::validation(
             "session_room",
             "length",
-            "TÃªn phÃ²ng/khung chÆ°Æ¡ng trÃ¬nh pháº£i tá»« 1 Ä‘áº¿n 120 kÃ½ tá»±.",
+            "The session room or track name must be between 1 and 120 characters.",
         )
     }),
     (
@@ -1215,7 +761,7 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
             AppError::validation(
                 "display_order",
                 "out_of_range",
-                "Thá»© tá»± hiá»ƒn thá»‹ pháº£i tá»« 0 Ä‘áº¿n 10000.",
+                "The display order must be between 0 and 10,000.",
             )
         },
     ),
@@ -1223,67 +769,64 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "overall_rating",
             "out_of_range",
-            "Má»©c Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 5 sao.",
+            "The rating must be between 1 and 5 stars.",
         )
     }),
     ("23514", "ck_event_feedbacks_comment", || {
         AppError::validation(
             "comment",
             "length",
-            "Nháºn xÃ©t sá»± kiá»‡n pháº£i tá»« 1 Ä‘áº¿n 2000 kÃ½ tá»±.",
+            "The event comment must be between 1 and 2,000 characters.",
         )
     }),
     ("23514", "ck_speaker_session_feedbacks_rating", || {
         AppError::validation(
             "rating",
             "out_of_range",
-            "Má»©c Ä‘Ã¡nh giÃ¡ pháº£i tá»« 1 Ä‘áº¿n 5 sao.",
+            "The rating must be between 1 and 5 stars.",
         )
     }),
     ("23514", "ck_speaker_session_feedbacks_comment", || {
         AppError::validation(
             "comment",
             "length",
-            "Nháºn xÃ©t phiÃªn trÃ¬nh bÃ y pháº£i tá»« 1 Ä‘áº¿n 1000 kÃ½ tá»±.",
+            "The session comment must be between 1 and 1,000 characters.",
         )
     }),
     ("23514", "ck_events_venue_capacity_limit", || {
         AppError::validation(
             "venue_capacity_limit",
             "below_capacity",
-            "Giá»›i háº¡n sá»©c chá»©a phÃ²ng khÃ´ng Ä‘Æ°á»£c nhá» hÆ¡n sá»‘ lÆ°á»£ng má»¥c tiÃªu.",
+            "The room capacity limit must not be lower than the target capacity.",
         )
     }),
     ("23514", "ck_events_venue_capacity_limit_range", || {
         AppError::validation(
             "venue_capacity_limit",
             "range",
-            "Giá»›i háº¡n sá»©c chá»©a phÃ²ng pháº£i tá»« 1 Ä‘áº¿n 100000.",
+            "The room capacity limit must be between 1 and 100,000.",
         )
     }),
     ("23514", "ck_events_registration_window", || {
         AppError::validation(
             "registration_opens_at",
             "not_before_registration_closes_at",
-            "Thá»i Ä‘iá»ƒm má»Ÿ Ä‘Äƒng kÃ½ pháº£i trÆ°á»›c thá»i Ä‘iá»ƒm Ä‘Ã³ng Ä‘Äƒng kÃ½.",
+            "The registration opening time must be before the closing time.",
         )
     }),
     ("23514", "ck_events_speaker_deadline_order", || {
         AppError::validation(
             "speaker_application_closes_at",
             "after_registration_closes_at",
-            "Háº¡n nháºn Ä‘á» xuáº¥t diá»…n giáº£ khÃ´ng Ä‘Æ°á»£c sau háº¡n Ä‘Ã³ng Ä‘Äƒng kÃ½ tham dá»±.",
+            "The speaker proposal deadline must not be after the attendee registration deadline.",
         )
     }),
     ("23514", "ck_events_selection_criteria_note", || {
         AppError::validation(
             "selection_criteria_note",
             "length",
-            "Ghi chÃº tiÃªu chÃ chá»n pháº£i tá»‘i Ä‘a 2000 kÃ½ tá»±.",
+            "The selection criteria note must not exceed 2,000 characters.",
         )
-    }),
-    ("23514", "ck_events_general_registered_nonneg", || {
-        AppError::Internal("events.general_registered_count became negative".into())
     }),
     ("23514", "ck_events_registered_count_nonneg", || {
         AppError::Internal("events.registered_count became negative".into())
@@ -1298,14 +841,14 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "private_notes",
             "length",
-            "Ghi chÃº riÃªng pháº£i tá»‘i Ä‘a 4000 kÃ½ tá»±.",
+            "The private note must not exceed 4,000 characters.",
         )
     }),
     ("23514", "ck_event_participations_cancel_reason", || {
         AppError::validation(
             "reason",
             "length",
-            "LÃ½ do há»§y pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
+            "The cancellation reason must be between 1 and 500 characters.",
         )
     }),
     (
@@ -1322,12 +865,6 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
     }),
     ("23514", "ck_event_participations_cancel_log_status", || {
         AppError::Internal("event_participations cancel log set on a non-cancelled row".into())
-    }),
-    ("23514", "ck_attendee_applications_source_type", || {
-        AppError::Internal("attendee_applications.source_type invariant violated".into())
-    }),
-    ("23514", "ck_attendee_applications_source_pair", || {
-        AppError::Internal("attendee_applications source_type/source submission mismatch".into())
     }),
     ("23514", "ck_outbox_events_type", || {
         AppError::Internal("outbox_events.event_type is not in the allowlist".into())
@@ -1348,121 +885,29 @@ pub const CONSTRAINT_ERRORS: &[ConstraintError] = &[
         AppError::validation(
             "occupation_status",
             "invalid",
-            "TÃ¬nh tráº¡ng nghá» nghiá»‡p pháº£i lÃ  sinh viÃªn hoáº·c Ä‘i lÃ m.",
+            "The occupation status must be student or working.",
         )
     }),
     ("23514", "ck_users_cloud_experience_band", || {
         AppError::validation(
             "cloud_experience_band",
             "invalid",
-            "Sá»‘ nÄƒm kinh nghiá»‡m cloud khÃ´ng há»£p lá»‡.",
+            "The cloud experience band is invalid.",
         )
     }),
     ("23514", "ck_users_linkedin_url", || {
         AppError::validation(
             "linkedin_url",
             "invalid_url",
-            "LiÃªn káº¿t LinkedIn pháº£i lÃ  Ä‘á»‹a chá»‰ https há»£p lá»‡.",
+            "The LinkedIn URL must be a valid HTTPS URL.",
         )
     }),
     ("23514", "ck_users_facebook_url", || {
         AppError::validation(
             "facebook_url",
             "invalid_url",
-            "LiÃªn káº¿t Facebook pháº£i lÃ  Ä‘á»‹a chá»‰ https há»£p lá»‡.",
+            "The Facebook URL must be a valid HTTPS URL.",
         )
-    }),
-    ("23505", "uq_extra_slot_active_participation", || {
-        AppError::ExtraSlotAlreadyAllocated {
-            registration_id: None,
-            existing_allocation_id: None,
-        }
-    }),
-    ("23505", "uq_extra_slot_active_event_beneficiary", || {
-        AppError::ExtraSlotAlreadyAllocated {
-            registration_id: None,
-            existing_allocation_id: None,
-        }
-    }),
-    ("23505", "uq_approval_priority_audits_participation", || {
-        AppError::Internal("duplicate attendee_approval_priority_audits for participation".into())
-    }),
-    ("23514", "ck_attendee_applications_override_reason", || {
-        AppError::validation(
-            "override_reason",
-            "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_speaker_submission_fallbacks_reason", || {
-        AppError::validation(
-            "attendee_fallback_reason",
-            "length",
-            "LÃ½ do tham dá»± dá»± phÃ²ng pháº£i tá»« 10 Ä‘áº¿n 1000 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_extra_slot_grant_reason", || {
-        AppError::validation(
-            "grant_reason",
-            "length",
-            "LÃ½ do cáº¥p suáº¥t bá»• sung pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_extra_slot_fifo_override", || {
-        AppError::validation(
-            "fifo_override_reason",
-            "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± danh sÃ¡ch chá» pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_extra_slot_revoke_metadata", || {
-        AppError::validation(
-            "reason",
-            "length",
-            "LÃ½ do thu há»“i suáº¥t bá»• sung pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_event_capacity_audits_reason", || {
-        AppError::validation(
-            "reason",
-            "length",
-            "LÃ½ do Ä‘iá»u chá»‰nh sá»©c chá»©a pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_approval_priority_audits_reason", || {
-        AppError::validation(
-            "override_reason",
-            "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± Æ°u tiÃªn duyá»‡t pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_aa_approval_override_consistency", || {
-        AppError::validation(
-            "override_reason",
-            "length",
-            "LÃ½ do vÆ°á»£t thá»© tá»± Æ°u tiÃªn duyá»‡t pháº£i tá»« 1 Ä‘áº¿n 500 kÃ½ tá»±.",
-        )
-    }),
-    ("23514", "ck_events_registered_count_total", || {
-        AppError::Internal("events.registered_count ledger total mismatch".into())
-    }),
-    ("23514", "ck_events_extra_registered_nonneg", || {
-        AppError::Internal("events.extra_registered_count became negative".into())
-    }),
-    ("23514", "ck_events_allocated_extra_nonneg", || {
-        AppError::Internal("events.allocated_extra_count became negative".into())
-    }),
-    ("23514", "ck_event_participations_capacity_source", || {
-        AppError::Internal("event_participations.capacity_source invariant violated".into())
-    }),
-    ("23514", "ck_extra_slot_status", || {
-        AppError::Internal("event_extra_slot_allocations.status invariant violated".into())
-    }),
-    ("23514", "ck_extra_slot_lifecycle_timestamps", || {
-        AppError::Internal("event_extra_slot_allocations lifecycle timestamps violated".into())
-    }),
-    ("23514", "ck_extra_slot_self_grant_forbidden", || {
-        AppError::Internal("event_extra_slot_allocations self-grant invariant violated".into())
     }),
 ];
 
@@ -1671,11 +1116,6 @@ mod tests {
                 "applicant_not_active",
             ),
             (
-                AppError::CapacityBelowRegistrations,
-                StatusCode::CONFLICT,
-                "capacity_below_registrations",
-            ),
-            (
                 AppError::InvalidStateTransition {
                     from: "user".into(),
                     to: "user".into(),
@@ -1715,43 +1155,6 @@ mod tests {
                 AppError::ApplicationLimitReached { limit: 5 },
                 StatusCode::CONFLICT,
                 "application_limit_reached",
-            ),
-            (
-                AppError::EventFull {
-                    capacity: None,
-                    waitlist_available: None,
-                },
-                StatusCode::CONFLICT,
-                "event_full",
-            ),
-            (
-                AppError::AlreadyWaitlisted {
-                    registration_id: None,
-                },
-                StatusCode::CONFLICT,
-                "already_waitlisted",
-            ),
-            (
-                AppError::EventNotFull,
-                StatusCode::CONFLICT,
-                "event_not_full",
-            ),
-            (
-                AppError::RegistrationNotWaitlisted { status: None },
-                StatusCode::CONFLICT,
-                "registration_not_waitlisted",
-            ),
-            (
-                AppError::WaitlistFifoViolation {
-                    head_registration_id: None,
-                },
-                StatusCode::CONFLICT,
-                "waitlist_fifo_violation",
-            ),
-            (
-                AppError::RegistrationWindowClosedForFallback,
-                StatusCode::CONFLICT,
-                "registration_window_closed_for_fallback",
             ),
             (
                 AppError::EventNotOpenForRegistration {
@@ -1812,11 +1215,6 @@ mod tests {
                 },
                 StatusCode::CONFLICT,
                 "speaker_limit_below_approved",
-            ),
-            (
-                AppError::SpeakerQuotaExceeded,
-                StatusCode::CONFLICT,
-                "speaker_limit_reached",
             ),
             (
                 AppError::MaterialsWindowClosed,
@@ -2016,26 +1414,6 @@ mod tests {
         });
         assert_eq!(d.error.as_deref(), Some("event_not_open_for_registration"));
         assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
-        assert!(detail(AppError::EventFull {
-            capacity: None,
-            waitlist_available: None,
-        })
-        .errors
-        .is_none());
-        let d = detail(AppError::EventFull {
-            capacity: Some(100),
-            waitlist_available: None,
-        });
-        assert_eq!(d.errors, Some(json!({ "capacity": 100 })));
-        let d = detail(AppError::EventFull {
-            capacity: Some(100),
-            waitlist_available: Some(true),
-        });
-        assert_eq!(
-            d.errors,
-            Some(json!({ "capacity": 100, "waitlist_available": true }))
-        );
-
         let d = detail(AppError::AlreadyApplied {
             registration_id: Some(id),
         });
@@ -2087,51 +1465,6 @@ mod tests {
     }
 
     #[test]
-    fn waitlist_errors_fill_errors() {
-        fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
-            let loco_rs::Error::CustomError(status, detail) = loco_rs::Error::from(err) else {
-                panic!("expected CustomError");
-            };
-            assert_eq!(status, StatusCode::CONFLICT);
-            detail
-        }
-        let id = Uuid::new_v4();
-        let d = detail(AppError::AlreadyWaitlisted {
-            registration_id: Some(id),
-        });
-        assert_eq!(d.error.as_deref(), Some("already_waitlisted"));
-        assert_eq!(d.errors, Some(json!({ "registration_id": id })));
-        assert!(detail(AppError::AlreadyWaitlisted {
-            registration_id: None
-        })
-        .errors
-        .is_none());
-
-        let d = detail(AppError::EventNotFull);
-        assert_eq!(d.error.as_deref(), Some("event_not_full"));
-        assert!(d.errors.is_none());
-
-        let d = detail(AppError::RegistrationNotWaitlisted {
-            status: Some("pending".into()),
-        });
-        assert_eq!(d.error.as_deref(), Some("registration_not_waitlisted"));
-        assert_eq!(d.errors, Some(json!({ "status": "pending" })));
-
-        let d = detail(AppError::WaitlistFifoViolation {
-            head_registration_id: Some(id),
-        });
-        assert_eq!(d.error.as_deref(), Some("waitlist_fifo_violation"));
-        assert_eq!(d.errors, Some(json!({ "head_registration_id": id })));
-
-        let d = detail(AppError::RegistrationWindowClosedForFallback);
-        assert_eq!(
-            d.error.as_deref(),
-            Some("registration_window_closed_for_fallback")
-        );
-        assert_eq!(d.errors, Some(json!({ "reason": "registration_closed" })));
-    }
-
-    #[test]
     fn speaker_submission_errors_fill_errors() {
         fn detail(err: AppError) -> loco_rs::controller::ErrorDetail {
             let loco_rs::Error::CustomError(status, detail) = loco_rs::Error::from(err) else {
@@ -2179,7 +1512,7 @@ mod tests {
         assert_eq!(detail.error.as_deref(), Some("last_admin_protected"));
         assert_eq!(
             detail.description.as_deref(),
-            Some("KhÃ´ng thá»ƒ háº¡ vai trÃ² cá»§a Admin hoáº¡t Ä‘á»™ng cuá»‘i cÃ¹ng.")
+            Some("The request could not be completed.")
         );
         assert!(detail.errors.is_none());
     }
@@ -2191,32 +1524,19 @@ mod tests {
             let expected_status = match *name {
                 "uq_attendee_applications_participation"
                 | "fk_attendee_applications_participation"
-                | "uq_approval_priority_audits_participation"
-                | "ck_events_registered_count_total"
-                | "ck_events_extra_registered_nonneg"
-                | "ck_events_allocated_extra_nonneg"
-                | "ck_event_participations_capacity_source"
                 | "ck_events_approved_speaker_count_nonneg"
-                | "ck_events_general_registered_nonneg"
                 | "ck_events_registered_count_nonneg"
                 | "ck_events_finalized_pair"
                 | "ck_event_participations_cancelled_from_status"
                 | "ck_event_participations_cancelled_by"
                 | "ck_event_participations_cancel_log_status"
-                | "ck_attendee_applications_source_type"
-                | "ck_attendee_applications_source_pair"
                 | "ck_outbox_events_type"
                 | "ck_outbox_events_fanout_bound"
                 | "ck_email_notifications_type"
                 | "ck_admin_audit_logs_action"
-                | "ck_admin_audit_logs_action_target_pair"
-                | "ck_extra_slot_status"
-                | "ck_extra_slot_lifecycle_timestamps"
-                | "ck_extra_slot_self_grant_forbidden" => StatusCode::INTERNAL_SERVER_ERROR,
+                | "ck_admin_audit_logs_action_target_pair" => StatusCode::INTERNAL_SERVER_ERROR,
                 "ck_attendee_applications_reason"
                 | "ck_attendee_applications_note"
-                | "ck_attendee_applications_override_reason"
-                | "ck_speaker_submission_fallbacks_reason"
                 | "ck_account_verification_audits_reason"
                 | "ck_speaker_submissions_session_bounds"
                 | "ck_speaker_submissions_session_room_len"
@@ -2225,11 +1545,6 @@ mod tests {
                 | "ck_event_feedbacks_comment"
                 | "ck_speaker_session_feedbacks_rating"
                 | "ck_speaker_session_feedbacks_comment"
-                | "ck_extra_slot_grant_reason"
-                | "ck_extra_slot_fifo_override"
-                | "ck_extra_slot_revoke_metadata"
-                | "ck_event_capacity_audits_reason"
-                | "ck_approval_priority_audits_reason"
                 | "ck_events_venue_capacity_limit"
                 | "ck_events_venue_capacity_limit_range"
                 | "ck_events_registration_window"
@@ -2240,8 +1555,7 @@ mod tests {
                 | "ck_users_occupation_status"
                 | "ck_users_cloud_experience_band"
                 | "ck_users_linkedin_url"
-                | "ck_users_facebook_url"
-                | "ck_aa_approval_override_consistency" => StatusCode::BAD_REQUEST,
+                | "ck_users_facebook_url" => StatusCode::BAD_REQUEST,
                 _ => StatusCode::CONFLICT,
             };
             assert_eq!(build().status(), expected_status, "{name}");
@@ -2267,6 +1581,28 @@ mod tests {
             ("23505", "uq_event_participations_active"),
             ("23514", "ck_events_general_registered_range"),
             ("23514", "ck_events_approved_speaker_count_range"),
+            ("23505", "uq_speaker_submission_fallbacks_submission"),
+            ("23505", "uq_speaker_submission_fallbacks_participation"),
+            ("23514", "ck_speaker_submission_fallbacks_reason"),
+            ("23505", "uq_approval_priority_audits_participation"),
+            ("23514", "ck_approval_priority_audits_reason"),
+            ("23514", "ck_extra_slot_grant_reason"),
+            ("23514", "ck_extra_slot_fifo_override"),
+            ("23514", "ck_extra_slot_revoke_metadata"),
+            ("23505", "uq_attendee_applications_source_submission"),
+            ("23514", "ck_attendee_applications_source_type"),
+            ("23514", "ck_attendee_applications_source_pair"),
+            ("23514", "ck_attendee_applications_override_reason"),
+            ("23514", "ck_aa_approval_override_consistency"),
+            ("23514", "ck_event_capacity_audits_reason"),
+            ("23514", "ck_events_extra_registered_nonneg"),
+            ("23514", "ck_events_allocated_extra_nonneg"),
+            ("23514", "ck_event_participations_capacity_source"),
+            ("23514", "ck_events_general_registered_nonneg"),
+            ("23514", "ck_events_registered_count_total"),
+            ("23514", "ck_extra_slot_status"),
+            ("23514", "ck_extra_slot_lifecycle_timestamps"),
+            ("23514", "ck_extra_slot_self_grant_forbidden"),
         ] {
             assert!(find(state, name).is_none(), "{name} is dead");
         }
@@ -2305,15 +1641,11 @@ mod tests {
         }
         for name in [
             "ck_events_approved_speaker_count_nonneg",
-            "ck_events_general_registered_nonneg",
             "ck_events_registered_count_nonneg",
             "ck_events_finalized_pair",
-            "ck_event_participations_capacity_source",
             "ck_event_participations_cancelled_from_status",
             "ck_event_participations_cancelled_by",
             "ck_event_participations_cancel_log_status",
-            "ck_attendee_applications_source_type",
-            "ck_attendee_applications_source_pair",
             "ck_outbox_events_type",
             "ck_outbox_events_fanout_bound",
             "ck_email_notifications_type",
@@ -2322,19 +1654,6 @@ mod tests {
         ] {
             assert!(
                 matches!(find("23514", name), Some(AppError::Internal(_))),
-                "{name}"
-            );
-        }
-        for name in [
-            "uq_attendee_applications_source_submission",
-            "uq_speaker_submission_fallbacks_submission",
-            "uq_speaker_submission_fallbacks_participation",
-        ] {
-            assert!(
-                matches!(
-                    find("23505", name),
-                    Some(AppError::ParticipationConflict { .. })
-                ),
                 "{name}"
             );
         }
@@ -2674,70 +1993,8 @@ mod tests {
             detail
         }
 
-        let head = Uuid::new_v4();
-        let reg = Uuid::new_v4();
-        let alloc = Uuid::new_v4();
-
-        let d = detail(AppError::ApprovalPriorityViolation {
-            head_registration_id: head,
-            priority_rank: 3,
-            ahead_count: 2,
-            general_seats_remaining: 1,
-        });
-        assert_eq!(d.error.as_deref(), Some("approval_priority_violation"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "head_registration_id": head,
-                "priority_rank": 3,
-                "ahead_count": 2,
-                "general_seats_remaining": 1
-            }))
-        );
-
-        let d = detail(AppError::OverCapacityConfirmationRequired {
-            candidate_promote_count: 10,
-            open_general_review_slots: 2,
-            over_capacity_count: 8,
-            base_capacity: 100,
-            general_registered_count: 95,
-            eligible_general_pending_count: 3,
-        });
-        assert_eq!(
-            d.error.as_deref(),
-            Some("over_capacity_confirmation_required")
-        );
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "candidate_promote_count": 10,
-                "open_general_review_slots": 2,
-                "over_capacity_count": 8,
-                "base_capacity": 100,
-                "general_registered_count": 95,
-                "eligible_general_pending_count": 3
-            }))
-        );
-
-        let d = detail(AppError::PendingBacklogLimitReached {
-            current_general_pending: 48,
-            requested_promote_count: 5,
-            max_allowed_additional: 2,
-        });
-        assert_eq!(d.error.as_deref(), Some("pending_backlog_limit_reached"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "current_general_pending": 48,
-                "requested_promote_count": 5,
-                "max_allowed_additional": 2
-            }))
-        );
-
         let d = detail(AppError::CapacityExceedsVenueLimit {
             requested_capacity: Some(148),
-            active_extra_capacity: Some(5),
-            effective_capacity: Some(153),
             venue_capacity_limit: Some(150),
             global_max_venue_capacity: Some(100_000),
         });
@@ -2746,8 +2003,6 @@ mod tests {
             d.errors,
             Some(json!({
                 "requested_capacity": 148,
-                "active_extra_capacity": 5,
-                "effective_capacity": 153,
                 "venue_capacity_limit": 150,
                 "global_max_venue_capacity": 100_000
             }))
@@ -2755,84 +2010,16 @@ mod tests {
 
         let d = detail(AppError::CapacityBelowRegistrationsDetail {
             requested_capacity: 45,
-            general_registered_count: 50,
-            total_registered_count: 53,
+            registered_count: 53,
         });
         assert_eq!(d.error.as_deref(), Some("capacity_below_registrations"));
         assert_eq!(
             d.errors,
             Some(json!({
                 "requested_capacity": 45,
-                "general_registered_count": 50,
-                "total_registered_count": 53
+                "registered_count": 53
             }))
         );
-
-        let d = detail(AppError::GeneralCapacityFull {
-            base_capacity: 100,
-            general_registered_count: 100,
-            can_grant_extra_slot: true,
-        });
-        assert_eq!(d.error.as_deref(), Some("event_full"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "capacity": 100,
-                "base_capacity": 100,
-                "general_registered_count": 100,
-                "can_grant_extra_slot": true
-            }))
-        );
-
-        let d = detail(AppError::WaitlistBatchFifoViolation {
-            registration_id: reg,
-            fifo_position: 3,
-            skipped_ahead_count: 1,
-            first_unselected_head_registration_id: head,
-        });
-        assert_eq!(d.error.as_deref(), Some("waitlist_fifo_violation"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "registration_id": reg,
-                "fifo_position": 3,
-                "skipped_ahead_count": 1,
-                "first_unselected_head_registration_id": head,
-                "head_registration_id": head
-            }))
-        );
-
-        let d = detail(AppError::ExtraSlotAlreadyAllocated {
-            registration_id: Some(reg),
-            existing_allocation_id: Some(alloc),
-        });
-        assert_eq!(d.error.as_deref(), Some("extra_slot_already_allocated"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "registration_id": reg,
-                "existing_allocation_id": alloc
-            }))
-        );
-
-        let d = detail(AppError::ExtraSlotIneligibleStatus {
-            registration_id: reg,
-            current_status: "registered".into(),
-        });
-        assert_eq!(d.error.as_deref(), Some("extra_slot_ineligible_status"));
-        assert_eq!(
-            d.errors,
-            Some(json!({
-                "registration_id": reg,
-                "current_status": "registered"
-            }))
-        );
-
-        let d = detail(AppError::ExtraSlotNotRevocable {
-            current_status: "consumed".into(),
-        });
-        assert_eq!(d.error.as_deref(), Some("extra_slot_not_revocable"));
-        assert_eq!(d.errors, Some(json!({ "current_status": "consumed" })));
     }
 
     #[test]
@@ -2919,11 +2106,6 @@ mod tests {
                 AppError::ParticipationStatusMismatch,
                 StatusCode::CONFLICT,
                 "participation_status_mismatch",
-            ),
-            (
-                AppError::FallbackNotUnavailable,
-                StatusCode::CONFLICT,
-                "fallback_not_unavailable",
             ),
             (
                 AppError::EmailAlreadyInFlight,

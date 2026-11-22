@@ -5,12 +5,7 @@ import { Input } from '../ui/Input';
 import { Label } from '../ui/Label';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
-import {
-  countChars,
-  parseTagsInput,
-  REGISTRATION_REASON_MAX,
-  validateRegistrationReason,
-} from '../../lib/validation';
+import { parseTagsInput } from '../../lib/validation';
 import type { SubmissionPayload } from '../../types/api';
 
 export interface SubmissionFormInitialValues {
@@ -23,21 +18,6 @@ export interface SubmissionFormInitialValues {
   speaker_share_slides: boolean;
 }
 
-/** v1.7 attendee fallback options of the form (D5, D16). */
-export interface SubmissionFallbackOptions {
-  /** Current stored intent is `requested` (editing keeps it even after registration closes). */
-  alreadyRequested: boolean;
-  initialReason: string;
-  /** `false` when the attendee registration window is known to be closed. */
-  registrationOpen?: boolean;
-}
-
-function withoutFallbackError(errors: Record<string, string>): Record<string, string> {
-  const next = { ...errors };
-  delete next.attendee_fallback_reason;
-  return next;
-}
-
 export function SubmissionForm({
   initialValues,
   submitLabel,
@@ -46,7 +26,6 @@ export function SubmissionForm({
   fieldErrors,
   onSubmit,
   onCancel,
-  fallback,
 }: {
   initialValues?: Partial<SubmissionFormInitialValues>;
   submitLabel: string;
@@ -55,7 +34,6 @@ export function SubmissionForm({
   fieldErrors: Record<string, string>;
   onSubmit: (payload: SubmissionPayload) => Promise<void> | void;
   onCancel?: () => void;
-  fallback?: SubmissionFallbackOptions;
 }) {
   const [topicTitle, setTopicTitle] = useState(initialValues?.topic_title ?? '');
   const [topicDescription, setTopicDescription] = useState(initialValues?.topic_description ?? '');
@@ -67,12 +45,6 @@ export function SubmissionForm({
     Boolean(initialValues?.speaker_share_slides),
   );
   const [localErrors, setLocalErrors] = useState<Record<string, string>>({});
-  // Unchecked by default; checked only when the stored intent is already `requested`.
-  const [fallbackRequested, setFallbackRequested] = useState(fallback?.alreadyRequested ?? false);
-  const [fallbackReason, setFallbackReason] = useState(fallback?.initialReason ?? '');
-  const fallbackLocked =
-    Boolean(fallback) && fallback?.registrationOpen === false && !fallback.alreadyRequested;
-
   const mergedErrors = { ...fieldErrors, ...localErrors };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -108,11 +80,6 @@ export function SubmissionForm({
       }
     }
 
-    if (fallback && fallbackRequested) {
-      const reasonErr = validateRegistrationReason(fallbackReason);
-      if (reasonErr) errs.attendee_fallback_reason = reasonErr;
-    }
-
     setLocalErrors(errs);
     if (Object.keys(errs).length > 0) {
       return;
@@ -126,12 +93,6 @@ export function SubmissionForm({
       estimated_duration_minutes: durationNum,
       notes_to_admin: notesToAdmin.trim() || null,
       speaker_share_slides: speakerShareSlides,
-      ...(fallback
-        ? {
-            attendee_fallback_requested: fallbackRequested,
-            attendee_fallback_reason: fallbackRequested ? fallbackReason.trim() : null,
-          }
-        : {}),
     });
   };
 
@@ -227,53 +188,6 @@ export function SubmissionForm({
           active slides only after both the speaker and an admin approve sharing.
         </p>
       </fieldset>
-
-      {fallback ? (
-        <fieldset className="form-stack card card-compact" aria-describedby="fallback-help">
-          <legend className="font-semibold">Attendee fallback (optional)</legend>
-          <div className="flex! items-start! gap-2!">
-            <Input
-              type="checkbox"
-              id="attendee_fallback_requested"
-              className="size-7 min-w-7 shrink-0 p-0"
-              checked={fallbackRequested}
-              disabled={fallbackLocked || submitting}
-              onChange={(event) => {
-                const requested = event.target.checked;
-                setFallbackRequested(requested);
-                if (!requested) {
-                  setLocalErrors(withoutFallbackError);
-                }
-              }}
-            />
-            <Label htmlFor="attendee_fallback_requested">
-              If my speaker proposal is rejected, I want to attend this event as an attendee.
-            </Label>
-          </div>
-          <p id="fallback-help" className="text-xs text-subtle m-0">
-            {fallbackLocked
-              ? 'The registration deadline has passed, so attendee fallback cannot be enabled.'
-              : 'This is only a fallback request. It does not create a registration application or hold a place while your speaker proposal is pending review. If your proposal is rejected, the system creates a registration application for admin review, or adds you to the waitlist if the event is full. If your proposal is approved, the fallback is not used.'}
-          </p>
-          {fallbackRequested ? (
-            <TextareaField
-              id="attendee_fallback_reason"
-              label="Reason for attending (for the fallback registration application)"
-              required
-              rows={3}
-              value={fallbackReason}
-              onChange={(e) => {
-                setFallbackReason(e.target.value);
-                if (localErrors.attendee_fallback_reason) {
-                  setLocalErrors(withoutFallbackError);
-                }
-              }}
-              error={mergedErrors.attendee_fallback_reason}
-              hint={`${countChars(fallbackReason.trim())}/${REGISTRATION_REASON_MAX} characters (at least 10). Only you and reviewing admins can see this.`}
-            />
-          ) : null}
-        </fieldset>
-      ) : null}
 
       <div className="flex items-center justify-end gap-2 mt-2">
         {onCancel ? (

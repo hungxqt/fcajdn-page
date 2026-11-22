@@ -16,9 +16,7 @@ use crate::{
     errors::AppError,
     models::{
         attendee_applications::Model as AttendeeAppModel,
-        event_participations::{
-            self, CancelledBy, CapacitySource, ParticipationType, RegistrationStatus,
-        },
+        event_participations::{self, CancelledBy, ParticipationType, RegistrationStatus},
         events::{self, EventStatus},
     },
     services::begin_locking_tx,
@@ -41,7 +39,9 @@ pub(crate) fn normalize_cancel_reason(raw: Option<&str>) -> Result<Option<String
         return Err(AppError::validation_with_params(
             "reason",
             "too_long",
-            &format!("Lý do hủy tối đa {CANCEL_REASON_MAX_LENGTH} ký tự."),
+            &format!(
+                "The cancellation reason must not exceed {CANCEL_REASON_MAX_LENGTH} characters."
+            ),
             serde_json::json!({ "max": CANCEL_REASON_MAX_LENGTH }),
         ));
     }
@@ -154,7 +154,7 @@ async fn cancel_attendee_after_locks_in_tx(
 ) -> Result<event_participations::Model, AppError> {
     let status = RegistrationStatus::from_str(&part.status)?;
     let updated = match status {
-        RegistrationStatus::Pending | RegistrationStatus::Waitlisted => {
+        RegistrationStatus::Pending => {
             event_participations::Model::guarded_cancel_attendee(
                 tx,
                 part.id,
@@ -177,9 +177,8 @@ async fn cancel_attendee_after_locks_in_tx(
                 now_utc,
             )
             .await?;
-            events::Model::drop_registered_count(tx, event.id, CapacitySource::General).await?;
+            events::Model::drop_registered_count(tx, event.id).await?;
             event.registered_count -= 1;
-            event.general_registered_count -= 1;
             updated
         }
         RegistrationStatus::Rejected => {

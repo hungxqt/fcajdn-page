@@ -29,7 +29,7 @@ The data must match the baseline: seeded events, dev.user pending registration o
 
 The page clock is fixed and animations are off.
 
-Server-computed ages and timestamps still change every minute. They are not covered with an overlay, because an overlay changes size with the text. Instead the rules in `REDACTIONS` (`routes.ts`) rewrite them in the page to fixed text (`00 phút`, `00/00/0000, 00:00`) before the screenshot. Other text, for example the `30 phút` duration badge, is untouched.
+Server-computed ages and timestamps still change every minute. They are not covered with an overlay, because an overlay changes size with the text. Instead the rules in `REDACTIONS` (`routes.ts`) rewrite them in the page to fixed text (`00 min`, `00/00/0000, 00:00`) before the screenshot. Other text, for example the `30 min` duration badge, is untouched.
 
 Each rule has:
 

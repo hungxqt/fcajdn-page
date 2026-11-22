@@ -16,12 +16,11 @@ use std::fs;
 
 use event_platform::models::events::Model as EventModel;
 use migration::{Migrator, MigratorTrait};
-use sea_orm::{ConnectionTrait, Database};
+use sea_orm::ConnectionTrait;
 use serial_test::serial;
 
 use super::harness::{
-    query_one, query_scalar_bool, query_scalar_i64, query_scalar_string, repo_path,
-    with_isolated_migration_db,
+    query_one, query_scalar_i64, query_scalar_string, repo_path, with_isolated_migration_db,
 };
 use crate::migration::harness::migrate_to_pre_curated;
 
@@ -182,9 +181,9 @@ async fn tc_mig_17_to_19_v110_backfill_constraints_and_runtime_role_hardening() 
         }
 
         // 7. Verify all 6 §19.3.10 reconciliation checks return 0 drift on the migrated DB!
-        let v110 = EventModel::reconcile_v110_invariants(&db)
+        let v110 = EventModel::reconcile_ticket_gating(&db)
             .await
-            .expect("reconcile_v110_invariants");
+            .expect("reconcile_ticket_gating");
         assert!(v110.is_clean(), "migrated DB drift: {v110:?}");
 
         // 8. Verify DB CHECK & partial UNIQUE constraints reject invalid rows:
@@ -206,94 +205,26 @@ async fn tc_mig_17_to_19_v110_backfill_constraints_and_runtime_role_hardening() 
             );
         }
 
-        // 9. Verify `harden.sql` runtime role restrictions on the 3 new v1.10 tables!
+        // 9. `harden.sql` runs after the curated Phase 2 migration, which drops these three tables
+        //    (and the speaker fallback table): it must not restrict or grant on them any more,
+        //    otherwise its `ON_ERROR_STOP` script fails on a fully migrated database.
         let harden_raw = fs::read_to_string(repo_path("deploy/postgres/harden.sql"))
             .expect("read deploy/postgres/harden.sql");
-        let rt_role = "test_mig110_app_runtime";
-        let admin_db = Database::connect(&admin_url).await.unwrap();
-        let _ = admin_db
-            .execute_unprepared(&format!("DROP ROLE IF EXISTS {rt_role};"))
-            .await;
-        admin_db
-            .execute_unprepared(&format!("CREATE ROLE {rt_role} NOLOGIN;"))
-            .await
-            .unwrap();
-
-        let adapted_harden = harden_raw.replace("app_runtime", rt_role);
-        db.execute_unprepared(&format!(
-            "GRANT USAGE ON SCHEMA public TO {rt_role}; \
-             GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {rt_role};"
-        ))
-        .await
-        .unwrap();
-        // Execute the REVOKE statements targeting the 3 new tables from `harden.sql`:
-        for line in adapted_harden.lines() {
-            let trimmed = line.trim();
-            if trimmed.starts_with("REVOKE ")
-                && (trimmed.contains("event_capacity_audits")
-                    || trimmed.contains("attendee_approval_priority_audits")
-                    || trimmed.contains("event_extra_slot_allocations"))
-            {
-                db.execute_unprepared(trimmed).await.unwrap();
-            }
-        }
-
-        for audit_tbl in [
+        for dropped in [
             "event_capacity_audits",
             "attendee_approval_priority_audits",
+            "event_extra_slot_allocations",
+            "speaker_submission_fallbacks",
         ] {
             assert!(
-                query_scalar_bool(
-                    &db,
-                    &format!("SELECT has_table_privilege('{rt_role}', '{audit_tbl}', 'INSERT')")
-                )
-                .await
-            );
-            assert!(
-                !query_scalar_bool(
-                    &db,
-                    &format!("SELECT has_table_privilege('{rt_role}', '{audit_tbl}', 'UPDATE')")
-                )
-                .await,
-                "{audit_tbl} must deny UPDATE to app_runtime"
-            );
-            assert!(
-                !query_scalar_bool(
-                    &db,
-                    &format!("SELECT has_table_privilege('{rt_role}', '{audit_tbl}', 'DELETE')")
-                )
-                .await,
-                "{audit_tbl} must deny DELETE to app_runtime"
+                !harden_raw
+                    .lines()
+                    .any(|l| !l.trim_start().starts_with("--") && l.contains(dropped)),
+                "harden.sql must not touch dropped table {dropped}"
             );
         }
-        assert!(
-            query_scalar_bool(
-                &db,
-                &format!(
-                    "SELECT has_table_privilege('{rt_role}', 'event_extra_slot_allocations', 'UPDATE')"
-                )
-            )
-            .await
-        );
-        assert!(
-            !query_scalar_bool(
-                &db,
-                &format!(
-                    "SELECT has_table_privilege('{rt_role}', 'event_extra_slot_allocations', 'DELETE')"
-                )
-            )
-            .await,
-            "event_extra_slot_allocations must deny DELETE to app_runtime"
-        );
-
-        let _ = db_url;
-        let _ = db
-            .execute_unprepared(&format!("REVOKE ALL PRIVILEGES ON ALL TABLES IN SCHEMA public FROM {rt_role}; REVOKE USAGE ON SCHEMA public FROM {rt_role};"))
-            .await;
+        let _ = (db_url, admin_url);
         drop(db);
-        let _ = admin_db
-            .execute_unprepared(&format!("DROP ROLE IF EXISTS {rt_role};"))
-            .await;
     })
     .await;
 }

@@ -184,7 +184,7 @@ pub async fn finalize(
             let mut app_active = (**app).clone().into_active_model();
             app_active.reviewed_by = Set(Some(actor.id));
             app_active.reviewed_at = Set(Some(now));
-            app_active.review_note = Set(Some("Từ chối khi chốt danh sách".into()));
+            app_active.review_note = Set(Some("Rejected during event finalization".into()));
             app_active.updated_at = Set(now);
             app_active.update(&tx).await?;
             rejected_count += 1;

@@ -222,13 +222,27 @@ fn compose_and_roles_sql_enforce_least_privilege_wiring() {
         "event_feedbacks",
         "speaker_session_feedbacks",
         "seaql_migrations",
-        "event_capacity_audits",
-        "attendee_approval_priority_audits",
-        "event_extra_slot_allocations",
     ] {
         assert!(
             harden_sql.contains(table),
             "harden.sql must restrict app_runtime mutations on `{table}`"
+        );
+    }
+    // Tables dropped by the curated Phase 2 migration must not be referenced: a REVOKE/GRANT on a
+    // missing table aborts `harden.sql` (ON_ERROR_STOP) after every migration.
+    for dropped in [
+        "event_capacity_audits",
+        "attendee_approval_priority_audits",
+        "event_extra_slot_allocations",
+        "speaker_submission_fallbacks",
+    ] {
+        let live_statement = harden_sql.lines().any(|line| {
+            let line = line.trim_start();
+            !line.starts_with("--") && line.contains(dropped)
+        });
+        assert!(
+            !live_statement,
+            "harden.sql must not reference dropped table `{dropped}` outside comments"
         );
     }
 }

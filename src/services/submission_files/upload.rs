@@ -47,20 +47,20 @@ fn rejection_validation_error(reason: RejectionReason) -> AppError {
     let (code, message) = match reason {
         RejectionReason::FileTooLarge => (
             "file_too_large",
-            "Dung lượng tệp thực tế vượt quá giới hạn cho phép.",
+            "The actual file size exceeds the allowed limit.",
         ),
         RejectionReason::FileSizeMismatch => (
             "file_size_mismatch",
-            "Dung lượng tệp thực tế không khớp với khai báo.",
+            "The actual file size does not match the declared size.",
         ),
         RejectionReason::FileSignatureMismatch => (
             "file_signature_mismatch",
-            "Nội dung tệp không khớp với định dạng đã khai báo.",
+            "The file content does not match the declared format.",
         ),
-        RejectionReason::FileMissing => ("file_missing", "Không tìm thấy tệp trên kho lưu trữ."),
+        RejectionReason::FileMissing => ("file_missing", "The file was not found in storage."),
         RejectionReason::FileIntegrityMismatch => (
             "file_integrity_mismatch",
-            "Tệp tài liệu trên kho lưu trữ không còn khớp chữ ký toàn vẹn ban đầu.",
+            "The stored document no longer matches its original integrity signature.",
         ),
     };
     AppError::validation("file", code, message)

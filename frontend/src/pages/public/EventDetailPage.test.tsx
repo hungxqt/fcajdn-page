@@ -39,11 +39,9 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     registered_count: 10,
     seats_remaining: 40,
     registration_closes_at: '2026-12-19T16:59:00Z',
-    cancellation_deadline: '2026-12-19T16:59:00Z',
     registration_window: {
       closes_at: '2026-12-19T16:59:00Z',
       is_open: true,
-      waitlist_available: false,
     },
     speaker_application_window: {
       enabled: true,
@@ -72,7 +70,6 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
       participation: null,
       can_manage: false,
       can_register_as_attendee: true,
-      can_join_waitlist: true,
     },
     ...overrides,
   };

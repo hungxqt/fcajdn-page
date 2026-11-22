@@ -212,3 +212,28 @@ pub async fn migrate_to_pre_curated(db: &DatabaseConnection) -> Result<(), sea_o
     }
     Ok(())
 }
+
+/// Applies every pending migration except the newest one, which must be the curated Phase 2
+/// contraction (`m20261122_141653_curated_registration_phase2_contract`).
+///
+/// Suites that cover the curated Phase 1 schema (waitlist / extra-slot / fallback objects still
+/// present) run against this state; Phase 2 has its own suite (`tc_mig_curated_phase2`).
+pub async fn migrate_to_pre_phase2(db: &DatabaseConnection) -> Result<(), sea_orm::DbErr> {
+    let pending = Migrator::get_pending_migrations(db).await?;
+    if let Some(last) = pending.last() {
+        assert!(
+            last.name().contains("curated_registration_phase2_contract"),
+            "the Phase 2 migration must be the newest one, found {}",
+            last.name()
+        );
+    }
+    let steps = pending.len().saturating_sub(1);
+    if steps > 0 {
+        Migrator::up(
+            db,
+            Some(u32::try_from(steps).expect("migration count fits u32")),
+        )
+        .await?;
+    }
+    Ok(())
+}

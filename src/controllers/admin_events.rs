@@ -58,7 +58,7 @@ fn timezone_rule(tz: &str) -> std::result::Result<(), ValidationError> {
         Ok(())
     } else {
         let mut e = ValidationError::new("invalid_timezone");
-        e.message = Some("Múi giờ phải là tên IANA hợp lệ.".into());
+        e.message = Some("The timezone must be a valid IANA name.".into());
         Err(e)
     }
 }
@@ -77,13 +77,16 @@ pub struct LocationParams {
 
 #[derive(Validate)]
 struct ApplicableLocation {
-    #[validate(length(max = 200, message = "Tên địa điểm tối đa 200 ký tự."))]
+    #[validate(length(max = 200, message = "The venue name must not exceed 200 characters."))]
     venue_name: Option<String>,
-    #[validate(length(max = 500, message = "Địa chỉ tối đa 500 ký tự."))]
+    #[validate(length(
+        max = 500,
+        message = "The venue address must not exceed 500 characters."
+    ))]
     venue_address: Option<String>,
     #[validate(
-        length(max = 2048, message = "URL tối đa 2048 ký tự."),
-        url(message = "URL không hợp lệ."),
+        length(max = 2048, message = "The URL must not exceed 2048 characters."),
+        url(message = "The URL is invalid."),
         custom(function = "https_required")
     )]
     online_url: Option<String>,
@@ -109,7 +112,7 @@ impl LocationParams {
             AppError::validation(
                 "type",
                 "invalid_location_type",
-                "Loại địa điểm phải là in_person, online hoặc hybrid.",
+                "The location type must be in_person, online, or hybrid.",
             )
         })?;
         Ok(LocationInput {
@@ -129,11 +132,11 @@ pub struct CreateEventParams {
     #[validate(length(
         min = TITLE_MIN,
         max = TITLE_MAX,
-        message = "Tiêu đề phải từ 3 đến 200 ký tự."
+        message = "The title must be between 3 and 200 characters."
     ))]
     pub title: String,
     #[serde(deserialize_with = "multi_line")]
-    #[validate(length(min = 1, max = DESCRIPTION_MAX, message = "Mô tả phải từ 1 đến 20000 ký tự."))]
+    #[validate(length(min = 1, max = DESCRIPTION_MAX, message = "The description must be between 1 and 20,000 characters."))]
     pub description: String,
     pub starts_at: DateTime<FixedOffset>,
     pub ends_at: DateTime<FixedOffset>,
@@ -142,7 +145,7 @@ pub struct CreateEventParams {
     pub timezone: Option<String>,
     #[validate(nested)]
     pub location: LocationParams,
-    #[validate(range(min = CAPACITY_MIN, max = CAPACITY_MAX, message = "Sức chứa phải từ 1 đến 100000."))]
+    #[validate(range(min = CAPACITY_MIN, max = CAPACITY_MAX, message = "Capacity must be between 1 and 100,000."))]
     pub capacity: i64,
     #[serde(default)]
     pub venue_capacity_limit: Option<i64>,
@@ -154,8 +157,6 @@ pub struct CreateEventParams {
     #[serde(default)]
     pub registration_closes_at: Option<DateTime<FixedOffset>>,
     #[serde(default)]
-    pub cancellation_deadline: Option<DateTime<FixedOffset>>,
-    #[serde(default)]
     pub speaker_applications_enabled: Option<bool>,
     #[serde(default)]
     pub speaker_application_closes_at: Option<DateTime<FixedOffset>>,
@@ -165,7 +166,7 @@ pub struct CreateEventParams {
     #[validate(range(
         min = 1,
         max = 1000,
-        message = "Giới hạn số diễn giả phải từ 1 đến 1000."
+        message = "The speaker limit must be between 1 and 1,000."
     ))]
     pub max_speakers: Option<i64>,
 }
@@ -176,11 +177,11 @@ pub struct UpdateEventParams {
     #[validate(length(
         min = TITLE_MIN,
         max = TITLE_MAX,
-        message = "Tiêu đề phải từ 3 đến 200 ký tự."
+        message = "The title must be between 3 and 200 characters."
     ))]
     pub title: Option<String>,
     #[serde(default, deserialize_with = "multi_line_present")]
-    #[validate(length(min = 1, max = DESCRIPTION_MAX, message = "Mô tả phải từ 1 đến 20000 ký tự."))]
+    #[validate(length(min = 1, max = DESCRIPTION_MAX, message = "The description must be between 1 and 20,000 characters."))]
     pub description: Option<String>,
     #[serde(default, deserialize_with = "present")]
     pub starts_at: Option<DateTime<FixedOffset>>,
@@ -193,20 +194,16 @@ pub struct UpdateEventParams {
     #[validate(nested)]
     pub location: Option<LocationParams>,
     #[serde(default, deserialize_with = "present")]
-    #[validate(range(min = CAPACITY_MIN, max = CAPACITY_MAX, message = "Sức chứa phải từ 1 đến 100000."))]
+    #[validate(range(min = CAPACITY_MIN, max = CAPACITY_MAX, message = "Capacity must be between 1 and 100,000."))]
     pub capacity: Option<i64>,
     #[serde(default, deserialize_with = "double_option")]
     pub venue_capacity_limit: Option<Option<i64>>,
-    #[serde(default, deserialize_with = "multi_line_nonempty_opt")]
-    pub capacity_change_reason: Option<String>,
     #[serde(default, deserialize_with = "double_option")]
     pub registration_opens_at: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default, deserialize_with = "double_option")]
     pub selection_criteria_note: Option<Option<String>>,
     #[serde(default, deserialize_with = "double_option")]
     pub registration_closes_at: Option<Option<DateTime<FixedOffset>>>,
-    #[serde(default, deserialize_with = "double_option")]
-    pub cancellation_deadline: Option<Option<DateTime<FixedOffset>>>,
     #[serde(default)]
     pub speaker_applications_enabled: Option<bool>,
     #[serde(default, deserialize_with = "double_option")]
@@ -220,7 +217,11 @@ pub struct UpdateEventParams {
 #[derive(Debug, Deserialize, Validate)]
 pub struct CancelParams {
     #[serde(deserialize_with = "single_line")]
-    #[validate(length(min = 1, max = 1000, message = "Lý do phải từ 1 đến 1000 ký tự."))]
+    #[validate(length(
+        min = 1,
+        max = 1000,
+        message = "The reason must be between 1 and 1,000 characters."
+    ))]
     pub reason: String,
 }
 
@@ -228,7 +229,11 @@ pub struct CancelParams {
 pub struct AttendeesQuery {
     pub status: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
-    #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "The search query must be between 2 and 100 characters."
+    ))]
     pub q: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
@@ -249,7 +254,7 @@ pub struct CloneEventParams {
     #[validate(length(
         min = TITLE_MIN,
         max = TITLE_MAX,
-        message = "Tiêu đề phải từ 3 đến 200 ký tự."
+        message = "The title must be between 3 and 200 characters."
     ))]
     pub title: Option<String>,
     pub starts_at: DateTime<FixedOffset>,
@@ -274,16 +279,14 @@ fn parse_venue_limit_i32(
         return Err(AppError::validation(
             "venue_capacity_limit",
             "range",
-            "Trần sức chứa địa điểm phải từ 1 trở lên.",
+            "The venue capacity limit must be at least 1.",
         ));
     }
     let global_max = AppSettings::get(ctx)
-        .map(|s| s.waitlist.max_venue_capacity)
+        .map(|s| s.participation.max_venue_capacity)
         .unwrap_or(100_000);
     i32::try_from(raw).map_err(|_| AppError::CapacityExceedsVenueLimit {
         requested_capacity,
-        active_extra_capacity: None,
-        effective_capacity: requested_capacity,
         venue_capacity_limit: None,
         global_max_venue_capacity: Some(global_max),
     })
@@ -315,6 +318,20 @@ async fn index(
     }))
 }
 
+/// `GET /api/v1/admin/events/{event_id}`: one event with the real admin numbers, drafts included.
+#[debug_handler]
+async fn show(
+    State(ctx): State<AppContext>,
+    RequireAdmin(admin): RequireAdmin,
+    Path(event_id): Path<String>,
+) -> Result<Response> {
+    let pid = uuid::Uuid::parse_str(&event_id).map_err(|_| AppError::NotFound)?;
+    let event = crate::models::events::Model::find_by_pid(&ctx.db, pid)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    format::json(admin_event_view(&ctx, &admin.actor, &event).await?)
+}
+
 /// `POST /api/v1/admin/events` (API-31).
 #[debug_handler]
 async fn create(
@@ -330,7 +347,7 @@ async fn create(
         return Err(AppError::validation(
             "speaker_application_closes_at",
             "deadline_after_start",
-            "Mốc đóng nhận đề xuất không được sau thời gian bắt đầu.",
+            "The proposal closing time must not be after the event start time.",
         )
         .into());
     }
@@ -341,10 +358,31 @@ async fn create(
         return Err(AppError::validation(
             "speaker_materials_closes_at",
             "deadline_after_start",
-            "Mốc đóng nộp tài liệu không được sau thời gian bắt đầu.",
+            "The materials deadline must not be after the event start time.",
         )
         .into());
     }
+
+    // The speaker settings are applied by a second write after the draft is inserted. Validate
+    // everything that write checks first, so a refused request never leaves a draft behind.
+    if params
+        .max_speakers
+        .is_some_and(|max| !(1..=1000).contains(&max))
+    {
+        return Err(AppError::validation(
+            "max_speakers",
+            "out_of_range",
+            "The speaker limit must be between 1 and 1,000.",
+        )
+        .into());
+    }
+    crate::models::events::validate_schedule(&crate::models::events::EventSchedule {
+        registration_opens_at: params.registration_opens_at.map(utc),
+        registration_closes_at: params.registration_closes_at.map(utc),
+        starts_at: starts_at_utc,
+        speaker_applications_enabled: params.speaker_applications_enabled.unwrap_or(true),
+        speaker_application_closes_at: params.speaker_application_closes_at.map(utc),
+    })?;
 
     let cap_i32 = capacity_i32(params.capacity)?;
     let venue_capacity_limit = params
@@ -367,7 +405,6 @@ async fn create(
             registration_opens_at: params.registration_opens_at.map(utc),
             registration_closes_at: params.registration_closes_at.map(utc),
             selection_criteria_note: params.selection_criteria_note,
-            cancellation_deadline: params.cancellation_deadline.map(utc),
             speaker_id: None,
         },
     )
@@ -422,7 +459,7 @@ async fn update(
                 return Err(AppError::validation(
                     "max_speakers",
                     "out_of_range",
-                    "Giới hạn số diễn giả phải từ 1 đến 1000.",
+                    "The speaker limit must be between 1 and 1,000.",
                 )
                 .into());
             }
@@ -451,11 +488,9 @@ async fn update(
             .transpose()?,
         capacity,
         venue_capacity_limit,
-        capacity_change_reason: params.capacity_change_reason,
         registration_opens_at: params.registration_opens_at.map(|o| o.map(utc)),
         selection_criteria_note: params.selection_criteria_note,
         registration_closes_at: params.registration_closes_at.map(|o| o.map(utc)),
-        cancellation_deadline: params.cancellation_deadline.map(|o| o.map(utc)),
         speaker_applications_enabled: params.speaker_applications_enabled,
         speaker_application_closes_at: params.speaker_application_closes_at.map(|o| o.map(utc)),
         speaker_materials_closes_at: params.speaker_materials_closes_at.map(|o| o.map(utc)),
@@ -603,7 +638,7 @@ async fn roster_csv(
             return Err(AppError::validation(
                 "include",
                 "invalid_include",
-                "Giá trị include không hợp lệ.",
+                "The include value is invalid.",
             )
             .into());
         }
@@ -619,7 +654,7 @@ async fn roster_csv(
         Some("speaker") => Some("speaker"),
         Some(_) => {
             return Err(
-                AppError::validation("type", "invalid_type", "Giá trị type không hợp lệ.").into(),
+                AppError::validation("type", "invalid_type", "The type value is invalid.").into(),
             );
         }
     };
@@ -666,6 +701,10 @@ pub fn routes() -> Routes {
         .add(
             "",
             post(create).layer(axum::middleware::map_response(with_no_store)),
+        )
+        .add(
+            "/{event_id}",
+            get(show).layer(axum::middleware::map_response(with_no_store)),
         )
         .add(
             "/{event_id}",

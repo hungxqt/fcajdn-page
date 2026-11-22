@@ -33,8 +33,8 @@ WITH src AS (
 INSERT INTO speaker_submissions (pid, participation_id, topic_title, speaker_bio,
                                  submitted_at, reviewed_at, review_note)
 SELECT gen_random_uuid(), ip.id,
-       CASE WHEN char_length(s.title) >= 3 THEN left(s.title, 200) ELSE 'Chủ đề của sự kiện' END,
-       s.bio, s.created_at, now(), 'Chuyển đổi tự động từ events.speaker_id (v1.2)'
+       CASE WHEN char_length(s.title) >= 3 THEN left(s.title, 200) ELSE 'Event topic' END,
+       s.bio, s.created_at, now(), 'Migrated automatically from events.speaker_id (v1.2)'
   FROM ins_p ip JOIN src s ON s.event_id = ip.event_id;
 
 UPDATE events e SET approved_speaker_count = 1, updated_at = now()
@@ -54,7 +54,7 @@ UPDATE events e SET approved_speaker_count = 1, updated_at = now()
                 r"
 WITH del_s AS (
     DELETE FROM speaker_submissions
-    WHERE review_note = 'Chuyển đổi tự động từ events.speaker_id (v1.2)'
+    WHERE review_note = 'Migrated automatically from events.speaker_id (v1.2)'
     RETURNING participation_id
 )
 DELETE FROM event_participations

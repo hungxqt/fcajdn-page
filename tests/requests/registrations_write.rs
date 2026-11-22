@@ -211,12 +211,10 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
                 "event",
                 "id",
                 "registered_at",
-                "status",
-                "waitlist_position"
+                "status"
             ]
         );
         assert_eq!(body["status"], "pending");
-        assert_eq!(body["waitlist_position"], Value::Null);
         assert_eq!(body["effective_status"], "pending");
         assert!(body["applied_at"].as_str().unwrap().ends_with('Z'));
         assert_eq!(body["registered_at"], Value::Null);
@@ -228,10 +226,6 @@ async fn tc_app_01_apply_creates_pending_application_without_consuming_capacity(
             body["application"],
             json!({
                 "reason": VALID_REASON,
-                "source_type": "direct",
-                "source_speaker_submission_id": null,
-                "waitlisted_at": null,
-                "promoted_at": null,
                 "reviewed_at": null
             })
         );
@@ -383,15 +377,11 @@ async fn tc_app_03_pending_applications_may_exceed_capacity_without_affecting_co
 
 #[tokio::test]
 #[serial]
-async fn can_cancel_until_switches_from_starts_at_to_cancellation_deadline_after_approval() {
+async fn can_cancel_until_stays_the_event_start_after_approval() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
-        let event = published(
-            &ctx,
-            &[("cancellation_deadline", "now() + interval '12 hours'")],
-        )
-        .await;
+        let event = published(&ctx, &[]).await;
         let pending = apply(&request, &token, &event).await;
         assert_eq!(pending.status, 201, "{}", pending.body);
         assert_eq!(
@@ -991,7 +981,7 @@ async fn cancel_on_a_cancelled_or_completed_event_reports_the_reason() {
             execute(&ctx, &registration_insert_sql(e.id, uid, &[]), vec![]).await;
             execute(
                 &ctx,
-                "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+                "UPDATE events SET registered_count = 1 WHERE id = $1",
                 vec![e.id.into()],
             )
             .await;
@@ -1017,15 +1007,9 @@ async fn cancel_after_the_window_is_rejected() {
     request::<App, _, _>(|request, ctx| async move {
         let (_, token) = user(&request, &ctx, "an@example.com").await;
         let (_, admin_token) = admin(&request, &ctx, "rev@example.com").await;
-        let by_deadline = published(&ctx, &[]).await;
         let by_start = published(&ctx, &[]).await;
         let pending_started = published(&ctx, &[]).await;
 
-        let id_a = apply(&request, &token, &by_deadline).await.body["id"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        assert_eq!(approve(&request, &admin_token, &id_a, None).await.status, 200);
         let id_b = apply(&request, &token, &by_start).await.body["id"]
             .as_str()
             .unwrap()
@@ -1038,22 +1022,10 @@ async fn cancel_after_the_window_is_rejected() {
 
         execute(
             &ctx,
-            "UPDATE events SET cancellation_deadline = now() - interval '1 minute' WHERE pid = $1::uuid",
-            vec![by_deadline.clone().into()],
-        )
-        .await;
-        execute(
-            &ctx,
             "UPDATE events SET starts_at = now() - interval '1 hour', ends_at = now() + interval '1 hour' WHERE pid = $1::uuid OR pid = $2::uuid",
             vec![by_start.clone().into(), pending_started.clone().into()],
         )
         .await;
-
-        // The old cancellation deadline is gone (BR-16): a past deadline no longer blocks a cancellation.
-        let by_deadline_reply = cancel(&request, &token, &id_a).await;
-        assert_eq!(by_deadline_reply.status, 200, "{}", by_deadline_reply.body);
-        assert_eq!(registration(&ctx, &id_a).await.status, "cancelled");
-        assert_eq!(count_of(&ctx, &by_deadline).await, 0);
 
         for (event, id) in [(&by_start, &id_b)] {
             let reply = cancel(&request, &token, id).await;
@@ -1172,13 +1144,9 @@ async fn an_already_cancelled_registration_cancels_to_200_whatever_the_event_sta
     request::<App, _, _>(|request, ctx| async move {
         let (uid, token) = user(&request, &ctx, "an@example.com").await;
         let owner = create_admin(&ctx, "owner@example.com").await;
-        let cases: [(&str, &[(&str, &str)]); 4] = [
+        let cases: [(&str, &[(&str, &str)]); 3] = [
             ("cancelled", &[]),
             ("completed", &[]),
-            (
-                "published",
-                &[("cancellation_deadline", "now() - interval '1 hour'")],
-            ),
             (
                 "published",
                 &[

@@ -24,8 +24,7 @@ use crate::{
     views::{
         common::{rfc3339, ListResponse},
         speaker_submissions::{
-            AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, AttendeeFallbackView,
-            DownloadUrlView,
+            AdminSpeakerSubmissionSummaryView, AdminSpeakerSubmissionView, DownloadUrlView,
         },
     },
 };
@@ -35,7 +34,11 @@ pub struct AdminSubmissionsQuery {
     pub event_id: Option<String>,
     pub status: Option<String>,
     #[serde(default, deserialize_with = "single_line_opt")]
-    #[validate(length(min = 2, max = 100, message = "q phải từ 2 đến 100 ký tự."))]
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "The search query must be between 2 and 100 characters."
+    ))]
     pub q: Option<String>,
     pub sort: Option<String>,
     #[serde(flatten)]
@@ -46,7 +49,11 @@ pub struct AdminSubmissionsQuery {
 #[derive(Debug, Default, Deserialize, Validate)]
 pub struct AdminApproveParams {
     #[serde(default, deserialize_with = "single_line_opt")]
-    #[validate(length(min = 1, max = 1000, message = "Ghi chú tối đa 1000 ký tự."))]
+    #[validate(length(
+        min = 1,
+        max = 1000,
+        message = "The note must not exceed 1,000 characters."
+    ))]
     pub review_note: Option<String>,
     #[serde(default)]
     pub confirm_over_limit: bool,
@@ -94,7 +101,7 @@ pub struct AdminRejectParams {
     #[validate(length(
         min = 1,
         max = 1000,
-        message = "Ghi chú từ chối phải từ 1 đến 1000 ký tự."
+        message = "The rejection note must be between 1 and 1,000 characters."
     ))]
     pub review_note: String,
 }
@@ -105,7 +112,7 @@ pub struct AdminRevokeParams {
     #[validate(length(
         min = 1,
         max = 1000,
-        message = "Lý do thu hồi phải từ 1 đến 1000 ký tự."
+        message = "The revocation reason must be between 1 and 1,000 characters."
     ))]
     pub review_note: String,
 }
@@ -116,7 +123,7 @@ pub struct AdminRequestChangesParams {
     #[validate(length(
         min = 1,
         max = 1000,
-        message = "Nội dung yêu cầu chỉnh sửa phải từ 1 đến 1000 ký tự."
+        message = "The change request must be between 1 and 1,000 characters."
     ))]
     pub review_note: String,
 }
@@ -158,19 +165,11 @@ async fn index(
 
     let sub_ids: Vec<i64> = page.page.iter().map(|(s, _, _, _, _)| s.id).collect();
     let files_map = speaker_submissions::load_active_files_map(&ctx, &sub_ids).await?;
-    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &sub_ids).await?;
-
     format::json(ListResponse::from_page(
         page,
         |(sub, part, event, user, profile)| {
-            let fallback = fallbacks
-                .get(&sub.id)
-                .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
-                    AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
-                });
             AdminSpeakerSubmissionSummaryView::new(&sub, &part, &event, &user, profile.as_ref())
                 .with_has_file(files_map.contains_key(&sub.id))
-                .with_fallback(&fallback)
         },
     ))
 }
@@ -185,13 +184,6 @@ async fn show(
     let (sub, part, event, applicant, profile, reviewer) =
         speaker_submissions::admin_get(&ctx, &admin.actor, &id).await?;
     let active_file = speaker_submissions::load_active_file(&ctx, sub.id).await?;
-    let fallbacks = speaker_submissions::load_fallback_view_data(&ctx.db, &[sub.id]).await?;
-    let fallback = fallbacks
-        .get(&sub.id)
-        .map_or_else(AttendeeFallbackView::none, |(fb, activated)| {
-            AttendeeFallbackView::build(Some(fb), activated.as_ref(), &event)
-        });
-
     format::json(
         AdminSpeakerSubmissionView::new(
             &sub,
@@ -201,8 +193,7 @@ async fn show(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref())
-        .with_fallback(fallback),
+        .with_file(active_file.as_ref()),
     )
 }
 
@@ -214,7 +205,7 @@ async fn approve(
     Path(id): Path<String>,
     OptionalValidJson(params): OptionalValidJson<AdminApproveParams>,
 ) -> Result<Response> {
-    let (sub, part, event, applicant, reviewer, fallback) =
+    let (sub, part, event, applicant, reviewer) =
         speaker_submissions::admin_approve_with_confirmation(
             &ctx,
             &admin.actor,
@@ -237,8 +228,7 @@ async fn approve(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_file(active_file.as_ref()),
     )
 }
 
@@ -250,7 +240,7 @@ async fn reject(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRejectParams>,
 ) -> Result<Response> {
-    let (sub, part, event, applicant, reviewer, fallback) =
+    let (sub, part, event, applicant, reviewer) =
         speaker_submissions::admin_reject(&ctx, &admin.actor, &id, params.review_note).await?;
 
     let profile =
@@ -266,8 +256,7 @@ async fn reject(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_file(active_file.as_ref()),
     )
 }
 
@@ -279,7 +268,7 @@ async fn revoke(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRevokeParams>,
 ) -> Result<Response> {
-    let (sub, part, event, applicant, reviewer, fallback) =
+    let (sub, part, event, applicant, reviewer) =
         speaker_submissions::admin_revoke(&ctx, &admin.actor, &id, params.review_note).await?;
 
     let profile =
@@ -295,8 +284,7 @@ async fn revoke(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_file(active_file.as_ref()),
     )
 }
 
@@ -308,7 +296,7 @@ async fn request_changes(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminRequestChangesParams>,
 ) -> Result<Response> {
-    let (sub, part, event, applicant, reviewer, fallback) =
+    let (sub, part, event, applicant, reviewer) =
         speaker_submissions::admin_request_changes(&ctx, &admin.actor, &id, params.review_note)
             .await?;
 
@@ -325,8 +313,7 @@ async fn request_changes(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_file(active_file.as_ref()),
     )
 }
 
@@ -357,7 +344,7 @@ async fn update_schedule(
     Path(id): Path<String>,
     ValidJson(params): ValidJson<AdminUpdateScheduleParams>,
 ) -> Result<Response> {
-    let (sub, part, event, applicant, reviewer, fallback, active_file) =
+    let (sub, part, event, applicant, reviewer, active_file) =
         speaker_submissions::admin_update_schedule_and_sharing(
             &ctx,
             &admin.actor,
@@ -386,8 +373,7 @@ async fn update_schedule(
             profile.as_ref(),
             reviewer.as_ref(),
         )
-        .with_file(active_file.as_ref())
-        .with_fallback(AttendeeFallbackView::from_snapshot(&fallback, &event)),
+        .with_file(active_file.as_ref()),
     )
 }
 

@@ -15,17 +15,11 @@ REVOKE UPDATE, DELETE ON admin_audit_logs FROM app_runtime;
 -- its audit trail is append-only.
 REVOKE DELETE ON email_ownership_policies FROM app_runtime;
 REVOKE UPDATE, DELETE ON email_ownership_policy_audits FROM app_runtime;
--- v1.7: speaker fallback intents are closed in place (cancelled/activated/unavailable), never deleted (design 6.6.1).
-REVOKE DELETE ON speaker_submission_fallbacks FROM app_runtime;
 -- v1.9: post-event feedback & speaker session ratings are updated in place within the open window, never deleted (design 6.19, 11.23).
 REVOKE DELETE ON event_feedbacks, speaker_session_feedbacks FROM app_runtime;
--- v1.10: capacity & approval-priority override audit trails are append-only;
--- targeted extra-slot allocations transition state in place and are never physically deleted (design 6.20.5).
-GRANT SELECT, INSERT ON event_capacity_audits, attendee_approval_priority_audits TO app_runtime;
-REVOKE UPDATE, DELETE ON event_capacity_audits, attendee_approval_priority_audits FROM app_runtime;
-GRANT SELECT, INSERT, UPDATE ON event_extra_slot_allocations TO app_runtime;
-REVOKE DELETE ON event_extra_slot_allocations FROM app_runtime;
-GRANT USAGE, SELECT ON SEQUENCE event_capacity_audits_id_seq, attendee_approval_priority_audits_id_seq, event_extra_slot_allocations_id_seq TO app_runtime;
+-- Curated registration Phase 2 (m20261122_141653) dropped speaker_submission_fallbacks,
+-- event_capacity_audits, attendee_approval_priority_audits and event_extra_slot_allocations;
+-- nothing to restrict on them any more (a REVOKE on a missing table would fail this script).
 -- v1.3 M3+: legacy v1.2 speaker tables are frozen read-only for the runtime role (design 19.2.2, 19.3.4).
 REVOKE INSERT, UPDATE, DELETE ON speaker_applications, speaker_profiles FROM app_runtime;
 -- Migration bookkeeping is read-only for the runtime role.

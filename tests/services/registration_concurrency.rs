@@ -6,7 +6,7 @@
 //!   is proven blocked (`pg_blocking_pids`), the holder mutates and commits, and the call must
 //!   decide from the committed row.
 //! * **Randomised.** Calls are released together by one `Barrier`, each on its own task and pool
-//!   connection (`max_connections: 25`, `acquire_timeout` 10 s, `lock_timeout` 3 s).
+//!   connection (`max_connections: 25`, `acquire_timeout` 60 s, `lock_timeout` 3 s).
 //!
 //! The 19.3.1 counter invariant and 19.3.6 cross-table reconciliation report are checked after
 //! every scenario.
@@ -899,7 +899,7 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[1].id, &[]),
         w.admin.id,
         users[1].id,
@@ -939,7 +939,7 @@ async fn apply_and_approve_wait_for_the_event_row_and_see_committed_changes() {
         "{}; INSERT INTO attendee_applications (pid, participation_id, participation_type, reason, submitted_at, reviewed_by, reviewed_at) \
          SELECT gen_random_uuid(), p.id, 'attendee', '{VALID_REASON}', now(), {}, now() \
          FROM event_participations p WHERE p.event_id = {id} AND p.user_id = {}; \
-         UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = {id}",
+         UPDATE events SET registered_count = 1 WHERE id = {id}",
         registration_insert_sql(id, users[3].id, &[]),
         w.admin.id,
         users[3].id,
@@ -1003,7 +1003,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
     let (_, id) = w.event(10, &holders[1..2], &[]).await;
     let reg = w.registration_pid(id, holders[1].id).await;
     let closed = format!(
-        "UPDATE events SET cancellation_deadline = now() - interval '1 hour' WHERE id = {id}"
+        "UPDATE events SET registration_closes_at = now() - interval '1 hour' WHERE id = {id}"
     );
     let out = blocked_then(
         &w.ctx,
@@ -1013,7 +1013,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
         w.cancel_registration(&holders[1], &reg),
     )
     .await;
-    // The cancellation deadline is gone: a past `cancellation_deadline` no longer blocks a cancel.
+    // Closed registration never blocks a cancellation.
     assert_eq!(code(&out), "ok", "{out:?}");
     w.assert_invariant().await;
 
@@ -1039,9 +1039,7 @@ async fn cancel_waits_for_the_event_and_registration_rows_and_does_not_decrement
     assert_eq!(w.counts(id).await, (1, 0, 1));
     exec(
         &w.ctx,
-        &format!(
-            "UPDATE events SET registered_count = 0, general_registered_count = 0 WHERE id = {id}"
-        ),
+        &format!("UPDATE events SET registered_count = 0 WHERE id = {id}"),
     )
     .await;
     w.assert_invariant().await;
@@ -1666,7 +1664,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
         .await;
 
     // 1. u0 has pending speaker submission -> attendee apply gets ParticipationConflict(speaker, submission_id)
-    let (sub0, _, _, _) = speaker_submissions::submit_proposal(
+    let (sub0, _, _, result0) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[0],
         &pid,
@@ -1679,8 +1677,6 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: None,
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
@@ -1692,12 +1688,13 @@ async fn tc_app_15_speaker_conflict_both_directions() {
         .unwrap();
     assert_eq!(both.status, "pending");
     let _ = sub0;
+    assert_eq!(result0, "not_requested");
 
     // 2. A pending attendee application does not block a speaker proposal.
     let (part1, _, _) = registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
         .await
         .unwrap();
-    let (sub1, _, _, submit1) = speaker_submissions::submit_proposal(
+    let (sub1, _, _, result1) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[1],
         &pid,
@@ -1710,8 +1707,6 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: Some(true),
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
@@ -1719,7 +1714,13 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     .expect("pending attendee and speaker rows coexist");
     assert_eq!(part1.status, "pending");
     assert_eq!(sub1.topic_title, "Talk idea");
-    assert_eq!(submit1.attendee_application_result, Some("already_exists"));
+    assert_eq!(result1, "already_exists");
+    assert!(matches!(
+        registrations::apply(&w.ctx, &users[1], &pid, VALID_REASON)
+            .await
+            .expect_err("the existing attendee application remains independent"),
+        AppError::AlreadyApplied { .. }
+    ));
 
     // 3. u2 speaker is rejected -> attendee apply succeeds!
     let (sub2, _, _, _) = speaker_submissions::submit_proposal(
@@ -1735,8 +1736,6 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: None,
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
@@ -1752,7 +1751,7 @@ async fn tc_app_15_speaker_conflict_both_directions() {
     assert_eq!(ev2.approved_speaker_count, 0);
 
     // 4. One submit request creates a pending speaker and attendee application atomically.
-    let (_, _, _, both_result) = speaker_submissions::submit_proposal(
+    let (_, _, _, _) = speaker_submissions::submit_proposal(
         &w.ctx,
         &users[3],
         &pid,
@@ -1765,14 +1764,11 @@ async fn tc_app_15_speaker_conflict_both_directions() {
             notes_to_admin: None,
             apply_as_attendee: Some(true),
             attendee_reason: None,
-            attendee_fallback_requested: None,
-            attendee_fallback_reason: None,
             speaker_share_slides: None,
         },
     )
     .await
     .unwrap();
-    assert_eq!(both_result.attendee_application_result, Some("created"));
     let duplicate = registrations::apply(&w.ctx, &users[3], &pid, VALID_REASON)
         .await
         .expect_err("the atomic speaker submit also inserted the attendee row");

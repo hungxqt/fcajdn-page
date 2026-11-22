@@ -11,25 +11,25 @@ mod tests {
     fn test_default_clone_title_from() {
         assert_eq!(
             Model::default_clone_title_from("FCAJ Sharing #12"),
-            "FCAJ Sharing #12 (Bản sao)"
+            "FCAJ Sharing #12 (copy)"
         );
-        // 190 chars + 10 = 200
-        let long_title = "a".repeat(190);
+        // 193 chars + the 7-character suffix = 200.
+        let long_title = "a".repeat(193);
         assert_eq!(
             Model::default_clone_title_from(&long_title),
-            format!("{long_title} (Bản sao)")
+            format!("{long_title} (copy)")
         );
-        // 191 chars should be truncated
-        let too_long_title = "a".repeat(191);
+        // 194 chars should be truncated.
+        let too_long_title = "a".repeat(194);
         assert_eq!(
             Model::default_clone_title_from(&too_long_title),
-            format!("{} (Bản sao)", "a".repeat(190))
+            format!("{} (copy)", "a".repeat(193))
         );
-        // Vietnamese multi-byte
-        let vietnamese = "Sự kiện đặc biệt đệ nhất";
+        // Multibyte characters remain intact.
+        let vietnamese = "First special event";
         assert_eq!(
             Model::default_clone_title_from(vietnamese),
-            format!("{vietnamese} (Bản sao)")
+            format!("{vietnamese} (copy)")
         );
     }
 
@@ -303,7 +303,7 @@ pub fn validate_schedule(schedule: &EventSchedule) -> Result<(), AppError> {
             push(
                 "registration_opens_at",
                 "not_before_registration_closes_at",
-                "Thời điểm mở đăng ký phải trước thời điểm đóng đăng ký.",
+                "Registration opening time must be before the closing time.",
             );
         }
     }
@@ -314,7 +314,7 @@ pub fn validate_schedule(schedule: &EventSchedule) -> Result<(), AppError> {
         push(
             "registration_closes_at",
             "deadline_after_start",
-            "Mốc đóng đăng ký không được sau thời gian bắt đầu.",
+            "The registration closing time must not be after the event start time.",
         );
     }
     if schedule.speaker_applications_enabled {
@@ -326,7 +326,7 @@ pub fn validate_schedule(schedule: &EventSchedule) -> Result<(), AppError> {
                 push(
                     "speaker_application_closes_at",
                     "after_registration_closes_at",
-                    "Hạn nhận đề xuất diễn giả không được sau hạn đóng đăng ký tham dự.",
+                    "The speaker proposal deadline must not be after the attendee registration deadline.",
                 );
             }
         }
@@ -349,14 +349,14 @@ pub fn validate_venue_capacity_limit(capacity: i32, limit: i32) -> Result<(), Ap
         return Err(AppError::validation(
             "venue_capacity_limit",
             "range",
-            "Giới hạn sức chứa phòng phải từ 1 đến 100000.",
+            "The room capacity limit must be between 1 and 100,000.",
         ));
     }
     if limit < capacity {
         return Err(AppError::validation(
             "venue_capacity_limit",
             "below_capacity",
-            "Giới hạn sức chứa phòng không được nhỏ hơn số lượng mục tiêu.",
+            "The room capacity limit must not be lower than the target capacity.",
         ));
     }
     Ok(())
@@ -436,27 +436,17 @@ pub fn capacity_warnings(
     }
 }
 
-/// Reconciliation counts for §19.3.10 two-ledger capacity, targeted extra-slot, and approval
-/// priority audit invariants (v1.10). Every count must be `0` on a healthy database.
+/// Ticket gating reconciliation (§19.3.10): tickets must exist only for confirmed participations.
+/// The count must be `0` on a healthy database.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct V110CapacityReconciliationReport {
-    pub unified_capacity_counter_drift_events: i64,
-    pub extra_slot_counter_drift_events: i64,
-    pub inconsistent_extra_slot_binding_rows: i64,
-    pub dangling_allocated_extra_slots_on_closed_events: i64,
-    pub priority_override_audit_mismatch_rows: i64,
+pub struct TicketGatingReport {
     pub premature_tickets_on_unconfirmed_rows: i64,
 }
 
-impl V110CapacityReconciliationReport {
+impl TicketGatingReport {
     #[must_use]
     pub const fn is_clean(&self) -> bool {
-        self.unified_capacity_counter_drift_events == 0
-            && self.extra_slot_counter_drift_events == 0
-            && self.inconsistent_extra_slot_binding_rows == 0
-            && self.dangling_allocated_extra_slots_on_closed_events == 0
-            && self.priority_override_audit_mismatch_rows == 0
-            && self.premature_tickets_on_unconfirmed_rows == 0
+        self.premature_tickets_on_unconfirmed_rows == 0
     }
 }
 
@@ -511,7 +501,7 @@ impl EventDateMode {
             Some(_) => Err(AppError::validation(
                 "date_mode",
                 "invalid_date_mode",
-                "Giá trị date_mode không hợp lệ.",
+                "The date_mode value is invalid.",
             )),
         }
     }
@@ -570,7 +560,7 @@ pub struct EventFilter {
 }
 
 fn invalid_status() -> AppError {
-    AppError::validation("status", "invalid_status", "Giá trị status không hợp lệ.")
+    AppError::validation("status", "invalid_status", "The status value is invalid.")
 }
 
 fn parse_time(field: &str, raw: Option<&str>) -> Result<Option<DateTime<Utc>>, AppError> {
@@ -581,7 +571,7 @@ fn parse_time(field: &str, raw: Option<&str>) -> Result<Option<DateTime<Utc>>, A
                 AppError::validation(
                     field,
                     "invalid_datetime",
-                    "Giá trị phải theo định dạng RFC 3339.",
+                    "The value must use RFC 3339 format.",
                 )
             })
     })
@@ -595,22 +585,22 @@ fn validate_overlap_bounds(
     let (from, to) = match (from, to) {
         (None, None) => {
             return Err(AppError::ValidationFailed(json!({
-                "from": [{ "code": "required", "message": "Tham số from là bắt buộc khi date_mode=overlap." }],
-                "to": [{ "code": "required", "message": "Tham số to là bắt buộc khi date_mode=overlap." }],
+                "from": [{ "code": "required", "message": "The from parameter is required when date_mode=overlap." }],
+                "to": [{ "code": "required", "message": "The to parameter is required when date_mode=overlap." }],
             })));
         }
         (None, Some(_)) => {
             return Err(AppError::validation(
                 "from",
                 "required",
-                "Tham số from là bắt buộc khi date_mode=overlap.",
+                "The from parameter is required when date_mode=overlap.",
             ));
         }
         (Some(_), None) => {
             return Err(AppError::validation(
                 "to",
                 "required",
-                "Tham số to là bắt buộc khi date_mode=overlap.",
+                "The to parameter is required when date_mode=overlap.",
             ));
         }
         (Some(from), Some(to)) => (from, to),
@@ -619,14 +609,14 @@ fn validate_overlap_bounds(
         return Err(AppError::validation(
             "to",
             "invalid_date_range",
-            "Giá trị to phải sau from.",
+            "The to value must be after from.",
         ));
     }
     if to.signed_duration_since(from) > Duration::days(MAX_OVERLAP_DAYS) {
         return Err(AppError::validation(
             "to",
             "range_too_large",
-            "Khoảng thời gian overlap không được vượt quá 62 ngày.",
+            "The overlap period must not exceed 62 days.",
         ));
     }
     Ok((from, to))
@@ -678,7 +668,7 @@ impl EventFilter {
                     AppError::validation(
                         "location_type",
                         "invalid_location_type",
-                        "Giá trị location_type không hợp lệ.",
+                        "The location_type value is invalid.",
                     )
                 })
             })
@@ -791,7 +781,7 @@ impl ActiveModelBehavior for ActiveModel {
 }
 
 impl Model {
-    pub const CLONE_TITLE_SUFFIX: &'static str = " (Bản sao)";
+    pub const CLONE_TITLE_SUFFIX: &'static str = " (copy)";
 
     pub fn default_clone_title_from(source_title: &str) -> String {
         let cleaned = crate::extractors::valid_json::clean_single_line(source_title)
@@ -806,7 +796,7 @@ impl Model {
             .trim_end()
             .to_string();
         if base.is_empty() {
-            "Bản sao sự kiện".to_string()
+            "Event copy".to_string()
         } else {
             format!("{base}{}", Self::CLONE_TITLE_SUFFIX)
         }
@@ -826,7 +816,7 @@ impl Model {
             return Err(AppError::validation(
                 "starts_at",
                 "starts_in_past",
-                "Thời gian bắt đầu phải ở tương lai.",
+                "The start time must be in the future.",
             ));
         }
 
@@ -842,7 +832,7 @@ impl Model {
                 return Err(AppError::validation(
                     "ends_at",
                     "after_starts_at",
-                    "Thời gian kết thúc phải sau thời gian bắt đầu.",
+                    "The end time must be after the start time.",
                 ));
             }
             custom_ends_at
@@ -851,7 +841,7 @@ impl Model {
                 .starts_at
                 .checked_add_signed(source_duration)
                 .ok_or_else(|| {
-                    AppError::validation("ends_at", "timestamp_overflow", "Lỗi tràn thời gian.")
+                    AppError::validation("ends_at", "timestamp_overflow", "Time value overflow.")
                 })?
         };
 
@@ -868,9 +858,6 @@ impl Model {
             capacity: Set(self.capacity),
             venue_capacity_limit: Set(self.venue_capacity_limit),
             registered_count: Set(0),
-            general_registered_count: Set(0),
-            extra_registered_count: Set(0),
-            allocated_extra_count: Set(0),
             speaker_applications_enabled: Set(self.speaker_applications_enabled),
             max_speakers: Set(self.max_speakers),
             approved_speaker_count: Set(0),
@@ -890,7 +877,7 @@ impl Model {
                         AppError::validation(
                             "starts_at",
                             "timestamp_overflow",
-                            "Lỗi tràn thời gian.",
+                            "Time value overflow.",
                         )
                     })
                 })
@@ -899,9 +886,6 @@ impl Model {
 
         if let Some(reg) = shift_deadline(self.registration_closes_at)? {
             am.registration_closes_at = Set(Some(reg.min(input.starts_at).into()));
-        }
-        if let Some(cancel) = shift_deadline(self.cancellation_deadline)? {
-            am.cancellation_deadline = Set(Some(cancel.min(input.starts_at).into()));
         }
         if let Some(spk) = shift_deadline(self.speaker_application_closes_at)? {
             am.speaker_application_closes_at = Set(Some(spk.min(input.starts_at).into()));
@@ -1086,124 +1070,47 @@ impl Model {
         Ok(Entity::find().filter(Column::Pid.eq(pid)).one(db).await?)
     }
 
-    /// Increment `registered_count` along with the matching v1.10 ledger (`general_registered_count`
-    /// or `extra_registered_count` while consuming one `'allocated'` slot).
+    /// Increment `registered_count` for one newly registered attendee.
     ///
     /// # Errors
-    /// Returns `AppError::Internal` if `allocated_extra_count` underflows on `TargetedExtra`, or a DB error.
+    /// A database error.
     pub async fn bump_registered_count<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
-        source: super::event_participations::CapacitySource,
     ) -> Result<(), AppError> {
-        match source {
-            super::event_participations::CapacitySource::General => {
-                Entity::update_many()
-                    .col_expr(
-                        Column::RegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
-                    )
-                    .col_expr(
-                        Column::GeneralRegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::GeneralRegisteredCount), 1),
-                    )
-                    .col_expr(Column::UpdatedAt, Expr::cust("now()"))
-                    .filter(Column::Id.eq(event_id))
-                    .exec(db)
-                    .await?;
-            }
-            super::event_participations::CapacitySource::TargetedExtra => {
-                let result = Entity::update_many()
-                    .col_expr(
-                        Column::RegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
-                    )
-                    .col_expr(
-                        Column::ExtraRegisteredCount,
-                        sea_orm::ExprTrait::add(Expr::col(Column::ExtraRegisteredCount), 1),
-                    )
-                    .col_expr(
-                        Column::AllocatedExtraCount,
-                        sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), 1),
-                    )
-                    .col_expr(Column::UpdatedAt, Expr::cust("now()"))
-                    .filter(Column::Id.eq(event_id))
-                    .filter(Column::AllocatedExtraCount.gt(0))
-                    .exec(db)
-                    .await?;
-                if result.rows_affected == 0 {
-                    return Err(AppError::Internal(format!(
-                        "allocated_extra_count underflow when consuming extra slot on event id {event_id}"
-                    )));
-                }
-            }
-        }
+        Entity::update_many()
+            .col_expr(
+                Column::RegisteredCount,
+                sea_orm::ExprTrait::add(Expr::col(Column::RegisteredCount), 1),
+            )
+            .col_expr(Column::UpdatedAt, Expr::cust("now()"))
+            .filter(Column::Id.eq(event_id))
+            .exec(db)
+            .await?;
         Ok(())
     }
 
-    /// Decrement `registered_count` and the matching v1.10 ledger (`general_registered_count` or
-    /// `extra_registered_count`), guarded `> 0`.
+    /// Decrement `registered_count`, guarded `> 0`.
     ///
     /// # Errors
     /// Returns `AppError::Internal` on counter underflow or a DB error.
     pub async fn drop_registered_count<C: ConnectionTrait>(
         db: &C,
         event_id: i64,
-        source: super::event_participations::CapacitySource,
     ) -> Result<(), AppError> {
-        let (ledger_col, label) = match source {
-            super::event_participations::CapacitySource::General => {
-                (Column::GeneralRegisteredCount, "general_registered_count")
-            }
-            super::event_participations::CapacitySource::TargetedExtra => {
-                (Column::ExtraRegisteredCount, "extra_registered_count")
-            }
-        };
         let result = Entity::update_many()
             .col_expr(
                 Column::RegisteredCount,
                 sea_orm::ExprTrait::sub(Expr::col(Column::RegisteredCount), 1),
             )
-            .col_expr(
-                ledger_col,
-                sea_orm::ExprTrait::sub(Expr::col(ledger_col), 1),
-            )
             .col_expr(Column::UpdatedAt, Expr::cust("now()"))
             .filter(Column::Id.eq(event_id))
             .filter(Column::RegisteredCount.gt(0))
-            .filter(ledger_col.gt(0))
             .exec(db)
             .await?;
         if result.rows_affected == 0 {
             return Err(AppError::Internal(format!(
-                "{label} underflow on event id {event_id}"
-            )));
-        }
-        Ok(())
-    }
-
-    /// Decrement `allocated_extra_count` guarded `> 0` when an `'allocated'` extra slot is
-    /// withdrawn or rejected prior to approval (`FR-XSLOT-07`).
-    ///
-    /// # Errors
-    /// Returns `AppError::Internal` on underflow or a DB error.
-    pub async fn drop_allocated_extra_count<C: ConnectionTrait>(
-        db: &C,
-        event_id: i64,
-    ) -> Result<(), AppError> {
-        let result = Entity::update_many()
-            .col_expr(
-                Column::AllocatedExtraCount,
-                sea_orm::ExprTrait::sub(Expr::col(Column::AllocatedExtraCount), 1),
-            )
-            .col_expr(Column::UpdatedAt, Expr::cust("now()"))
-            .filter(Column::Id.eq(event_id))
-            .filter(Column::AllocatedExtraCount.gt(0))
-            .exec(db)
-            .await?;
-        if result.rows_affected == 0 {
-            return Err(AppError::Internal(format!(
-                "allocated_extra_count underflow on event id {event_id}"
+                "registered_count underflow on event id {event_id}"
             )));
         }
         Ok(())
@@ -1228,75 +1135,15 @@ impl Model {
         !self.is_live_window(now)
     }
 
-    /// Normal/base attendee capacity (`events.capacity`).
-    #[must_use]
-    pub const fn base_capacity(&self) -> i32 {
-        self.capacity
-    }
-
-    /// Remaining public/general seats (`max(0, capacity - general_registered_count)`).
-    #[must_use]
-    pub fn general_seats_remaining(&self) -> i32 {
-        (self.capacity - self.general_registered_count).max(0)
-    }
-
-    /// Active unconsumed targeted extra slots (`0` once `now >= starts_at` or `completed`/`cancelled`
-    /// so past events never inflate `effective_capacity`, design `FR-FAIR-03`, `8.24.2`).
-    #[must_use]
-    pub fn active_allocated_extra_count_at(&self, now: DateTime<Utc>) -> i32 {
-        if self.is_live_window(now) {
-            self.allocated_extra_count
-        } else {
-            0
-        }
-    }
-
-    /// Active targeted extra capacity (`active_allocated_extra_count + extra_registered_count`).
-    #[must_use]
-    pub fn active_extra_capacity_at(&self, now: DateTime<Utc>) -> i32 {
-        self.active_allocated_extra_count_at(now)
-            .saturating_add(self.extra_registered_count)
-    }
-
-    /// Total effective event capacity (`base_capacity + active_extra_capacity`).
-    /// On started, `completed`, or `cancelled` events, equals `capacity + extra_registered_count`.
-    #[must_use]
-    pub fn effective_capacity_at(&self, now: DateTime<Utc>) -> i32 {
-        self.capacity
-            .saturating_add(self.active_extra_capacity_at(now))
-    }
-
     /// Effective physical venue ceiling (`min(global_max, venue_capacity_limit)`; the column is NOT NULL).
     #[must_use]
     pub fn effective_venue_limit(&self, global_max: i32) -> i32 {
         self.venue_capacity_limit.min(global_max)
     }
 
-    /// Open general review slots for `auto_fifo` and `API-68` (`0` unless `published && now < starts_at`).
-    #[must_use]
-    pub fn open_general_review_slots_at(
-        &self,
-        now: DateTime<Utc>,
-        eligible_general_pending_count: i64,
-    ) -> i64 {
-        if self.is_live_published(now) {
-            (i64::from(self.general_seats_remaining()) - eligible_general_pending_count).max(0)
-        } else {
-            0
-        }
-    }
-
-    /// Number of general `pending` applications staged beyond remaining general seats (`FR-CAP-03`).
-    #[must_use]
-    pub fn over_staged_general_pending_count(&self, eligible_general_pending_count: i64) -> i64 {
-        (eligible_general_pending_count - i64::from(self.general_seats_remaining())).max(0)
-    }
-
-    /// Mark every published event whose `ends_at <= now()` as `completed` and atomically expire
-    /// any lingering `'allocated'` targeted extra-slot allocations in ascending `id` order
-    /// (design `5.13.2`, `FR-XSLOT-07.5`).
+    /// Mark every published event whose `ends_at <= now()` as `completed` (design `5.13.2`).
     ///
-    /// Lock order: `(1) events (id ASC FOR UPDATE SKIP LOCKED) -> (4) event_extra_slot_allocations (id ASC FOR UPDATE)`.
+    /// Locks the matching `events` rows in ascending `id` order (`FOR UPDATE SKIP LOCKED`).
     ///
     /// # Errors
     ///
@@ -1325,18 +1172,12 @@ impl Model {
             return Ok(0);
         }
 
-        super::event_extra_slot_allocations::Model::expire_allocated_for_events_in_tx(
-            &tx, &event_ids,
-        )
-        .await?;
-
         let result = tx
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "UPDATE events
                     SET status = 'completed',
                         completed_at = now(),
-                        allocated_extra_count = 0,
                         updated_at = now()
                   WHERE id = ANY($1::bigint[])
                     AND status = 'published'",
@@ -1348,96 +1189,34 @@ impl Model {
         Ok(result.rows_affected())
     }
 
-    /// Run all six §19.3.10 two-ledger capacity, extra-slot, priority-audit, and ticket gating
-    /// reconciliation checks across all events (including past/`completed`/`cancelled`).
-    /// Safely returns all-zeros if `m20261901` has not yet been applied.
+    /// Ticket gating reconciliation check (§19.3.10): no ticket may belong to a `pending`
+    /// participation.
     ///
     /// # Errors
     /// A DB error.
-    pub async fn reconcile_v110_invariants<C: ConnectionTrait>(
+    pub async fn reconcile_ticket_gating<C: ConnectionTrait>(
         db: &C,
-    ) -> ModelResult<V110CapacityReconciliationReport> {
+    ) -> ModelResult<TicketGatingReport> {
         #[derive(Debug, FromQueryResult)]
-        struct ExistsRow {
-            exists: bool,
-        }
-        #[derive(Debug, FromQueryResult)]
-        struct V110Row {
-            unified_capacity_counter_drift_events: i64,
-            extra_slot_counter_drift_events: i64,
-            inconsistent_extra_slot_binding_rows: i64,
-            dangling_allocated_extra_slots_on_closed_events: i64,
-            priority_override_audit_mismatch_rows: i64,
+        struct GatingRow {
             premature_tickets_on_unconfirmed_rows: i64,
         }
 
-        let exists = ExistsRow::find_by_statement(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT to_regclass('event_extra_slot_allocations') IS NOT NULL AS exists",
-        ))
-        .one(db)
-        .await?
-        .is_some_and(|r| r.exists);
-
-        if !exists {
-            return Ok(V110CapacityReconciliationReport::default());
-        }
-
-        let row = V110Row::find_by_statement(Statement::from_string(
+        let row = GatingRow::find_by_statement(Statement::from_string(
             DbBackend::Postgres,
             "SELECT
-               (SELECT COUNT(*) FROM (
-                  SELECT e.id
-                    FROM events e
-                    LEFT JOIN event_participations p
-                      ON p.event_id = e.id AND p.participation_type = 'attendee' AND p.status = 'registered'
-                   GROUP BY e.id
-                  HAVING e.general_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'general')
-                      OR e.extra_registered_count <> COUNT(p.id) FILTER (WHERE p.capacity_source = 'targeted_extra')
-                      OR e.registered_count <> e.general_registered_count + e.extra_registered_count
-               ) AS drift_unified) AS unified_capacity_counter_drift_events,
-               (SELECT COUNT(*) FROM (
-                  SELECT e.id
-                    FROM events e
-                    LEFT JOIN event_extra_slot_allocations esa ON esa.event_id = e.id
-                   GROUP BY e.id
-                  HAVING e.allocated_extra_count <> COUNT(esa.id) FILTER (WHERE esa.status = 'allocated')
-                      OR e.extra_registered_count <> COUNT(esa.id) FILTER (WHERE esa.status = 'consumed')
-               ) AS drift_extra) AS extra_slot_counter_drift_events,
-               (SELECT COUNT(*)
-                  FROM event_extra_slot_allocations esa
-                  JOIN event_participations ep ON ep.id = esa.participation_id
-                 WHERE esa.event_id <> ep.event_id
-                    OR esa.beneficiary_user_id <> ep.user_id
-                    OR ep.participation_type <> 'attendee'
-                    OR (esa.status = 'allocated' AND ep.status <> 'pending')
-                    OR (esa.status = 'consumed' AND (ep.status <> 'registered' OR ep.capacity_source <> 'targeted_extra'))
-                    OR (esa.status = 'released_cancelled' AND ep.capacity_source <> 'targeted_extra')) AS inconsistent_extra_slot_binding_rows,
-               (SELECT COUNT(*)
-                  FROM event_extra_slot_allocations esa
-                  JOIN events e ON e.id = esa.event_id
-                 WHERE e.status IN ('cancelled', 'completed')
-                   AND esa.status = 'allocated') AS dangling_allocated_extra_slots_on_closed_events,
-               (SELECT COUNT(*)
-                  FROM attendee_applications aa
-                  FULL OUTER JOIN attendee_approval_priority_audits apa ON apa.selected_application_id = aa.id
-                 WHERE COALESCE(aa.approval_priority_overridden, false) <> (apa.id IS NOT NULL)) AS priority_override_audit_mismatch_rows,
                (SELECT COUNT(*)
                   FROM event_tickets et
                   JOIN event_participations ep ON ep.id = et.participation_id
-                 WHERE ep.status IN ('waitlisted', 'pending')) AS premature_tickets_on_unconfirmed_rows",
+                 WHERE ep.status = 'pending') AS premature_tickets_on_unconfirmed_rows",
         ))
         .one(db)
         .await?
-        .ok_or_else(|| ModelError::Message("v1.10 capacity reconciliation query returned no row".into()))?;
+        .ok_or_else(|| {
+            ModelError::Message("ticket gating reconciliation query returned no row".into())
+        })?;
 
-        Ok(V110CapacityReconciliationReport {
-            unified_capacity_counter_drift_events: row.unified_capacity_counter_drift_events,
-            extra_slot_counter_drift_events: row.extra_slot_counter_drift_events,
-            inconsistent_extra_slot_binding_rows: row.inconsistent_extra_slot_binding_rows,
-            dangling_allocated_extra_slots_on_closed_events: row
-                .dangling_allocated_extra_slots_on_closed_events,
-            priority_override_audit_mismatch_rows: row.priority_override_audit_mismatch_rows,
+        Ok(TicketGatingReport {
             premature_tickets_on_unconfirmed_rows: row.premature_tickets_on_unconfirmed_rows,
         })
     }
@@ -1560,7 +1339,7 @@ impl ActiveModel {
         Ok(sea_orm::ActiveModelTrait::update(self, db).await?)
     }
 
-    /// Transition a `published` event to `cancelled`, zeroing `allocated_extra_count` (`API-34`).
+    /// Transition a `published` event to `cancelled` (`API-34`).
     ///
     /// # Errors
     /// A database error.
@@ -1571,7 +1350,6 @@ impl ActiveModel {
         now: DateTimeWithTimeZone,
     ) -> ModelResult<Model> {
         self.status = ActiveValue::Set(EventStatus::Cancelled.as_str().to_string());
-        self.allocated_extra_count = ActiveValue::Set(0);
         self.cancelled_at = ActiveValue::Set(Some(now));
         self.cancellation_reason = ActiveValue::Set(Some(reason));
         Ok(sea_orm::ActiveModelTrait::update(self, db).await?)

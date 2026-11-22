@@ -36,7 +36,6 @@ function buildPublicEvent(overrides: Record<string, unknown> = {}) {
     registered_count: 10,
     seats_remaining: 40,
     registration_closes_at: futureIso(47),
-    cancellation_deadline: futureIso(40),
     registration_window: {
       is_open: true,
       closes_at: futureIso(47),
@@ -88,7 +87,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         );
       }
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         if (submittedReason && !withdrawn) {
           return new Response(
             JSON.stringify(
@@ -241,7 +240,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
   it('keeps speaker proposals independent from a pending attendee application', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = typeof input === 'string' ? input : input.toString();
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify(
             buildPublicEvent({
@@ -378,7 +377,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = typeof input === 'string' ? input : input.toString();
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         return new Response(
           JSON.stringify({
             ...buildPublicEvent({
@@ -564,8 +563,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
               status: 'published',
               starts_at: futureIso(48),
               capacity: 50,
-              registered_count: approveAttempts > 0 ? 50 : 49,
-              seats_remaining: approveAttempts > 0 ? 0 : 1,
+              registered_count: 49,
+              seats_remaining: 1,
             },
             application: {
               reason: 'Tôi muốn tham gia buổi chia sẻ cuối tuần.',
@@ -576,7 +575,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
             review: {
               can_approve: approveAttempts === 0,
               can_reject: true,
-              approve_blocked_reason: approveAttempts > 0 ? 'event_full' : null,
+              approve_blocked_reason: approveAttempts > 0 ? 'not_pending' : null,
             },
           }),
           { status: 200 },
@@ -586,7 +585,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       if (url === '/api/v1/admin/registrations/reg-race/approve' && init?.method === 'POST') {
         approveAttempts += 1;
         return new Response(
-          JSON.stringify({ error: 'event_full', description: 'Event reached capacity' }),
+          JSON.stringify({ error: 'registration_not_pending', description: 'Already reviewed' }),
           { status: 409 },
         );
       }
@@ -603,7 +602,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText('Pending applications')).toBeInTheDocument();
-    expect(screen.getByText('49 / 50')).toBeInTheDocument();
+    expect(screen.getByText('49 / 50 target')).toBeInTheDocument();
     expect(screen.getByText('Pending review (3)')).toBeInTheDocument();
     eventDetail.unmount();
 
@@ -639,7 +638,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     fireEvent.click(rejectBtn);
     expect(await screen.findByText(/Enter a rejection reason/i)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText(/Rejection reason/i), {
+    fireEvent.change(screen.getByLabelText(/Internal review note/i), {
       target: { value: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' },
     });
     fireEvent.click(rejectBtn);
@@ -647,7 +646,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     expect(rejectPayload).toEqual({ review_note: 'Sự kiện đã bắt đầu trước khi đơn được xử lý.' });
     startedDetail.unmount();
 
-    // 4. AdminRegistrationDetailPage auto-refreshes state after 409 event_full on approve
+    // 4. AdminRegistrationDetailPage auto-refreshes state after 409 registration_not_pending on approve (a concurrent review)
     render(
       <MemoryRouter initialEntries={['/admin/registrations/reg-race']}>
         <Routes>
@@ -659,9 +658,8 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
     fireEvent.click(approveBtn);
 
     expect(
-      (await screen.findAllByText(/event has reached maximum capacity/i)).length,
+      (await screen.findAllByText(/no longer pending review/i)).length,
     ).toBeGreaterThan(0);
-    expect((await screen.findAllByText(/Event is full/i)).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: /Approve application/i })).toBeDisabled();
   });
 
@@ -678,7 +676,7 @@ describe('v1.4 Attendee Application & Admin Approval flows', () => {
         );
       }
 
-      if (url === '/api/v1/events/ev-1') {
+      if (url === '/api/v1/events/ev-1' || url === '/api/v1/admin/events/ev-1') {
         if (phase === 'pending_speaker') {
           return new Response(
             JSON.stringify(

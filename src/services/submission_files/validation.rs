@@ -42,7 +42,7 @@ pub fn clean_filename_segment(raw: &str) -> Result<String, AppError> {
         return Err(AppError::validation(
             "filename",
             NUL_MARKER,
-            "Tên tệp không được chứa ký tự NUL.",
+            "The filename must not contain a NUL character.",
         ));
     }
 
@@ -57,7 +57,7 @@ pub fn clean_filename_segment(raw: &str) -> Result<String, AppError> {
         return Err(AppError::validation(
             "filename",
             "length",
-            "Tên tệp không được để trống.",
+            "The filename must not be empty.",
         ));
     }
 
@@ -90,7 +90,7 @@ pub fn validate_and_sanitize_metadata(
         AppError::validation(
             "filename",
             "extension_not_allowed",
-            "Chỉ chấp nhận tệp .pdf hoặc .pptx.",
+            "Only .pdf and .pptx files are accepted.",
         )
     })?;
 
@@ -98,7 +98,7 @@ pub fn validate_and_sanitize_metadata(
         return Err(AppError::validation(
             "filename",
             "extension_not_allowed",
-            "Chỉ chấp nhận tệp .pdf hoặc .pptx.",
+            "Only .pdf and .pptx files are accepted.",
         ));
     }
 
@@ -109,7 +109,7 @@ pub fn validate_and_sanitize_metadata(
             return Err(AppError::validation(
                 "filename",
                 "extension_not_allowed",
-                "Chỉ chấp nhận tệp .pdf hoặc .pptx.",
+                "Only .pdf and .pptx files are accepted.",
             ));
         }
     };
@@ -122,7 +122,7 @@ pub fn validate_and_sanitize_metadata(
         return Err(AppError::validation(
             "filename",
             "extension_not_allowed",
-            "Loại tệp này hiện không được phép tải lên.",
+            "This file type is not currently allowed for upload.",
         ));
     }
 
@@ -134,7 +134,7 @@ pub fn validate_and_sanitize_metadata(
         return Err(AppError::validation(
             "content_type",
             "content_type_mismatch",
-            "Định dạng MIME không khớp với phần mở rộng tệp.",
+            "The MIME type does not match the file extension.",
         ));
     }
 
@@ -143,7 +143,7 @@ pub fn validate_and_sanitize_metadata(
         return Err(AppError::validation_with_params(
             "size_bytes",
             "range",
-            "Dung lượng tệp vượt quá giới hạn cho phép.",
+            "The file size exceeds the allowed limit.",
             json!({ "min": 1, "max": max_size }),
         ));
     }

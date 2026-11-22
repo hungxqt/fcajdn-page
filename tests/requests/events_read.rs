@@ -99,7 +99,6 @@ const VIEW_KEYS: [&str; 27] = [
     "approved_speaker_count",
     "banner",
     "banner_version",
-    "cancellation_deadline",
     "cancellation_reason",
     "cancelled_at",
     "capacity",
@@ -115,6 +114,7 @@ const VIEW_KEYS: [&str; 27] = [
     "registration_opens_at",
     "registration_window",
     "seats_remaining",
+    "selection_criteria_note",
     "speaker_application_window",
     "speaker_materials_closes_at",
     "starts_at",
@@ -320,7 +320,6 @@ async fn event_view_has_the_documented_shape() {
         assert!(body["location"]["venue_address"].is_null());
         for field in [
             "registration_closes_at",
-            "cancellation_deadline",
             "speaker_materials_closes_at",
             "cancelled_at",
             "cancellation_reason",
@@ -473,7 +472,7 @@ async fn public_list_items_are_summaries() {
             let expected: Vec<&str> = VIEW_KEYS
                 .iter()
                 .copied()
-                .filter(|k| *k != "description" && *k != "viewer")
+                .filter(|k| !["description", "viewer", "selection_criteria_note"].contains(k))
                 .collect();
             assert_eq!(keys(item), expected);
             assert!(item["location"]["online_url"].is_null());
@@ -1542,6 +1541,89 @@ async fn public_list_overlap_intersects_title_search_location_and_status() {
         .await;
         assert_eq!(status, 200, "{body}");
         assert_eq!(ids(&body), [match_pub]);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// ETag of GET /events/{id} depends on the per-viewer body
+// ---------------------------------------------------------------------------------------------
+
+async fn get_event_raw(
+    request: &TestServer,
+    token: Option<&str>,
+    id: &str,
+    if_none_match: Option<&str>,
+) -> axum_test::TestResponse {
+    let mut req = request.get(&format!("{BASE}/{id}"));
+    if let Some(token) = token {
+        req = req.authorization_bearer(token);
+    }
+    if let Some(tag) = if_none_match {
+        req = req.add_header(
+            axum::http::header::IF_NONE_MATCH,
+            axum::http::HeaderValue::from_str(tag).unwrap(),
+        );
+    }
+    req.await
+}
+
+fn etag_of(response: &axum_test::TestResponse) -> String {
+    response
+        .header(axum::http::header::ETAG)
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+#[tokio::test]
+#[serial]
+async fn event_etag_follows_the_viewer_body_and_is_never_shared() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (owner, _) = admin(&request, &ctx, "owner@example.com").await;
+        let (_, token) = plain(&request, &ctx, "applicant@example.com").await;
+        let (_, other_token) = plain(&request, &ctx, "bystander@example.com").await;
+        let id = event_at(&ctx, &owner, "published", "Etag test", 48, &[]).await;
+
+        let before = get_event_raw(&request, Some(&token), &id, None).await;
+        assert_eq!(before.status_code(), 200);
+        assert_eq!(
+            before.header("cache-control").to_str().unwrap(),
+            "private, no-cache"
+        );
+        assert_eq!(before.header("vary").to_str().unwrap(), "Authorization");
+        let etag_before = etag_of(&before);
+        assert!(json_body(&before.text())["viewer"]["attendee_participation"].is_null());
+
+        // An unchanged body still revalidates to 304.
+        let same = get_event_raw(&request, Some(&token), &id, Some(&etag_before)).await;
+        assert_eq!(same.status_code(), 304);
+
+        let applied = request
+            .post(&format!("{BASE}/{id}/registrations"))
+            .authorization_bearer(&token)
+            .json(&serde_json::json!({ "reason": "I want to learn practical cloud skills." }))
+            .await;
+        assert_eq!(applied.status_code(), 201, "{}", applied.text());
+
+        // The previous ETag must not hide the new participation.
+        let after = get_event_raw(&request, Some(&token), &id, Some(&etag_before)).await;
+        assert_eq!(after.status_code(), 200);
+        let etag_after = etag_of(&after);
+        assert_ne!(etag_before, etag_after);
+        let body = json_body(&after.text());
+        assert_eq!(
+            body["viewer"]["attendee_participation"]["status"],
+            "pending"
+        );
+
+        // Viewers with different bodies never share a validator.
+        let bystander = get_event_raw(&request, Some(&other_token), &id, Some(&etag_after)).await;
+        assert_eq!(bystander.status_code(), 200);
+        assert_ne!(etag_of(&bystander), etag_after);
+        let guest = get_event_raw(&request, None, &id, Some(&etag_after)).await;
+        assert_eq!(guest.status_code(), 200);
+        assert_ne!(etag_of(&guest), etag_after);
     })
     .await;
 }

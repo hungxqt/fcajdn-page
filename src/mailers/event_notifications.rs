@@ -35,13 +35,6 @@ static attendee_application_reviewed: Dir<'_> = include_dir!(
 static attendee_registration_revoked: Dir<'_> = include_dir!(
     "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/attendee_registration_revoked"
 );
-static waitlist_joined: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/waitlist_joined");
-static waitlist_promoted: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/waitlist_promoted");
-static speaker_fallback_unavailable: Dir<'_> = include_dir!(
-    "$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_fallback_unavailable"
-);
 static speaker_submission_received: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/speaker_submission_received");
 static speaker_submission_reviewed: Dir<'_> =
@@ -57,10 +50,6 @@ static event_schedule_changed: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_schedule_changed");
 static event_reminder_24h: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/event_reminder_24h");
-static extra_slot_allocated: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/extra_slot_allocated");
-static admin_stalled_pending_alert: Dir<'_> =
-    include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_stalled_pending_alert");
 static admin_finalize_reminder: Dir<'_> =
     include_dir!("$CARGO_MANIFEST_DIR/src/mailers/event_notifications/admin_finalize_reminder");
 
@@ -96,60 +85,6 @@ pub struct AttendeeApplicationReceivedMail<'a> {
     pub recipient_name: &'a str,
     pub email_pid: Uuid,
     pub event_title: &'a str,
-    /// `attendee_applications.source_type = 'speaker_fallback'` (v1.7): adds one sentence saying
-    /// the application came from the fallback choice of a rejected speaker submission.
-    pub fallback_source: bool,
-}
-
-/// Transactional "joined the waiting list" email (design 10.18, FR-NOTI-13).
-/// Never includes `reason`, `online_url`, a rank, or unsubscribe links.
-#[derive(Debug)]
-pub struct WaitlistJoinedMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_title: &'a str,
-    /// The application came from the fallback choice of a speaker submission.
-    pub fallback_source: bool,
-}
-
-/// Transactional "promoted to pending" email (design 10.18). The mail says the application is
-/// awaiting Admin review, is not a seat and reserves nothing (D17). Never includes `reason`,
-/// `review_note`, an override reason, `online_url`, or unsubscribe links.
-#[derive(Debug)]
-pub struct WaitlistPromotedMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_title: &'a str,
-}
-
-/// Transactional "speaker fallback unavailable" email (design 10.18). Never includes
-/// `attendee_reason`, `online_url`, or unsubscribe links.
-#[derive(Debug)]
-pub struct SpeakerFallbackUnavailableMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_title: &'a str,
-    /// `speaker_submission_fallbacks.outcome_reason` of an `unavailable` row.
-    pub outcome_reason: &'a str,
-    /// `speaker_submissions.pid`, for the link to the submission page.
-    pub submission_pid: Uuid,
-}
-
-/// The Vietnamese reason shown for a fallback `outcome_reason` of an `unavailable` row.
-#[must_use]
-pub fn fallback_outcome_label(outcome_reason: &str) -> &'static str {
-    match outcome_reason {
-        "event_started" => "sự kiện đã bắt đầu",
-        "event_cancelled" => "sự kiện đã bị hủy",
-        "event_completed" => "sự kiện đã kết thúc",
-        "applicant_not_active" => "tài khoản của bạn hiện không ở trạng thái hoạt động",
-        "application_limit_reached" => "bạn đã đạt giới hạn số đơn đăng ký tham dự cho sự kiện này",
-        "active_conflict" => "bạn đã có một đăng ký tham dự đang hoạt động cho sự kiện này",
-        _ => "điều kiện đăng ký tham dự không còn được đáp ứng",
-    }
 }
 
 /// Transactional "application reviewed" email (design 10.15, FR-NOTI-11).
@@ -264,33 +199,6 @@ pub struct EventReminderMail<'a> {
     pub venue_address: Option<&'a str>,
 }
 
-/// Transactional targeted extra-slot allocation email (v1.10 `10.20.2`).
-/// States clearly that the application is awaiting final Admin review (`pending`), NOT a confirmed
-/// seat or ticket. Never includes `grant_reason`, `fifo_override_reason`, `reason`, `online_url`,
-/// or unsubscribe links.
-#[derive(Debug)]
-pub struct ExtraSlotAllocatedMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_title: &'a str,
-}
-
-/// Operational admin alert for stalled pending applications (v1.10 `10.20.2`).
-/// Zero applicant PII: carries only aggregate counts, event title/start time, and queue URL.
-#[derive(Debug)]
-pub struct AdminStalledPendingAlertMail<'a> {
-    pub to: &'a str,
-    pub recipient_name: &'a str,
-    pub email_pid: Uuid,
-    pub event_pid: Uuid,
-    pub event_title: &'a str,
-    pub starts_at: DateTimeWithTimeZone,
-    pub timezone: &'a str,
-    pub stalled_pending_count: i64,
-    pub oldest_pending_hours: i64,
-}
-
 #[derive(Debug)]
 pub struct AdminFinalizeReminderMail<'a> {
     pub to: &'a str,
@@ -395,7 +303,6 @@ impl EventNotificationMailer {
         let mut context = Context::new();
         context.insert("recipient_name", input.recipient_name);
         context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("fallback_source", &input.fallback_source);
         context.insert("registration_url", &format!("{frontend}/me/participations"));
 
         render_from_dir(
@@ -447,83 +354,6 @@ impl EventNotificationMailer {
         render_from_dir(
             settings,
             &attendee_registration_revoked,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
-    /// Render the transactional `waitlist_joined` mail (design 10.18).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when a template fails to render.
-    pub fn build_waitlist_joined(
-        settings: &AppSettings,
-        input: &WaitlistJoinedMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("fallback_source", &input.fallback_source);
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
-
-        render_from_dir(
-            settings,
-            &waitlist_joined,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
-    /// Render the transactional `waitlist_promoted` mail (design 10.18).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when a template fails to render.
-    pub fn build_waitlist_promoted(
-        settings: &AppSettings,
-        input: &WaitlistPromotedMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
-
-        render_from_dir(
-            settings,
-            &waitlist_promoted,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
-    /// Render the transactional `speaker_fallback_unavailable` mail (design 10.18).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when a template fails to render.
-    pub fn build_speaker_fallback_unavailable(
-        settings: &AppSettings,
-        input: &SpeakerFallbackUnavailableMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert(
-            "outcome_label",
-            fallback_outcome_label(input.outcome_reason),
-        );
-        context.insert(
-            "submission_url",
-            &format!("{frontend}/me/submissions/{}", input.submission_pid),
-        );
-
-        render_from_dir(
-            settings,
-            &speaker_fallback_unavailable,
             &context,
             input.to,
             input.email_pid,
@@ -771,70 +601,6 @@ impl EventNotificationMailer {
         )
     }
 
-    /// Render the transactional `extra_slot_allocated` mail (v1.10 `10.20.2`).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when a template fails to render.
-    pub fn build_extra_slot_allocated(
-        settings: &AppSettings,
-        input: &ExtraSlotAllocatedMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event_title", input.event_title);
-        context.insert("event", &json!({ "title": input.event_title }));
-        context.insert("registration_url", &format!("{frontend}/me/participations"));
-
-        render_from_dir(
-            settings,
-            &extra_slot_allocated,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
-    /// Render the operational `admin_stalled_pending_alert` mail (v1.10 `10.20.2`).
-    ///
-    /// # Errors
-    /// `AppError::Internal` when the timezone is unknown or a template fails to render.
-    pub fn build_admin_stalled_pending_alert(
-        settings: &AppSettings,
-        input: &AdminStalledPendingAlertMail<'_>,
-    ) -> Result<Email, AppError> {
-        let frontend = settings.frontend_url.trim_end_matches('/');
-        let starts_at_local = format_starts_at_local(input.starts_at, input.timezone)?;
-        let mut context = Context::new();
-        context.insert("recipient_name", input.recipient_name);
-        context.insert("event_title", input.event_title);
-        context.insert("starts_at_local", &starts_at_local);
-        context.insert(
-            "event",
-            &json!({
-                "title": input.event_title,
-                "starts_at_local": starts_at_local,
-            }),
-        );
-        context.insert("stalled_pending_count", &input.stalled_pending_count);
-        context.insert("oldest_pending_hours", &input.oldest_pending_hours);
-        context.insert(
-            "review_queue_url",
-            &format!(
-                "{frontend}/admin/registrations?event_id={}&status=pending&stalled=true",
-                input.event_pid
-            ),
-        );
-
-        render_from_dir(
-            settings,
-            &admin_stalled_pending_alert,
-            &context,
-            input.to,
-            input.email_pid,
-        )
-    }
-
     pub fn build_admin_finalize_reminder(
         settings: &AppSettings,
         input: &AdminFinalizeReminderMail<'_>,
@@ -944,8 +710,7 @@ mod tests {
             notifications,
             submission_files: Default::default(),
             registration: Default::default(),
-            waitlist: Default::default(),
-            ops: Default::default(),
+            participation: Default::default(),
             avatars: Default::default(),
             account_verification: Default::default(),
             feedback: Default::default(),
@@ -1046,7 +811,6 @@ mod tests {
                 recipient_name: "Lan",
                 email_pid,
                 event_title: "Rust Async Workshop",
-                fallback_source: false,
             },
         )
         .unwrap();
@@ -1127,7 +891,6 @@ mod tests {
                 recipient_name: "<b>Lan</b>",
                 email_pid: Uuid::new_v4(),
                 event_title: "<script>alert(1)</script>\r\nBcc: evil@example.test",
-                fallback_source: false,
             },
         )
         .unwrap();
@@ -1156,171 +919,6 @@ mod tests {
         assert!(!reviewed.html.contains("<img"));
         assert!(reviewed.html.contains("&lt;script&gt;xss()&lt;/script&gt;"));
         assert!(reviewed.html.contains("&lt;img src=x&gt;"));
-    }
-
-    const FALLBACK_SENTENCE: &str = "Đơn này được tạo tự động từ lựa chọn dự phòng trong đơn trình bày của bạn sau khi đơn trình bày không được chọn.";
-
-    #[test]
-    fn received_mail_has_the_fallback_sentence_only_for_a_fallback_source() {
-        let build = |fallback_source| {
-            EventNotificationMailer::build_attendee_application_received(
-                &settings(),
-                &AttendeeApplicationReceivedMail {
-                    to: "lan@example.test",
-                    recipient_name: "Lan",
-                    email_pid: Uuid::new_v4(),
-                    event_title: "Rust Async Workshop",
-                    fallback_source,
-                },
-            )
-            .unwrap()
-        };
-        let direct = build(false);
-        let fallback = build(true);
-        for body in [&direct.text, &direct.html] {
-            assert!(!body.contains(FALLBACK_SENTENCE), "{body}");
-        }
-        for body in [&fallback.text, &fallback.html] {
-            assert!(body.contains(FALLBACK_SENTENCE), "{body}");
-        }
-    }
-
-    #[test]
-    fn waitlist_mails_render_without_private_text_or_unsubscribe() {
-        let joined = EventNotificationMailer::build_waitlist_joined(
-            &settings(),
-            &WaitlistJoinedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid: Uuid::new_v4(),
-                event_title: "Rust Async Workshop",
-                fallback_source: false,
-            },
-        )
-        .unwrap();
-        assert_eq!(joined.subject, "Đã vào danh sách chờ: Rust Async Workshop");
-        for body in [&joined.text, &joined.html] {
-            assert!(body.contains("không đảm bảo"), "{body}");
-            assert!(body.contains("chưa có suất nào được giữ"), "{body}");
-            assert!(
-                body.contains("https://app.example.test/me/participations"),
-                "{body}"
-            );
-            assert!(!body.contains("unsubscribe"), "{body}");
-            assert!(!body.contains("online_url"), "{body}");
-        }
-
-        let promoted = EventNotificationMailer::build_waitlist_promoted(
-            &settings(),
-            &WaitlistPromotedMail {
-                to: "lan@example.test",
-                recipient_name: "Lan",
-                email_pid: Uuid::new_v4(),
-                event_title: "Rust Async Workshop",
-            },
-        )
-        .unwrap();
-        for body in [&promoted.text, &promoted.html] {
-            assert!(
-                body.contains("đang chờ Admin xét duyệt, chưa phải vé/suất chính thức"),
-                "{body}"
-            );
-            assert!(body.contains("không giữ chỗ"), "{body}");
-            assert!(!body.contains("unsubscribe"), "{body}");
-        }
-    }
-
-    #[test]
-    fn fallback_unavailable_mail_maps_every_outcome_and_links_the_submission() {
-        let submission_pid = Uuid::new_v4();
-        for reason in [
-            "event_started",
-            "event_cancelled",
-            "event_completed",
-            "applicant_not_active",
-            "application_limit_reached",
-            "active_conflict",
-        ] {
-            let mail = EventNotificationMailer::build_speaker_fallback_unavailable(
-                &settings(),
-                &SpeakerFallbackUnavailableMail {
-                    to: "lan@example.test",
-                    recipient_name: "Lan",
-                    email_pid: Uuid::new_v4(),
-                    event_title: "Rust Async Workshop",
-                    outcome_reason: reason,
-                    submission_pid,
-                },
-            )
-            .unwrap();
-            let label = fallback_outcome_label(reason);
-            assert_ne!(label, fallback_outcome_label("unknown"), "{reason}");
-            for body in [&mail.text, &mail.html] {
-                assert!(body.contains(label), "{reason}: {body}");
-                assert!(
-                    body.contains(&format!(
-                        "https://app.example.test/me/submissions/{submission_pid}"
-                    )),
-                    "{body}"
-                );
-                assert!(!body.contains(reason), "{body}");
-                assert!(!body.contains("unsubscribe"), "{body}");
-            }
-        }
-    }
-
-    #[test]
-    fn v17_mails_escape_html_and_strip_subject_newlines() {
-        let title = "<script>alert(1)</script>\r\nBcc: evil@example.test";
-        let name = "<b>Lan</b>";
-        let joined = EventNotificationMailer::build_waitlist_joined(
-            &settings(),
-            &WaitlistJoinedMail {
-                to: "lan@example.test",
-                recipient_name: name,
-                email_pid: Uuid::new_v4(),
-                event_title: title,
-                fallback_source: true,
-            },
-        )
-        .unwrap();
-        let promoted = EventNotificationMailer::build_waitlist_promoted(
-            &settings(),
-            &WaitlistPromotedMail {
-                to: "lan@example.test",
-                recipient_name: name,
-                email_pid: Uuid::new_v4(),
-                event_title: title,
-            },
-        )
-        .unwrap();
-        let unavailable = EventNotificationMailer::build_speaker_fallback_unavailable(
-            &settings(),
-            &SpeakerFallbackUnavailableMail {
-                to: "lan@example.test",
-                recipient_name: name,
-                email_pid: Uuid::new_v4(),
-                event_title: title,
-                outcome_reason: "event_started",
-                submission_pid: Uuid::new_v4(),
-            },
-        )
-        .unwrap();
-        for mail in [&joined, &promoted, &unavailable] {
-            assert!(!mail.subject.contains(['\r', '\n']), "{}", mail.subject);
-            assert!(!mail.html.contains("<script>"), "{}", mail.html);
-            assert!(!mail.html.contains("<b>Lan"), "{}", mail.html);
-            assert!(
-                mail.html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
-                "{}",
-                mail.html
-            );
-            assert!(
-                mail.html.contains("&lt;b&gt;Lan&lt;/b&gt;"),
-                "{}",
-                mail.html
-            );
-        }
     }
 
     #[test]
@@ -1638,31 +1236,6 @@ mod tests {
                     location_type: "in_person",
                     venue_name: xss_venue,
                     venue_address: xss_venue,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_extra_slot_allocated(
-                &s,
-                &ExtraSlotAllocatedMail {
-                    to: "lan@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_title: xss_title,
-                },
-            )
-            .unwrap(),
-            EventNotificationMailer::build_admin_stalled_pending_alert(
-                &s,
-                &AdminStalledPendingAlertMail {
-                    to: "admin@example.test",
-                    recipient_name: xss_name,
-                    email_pid,
-                    event_pid,
-                    event_title: xss_title,
-                    starts_at,
-                    timezone: "UTC",
-                    stalled_pending_count: 4,
-                    oldest_pending_hours: 52,
                 },
             )
             .unwrap(),

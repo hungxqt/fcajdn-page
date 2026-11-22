@@ -811,7 +811,6 @@ async fn cr_a8_cancel_registered_frees_a_seat_and_promotes_nobody() {
         assert_eq!(part.cancel_reason.as_deref(), Some("Bận việc đột xuất"));
         assert!(part.cancelled_at.is_some());
         assert_eq!(registered_count(&ctx, &event).await, 0);
-        assert_eq!(row(&ctx, &event).await.general_registered_count, 0);
         // Nobody was promoted; the other applications are untouched.
         assert_eq!(participation(&ctx, &regs[1]).await.status, "pending");
         assert_eq!(participation(&ctx, &regs[2]).await.status, "pending");
@@ -1179,20 +1178,19 @@ async fn cr_a14_account_status_changes_promote_nobody() {
         let event = published(&ctx, &[("capacity", "1")]).await;
         let event_id = row(&ctx, &event).await.id;
 
-        // `a` holds a pending application; a legacy `waitlisted` row of `w` exists (inserted by
-        // SQL: the API can no longer create one).
+        // `a` and `w` both hold a pending application (`w`'s row is inserted by SQL).
         let reg_a = apply(&request, &a_token, &event).await.body["id"]
             .as_str()
             .unwrap()
             .to_string();
         execute(
             &ctx,
-            &registration_insert_sql(event_id, w.id, &[("status", "'waitlisted'")]),
+            &registration_insert_sql(event_id, w.id, &[("status", "'pending'")]),
             vec![],
         )
         .await;
 
-        let waitlisted_status = |ctx: AppContext| async move {
+        let other_status = |ctx: AppContext| async move {
             event_participations::Entity::find()
                 .filter(event_participations::Column::EventId.eq(event_id))
                 .filter(event_participations::Column::UserId.eq(w.id))
@@ -1204,7 +1202,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
         };
         let promoted_before = outbox_count(&ctx, "waitlist.promoted").await;
 
-        // Suspend then reactivate the pending applicant, and the waitlisted one.
+        // Suspend then reactivate both pending applicants.
         for target in [&a, &w] {
             let s = reply(
                 request
@@ -1225,9 +1223,9 @@ async fn cr_a14_account_status_changes_promote_nobody() {
             .await;
             assert_eq!(r.status, 200, "{}", r.raw);
         }
-        assert_eq!(waitlisted_status(ctx.clone()).await, "waitlisted");
+        assert_eq!(other_status(ctx.clone()).await, "pending");
 
-        // Self-deactivation of the applicant cancels the row and promotes nobody.
+        // Self-deactivation of one applicant cancels its row and promotes nobody.
         // Suspending bumped the token version: log in again.
         let a_token = login(&request, &a.email, TEST_PASSWORD).await;
         let d = reply(
@@ -1242,7 +1240,7 @@ async fn cr_a14_account_status_changes_promote_nobody() {
         let part = participation(&ctx, &reg_a).await;
         assert_eq!(part.status, "cancelled");
         assert_eq!(part.cancelled_by.as_deref(), Some("system"));
-        assert_eq!(waitlisted_status(ctx.clone()).await, "waitlisted");
+        assert_eq!(other_status(ctx.clone()).await, "pending");
         assert_eq!(
             outbox_count(&ctx, "waitlist.promoted").await,
             promoted_before
@@ -1341,7 +1339,6 @@ async fn cr_a15_admin_people_lookup_manual_add_and_revoke() {
         assert_eq!(revoke.status, 200, "{}", revoke.raw);
         let part = participation(&ctx, registration_id).await;
         assert_eq!(part.status, "rejected");
-        assert_eq!(part.capacity_source, None);
         assert_eq!(part.cancelled_by.as_deref(), Some("admin"));
         assert_eq!(registered_count(&ctx, &event).await, 2);
         let revoke_again = reply(request.post(&format!("/api/v1/admin/registrations/{registration_id}/revoke"))
@@ -1396,6 +1393,304 @@ async fn api_218_participation_tracking_is_admin_only() {
         assert_eq!(item["admin_revoked"], 0);
         assert_eq!(item["no_shows"], 0);
         assert_eq!(item["last_events"], json!([]));
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Task 4 / Task 5 gaps: no-op re-runs, revoke frees exactly one seat
+// ---------------------------------------------------------------------------------------------
+
+async fn scalar(ctx: &AppContext, sql: &str) -> i64 {
+    use sea_orm::ConnectionTrait;
+    ctx.db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Postgres,
+            sql.to_string(),
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get_by_index::<i64>(0)
+        .unwrap()
+}
+
+/// The finalize-reminder task with nothing due sends nothing and changes nothing; a re-run after it
+/// fired is a no-op that keeps `finalize_reminder_sent_at` and the single fan-out row.
+#[tokio::test]
+#[serial]
+async fn finalize_reminder_rerun_with_nothing_to_do_changes_nothing() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, _) = admin(&request, &ctx, "noop-reminder-adm@example.com").await;
+        let (_, token) = user(&request, &ctx, "noop-reminder-user@example.com").await;
+        let event = published(&ctx, &[]).await;
+        let vars = task::Vars::default();
+
+        // Nothing is due: the windows are still open.
+        assert_eq!(apply(&request, &token, &event).await.status, 201);
+        EnqueueFinalizeReminders.run(&ctx, &vars).await.unwrap();
+        assert_eq!(outbox_count(&ctx, "admin.finalize_reminder").await, 0);
+        assert!(row(&ctx, &event).await.finalize_reminder_sent_at.is_none());
+
+        // Due once: fires, then every re-run is a no-op.
+        execute(&ctx, "UPDATE events SET registration_closes_at = now() - interval '1 minute', speaker_application_closes_at = LEAST(speaker_application_closes_at, now() - interval '1 minute') WHERE pid = $1::uuid", vec![Uuid::parse_str(&event).unwrap().into()]).await;
+        EnqueueFinalizeReminders.run(&ctx, &vars).await.unwrap();
+        let sent_at = row(&ctx, &event).await.finalize_reminder_sent_at;
+        assert!(sent_at.is_some());
+        let event_id = row(&ctx, &event).await.id;
+        let outbox_sql = format!("SELECT count(*) FROM outbox_events WHERE aggregate_id = {event_id} AND event_type = 'admin.finalize_reminder'");
+        let email_sql = format!("SELECT count(*) FROM email_notifications WHERE event_id = {event_id}");
+        let outbox_before = scalar(&ctx, &outbox_sql).await;
+        let emails_before = scalar(&ctx, &email_sql).await;
+        for _ in 0..3 {
+            EnqueueFinalizeReminders.run(&ctx, &vars).await.unwrap();
+        }
+        assert_eq!(row(&ctx, &event).await.finalize_reminder_sent_at, sent_at);
+        assert_eq!(scalar(&ctx, &outbox_sql).await, outbox_before);
+        assert_eq!(scalar(&ctx, &email_sql).await, emails_before);
+        assert_eq!(outbox_count(&ctx, "admin.finalize_reminder").await, 1);
+    })
+    .await;
+}
+
+/// Finalizing an event with nothing pending and nothing un-notified is a successful no-op, and a
+/// second call leaves `finalized_at`, the counters and the outbox untouched.
+#[tokio::test]
+#[serial]
+async fn second_finalize_with_nothing_to_do_is_idempotent() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, admin_token) = admin(&request, &ctx, "noop-finalize-adm@example.com").await;
+        let event = published(
+            &ctx,
+            &[(
+                "speaker_application_closes_at",
+                "now() + interval '12 hours'",
+            )],
+        )
+        .await;
+        let path = format!("/api/v1/admin/events/{event}/finalize");
+        let first = reply(
+            request
+                .post(&path)
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": true}))
+                .await,
+        )
+        .await;
+        assert_eq!(first.status, 200, "{}", first.raw);
+        assert_eq!(first.body["rejected_count"], 0);
+        assert_eq!(first.body["notified_count"], 0);
+        let finalized = row(&ctx, &event).await;
+        let finalized_at = finalized.finalized_at;
+        assert!(finalized_at.is_some());
+        let closes_before = (
+            finalized.registration_closes_at,
+            finalized.speaker_application_closes_at,
+        );
+        let second = reply(
+            request
+                .post(&path)
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": true}))
+                .await,
+        )
+        .await;
+        assert_eq!(second.status, 200, "{}", second.raw);
+        assert_eq!(second.body["rejected_count"], 0);
+        assert_eq!(second.body["notified_count"], 0);
+        assert_eq!(row(&ctx, &event).await.finalized_at, finalized_at);
+        let after = row(&ctx, &event).await;
+        assert_eq!(
+            (
+                after.registration_closes_at,
+                after.speaker_application_closes_at
+            ),
+            closes_before
+        );
+        assert_counters(&ctx).await;
+    })
+    .await;
+}
+
+/// Admin revoke of one `registered` attendee frees exactly one seat and promotes nobody: the
+/// pending applicants stay `pending`, no review is recorded for them and no promotion e-mail exists.
+#[tokio::test]
+#[serial]
+async fn revoke_frees_exactly_one_seat_and_promotes_nobody() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, admin_token) = admin(&request, &ctx, "revoke-one-adm@example.com").await;
+        let event = published(&ctx, &[("capacity", "1")]).await;
+        let (_, holder_token) = user(&request, &ctx, "revoke-one-holder@example.com").await;
+        let holder = apply(&request, &holder_token, &event).await;
+        let holder_id = holder.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            approve(&request, &admin_token, &holder_id, json!({}))
+                .await
+                .status,
+            200
+        );
+        let mut pending = Vec::new();
+        for n in 0..3 {
+            let (_, token) = user(
+                &request,
+                &ctx,
+                &format!("revoke-one-pending-{n}@example.com"),
+            )
+            .await;
+            let r = apply(&request, &token, &event).await;
+            assert_eq!(r.status, 201, "{}", r.raw);
+            pending.push(r.body["id"].as_str().unwrap().to_string());
+        }
+        assert_eq!(registered_count(&ctx, &event).await, 1);
+        let reviewed_sql = format!(
+            "SELECT count(*) FROM outbox_events o JOIN attendee_applications a ON a.id = o.aggregate_id              JOIN event_participations p ON p.id = a.participation_id JOIN events e ON e.id = p.event_id              WHERE o.event_type = 'attendee_application.reviewed' AND e.pid = '{event}'::uuid"
+        );
+        let reviewed_before = scalar(&ctx, &reviewed_sql).await;
+
+        let revoke = reply(
+            request
+                .post(&format!("/api/v1/admin/registrations/{holder_id}/revoke"))
+                .authorization_bearer(&admin_token)
+                .json(&json!({"review_note": "The event plan changed"}))
+                .await,
+        )
+        .await;
+        assert_eq!(revoke.status, 200, "{}", revoke.raw);
+
+        assert_eq!(
+            registered_count(&ctx, &event).await,
+            0,
+            "exactly one seat freed"
+        );
+        assert_eq!(participation(&ctx, &holder_id).await.status, "rejected");
+        for id in &pending {
+            assert_eq!(
+                participation(&ctx, id).await.status,
+                "pending",
+                "nobody is promoted"
+            );
+        }
+        assert_eq!(outbox_count(&ctx, "waitlist.promoted").await, 0);
+        assert_eq!(scalar(&ctx, &reviewed_sql).await, reviewed_before);
+        assert_counters(&ctx).await;
+    })
+    .await;
+}
+
+/// Task 5: manual add from a masked `rejected` row creates a new row and suppresses the stale
+/// rejection notice; from a `cancelled` row it creates a fresh `registered` row; it is refused
+/// (`409 already_speaker`) for an approved speaker; and a later finalize never e-mails the person.
+#[tokio::test]
+#[serial]
+async fn cr_a16_manual_add_from_rejected_cancelled_and_approved_speaker() {
+    request::<App, _, _>(|request, ctx| async move {
+        let (_, admin_token) = admin(&request, &ctx, "crs-a16-admin@example.com").await;
+        let event = published(&ctx, &[("capacity", "10")]).await;
+        let event_id = row(&ctx, &event).await.id;
+        let add = |user_pid: Uuid| {
+            let request = &request;
+            let admin_token = admin_token.clone();
+            let event = event.clone();
+            async move {
+                reply(
+                    request
+                        .post(&format!("/api/v1/admin/events/{event}/attendees"))
+                        .authorization_bearer(&admin_token)
+                        .json(&json!({"user_id": user_pid.to_string()}))
+                        .await,
+                )
+                .await
+            }
+        };
+        let pid_of = |id: i64| {
+            let ctx = ctx.clone();
+            async move {
+                event_platform::models::_entities::users::Entity::find_by_id(id)
+                    .one(&ctx.db)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .pid
+            }
+        };
+
+        // Rejected (never notified) then manually added.
+        let (rejected_id, rejected_token) =
+            user(&request, &ctx, "crs-a16-rejected@example.com").await;
+        let applied = apply(&request, &rejected_token, &event).await;
+        let old_row = applied.body["id"].as_str().unwrap().to_string();
+        assert_eq!(reject(&request, &admin_token, &old_row).await.status, 200);
+        let added = add(pid_of(rejected_id).await).await;
+        assert_eq!(added.status, 200, "{}", added.raw);
+        let new_row = added.body["registration_id"].as_str().unwrap().to_string();
+        assert_ne!(new_row, old_row, "a new row is created");
+        assert_eq!(participation(&ctx, &new_row).await.status, "registered");
+        assert_eq!(participation(&ctx, &old_row).await.status, "rejected");
+        let old_part = participation(&ctx, &old_row).await;
+        assert!(
+            application_of(&ctx, old_part.id)
+                .await
+                .rejection_notified_at
+                .is_some(),
+            "the stale rejection notice is suppressed"
+        );
+
+        // Cancelled then manually added.
+        let (cancelled_id, cancelled_token) =
+            user(&request, &ctx, "crs-a16-cancelled@example.com").await;
+        let applied = apply(&request, &cancelled_token, &event).await;
+        let cancelled_row = applied.body["id"].as_str().unwrap().to_string();
+        assert_eq!(
+            cancel(&request, &cancelled_token, &cancelled_row, json!({}))
+                .await
+                .status,
+            200
+        );
+        let added = add(pid_of(cancelled_id).await).await;
+        assert_eq!(added.status, 200, "{}", added.raw);
+        assert_ne!(
+            added.body["registration_id"].as_str().unwrap(),
+            cancelled_row
+        );
+        assert_eq!(
+            participation(&ctx, added.body["registration_id"].as_str().unwrap())
+                .await
+                .status,
+            "registered"
+        );
+
+        // Approved speaker row blocks the manual add.
+        let (speaker_id, _) = user(&request, &ctx, "crs-a16-speaker@example.com").await;
+        execute(
+            &ctx,
+            &registration_insert_sql(
+                event_id,
+                speaker_id,
+                &[
+                    ("participation_type", "'speaker'"),
+                    ("status", "'approved'"),
+                ],
+            ),
+            vec![],
+        )
+        .await;
+        let refused = add(pid_of(speaker_id).await).await;
+        assert_eq!(refused.status, 409, "{}", refused.raw);
+        assert_eq!(refused.code(), "already_speaker");
+        assert_eq!(registered_count(&ctx, &event).await, 2);
+
+        // Finalize never sends the re-admitted person the old rejection e-mail.
+        let finalize = reply(
+            request
+                .post(&format!("/api/v1/admin/events/{event}/finalize"))
+                .authorization_bearer(&admin_token)
+                .json(&json!({"reject_all_pending": false}))
+                .await,
+        )
+        .await;
+        assert_eq!(finalize.status, 200, "{}", finalize.raw);
+        assert_eq!(finalize.body["notified_count"], 0);
+        assert_counters(&ctx).await;
     })
     .await;
 }

@@ -8,13 +8,10 @@ pub mod event_banner_cleanup;
 pub mod ops_report;
 pub mod outbox_sweep;
 pub mod purge_history;
-pub mod stalled_pending_alert;
 pub mod submission_file_cleanup;
 
 pub mod backfill_event_tickets;
 
 pub mod enqueue_event_reminders;
-
-pub mod reconcile_waitlist;
 
 pub mod enqueue_finalize_reminders;

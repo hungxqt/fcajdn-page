@@ -136,12 +136,6 @@ export function SubmissionReviewPanels({
               Move the proposal to <strong>Changes requested</strong> so the applicant can update the content
               or slides and resubmit for review before the event starts.
             </p>
-            {submission.attendee_fallback?.intent_status === 'requested' ? (
-              <Alert tone="info" className="mb-3">
-                The applicant's attendee fallback request is kept while they make
-                changes.
-              </Alert>
-            ) : null}
             <TextareaField
               id="request-changes-note"
               label="Requested changes"
@@ -173,13 +167,6 @@ export function SubmissionReviewPanels({
           <p className="text-sm text-muted">
             Give a clear reason so the applicant understands the review feedback.
           </p>
-          {submission.attendee_fallback?.intent_status === 'requested' ? (
-            <Alert tone="info" className="mb-3">
-              The applicant requested an attendee fallback. If you reject, the system creates an attendance application pending
-              review (or adds it to the waitlist if the event is full). That application still needs
-              separate approval.
-            </Alert>
-          ) : null}
           <TextareaField
             id="reject-note"
             label="Rejection reason"

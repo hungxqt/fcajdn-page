@@ -147,7 +147,6 @@ async fn owner_attendee_and_speaker_ticket_contract_and_submission_participation
             [
                 "admin_share_slides_approved",
                 "attendee_application_result",
-                "attendee_fallback",
                 "can_edit",
                 "can_manage_files",
                 "display_order",

@@ -4,7 +4,7 @@
 //! - `API-94`: `DELETE /api/v1/me/email-change`
 //! - `API-95`: `POST /api/v1/me/deactivate`
 //! - Deactivated status enforcement across auth (`API-02`), extractor (`API-11`),
-//!   admin user actions (`API-43`, `API-45`, `API-46`, `API-49`, `API-57`), waitlist (`API-66`),
+//!   admin user actions (`API-43`, `API-45`, `API-46`, `API-49`, `API-57`),
 //!   no automatic promotion after an attendee cancellation, speaker withdrawal, avatar retirement,
 //!   and notification preference opt-out.
 
@@ -14,8 +14,8 @@ use event_platform::{
     authz::AccountStatus,
     models::{
         _entities::{
-            account_verification_audits, attendee_applications, event_participations,
-            notification_preferences, speaker_submissions, user_avatars,
+            account_verification_audits, event_participations, notification_preferences,
+            speaker_submissions, user_avatars,
         },
         account_verification_audits::{EventKind, VerificationSource},
     },
@@ -526,13 +526,6 @@ async fn api90_deactivate_enforces_last_admin_clears_state_and_blocks_auth_and_a
             .unwrap()
             .unwrap();
         assert_eq!(waiter2_part.status, "pending");
-        let waiter2_app = attendee_applications::Entity::find()
-            .filter(attendee_applications::Column::ParticipationId.eq(waiter2_part.id))
-            .one(&ctx.db)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(waiter2_app.promoted_at.is_none());
 
         // Event 2 & Event 3: Alice's speaker participations are withdrawn; approved speaker count decrements.
         let alice_ev2_part = event_participations::Entity::find()

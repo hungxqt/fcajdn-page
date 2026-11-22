@@ -54,7 +54,7 @@ use super::{
 use crate::support::{
     create_admin, create_user, email_notification_insert_sql,
     fake_smtp::{FakeSmtp, ReceivedMessage, Reply},
-    insert_event, log_capture, preference_insert_sql, row, TEST_PASSWORD,
+    insert_event, log_capture, preference_insert_sql, registration_insert_sql, row, TEST_PASSWORD,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -686,6 +686,115 @@ async fn render_error_is_permanent() {
         assert_eq!(after.status, "failed");
         assert_eq!(after.last_error_code.as_deref(), Some("render_error"));
         assert!(after.lease_token.is_none());
+        assert!(env.smtp.messages().is_empty());
+    })
+    .await;
+}
+
+/// Prepare an admin recipient and a `pending` finalize-reminder row for an event whose
+/// registration window has closed and that is not finalized yet.
+async fn finalize_reminder_row(env: &Env, tag: &str, with_pending_attendee: bool) -> Rcpt {
+    sql(
+        &env.ctx,
+        &format!(
+            "UPDATE events SET registration_opens_at = now() - interval '3 days', \
+             registration_closes_at = now() - interval '1 hour', finalized_at = NULL \
+             WHERE id = {}",
+            env.event_id
+        ),
+    )
+    .await;
+    let dedupe = format!("'admin.finalize_reminder:{}:{tag}'", env.event_id);
+    let r = rcpt(
+        env,
+        tag,
+        &[
+            ("notification_type", "'admin_finalize_reminder'"),
+            ("dedupe_key", dedupe.as_str()),
+        ],
+    )
+    .await;
+    sql(
+        &env.ctx,
+        &format!(
+            "UPDATE users SET role = 'admin', email_ownership_verified_at = now() WHERE id = {}",
+            r.user_id
+        ),
+    )
+    .await;
+    if with_pending_attendee {
+        let applicant = create_user(
+            &env.ctx,
+            &format!("{tag}-applicant@rcpt.test"),
+            TEST_PASSWORD,
+            true,
+        )
+        .await;
+        sql(
+            &env.ctx,
+            &registration_insert_sql(env.event_id, applicant.id, &[("status", "'pending'")]),
+        )
+        .await;
+    }
+    r
+}
+
+#[tokio::test]
+#[serial]
+async fn the_admin_finalize_reminder_is_sent_while_applications_are_pending() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = finalize_reminder_row(&env, "fin01", true).await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "sent", "{:?}", after.last_error);
+        let messages = env.smtp.messages();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].rcpt, vec![r.email.clone()]);
+        let body = messages[0].decoded_text();
+        assert!(!body.contains("unsubscribe"), "{body}");
+        assert!(!body.contains("online_url"), "{body}");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn the_admin_finalize_reminder_is_skipped_once_nothing_is_pending() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let r = finalize_reminder_row(&env, "fin02", false).await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "skipped");
+        assert_eq!(
+            after.skipped_reason.as_deref(),
+            Some("finalize_backlog_cleared")
+        );
+        assert!(env.smtp.messages().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+#[serial]
+async fn a_retired_notification_type_row_is_a_permanent_render_error() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let dedupe = format!("'waitlist_joined:{}'", env.event_id);
+        let r = rcpt(
+            &env,
+            "retired01",
+            &[
+                ("notification_type", "'waitlist_joined'"),
+                ("dedupe_key", dedupe.as_str()),
+            ],
+        )
+        .await;
+        run_worker(&env.ctx, r.id).await;
+        let after = email(&env.ctx, r.id).await;
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.last_error_code.as_deref(), Some("render_error"));
         assert!(env.smtp.messages().is_empty());
     })
     .await;
@@ -2652,6 +2761,26 @@ async fn v16_recheck_sends_when_policy_off_enforces_on_toggle_no_replay_and_fail
             "recheck_and_render must fail closed when policy table errors"
         );
         tx.rollback().await.unwrap();
+    })
+    .await;
+}
+
+/// Plan section 2.10: a queued job whose notification row no longer exists (a wiped event
+/// domain, a purged row) ends `Ok` without touching SMTP or any table.
+#[tokio::test]
+#[serial]
+async fn email_job_for_a_missing_notification_row_is_a_no_op() {
+    within(async {
+        let env = env(vec![Reply::Accept250]).await;
+        let before = int(&env.ctx, "SELECT count(*) FROM email_notifications").await;
+        run_worker(&env.ctx, 987_654_321).await;
+        run_worker(&env.ctx, 987_654_321).await;
+        assert_eq!(
+            int(&env.ctx, "SELECT count(*) FROM email_notifications").await,
+            before
+        );
+        assert!(env.smtp.messages().is_empty());
+        assert_eq!(env.smtp.connection_count(), 0);
     })
     .await;
 }

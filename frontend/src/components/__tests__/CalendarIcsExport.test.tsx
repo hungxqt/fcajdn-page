@@ -20,7 +20,6 @@ function makeEvent(status: 'draft' | 'published' | 'completed' | 'cancelled') {
     registered_count: 10,
     seats_remaining: 90,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: { enabled: false, closes_at: null, is_open: false },
     speaker_materials_closes_at: null,
     max_speakers: null,
@@ -211,21 +210,6 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
                 },
               },
               {
-                id: 'reg-wait',
-                status: 'waitlisted',
-                effective_status: 'waitlisted',
-                registered_at: null,
-                cancelled_at: null,
-                can_cancel_until: null,
-                event: {
-                  id: 'ev-wait',
-                  title: 'Waitlist Event',
-                  status: 'published',
-                  starts_at: '2026-12-27T02:00:00Z',
-                  ends_at: '2026-12-27T05:00:00Z',
-                },
-              },
-              {
                 id: 'reg-rej',
                 status: 'rejected',
                 effective_status: 'rejected',
@@ -375,8 +359,8 @@ describe('CalendarIcsExport UI (Feature 3)', () => {
     );
 
     expect(await screen.findByText('Confirmed Published Event')).toBeInTheDocument();
-    // Out of 6 attendee rows, ONLY reg-ok (published, upcoming) renders "Add to calendar"; the completed
-    // event is past (owner decision: no calendar button on past rows), and pending, waitlisted, rejected
+    // Out of 5 attendee rows, ONLY reg-ok (published, upcoming) renders "Add to calendar"; the completed
+    // event is past (owner decision: no calendar button on past rows), and pending, rejected
     // and cancelled rows never show it.
     const regIcsButtons = screen.getAllByRole('button', { name: /Add to calendar/i });
     expect(regIcsButtons).toHaveLength(1);

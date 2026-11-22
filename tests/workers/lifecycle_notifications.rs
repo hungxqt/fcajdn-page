@@ -359,7 +359,6 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
         let u_reg = create_user(&w.ctx, "c-reg@lc.test", TEST_PASSWORD, true).await;
         let u_app = create_user(&w.ctx, "c-app@lc.test", TEST_PASSWORD, true).await;
         let u_pend = create_user(&w.ctx, "c-pend@lc.test", TEST_PASSWORD, true).await;
-        let u_wait = create_user(&w.ctx, "c-wait@lc.test", TEST_PASSWORD, true).await;
         let u_canc = create_user(&w.ctx, "c-canc@lc.test", TEST_PASSWORD, true).await;
         let u_with = create_user(&w.ctx, "c-with@lc.test", TEST_PASSWORD, true).await;
         let u_rej = create_user(&w.ctx, "c-rej@lc.test", TEST_PASSWORD, true).await;
@@ -367,12 +366,11 @@ async fn event_cancelled_fans_out_across_batches_to_four_statuses_and_delivers_o
         seed_participation(&w, u_reg.id, "attendee", "registered").await;
         seed_participation(&w, u_app.id, "speaker", "approved").await;
         seed_participation(&w, u_pend.id, "attendee", "pending").await;
-        seed_participation(&w, u_wait.id, "attendee", "waitlisted").await;
         seed_participation(&w, u_canc.id, "attendee", "cancelled").await;
         seed_participation(&w, u_with.id, "speaker", "withdrawn").await;
         seed_participation(&w, u_rej.id, "attendee", "rejected").await;
         // A rejection not yet e-mailed (masked as pending for the applicant) still gets the
-        // cancellation mail; the waitlisted legacy row does not (T-09).
+        // cancellation mail (T-09).
         sql(
             &w.ctx,
             &format!(
@@ -448,13 +446,11 @@ async fn event_schedule_changed_fans_out_to_confirmed_only_and_skips_superseded_
         let u_reg = create_user(&w.ctx, "sc-reg@lc.test", TEST_PASSWORD, true).await;
         let u_app = create_user(&w.ctx, "sc-app@lc.test", TEST_PASSWORD, true).await;
         let u_pend = create_user(&w.ctx, "sc-pend@lc.test", TEST_PASSWORD, true).await;
-        let u_wait = create_user(&w.ctx, "sc-wait@lc.test", TEST_PASSWORD, true).await;
         let u_canc = create_user(&w.ctx, "sc-canc@lc.test", TEST_PASSWORD, true).await;
 
         seed_participation(&w, u_reg.id, "attendee", "registered").await;
         seed_participation(&w, u_app.id, "speaker", "approved").await;
         seed_participation(&w, u_pend.id, "attendee", "pending").await;
-        seed_participation(&w, u_wait.id, "attendee", "waitlisted").await;
         seed_participation(&w, u_canc.id, "attendee", "cancelled").await;
 
         let ev_uuid = Uuid::parse_str(&w.event_pid).unwrap();

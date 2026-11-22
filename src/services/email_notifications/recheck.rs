@@ -1,20 +1,15 @@
 use crate::{
     mailers::event_notifications::{
-        AdminFinalizeReminderMail, AdminStalledPendingAlertMail, AttendeeApplicationReceivedMail,
+        AdminFinalizeReminderMail, AttendeeApplicationReceivedMail,
         AttendeeApplicationReviewedMail, EventCancelledMail, EventNotificationMailer,
-        EventPublishedMail, EventReminderMail, EventScheduleChangedMail, ExtraSlotAllocatedMail,
-        SpeakerFallbackUnavailableMail, SpeakerSubmissionReceivedMail,
-        SpeakerSubmissionReviewedMail, SpeakerSubmissionRevisionRequestedMail,
-        SpeakerSubmissionRevokedMail, WaitlistJoinedMail, WaitlistPromotedMail,
+        EventPublishedMail, EventReminderMail, EventScheduleChangedMail,
+        SpeakerSubmissionReceivedMail, SpeakerSubmissionReviewedMail,
+        SpeakerSubmissionRevisionRequestedMail, SpeakerSubmissionRevokedMail,
     },
-    models::{
-        attendee_applications::{self as attendee_app_model, SOURCE_TYPE_SPEAKER_FALLBACK},
-        email_notifications::{
-            parse_attendee_application_dedupe_key, parse_event_schedule_changed_dedupe_key,
-            parse_extra_slot_allocated_dedupe_key, parse_speaker_submission_dedupe_key,
-            parse_waitlist_dedupe_key, ApplicationDecision, EmailNotificationType,
-            SpeakerReviewDecision,
-        },
+    models::email_notifications::{
+        parse_attendee_application_dedupe_key, parse_event_schedule_changed_dedupe_key,
+        parse_speaker_submission_dedupe_key, ApplicationDecision, EmailNotificationType,
+        SpeakerReviewDecision,
     },
     services::{
         email_notifications::{stmt, Claimed},
@@ -42,13 +37,11 @@ pub const SKIP_EVENT_STATUS_CHANGED: &str = "event_status_changed";
 pub const SKIP_EVENT_ALREADY_STARTED: &str = "event_already_started";
 pub const SKIP_SUPERSEDED_SCHEDULE_REVISION: &str = "superseded_schedule_revision";
 pub const SKIP_PARTICIPATION_STATUS_CHANGED: &str = "participation_status_changed";
-pub const SKIP_ALLOCATION_STATUS_CHANGED: &str = "allocation_status_changed";
-pub const SKIP_STALLED_BACKLOG_CLEARED: &str = "stalled_backlog_cleared";
+pub const SKIP_FINALIZE_BACKLOG_CLEARED: &str = "finalize_backlog_cleared";
 pub const SKIP_USER_INACTIVE: &str = "user_inactive";
 pub const SKIP_EMAIL_OWNERSHIP_UNPROVEN: &str = "email_ownership_unproven";
 pub const SKIP_OPTED_OUT: &str = "opted_out";
 pub const SKIP_APPLICATION_STATUS_CHANGED: &str = "application_status_changed";
-pub const SKIP_FALLBACK_STATUS_CHANGED: &str = "fallback_status_changed";
 pub const SKIP_SUBMISSION_STATUS_CHANGED: &str = "submission_status_changed";
 
 fn resolve_application_target(
@@ -61,9 +54,6 @@ fn resolve_application_target(
     if let Some(parsed) = parse_attendee_application_dedupe_key(notif_type.as_str(), dedupe_key) {
         return Some(parsed);
     }
-    if let Some(id) = parse_waitlist_dedupe_key(notif_type.as_str(), dedupe_key) {
-        return Some((id, None));
-    }
     let Some(app_id) = outbox_aggregate_id else {
         tracing::error!(
             email_notification_id = claimed_id,
@@ -74,10 +64,7 @@ fn resolve_application_target(
     };
     let decision = match notif_type {
         EmailNotificationType::AttendeeApplicationReceived
-        | EmailNotificationType::WaitlistJoined
-        | EmailNotificationType::WaitlistPromoted
-        | EmailNotificationType::AttendeeRegistrationRevoked
-        | EmailNotificationType::SpeakerFallbackUnavailable => None,
+        | EmailNotificationType::AttendeeRegistrationRevoked => None,
         EmailNotificationType::AttendeeApplicationReviewed => {
             let Some(dec) = outbox_decision.and_then(|d| d.parse::<ApplicationDecision>().ok())
             else {
@@ -98,8 +85,6 @@ fn resolve_application_target(
         | EmailNotificationType::EventCancelled
         | EmailNotificationType::EventScheduleChanged
         | EmailNotificationType::EventReminder24h
-        | EmailNotificationType::ExtraSlotAllocated
-        | EmailNotificationType::AdminStalledPendingAlert
         | EmailNotificationType::AdminFinalizeReminder => None,
     };
     Some((app_id, decision))
@@ -203,12 +188,10 @@ async fn check_application_status<C: ConnectionTrait>(
     row_user_id: i64,
     row_event_id: Option<i64>,
     expected_status: &str,
-    require_promoted: bool,
-) -> Result<Result<String, Prepared>, DbErr> {
+) -> Result<Result<(), Prepared>, DbErr> {
     let app_row = db
         .query_one_raw(stmt(
-            r"SELECT p.user_id, p.event_id, p.status, a.source_type, a.rejection_notified_at,
-       (a.promoted_at IS NOT NULL) AS promoted,
+            r"SELECT p.user_id, p.event_id, p.status, a.rejection_notified_at,
        EXISTS (SELECT 1 FROM event_participations live
                 WHERE live.event_id = p.event_id AND live.user_id = p.user_id
                   AND live.participation_type = 'attendee' AND live.status = 'registered') AS readmitted
@@ -237,8 +220,7 @@ async fn check_application_status<C: ConnectionTrait>(
         return Ok(Err(Prepared::Permanent("render_error")));
     }
     let current_status: String = app_row.try_get("", "status")?;
-    let promoted: bool = app_row.try_get("", "promoted")?;
-    if current_status != expected_status || (require_promoted && !promoted) {
+    if current_status != expected_status {
         return Ok(Err(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED)));
     }
     if expected_status == "rejected"
@@ -249,58 +231,7 @@ async fn check_application_status<C: ConnectionTrait>(
     {
         return Ok(Err(Prepared::Skip(SKIP_APPLICATION_STATUS_CHANGED)));
     }
-    Ok(Ok(app_row.try_get("", "source_type")?))
-}
-
-struct FallbackTarget {
-    pub outcome_reason: String,
-    pub submission_pid: Uuid,
-}
-
-async fn check_fallback_status<C: ConnectionTrait>(
-    db: &C,
-    claimed_id: i64,
-    fallback_id: i64,
-    row_user_id: i64,
-    row_event_id: Option<i64>,
-) -> Result<Result<FallbackTarget, Prepared>, DbErr> {
-    let fb_row = db
-        .query_one_raw(stmt(
-            r"SELECT p.user_id, p.event_id, f.intent_status, f.outcome_reason, s.pid AS submission_pid
-  FROM speaker_submission_fallbacks f
-  JOIN speaker_submissions s ON s.id = f.submission_id
-  JOIN event_participations p ON p.id = s.participation_id
- WHERE f.id = $1::bigint",
-            vec![fallback_id.into()],
-        ))
-        .await?;
-    let Some(fb_row) = fb_row else {
-        tracing::error!(
-            email_notification_id = claimed_id,
-            error_code = "render_error",
-            "speaker fallback not found during recheck"
-        );
-        return Ok(Err(Prepared::Permanent("render_error")));
-    };
-    let p_user_id: i64 = fb_row.try_get("", "user_id")?;
-    let p_event_id: i64 = fb_row.try_get("", "event_id")?;
-    if p_user_id != row_user_id || row_event_id != Some(p_event_id) {
-        tracing::error!(
-            email_notification_id = claimed_id,
-            error_code = "render_error",
-            "speaker fallback user/event mismatch"
-        );
-        return Ok(Err(Prepared::Permanent("render_error")));
-    }
-    let intent_status: String = fb_row.try_get("", "intent_status")?;
-    let outcome_reason: Option<String> = fb_row.try_get("", "outcome_reason")?;
-    let (true, Some(outcome_reason)) = (intent_status == "unavailable", outcome_reason) else {
-        return Ok(Err(Prepared::Skip(SKIP_FALLBACK_STATUS_CHANGED)));
-    };
-    Ok(Ok(FallbackTarget {
-        outcome_reason,
-        submission_pid: fb_row.try_get("", "submission_pid")?,
-    }))
+    Ok(Ok(()))
 }
 
 pub async fn recheck_and_render<C: ConnectionTrait>(
@@ -358,7 +289,6 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
 
     let event_status: Option<String> = r.try_get("", "event_status")?;
     match notif_type {
-        EmailNotificationType::SpeakerFallbackUnavailable => {}
         EmailNotificationType::EventCancelled => {
             if event_status.as_deref() != Some("cancelled") {
                 return Ok(Prepared::Skip(SKIP_EVENT_STATUS_CHANGED));
@@ -428,9 +358,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
         }
         EmailNotificationType::AttendeeApplicationReceived
         | EmailNotificationType::AttendeeApplicationReviewed
-        | EmailNotificationType::AttendeeRegistrationRevoked
-        | EmailNotificationType::WaitlistJoined
-        | EmailNotificationType::WaitlistPromoted => {
+        | EmailNotificationType::AttendeeRegistrationRevoked => {
             let dedupe_key: String = r.try_get("", "dedupe_key")?;
             let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
             let outbox_decision: Option<String> = r.try_get("", "outbox_decision")?;
@@ -450,56 +378,27 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                     dec.expected_participation_status()
                 }
                 (EmailNotificationType::AttendeeRegistrationRevoked, None) => "rejected",
-                (EmailNotificationType::WaitlistJoined, None) => "waitlisted",
-                (EmailNotificationType::WaitlistPromoted, None) => "pending",
                 _ => return Ok(Prepared::Permanent("render_error")),
             };
 
-            let source_type = match check_application_status(
+            if let Err(skip_or_perm) = check_application_status(
                 db,
                 claimed.id,
                 application_id,
                 row_user_id,
                 row_event_id,
                 expected_status,
-                notif_type == EmailNotificationType::WaitlistPromoted,
             )
             .await?
             {
-                Ok(source_type) => source_type,
-                Err(skip_or_perm) => return Ok(skip_or_perm),
-            };
-            let fallback_source = source_type == SOURCE_TYPE_SPEAKER_FALLBACK;
+                return Ok(skip_or_perm);
+            }
 
             match (notif_type, decision_opt) {
                 (EmailNotificationType::AttendeeApplicationReceived, None) => {
                     EventNotificationMailer::build_attendee_application_received(
                         settings,
                         &AttendeeApplicationReceivedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            fallback_source,
-                        },
-                    )
-                }
-                (EmailNotificationType::WaitlistJoined, None) => {
-                    EventNotificationMailer::build_waitlist_joined(
-                        settings,
-                        &WaitlistJoinedMail {
-                            to: &user_email,
-                            recipient_name: &user_name,
-                            email_pid: claimed.pid,
-                            event_title: &event_title,
-                            fallback_source,
-                        },
-                    )
-                }
-                (EmailNotificationType::WaitlistPromoted, None) => {
-                    EventNotificationMailer::build_waitlist_promoted(
-                        settings,
-                        &WaitlistPromotedMail {
                             to: &user_email,
                             recipient_name: &user_name,
                             email_pid: claimed.pid,
@@ -527,44 +426,11 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                             recipient_name: &user_name,
                             email_pid: claimed.pid,
                             event_title: &event_title,
-                            fallback_source: false,
                         },
                     )
                 }
                 _ => return Ok(Prepared::Permanent("render_error")),
             }
-        }
-        EmailNotificationType::SpeakerFallbackUnavailable => {
-            let dedupe_key: String = r.try_get("", "dedupe_key")?;
-            let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
-            let Some(fallback_id) = parse_waitlist_dedupe_key(&notification_type_str, &dedupe_key)
-                .or(outbox_aggregate_id)
-            else {
-                tracing::error!(
-                    email_notification_id = claimed.id,
-                    error_code = "render_error",
-                    "fallback email missing fallback_id in dedupe_key and outbox_events"
-                );
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let target =
-                match check_fallback_status(db, claimed.id, fallback_id, row_user_id, row_event_id)
-                    .await?
-                {
-                    Ok(target) => target,
-                    Err(skip_or_perm) => return Ok(skip_or_perm),
-                };
-            EventNotificationMailer::build_speaker_fallback_unavailable(
-                settings,
-                &SpeakerFallbackUnavailableMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_title: &event_title,
-                    outcome_reason: &target.outcome_reason,
-                    submission_pid: target.submission_pid,
-                },
-            )
         }
         EmailNotificationType::SpeakerSubmissionReceived
         | EmailNotificationType::SpeakerSubmissionReviewed
@@ -793,89 +659,6 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 },
             )
         }
-        EmailNotificationType::ExtraSlotAllocated => {
-            if event_already_started {
-                return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
-            }
-            let dedupe_key: String = r.try_get("", "dedupe_key")?;
-            let outbox_aggregate_id: Option<i64> = r.try_get("", "outbox_aggregate_id")?;
-            let Some(allocation_id) =
-                parse_extra_slot_allocated_dedupe_key(&dedupe_key).or(outbox_aggregate_id)
-            else {
-                tracing::error!(
-                    email_notification_id = claimed.id,
-                    error_code = "render_error",
-                    "extra slot email missing allocation_id in dedupe_key"
-                );
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            match check_extra_slot_allocation_status(
-                db,
-                claimed.id,
-                allocation_id,
-                row_user_id,
-                row_event_id,
-            )
-            .await?
-            {
-                Ok(()) => {}
-                Err(skip_or_perm) => return Ok(skip_or_perm),
-            }
-            EventNotificationMailer::build_extra_slot_allocated(
-                settings,
-                &ExtraSlotAllocatedMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_title: &event_title,
-                },
-            )
-        }
-        EmailNotificationType::AdminStalledPendingAlert => {
-            if user_role != "admin" {
-                return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
-            }
-            if event_already_started {
-                return Ok(Prepared::Skip(SKIP_EVENT_ALREADY_STARTED));
-            }
-            let (Some(event_id), Some(event_pid), Some(starts_at), Some(timezone)) = (
-                row_event_id,
-                r.try_get::<Option<Uuid>>("", "event_pid")?,
-                r.try_get::<Option<sea_orm::prelude::DateTimeWithTimeZone>>("", "event_starts_at")?,
-                r.try_get::<Option<String>>("", "event_timezone")?,
-            ) else {
-                return Ok(Prepared::Permanent("render_error"));
-            };
-            let stats_map = attendee_app_model::Model::stalled_pending_stats_by_event_ids(
-                db,
-                &[event_id],
-                settings.waitlist.pending_review_threshold_hours,
-            )
-            .await
-            .map_err(|err| DbErr::Custom(err.to_string()))?;
-            let Some(stats) = stats_map.get(&event_id) else {
-                return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
-            };
-            if stats.stalled_pending_count <= 0 {
-                return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
-            }
-            let oldest_pending_hours =
-                (stats.oldest_pending_age_seconds.unwrap_or(0) / 3600).max(1);
-            EventNotificationMailer::build_admin_stalled_pending_alert(
-                settings,
-                &AdminStalledPendingAlertMail {
-                    to: &user_email,
-                    recipient_name: &user_name,
-                    email_pid: claimed.pid,
-                    event_pid,
-                    event_title: &event_title,
-                    starts_at,
-                    timezone: &timezone,
-                    stalled_pending_count: stats.stalled_pending_count,
-                    oldest_pending_hours,
-                },
-            )
-        }
         EmailNotificationType::AdminFinalizeReminder => {
             if user_role != "admin" {
                 return Ok(Prepared::Skip(SKIP_USER_INACTIVE));
@@ -891,7 +674,7 @@ pub async fn recheck_and_render<C: ConnectionTrait>(
                 .transpose()?
                 .unwrap_or(0);
             if pending_count == 0 {
-                return Ok(Prepared::Skip(SKIP_STALLED_BACKLOG_CLEARED));
+                return Ok(Prepared::Skip(SKIP_FINALIZE_BACKLOG_CLEARED));
             }
             EventNotificationMailer::build_admin_finalize_reminder(
                 settings,
@@ -944,47 +727,4 @@ async fn has_confirmed_participation<C: ConnectionTrait>(
         ))
         .await?;
     Ok(row.is_some())
-}
-
-async fn check_extra_slot_allocation_status<C: ConnectionTrait>(
-    db: &C,
-    claimed_id: i64,
-    allocation_id: i64,
-    row_user_id: i64,
-    row_event_id: Option<i64>,
-) -> Result<Result<(), Prepared>, DbErr> {
-    let row = db
-        .query_one_raw(stmt(
-            r"SELECT esa.beneficiary_user_id, esa.event_id, esa.status AS alloc_status,
-       p.status AS part_status
-  FROM event_extra_slot_allocations esa
-  JOIN event_participations p ON p.id = esa.participation_id
- WHERE esa.id = $1::bigint",
-            vec![allocation_id.into()],
-        ))
-        .await?;
-    let Some(r) = row else {
-        tracing::error!(
-            email_notification_id = claimed_id,
-            error_code = "render_error",
-            "extra slot allocation not found during recheck"
-        );
-        return Ok(Err(Prepared::Permanent("render_error")));
-    };
-    let ben_uid: i64 = r.try_get("", "beneficiary_user_id")?;
-    let ev_id: i64 = r.try_get("", "event_id")?;
-    if ben_uid != row_user_id || row_event_id != Some(ev_id) {
-        tracing::error!(
-            email_notification_id = claimed_id,
-            error_code = "render_error",
-            "extra slot allocation user/event mismatch"
-        );
-        return Ok(Err(Prepared::Permanent("render_error")));
-    }
-    let alloc_status: String = r.try_get("", "alloc_status")?;
-    let part_status: String = r.try_get("", "part_status")?;
-    if alloc_status != "allocated" || part_status != "pending" {
-        return Ok(Err(Prepared::Skip(SKIP_ALLOCATION_STATUS_CHANGED)));
-    }
-    Ok(Ok(()))
 }

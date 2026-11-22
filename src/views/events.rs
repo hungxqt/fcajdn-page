@@ -7,12 +7,9 @@ use uuid::Uuid;
 
 use crate::{
     authz::policies,
-    models::{
-        _entities::{event_banners, events},
-        event_capacity_audits::CapacityAuditWithActor,
-    },
-    services::events::{AdminEventCounts, AdminEventRow, EventCapacityBreakdown},
-    views::{common::rfc3339, speaker_submissions::ReviewerView},
+    models::_entities::{event_banners, events},
+    services::events::{AdminEventCounts, AdminEventRow},
+    views::common::rfc3339,
 };
 
 /// Public metadata for an active event cover banner (`API-14`, `API-15`, `API-30..32`, `API-89..90`,
@@ -74,7 +71,6 @@ pub struct RegistrationWindowView {
 fn build_registration_window(
     event: &events::Model,
     now: chrono::DateTime<Utc>,
-    _waitlist_available: bool,
 ) -> RegistrationWindowView {
     let deadline = event
         .registration_closes_at
@@ -115,8 +111,6 @@ pub struct ViewerParticipationView {
     pub effective_status: String,
     pub registration_id: Option<Uuid>,
     pub submission_id: Option<Uuid>,
-    /// 1-based FIFO position for the viewer's own `waitlisted` row, otherwise `null` (v1.7).
-    pub waitlist_position: Option<i64>,
 }
 
 /// The viewer's attendee and speaker participations for one event (they are independent, `INV-03`).
@@ -174,7 +168,6 @@ pub struct EventView {
     pub registration_opens_at: Option<String>,
     pub registration_closes_at: Option<String>,
     pub registration_window: RegistrationWindowView,
-    pub cancellation_deadline: Option<String>,
     pub speaker_application_window: SpeakerApplicationWindowView,
     pub speaker_materials_closes_at: Option<String>,
     pub max_speakers: Option<i32>,
@@ -196,14 +189,12 @@ impl EventView {
         viewer_is_admin: bool,
         viewer_participations: ViewerParticipations,
         is_guest: bool,
-        waitlist_available: bool,
-        _can_join_waitlist: bool,
     ) -> Self {
         let show_online_url =
             policies::can_view_online_url_any(viewer_is_admin, &viewer_participations.pairs());
 
         let now = Utc::now();
-        let registration_window = build_registration_window(event, now, waitlist_available);
+        let registration_window = build_registration_window(event, now);
         let speaker_application_window = build_speaker_application_window(event, now);
 
         let viewer = if is_guest {
@@ -233,12 +224,12 @@ impl EventView {
                 online_url: event.online_url.clone().filter(|_| show_online_url),
             },
             capacity: event.capacity,
-            registered_count: viewer_is_admin.then_some(event.general_registered_count),
+            registered_count: viewer_is_admin.then_some(event.registered_count),
             registration_opens_at: event.registration_opens_at.map(rfc3339),
-            seats_remaining: viewer_is_admin.then_some(event.general_seats_remaining()),
+            seats_remaining: viewer_is_admin
+                .then_some((event.capacity - event.registered_count).max(0)),
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             registration_window,
-            cancellation_deadline: event.cancellation_deadline.map(rfc3339),
             speaker_application_window,
             speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
             max_speakers: event.max_speakers,
@@ -286,7 +277,6 @@ pub struct EventSummaryView {
     pub registration_opens_at: Option<String>,
     pub registration_closes_at: Option<String>,
     pub registration_window: RegistrationWindowView,
-    pub cancellation_deadline: Option<String>,
     pub speaker_application_window: SpeakerApplicationWindowView,
     pub speaker_materials_closes_at: Option<String>,
     pub max_speakers: Option<i32>,
@@ -302,9 +292,9 @@ pub struct EventSummaryView {
 
 impl EventSummaryView {
     #[must_use]
-    pub fn new(event: &events::Model, waitlist_available: bool) -> Self {
+    pub fn new(event: &events::Model) -> Self {
         let now = Utc::now();
-        let registration_window = build_registration_window(event, now, waitlist_available);
+        let registration_window = build_registration_window(event, now);
         let speaker_application_window = build_speaker_application_window(event, now);
 
         Self {
@@ -326,7 +316,6 @@ impl EventSummaryView {
             seats_remaining: None,
             registration_closes_at: event.registration_closes_at.map(rfc3339),
             registration_window,
-            cancellation_deadline: event.cancellation_deadline.map(rfc3339),
             speaker_application_window,
             speaker_materials_closes_at: event.speaker_materials_closes_at.map(rfc3339),
             max_speakers: event.max_speakers,
@@ -339,6 +328,15 @@ impl EventSummaryView {
             created_at: rfc3339(event.created_at),
             updated_at: rfc3339(event.updated_at),
         }
+    }
+
+    /// Fill the real `registered_count` and `seats_remaining` for an Admin list item; public list
+    /// items keep them `null` (`INV-10`).
+    #[must_use]
+    pub fn with_admin_counts(mut self, event: &events::Model) -> Self {
+        self.registered_count = Some(event.registered_count);
+        self.seats_remaining = Some((event.capacity - event.registered_count).max(0));
+        self
     }
 
     /// Attach an active `event_banners::Model` (if any) to this `EventSummaryView`.
@@ -356,70 +354,34 @@ impl EventSummaryView {
     }
 }
 
-/// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`, design 8.24.2): `EventView` plus
-/// two-ledger capacity figures, queue health counts, `pending_application_count` and
-/// `waitlisted_count` (never exposed on public `EventView` per design 8.5.1 & 8.24.1). The
-/// embedded `viewer.can_join_waitlist` is always `false`: the admin views are not a join decision
-/// surface.
+/// Admin detail view (`API-31`, `API-32`, `API-34`, `API-35`): `EventView` (with the real
+/// `registered_count`) plus the room limit and pending-queue counts.
 #[derive(Debug, Serialize)]
 pub struct AdminEventView {
     #[serde(flatten)]
     pub event: EventView,
-    pub venue_capacity_limit: Option<i32>,
-    pub general_registered_count: i32,
-    pub extra_registered_count: i32,
-    pub total_registered_count: i32,
-    pub allocated_extra_count: i32,
-    pub active_allocated_extra_count: i32,
-    pub effective_capacity: i32,
-    pub eligible_general_pending_count: i64,
-    pub stalled_pending_count: i64,
+    pub venue_capacity_limit: i32,
     pub pending_application_count: i64,
-    pub waitlisted_count: i64,
+    pub finalized_at: Option<String>,
 }
 
 impl AdminEventView {
     #[must_use]
     pub fn from_counts(event: &events::Model, counts: AdminEventCounts) -> Self {
-        let now = Utc::now();
         Self {
-            event: EventView::new(
-                event,
-                true,
-                ViewerParticipations::default(),
-                false,
-                counts.waitlist_available,
-                false,
-            ),
-            venue_capacity_limit: Some(event.venue_capacity_limit),
-            general_registered_count: event.general_registered_count,
-            extra_registered_count: event.extra_registered_count,
-            total_registered_count: event.registered_count,
-            allocated_extra_count: event.allocated_extra_count,
-            active_allocated_extra_count: event.active_allocated_extra_count_at(now),
-            effective_capacity: event.effective_capacity_at(now),
-            eligible_general_pending_count: counts.eligible_general_pending_count,
-            stalled_pending_count: counts.stalled_pending_count,
+            event: EventView::new(event, true, ViewerParticipations::default(), false),
+            venue_capacity_limit: event.venue_capacity_limit,
             pending_application_count: counts.pending_application_count,
-            waitlisted_count: counts.waitlisted_count,
+            finalized_at: event.finalized_at.map(rfc3339),
         }
     }
 
     #[must_use]
-    pub fn new(
-        event: &events::Model,
-        pending_application_count: i64,
-        waitlisted_count: i64,
-        waitlist_available: bool,
-    ) -> Self {
+    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
         Self::from_counts(
             event,
             AdminEventCounts {
                 pending_application_count,
-                waitlisted_count,
-                waitlist_available,
-                eligible_general_pending_count: 0,
-                stalled_pending_count: 0,
             },
         )
     }
@@ -438,66 +400,34 @@ impl AdminEventView {
     }
 }
 
-/// Admin list item (`API-30`, design 8.24.2): `EventSummaryView` plus two-ledger capacity figures,
-/// queue health counts, `pending_application_count` and `waitlisted_count`.
+/// Admin list item (`API-30`): `EventSummaryView` plus the room limit and pending-queue counts.
 #[derive(Debug, Serialize)]
 pub struct AdminEventSummaryView {
     #[serde(flatten)]
     pub event: EventSummaryView,
-    pub venue_capacity_limit: Option<i32>,
-    pub general_registered_count: i32,
-    pub extra_registered_count: i32,
-    pub total_registered_count: i32,
-    pub allocated_extra_count: i32,
-    pub active_allocated_extra_count: i32,
-    pub effective_capacity: i32,
-    pub eligible_general_pending_count: i64,
-    pub stalled_pending_count: i64,
+    pub venue_capacity_limit: i32,
     pub pending_application_count: i64,
-    pub waitlisted_count: i64,
+    pub finalized_at: Option<String>,
 }
 
 impl AdminEventSummaryView {
     #[must_use]
     pub fn from_row(row: &AdminEventRow) -> Self {
-        let now = Utc::now();
         Self {
-            event: EventSummaryView::new(&row.event, row.waitlist_available),
-            venue_capacity_limit: Some(row.event.venue_capacity_limit),
-            general_registered_count: row.event.general_registered_count,
-            extra_registered_count: row.event.extra_registered_count,
-            total_registered_count: row.event.registered_count,
-            allocated_extra_count: row.event.allocated_extra_count,
-            active_allocated_extra_count: row.event.active_allocated_extra_count_at(now),
-            effective_capacity: row.event.effective_capacity_at(now),
-            eligible_general_pending_count: row.eligible_general_pending_count,
-            stalled_pending_count: row.stalled_pending_count,
+            event: EventSummaryView::new(&row.event).with_admin_counts(&row.event),
+            venue_capacity_limit: row.event.venue_capacity_limit,
             pending_application_count: row.pending_application_count,
-            waitlisted_count: row.waitlisted_count,
+            finalized_at: row.event.finalized_at.map(rfc3339),
         }
     }
 
     #[must_use]
-    pub fn new(
-        event: &events::Model,
-        pending_application_count: i64,
-        waitlisted_count: i64,
-        waitlist_available: bool,
-    ) -> Self {
-        let now = Utc::now();
+    pub fn new(event: &events::Model, pending_application_count: i64) -> Self {
         Self {
-            event: EventSummaryView::new(event, waitlist_available),
-            venue_capacity_limit: Some(event.venue_capacity_limit),
-            general_registered_count: event.general_registered_count,
-            extra_registered_count: event.extra_registered_count,
-            total_registered_count: event.registered_count,
-            allocated_extra_count: event.allocated_extra_count,
-            active_allocated_extra_count: event.active_allocated_extra_count_at(now),
-            effective_capacity: event.effective_capacity_at(now),
-            eligible_general_pending_count: 0,
-            stalled_pending_count: 0,
+            event: EventSummaryView::new(event).with_admin_counts(event),
+            venue_capacity_limit: event.venue_capacity_limit,
             pending_application_count,
-            waitlisted_count,
+            finalized_at: event.finalized_at.map(rfc3339),
         }
     }
 
@@ -512,110 +442,5 @@ impl AdminEventSummaryView {
     #[must_use]
     pub fn with_active_banner(self, banner: Option<&event_banners::Model>) -> Self {
         self.with_banner(banner)
-    }
-}
-
-/// One append-only capacity adjustment audit entry (`API-84`, `API-85`, design 8.24.2).
-#[derive(Debug, Serialize)]
-pub struct EventCapacityAuditView {
-    pub id: Uuid,
-    pub actor: ReviewerView,
-    pub source_endpoint: String,
-    pub previous_capacity: i32,
-    pub new_capacity: i32,
-    pub previous_venue_limit: Option<i32>,
-    pub new_venue_limit: Option<i32>,
-    pub auto_promoted_count: i32,
-    pub reason: String,
-    pub created_at: String,
-}
-
-impl EventCapacityAuditView {
-    #[must_use]
-    pub fn from_record(item: &CapacityAuditWithActor) -> Self {
-        Self {
-            id: item.audit.pid,
-            actor: ReviewerView {
-                id: item.actor_pid,
-                name: item.actor_name.clone(),
-            },
-            source_endpoint: item.audit.source_endpoint.clone(),
-            previous_capacity: item.audit.previous_capacity,
-            new_capacity: item.audit.new_capacity,
-            previous_venue_limit: item.audit.previous_venue_limit,
-            new_venue_limit: item.audit.new_venue_limit,
-            auto_promoted_count: item.audit.auto_promoted_count,
-            reason: item.audit.reason.clone(),
-            created_at: rfc3339(item.audit.created_at),
-        }
-    }
-}
-
-/// Full two-ledger capacity & backlog breakdown (`API-84`, `API-85`, `API-86`, design 8.24.2).
-#[derive(Debug, Serialize)]
-pub struct AdminEventCapacityView {
-    pub event_id: Uuid,
-    pub event_status: String,
-    pub is_expired: bool,
-    pub base_capacity: i32,
-    pub venue_capacity_limit: Option<i32>,
-    pub effective_venue_limit: i32,
-    pub general_registered_count: i32,
-    pub general_seats_remaining: i32,
-    pub eligible_general_pending_count: i64,
-    pub open_general_review_slots: i64,
-    pub over_staged_general_pending_count: i64,
-    pub targeted_pending_count: i64,
-    pub allocated_extra_count: i32,
-    pub active_allocated_extra_count: i32,
-    pub consumed_extra_count: i64,
-    pub expired_extra_count: i64,
-    pub released_extra_count: i64,
-    pub active_extra_capacity: i32,
-    pub effective_capacity: i32,
-    pub total_registered_count: i32,
-    pub eligible_waitlist_count: i64,
-    pub stalled_pending_count: i64,
-    pub oldest_pending_age_seconds: Option<i64>,
-    pub pending_review_threshold_hours: i64,
-    pub auto_promoted_count: i32,
-    pub recent_audits: Vec<EventCapacityAuditView>,
-}
-
-impl AdminEventCapacityView {
-    #[must_use]
-    pub fn from_breakdown(b: &EventCapacityBreakdown) -> Self {
-        Self {
-            event_id: b.event.pid,
-            event_status: b.event.status.clone(),
-            is_expired: b.is_expired,
-            base_capacity: b.event.capacity,
-            venue_capacity_limit: Some(b.event.venue_capacity_limit),
-            effective_venue_limit: b.effective_venue_limit,
-            general_registered_count: b.event.general_registered_count,
-            general_seats_remaining: b.event.general_seats_remaining(),
-            eligible_general_pending_count: b.eligible_general_pending_count,
-            open_general_review_slots: b.open_general_review_slots,
-            over_staged_general_pending_count: b.over_staged_general_pending_count,
-            targeted_pending_count: b.targeted_pending_count,
-            allocated_extra_count: b.event.allocated_extra_count,
-            active_allocated_extra_count: b.active_allocated_extra_count,
-            consumed_extra_count: b.consumed_extra_count,
-            expired_extra_count: b.expired_extra_count,
-            released_extra_count: b.released_extra_count,
-            active_extra_capacity: b.active_extra_capacity,
-            effective_capacity: b.effective_capacity,
-            total_registered_count: b.event.registered_count,
-            eligible_waitlist_count: b.eligible_waitlist_count,
-            stalled_pending_count: b.stalled_pending_count,
-            oldest_pending_age_seconds: b.oldest_pending_age_seconds,
-            pending_review_threshold_hours: b.pending_review_threshold_hours,
-            auto_promoted_count: b.auto_promoted_count,
-            recent_audits: b
-                .recent_audits
-                .iter()
-                .map(EventCapacityAuditView::from_record)
-                .collect(),
-        }
     }
 }

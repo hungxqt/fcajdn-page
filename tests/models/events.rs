@@ -72,7 +72,7 @@ async fn check_constraints_reject_bad_rows() {
     expect_constraint(
         db,
         &c(&[("registered_count", "-1")]),
-        "ck_events_general_registered_nonneg",
+        "ck_events_registered_count_nonneg",
     )
     .await;
     // Curated registration: capacity is advisory, registrations above it are not a database error.
@@ -132,7 +132,7 @@ async fn check_constraints_reject_bad_rows() {
     .await;
     expect_constraint(
         db,
-        &c(&[("cancellation_deadline", "now() + interval '2 days'")]),
+        &c(&[("speaker_materials_closes_at", "now() + interval '2 days'")]),
         "ck_events_deadlines",
     )
     .await;
@@ -226,7 +226,6 @@ async fn valid_rows_of_every_status_insert() {
                 ("status", "'published'"),
                 ("published_at", "now()"),
                 ("registration_closes_at", "now() + interval '1 day'"),
-                ("cancellation_deadline", "now() + interval '12 hours'"),
             ],
         ),
         event_insert_sql(
@@ -623,20 +622,15 @@ async fn model_find_list_page_enforces_public_allowlist_and_overlap_validation()
 
 #[tokio::test]
 #[serial]
-async fn registered_count_ledgers_and_lifecycle_active_model_helpers() {
-    use event_platform::models::event_participations::CapacitySource;
-
+async fn registered_count_helpers_and_lifecycle_active_model_helpers() {
     let boot = boot_test::<App>().await.unwrap();
     let ctx = &boot.app_context;
     let db = &ctx.db;
     let owner = create_user(ctx, "counters@example.test", TEST_PASSWORD, true).await;
 
-    db.execute_unprepared(&event_insert_sql(
-        owner.id,
-        &[("capacity", "5"), ("allocated_extra_count", "1")],
-    ))
-    .await
-    .unwrap();
+    db.execute_unprepared(&event_insert_sql(owner.id, &[("capacity", "5")]))
+        .await
+        .unwrap();
     let event = events::Entity::find().one(db).await.unwrap().unwrap();
 
     // find_by_pid
@@ -653,53 +647,28 @@ async fn registered_count_ledgers_and_lifecycle_active_model_helpers() {
         .is_none());
 
     // drop_registered_count underflow guard at 0
-    let gen_underflow = EventModel::drop_registered_count(db, event.id, CapacitySource::General)
+    let underflow = EventModel::drop_registered_count(db, event.id)
         .await
         .unwrap_err();
-    assert!(matches!(gen_underflow, AppError::Internal(_)));
+    assert!(matches!(underflow, AppError::Internal(_)));
 
-    let extra_underflow =
-        EventModel::drop_registered_count(db, event.id, CapacitySource::TargetedExtra)
-            .await
-            .unwrap_err();
-    assert!(matches!(extra_underflow, AppError::Internal(_)));
-
-    // bump & drop on General ledger
-    EventModel::bump_registered_count(db, event.id, CapacitySource::General)
+    // bump & drop
+    EventModel::bump_registered_count(db, event.id)
         .await
         .unwrap();
-    let after_gen_bump = EventModel::find_by_pid(db, event.pid)
+    EventModel::bump_registered_count(db, event.id)
+        .await
+        .unwrap();
+    let after_bumps = EventModel::find_by_pid(db, event.pid)
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(after_gen_bump.registered_count, 1);
-    assert_eq!(after_gen_bump.general_registered_count, 1);
-    assert_eq!(after_gen_bump.extra_registered_count, 0);
+    assert_eq!(after_bumps.registered_count, 2);
 
-    // bump & drop on TargetedExtra ledger (consumes allocated_extra_count)
-    EventModel::bump_registered_count(db, event.id, CapacitySource::TargetedExtra)
+    EventModel::drop_registered_count(db, event.id)
         .await
         .unwrap();
-    let after_extra_bump = EventModel::find_by_pid(db, event.pid)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(after_extra_bump.registered_count, 2);
-    assert_eq!(after_extra_bump.general_registered_count, 1);
-    assert_eq!(after_extra_bump.extra_registered_count, 1);
-    assert_eq!(after_extra_bump.allocated_extra_count, 0);
-
-    // Consuming a second TargetedExtra when allocated_extra_count == 0 must fail underflow guard
-    let alloc_underflow =
-        EventModel::bump_registered_count(db, event.id, CapacitySource::TargetedExtra)
-            .await
-            .unwrap_err();
-    assert!(matches!(alloc_underflow, AppError::Internal(_)));
-
-    EventModel::drop_registered_count(db, event.id, CapacitySource::General)
-        .await
-        .unwrap();
-    EventModel::drop_registered_count(db, event.id, CapacitySource::TargetedExtra)
+    EventModel::drop_registered_count(db, event.id)
         .await
         .unwrap();
     let after_drops = EventModel::find_by_pid(db, event.pid)
@@ -707,16 +676,8 @@ async fn registered_count_ledgers_and_lifecycle_active_model_helpers() {
         .unwrap()
         .unwrap();
     assert_eq!(after_drops.registered_count, 0);
-    assert_eq!(after_drops.general_registered_count, 0);
-    assert_eq!(after_drops.extra_registered_count, 0);
 
-    // ActiveModel::mark_published & ActiveModel::mark_cancelled (zeroes allocated_extra_count)
-    db.execute_unprepared(&format!(
-        "UPDATE events SET allocated_extra_count = 2 WHERE id = {}",
-        after_drops.id
-    ))
-    .await
-    .unwrap();
+    // ActiveModel::mark_published & ActiveModel::mark_cancelled
     let draft = EventModel::find_by_pid(db, event.pid)
         .await
         .unwrap()
@@ -736,7 +697,6 @@ async fn registered_count_ledgers_and_lifecycle_active_model_helpers() {
         .await
         .unwrap();
     assert_eq!(cancelled.status, "cancelled");
-    assert_eq!(cancelled.allocated_extra_count, 0);
     assert!(cancelled.cancelled_at.is_some());
     assert_eq!(
         cancelled.cancellation_reason.as_deref(),

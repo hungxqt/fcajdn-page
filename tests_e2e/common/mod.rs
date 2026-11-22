@@ -126,8 +126,6 @@ pub struct CreateTestEventParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registration_closes_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub cancellation_deadline: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_application_closes_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub speaker_materials_closes_at: Option<String>,
@@ -155,7 +153,6 @@ impl Default for CreateTestEventParams {
             }),
             capacity: 50,
             registration_closes_at: Some((starts - chrono::Duration::hours(2)).to_rfc3339()),
-            cancellation_deadline: Some((starts - chrono::Duration::hours(24)).to_rfc3339()),
             speaker_application_closes_at: Some((starts - chrono::Duration::days(2)).to_rfc3339()),
             speaker_materials_closes_at: Some((starts - chrono::Duration::days(1)).to_rfc3339()),
             max_speakers: Some(5),
@@ -193,12 +190,10 @@ impl CreateTestEventParams {
     pub fn with_deadlines(
         mut self,
         registration_closes_at: Option<String>,
-        cancellation_deadline: Option<String>,
         speaker_application_closes_at: Option<String>,
         speaker_materials_closes_at: Option<String>,
     ) -> Self {
         self.registration_closes_at = registration_closes_at;
-        self.cancellation_deadline = cancellation_deadline;
         self.speaker_application_closes_at = speaker_application_closes_at;
         self.speaker_materials_closes_at = speaker_materials_closes_at;
         self
@@ -558,8 +553,10 @@ pub async fn apply_and_approve(
 pub async fn registered_count(ctx: &AppContext, event_pid: &str) -> i64 {
     let stmt = Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
-        "SELECT registered_count::bigint, general_registered_count::bigint FROM events WHERE pid = $1",
-        vec![Uuid::parse_str(event_pid).expect("event pid is a UUID").into()],
+        "SELECT registered_count::bigint FROM events WHERE pid = $1",
+        vec![Uuid::parse_str(event_pid)
+            .expect("event pid is a UUID")
+            .into()],
     );
     let row = ctx
         .db
@@ -568,12 +565,5 @@ pub async fn registered_count(ctx: &AppContext, event_pid: &str) -> i64 {
         .expect("read event registration counters")
         .expect("event exists");
     let registered: i64 = row.try_get_by_index(0).expect("registered_count column");
-    let general_registered: i64 = row
-        .try_get_by_index(1)
-        .expect("general_registered_count column");
-    assert_eq!(
-        registered, general_registered,
-        "event counters stay in sync"
-    );
     registered
 }

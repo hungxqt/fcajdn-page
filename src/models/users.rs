@@ -282,12 +282,12 @@ impl ProfilePatch {
 
 fn violation_message(v: &ProfileViolation) -> &'static str {
     match (v.code, v.field) {
-        ("invalid", "occupation_status") => "Trạng thái phải là sinh viên hoặc đi làm.",
-        ("invalid", _) => "Giá trị không hợp lệ.",
-        ("invalid_url", _) => "Liên kết phải bắt đầu bằng https://.",
-        ("too_long", "linkedin_url" | "facebook_url") => "Liên kết tối đa 512 ký tự.",
-        ("too_long", _) => "Tối đa 200 ký tự.",
-        _ => "Trường này là bắt buộc.",
+        ("invalid", "occupation_status") => "The status must be student or working.",
+        ("invalid", _) => "The value is invalid.",
+        ("invalid_url", _) => "The link must start with https://.",
+        ("too_long", "linkedin_url" | "facebook_url") => "The link must not exceed 512 characters.",
+        ("too_long", _) => "The value must not exceed 200 characters.",
+        _ => "This field is required.",
     }
 }
 
@@ -310,12 +310,20 @@ pub fn profile_violations_error(violations: &[ProfileViolation]) -> AppError {
 #[derive(Deserialize, Validate)]
 pub struct RegisterParams {
     #[serde(deserialize_with = "normalized_email")]
-    #[validate(email(message = "Email không hợp lệ."), length(max = 254))]
+    #[validate(email(message = "The email address is invalid."), length(max = 254))]
     pub email: String,
-    #[validate(length(min = 12, max = 128, message = "Mật khẩu phải từ 12 đến 128 ký tự."))]
+    #[validate(length(
+        min = 12,
+        max = 128,
+        message = "The password must be between 12 and 128 characters."
+    ))]
     pub password: String,
     #[serde(deserialize_with = "single_line")]
-    #[validate(length(min = 2, max = 100, message = "Tên phải từ 2 đến 100 ký tự."))]
+    #[validate(length(
+        min = 2,
+        max = 100,
+        message = "The name must be between 2 and 100 characters."
+    ))]
     pub name: String,
     /// Explicit opt-in (Q27). Accepted, validated and stored as an enabled
     /// `event_published` preference when true (no row when false).

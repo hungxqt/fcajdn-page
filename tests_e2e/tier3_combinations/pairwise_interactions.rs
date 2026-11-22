@@ -1,4 +1,4 @@
-﻿//! Tier 3 Pairwise Combinatorial Interaction Tests (27 pairwise combination tests).
+//! Tier 3 Pairwise Combinatorial Interaction Tests (27 pairwise combination tests).
 //!
 //! Covers:
 //! - Pair 1: F1 (Table Rename) + F10 (Attendee Registration)
@@ -148,8 +148,7 @@ async fn test_p02_f02_f12_speaker_proposal_respects_event_schema_and_deadlines()
 
         // Subtest B: deadline closed in past
         let past = (Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
-        let past_params =
-            CreateTestEventParams::default().with_deadlines(None, None, Some(past), None);
+        let past_params = CreateTestEventParams::default().with_deadlines(None, Some(past), None);
         let (past_pid, _) = create_published_event(&server, &admin.token, &past_params).await;
 
         let res_past = user_client

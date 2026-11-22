@@ -1,26 +1,25 @@
 interface CapacityMeterProps {
   capacity: number;
   seatsRemaining: number;
-  waitlistOpen?: boolean;
 }
 
 const LOW_SEAT_COUNT = 10;
 const LOW_SEAT_RATIO = 0.2;
 
 /** Registered / capacity (starts at 0/N), a fill bar for taken seats, and a coloured "spots left" line. */
-export function CapacityMeter({ capacity, seatsRemaining, waitlistOpen = false }: CapacityMeterProps) {
+export function CapacityMeter({ capacity, seatsRemaining }: CapacityMeterProps) {
   const safeCapacity = Math.max(0, capacity);
   const safeRemaining = Math.max(0, Math.min(seatsRemaining, safeCapacity));
   const registered = safeCapacity - safeRemaining;
   const tone =
     safeRemaining <= 0
-      ? waitlistOpen ? 'warning' : 'error'
+      ? 'error'
       : safeRemaining <= LOW_SEAT_COUNT || (safeCapacity > 0 && safeRemaining / safeCapacity <= LOW_SEAT_RATIO)
         ? 'warning'
         : 'success';
   const leftText =
     safeRemaining <= 0
-      ? waitlistOpen ? 'Full · waitlist open' : 'Full'
+      ? 'Full'
       : `${safeRemaining} ${safeRemaining === 1 ? 'spot' : 'spots'} left`;
 
   return (

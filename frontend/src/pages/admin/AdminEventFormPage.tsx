@@ -538,13 +538,13 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               type="number"
               min={1}
               max={100000}
-              label="Maximum capacity"
+              label="Target capacity"
               required
               disabled={capacityLockedByStartedEvent}
               value={capacity}
               onChange={(e) => setCapacity(e.target.value)}
               error={fieldErrors.capacity}
-              hint="General capacity (public)."
+              hint="Advisory target for attendee selection. Applications remain pending until an admin reviews them."
             />
 
             <TextInput
@@ -558,7 +558,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
               value={venueCapacityLimit}
               onChange={(e) => setVenueCapacityLimit(e.target.value)}
               error={fieldErrors.venue_capacity_limit}
-              hint="Maximum physical limit (including targeted extra slots)."
+              hint="Advisory room limit. Applications above this limit require explicit admin confirmation."
             />
           </div>
 
@@ -599,7 +599,7 @@ export function AdminEventFormPage({ mode }: { mode: "create" | "edit" }) {
 
           <div className="grid grid-cols-1 ui-gap-6 md:grid-cols-2">
             <TextInput
-              id="ev-reg-close"
+              id="ev-reg-open"
               type="datetime-local"
               step="any"
               label="Registration opens (optional)"

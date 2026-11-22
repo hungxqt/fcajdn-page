@@ -187,7 +187,7 @@ impl UserAttendanceOutcomeFilter {
             Some(_) => Err(AppError::validation(
                 "outcome",
                 "invalid_outcome",
-                "Bộ lọc kết quả điểm danh không hợp lệ.",
+                "The check-in result filter is invalid.",
             )),
         }
     }
@@ -263,7 +263,7 @@ fn ensure_canonical_ticket_code(ticket_code: &str) -> Result<(), AppError> {
         return Err(AppError::validation(
             "ticket_id",
             "invalid_ticket_id",
-            "Mã vé không hợp lệ.",
+            "The ticket code is invalid.",
         ));
     }
     Ok(())

@@ -1,7 +1,6 @@
 //! Application settings read from the `settings:` block of `config/<env>.yaml` (design 13.4).
 
 mod notifications;
-mod ops;
 mod participation;
 mod production_guard;
 mod storage_assets;
@@ -15,10 +14,8 @@ pub use notifications::{
     AdminManualEmailSettings, FeedbackSettings, NotificationSettings,
     MIN_PRODUCTION_UNSUBSCRIBE_SECRET_LEN, MIN_UNSUBSCRIBE_SECRET_LEN,
 };
-pub use ops::OpsSettings;
 pub use participation::{
-    RegistrationSettings, WaitlistSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
-    WAITLIST_MAX_BATCH_PROMOTE_LIMIT,
+    ParticipationSettings, RegistrationSettings, MAX_APPLICATIONS_PER_EVENT_LIMIT,
 };
 pub use production_guard::{
     enforce_production, production_findings, production_storage_findings,
@@ -45,9 +42,7 @@ pub struct AppSettings {
     #[serde(default)]
     pub registration: RegistrationSettings,
     #[serde(default)]
-    pub waitlist: WaitlistSettings,
-    #[serde(default)]
-    pub ops: OpsSettings,
+    pub participation: ParticipationSettings,
     #[serde(default)]
     pub avatars: AvatarsSettings,
     #[serde(default)]
@@ -149,11 +144,7 @@ impl AppSettings {
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
-            .waitlist
-            .validate()
-            .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
-        settings
-            .ops
+            .participation
             .validate()
             .map_err(|e| Error::Message(format!("invalid `settings:` block in config: {e}")))?;
         settings
@@ -221,9 +212,8 @@ mod tests {
         assert_eq!(s.registration.reason_max_length, 1000);
         assert_eq!(s.registration.review_note_max_length, 1000);
         assert_eq!(s.registration.max_applications_per_event, 5);
-        assert_eq!(s.waitlist.max_batch_promote, 50);
-        assert_eq!(s.waitlist.override_reason_max_length, 500);
-        assert_eq!(s.waitlist.max_venue_capacity, 100_000);
+        assert_eq!(s.participation.pending_review_threshold_hours, 48);
+        assert_eq!(s.participation.max_venue_capacity, 100_000);
         assert_eq!(s.feedback.window_days, 30);
         assert!(!s.admin_manual_email.test_allow_any_recipient);
     }

@@ -326,23 +326,11 @@ async fn test_b10_04_cancellation_allowed_past_old_deadline_until_start() {
         let reg_id = apply_and_approve(&server, &event_pid, &user.token, &admin.token).await;
         let pending_id = apply_pending(&server, &event_pid, &user2.token).await;
 
-        // Expire cancellation_deadline in DB (starts_at remains in future)
-        let past = Utc::now() - chrono::Duration::hours(2);
-        let update_stmt = Statement::from_sql_and_values(
-            DatabaseBackend::Postgres,
-            "UPDATE events SET cancellation_deadline = $1 WHERE pid = $2",
-            vec![past.into(), Uuid::parse_str(&event_pid).unwrap().into()],
-        );
-        ctx.db
-            .execute_raw(update_stmt)
-            .await
-            .expect("expire cancellation deadline");
-
-        // Curated flow: a registered attendee may cancel until `starts_at` (the deadline no longer applies)
+        // Curated flow: a registered attendee may cancel until `starts_at` (there is no cancellation deadline)
         let cancel_res = cancel_registration(&server, &reg_id, &user.token).await;
         assert_status_code(&cancel_res, 200);
 
-        // Withdraw pending application past cancellation_deadline (before starts_at) -> 200 OK (Q58)
+        // Withdraw a pending application before starts_at -> 200 OK (Q58)
         let withdraw_res = cancel_registration(&server, &pending_id, &user2.token).await;
         assert_status_code(&withdraw_res, 200);
 
@@ -353,7 +341,7 @@ async fn test_b10_04_cancellation_allowed_past_old_deadline_until_start() {
         let earlier_deadline = past_start_ts - chrono::Duration::hours(1);
         let past_start = Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
-            "UPDATE events SET starts_at = $1, ends_at = $2, registration_closes_at = $3, cancellation_deadline = $3, speaker_application_closes_at = $3, speaker_materials_closes_at = $3 WHERE pid = $4",
+            "UPDATE events SET starts_at = $1, ends_at = $2, registration_closes_at = $3, speaker_application_closes_at = $3, speaker_materials_closes_at = $3 WHERE pid = $4",
             vec![
                 past_start_ts.into(),
                 (Utc::now() + chrono::Duration::hours(2)).into(),

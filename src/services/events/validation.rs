@@ -5,11 +5,7 @@ use serde_json::{json, Map, Value};
 
 use crate::{
     errors::AppError,
-    extractors::valid_json::clean_multi_line,
-    models::{
-        event_capacity_audits,
-        events::{EventStatus, LocationType, Model, CAPACITY_MIN},
-    },
+    models::events::{EventStatus, LocationType, Model, CAPACITY_MIN},
     settings::AppSettings,
 };
 
@@ -53,7 +49,6 @@ pub struct NewEvent {
     pub registration_opens_at: Option<DateTime<Utc>>,
     pub registration_closes_at: Option<DateTime<Utc>>,
     pub selection_criteria_note: Option<String>,
-    pub cancellation_deadline: Option<DateTime<Utc>>,
     pub speaker_id: Option<String>,
 }
 
@@ -69,11 +64,9 @@ pub struct EventPatch {
     pub location: Option<LocationInput>,
     pub capacity: Option<i32>,
     pub venue_capacity_limit: Option<Option<i32>>,
-    pub capacity_change_reason: Option<String>,
     pub registration_opens_at: Option<Option<DateTime<Utc>>>,
     pub registration_closes_at: Option<Option<DateTime<Utc>>>,
     pub selection_criteria_note: Option<Option<String>>,
-    pub cancellation_deadline: Option<Option<DateTime<Utc>>>,
     pub speaker_applications_enabled: Option<bool>,
     pub speaker_application_closes_at: Option<Option<DateTime<Utc>>>,
     pub speaker_materials_closes_at: Option<Option<DateTime<Utc>>>,
@@ -117,27 +110,19 @@ pub(super) fn check_times(
     starts_at: DateTime<Utc>,
     ends_at: DateTime<Utc>,
     registration_closes_at: Option<DateTime<Utc>>,
-    cancellation_deadline: Option<DateTime<Utc>>,
 ) {
     if ends_at <= starts_at {
         errs.push(
             "ends_at",
             "after_starts_at",
-            "Thời gian kết thúc phải sau thời gian bắt đầu.",
+            "The end time must be after the start time.",
         );
     }
     if registration_closes_at.is_some_and(|d| d > starts_at) {
         errs.push(
             "registration_closes_at",
             "deadline_after_start",
-            "Mốc đóng đăng ký không được sau thời gian bắt đầu.",
-        );
-    }
-    if cancellation_deadline.is_some_and(|d| d > starts_at) {
-        errs.push(
-            "cancellation_deadline",
-            "deadline_after_start",
-            "Hạn hủy đăng ký không được sau thời gian bắt đầu.",
+            "The registration closing time must not be after the event start time.",
         );
     }
 }
@@ -149,44 +134,16 @@ pub(super) fn check_location(errs: &mut FieldErrors, location: &LocationInput) {
         errs.push(
             "venue_name",
             "required_for_location_type",
-            "Địa điểm này cần có tên địa điểm.",
+            "A venue name is required for this location type.",
         );
     }
     if needs_url && location.online_url.is_none() {
         errs.push(
             "online_url",
             "required_for_location_type",
-            "Địa điểm này cần có đường dẫn trực tuyến.",
+            "An online URL is required for this location type.",
         );
     }
-}
-
-pub(super) fn normalize_capacity_reason(field: &str, raw: &str) -> Result<String, AppError> {
-    let cleaned = clean_multi_line(raw).map_err(|_| {
-        AppError::validation(field, "contains_nul", "Giá trị không được chứa ký tự NUL.")
-    })?;
-    let len = cleaned.chars().count();
-    let params = json!({
-        "min": event_capacity_audits::REASON_MIN_LENGTH,
-        "max": event_capacity_audits::REASON_MAX_LENGTH,
-    });
-    if len == 0 {
-        return Err(AppError::validation_with_params(
-            field,
-            "required",
-            "Vui lòng nhập lý do điều chỉnh sức chứa (1 đến 500 ký tự).",
-            params,
-        ));
-    }
-    if len > event_capacity_audits::REASON_MAX_LENGTH {
-        return Err(AppError::validation_with_params(
-            field,
-            "length",
-            "Lý do điều chỉnh sức chứa phải từ 1 đến 500 ký tự.",
-            params,
-        ));
-    }
-    Ok(cleaned)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -208,48 +165,41 @@ pub(super) fn validate_capacity_adjustment_guards(
     }
     let mut errs = FieldErrors::default();
     if new_capacity < CAPACITY_MIN {
-        errs.push("capacity", "range", "Sức chứa phải từ 1 trở lên.");
+        errs.push("capacity", "range", "Capacity must be at least 1.");
     }
     if new_venue_limit.is_some_and(|v| v < 1) {
         errs.push(
             "venue_capacity_limit",
             "range",
-            "Trần sức chứa địa điểm phải từ 1 trở lên.",
+            "The venue capacity limit must be at least 1.",
         );
     }
     errs.finish()?;
 
-    let global_max = settings.waitlist.max_venue_capacity;
-    let active_extra = event
-        .allocated_extra_count
-        .saturating_add(event.extra_registered_count);
-    let effective_cap = new_capacity.saturating_add(active_extra);
+    let global_max = settings.participation.max_venue_capacity;
     if let Some(v) = new_venue_limit {
         if v > global_max {
             return Err(AppError::CapacityExceedsVenueLimit {
                 requested_capacity: Some(new_capacity),
-                active_extra_capacity: Some(active_extra),
-                effective_capacity: Some(effective_cap),
                 venue_capacity_limit: Some(v),
                 global_max_venue_capacity: Some(global_max),
             });
         }
     }
-    let effective_venue_limit = settings.waitlist.effective_venue_limit(new_venue_limit);
-    if effective_cap > effective_venue_limit {
+    let effective_venue_limit = settings
+        .participation
+        .effective_venue_limit(new_venue_limit);
+    if new_capacity > effective_venue_limit {
         return Err(AppError::CapacityExceedsVenueLimit {
             requested_capacity: Some(new_capacity),
-            active_extra_capacity: Some(active_extra),
-            effective_capacity: Some(effective_cap),
             venue_capacity_limit: Some(effective_venue_limit),
             global_max_venue_capacity: Some(global_max),
         });
     }
-    if new_capacity < event.general_registered_count {
+    if new_capacity < event.registered_count {
         return Err(AppError::CapacityBelowRegistrationsDetail {
             requested_capacity: new_capacity,
-            general_registered_count: event.general_registered_count,
-            total_registered_count: event.registered_count,
+            registered_count: event.registered_count,
         });
     }
     Ok(())

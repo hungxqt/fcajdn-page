@@ -65,7 +65,6 @@ export function EventSubNav({ eventId }: { eventId: string }) {
         path: '/admin/registrations',
         status: 'pending',
       },
-      { key: 'waitlist', label: 'Waitlist', path: '/admin/waitlist' },
       { key: 'check-in', label: 'Check-in', path: '/admin/check-in' },
       { key: 'submissions', label: 'Submissions', path: '/admin/review' },
       { key: 'email', label: 'Email', path: '/admin/notifications' },

@@ -1,6 +1,6 @@
-import { AUTH_SPECS, EVENT_SPECS, PARTICIPATION_SPECS, SYSTEM_SPECS } from './catalog';
+import { AUTH_SPECS, EVENT_SPECS, PARTICIPATION_SPECS } from './catalog';
 
-export function EmailTypeOptgroups({ includePreviewOnly = false }: { includePreviewOnly?: boolean; }) {
+export function EmailTypeOptgroups() {
   return (
     <>
       <optgroup label={`Account & verification (${AUTH_SPECS.length})`}>
@@ -17,22 +17,13 @@ export function EmailTypeOptgroups({ includePreviewOnly = false }: { includePrev
           </option>
         ))}
       </optgroup>
-      <optgroup label={`Registrations / Waitlist / Speakers (${PARTICIPATION_SPECS.length})`}>
+      <optgroup label={`Registrations / Speakers (${PARTICIPATION_SPECS.length})`}>
         {PARTICIPATION_SPECS.map((item) => (
           <option key={item.value} value={item.value}>
             {item.label}
           </option>
         ))}
       </optgroup>
-      {includePreviewOnly ? (
-        <optgroup label={`Automatic system notifications (${SYSTEM_SPECS.length})`}>
-          {SYSTEM_SPECS.map((item) => (
-            <option key={item.value} value={item.value}>
-              {item.label}
-            </option>
-          ))}
-        </optgroup>
-      ) : null}
     </>
   );
 }

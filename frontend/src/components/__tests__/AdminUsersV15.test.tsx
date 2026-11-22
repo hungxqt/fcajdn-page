@@ -549,7 +549,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         return new Response(
           JSON.stringify({
             error: 'forbidden',
-            description: 'Bạn không có quyền thực hiện thao tác này.',
+            description: 'You do not have permission to perform this action.',
           }),
           { status: 403 },
         );
@@ -603,7 +603,7 @@ describe('v1.5 AdminUsersPage & AdminUserDetailPage (TC-AUL-04 / TC-AUL-05)', ()
         return new Response(
           JSON.stringify({
             error: 'service_unavailable',
-            description: 'Dịch vụ tạm thời không khả dụng.',
+            description: 'Service temporarily unavailable.',
           }),
           { status: 503, headers: { 'retry-after': '0' } },
         );

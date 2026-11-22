@@ -1,1 +1,0 @@
-Đơn tham dự đang chờ Admin xét duyệt: {{ event.title }}

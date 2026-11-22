@@ -25,7 +25,6 @@ pub mod speaker_submissions;
 pub mod submission_files;
 pub mod tokens;
 pub mod unsubscribe_tokens;
-pub mod waitlist;
 
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 

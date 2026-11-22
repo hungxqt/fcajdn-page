@@ -18,9 +18,9 @@ use crate::{
     errors::AppError,
     models::{
         _entities::users,
-        attendee_applications::{ApprovalPriorityFields, Model as AttendeeAppModel},
+        attendee_applications::Model as AttendeeAppModel,
         email_notifications::ApplicationDecision,
-        event_participations::{self, CapacitySource, ParticipationType, RegistrationStatus},
+        event_participations::{self, ParticipationType, RegistrationStatus},
         events::{self, capacity_warnings, EventStatus},
     },
     services::{begin_locking_tx, outbox},
@@ -260,32 +260,15 @@ pub async fn approve_confirmed_in_tx_with_outbox(
     }
 
     let now = now_utc.fixed_offset();
-    let updated_part = event_participations::Model::guarded_approve_attendee(
-        tx,
-        part.id,
-        CapacitySource::General,
-        now,
-    )
-    .await?;
+    let updated_part =
+        event_participations::Model::guarded_approve_attendee(tx, part.id, now).await?;
     let updated_app = app
         .into_active_model()
-        .record_approval_review(
-            tx,
-            admin_row.id,
-            cleaned_note,
-            ApprovalPriorityFields {
-                overridden: false,
-                override_reason: None,
-                skipped_head_participation_id: None,
-                priority_rank_at_decision: None,
-            },
-            now,
-        )
+        .record_review(tx, admin_row.id, cleaned_note, now)
         .await?;
 
-    events::Model::bump_registered_count(tx, event.id, CapacitySource::General).await?;
+    events::Model::bump_registered_count(tx, event.id).await?;
     event.registered_count += 1;
-    event.general_registered_count += 1;
 
     crate::models::event_tickets::Model::issue_in_tx(tx, &updated_part).await?;
     let outbox_id = outbox::insert_attendee_application_reviewed(

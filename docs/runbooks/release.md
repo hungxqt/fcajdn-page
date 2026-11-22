@@ -145,6 +145,12 @@ If a v1.5/v1.6 mutation workflow needs to be halted after rollout, **disable the
 
 ## 3. Rollback Procedure
 
+## 4. Curated Registration Cutover
+
+The curated-registration release includes an irreversible Phase 1 migration that clears event-domain data while preserving user accounts and `admin_audit_logs`, followed by a Phase 2 migration that removes the legacy waitlist, fallback, priority, and extra-slot schema. Run both migrations and the application release as one maintenance cutover. Do not deploy this branch to production until the integration PR is merged to `main` and the staging restore/migration rehearsal has passed.
+
+Before the cutover, take and verify a database backup. After migration, run `check-registration-counters`; verify every event has `registered_count` equal to the number of registered attendee participations; verify no speaker has a live attendee participation; and inspect public event responses to confirm they contain no registration counts or room limits. Stop the rollout on any mismatch. This schema transition is forward-only; recover by restoring the pre-release backup and redeploying the matching prior application, not by running a down migration.
+
 SeaORM migrations in this application are **forward-only**. Never run `db down` in production after M1–M3 (`event_participations`, backfill, role normalization + `token_version` increment), v1.4 (`m20261401` / `m20261402`), or v1.5 (`m20261501` / `m20261502`).
 
 ### 3.1 Code-Only Rollback or v1.5 Flag Toggle (No Incompatible Schema Change)

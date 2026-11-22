@@ -205,8 +205,7 @@ async fn list_has_the_pinned_shape_and_all_four_effective_statuses() {
                 "event",
                 "id",
                 "registered_at",
-                "status",
-                "waitlist_position"
+                "status"
             ]
         );
         assert_eq!(
@@ -630,22 +629,13 @@ async fn attendees_admin_sees_registered_list_with_emails() {
         assert_eq!(
             sorted_keys(&body["summary"]),
             [
-                "active_allocated_extra",
-                "allocated_extra",
-                "base_capacity",
                 "cancelled",
                 "capacity",
                 "checked_in",
-                "effective_capacity",
-                "expired_extra",
-                "extra_registered",
-                "general_registered",
                 "pending",
                 "registered",
                 "rejected",
-                "seats_remaining",
-                "stalled_pending",
-                "waitlisted"
+                "seats_remaining"
             ]
         );
         assert_eq!(body["summary"]["checked_in"], 0);
@@ -657,7 +647,6 @@ async fn attendees_admin_sees_registered_list_with_emails() {
                 "application",
                 "applied_at",
                 "attendee",
-                "capacity_source",
                 "check_in_method",
                 "checked_in_at",
                 "effective_status",
@@ -852,16 +841,14 @@ async fn event_detail_viewer_carries_the_viewers_registration() {
                     "status": "registered",
                     "effective_status": "registered",
                     "registration_id": reg,
-                    "submission_id": null,
-                    "waitlist_position": null
+                    "submission_id": null
                 },
                 "attendee_participation": {
                     "type": "attendee",
                     "status": "registered",
                     "effective_status": "registered",
                     "registration_id": reg,
-                    "submission_id": null,
-                    "waitlist_position": null
+                    "submission_id": null
                 },
                 "speaker_participation": null,
                 "can_manage": false,
@@ -1108,7 +1095,7 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         let ev1 = row(&ctx, &e1).await;
         execute(
             &ctx,
-            "UPDATE events SET registered_count = 1, general_registered_count = 1 WHERE id = $1",
+            "UPDATE events SET registered_count = 1 WHERE id = $1",
             vec![ev1.id.into()],
         )
         .await;
@@ -1198,22 +1185,13 @@ async fn tc_app_24_history_legacy_rows_and_attendees_summary() {
         assert_eq!(
             reg_tab["summary"],
             serde_json::json!({
-                "waitlisted": 0,
                 "pending": 1,
                 "registered": 1,
                 "checked_in": 0,
                 "rejected": 0,
                 "cancelled": 1,
                 "capacity": 10,
-                "seats_remaining": 9,
-                "base_capacity": 10,
-                "general_registered": 1,
-                "extra_registered": 0,
-                "allocated_extra": 0,
-                "active_allocated_extra": 0,
-                "expired_extra": 0,
-                "effective_capacity": 10,
-                "stalled_pending": 0
+                "seats_remaining": 9
             })
         );
         assert_eq!(

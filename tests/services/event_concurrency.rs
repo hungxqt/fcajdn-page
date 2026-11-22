@@ -243,7 +243,6 @@ fn new_event() -> NewEvent {
         registration_opens_at: None,
         registration_closes_at: None,
         selection_criteria_note: None,
-        cancellation_deadline: None,
         speaker_id: None,
     }
 }
@@ -544,7 +543,7 @@ async fn capacity_change_is_judged_against_the_registrations_committed_while_it_
         "events",
         event.id,
         &format!(
-            "UPDATE events SET registered_count = 9, general_registered_count = 9 WHERE id = {}",
+            "UPDATE events SET registered_count = 9 WHERE id = {}",
             event.id
         ),
         update(&w.ctx, &admin, &pid, capacity_patch(8)),

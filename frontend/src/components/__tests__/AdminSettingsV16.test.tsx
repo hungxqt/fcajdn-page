@@ -151,7 +151,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
           return new Response(
             JSON.stringify({
               error: 'service_unavailable',
-              description: 'DB tạm thời không khả dụng.',
+              description: 'Database temporarily unavailable.',
             }),
             { status: 503, headers: { 'retry-after': '0' } },
           );
@@ -364,7 +364,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
         return new Response(
           JSON.stringify({
             error: 'service_unavailable',
-            description: 'Không thể cập nhật chính sách.',
+            description: 'Unable to update the policy.',
           }),
           { status: 503 },
         );
@@ -590,7 +590,7 @@ describe('v1.6 AdminSettingsPage, AdminUserDetailPage & AccountPage policy UX', 
           return new Response(
             JSON.stringify({
               error: 'service_unavailable',
-              description: 'Không đọc được chính sách.',
+              description: 'Unable to read the policy.',
             }),
             { status: 503, headers: { 'retry-after': '0' } },
           );

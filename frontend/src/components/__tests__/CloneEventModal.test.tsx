@@ -31,7 +31,6 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     registered_count: 85,
     seats_remaining: 35,
     registration_closes_at: null,
-    cancellation_deadline: null,
     speaker_application_window: {
       enabled: true,
       closes_at: null,
@@ -40,7 +39,6 @@ function makeEvent(overrides: Partial<EventView> = {}): EventView {
     speaker_materials_closes_at: null,
     max_speakers: 5,
     approved_speaker_count: 3,
-    pending_application_count: 2,
     published_at: '2026-05-01T00:00:00Z',
     cancelled_at: null,
     cancellation_reason: null,
@@ -148,9 +146,9 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       jsonResponse(
         {
           error: 'validation_failed',
-          description: 'Dữ liệu nhân bản không hợp lệ.',
+          description: 'Invalid clone data.',
           errors: {
-            starts_at: [{ code: 'invalid_time', message: 'Thời gian bắt đầu phải ở tương lai.' }],
+            starts_at: [{ code: 'invalid_time', message: 'The start time must be in the future.' }],
           },
         },
         400,
@@ -203,38 +201,8 @@ describe('Finding 9 — CloneEventModal & Admin entry points', () => {
       const ev = makeEvent({ id: `ev-${status}`, status });
       vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
         const url = typeof input === 'string' ? input : input.toString();
-        if (url.endsWith(`/api/v1/events/${ev.id}`)) {
+        if (url.endsWith(`/api/v1/events/${ev.id}`) || url.endsWith(`/api/v1/admin/events/${ev.id}`)) {
           return jsonResponse(ev);
-        }
-        if (url.includes('/capacity')) {
-          return jsonResponse({
-            event_id: ev.id,
-            event_status: status,
-            is_expired: false,
-            base_capacity: 120,
-            venue_capacity_limit: null,
-            effective_venue_limit: 120,
-            general_registered_count: 0,
-            general_seats_remaining: 120,
-            eligible_general_pending_count: 0,
-            open_general_review_slots: 120,
-            over_staged_general_pending_count: 0,
-            targeted_pending_count: 0,
-            allocated_extra_count: 0,
-            active_allocated_extra_count: 0,
-            consumed_extra_count: 0,
-            expired_extra_count: 0,
-            released_extra_count: 0,
-            active_extra_capacity: 0,
-            effective_capacity: 120,
-            total_registered_count: 0,
-            eligible_waitlist_count: 0,
-            stalled_pending_count: 0,
-            oldest_pending_age_seconds: null,
-            pending_review_threshold_hours: 24,
-            auto_promoted_count: 0,
-            recent_audits: [],
-          });
         }
         return jsonResponse({
           data: [],
